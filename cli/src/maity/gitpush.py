@@ -186,8 +186,12 @@ def _git(root: Path, args: list[str], timeout: float) -> subprocess.CompletedPro
 
 def check_origin(root: Path, repository: str) -> None:
     """Refused unless every URL of the clone's origin names the recorded repository (host
-    lowercased, a trailing `.git` dropped, owner and name compared without case): `origin`
-    then means that repository, and a clone pointed elsewhere is said so, not pushed past."""
+    lowercased, a trailing `.git` dropped, owner and name compared without ASCII case):
+    `origin` then means that repository, and a clone pointed elsewhere is said so, not pushed
+    past. The key read from the URL must first be the record's own ASCII grammar
+    (`ghpr.REPOSITORY`): Unicode case folding would take the Kelvin sign U+212A for `k` or
+    the long s U+017F for `s`, so a non-ASCII origin is never compared, only refused (review
+    of #2598)."""
     done = _git(root, ["config", "-z", "--get-all", f"remote.{REMOTE}.url"], proc.TIMEOUT)
     urls = done.stdout.split(b"\0")[:-1] if done.returncode == 0 else []
     if not urls:
@@ -195,7 +199,12 @@ def check_origin(root: Path, repository: str) -> None:
     for raw in urls:
         url = raw.decode("utf-8", errors="surrogateescape")
         key = repourl.remote_key(url)
-        if key is None or key.casefold() != repository.casefold():
+        if (
+            key is None
+            or not key.isascii()
+            or not ghpr.REPOSITORY.fullmatch(key)
+            or key.lower() != repository.lower()
+        ):
             shown = _shown(url)
             raise Refused(
                 f"this clone's {REMOTE} ({shown}) is not its repository {repository};"
@@ -216,11 +225,20 @@ def default_branch(root: Path, gh: str, url: str) -> str:
     same helper as the push). Refused when it cannot be read, fail closed: nothing is pushed
     then. Read means exactly one symref line for HEAD, to `refs/heads/<name>` with a branch
     name git takes (`ghpr.head_branch`); none, an empty or malformed name or two such lines
-    is no answer."""
+    is no answer. So is an answer that is not UTF-8: decoded with replacement, an undecodable
+    name would turn into U+FFFD, which `head_branch` takes as printable, and the comparison
+    with the pushed branch would be against a name the remote never gave (review of #2598)."""
     done = _git(root, [*helper(gh), "ls-remote", "--symref", "--", url, "HEAD"], proc.TIMEOUT)
     if done.returncode == 0:
+        try:
+            answer = done.stdout.decode("utf-8")
+        except UnicodeDecodeError:
+            raise Refused(
+                "the repository's default branch could not be read, so nothing is pushed: git"
+                " ls-remote answered in bytes that are not UTF-8"
+            ) from None
         symrefs: list[str] = []
-        for line in done.stdout.decode("utf-8", "replace").splitlines():
+        for line in answer.splitlines():
             ref, _, name = line.partition("\t")
             if name == "HEAD" and ref.startswith("ref: "):
                 symrefs.append(ref)
@@ -267,6 +285,7 @@ def run(args: argparse.Namespace) -> int:
     has_branch(root, branch)
     url = url_of(repository)
     default = default_branch(root, gh, url)
+    # Unicode case folding here only refuses more: every exact match folds equal too.
     if branch.casefold() == default.casefold():
         raise Refused(
             f"{textsafe.inline(branch)!r} is the repository's default branch: it changes"

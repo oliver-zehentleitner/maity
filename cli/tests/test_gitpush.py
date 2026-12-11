@@ -28,6 +28,7 @@ REPOSITORY = "github.com/oliver-zehentleitner/maity"
 URL = f"https://{REPOSITORY}.git"
 BRANCH = "agent-g/the-change"
 SHA = "0123456789abcdef0123456789abcdef01234567"
+KELVIN, LONG_S = chr(0x212A), chr(0x17F)  # casefold to ASCII `k` and `s`
 # What the push must not get from the session: another login, helper, configuration or program.
 DROPPED = (
     "GH_TOKEN", "GITHUB_TOKEN", "GH_CONFIG_DIR", "GH_HOST", "GIT_ASKPASS", "GIT_SSH_COMMAND",
@@ -268,6 +269,24 @@ def test_a_default_branch_answer_that_names_no_single_branch_pushes_nothing(
     assert calls(placed, "push") == [] and len(calls(placed, "ls-remote")) == 1
 
 
+@pytest.mark.parametrize(
+    "answer",
+    [
+        b"ref: refs/heads/ma\xffin\tHEAD\n",  # not UTF-8: no U+FFFD stands in for it
+        b"ref: refs/heads/main\tHEAD\n\xc3\tHEAD\n",  # a stray byte elsewhere in the answer
+    ],
+)
+def test_a_default_branch_answer_that_is_not_utf8_pushes_nothing(
+    placed: dict[str, Any], answer: bytes, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Decoded with replacement, `ma\\ufffdin` would pass as a printable branch name the
+    remote never gave, and the push would go ahead (review of #2598): fail closed."""
+    placed["answer"].write_bytes(answer)
+    err = refused(["git", "push"], capsys)
+    assert "default branch could not be read" in err and "not UTF-8" in err
+    assert calls(placed, "push") == [] and len(calls(placed, "ls-remote")) == 1
+
+
 def test_a_default_branch_answer_with_crlf_line_ends_is_read(
     placed: dict[str, Any], capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -311,6 +330,27 @@ def test_an_origin_of_another_repository_is_refused(
     git("-C", str(placed["clone"]), "remote", "set-url", "origin", origin)
     err = refused(["git", "push"], capsys)
     assert "is not its repository" in err and "tok" not in err
+    assert calls(placed, "push") == [] and calls(placed, "ls-remote") == []
+
+
+@pytest.mark.parametrize(
+    "origin",
+    [
+        f"https://github.com/oliver-zehentleitner/{KELVIN}it{LONG_S}.git",
+        f"https://github.com/oliver-zehentleitner/kit{LONG_S}",
+        f"git@github.com:oliver-zehentleitner/{KELVIN}its",
+    ],
+)
+def test_an_origin_that_folds_to_the_record_only_outside_ascii_is_refused(
+    placed: dict[str, Any], origin: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The Kelvin sign U+212A casefolds to `k` and the long s U+017F to `s`: another
+    repository, never taken for the recorded `kits` (review of #2598)."""
+    gh = Path(placed["gh"]).parent
+    placed["record"].write_text(f"github.com/oliver-zehentleitner/kits\n{gh}\n")
+    assert origin.split("/")[-1].removesuffix(".git").casefold() == "kits"
+    git("-C", str(placed["clone"]), "remote", "set-url", "origin", origin)
+    assert "is not its repository" in refused(["git", "push"], capsys)
     assert calls(placed, "push") == [] and calls(placed, "ls-remote") == []
 
 
