@@ -902,6 +902,72 @@ def test_an_evicted_mark_still_makes_an_older_public_answer_obsolete(
     assert len(forge._marks) == 4
 
 
+class _GatedGet(FakeOpener):
+    """The first `GET /repos/a/b` through `_get` stops on `gate`; answered `first` when let go."""
+
+    def __init__(self, first: Any) -> None:
+        super().__init__()
+        self.first = first
+        self.gate = threading.Event()
+        self.asked = threading.Event()
+        self._taken = False
+
+    def open(self, request: Any, timeout: float) -> Any:
+        if request.full_url.endswith("/repos/a/b") and not self._taken:
+            self._taken = True
+            self.asked.set()
+            assert self.gate.wait(10)
+            self.requests.append(request)
+            return io.BytesIO(json.dumps(self.first).encode())
+        return super().open(request, timeout)
+
+
+def test_an_older_grant_public_answer_does_not_supersede_a_newer_refusal(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The cross path: a grant's question whether a 404 is an answer (`_missing`), with the
+    same token as the operator, is asked while the repository is public and answered after the
+    operator's check recorded it private. Its "public" is obsolete and kept nowhere."""
+    gated = _GatedGet({"private": False})
+    monkeypatch.setattr(forge, "_opener", gated)
+    monkeypatch.setattr(forge, "_seen", {})
+    monkeypatch.setattr(forge, "_marks", {})
+    monkeypatch.setattr(forge, "_marks_floor", 0)
+    granted = forge.Forge(TOKEN, granted="owner_token", repository="a/b")
+    outcome: list[Any] = []
+
+    def ask() -> None:
+        try:
+            granted._missing("a/b")
+            outcome.append("answered")
+        except Exception as error:  # noqa: BLE001 - the test reads what was raised
+            outcome.append(error)
+
+    thread = threading.Thread(target=ask)
+    thread.start()
+    assert gated.asked.wait(10)
+    gated.answers["/repos/a/b"] = {"private": True}
+    with pytest.raises(forge.NotCoveredError):
+        READER.require_covered("a/b")  # the operator's check: private
+    gated.gate.set()
+    thread.join(10)
+    assert outcome == ["answered"]  # the grant's own 404 stays an answer
+    assert forge._seen[(_digest(TOKEN), "a/b")][1] == forge.PRIVATE
+    with pytest.raises(forge.NotCoveredError):
+        READER.require_covered("a/b")
+
+
+def test_a_reader_without_a_token_writes_no_mark(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The tokenless sweep and `repository_public` drop the kept answer through
+    `forget_visibility`; without a token that leaves no mark in `_marks`."""
+    monkeypatch.setattr(forge, "_marks", {})
+    forge.Forge(None).forget_visibility("a/b")
+    forge.Forge(None).repository_public("c/d")
+    assert forge._marks == {}
+    READER.forget_visibility("a/b")
+    assert list(forge._marks) == [(_digest(TOKEN), "a/b")]
+
+
 def test_a_public_answer_asked_after_a_refusal_is_kept(seen: FakeOpener) -> None:
     """Only a request asked before the refusal or the invalidation is obsolete."""
     seen.answers["/repos/a/b"] = {"private": True}

@@ -1010,7 +1010,7 @@ builds that client.
 **Type:** decision
 **Status:** active
 **Evidence:** inferred
-**Source:** card tsk-e77g3nhqqnex, PR 2 of 2 (clean-up audit tsk-hgnbapyw7hnh, items 4, 5 and 6 of the plan); the lead's go on the plan (2026-12-10); the two ages (`PUBLIC_SECONDS` 600 s, `VISIBILITY_SECONDS` 300 s) are the ones the two maps had, kept as they were; `hub/tests/test_forge.py` (`test_a_missing_ref_after_a_recent_visibility_still_asks_again`, `test_a_missing_ref_asks_once_whether_it_is_public`, `test_the_two_ages_of_one_kept_answer`, `test_an_older_public_answer_does_not_supersede_a_newer_refusal`, `test_an_older_public_answer_does_not_supersede_an_invalidation`)
+**Source:** card tsk-e77g3nhqqnex, PR 2 of 2 (clean-up audit tsk-hgnbapyw7hnh, items 4, 5 and 6 of the plan); the lead's go on the plan (2026-12-10); the two ages (`PUBLIC_SECONDS` 600 s, `VISIBILITY_SECONDS` 300 s) are the ones the two maps had, kept as they were; `hub/tests/test_forge.py` (`test_a_missing_ref_after_a_recent_visibility_still_asks_again`, `test_a_missing_ref_asks_once_whether_it_is_public`, `test_the_two_ages_of_one_kept_answer`, `test_an_older_public_answer_does_not_supersede_a_newer_refusal`, `test_an_older_public_answer_does_not_supersede_an_invalidation`, `test_an_evicted_mark_still_makes_an_older_public_answer_obsolete`, `test_an_older_grant_public_answer_does_not_supersede_a_newer_refusal`)
 **Revisit when:** the contract gives the check before a read with the operator's token and the question whether a 404 is an answer different freshness rules, or a second forge kind keeps its own answers
 
 `forge._seen` keeps the forge's answer to `GET /repos/{r}` per token digest and
@@ -1058,7 +1058,9 @@ instant (and a test's frozen clock) still order. `_marks` is one map for every t
 repository, bounded like `_seen` (`CACHE_KEPT`, entries past `PUBLIC_SECONDS` first), so
 marks of other keys can drop a refusal's mark. A dropped mark therefore raises one floor,
 `_marks_floor`, to its ticket, and a "public" whose ticket is at or below the floor is
-obsolete like one older than its key's mark: it fails closed, and the next read asks again.
+obsolete like one older than its key's mark: it fails closed, and the next read asks again. A reader without a token (`forget_visibility` from the tokenless sweep and
+`repository_public`) drops the kept answer but writes no mark: it keeps no answer and has
+no request in flight that could write one, so its marks would only fill the bound.
 
 **Rejected alternatives:** one age for both (600 s would let a 404 be taken as an answer
 on an older read than before; 300 s would ask the check twice as often as §11.4 needs). Letting the

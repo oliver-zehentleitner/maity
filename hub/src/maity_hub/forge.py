@@ -1217,7 +1217,11 @@ class Forge:
         key = _cache_key(self.token, repository)
         with _caches_lock:
             _seen.pop(key, None)
-            _put(_marks, key, (time.monotonic(), next(_tickets)), PUBLIC_SECONDS)
+            if self.token is not None:
+                # A reader without a token keeps no answer and has no request in flight that
+                # could write one, so it leaves no mark: the tokenless sweep and
+                # `repository_public` would otherwise fill `_marks` with marks of no use.
+                _put(_marks, key, (time.monotonic(), next(_tickets)), PUBLIC_SECONDS)
 
     def require_covered(self, repository: str) -> None:
         """What `_call` checks before a read with the operator's token, for a caller that
