@@ -1299,8 +1299,15 @@ a contact gives no chat right until that card says otherwise.
 **See:** members.md#a-contact-is-one-way-consent-to-be-contacted-private-to-the-two-with-no-way-to-remove-someone-who-added-you — 9012bf86-7111-40eb-93b1-4a01da266af1 — as of 2026-12-11
 
 Contract only, not built yet. An inviter invites a person by handle to a
-project once, across every project, whatever became of that invitation;
-a further one is refused as `already_invited`. When three different
+project once, across every project, whatever became of that invitation.
+While that invitation is still open, unanswered, in the same project, a
+further one answers `invited`, since the handle checks come first (the
+inviter's side reads it in its own list anyway), and a person who
+accepted and is still a member answers `member`. Once it is closed
+(declined, reported, revoked, voided, expired, or accepted by a person
+who has since left), and for an earlier invitation of another project,
+a further one is refused as `already_invited` (`docs/api.md` §3.4,
+"Once"). When three different
 people reported an inviter's invitations within 30 days, that inviter's
 invitations by handle are refused as `invitations_paused` until fewer
 than three reports remain in the window or an instance admin dismisses
@@ -1316,8 +1323,11 @@ apply to everyone.
 
 **Reason:** adding someone as a contact is consent to be contacted by
 them, so their invitations need no limit meant for strangers; to a
-stranger, one invitation is enough to ask. A refusal that reads the same
-after a report, a decline or no answer reveals no report. The pause
+stranger, one invitation is enough to ask. Once the first invitation is
+closed, `already_invited` reads the same whether it was declined,
+reported or left to expire unanswered, so it reveals no report; while it
+is still open, `invited` tells the inviter only what they know, that
+they sent it. The pause
 tells the inviter that reports exist, which a throttle cannot avoid;
 dropping the invitations silently would contradict the plain answers
 the invitation by handle gives everywhere else.
