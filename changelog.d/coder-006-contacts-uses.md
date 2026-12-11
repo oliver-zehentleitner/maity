@@ -13,6 +13,5 @@
   and the page `/mail/report-invitation/{token}` (§16.8, §18.5, §18.6);
   a report of an invitation from someone one follows asks "Also stop
   following?" (`unfollow_after_report`, §7) instead of ending it; export
-  and deletion follow (§2.9). The review requirement's
-  `review_outside_from: contacts` reads the union of the people the
-  owners follow.
+  and deletion follow (§2.9). Following has no weight in a project's
+  review requirement, which uses the owner's allow and deny lists.

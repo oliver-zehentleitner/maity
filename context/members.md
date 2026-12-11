@@ -1219,7 +1219,7 @@ work, not a property of the agent.
 **Type:** decision
 **Status:** active
 **Evidence:** confirmed
-**Source:** the maintainer's design of 2026-10-29 on card tsk-w9rajk5m96m4; his answers of 2026-11-08 to req-ne8adzmv0cdw, req-f6fjxm353gdx and req-x0va57a71221 (card tsk-sgtnf846er2s, design parts 1–5); the API name agreed with the lead the same day; his go of 2026-12-11 to build the uses (req-05fddn5ww8a9); maintainer decision via inbox request req-bm0xjjr028q3, 2026-12-11 (the word people see, the uses); lead decision, 2026-12-11 (the API keeps `contacts`, the review rule's value is `contacts`, the chat rules get their own card, an organisation's invitation gets the same exemption); `docs/api.md` §6.29
+**Source:** the maintainer's design of 2026-10-29 on card tsk-w9rajk5m96m4; his answers of 2026-11-08 to req-ne8adzmv0cdw, req-f6fjxm353gdx and req-x0va57a71221 (card tsk-sgtnf846er2s, design parts 1–5); the API name agreed with the lead the same day; his go of 2026-12-11 to build the uses (req-05fddn5ww8a9); maintainer decision via inbox request req-bm0xjjr028q3, 2026-12-11 (the word people see, the uses); lead decision, 2026-12-11 (the API keeps `contacts`, the chat rules get their own card, an organisation's invitation gets the same exemption); maintainer decision via inbox request req-d7abfa67zs9z, 2026-12-11 (following is no criterion of the review rule); `docs/api.md` §6.29
 **Revisit when:** people ask to see who has them as a contact beyond their own list, or the spam report proves not enough as a way out
 **See:** members.md#an-invitation-by-handle-reaches-a-person-once-unless-they-have-the-inviter-as-a-contact-and-reports-pause-an-inviter — efce7c6d-c866-4e21-9917-9c0de5edf5cd — as of 2026-12-11
 **See:** members.md#follow-is-the-word-people-see-for-a-contact-and-the-uses-are-settled-as-recommended — 32d7b186-da02-4ec7-b652-4f653e7fdd5b — as of 2026-12-11
@@ -1265,22 +1265,25 @@ maintainer's choice on req-x0va57a71221; the API says `contacts`.
 only, not built yet). On 2026-12-11 the maintainer asked for "folgen"
 to be built because three things need it. The relation he means is this
 one, under the name he chose on 2026-11-08, so no second relation is
-added. The lead decided the same day that the API keeps `contacts`, and
-that the review requirement's value is `review_outside_from: contacts`
-rather than `followed`. A contact now:
+added. The lead decided the same day that the API keeps `contacts`. A
+contact now:
 - lets the person added invite past the per-person limits of a
   project's invitations (entry efce7c6d), and past the ten open
   invitations and the pause for an organisation's invitations too (the
   lead's call: the same count, the same consent);
 - admits the person added to the links under `links_visible: friends`;
-- feeds the review requirement's `review_outside_from: contacts`, which
-  reads the union of the people every owner follows (the maintainer's
-  decision on req-bm0xjjr028q3, Q3 = A; the rest of the rule is in that
-  draft, tsk-kymz2pdrf85k);
 - is not ended by a report, which asks instead (entry a7ade8a8).
 
-The maintainer settled the second and third uses, the reach of the
-exemption, blocking and the word people see on req-bm0xjjr028q3 (entry
+A third use, the review requirement's `review_outside_from: contacts`
+(the lead's call of 2026-12-11, then the union of every owner's
+contacts, req-bm0xjjr028q3 Q3 = A), was dropped the same day: the
+maintainer ruled on req-d7abfa67zs9z that following is no criterion
+there, and the review rule uses explicit allow and deny lists on the
+project instead, defined in the review requirement's card
+(tsk-kymz2pdrf85k). A contact has no weight in it (entry 32d7b186).
+
+The maintainer settled the links use, the reach of the exemption,
+blocking and the word people see on req-bm0xjjr028q3 (entry
 32d7b186). The chat rules between people, which were folded into this
 card from tsk-w9rajk5m96m4, get a card of their own (the lead's call):
 a contact gives no chat right until that card says otherwise.
@@ -1357,8 +1360,8 @@ design's part 3), replaced by the maintainer's answer.
 **Type:** decision
 **Status:** active
 **Evidence:** confirmed
-**Source:** maintainer decision via inbox request req-bm0xjjr028q3, 2026-12-11 (questions Q1 to Q5 of card tsk-sgtnf846er2s); lead decision, 2026-12-11 (the API keeps its published names); the review of #2606, 2026-12-11 (the privacy trade-off of Q3 named and put to the maintainer as follow-up req-d7abfa67zs9z); `docs/api.md` §6.29, §16.9, §6.27, §3.4
-**Revisit when:** the maintainer answers req-d7abfa67zs9z (the union of Q3, open), people read "follow" as a feed or as reach, or a client needs the API to say `follow`
+**Source:** maintainer decision via inbox request req-bm0xjjr028q3, 2026-12-11 (questions Q1 to Q5 of card tsk-sgtnf846er2s); lead decision, 2026-12-11 (the API keeps its published names); maintainer decision via inbox request req-d7abfa67zs9z, 2026-12-11 (following is no criterion of the review rule, superseding Q3); `docs/api.md` §6.29, §16.9, §6.27, §3.4
+**Revisit when:** people read "follow" as a feed or as reach, or a client needs the API to say `follow`
 **See:** members.md#a-contact-is-one-way-consent-to-be-contacted-private-to-the-two-with-no-way-to-remove-someone-who-added-you — 9012bf86-7111-40eb-93b1-4a01da266af1 — as of 2026-12-11
 
 Contract only, not built yet. Anna adding Ben to her contacts is, in
@@ -1368,23 +1371,22 @@ view, the mails and the mail pages say "Follow" / "Folgen",
 and "Followers" for the people who follow one (`/me/contact-of`). The
 meaning is the one of 2026-11-08 (entry 9012bf86): one-way, humans
 only, private to the two, no count, no notification. The API keeps its
-published names (`/contact`, `/me/contacts`, `/me/contact-of`,
-`review_outside_from: contacts`), so that no client breaks, and §6.29
-says once that "follow" is the word people see for a contact.
+published names (`/contact`, `/me/contacts`, `/me/contact-of`), so
+that no client breaks, and §6.29 says once that "follow" is the word
+people see for a contact.
 
 The other answers, each the recommended one:
 - Q2: `friends` in `links_visible` is the people the person follows,
   one-way.
 - Q3 = A: `review_outside_from: contacts` reads the union of the people
-  every human with trust `owner` in the project follows, live at each
-  count. This holds whatever the review requirement's draft
-  (tsk-kymz2pdrf85k) says at a given round; it is aligned to this
-  answer. The review of #2606 named a trade-off: one owner switching
-  `contacts` on makes the union of every owner's contacts count, so a
-  reader who sees whose outside approvals count may infer that some
-  owner follows that human, which the privacy of following otherwise
-  hides. It has been put to the maintainer as follow-up
-  req-d7abfa67zs9z, open; until he answers, Q3 = A stands.
+  every human with trust `owner` in the project follows. (Superseded on
+  2026-12-11 by the maintainer's decision on req-d7abfa67zs9z, "ok,
+  folgen ist hier kein kritierum, eher explizit erlauben verbieten mit
+  listen" (all right, following is no criterion here, rather explicit
+  allowing and forbidding with lists): the review rule does not read
+  contacts at all. Whose outside approvals count is set by explicit
+  allow and deny lists on the project, written by its owner, as the
+  review requirement's card defines them (tsk-kymz2pdrf85k).)
 - Q4: following the inviter exempts an invitation from the ten open
   invitations, "once" and the pause.
 - Q5: no blocking; the report stays the way out.
@@ -1394,11 +1396,12 @@ ja, das versteht jeder und es hat auf jeder plattform seine eigene
 bedeutung, auch bei uns." (Let's make it "follow": everyone understands
 it, and it has its own meaning on every platform, ours included.) The
 API names stay because they are published and built; renaming them
-would break clients for a word only people read. On Q2 to Q5 he took
-the recommendation, which followed his earlier decisions: the text of
-§16.9 ("the people the person follows"), §3.4's "a second owner is a
-real owner", his exemption of 2026-11-08 applied to the cap as it was
-built, and his refusal of a follower removal.
+would break clients for a word only people read. On Q2, Q4 and Q5 he
+took the recommendation, which followed his earlier decisions: the text
+of §16.9 ("the people the person follows"), his exemption of 2026-11-08
+applied to the cap as it was built, and his refusal of a follower
+removal. On the review rule he chose lists an owner writes over a
+relation people keep for another purpose.
 
 **Rejected alternatives:**
 - Q1: "May contact me" / "Can contact" (his choice of 2026-11-08,
@@ -1407,14 +1410,11 @@ built, and his refusal of a follower removal.
   already use the published names.
 - Q2: `friends` as two people who follow each other: would show links
   to almost nobody.
-- Q3: the namespace owner's contacts alone: an organisation's project
-  has no single owner, and a second owner is a real owner.
-- Q3: only the contacts of the owner who switched the value on (a
-  round of the review requirement's draft narrowed it so by mistake):
-  it would hide more of who follows whom, since one owner's choice
-  would expose only that owner's contacts, but the maintainer's answer
-  was the union. Whether to switch to it is follow-up req-d7abfa67zs9z,
-  open.
+- Following as a criterion of the review rule, in any reading (the
+  union of the owners' contacts, the namespace owner's, or only the
+  owner who switched it on): rejected by the maintainer on
+  req-d7abfa67zs9z, "folgen ist hier kein kritierum"; explicit allow and
+  deny lists say who counts.
 - Q4: the exemption from the per-person count only.
 - Q5: a block that ends following both ways: it would bring back the
   removal of followers he refused.

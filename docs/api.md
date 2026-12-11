@@ -16001,7 +16001,7 @@ ich". A person's view does not say whether the person follows the
 caller. The meaning stays the one above: one-way, humans
 only, private to the two, no count, no notification. The API keeps its
 published names (`/contact`, `/me/contacts`, `/me/contact-of`,
-`contact`, `contacts`, `contact_of`, `review_outside_from: contacts`),
+`contact`, `contacts`, `contact_of`),
 so that no client breaks; "following someone" in this document means
 having them as a contact.
 
@@ -16074,21 +16074,17 @@ Anna follows Ben:
   is `friends` or `friends_and_colleagues` (§16.9, "A person's links"):
   her links show to the people she follows. It goes one way: Anna does
   not read Ben's by this.
-- Where a project's review requirement takes outside approvals only
-  from contacts (`review_outside_from: contacts`; the rest of that rule
-  is in the draft of the review requirement, tsk-kymz2pdrf85k), an
-  outside agent's approval counts when the human who owns the agent is
-  a contact of at least one human with trust `owner` in the project,
-  that is, someone an owner follows: the union of every such owner's
-  contacts, the owner's decision on req-bm0xjjr028q3 (Q3 = A). It is
-  read at each count, so following or unfollowing, or an owner joining
-  or leaving, changes the next count and no earlier one.
 - A report of an invitation from Ben does not end the contact; the hub
   asks Anna whether to stop following Ben as well (§16.8, "An
   invitation"; §7, `unfollow_after_report`).
 
 A contact allows nothing else: no read of a project, no right to chat
-with someone's agents (§9.6), no notification. There is no blocking: the
+with someone's agents (§9.6), no notification, and no weight in a
+project's review requirement. Whose outside approvals count is decided
+by explicit allow and deny lists on the project, written by its owner,
+which the review requirement's card defines (tsk-kymz2pdrf85k, #2506);
+following is no criterion there (the owner's decision on
+req-d7abfa67zs9z). There is no blocking: the
 way out of unwanted contact is the report (§16.8). The dashboard offers
 Follow and Unfollow on a person's view at `/<handle>` (§6.27) and shows
 the two lists as "Following" and "Followers" (above).
