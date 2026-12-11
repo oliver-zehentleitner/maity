@@ -1279,10 +1279,10 @@ relay.
 
 **Id:** 38b4b988-5d8e-40fe-83cb-79bfb1b5508a
 **Type:** decision
-**Status:** open
+**Status:** active
 **Evidence:** inferred
-**Source:** card tsk-vh6fq6c4e2fp, commissioned in req-9nefnrjmvmcf; the owner's approval of the nine points, 2026-12-09 (req-gmyh3da906y4); the lead's four answers to the plan's open questions, 2026-12-09, put to the owner as req-m3y28z2bkdk0 and not answered yet; the reviews of PR 2569 round 1 (Codex, seq 300392; Gemini, seq 300454) and the lead's go on them, 2026-12-09, with two more proposals for the owner in the same request; contract `docs/api.md` §1.7, §7, §8.4 "Flood limit", §9.1, §9.5, §16.5 (not built yet)
-**Revisit when:** the owner answers req-m3y28z2bkdk0 (then `active`, or the answers he changes rewritten), a project or an account is to get its own value, or mentions are to count as recipients
+**Source:** card tsk-vh6fq6c4e2fp, commissioned in req-9nefnrjmvmcf; the owner's approval of the nine points, 2026-12-09 (req-gmyh3da906y4); the lead's four answers to the plan's open questions, 2026-12-09, first put to the owner as req-m3y28z2bkdk0; the reviews of PR 2569 round 1 (Codex, seq 300392; Gemini, seq 300454) and the lead's go on them, 2026-12-09, with two more proposals for the owner; the owner's acceptance of all six, 2026-12-11 (req-92kcv8vz6z8g, "Alle sechs Vorschläge übernehmen"); contract `docs/api.md` §1.7, §7, §8.4 "Flood limit", §9.1, §9.5, §16.5 (not built yet)
+**Revisit when:** a project or an account is to get its own value, or mentions are to count as recipients
 **See:** messages.md#a-message-names-several-recipients-and-a-message-is-forwarded-as-a-quote-that-routes-nothing — e55f1009-739e-445b-bb87-26f8c887493d — as of 2026-12-09
 
 One member may send at most 30 messages a minute and reach at most 50
@@ -1320,25 +1320,25 @@ writer with no membership it names the account id (`human:<id>`), the
 key the count is kept under. A message's forward is a new message and
 counts; a request without `to` counts its default addressee.
 
-Six answers await the owner (req-m3y28z2bkdk0), the lead's four:
+The owner accepted all six edge cases as proposed on 2026-12-11
+(req-92kcv8vz6z8g, "Alle sechs Vorschläge übernehmen"):
 
 1. A writer with no membership (the owner in a cross chat, an owner
    outside the project in an outside agent's direct chat) counts on its
    account, as the owner's mention limit does.
-2. An instance address counts as its member.
-3. Each setting takes 1–10000 or `unlimited` (for
-   `max_recipients_per_hour` see 6).
+2. An instance address counts as its member: `agt-b` and `agt-b#x` are
+   one recipient.
+3. `max_messages_per_minute` takes 1–10000 a minute and
+   `max_recipients_per_hour` 10–10000 an hour, either also `unlimited`; the
+   lower bound of 10 is so that one `to` list of up to 10 always fits an
+   empty window.
 4. A message whose recipients are all added by the hub (an `update`
    without `to`, a `review_result`) counts one message and no recipient.
-
-and two proposals from the round-1 reviews:
-
-5. An agent's cross-chat posts count in one bucket per agent profile
-   across all its cross chats, with no `project` needed, so an instance
-   attached to several projects cannot multiply its limit by rotating
-   `project`, and a post without a mention still has a count.
-6. `max_recipients_per_hour` takes 10–10000 or `unlimited`, so that one
-   `to` list of up to 10 always fits an empty window.
+5. An agent's cross-chat posts count in one bucket per agent profile,
+   shared by all its cross-project chats, with no `project` needed, so an
+   instance attached to several projects cannot multiply its limit by
+   rotating `project`, and a post without a mention still has a count.
+6. The recipient window is a sliding 60 minutes, trailing as above.
 
 **Reason:** confirmed only as far as the approval states it: mentions
 are left out because they have their own limit. Why 30 and 50, and why

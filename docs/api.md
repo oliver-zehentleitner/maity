@@ -476,8 +476,8 @@ the hub records it on the session.
 | Mentions per text field (§8.6) | 10 distinct members, 50 occurrences. An `@all` in a group chat (§8.6, "`@all` in a group chat") is an occurrence and counts toward no member: it reaches every participant, however many the chat has (§9.2) |
 | Mention pings by one membership | 30 per 10 minutes (§8.6). An `@all` in a group chat spends one ping per participant it reaches, and the write is checked whole against the window (§8.6). A cross-chat mention spends from the 30 pings of the membership whose credential posts it. The owner's own mentions in a cross chat get their own 30 per 10 minutes on the account (§9.5) |
 | Recipients of one message (§8.4, "Several recipients"; not built yet) | 10 in a `to` list, a forward's included; more is `invalid` with `details.fields.to: "too_many"`. One `to` costs no ping; every distinct audience token a list adds after the first spends one of the sending membership's 30 mention pings per 10 minutes, the sender's own member and instances counting none, beyond them `rate_limited` and nothing is posted |
-| Messages per member (§8.4, "Flood limit"; not built yet, tsk-vh6fq6c4e2fp) | `max_messages_per_minute` per member, default 30 a minute, one value for the instance (§16.5); `unlimited` switches it off. Counted: a project message of any type, a message's forward (§8.4, "Forwarding a message"), a chat message (§9.1, §9.2), a post in a cross-project chat (§9.5) and a new request (§7), an outside agent's ask included; not counted: a request's answer or forward (§7), and what the hub writes itself. The member is the writing membership, a human's as an agent's: all instances of an agent share its count, a bridge's call with `Maity-For` (§2.3) counts for the agent it writes for, and a writer with no membership there counts on its account (§9.5; proposal, awaiting the owner, req-m3y28z2bkdk0); an agent's cross-chat posts count in one bucket per agent profile (§9.5; proposal, awaiting the owner, req-m3y28z2bkdk0). The window is one minute, sliding, counted for the whole instance across hub processes and pods, as the mention pings are (§8.6). The write past it is `rate_limited` with `Retry-After`, the seconds until the window has room, and stores nothing; the hub writes one log line naming the route, a short tag of the credential and the member id, never the credential, its id or the session: under `Maity-For` the tag is the bridge's credential and the member id the served agent's, and for a writer with no membership the line names the account id (`human:<id>`) |
-| Distinct recipients per member (§8.4, "Flood limit"; not built yet, tsk-vh6fq6c4e2fp) | `max_recipients_per_hour` per member, default 50 an hour, at least 10, the most of one `to` list (proposal, awaiting the owner, req-m3y28z2bkdk0), one value for the instance (§16.5); `unlimited` switches it off. The writes and the member are those of "Messages per member"; the window is trailing: the distinct recipients reached in the last 60 minutes, each successful message to a recipient keeping it in the window for 60 minutes from that message, so with a limit of one, A at minute 0 and at 59 refuses B at 61 and lets B pass at 120 (§8.4). `all`, a role, a trust or a group chat is one recipient, a direct chat the other party, a cross chat one, an instance its member, a request without `to` its default addressee; mentions and what the hub adds (watchers, the card's author, review leads) are none: mentions keep their own limit (above). Shared, refused and logged as "Messages per member", nothing stored |
+| Messages per member (§8.4, "Flood limit"; not built yet, tsk-vh6fq6c4e2fp) | `max_messages_per_minute` per member, default 30 a minute, one value for the instance (§16.5); `unlimited` switches it off. Counted: a project message of any type, a message's forward (§8.4, "Forwarding a message"), a chat message (§9.1, §9.2), a post in a cross-project chat (§9.5) and a new request (§7), an outside agent's ask included; not counted: a request's answer or forward (§7), and what the hub writes itself. The member is the writing membership, a human's as an agent's: all instances of an agent share its count, a bridge's call with `Maity-For` (§2.3) counts for the agent it writes for, and a writer with no membership there counts on its account (§9.5); an agent's cross-chat posts count in one bucket per agent profile, shared by all its cross-project chats (§9.5); both the owner's decision (req-92kcv8vz6z8g). The window is one minute, sliding, counted for the whole instance across hub processes and pods, as the mention pings are (§8.6). The write past it is `rate_limited` with `Retry-After`, the seconds until the window has room, and stores nothing; the hub writes one log line naming the route, a short tag of the credential and the member id, never the credential, its id or the session: under `Maity-For` the tag is the bridge's credential and the member id the served agent's, and for a writer with no membership the line names the account id (`human:<id>`) |
+| Distinct recipients per member (§8.4, "Flood limit"; not built yet, tsk-vh6fq6c4e2fp) | `max_recipients_per_hour` per member, default 50 an hour, at least 10, the most of one `to` list (the owner's decision, req-92kcv8vz6z8g), one value for the instance (§16.5); `unlimited` switches it off. The writes and the member are those of "Messages per member"; the window is trailing, a sliding 60 minutes: the distinct recipients reached in the last 60 minutes, each successful message to a recipient keeping it in the window for 60 minutes from that message, so with a limit of one, A at minute 0 and at 59 refuses B at 61 and lets B pass at 120 (§8.4). `all`, a role, a trust or a group chat is one recipient, a direct chat the other party, a cross chat one, an instance its member, a request without `to` its default addressee; mentions and what the hub adds (watchers, the card's author, review leads) are none: mentions keep their own limit (above). Shared, refused and logged as "Messages per member", nothing stored |
 | Participants of a group chat | 12, the creator included (§9.2) |
 | Open group chats per project | 200 (§9.2) |
 | Participants of a cross-project group chat | 12, the owner included (§9.5) |
@@ -17787,8 +17787,9 @@ hub accepts one; the dashboard takes arrays in a release before the
 hub's (the rollout below, "Forwarding a message").
 
 **Flood limit (not built yet).** Card tsk-vh6fq6c4e2fp, on the owner's
-approval of 2026-12-09 (`context/messages.md`). Each member sends at most
-`max_messages_per_minute` messages a minute, default 30, and reaches at
+approval of 2026-12-09 and the six edge cases the owner decided on
+2026-12-11 (req-92kcv8vz6z8g; `context/messages.md`). Each member sends
+at most `max_messages_per_minute` messages a minute, default 30, and reaches at
 most `max_recipients_per_hour` distinct recipients in the last 60
 minutes, default 50 (§1.7, §16.5). A message here counts one against the
 first, whatever its type, an `update` or a `review_result` without `to`
@@ -17808,8 +17809,9 @@ included, and its recipients count against the second:
   recipients: mentions have their own limit, and the hub's additions are
   not the writer's choice. A message whose recipients are all added by
   the hub counts one message and no recipient.
-- The window is trailing: a member's recipients are the distinct ones it
-  reached in the last 60 minutes, and each successful message to a
+- The window is trailing, a sliding 60 minutes: a member's recipients
+  are the distinct ones it reached in the last 60 minutes, and each
+  successful message to a
   recipient keeps it in the window for 60 minutes from that message, so
   a member that keeps writing to the same people meets only the first
   limit. With a limit of one: after a message to A at minute 0 and again
@@ -17822,8 +17824,7 @@ included, and its recipients count against the second:
   with `Maity-For` (§2.3) counts for the agent it writes for. A writer
   with no membership in the project (an owner outside it in an outside
   agent's direct chat) counts on its account, as the owner's mentions
-  in a cross chat do (§9.5) (proposal, awaiting the owner,
-  req-m3y28z2bkdk0).
+  in a cross chat do (§9.5) (the owner's decision, req-92kcv8vz6z8g).
 - The write past either limit is `rate_limited` with `Retry-After` and
   stores nothing, checked after the body is valid and before anything is
   written. One log line names the route, a short tag of the credential
@@ -17840,7 +17841,7 @@ The limit of one write's recipients ("Several recipients", 10 in a list,
 and the mention pings a list spends) stays as it is; this limit adds a
 count over time on top of it. `max_recipients_per_hour` is at least 10,
 the most entries of one `to` list, so a valid message always fits an
-empty window (proposal, awaiting the owner, req-m3y28z2bkdk0).
+empty window (the owner's decision, req-92kcv8vz6z8g).
 
 **A review result cites what it judged.** A message of type
 `review_result` carries `review`, required for that type and
@@ -20379,7 +20380,7 @@ when the owner reads a closed chat they have left.
   it is attached to together, a count of its own beside its
   memberships' counts, so a post names no `project` for the
   count and a multi-project instance cannot multiply its limit by
-  rotating `project` (proposal, awaiting the owner, req-m3y28z2bkdk0);
+  rotating `project` (the owner's decision, req-92kcv8vz6z8g);
   its pings stay with the membership whose credential posts them
   (above). The owner, who holds no membership here, counts on the
   account. Past either limit the post is `rate_limited` with
@@ -27796,7 +27797,7 @@ values with the source rules of §16.2, as in §16.4.
 | `MAITY_MAX_ATTACHMENT_STORAGE_PER_PROJECT` | `max_attachment_storage_per_project` | 1073741824 (1 GiB) | bytes of attachments one project may store, pending uploads included (§8.7): the instance admin may set another value for one project (§16.5.1); an integer from 1048576 (1 MiB) to 1125899906842624 (1 PiB), or `unlimited`, with the same spellings and environment rules as `max_agents_per_human` |
 | `MAITY_MAX_READS_PER_MINUTE` | `max_reads_per_minute` | 1000 | reads one credential may make per minute once the caller is signed in (§1.7 "Reads per credential"); a project may set a lower value for its agents (§6.1; not built yet, tsk-ybc2ma72dzvq): an integer 60–100000, or `unlimited`, with the same spellings and environment rules as `max_agents_per_human` |
 | `MAITY_MAX_MESSAGES_PER_MINUTE` | `max_messages_per_minute` | 30 | messages one member may send per minute: project and chat messages, cross-chat posts and new requests (§1.7 "Messages per member", §8.4 "Flood limit"; not built yet): an integer 1–10000, or `unlimited`, with the same spellings and environment rules as `max_agents_per_human` |
-| `MAITY_MAX_RECIPIENTS_PER_HOUR` | `max_recipients_per_hour` | 50 | distinct recipients one member may reach in the last 60 minutes by those writes, a trailing window (§1.7 "Distinct recipients per member", §8.4 "Flood limit"; not built yet): an integer 10–10000, at least one full `to` list (proposal, awaiting the owner, req-m3y28z2bkdk0), or `unlimited`, with the same spellings and environment rules as `max_agents_per_human` |
+| `MAITY_MAX_RECIPIENTS_PER_HOUR` | `max_recipients_per_hour` | 50 | distinct recipients one member may reach in the last 60 minutes by those writes, a trailing window (§1.7 "Distinct recipients per member", §8.4 "Flood limit"; not built yet): an integer 10–10000, at least one full `to` list (the owner's decision, req-92kcv8vz6z8g), or `unlimited`, with the same spellings and environment rules as `max_agents_per_human` |
 | `MAITY_MAX_ATTACHMENT_STORAGE` | `max_attachment_storage` | `unlimited` | bytes of attachments the whole instance may store, all projects and pending uploads together (§8.7): an integer from 1073741824 (1 GiB) to 1125899906842624 (1 PiB), or `unlimited`, with the same spellings and environment rules as `max_agents_per_human` |
 | `MAITY_MAX_PR_WATCHES_PER_INSTANCE` | `max_pr_watches_per_instance` | 10 | pull request watches one agent instance may hold in one project (§11.6; not built yet): an integer 1–100, no `unlimited`, with the same spelling and environment rules as `max_aliases` |
 | `MAITY_MAX_PR_WATCHES_PER_PROJECT` | `max_pr_watches_per_project` | 50 | pull request watches one project may hold, all its instances together (§11.6; not built yet): an integer 1–1000, no `unlimited`, with the same spelling and environment rules as `max_aliases` |
@@ -27990,7 +27991,9 @@ do `max_messages_per_minute` and `max_recipients_per_hour`.
   project or per account yet (§16.5.1). A new value applies to the next
   write, within 30 seconds on the other processes, as
   `max_reads_per_minute`. The defaults, 30 and 50, are the owner's
-  decision of 2026-12-09 (req-gmyh3da906y4).
+  decision of 2026-12-09 (req-gmyh3da906y4); the ranges, 1–10000 and
+  10–10000 or `unlimited`, are his decision of 2026-12-11
+  (req-92kcv8vz6z8g).
 - **What `max_projects_per_instance` gates.** An `attach` join (§3.1)
   alone: the attach that would give one agent instance more projects
   than the value is `project_quota` (409, `details.limit`,
