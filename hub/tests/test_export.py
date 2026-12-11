@@ -162,6 +162,32 @@ def test_no_secret_in_it(owner: flow.Human, make_client: ClientFactory, migrated
     assert [m["project"] for m in profile["memberships"]] == ["maintainer/maity"]
 
 
+def test_a_gitlab_project_token_the_owner_set_stays_out(
+    owner: flow.Human, migrated: Engine
+) -> None:
+    """A GitLab project's token is a credential (§17.4.1, §2.9): neither the token, its sealed
+    bytes nor its row reach the export of the human who set it."""
+    now = clock.now()
+    with migrated.begin() as conn:
+        project_id = conn.execute(select(t.project.c.id)).scalar_one()
+        conn.execute(
+            insert(t.forge_project_token).values(
+                project_id=project_id,
+                url="https://gitlab.example/acme/widget",
+                token_sealed=b"sealed-project-token-bytes",
+                set_by=owner.id,
+                set_at=now,
+                checked_at=now,
+                scopes=["read_api"],
+                last_result="ok",
+            )
+        )
+    body = export(owner).text
+    assert "sealed-project-token-bytes" not in body
+    assert "forge_project_token" not in body and "read_api" not in body
+    assert "gitlab.example" not in body  # the row's URL: the project has none of its own here
+
+
 def test_what_they_wrote(owner: flow.Human, colleague: flow.Human) -> None:
     mine = card(colleague, "Colleague's card", "Colleague's body")
     theirs = card(owner, "Owner's card", "Owner's secret plan")

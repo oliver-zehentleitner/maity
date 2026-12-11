@@ -105,6 +105,7 @@ from maity_hub.routes import (
     device_codes,
     email_sign_in,
     forge_links,
+    forge_token,
     forge_webhook,
     joins,
     jour_fixe,
@@ -664,6 +665,7 @@ def create_app(
     app.include_router(preferences.router, prefix=prefix)
     app.include_router(jour_fixe.router, prefix=prefix)
     app.include_router(forge_webhook.router, prefix=prefix)
+    app.include_router(forge_token.router, prefix=prefix)
     app.include_router(joins.page_router)  # /join/{token}, before the app shell
     app.include_router(runners.page_router)  # /r/{token}, likewise
     app.include_router(email_sign_in.router, prefix=prefix)

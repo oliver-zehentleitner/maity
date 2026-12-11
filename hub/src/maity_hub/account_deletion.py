@@ -34,6 +34,7 @@ from maity_hub import (
     chat_access_history,
     clock,
     contacts,
+    forge_project_tokens,
     invitations,
     namespace,
     orgs,
@@ -254,6 +255,7 @@ def _projects_to_lock(conn: Connection, human_id: str) -> list[str]:
     found.update(
         _ids(conn, select(t.project.c.id).where(t.project.c.repository_confirmed_by == human_id))
     )
+    found.update(forge_project_tokens.set_by_human(conn, human_id))
     found.update(
         _ids(
             conn,
@@ -702,6 +704,17 @@ def _forget_confirmations(conn: Connection, human_id: str) -> None:
             .values(repository_owner_confirmed=False, repository_confirmed_by=None)
         )
         wakeups.forget_repository_everywhere(conn, project_id)
+    # The GitLab tokens it set go with it (§2.9, §17.4.1): a credential the account gave, which
+    # no read may use any more, as a token counts only for the human named in `confirmed_by`.
+    for project_id in forge_project_tokens.set_by_human(conn, human_id):
+        lock_project(conn, project_id)
+        conn.execute(
+            delete(t.forge_project_token).where(
+                t.forge_project_token.c.project_id == project_id,
+                t.forge_project_token.c.set_by == human_id,
+            )
+        )
+        forge_project_tokens.changed(conn, project_id, "removed", HUB, human_id)
 
 
 def _end_access(conn: Connection, hub: Settings, human_id: str) -> None:

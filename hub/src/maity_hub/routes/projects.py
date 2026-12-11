@@ -27,6 +27,7 @@ from maity_hub import (
     contract_text,
     forge,
     forge_access,
+    forge_project_tokens,
     handles,
     idempotency,
     images,
@@ -1537,6 +1538,8 @@ def patch_project(
                 # repository's are read afresh.
                 images.forget_forge(conn, project.id)
                 wakeups.forget_repository_everywhere(conn, project.id)
+                # A GitLab token is bound to the URL it was checked for (§17.4.1).
+                forge_project_tokens.unbind(conn, project.id, actor, mine.principal_id)
             # whether the probe can observe it changed
             releases.recheck(conn, project.id, reader_of(request))
         if state_changes:

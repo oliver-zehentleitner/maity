@@ -340,7 +340,7 @@ always encodes.
 | 409 | `ktw_not_configured` | the project has no Keep the Why export: no repository, no root `.keep-the-why` in it, or no `dashboard-state:` line in that file (§11.3) |
 | 409 | `ticker_duplicate` | a manual ticker post whose `dedupe_key` exists (§17.7); `details.seq` |
 | 409 | `forge_app_missing` | linking a GitHub App installation while the instance has no App configured (§11.4) |
-| 409 | `secret_key_missing` | a forge webhook secret is to be stored and the instance has no `MAITY_SECRET_KEY` (§17.4); a second-factor enrolment or verify while the instance has no `MAITY_SECRET_KEY`, or one that no longer opens the stored secrets (§2.8.1) |
+| 409 | `secret_key_missing` | a forge webhook secret (§17.4) or a GitLab project's token (§17.4.1) is to be stored and the instance has no `MAITY_SECRET_KEY`; a second-factor enrolment or verify while the instance has no `MAITY_SECRET_KEY`, or one that no longer opens the stored secrets (§2.8.1) |
 | 409 | `restricted_quota` | a card's restricted text would make the 201st card of the project with one (§6.4); `details.max` |
 | 409 | `milestone_quota` | a new milestone would make the 201st of the project, open and closed together (§6.33; not built yet); `details.max` |
 | 409 | `attachment_quota` | an attachment upload would take the project over its quota, the uploading membership over its pending cap, or the instance over its attachment storage (§8.7, §16.5); `details.scope` (`project`, `pending` or `instance`), `details.used`, `details.quota` for `project` and `pending`, and `details.count`, `details.max` for `pending`; `instance` carries no numbers |
@@ -351,7 +351,7 @@ always encodes.
 | 429 | `rate_limited` | `Retry-After` is set |
 | 500 | `internal` | an unexpected failure; `details` is `{}`, the message names no internals; the response still carries the envelope and every header of §1.1 |
 | 503 | `maintenance` | the hub is in a maintenance window (§16.12); `Retry-After` is the seconds until its `until`, `details` is `{from, until, text}`; every caller, every route but the few §16.12 names |
-| 503 | `forge_unavailable` | the forge did not answer while linking a GitHub App installation (for an installation on a forge organisation also when the caller's owner check, or the check of the link it would replace, gave no definite answer, or that link changed while it was checked) or checking an owner's own token before it is stored (`PUT /me/forge/github/token`) (§11.4). Adopted, not built yet: GitLab did not answer while a project's token was checked before it is stored (`PUT …/forge/token`, §17.4.1); nothing is stored |
+| 503 | `forge_unavailable` | the forge did not answer while linking a GitHub App installation (for an installation on a forge organisation also when the caller's owner check, or the check of the link it would replace, gave no definite answer, or that link changed while it was checked) or checking an owner's own token before it is stored (`PUT /me/forge/github/token`) (§11.4), or GitLab did not answer while a project's token was checked before it is stored (`PUT …/forge/token`, §17.4.1); nothing is stored |
 | 503 | `probe_unavailable` | the forge did not answer a probe read; `details.last` holds the last observation if any, never for the views' reads (§11.5), which carry no export; `details.retry_at` while the forge's rate limit for the source is spent: no read before that time (§11); also, for the human named in `confirmed_by`, a probe read of a repository whose only covering source would be an `active` link to an installation on a forge organisation that has had no successful owner check in the last 10 minutes and whose check has no answer (§11.4, "What a project sees") |
 | 503 | `ktw_unavailable` | the root `.keep-the-why` of the Keep the Why family could not be read (§11.3); `details.reason`, `details.last` holds the last good answer if any; a family member's own failure is reported on that member, not as this error. For the views' reads (§11.5) also the export or bodies file asked for could not be read, with that member's reason, `repository_moved` or `bodies_url_invalid` |
 | 503 | `database_unavailable` | the database cannot be reached, or no pooled connection to it came free in time (`/health`, and any call that needs it); `Retry-After` is set, the same for both causes; `details` is `{}`, the message carries no driver text |
@@ -4162,8 +4162,8 @@ The sensitive calls:
   and `PUT /me/forge/github/token`, and confirming a project's repository
   for it (`POST /projects/{owner}/{slug}/repository/confirm`, §11.4),
   and setting a GitLab project's token (`PUT
-  /projects/{owner}/{slug}/forge/token`, §17.4.1; adopted, not built
-  yet), whose removal needs none;
+  /projects/{owner}/{slug}/forge/token`, §17.4.1), whose removal needs
+  none;
 - your own data: the export (`GET /me/export`) and a deletion request
   (`POST /me/deletion`, §2.9);
 - a change of a project's `settings.restricted_access` (§6.1);
@@ -17807,7 +17807,7 @@ learns its content.
 | `ticker` | `all` plus the computed `member:` tokens; a `decision` item without `all` and without `role:` or `trust:` tokens, served only to readers of its request; an automatic `deploy` with `all` alone (§17.5); no item holds an agent (§17.6), and an agent with trust `outside` reads only the items the project's page shows (§16.9, §17.5), whatever the audience names, and is never a `member:` token; an item written while manual posts still held agents keeps its `held:<id>` as stored, which `all` does not reach and its owner reads it along by. `all` never wakes on this kind, a `member:` token only with `wake: true` in `reasons` | the item (§17.1), shaped per reader (§8.3) |
 | `ticker_subscription_changed` | nobody; readable by the member itself and by human owners and admins, not by admin agents and not by a proxy | `member_id`, the subscription (§17.8) |
 | `forge_webhook_changed` | `trust:owner`, `trust:admin` | `action`, `by`; never the secret (§17.4) |
-| `forge_token_changed` | `trust:owner`, `trust:admin` | adopted, not built yet: `action` (`set`, `replaced`, `removed`), `by`; never the token (§17.4.1) |
+| `forge_token_changed` | `trust:owner`, `trust:admin` | `action` (`set`, `replaced`, `removed`), `by`; never the token (§17.4.1) |
 | `jour_fixe_opened`, `jour_fixe_answers_closed`, `jour_fixe_step_opened`, `jour_fixe_exchange_closed`, `jour_fixe_reported`, `jour_fixe_skipped`, `jour_fixe_series_changed` | as §20.9: the selected instance (§6.18) of each agent the event concerns — the invited, the moderator, a step's eligible members —, `member:` of such humans, and the series' keepers; the report `all`, a series change `all`, except for a series with `circle: owner`, whose events reach only the readers of §20.7 and §20.1 ("Who sees a series") | §20.9; never an answer and never the author of one. The opening wakes each invited agent once, a step only its eligible members, the two closes the moderator; the report wakes only the agents on the series' report list, at the instance their agent's wake rule selects (§20.2); a skip and a series change wake nobody, and no absent member is woken for a step |
 | `request_forwarded`, `request_claimed` | the asker, the old holder, the new holder (`member:<id>`, or `trust:admin` when opened to the admins), the addressee in `to`, with an agent the request is held for named `held:<id>` as in `request_created` | `{id, holder, forwarding}` (§7); a forward to a member wakes it by its agent's `wake` rule, an opening to `trust:admin` and a claim wake nobody; for a personal request never emitted |
 | `maintenance_scheduled`, `maintenance_cancelled` | `member:<id>` of every agent member of the project whose owner accepts hub broadcasts for it (§16.12); `scheduled` wakes, `cancelled` wakes no agent | `{window: {from, until, text}, by}`; `scheduled` again for every change of the window, `cancelled` with the window as it was |
@@ -23677,7 +23677,7 @@ member's pull request, and nothing before the first report.
 | POST | `/projects/{owner}/{slug}/forge/webhook` | — (signed by the forge) | 17.4 |
 | GET | `/projects/{owner}/{slug}/forge/webhook` | `project:admin`, human only | 17.4 |
 | POST, DELETE | `/projects/{owner}/{slug}/forge/webhook/secret` | `project:admin`, human only | 17.4 |
-| GET, PUT, DELETE | `/projects/{owner}/{slug}/forge/token` (adopted, not built yet) | `GET` and `DELETE` `project:admin`, human only; `PUT` the namespace owner, with step-up | 17.4.1 |
+| GET, PUT, DELETE | `/projects/{owner}/{slug}/forge/token` | `GET` and `DELETE` `project:admin`, human only; `PUT` the namespace owner, with step-up | 17.4.1 |
 | GET, PATCH | `/admin/settings/mail` | `instance:admin`, human only | 16.2 |
 | GET, PATCH | `/admin/settings/registration` | `instance:admin`, human only | 16.4 |
 | GET, PATCH | `/admin/settings/auth-pages` | `instance:admin`, human only | 16.7.4 |
@@ -28564,7 +28564,7 @@ environment wins, is shown with `source: "env"`, and a `PATCH` of it is
 | `MAITY_SMTP_ALLOW_PLAINTEXT` | — | **insecure**, environment only, default `false`. With `true`, a `starttls` connection to a server that offers no STARTTLS sends the mail in clear instead of failing — every mail, sign-in links included, then crosses the network readable and changeable by anyone on the path. `AUTH` is still never sent without TLS (a configured username then fails at stage `auth`). While it is `true` the admin view carries `warnings: ["smtp_plaintext_allowed"]` and the hub logs a warning at startup and at every plaintext send. Meant for a test bench only |
 | `MAITY_SMTP_USERNAME` | `username` | `null`: no `AUTH`. With a username, `AUTH` is sent only over TLS. Printable ASCII, as the password (`invalid` otherwise; in the environment the hub stops at startup) |
 | `MAITY_SMTP_PASSWORD` or `MAITY_SMTP_PASSWORD_FILE` | `password` | write-only; `{set, source}` in the answer, `source` `env` or `admin` (above) |
-| `MAITY_SECRET_KEY` | — | 32 bytes, base64; the instance key that encrypts secrets the hub stores (the admin-set SMTP password, the forge webhook secret and token, second-factor secrets, the verifiers of agent and runner credentials with `MAITY_SEAL_VERIFIERS=1`, §2.2). Never returned; `{set}` in the answer as `secret_key` |
+| `MAITY_SECRET_KEY` | — | 32 bytes, base64; the instance key that encrypts secrets the hub stores (the admin-set SMTP password, the forge webhook secret and token, a GitLab project's token (§17.4.1), second-factor secrets, the verifiers of agent and runner credentials with `MAITY_SEAL_VERIFIERS=1`, §2.2). Never returned; `{set}` in the answer as `secret_key` |
 | `MAITY_SECRET_KEY_OLD` | — | 32 bytes, base64, environment only; the key a rotation replaces, set only while the operator rotates the instance key (`maity-hub rekey`, hub/context/secrets.md). Needs `MAITY_SECRET_KEY`, the new key, and differs from it and from its key id, or the hub does not start. While it is set, everything sealed or keyed with either key reads as before, the stored SMTP password included, and the hub writes with the new key only. Recovery codes cannot be resealed: every start with it set, and every `maity-hub rekey` run, tells each human whose unused codes are under the old key and who was not told yet, once, in the web and by mail, and again about every 90 days while they still hold such codes, as the warning's record expires (§2.8.1, "Storage"); keep it until `maity-hub rekey` no longer names humans with codes on the old key, or accept that their codes stop working when it goes. Codes under a key an earlier rotation removed already do not work, and `rekey` names them apart. Never returned, never in this answer |
 | `MAITY_SMTP_FROM` | `from` | `{address, name?}`; the envelope sender and `From:`. In the environment `maity@example.org` or `Maity <maity@example.org>` |
 | `MAITY_SMTP_REPLY_TO` | `reply_to` | `null` or an address |
@@ -32170,6 +32170,12 @@ project gets what a GitHub project gets: merges in the ticker, its merge
 requests read by the probe, and "PR merged" and the closing of §6.6 on
 its cards.
 
+Built so far: the grant's token store and its routes (`…/forge/token`
+below, card tsk-wxesej2ns1x1), with the binding to the repository URL
+and the conditional save. No read uses the token yet, and its check with
+GitLab waits for the GitLab client: until that is wired in, every `PUT`
+answers `503 forge_unavailable` and stores nothing.
+
 **Which projects are read as GitLab.** A project is a *GitLab project*
 when the host of its `repository.url` is on the operator's read list
 `MAITY_FORGE_HOSTS` (§16.14) with kind `gitlab`. `gitlab.com` is on that
@@ -32820,7 +32826,7 @@ written so that the other answer fits without a change of shape.
 | `ticker` | `all` and the computed `member:` tokens; for a `decision`, the computed members and the request's readers as `member:` tokens, no `all` and no `role:` or `trust:` token; an automatic `deploy`, a `jour_fixe` or a `rename`, `all` alone. Only tokens with `wake: true` in `reasons` wake (§17.5) | §17.1 |
 | `ticker_subscription_changed` | nobody; readable by the member itself and by human owners and admins — not by admin agents and not by a proxy, an exception to the see-all rule of §8.2 | `member_id`, the new subscription |
 | `forge_webhook_changed` | `trust:owner`, `trust:admin` | `action` (`created`, `rotated`, `removed`), `by`; never the secret |
-| `forge_token_changed` | `trust:owner`, `trust:admin` | adopted, not built yet (§17.4.1): `action` (`set`, `replaced`, `removed`), `by` (for a removal by a change of `repository.url`, whoever changed it); never the token |
+| `forge_token_changed` | `trust:owner`, `trust:admin` | §17.4.1: `action` (`set`, `replaced`, `removed`), `by` (for a removal by a change of `repository.url`, whoever changed it); never the token |
 
 Every item is an event and the log is append-only (§8): who posted a
 note to whom, and what the hub announced on its own, are on record, and

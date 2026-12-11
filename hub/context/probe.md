@@ -999,3 +999,99 @@ then stop the mint that renews it. Leaving the App's calls outside the budget
 as before: the hub's count of what is left stays wrong. A typed reader
 interface (`Protocol`) for the GitLab client now: left to the card that
 builds that client.
+
+## A GitLab project's token is checked through a stand-in until the GitLab client lands
+
+**Id:** PENDING-UUID-1
+**Type:** workaround
+**Status:** active
+**Evidence:** confirmed
+**Source:** the lead's order for card tsk-wxesej2ns1x1 (GitLab 3/8), 2026-12-11: build against a stub of card 2's client, which is built in parallel
+**Revisit when:** the GitLab client (`maity_hub.gitlab`, GitLab 2/8) is on main
+
+`PUT …/forge/token` (§17.4.1) asks GitLab about the token through one
+function, `gitlab_stub.read_token`, and one answer shape, `TokenRead`:
+the token's scopes, expiry and state, whose token it is, the project's id
+at the checked path and the token's numeric access level there. Judging
+that answer (`forge_project_tokens.judge`) is the store's; how GitLab is
+asked is the client's. Until the client is wired in, `read_token` raises
+`ForgeUnavailableError`, so every `PUT` answers `503 forge_unavailable`
+and stores nothing.
+
+**Reason:** the token store and the client were ordered in parallel, and
+the store's refusals, the conditional save and the URL binding can be
+built and tested without a live GitLab. The one place they meet is kept
+to a function and a dataclass, so wiring the client changes that
+function's body and nothing in the store.
+
+**Rejected alternatives:**
+- Writing the three GitLab reads into the store now: they are the client
+  card's work (its transport, redirects, host rule, budget), and two
+  copies would drift.
+- A stand-in that accepts every token until the client lands: a token
+  would be stored that GitLab never checked, the one thing §17.4.1 rules
+  out ("checked against GitLab before anything is stored").
+
+## The token's save compares the URL and the owner under the project's lock, after the GitLab check
+
+**Id:** PENDING-UUID-2
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-wxesej2ns1x1 (compare-and-set save, the advisory re-check inside the save transaction); docs/api.md §17.4.1
+**Revisit when:** a project gains a version counter that every writer of `repository.url` and the namespace owner moves
+
+`PUT` reads, in a first short transaction, the project's `repository.url`
+and namespace owner and who the caller is, then asks GitLab with no
+connection held, then saves in a second transaction. That one takes the
+organisation's row (for an organisation's project) and then the
+project's lock, and stores only while the URL and the owner are still
+the ones the first read found and, for an organisation's project, the
+caller is still one of its owners. Otherwise it answers
+`409 repository_changed` (or `org_role`), stores nothing and emits no
+event. The comparison is by value. A URL that is changed and changed
+back during the check is stored with the token checked for it, which is
+the URL and owner the token was checked for.
+
+**Reason:** the forge is never read while a database connection or a
+lock is held (`forge_access`, the source choice). The contract's
+condition is the URL and the owner, so comparing them is the
+condition itself, not a stand-in for it.
+
+**Rejected alternatives** (inferred from the work they would take, not
+argued with anyone):
+- Holding the project's lock across the GitLab check: every write to the
+  project would wait up to the forge's deadline, and the hub reads no
+  forge under a lock.
+- A version column on the project, moved by every write of the URL or
+  the owner: a migration of `project` and a change at every writer, to
+  refuse only the changed-and-back case, which stores a correctly
+  checked token anyway.
+
+## An access level the hub does not list refuses the token, and only fixed names reach `details.role`
+
+**Id:** PENDING-UUID-3
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-wxesej2ns1x1 (the advisory: a fixed allowlist of lowercase role names, never an upstream string); docs/api.md §17.4.1
+**Revisit when:** GitLab adds an access level at or above Reporter
+
+`forge_project_tokens.ROLES` maps GitLab's numeric access levels (0, 5,
+10, 15, 20, 30, 40, 50) to the lowercase names `details.role` may carry.
+A token is taken at a listed level of 20 (Reporter) or higher. A level
+not in the list, or none, is refused as `rejected` with `details.role:
+"unknown"`, whatever its number. The checks run in a fixed order:
+whose token it is (`not_a_project_token`), then active and `read_api`
+(`rejected`), then any further scope (`too_broad`), then the role.
+
+**Reason:** the token is a credential the hub keeps, so a level it does
+not know fails closed rather than being taken because its number is
+high. No string from GitLab reaches an answer.
+
+**Rejected alternatives:**
+- Accepting every level of 20 or higher, listed or not: an unknown
+  level's meaning is not known, and taking it is the open side of the
+  check.
+- Forwarding GitLab's own role name: the advisory rules it out, and an
+  upstream string in an answer is text the hub does not control.

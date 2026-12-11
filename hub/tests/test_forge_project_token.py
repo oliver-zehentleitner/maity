@@ -1,0 +1,643 @@
+"""docs/api.md §17.4.1, "The grant": a GitLab project's access token, `GET`, `PUT` and `DELETE
+…/forge/token`, the conditional save, the binding to the repository URL, and what a read may
+use. GitLab itself is the stand-in `gitlab_stub.read_token`, faked here by `GitLab`."""
+
+from __future__ import annotations
+
+import base64
+import json
+from dataclasses import replace
+from datetime import date
+from typing import Any
+
+import pytest
+from sqlalchemy import Engine, select, update
+
+from maity_hub import (
+    account_deletion,
+    events,
+    forge,
+    forge_project_tokens,
+    gitlab_stub,
+    project_names,
+    secretbox,
+)
+from maity_hub import tables as t
+from maity_hub.config import Settings
+from tests import factory, flow
+from tests.conftest import ClientFactory
+from tests.test_orgs import team
+from tests.test_two_factor import Clock, code_now, enrol
+from tests.test_two_factor import moment as moment  # noqa: F401  (the clock fixture)
+
+KEY = secretbox.parse_key(base64.b64encode(b"g" * 32).decode())
+OTHER_KEY = bytes(range(32))
+HOST = "gitlab.example"
+URL = f"https://{HOST}/acme/widget"
+PROJECT = "/projects/maintainer/maity"
+TOKEN_PATH = f"{PROJECT}/forge/token"
+TOKEN = "glpat-the-secret-token-value"
+GITLAB_ID = 4711
+UNCONFIGURED = {
+    "configured": False,
+    "url": None,
+    "set_at": None,
+    "set_by": None,
+    "expires_at": None,
+    "scopes": None,
+    "last_result": None,
+}
+
+
+@pytest.fixture
+def settings(settings: Settings, request: pytest.FixtureRequest) -> Settings:
+    """A hub that lists `gitlab.example` as GitLab and has an instance key, unless the test
+    asks for `no_key`."""
+    key = None if "no_key" in request.fixturenames else KEY
+    return replace(settings, secret_key=key, forge_hosts=((HOST, "gitlab"),))
+
+
+@pytest.fixture
+def no_key() -> None:
+    """The instance has no MAITY_SECRET_KEY."""
+
+
+def read(**changes: Any) -> gitlab_stub.TokenRead:
+    """What GitLab says of an acceptable token: this project's own, Reporter, `read_api`."""
+    values: dict[str, Any] = {
+        "scopes": ("read_api",),
+        "expires_at": date(2027, 6, 30),
+        "active": True,
+        "kind": "project",
+        "token_project_id": GITLAB_ID,
+        "project_id": GITLAB_ID,
+        "access_level": 20,
+    }
+    values.update(changes)
+    return gitlab_stub.TokenRead(**values)
+
+
+class GitLab:
+    """`gitlab_stub.read_token`, answering `answer` (a `TokenRead`, or an exception to raise)
+    and recording every (host, path, token) it was asked with. `during` runs inside the read,
+    while no connection of the request is held: a change that lands during the check."""
+
+    def __init__(self) -> None:
+        self.answer: Any = read()
+        self.asked: list[tuple[str, str, str]] = []
+        self.during: Any = None
+
+    def __call__(self, host: str, path: str, token: str) -> gitlab_stub.TokenRead:
+        self.asked.append((host, path, token))
+        if self.during is not None:
+            self.during()
+        if isinstance(self.answer, BaseException):
+            raise self.answer
+        answer: gitlab_stub.TokenRead = self.answer
+        return answer
+
+
+@pytest.fixture
+def gitlab(monkeypatch: pytest.MonkeyPatch) -> GitLab:
+    fake = GitLab()
+    monkeypatch.setattr(gitlab_stub, "read_token", fake)
+    return fake
+
+
+@pytest.fixture
+def owner(make_client: ClientFactory, migrated: Engine) -> flow.Human:
+    owner = flow.human(make_client, migrated)
+    flow.project(owner, "maity", repository={"url": URL})
+    return owner
+
+
+def put(who: flow.Human, token: str = TOKEN, url: str = URL, path: str = TOKEN_PATH) -> Any:
+    return who.client.put(
+        f"/api/v1{path}", json={"token": token, "url": url}, headers={"X-CSRF-Token": who.csrf}
+    )
+
+
+def project_row(engine: Engine, slug: str = "maity") -> Any:
+    with engine.connect() as conn:
+        return conn.execute(select(t.project).where(t.project.c.slug == slug)).one()
+
+
+def stored(engine: Engine) -> list[Any]:
+    with engine.connect() as conn:
+        return list(conn.execute(select(t.forge_project_token)).all())
+
+
+def token_events(who: flow.Human, project: str = PROJECT) -> list[dict[str, Any]]:
+    items = who.get(f"{project}/events", params={"limit": 200}).json()["items"]
+    return [e["payload"] for e in items if e["kind"] == "forge_token_changed"]
+
+
+def refusal(response: Any) -> tuple[int, str, dict[str, Any]]:
+    error = response.json()["error"]
+    return response.status_code, error["code"], error["details"]
+
+
+# --- GET ------------------------------------------------------------------------------------
+
+
+def test_an_unconfigured_project_answers_every_field_null(owner: flow.Human) -> None:
+    answer = owner.get(TOKEN_PATH)
+    assert answer.status_code == 200, answer.text
+    assert answer.json() == UNCONFIGURED
+
+
+def test_no_agent_and_no_member_without_project_admin_reads_it(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine
+) -> None:
+    admin_agent = flow.agent(make_client, owner, trust="admin", role="coder")
+    assert admin_agent.get(TOKEN_PATH).status_code == 403
+    member = flow.human(make_client, migrated, "colleague")
+    factory.membership(migrated, project_row(migrated).id, "member", human_id=member.id)
+    assert member.get(TOKEN_PATH).status_code == 403
+
+
+# --- PUT: a token taken ---------------------------------------------------------------------
+
+
+def test_a_token_is_checked_at_the_urls_host_sealed_and_never_shown(
+    owner: flow.Human, gitlab: GitLab, migrated: Engine
+) -> None:
+    answer = put(owner)
+    assert answer.status_code == 200, answer.text
+    body = answer.json()
+    assert TOKEN not in answer.text
+    assert body["set_at"]
+    assert {k: v for k, v in body.items() if k != "set_at"} == {
+        "configured": True,
+        "url": URL,
+        "set_by": {"id": owner.id, "handle": "maintainer"},
+        "expires_at": "2027-06-30",
+        "scopes": ["read_api"],
+        "last_result": "ok",
+    }
+    # Every request of the check went to the host the owner saw, for the project's path.
+    assert gitlab.asked == [(HOST, "acme/widget", TOKEN)]
+    assert owner.get(TOKEN_PATH).json() == body
+    [row] = stored(migrated)
+    assert TOKEN.encode() not in row.token_sealed
+    assert KEY is not None
+    opened = secretbox.open_sealed(KEY, f"forge_project_token:{row.project_id}", row.token_sealed)
+    assert opened == TOKEN.encode()
+    assert token_events(owner) == [{"action": "set", "by": owner.id}]
+    assert TOKEN not in json.dumps(owner.get(f"{PROJECT}/events").json())
+
+
+def test_a_second_token_replaces_the_first(owner: flow.Human, gitlab: GitLab) -> None:
+    assert put(owner).status_code == 200
+    assert put(owner, "glpat-a-second-token").status_code == 200
+    assert gitlab.asked[-1][2] == "glpat-a-second-token"
+    assert [e["action"] for e in token_events(owner)] == ["set", "replaced"]
+
+
+@pytest.mark.parametrize(
+    ("level", "name"), [(20, "reporter"), (30, "developer"), (40, "maintainer"), (50, "owner")]
+)
+def test_reporter_and_every_higher_role_is_taken(
+    owner: flow.Human, gitlab: GitLab, level: int, name: str
+) -> None:
+    gitlab.answer = read(access_level=level)
+    assert put(owner).status_code == 200, name
+
+
+def test_a_url_differing_only_as_creation_stores_one_is_the_same(
+    owner: flow.Human, gitlab: GitLab
+) -> None:
+    assert put(owner, url="https://GITLAB.example/acme/widget.git/").status_code == 200
+
+
+# --- PUT: refusals, nothing stored ----------------------------------------------------------
+
+
+def _nothing_stored(owner: flow.Human, migrated: Engine) -> None:
+    assert stored(migrated) == []
+    assert token_events(owner) == []
+    assert owner.get(TOKEN_PATH).json() == UNCONFIGURED
+
+
+@pytest.mark.parametrize(
+    ("answer", "fields", "role"),
+    [
+        (gitlab_stub.TokenRefusedError(), {"token": "rejected"}, None),
+        (read(active=False), {"token": "rejected"}, None),
+        (read(scopes=("read_repository",)), {"token": "rejected"}, None),
+        (read(scopes=()), {"token": "rejected"}, None),
+        (read(scopes=("read_api", "api")), {"token": "too_broad"}, None),
+        (read(scopes=("read_api", "write_repository")), {"token": "too_broad"}, None),
+        (read(access_level=10), {"token": "rejected"}, "guest"),
+        (read(access_level=15), {"token": "rejected"}, "planner"),
+        (read(access_level=5), {"token": "rejected"}, "minimal_access"),
+        (read(access_level=0), {"token": "rejected"}, "no_access"),
+        (read(access_level=25), {"token": "rejected"}, "unknown"),
+        (read(access_level=None), {"token": "rejected"}, "unknown"),
+        (read(kind="group", token_project_id=None), {"token": "not_a_project_token"}, None),
+        (read(kind="personal", token_project_id=None), {"token": "not_a_project_token"}, None),
+        (read(token_project_id=99), {"token": "not_a_project_token"}, None),
+        (read(kind="project", project_id=None), {"token": "not_a_project_token"}, None),
+    ],
+    ids=[
+        "refused", "inactive", "no read_api", "no scope", "api beside", "write beside", "guest",
+        "planner", "minimal access", "no access", "unknown level", "no level", "group token",
+        "personal token", "another project's", "no project id",
+    ],
+)  # fmt: skip
+def test_a_token_gitlab_refuses_or_the_hub_does_not_take_is_invalid_and_not_stored(
+    owner: flow.Human,
+    gitlab: GitLab,
+    migrated: Engine,
+    answer: Any,
+    fields: dict[str, str],
+    role: str | None,
+) -> None:
+    gitlab.answer = answer
+    refused = put(owner)
+    status, code, details = refusal(refused)
+    assert (status, code, details["fields"]) == (400, "invalid", fields)
+    assert details.get("role") == role
+    assert TOKEN not in refused.text
+    _nothing_stored(owner, migrated)
+
+
+def test_a_role_never_carries_a_string_of_gitlabs(owner: flow.Human, gitlab: GitLab) -> None:
+    """`details.role` comes from the hub's own list by the numeric level, whatever else GitLab
+    said: a level it does not list reads `unknown`."""
+    assert set(forge_project_tokens.ROLES.values()) >= {"guest", "planner", "minimal_access"}
+    assert all(name == name.lower() for name in forge_project_tokens.ROLES.values())
+    gitlab.answer = read(access_level=11)
+    assert refusal(put(owner))[2]["role"] == "unknown"
+
+
+def test_gitlab_not_answering_is_forge_unavailable(
+    owner: flow.Human, gitlab: GitLab, migrated: Engine
+) -> None:
+    gitlab.answer = forge.ForgeUnavailableError("timed out")
+    assert refusal(put(owner))[:2] == (503, "forge_unavailable")
+    _nothing_stored(owner, migrated)
+
+
+def test_without_the_client_wired_gitlab_never_answers(owner: flow.Human, migrated: Engine) -> None:
+    """The stand-in itself, until the GitLab client lands: no token is ever stored unchecked."""
+    assert refusal(put(owner))[:2] == (503, "forge_unavailable")
+    _nothing_stored(owner, migrated)
+
+
+@pytest.mark.parametrize(
+    "url", [URL + "-other", "https://gitlab.example/acme/other", "https://evil.example/acme/widget"]
+)
+def test_another_url_than_the_projects_is_repository_changed_before_gitlab_is_asked(
+    owner: flow.Human, gitlab: GitLab, migrated: Engine, url: str
+) -> None:
+    assert refusal(put(owner, url=url)) == (
+        409,
+        "conflict",
+        {"reason": "repository_changed", "url": URL},
+    )
+    assert gitlab.asked == []
+    _nothing_stored(owner, migrated)
+
+
+def test_a_project_without_a_repository_is_repository_changed(
+    make_client: ClientFactory, migrated: Engine, gitlab: GitLab
+) -> None:
+    owner = flow.human(make_client, migrated)
+    flow.project(owner, "maity")
+    assert refusal(put(owner)) == (409, "conflict", {"reason": "repository_changed", "url": None})
+    assert gitlab.asked == []
+
+
+@pytest.mark.parametrize(
+    ("url", "reason"),
+    [
+        ("https://github.com/acme/widget", "forge_not_gitlab"),
+        ("https://gitea.example/acme/widget", "forge_not_gitlab"),
+        ("https://gitlab.other.example/acme/widget", "host_not_listed"),
+    ],
+)
+def test_a_project_the_hub_does_not_read_as_gitlab_is_probe_not_configured(
+    make_client: ClientFactory, migrated: Engine, gitlab: GitLab, url: str, reason: str
+) -> None:
+    owner = flow.human(make_client, migrated)
+    flow.project(owner, "maity", repository={"url": url})
+    assert refusal(put(owner, url=url)) == (409, "probe_not_configured", {"reason": reason})
+    assert gitlab.asked == []
+
+
+def test_a_host_gitlab_only_by_the_projects_setting_is_not_listed(
+    make_client: ClientFactory, migrated: Engine, gitlab: GitLab
+) -> None:
+    url = "https://code.example/acme/widget"
+    owner = flow.human(make_client, migrated)
+    flow.project(owner, "maity", repository={"url": url})
+    with migrated.begin() as conn:
+        conn.execute(
+            update(t.project).values(
+                settings={"repository_forge": {"host": "code.example", "kind": "gitlab"}}
+            )
+        )
+    assert refusal(put(owner, url=url)) == (
+        409,
+        "probe_not_configured",
+        {"reason": "host_not_listed"},
+    )
+    assert gitlab.asked == []
+
+
+def test_without_the_secret_key_nothing_is_checked_or_stored(
+    owner: flow.Human, gitlab: GitLab, migrated: Engine, no_key: None
+) -> None:
+    assert refusal(put(owner))[:2] == (409, "secret_key_missing")
+    assert gitlab.asked == []
+    _nothing_stored(owner, migrated)
+
+
+# --- PUT: who --------------------------------------------------------------------------------
+
+
+def test_only_the_namespace_owner_sets_it_never_an_agent_or_a_co_admin(
+    owner: flow.Human, gitlab: GitLab, make_client: ClientFactory, migrated: Engine
+) -> None:
+    admin_agent = flow.agent(make_client, owner, trust="admin", role="coder")
+    refused = admin_agent.client.put(
+        f"/api/v1{TOKEN_PATH}", json={"token": TOKEN, "url": URL}, headers=admin_agent.auth
+    )
+    assert refused.status_code == 403
+    co_admin = flow.human(make_client, migrated, "co-admin")
+    factory.membership(migrated, project_row(migrated).id, "admin", human_id=co_admin.id)
+    assert co_admin.get(TOKEN_PATH).status_code == 200  # project:admin reads it
+    assert refusal(put(co_admin))[:2] == (403, "forbidden")
+    assert gitlab.asked == []
+    assert stored(migrated) == []
+
+
+def test_setting_it_needs_a_recent_factor_before_gitlab_is_asked(
+    owner: flow.Human, gitlab: GitLab, moment: Clock
+) -> None:
+    secret, _ = enrol(owner, moment)
+    moment.move(minutes=11)
+    refused = put(owner)
+    assert refusal(refused)[:2] == (403, "forbidden")
+    assert refused.json()["error"]["details"]["reason"] == "step_up_required"
+    assert gitlab.asked == []
+    # The removal needs none.
+    assert owner.delete(TOKEN_PATH).status_code == 200
+    assert owner.post("/auth/second-factor/verify", {"code": code_now(secret, moment.at)})
+    assert put(owner).status_code == 200
+
+
+def test_an_organisations_owner_sets_it_and_its_admin_does_not(
+    make_client: ClientFactory, migrated: Engine, gitlab: GitLab
+) -> None:
+    owner = flow.human(make_client, migrated)
+    _, people = team(make_client, migrated, owner)
+    made = owner.post(
+        "/projects",
+        {"slug": "shop", "name": "Shop", "owner": "oz-team", "repository": {"url": URL}},
+    )
+    assert made.status_code in (200, 201), made.text
+    path = "/projects/oz-team/shop/forge/token"
+    assert put(people["owner2"], path=path).status_code == 200
+    with migrated.connect() as conn:
+        shop = conn.execute(select(t.project.c.id).where(t.project.c.slug == "shop")).scalar_one()
+    factory.membership(migrated, shop, "admin", human_id=people["admin"].id)
+    assert refusal(put(people["admin"], path=path)) == (403, "forbidden", {"reason": "org_role"})
+
+
+# --- the conditional save ---------------------------------------------------------------------
+
+
+def test_a_url_change_during_the_check_stores_nothing(
+    owner: flow.Human, gitlab: GitLab, migrated: Engine
+) -> None:
+    """A co-admin's change lands while GitLab is asked: the save finds another URL than the
+    check started from, refuses, and emits nothing."""
+    moved = "https://gitlab.example/acme/elsewhere"
+
+    def change() -> None:
+        with migrated.begin() as conn:
+            conn.execute(update(t.project).values(repository_url=moved))
+
+    gitlab.during = change
+    assert refusal(put(owner)) == (409, "conflict", {"reason": "repository_changed", "url": moved})
+    assert gitlab.asked == [(HOST, "acme/widget", TOKEN)]
+    _nothing_stored(owner, migrated)
+
+
+def test_a_url_changed_and_changed_back_during_the_check_is_what_was_checked(
+    owner: flow.Human, gitlab: GitLab, migrated: Engine
+) -> None:
+    """The save compares the URL, not a version: the same URL the check ran for is stored."""
+
+    def change_and_back() -> None:
+        for url in ("https://gitlab.example/acme/elsewhere", URL):
+            with migrated.begin() as conn:
+                conn.execute(update(t.project).values(repository_url=url))
+
+    gitlab.during = change_and_back
+    assert put(owner).status_code == 200
+
+
+def test_a_new_namespace_owner_during_the_check_stores_nothing(
+    owner: flow.Human, gitlab: GitLab, make_client: ClientFactory, migrated: Engine
+) -> None:
+    other = flow.human(make_client, migrated, "other")
+
+    def transfer() -> None:
+        with migrated.begin() as conn:
+            conn.execute(update(t.project).values(owner_id=other.id, owner_human_id=other.id))
+
+    gitlab.during = transfer
+    refused = put(owner)
+    assert refusal(refused) == (409, "conflict", {"reason": "repository_changed", "url": URL})
+    assert stored(migrated) == []
+
+
+def test_an_organisation_owner_demoted_during_the_check_stores_nothing(
+    make_client: ClientFactory, migrated: Engine, gitlab: GitLab
+) -> None:
+    owner = flow.human(make_client, migrated)
+    org, people = team(make_client, migrated, owner)
+    made = owner.post(
+        "/projects",
+        {"slug": "shop", "name": "Shop", "owner": "oz-team", "repository": {"url": URL}},
+    )
+    assert made.status_code in (200, 201), made.text
+    second = people["owner2"]
+
+    def demote() -> None:
+        with migrated.begin() as conn:
+            conn.execute(
+                update(t.org_member)
+                .where(t.org_member.c.org_id == org["id"], t.org_member.c.human_id == second.id)
+                .values(role="admin")
+            )
+
+    gitlab.during = demote
+    refused = put(second, path="/projects/oz-team/shop/forge/token")
+    assert refusal(refused) == (403, "forbidden", {"reason": "org_role"})
+    assert stored(migrated) == []
+
+
+# --- bound to the URL -------------------------------------------------------------------------
+
+
+def test_a_change_or_clearing_of_the_url_removes_it_by_whoever_changed_it(
+    owner: flow.Human, gitlab: GitLab, make_client: ClientFactory, migrated: Engine
+) -> None:
+    co_admin = flow.human(make_client, migrated, "co-admin")
+    factory.membership(migrated, project_row(migrated).id, "admin", human_id=co_admin.id)
+    assert put(owner).status_code == 200
+    # The same URL again keeps it.
+    assert co_admin.patch(PROJECT, {"repository": {"url": URL}}).status_code == 200
+    assert len(stored(migrated)) == 1
+    changed = co_admin.patch(PROJECT, {"repository": {"url": "https://gitlab.example/acme/x"}})
+    assert changed.status_code == 200, changed.text
+    assert stored(migrated) == []
+    assert token_events(owner)[-1] == {"action": "removed", "by": co_admin.id}
+    assert owner.get(TOKEN_PATH).json() == UNCONFIGURED
+    # A clearing removes the next one.
+    assert owner.patch(PROJECT, {"repository": {"url": URL}}).status_code == 200
+    assert put(owner).status_code == 200
+    assert owner.patch(PROJECT, {"repository": None}).status_code == 200
+    assert stored(migrated) == []
+    assert token_events(owner)[-1] == {"action": "removed", "by": owner.id}
+
+
+def test_a_transfer_removes_it(
+    owner: flow.Human, gitlab: GitLab, make_client: ClientFactory, migrated: Engine
+) -> None:
+    other = flow.human(make_client, migrated, "other")
+    assert put(owner).status_code == 200
+    project_id = project_row(migrated).id
+    with events.transaction(migrated) as conn:
+        project = events.lock_project(conn, project_id)
+        project_names.move_to(conn, project, other.id, None, other.id)
+    assert stored(migrated) == []
+    with migrated.connect() as conn:
+        kinds = conn.execute(
+            select(t.event.c.payload).where(t.event.c.kind == "forge_token_changed")
+        ).scalars()
+        assert [p["action"] for p in kinds] == ["set", "removed"]
+
+
+# --- DELETE ------------------------------------------------------------------------------------
+
+
+def test_a_co_admin_removes_it_and_a_second_removal_changes_nothing(
+    owner: flow.Human, gitlab: GitLab, make_client: ClientFactory, migrated: Engine
+) -> None:
+    co_admin = flow.human(make_client, migrated, "co-admin")
+    factory.membership(migrated, project_row(migrated).id, "admin", human_id=co_admin.id)
+    assert put(owner).status_code == 200
+    removed = co_admin.delete(TOKEN_PATH)
+    assert (removed.status_code, removed.json()) == (200, UNCONFIGURED)
+    again = co_admin.delete(TOKEN_PATH)
+    assert (again.status_code, again.json()) == (200, UNCONFIGURED)
+    assert [e["action"] for e in token_events(owner)] == ["set", "removed"]
+    assert token_events(owner)[-1]["by"] == co_admin.id
+
+
+def test_no_agent_and_no_plain_member_removes_it(
+    owner: flow.Human, gitlab: GitLab, make_client: ClientFactory, migrated: Engine
+) -> None:
+    assert put(owner).status_code == 200
+    admin_agent = flow.agent(make_client, owner, trust="admin", role="coder")
+    refused = admin_agent.client.delete(f"/api/v1{TOKEN_PATH}", headers=admin_agent.auth)
+    assert refused.status_code == 403
+    member = flow.human(make_client, migrated, "colleague")
+    factory.membership(migrated, project_row(migrated).id, "member", human_id=member.id)
+    assert member.delete(TOKEN_PATH).status_code == 403
+    assert len(stored(migrated)) == 1
+
+
+# --- what a read may use ------------------------------------------------------------------------
+
+
+def _confirm(engine: Engine, by: str | None, confirmed: bool = True, slug: str = "maity") -> Any:
+    with engine.begin() as conn:
+        conn.execute(
+            update(t.project).values(
+                repository_owner_confirmed=confirmed, repository_confirmed_by=by
+            )
+        )
+    return project_row(engine, slug)
+
+
+def _no_grant(engine: Engine, project: Any, key: bytes | None = KEY, **kw: Any) -> str:
+    with engine.connect() as conn, pytest.raises(forge_project_tokens.NoGrant) as refused:
+        forge_project_tokens.grant(conn, key, project, **kw)
+    return refused.value.reason
+
+
+def test_a_read_uses_it_only_while_its_setter_confirmed_the_repository(
+    owner: flow.Human, gitlab: GitLab, migrated: Engine
+) -> None:
+    assert put(owner).status_code == 200
+    assert _no_grant(migrated, _confirm(migrated, None, confirmed=False)) == "no_grant"
+    project = _confirm(migrated, owner.id)
+    with migrated.connect() as conn:
+        assert forge_project_tokens.grant(conn, KEY, project) == forge_project_tokens.Grant(
+            TOKEN, URL
+        )
+    # A stored token the instance key cannot open counts as none.
+    assert _no_grant(migrated, project, OTHER_KEY) == "no_grant"
+    assert _no_grant(migrated, project, None) == "no_grant"
+    with migrated.connect() as conn:
+        assert forge_project_tokens.view(conn, project.id, OTHER_KEY) == UNCONFIGURED
+
+
+def test_an_organisations_token_is_unused_once_another_owner_confirms(
+    make_client: ClientFactory, migrated: Engine, gitlab: GitLab
+) -> None:
+    owner = flow.human(make_client, migrated)
+    _, people = team(make_client, migrated, owner)
+    owner.post(
+        "/projects",
+        {"slug": "shop", "name": "Shop", "owner": "oz-team", "repository": {"url": URL}},
+    )
+    assert put(owner, path="/projects/oz-team/shop/forge/token").status_code == 200
+    project = _confirm(migrated, owner.id, slug="shop")
+    with migrated.connect() as conn:
+        assert forge_project_tokens.grant(conn, KEY, project).token == TOKEN
+    other = _confirm(migrated, people["owner2"].id, slug="shop")
+    assert _no_grant(migrated, other) == "no_grant"
+    # Reset: nobody's grants count, the token's setter's neither.
+    assert _no_grant(migrated, _confirm(migrated, None, False, "shop")) == "no_grant"
+
+
+def test_an_expired_or_later_refused_token_is_token_rejected(
+    owner: flow.Human, gitlab: GitLab, migrated: Engine
+) -> None:
+    assert put(owner).status_code == 200
+    project = _confirm(migrated, owner.id)
+    with migrated.connect() as conn:  # the last day it is valid
+        assert forge_project_tokens.grant(conn, KEY, project, today=date(2027, 6, 30))
+    assert _no_grant(migrated, project, today=date(2027, 7, 1)) == "token_rejected"
+    # A later check reads expiry and scopes again; a refusal there is `rejected`.
+    with migrated.begin() as conn:
+        forge_project_tokens.checked_again(conn, project.id, read(expires_at=date(2028, 1, 1)))
+    assert owner.get(TOKEN_PATH).json()["expires_at"] == "2028-01-01"
+    with migrated.begin() as conn:
+        forge_project_tokens.checked_again(conn, project.id, None)
+    assert owner.get(TOKEN_PATH).json()["last_result"] == "rejected"
+    assert _no_grant(migrated, project) == "token_rejected"
+
+
+# --- the account's deletion ------------------------------------------------------------------
+
+
+def test_the_tokens_a_deleted_account_set_go_with_it(
+    owner: flow.Human, gitlab: GitLab, migrated: Engine, settings: Settings
+) -> None:
+    assert put(owner).status_code == 200
+    with events.transaction(migrated) as conn:
+        account_deletion.delete_account(conn, settings, owner.id)
+    assert stored(migrated) == []
+    with migrated.connect() as conn:
+        payloads = conn.execute(
+            select(t.event.c.payload).where(t.event.c.kind == "forge_token_changed")
+        ).scalars()
+        assert [p["action"] for p in payloads] == ["set", "removed"]
