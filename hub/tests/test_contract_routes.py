@@ -45,6 +45,7 @@ NOT_ROUTED = {
     ("POST", "/projects/{}/{}/duty-occurrences/{}/done"),  # no route yet: tsk-qk2ywz5ak1yv
     ("POST", "/projects/{}/{}/duty-occurrences/{}/skip"),  # no route yet: tsk-qk2ywz5ak1yv
     ("POST", "/projects/{}/{}/duty-occurrences/{}/snooze"),  # no route yet: tsk-qk2ywz5ak1yv
+    ("POST", "/projects/{}/{}/duty-occurrences/{}/take"),  # no route yet: tsk-qk2ywz5ak1yv
     ("POST", "/projects/{}/{}/events/{}/forward"),  # no route yet: tsk-c7caka34dhkw, forward
     ("POST", "/projects/{}/{}/forge/webhook"),  # before the router: no credential, no CSRF (§17.4)
     ("POST", "/projects/{}/{}/milestones"),  # no route yet: tsk-k6a4bnnc4wct, milestones
