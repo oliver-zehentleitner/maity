@@ -3567,9 +3567,26 @@ def password_reset_round(run: Run, browser, work: Path, artifacts: Path) -> None
         assert not [m for m in catcher.mails[seen:] if MAIL_ADDRESS in m[0]], "a reset mail although the human switched it off"
         context.close()
         signed.reload()
+        # Back on takes the current password from a human without a second factor (§18.4):
+        # missing and wrong are said at the field, and the switch stays off until it is right.
+        expect(signed.locator("#mail-paths-password")).to_be_hidden()
         signed.locator("#mail-password-reset").check()
-        signed.locator("form.mail-modes-form").get_by_role("button", name="Save", exact=True).click()
+        expect(signed.locator("#mail-paths-password")).to_be_visible()
+        save = signed.locator("form.mail-modes-form").get_by_role("button", name="Save", exact=True)
+        save.click()
+        expect(signed.locator("#mail-paths-password-error")).to_have_text(
+            "Enter your password to turn a sign-in link or a password reset by mail back on."
+        )
+        signed.locator("#mail-paths-password").fill("not the password")
+        save.click()
+        expect(signed.locator("#mail-paths-password-error")).to_have_text("The password is wrong.")
+        assert signed.evaluate("""() => window.Maity.api.get("/me/notification-settings")""")["email"]["password_reset"] is False
+        run.problems = [p for p in run.problems if "/me/notification-settings answered 400" not in p]
+        signed.locator("#mail-paths-password").fill(new_password)
+        save.click()
         expect(signed.locator("section.mail-modes")).to_contain_text("Saved.")
+        expect(signed.locator("#mail-paths-password")).to_be_hidden()
+        assert signed.evaluate("""() => window.Maity.api.get("/me/notification-settings")""")["email"]["password_reset"] is True
         no_problems(run, "password reset: the human's switch")
 
         run.step("password reset: with an authenticator app the page asks for its code; a wrong one is said")
@@ -10393,7 +10410,7 @@ def tabs_menu_edge_layout(run: Run, browser) -> None:
 # Every section heading of each tab (tsk-chtvqs62cd10), as the e2e fixture's owner sees them: a
 # heading on another tab, or one not listed here, fails the step, so a moved section is caught.
 SETTINGS_SECTIONS = {
-    "General": ["Project language", "Project state", "Repository", "Links", "Project name", "Public page",
+    "General": ["Project language", "Project state", "Repository", "Forge kind", "Links", "Project name", "Public page",
                 "README badge", "Change ticker", "Forge webhook", "Logo and banner"],
     "Members and agents": ["Members' own agents", "Agents on runners", "Agents of owners who are not members", "Onboarding",
                            "Restricted access", "Agent signing", "Roles"],

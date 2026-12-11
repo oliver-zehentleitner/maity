@@ -21,7 +21,7 @@ from sqlalchemy import Connection, insert, select, update
 from maity_hub import cards, clock, events
 from maity_hub import tables as t
 from maity_hub.scopes import OUTSIDE, tokens_of
-from maity_hub.ticker_read import may_read_request, reason_of
+from maity_hub.ticker_read import RequestReader, reason_of
 from maity_hub.views import event_views
 
 log = logging.getLogger(__name__)
@@ -417,7 +417,13 @@ def on_request_answered(
     if inbox.owners_alone(conn, [request]):  # no item of an owner's round (§20.7, §20.9)
         return
     people = members(conn, project.id)
-    readable = [m for m in people if may_read_request(request, m)]
+    # Exactly who reads the request on the project route (§7, §17.5); not of an owner's round,
+    # as above, so `alone` is empty and no member costs a statement.
+    readable = [
+        m
+        for m in people
+        if inbox.may_read_in_project(conn, request, RequestReader.of_member(m), set())
+    ]
     may = {m.principal for m in readable}
     audience = Audience()
     asker = _principal_of(conn, request.asked_by)
@@ -478,13 +484,32 @@ def on_request_answered(
     )
 
 
+@dataclass(frozen=True)
+class ReleaseFacts:
+    version: str
+    key: str
+    facts: dict[str, Any]
+
+
+def release_facts(card: Any) -> ReleaseFacts:
+    """A release item's version, dedupe key and facts, from its card: the one place both the
+    manual post and `on_release_done` take them from, so the two keep deduplicating each
+    other (§17.7). `release_data`'s version first, then `release_version`, else empty."""
+    version = (card.release_data or {}).get("version") or card.release_version or ""
+    return ReleaseFacts(
+        version=version,
+        key=f"release:{version}",
+        facts={"release": {"task_id": card.id, "version": version}, "tasks": [card.id]},
+    )
+
+
 def on_release_done(
     conn: Connection, project: Any, card: Any, actor: events.Actor | None, by: str | None
 ) -> None:
     """A release card moved to `done` (§17.2): every active member; nothing while off."""
     if not settings(project)["enabled"] or card.kind != "release":
         return
-    version = (card.release_data or {}).get("version") or card.release_version or ""
+    release = release_facts(card)
     people = members(conn, project.id)
     audience = Audience()
     for m in people:
@@ -494,15 +519,15 @@ def on_release_done(
         conn,
         project.id,
         kind="release",
-        text=f"Released {version}: {card.title}",
+        text=f"Released {release.version}: {card.title}",
         url=None,
         audience=audience,
         origin="hub",
         actor=actor,
         actor_principal=by,
         subject=("task", card.id),
-        dedupe_key=f"release:{version}",
-        facts={"release": {"task_id": card.id, "version": version}, "tasks": [card.id]},
+        dedupe_key=release.key,
+        facts=release.facts,
         people=people,
     )
 
@@ -670,14 +695,21 @@ def _keep(
 
 
 def _readable(
-    conn: Connection, mine: Any, *, before: int | None, after: int | None
+    conn: Connection,
+    mine: Any,
+    *,
+    before: int | None,
+    after: int | None,
+    only: Sequence[Any] = (),
+    size: int = 200,
 ) -> Iterator[Any]:
     """The project's ticker events the caller may read, newest first below `before`, or
-    oldest first above `after`, in batches."""
+    oldest first above `after`, in batches of `size`. `only` narrows the events in SQL
+    before the reader rules judge them; it never widens what they let through."""
     edge = before if after is None else after
     while True:
         query = select(t.event).where(
-            t.event.c.project_id == mine.project.id, t.event.c.kind == "ticker"
+            t.event.c.project_id == mine.project.id, t.event.c.kind == "ticker", *only
         )
         if after is not None:
             query = query.where(t.event.c.seq > edge).order_by(t.event.c.seq)
@@ -685,7 +717,7 @@ def _readable(
             if edge is not None:
                 query = query.where(t.event.c.seq < edge)
             query = query.order_by(t.event.c.seq.desc())
-        batch = conn.execute(query.limit(200)).all()
+        batch = conn.execute(query.limit(size)).all()
         hidden = events.hidden_redactions(conn, batch, mine.row)
         # A bridge's read for the agent (`Maity-For`, §2.3) is judged as the events judge it:
         # it reads no ticker item for an agent with trust `outside` (§17.5).
@@ -693,7 +725,7 @@ def _readable(
         for row in batch:
             if events.readable_by(row, mine.row, mine.principal_id, hidden, carried=carried):
                 yield row
-        if len(batch) < 200:
+        if len(batch) < size:
             return
         edge = batch[-1].seq
 
@@ -726,6 +758,38 @@ def listing(
             rows.append(row)
     views = event_views(conn, rows, mine)
     return [compact(v, mine.principal_id, page=page) for v in views], more
+
+
+def merges(conn: Connection, mine: Any, *, named: set[int], limit: int) -> list[dict[str, Any]]:
+    """The project overview's `merges` (§6.11): the newest `limit` merge items the caller may
+    read, in the listing's form, leaving out a merge whose pull request number is in `named`
+    (the PRs its card reports already show). Read and shaped as the listing reads them.
+
+    Only merge items are read: `write_merge` alone writes one, always with the subject
+    `pull_request`, and a redacted one (its payload a tombstone) or one in the reader's hidden
+    windows is never listed, so SQL leaves those out before the reader rules judge the rest.
+    The query seeks `ix_event_project_kind_subject_seq` to the pull request items in seq
+    order, so the project's other ticker items add no work to it (hub/context/overview.md).
+    A batch is `limit` plus the named PRs, all that is needed when every merge is readable;
+    the read pages on only past merges the caller may not read, never past other items."""
+    if events.is_isolated(mine.row):
+        return []  # an isolated agent reads no item (§6.2): no statement for it
+    only = [t.event.c.subject_type == "pull_request", t.event.c.redacted.is_(False)]
+    windows = events.outside_windows(mine.row)
+    if windows is not None:
+        only.append(windows)
+    rows: list[Any] = []
+    page = as_page(mine)
+    for row in _readable(conn, mine, before=None, after=None, only=only, size=limit + len(named)):
+        shown = _page_places(conn, row) if page else None
+        if not _keep(row, mine.principal_id, ["merge"], None, False, None, page=shown):
+            continue
+        if ((row.payload or {}).get("merge") or {}).get("pr") in named:
+            continue
+        rows.append(row)
+        if len(rows) == limit:
+            break
+    return [compact(v, mine.principal_id, page=page) for v in event_views(conn, rows, mine)]
 
 
 PACKET_ITEMS = 20

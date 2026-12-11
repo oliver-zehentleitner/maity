@@ -272,7 +272,7 @@ def test_a_ring_on_another_replica_wakes_a_held_bell(
     monkeypatch.setattr(wakeups, "FALLBACK_SECONDS", _SLOW_FALLBACK)
 
     async def hold_and_wait() -> float:
-        hold = wakeups.held(postgres, "bell", wait_key="s-1", ring_key="hum-1", poll=0.5)
+        hold = await wakeups.held(postgres, "bell", wait_key="s-1", ring_key="hum-1", poll=0.5)
         try:
             began = time.monotonic()
 
@@ -295,7 +295,7 @@ def test_an_event_in_its_projects_wakes_a_held_bell(
     monkeypatch.setattr(wakeups, "FALLBACK_SECONDS", _SLOW_FALLBACK)
 
     async def hold_and_wait() -> float:
-        hold = wakeups.held(
+        hold = await wakeups.held(
             postgres,
             "bell",
             wait_key="s-2",
@@ -331,7 +331,7 @@ def test_without_postgresql_a_held_wait_polls(migrated: Engine) -> None:
         pytest.skip("PostgreSQL rings")
 
     async def hold_and_wait() -> float:
-        hold = wakeups.held(migrated, "bell", wait_key="s-3", ring_key="hum-3", poll=0.05)
+        hold = await wakeups.held(migrated, "bell", wait_key="s-3", ring_key="hum-3", poll=0.05)
         began = time.monotonic()
         await hold.pause(5)
         hold.close()
@@ -381,10 +381,10 @@ def test_a_held_bell_sleeps_its_own_safety(postgres: Engine) -> None:
     """`held` hands the bell's safety to its pause; the device codes keep the short fallback."""
 
     async def built() -> tuple[wakeups.Held, wakeups.Held]:
-        bell = wakeups.held(
+        bell = await wakeups.held(
             postgres, "bell", wait_key="s", ring_key="h", poll=0.5, slow=True, safety=0.6
         )
-        device = wakeups.held(postgres, "device", wait_key="d", ring_key="d", poll=0.5)
+        device = await wakeups.held(postgres, "device", wait_key="d", ring_key="d", poll=0.5)
         bell.close()
         device.close()
         return bell, device
@@ -415,7 +415,7 @@ def _paused(*, slow: bool, listening: bool, safety: float | None = None) -> floa
             session_id=None,
             loop=asyncio.get_running_loop(),
         )
-        hold = wakeups.Held(0.01, waiter, "", waiter.wake, slow, safety)
+        hold = wakeups.Held(0.01, waiter, shared=True, slow=slow, safety=safety)
         if listening:
             wakeups._listening.set()
         began = time.monotonic()
@@ -463,7 +463,7 @@ def _paused_through_a_drop(drop: Callable[[], None], after: float = 0.2) -> tupl
         )
         longpoll.registry.enter(waiter)
         try:
-            hold = wakeups.Held(0.01, waiter, "", waiter.wake, True)
+            hold = wakeups.Held(0.01, waiter, shared=True, slow=True)
             wakeups._listening.set()
             threading.Timer(after, drop).start()
             began = time.monotonic()

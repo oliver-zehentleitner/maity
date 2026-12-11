@@ -1,7 +1,8 @@
 """`GET /projects/{owner}/{slug}/overview` (docs/api.md §6.11): what the project overview cannot
 get cheaply from the reads that exist — the board's column counts, the open requests
-the caller may see, and the latest reports. Counts and facts only, read at call time in
-one transaction; no title of a request, no member view repeated."""
+the caller may see, the latest reports, and the ticker's recent merges no listed report
+names (`ticker.merges`). Counts and facts only, read at call time in one transaction; no
+title of a request, no member view repeated."""
 
 from __future__ import annotations
 
@@ -12,7 +13,7 @@ from fastapi import APIRouter, Query, Request
 from fastapi.responses import JSONResponse
 from sqlalchemy import Connection, and_, case, func, not_, or_, select
 
-from maity_hub import avatars, cards, clock, inbox, request_sql, views
+from maity_hub import avatars, cards, clock, inbox, request_sql, ticker, views
 from maity_hub import tables as t
 from maity_hub.access import Membership, membership
 from maity_hub.db import read_transaction
@@ -205,6 +206,9 @@ def overview(
             raise invalid({"closed_after": "needs_a_zone"})
         if closed_after is not None and in_utc(closed_after) is None:  # §1.1, never a 500
             raise invalid({"closed_after": "out_of_range"}, OUT_OF_RANGE)
+        reports = latest_reports(conn, mine.project.id, limit)
+        # The ticker's merges beside the reports, a PR a listed report names left out (§6.11).
+        named = {r["pr"]["number"] for r in reports if r["pr"]}
         return JSONResponse(
             {
                 "server_time": clock.rfc3339(clock.now()),
@@ -213,6 +217,7 @@ def overview(
                     "closed_after": clock.rfc3339_or_none(closed_after),
                 },
                 "requests": request_counts(conn, mine),
-                "reports": latest_reports(conn, mine.project.id, limit),
+                "reports": reports,
+                "merges": ticker.merges(conn, mine, named=named, limit=limit),
             }
         )

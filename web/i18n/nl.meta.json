@@ -4855,6 +4855,10 @@
     "en": "d7f46955943499cc",
     "text": "718e469e35e7fb1b"
   },
+  "error.card_waiting": {
+    "en": "1311b1ce088f13c4",
+    "text": "03991840c0ef4e9e"
+  },
   "error.claim_limit": {
     "en": "9ea654194fcc324f",
     "text": "71c6fec97560ff7f"
@@ -10407,6 +10411,18 @@
     "en": "372f4052151ac420",
     "text": "ced9b63caeb13bbe"
   },
+  "mail.paths.forbidden.session_too_new": {
+    "en": "3814d8595bdf91a4",
+    "text": "ddf7ccb78bd869f4"
+  },
+  "mail.paths.password_hint": {
+    "en": "91d8e7ca033e845c",
+    "text": "ef5ab1ba1247455f"
+  },
+  "mail.paths.password_required": {
+    "en": "680e1c300822eb48",
+    "text": "3c6cdedb6463d110"
+  },
   "mail.paths.step_up": {
     "en": "f42f66fa5c8870dc",
     "text": "2f893517b8bda8cf"
@@ -11170,6 +11186,30 @@
   "members.deleting": {
     "en": "8358ea9864f509b6",
     "text": "a53da168e185f8e2"
+  },
+  "members.delivered": {
+    "en": "6f1eba1b92b2a321",
+    "text": "7352cbd872094da4"
+  },
+  "members.delivered.kind.checkpoint": {
+    "en": "59b774a5253e2bc8",
+    "text": "59b774a5253e2bc8"
+  },
+  "members.delivered.kind.report": {
+    "en": "8d0ccb734a265b63",
+    "text": "326bbb3c55327dd3"
+  },
+  "members.delivered.kind.review_result": {
+    "en": "fdc20ec72bac05e1",
+    "text": "e1316b9df9d8c45c"
+  },
+  "members.delivered.none": {
+    "en": "8696b28f7d935992",
+    "text": "a6a86ac64d07fcd9"
+  },
+  "members.delivered.unnamed": {
+    "en": "41b73d414f8549e7",
+    "text": "47efc3c52561e2b9"
   },
   "members.edit.areas": {
     "en": "cdd249bb7259375f",
@@ -15439,6 +15479,14 @@
     "en": "9c5510b0eb5a28ca",
     "text": "647cd169abeca290"
   },
+  "project.link.pipelines": {
+    "en": "9430f71c28be0209",
+    "text": "9430f71c28be0209"
+  },
+  "project.link.pipelines_on": {
+    "en": "ab341981ae23bf7a",
+    "text": "900f78b4b8b9d263"
+  },
   "project.link.pull_requests": {
     "en": "03406f75f55a5e58",
     "text": "356728e180659e2e"
@@ -18923,6 +18971,58 @@
     "en": "4fc14083aa2fd660",
     "text": "ffbb9070fea4a57b"
   },
+  "settings.forge_kind.gitea": {
+    "en": "dc60bb8ae1f7f221",
+    "text": "e6c6ac849c3c76ce"
+  },
+  "settings.forge_kind.github_not_remapped": {
+    "en": "9d71a5a72c547d33",
+    "text": "941f3411ef380cbc"
+  },
+  "settings.forge_kind.hint": {
+    "en": "faeb3f9762e471e9",
+    "text": "0fe39f0818bd4945"
+  },
+  "settings.forge_kind.host": {
+    "en": "80f6117dde7e53a6",
+    "text": "80f6117dde7e53a6"
+  },
+  "settings.forge_kind.kind": {
+    "en": "aa9d6710f4cac041",
+    "text": "8ecd6ad280593bca"
+  },
+  "settings.forge_kind.none": {
+    "en": "5507dc44c926ebbd",
+    "text": "6d9ed262213c58ea"
+  },
+  "settings.forge_kind.not_a_host": {
+    "en": "fdce51f816337f8d",
+    "text": "329cc1f8951ee574"
+  },
+  "settings.forge_kind.not_saved": {
+    "en": "a42d8901af80c66c",
+    "text": "66ad08c2b0edabd7"
+  },
+  "settings.forge_kind.other_host": {
+    "en": "3f986e8a356e5e62",
+    "text": "afce24759a3fbd4b"
+  },
+  "settings.forge_kind.save": {
+    "en": "3cddf98f4a8713be",
+    "text": "375f8613d6545b31"
+  },
+  "settings.forge_kind.saved": {
+    "en": "fe178aac7c885338",
+    "text": "4485cfbf3011c84c"
+  },
+  "settings.forge_kind.title": {
+    "en": "c6ac1fd516194cdb",
+    "text": "e735f41f777b5438"
+  },
+  "settings.forge_kind.unknown_forge": {
+    "en": "b71a6ae07ab4b5a1",
+    "text": "33129c141e21e142"
+  },
   "settings.images.bad_type": {
     "en": "4fd24a3b6bfe844a",
     "text": "22d5cefadc2a76ef"
@@ -19639,9 +19739,17 @@
     "en": "51be0516241b6cde",
     "text": "2a0c8d4e9090a8aa"
   },
+  "settings.repo.page_address": {
+    "en": "96d54fcbed81bc1a",
+    "text": "258e961c0a443abd"
+  },
   "settings.repo.save": {
     "en": "afd288e21c299c4b",
     "text": "7ad3b99f4661aec1"
+  },
+  "settings.repo.ssh_address": {
+    "en": "9ccedbd7f12e2682",
+    "text": "eea9e57812b8b1e5"
   },
   "settings.repo.title": {
     "en": "2627351c4b99cc68",

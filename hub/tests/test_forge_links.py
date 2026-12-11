@@ -8,11 +8,8 @@ opener below.
 from __future__ import annotations
 
 import base64
-import io
 import json
 import time
-import urllib.error
-import urllib.request
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -30,6 +27,7 @@ from maity_hub.config import ConfigError, Settings
 from maity_hub.seen import SEEN_EVERY
 from tests import factory, flow
 from tests.conftest import ClientFactory
+from tests.forge_fakes import FakeOpener, install
 from tests.test_two_factor import Clock, code_now, enrol
 from tests.test_two_factor import moment as moment  # noqa: F401  (the clock fixture)
 
@@ -152,25 +150,9 @@ def test_the_app_token_is_rs256_signed_with_its_key() -> None:
 # --- installation tokens -----------------------------------------------------------------
 
 
-class FakeOpener:
-    def __init__(self) -> None:
-        self.answers: dict[str, Any] = {}
-        self.requests: list[urllib.request.Request] = []
-
-    def open(self, request: urllib.request.Request, timeout: float) -> Any:
-        self.requests.append(request)
-        answer = self.answers.get(request.full_url.split("?")[0])
-        if isinstance(answer, int):
-            raise urllib.error.HTTPError(request.full_url, answer, "error", {}, None)  # type: ignore[arg-type]
-        if answer is None:
-            raise urllib.error.HTTPError(request.full_url, 404, "Not Found", {}, None)  # type: ignore[arg-type]
-        return io.BytesIO(json.dumps(answer).encode())
-
-
 @pytest.fixture
 def opener(monkeypatch: pytest.MonkeyPatch) -> FakeOpener:
-    fake = FakeOpener()
-    monkeypatch.setattr(forge, "_opener", fake)
+    fake = install(monkeypatch)
     monkeypatch.setattr(github_app, "_tokens", {})
     return fake
 
@@ -868,9 +850,10 @@ def user_api(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     """`GET /user` with the token: answers for FINE, refuses anything else."""
     seen: list[str] = []
 
-    def call(path: str, authorization: str, post: bool = False) -> Any:
+    def call(path: str, token: str, source: str, post: bool = False) -> Any:
         seen.append(path)
-        if authorization != f"Bearer {FINE}":
+        assert source == forge.source_of(token), "the token's own budget (§11.4)"
+        if token != FINE:
             raise forge.ForgeUnavailableError("the forge answered 401", 401)
         return {"id": 42, "login": "maintainer-gh"}
 

@@ -132,6 +132,7 @@ class RequestCreate(Written):
 class ForwardIn(Strict):
     to: str
     reason: str | None = markdown(default=None)
+    on_behalf_of: str | None = None  # the owner whose forward a proxy records (§2.3)
 
 
 class ChatAccessIn(Strict):
@@ -598,9 +599,7 @@ def may_see(conn: Connection, request_id: str, caller: Caller) -> bool:
         return inbox.outside_ask(row, mine)  # its own ask of its owner alone (§7)
     if _withdrew_the_pair(conn, row, mine):
         return True
-    if row.personal and (row.filed_by == "hub" or not inbox.is_asker(row, mine)):
-        return False
-    return inbox.may_read(conn, row, mine)
+    return inbox.may_read_in_project(conn, row, mine)
 
 
 def _withdrew_the_pair(conn: Connection, row: Any, mine: Membership) -> bool:
@@ -2064,6 +2063,8 @@ def get_request(slug: str, request_id: str, request: Request, caller: AnyCaller)
     with read_transaction(engine_of(request)) as conn:
         mine = membership(conn, caller, slug)
         row = _project_request(conn, mine, request_id)
+        # `inbox.may_read_in_project` in two steps, for its two refusals: a ticker decision
+        # item reaches exactly the members it answers yes for (§17.5).
         if row.personal and (row.filed_by == "hub" or not inbox.is_asker(row, mine)):
             raise not_found()  # the project route never tells anyone else it exists (§7)
         if not inbox.may_read(conn, row, mine):
@@ -2172,14 +2173,14 @@ def _check_answer(row: Any, body: AnswerIn) -> None:
     chat_request.check_answer(row, body.reply_id, body.chat_access_body())
 
 
-def _relayed_owner(conn: Connection, mine: Membership, body: AnswerIn) -> str | None:
-    """The owner a proxy records the answer of (§2.3): it answers nothing in its own right,
-    and nobody else names one."""
+def _relayed_owner(conn: Connection, mine: Membership, on_behalf_of: str | None) -> str | None:
+    """The owner a proxy records the answer or the forward of (§2.3): it answers and
+    forwards nothing in its own right, and nobody else names one."""
     if mine.role_base != "proxy":
-        if body.on_behalf_of is not None:
+        if on_behalf_of is not None:
             raise invalid({"on_behalf_of": "proxy_only"})
         return None
-    if body.on_behalf_of is None:
+    if on_behalf_of is None:
         raise ApiError(
             403,
             "forbidden",
@@ -2187,12 +2188,12 @@ def _relayed_owner(conn: Connection, mine: Membership, body: AnswerIn) -> str | 
             {"reason": "proxy_relays_only"},
         )
     try:
-        owner = member_row(conn, mine.project.id, body.on_behalf_of)
+        owner = member_row(conn, mine.project.id, on_behalf_of)
     except ApiError:
         raise invalid({"on_behalf_of": "not_a_member"}) from None
     if owner.trust != "owner":
         raise invalid({"on_behalf_of": "not_an_owner"})
-    return body.on_behalf_of
+    return on_behalf_of
 
 
 def _refuse_by_kind(conn: Connection, row: Any, who: Any) -> None:
@@ -2207,16 +2208,21 @@ def _refuse_by_kind(conn: Connection, row: Any, who: Any) -> None:
 _CONSENT_IS_THE_RUNNER_OWNERS = "only the runner's owner answers a placement's consent request"
 
 
-def _refuse_unless_answerer(conn: Connection, row: Any, mine: Membership) -> None:
+def _refuse_unless_answerer(
+    conn: Connection, row: Any, mine: Membership, on_behalf_of: str | None
+) -> str | None:
     """Whoever forwards a request may answer it (§2.3, §7): the checks of `answer` that
     concern the one answering, in its order, refused with its reasons (the asker's own
     request included: `self_answer`, as `answer` refuses it). A holder demoted to
     `guest`, a human's call held by an agent, a proxy's call, a placement's consent request,
     and a proposal's kind the member's scope does not open, hold the request on paper only:
-    the forward would hand on what the holder could not do itself."""
+    the forward would hand on what the holder could not do itself. A proxy forwards only
+    for its owner, as it answers (`_relayed_owner`, at the same place as in `answer`; the
+    owner's decision req-mebqeep66nqe of 2026-12-09): returns that owner."""
     proposals.require_known(row)
     if inbox.needs_the_owner(row, mine):
         raise action_needs_owner()
+    relayed = _relayed_owner(conn, mine, on_behalf_of)
     refusal = inbox.needs_a_human(row, mine)
     if refusal is not None:
         raise humans_only(refusal)
@@ -2227,6 +2233,7 @@ def _refuse_unless_answerer(conn: Connection, row: Any, mine: Membership) -> Non
         raise forbidden(inbox.answer_scope(row))
     if inbox.is_asker(row, mine):  # a role can make the asker the original addressee (§7)
         raise _self_answer()
+    return relayed
 
 
 def _refuse_unless_open(row: Any) -> None:
@@ -2318,7 +2325,7 @@ def answer(
         proposals.require_known(row)
         if inbox.needs_the_owner(row, mine):
             raise action_needs_owner()
-        relayed = _relayed_owner(conn, mine, body)
+        relayed = _relayed_owner(conn, mine, body.on_behalf_of)
         refusal = inbox.needs_a_human(row, mine)
         if refusal is not None:
             raise humans_only(refusal)
@@ -2576,7 +2583,8 @@ def forward(
         row = _open_decision(conn, mine, request_id)
         if not _holds(conn, row, mine):
             raise _not_holder()
-        _refuse_unless_answerer(conn, row, mine)  # a holder who may not answer passes nothing on
+        # A holder who may not answer passes nothing on; a proxy only its owner's forward.
+        relayed = _refuse_unless_answerer(conn, row, mine, body.on_behalf_of)
         values: dict[str, Any]
         alone = bool(inbox.owners_alone(conn, [row]))
         if body.to == "trust:admin":
@@ -2618,6 +2626,8 @@ def forward(
             values = {"holder_member": target.id, "holder_pool": None}
         action_name = "opened" if target_id is None else "forwarded"
         steps = _step(conn, row, action_name, body.to, mine.principal_id, body.reason)
+        if relayed is not None:  # the history shows that the owner decided (§2.3)
+            steps[-1]["on_behalf_of"] = relayed
         conn.execute(
             update(t.request)
             .where(t.request.c.id == row.id)

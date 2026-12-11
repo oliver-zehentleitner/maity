@@ -109,6 +109,25 @@ window.Maity = window.Maity || {};
   const known = (p) => Object.hasOwn(WORDS, p);
   const word = (p) => (known(p) ? WORDS[p]() : p);
 
+  // An agent's or an instance's `last_delivered` (§6.2, "Last delivered"), said beside its
+  // presence and never changing it: the time since and the kind ("delivered 3 h ago, review
+  // result"), a kind the page has no word for as a delivery without naming it, and null as "no
+  // recorded delivery", which is not "never delivered". `shown` says whether the view carries
+  // the field at all: a human's has none, nor what an outsider reads.
+  const DELIVERED = {
+    report: () => M.t("members.delivered.kind.report"),
+    review_result: () => M.t("members.delivered.kind.review_result"),
+    checkpoint: () => M.t("members.delivered.kind.checkpoint"),
+  };
+  const shown = (v) => Boolean(v) && Object.hasOwn(v, "last_delivered");
+  function delivered(value) {
+    if (!value || !value.at) return M.t("members.delivered.none"); // a value without a time says nothing
+    const ago = M.dom.formatAgo(value.at);
+    return Object.hasOwn(DELIVERED, value.kind)
+      ? M.t("members.delivered", { ago, kind: DELIVERED[value.kind]() })
+      : M.t("members.delivered.unnamed", { ago });
+  }
+
   // running is read only by tools/smoke.js (the cases "presence: fixture mode sends no presence" and after it).
-  M.presence = { start, stop, running: () => running, known, word };
+  M.presence = { start, stop, running: () => running, known, word, delivered: { shown, text: delivered } };
 })(window.Maity);

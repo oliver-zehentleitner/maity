@@ -28,7 +28,7 @@ from maity_hub.auth import mail_factor, passwords, second_factor, sessions
 from maity_hub.auth.caller import SESSION_COOKIE, Caller, account_status_of, session_id_hash
 from maity_hub.errors import ApiError
 from maity_hub.routes import registration as registration_routes
-from tests import flow
+from tests import factory, flow
 from tests import test_mail_factor as mail_factor_tests
 from tests.conftest import ClientFactory
 from tests.test_bell_confirm import _address_change, plant
@@ -319,7 +319,10 @@ def _decide(scene: Scene, verb: str) -> str | None:
 
 
 def _mail_path_on(scene: Scene) -> str | None:
-    answer = scene.owner.patch(SETTINGS, {"email": {"sign_in_link": True}})
+    # The owner has no second factor: the current password goes with it (§18.4).
+    answer = scene.owner.patch(
+        SETTINGS, {"email": {"sign_in_link": True}, "current_password": factory.PASSWORD}
+    )
     assert answer.status_code in (200, 403), answer.text
     return None if answer.status_code == 200 else reason(answer)
 
