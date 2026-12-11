@@ -428,24 +428,24 @@ def emit(
     actor_row: Any = None,
 ) -> int:
     """Append one event inside the caller's transaction; returns its `seq` (`emit_row` for the
-    row as written)."""
-    return int(
-        emit_row(
-            conn,
-            project_id,
-            kind,
-            audience,
-            payload,
-            actor=actor,
-            subject=subject,
-            conversation_id=conversation_id,
-            restricted_list=restricted_list,
-            card_watchers=card_watchers,
-            review_record=review_record,
-            moves_bell_counts=moves_bell_counts,
-            actor_row=actor_row,
-        ).seq
+    row as written, which only a writer answering with the event's view pays for)."""
+    seq, _ = _append(
+        conn,
+        project_id,
+        kind,
+        audience,
+        payload,
+        actor=actor,
+        subject=subject,
+        conversation_id=conversation_id,
+        restricted_list=restricted_list,
+        card_watchers=card_watchers,
+        review_record=review_record,
+        moves_bell_counts=moves_bell_counts,
+        actor_row=actor_row,
+        as_read=False,
     )
+    return seq
 
 
 # An event as `emit_row` wrote it: every column of `event`, as a read of the row gives them.
@@ -484,7 +484,47 @@ def emit_row(
 ) -> Any:
     """Append one event inside the caller's transaction; returns its row as a read of it would
     give it, built from the values written (`_as_read`), so a writer that answers with the
-    event's view reads nothing back (tsk-vq4aph0fd6bs). `actor_row` is the writer's membership
+    event's view reads nothing back (tsk-vq4aph0fd6bs). Only such a writer calls this: `emit`
+    builds no row. The arguments are `_append`'s."""
+    _, written = _append(
+        conn,
+        project_id,
+        kind,
+        audience,
+        payload,
+        actor=actor,
+        subject=subject,
+        conversation_id=conversation_id,
+        restricted_list=restricted_list,
+        card_watchers=card_watchers,
+        review_record=review_record,
+        moves_bell_counts=moves_bell_counts,
+        actor_row=actor_row,
+        as_read=True,
+    )
+    return written
+
+
+def _append(
+    conn: Connection,
+    project_id: str,
+    kind: str,
+    audience: list[str],
+    payload: dict[str, Any],
+    *,
+    actor: Actor | None,
+    subject: tuple[str, str] | None,
+    conversation_id: str | None,
+    restricted_list: Sequence[int] | None,
+    card_watchers: Sequence[int] | None,
+    review_record: tuple[bool, int | None] | None,
+    moves_bell_counts: bool,
+    actor_row: Any,
+    as_read: bool,
+) -> tuple[int, Any]:
+    """Append one event; returns its `seq` and, with `as_read`, its row as written (`_as_read`),
+    else None: the JSON round trip is paid only by the writer that answers with the event's
+    view, never by the many that keep only the `seq`. `actor_row` is the writer's membership
     row as its route read it in this transaction, for the onboarding check
     (`onboarding.observe`), which reads it again otherwise. A `restricted_changed` names its
     private list (`restricted_list`, §6.4): stored apart from the event, never served, read
@@ -592,7 +632,7 @@ def emit_row(
         raise RuntimeError("the event insert returned no seq")
     seq = int(key[0])
     # Built before anything below can change a value it holds (the payload is the caller's).
-    written = _as_read(values, seq)
+    written = _as_read(values, seq) if as_read else None
     if watchers:
         conn.execute(
             insert(t.event_watcher),
@@ -699,7 +739,7 @@ def emit_row(
         public_people.touch_owner_of(
             conn, subject[1], removal=kind != "member_joined", only_all=True
         )
-    return written
+    return seq, written
 
 
 # The `changed` fields of a `member_updated` that no public page shows: the language, the

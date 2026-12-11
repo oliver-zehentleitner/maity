@@ -1057,7 +1057,9 @@ writer's membership row once more, though the route had read it in the same tran
 `events.emit_row` returns the row as a read right after the insert would give it, built from
 the inserted values and the new `seq` (`events._as_read`: the JSON columns through a JSON round
 trip, `at` in UTC to the microsecond, which every engine keeps, `types.UtcDateTime`), and
-`post_message` builds the view from it. `emit` stays the seq-only call every other writer uses.
+`post_message` builds the view from it. `emit` stays the seq-only call every other writer uses,
+and builds no row (`_append` with `as_read=False`): the JSON round trip runs under the project
+lock, so only the one writer that answers with the view pays for it.
 The route's membership row reaches `observe` as `actor_row`: it only decides whether to look
 further, the update that marks the check-in re-checks `onboarded_at` itself, and neither
 `agent_id` nor a set `onboarded_at` ever changes back, so a row read earlier in the transaction

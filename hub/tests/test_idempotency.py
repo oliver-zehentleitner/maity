@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import contextlib
 import hashlib
 import threading
 from collections.abc import Iterator
@@ -27,6 +26,25 @@ CALLS: list[dict[str, Any]] = []
 KEY = {"Idempotency-Key": "k" * 16}
 TOGETHER = [threading.Barrier(2)]
 COUNTING = threading.Lock()
+MET: list[bool] = []
+
+
+def _meet(dialect: str) -> bool:
+    """Both calls inside their action at once: where the database lets two writers in
+    (PostgreSQL, MariaDB) a broken barrier fails the call, so the test exercises the contested
+    key write there and cannot pass with the calls run one after the other. SQLite alone takes
+    the write lock at BEGIN IMMEDIATE and lets the second in after the first committed: there
+    the barrier breaks, and that serialized case is the one it tests. Whether the barrier held."""
+    serialized = dialect == "sqlite"
+    try:
+        # Generous where both must arrive, so a slow CI runner does not break it; short on
+        # SQLite, where the first call waits it out alone.
+        TOGETHER[0].wait(timeout=1 if serialized else 5)
+    except threading.BrokenBarrierError:
+        if not serialized:
+            raise
+        return False
+    return True
 
 
 @pytest.fixture
@@ -84,10 +102,7 @@ def client(make_client: ClientFactory) -> Iterator[TestClient]:
             with COUNTING:
                 CALLS.append({"together": True})
                 made = f"p-{len(CALLS)}"
-            # Both calls inside their action at once, where the database lets two writers in
-            # (PostgreSQL, MariaDB); SQLite lets the second in after the first committed.
-            with contextlib.suppress(threading.BrokenBarrierError):
-                TOGETHER[0].wait(timeout=1)
+            MET.append(_meet(engine_of(request).dialect.name))
             return idempotency.Outcome(201, "probe", made, {"id": made})
 
         return idempotency.run(engine_of(request), request, caller, action)
@@ -285,7 +300,7 @@ def test_losing_the_race_for_a_key_replays_the_winner(
 
 
 def test_two_calls_with_one_key_at_once_run_once_and_the_other_replays(
-    client: TestClient, agent: factory.Agent
+    client: TestClient, agent: factory.Agent, migrated: Engine
 ) -> None:
     """Both in flight together: the key's one-statement insert lets one call store it, and the
     other, finding the key held when its insert comes, rolls back and replays the first
@@ -293,6 +308,7 @@ def test_two_calls_with_one_key_at_once_run_once_and_the_other_replays(
     the key's insert waits for the other writer; on SQLite the second call starts after the
     first committed and replays at once."""
     TOGETHER[0] = threading.Barrier(2)
+    MET.clear()
     answers: list[Any] = []
 
     def call() -> None:
@@ -304,11 +320,37 @@ def test_two_calls_with_one_key_at_once_run_once_and_the_other_replays(
     for thread in threads:
         thread.join()
     assert sorted(a.status_code for a in answers) == [201, 201], [a.text for a in answers]
+    if migrated.dialect.name == "sqlite":
+        assert MET == [False]  # the second call replayed without running its action
+    else:
+        assert MET == [True, True]  # both actions ran at once: the key's write was contested
     replayed = [a for a in answers if a.headers.get("Idempotent-Replayed") == "true"]
     ran = [a for a in answers if "Idempotent-Replayed" not in a.headers]
     assert len(replayed) == 1 and len(ran) == 1
     # The replay shows what the call that ran stored, whichever action ran last.
     assert replayed[0].json() == {"id": ran[0].json()["id"], "loaded": True}
+
+
+@pytest.mark.parametrize("dialect", ["postgresql", "mysql", "mariadb"])
+def test_a_broken_barrier_fails_the_call_where_two_writers_may_run(dialect: str) -> None:
+    """The contested-key test above can pass on PostgreSQL and MariaDB only with both actions
+    at the barrier: a call that finds it broken there fails, so a run one after the other does
+    not pass as a race. Only SQLite, which serializes writers, may break it."""
+    TOGETHER[0] = threading.Barrier(2)
+    TOGETHER[0].abort()
+    with pytest.raises(threading.BrokenBarrierError):
+        _meet(dialect)
+    assert _meet("sqlite") is False
+
+
+def test_both_calls_at_the_barrier_meet() -> None:
+    TOGETHER[0] = threading.Barrier(2)
+    met: list[bool] = []
+    other = threading.Thread(target=lambda: met.append(_meet("postgresql")))
+    other.start()
+    met.append(_meet("postgresql"))
+    other.join()
+    assert met == [True, True]
 
 
 def test_a_key_used_again_after_24_hours_runs_again_over_its_expired_row(

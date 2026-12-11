@@ -196,3 +196,28 @@ def test_a_group_chat_message(
     assert agent.post(EVENTS, {**said, "body": "tagging"}).status_code == 201
     assert len([c for c in compared if c[0] == "view"]) == 2
     _same(compared)
+
+
+def test_only_the_writer_that_answers_with_the_view_builds_the_row(
+    stored: ClientFactory, owner: flow.Human, migrated: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`emit` keeps only the `seq`: it builds no row as written, whose JSON round trip would run
+    under the project lock; a posted message builds exactly one (tsk-vq4aph0fd6bs)."""
+    agent = flow.agent(stored, owner)
+    built: list[int] = []
+    as_read = events._as_read
+
+    def counted(values: dict[str, Any], seq: int) -> Any:
+        built.append(seq)
+        return as_read(values, seq)
+
+    monkeypatch.setattr(events, "_as_read", counted)
+    card = owner.post("/projects/maintainer/maity/tasks", {"title": "A card"})
+    assert card.status_code == 201, card.text
+    with migrated.connect() as conn:
+        created = conn.execute(select(t.event.c.seq).where(t.event.c.kind == "task_created"))
+        assert created.all(), "the card was written without an event"
+    assert built == []
+    sent = agent.post(EVENTS, {"kind": "message", "type": "notice", "to": owner.id, "body": "x"})
+    assert sent.status_code == 201, sent.text
+    assert built == [sent.json()["seq"]]
