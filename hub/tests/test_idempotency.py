@@ -26,6 +26,7 @@ from tests.conftest import ClientFactory
 CALLS: list[dict[str, Any]] = []
 KEY = {"Idempotency-Key": "k" * 16}
 TOGETHER = [threading.Barrier(2)]
+COUNTING = threading.Lock()
 
 
 @pytest.fixture
@@ -78,12 +79,16 @@ def client(make_client: ClientFactory) -> Iterator[TestClient]:
     @app.post("/api/v1/together")  # type: ignore[attr-defined, untyped-decorator]
     def together(request: Request, caller: AnyCaller) -> JSONResponse:
         def action(_conn: Connection) -> idempotency.Outcome:
-            CALLS.append({"together": True})
+            # Each call's own id, taken before the barrier: after it both would read the
+            # same count where both actions run, and the replay could not tell them apart.
+            with COUNTING:
+                CALLS.append({"together": True})
+                made = f"p-{len(CALLS)}"
             # Both calls inside their action at once, where the database lets two writers in
-            # (PostgreSQL); SQLite lets the second in after the first committed.
+            # (PostgreSQL, MariaDB); SQLite lets the second in after the first committed.
             with contextlib.suppress(threading.BrokenBarrierError):
                 TOGETHER[0].wait(timeout=1)
-            return idempotency.Outcome(201, "probe", f"p-{len(CALLS)}", {"id": f"p-{len(CALLS)}"})
+            return idempotency.Outcome(201, "probe", made, {"id": made})
 
         return idempotency.run(engine_of(request), request, caller, action)
 
@@ -284,8 +289,9 @@ def test_two_calls_with_one_key_at_once_run_once_and_the_other_replays(
 ) -> None:
     """Both in flight together: the key's one-statement insert lets one call store it, and the
     other, finding the key held when its insert comes, rolls back and replays the first
-    (tsk-vq4aph0fd6bs). On PostgreSQL both actions run and the insert waits for the other
-    writer; on SQLite the second call starts after the first committed and replays at once."""
+    (tsk-vq4aph0fd6bs). On PostgreSQL and MariaDB both actions run, each with its own id, and
+    the key's insert waits for the other writer; on SQLite the second call starts after the
+    first committed and replays at once."""
     TOGETHER[0] = threading.Barrier(2)
     answers: list[Any] = []
 
@@ -360,6 +366,36 @@ def test_the_key_s_one_statement_compiles_for_postgresql_and_sqlite() -> None:
         assert conflict.endswith(("RETURNING idempotency_key.idem_key", "RETURNING idem_key"))
 
 
+def by_primary_key(statement: str) -> bool:
+    """Whether a DELETE of keys names one key by its primary key, whatever the engine writes
+    for a parameter (`?` on SQLite, `%(caller_1)s` on PostgreSQL, `%s` on MariaDB and MySQL)."""
+    where = statement.split(" WHERE ", 1)[1] if " WHERE " in statement else ""
+    return where.startswith("idempotency_key.caller = ") and (
+        " AND idempotency_key.idem_key = " in where
+    )
+
+
+def test_the_key_s_own_delete_reads_as_by_its_primary_key_on_every_engine() -> None:
+    """`by_primary_key` holds for the savepoint path's DELETE as each engine renders it, and
+    not for the sweep's, so the checks that use it hold on PostgreSQL and MariaDB too."""
+    from sqlalchemy import delete
+    from sqlalchemy.dialects import mysql, postgresql, sqlite
+
+    k = t.idempotency_key.c
+    cutoff = clock.now() - idempotency.RETENTION
+    own = delete(t.idempotency_key).where(
+        k.caller == "crd-x", k.idem_key == "k" * 16, k.created_at <= cutoff
+    )
+    sweep = delete(t.idempotency_key).where(k.created_at <= cutoff)
+    makers: list[Any] = [postgresql.dialect, mysql.dialect, sqlite.dialect]
+    for make in makers:
+        dialect = make()
+        rendered = " ".join(str(own.compile(dialect=dialect)).split())
+        print(f"{dialect.name}: {rendered}")  # shown with `pytest -s`, for a review
+        assert by_primary_key(rendered), rendered
+        assert not by_primary_key(" ".join(str(sweep.compile(dialect=dialect)).split()))
+
+
 def test_without_returning_the_key_keeps_its_savepoint_and_takes_over_an_expired_row(
     client: TestClient, agent: factory.Agent, migrated: Engine, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -384,7 +420,7 @@ def test_without_returning_the_key_keeps_its_savepoint_and_takes_over_an_expired
         "DELETE FROM idempotency_key",
         "INSERT INTO idempotency_key",
     ], written
-    assert "idempotency_key.caller = ? AND idempotency_key.idem_key = ?" in written[0]
+    assert by_primary_key(written[0]), written[0]
     assert any(s.startswith("SAVEPOINT") for s in sent)
     assert (
         client.post("/api/v1/probe", json={"a": 1}, headers=_auth(agent) | KEY).headers[

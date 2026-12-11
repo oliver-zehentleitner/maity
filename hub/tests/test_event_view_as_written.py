@@ -18,6 +18,9 @@ from maity_hub.views import event_views
 from tests import factory, flow
 from tests.conftest import ClientFactory
 from tests.test_attachments import put
+from tests.test_bridge_calls import Calls, _pair, _say
+from tests.test_review_result import post as post_review
+from tests.test_review_result import review
 
 EVENTS = "/projects/maintainer/maity/events"
 CHATS = "/projects/maintainer/maity/conversations"
@@ -146,6 +149,34 @@ def test_a_message_with_attachments(
     sent = agent.post(EVENTS, message)
     assert sent.status_code == 201, sent.text
     assert [a["id"] for a in sent.json()["payload"]["attachments"]] == ids
+    _same(compared)
+
+
+def test_a_review_result(
+    stored: ClientFactory, owner: flow.Human, compared: list[tuple[str, Any, Any]]
+) -> None:
+    """Its `review` and its `review_signer` and `review_pr` columns, set only on this type."""
+    reviewer = flow.agent(stored, owner, role="reviewer")
+    sent = post_review(reviewer, review())
+    assert sent.status_code == 201, sent.text
+    written = {name: value for name, value, _ in compared}
+    assert written["review_signer"] is not None and written["review_pr"] == 743, written
+    _same(compared)
+    assert compared[-1][1] == sent.json()
+
+
+def test_a_message_through_a_bridge(
+    stored: ClientFactory,
+    owner: flow.Human,
+    migrated: Engine,
+    compared: list[tuple[str, Any, Any]],
+) -> None:
+    """A bridge's message for the agent it serves: `actor_bridge` written, `via` in the view."""
+    served, bridge, bridge_id = _pair(migrated, owner)
+    sent = _say(Calls(stored(), bridge), served.agent_id)
+    assert sent.status_code == 201, sent.text
+    assert sent.json()["actor"]["via"]["bridge_id"] == bridge_id
+    assert [c[1] for c in compared if c[0] == "actor_bridge"][0]["bridge_id"] == bridge_id
     _same(compared)
 
 
