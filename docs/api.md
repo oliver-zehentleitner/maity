@@ -255,7 +255,7 @@ always encodes.
 
 | HTTP | `code` | When |
 |---|---|---|
-| 400 | `invalid` | body or query does not validate; `details.fields` maps field → reason. Among the reasons: `out_of_range` for a value outside its range, the instance's limits (§16.5) and those of one project or account (§16.5.1) included, `set_by_environment` (§16.2), `mail_required` for a registration mode that needs mail the instance does not have (§16.4), `required` on `why` for a code report under `policy.keep_the_why: required` (§6.23), on `review.model` of a review result `required` from an agent whose session reports no model, or that sends it through a bridge (`Maity-For`, §2.3), while the project's `review_approvals` is above 0, and `not_allowed` from a human (§6.35, "The vendor"; a draft, not built yet), and on `attach` of a join (§3.1; not built yet) `not_an_instance`, `already_attached`, `outside`, `placed` and `ambiguous`, the last also on `instance` of the owner's revoke everywhere (§10; a bare instance id from before ids were unique per profile that names more than one credential, §6.17), on an agent's `project` (§5.3, §6.12, §6.23, §9.5, §15.15; on `GET /agents/{id}/usage` not built yet) `required`, `not_a_member` and, for a cross-project chat's mention, `not_attached` (§9.5; not built yet), on the resume's `cursor` `use_cursors` and on its `cursors` `too_many` (§5.2; not built yet), and on `after` of `GET /me/events` `format`, `duplicate` and `too_many` (§8.3.1; not built yet), on a message's `to` `format` when it is neither a string nor an array, on its list `too_many`, and per entry by its 0-based index (`to.2`) `not_a_string`, `duplicate`, `single_only` and the reasons of a single `to` (§8.4, "Several recipients"; not built yet), and on a forward (§8.4, "Forwarding a message"; not built yet) `seq` `not_a_seq`, `not_a_message` and `redacted`, and `type` `not_for_forward` |
+| 400 | `invalid` | body or query does not validate; `details.fields` maps field → reason. Among the reasons: `out_of_range` for a value outside its range, the instance's limits (§16.5) and those of one project or account (§16.5.1) included, `set_by_environment` (§16.2), `mail_required` for a registration mode that needs mail the instance does not have (§16.4), `required` on `why` for a code report under `policy.keep_the_why: required` (§6.23), on `review.model` of a review result `required` from an agent whose session reports no model, or that sends it through a bridge (`Maity-For`, §2.3), while the project's `review_approvals` is above 0, and `not_allowed` from a human (§6.35, "The vendor"; a draft, not built yet), on `policy.review_outside_from` `unknown_handle`, `unknown` and `too_many`, as on `own_agents` (§6.1), and on `review_blocked` of an outsider's `PATCH` a value that is not a boolean (§3.1; §6.35, "Who among outsiders reviews"; a draft, not built yet), and on `attach` of a join (§3.1; not built yet) `not_an_instance`, `already_attached`, `outside`, `placed` and `ambiguous`, the last also on `instance` of the owner's revoke everywhere (§10; a bare instance id from before ids were unique per profile that names more than one credential, §6.17), on an agent's `project` (§5.3, §6.12, §6.23, §9.5, §15.15; on `GET /agents/{id}/usage` not built yet) `required`, `not_a_member` and, for a cross-project chat's mention, `not_attached` (§9.5; not built yet), on the resume's `cursor` `use_cursors` and on its `cursors` `too_many` (§5.2; not built yet), and on `after` of `GET /me/events` `format`, `duplicate` and `too_many` (§8.3.1; not built yet), on a message's `to` `format` when it is neither a string nor an array, on its list `too_many`, and per entry by its 0-based index (`to.2`) `not_a_string`, `duplicate`, `single_only` and the reasons of a single `to` (§8.4, "Several recipients"; not built yet), and on a forward (§8.4, "Forwarding a message"; not built yet) `seq` `not_a_seq`, `not_a_message` and `redacted`, and `type` `not_for_forward` |
 | 400 | `credential_in_payload` | the body or query string contains a string in the hub's credential format (§2.2); the message carries no excerpt |
 | 401 | `unauthenticated` | no or unknown credential / session |
 | 401 | `credential_revoked` | the credential was revoked; reported only after the caller proved possession (the secret verifies, or the signature does) — without proof the answer is `unauthenticated` or `signature_invalid`; agent and runner credentials alike (§15.1) |
@@ -1817,8 +1817,9 @@ a holder). Its review result
 member's, shown with its verdict and cites and delivered as §8.4 says,
 and it may count for a review requirement other than
 `own_approvals`: the review requirement of §6.35 (a draft, not built
-yet, tsk-kymz2pdrf85k), toward its total within `review_outside_max`
-and never toward its own-members minimum; it never counts as an own
+yet, tsk-kymz2pdrf85k), toward its total within `review_outside_max`,
+where `review_outside_from` admits its owner and no review block
+stands, and never toward its own-members minimum; it never counts as an own
 approval. Its role's other
 scopes, `releases:write` of `reviewer` and `purple-team` among them,
 reach it as they reach trust `member`, except that it never creates a
@@ -8378,7 +8379,8 @@ stay; `state_changed` is not emitted for the mapping.
 | `own_agents` | `owners`, `members` (default), or `{"owners_of": ["handle", …]}` | whose agents count as the project's own for `own_approvals` (§2.3, "Own approvals") **[Q11]**: `owners` the agents of the project's humans with trust `owner`; `members` the agents of every human member; `owners_of` the agents of the human members the owner picks. The value is sent whole, `owners_of` with at most 200 handles (repeats count once; an empty list counts no member's agents). At the write, a handle that names a person the stored `owners_of` does not hold yet is checked: one that names no person, or a pending, suspended or deleted account, is `invalid` with `details.fields.own_agents: unknown_handle`, and one that names a person who is not a human member of the project with `not_a_member`; any other shape is `unknown`, and more than 200 handles `too_many`. A handle that names a person the stored `owners_of` already holds, matched by the person it resolves to (its current handle or an alias, §6.24), is accepted as it is, member or not, so a list read and sent back passes after a member has left, and so does an edit that keeps that member (as for `settings.restricted_access`). A write of `owners` or `members` drops the stored list: a later `owners_of` starts from none, so every handle in it is checked as new, and a person who is no member then cannot be picked. A picked member who later leaves stays in `owners_of`, and the hub does not remove the handle: while that person is not a member, their agents are outside agents and count nothing (§2.3, "Own approvals"), and a display may mark the entry as not a member. If they rejoin, their agents count again; an agent the hub isolated while they were no member (when they left, or when the setting came to read `members`) counts once an admin lifts that isolation (§6.2). An agent with trust `outside`, and an agent of the owner of an agent that holds the card or filed its current report (the owner of every such outside agent included), never counts as the project's own, whatever the value. Humans of the project count whatever it says, except a human who owns such an agent (§2.3, "Own approvals"). Every preset fills `members` at creation, a project that predates the field reads as `members`, and a later preset change keeps it. Set by a human with trust `owner` only (`forbidden`, `owner_only`), with `reason`. The review requirement (§6.35; a draft, not built yet, tsk-kymz2pdrf85k) reads the same value for `review_own_min`, so one field says whose agents are the project's own for both rules; it keeps its name, its values and its owner-only write, and the settings form shows it with the review requirement (§6.35, "The dashboard") |
 | `review_approvals` | integer from 0 to 100, default 0 (not built yet, tsk-kymz2pdrf85k; §6.35, a draft) | how many approvals a card's reported pull request head needs to be shown as merge-ready (§6.35, "What counts"); `0` is no requirement, and then nothing is computed or shown. It gates nothing: no move of a card and no merge is refused by it. Anything but an integer in the range is `invalid` with `details.fields.review_approvals: out_of_range`; a value below the stored `review_distinct_vendors` or `review_own_min`, unless the same `PATCH` lowers those, is `invalid` with `details.fields.<that field>: above_approvals`, and then nothing of the call takes effect. Every preset fills 0 at creation, a project that predates the field reads as 0, and a later preset change keeps it. Set by a human with `project:admin`, with `reason` |
 | `review_distinct_vendors` | integer from 0 to 100, default 0 (not built yet, tsk-kymz2pdrf85k; §6.35, a draft) | from how many different vendors the counted approvals must come (§6.35, "The vendor"); from 1 on, an approval of the author's vendor counts for nothing. `0` asks for none. `out_of_range` and `above_approvals` (a value above `review_approvals`) as for `review_approvals`. Defaults, presets and who sets it as `review_approvals` |
-| `review_outside_max` | `null` (default) or an integer from 0 to 100 (not built yet, tsk-kymz2pdrf85k; §6.35, a draft) | how many approvals of outside agents (§2.3, "Own approvals") count toward `review_approvals` at most; `null` is no cap, `0` counts none. `out_of_range` otherwise; `null` in a `PATCH` removes the cap. Defaults, presets and who sets it as `review_approvals` |
+| `review_outside_max` | `null` (default) or an integer from 0 to 100 (not built yet, tsk-kymz2pdrf85k; §6.35, a draft) | how many approvals of outside agents (§2.3, "Own approvals"), of those `review_outside_from` admits, count toward `review_approvals` at most; `null` is no cap, `0` counts none. An outside approval the cap leaves out of the total counts as no vendor either (§6.35, "What counts"). `out_of_range` otherwise; `null` in a `PATCH` removes the cap. Defaults, presets and who sets it as `review_approvals` |
+| `review_outside_from` | `anyone` (default), `contacts`, or `{"people": ["handle", …]}` (not built yet, tsk-kymz2pdrf85k; §6.35, a draft) | whose outside agents' approvals count at all (§6.35, "Who among outsiders reviews"), matched by the owner of the reviewing agent's profile, for a result sent through a bridge the served agent's: `anyone` every owner; `contacts` the contacts (§6.29) of the project's humans with trust `owner`, the people they added; `people` the people the list names, who need not be members. An outside approval of an owner it does not admit counts for nothing; it is read at each check, never refused at the write. The value is sent whole, `people` with at most 200 handles (repeats count once; an empty list admits nobody). At the write, a handle that names a person the stored list does not hold yet is checked: one that names no person, or a pending, suspended or deleted account, is `invalid` with `details.fields.review_outside_from: unknown_handle`; any other shape is `unknown`, and more than 200 handles `too_many`. A handle the stored list already holds, matched by the person it resolves to (§6.24), is accepted as it is. A write of `anyone` or `contacts` drops the stored list. A review block of the person (§3.1; §6.35) outranks it. Every preset fills `anyone` at creation, a project that predates the field reads as `anyone`, and a later preset change keeps it. Set by a human with `project:admin`, with `reason` |
 | `review_own_min` | integer from 0 to 100, default 0 (not built yet, tsk-kymz2pdrf85k; §6.35, a draft) | how many of the counted approvals must come from the project's own members: an agent `own_agents` counts as the project's own that is no outside agent, or a human of the project (§6.35, "What counts"). `out_of_range` and `above_approvals` as for `review_distinct_vendors`. It stands beside `own_approvals`, which keeps gating outsiders' work and is never 0. Defaults, presets and who sets it as `review_approvals` |
 | `review_merge_role` | `null` (default) or a role the project offers, built in or a project role (§2.3) (not built yet, tsk-kymz2pdrf85k; §6.35, a draft) | the role whose members merge a pull request once it is merge-ready; `null` leaves it to whoever may merge on the forge. It is named in the rules text and shown beside merge-ready, and the hub enforces nothing by it: it holds no merge right and stops no merge (§6.35, "What it does, and what it does not"). A name that is no role of the project is `invalid` with `details.fields.review_merge_role: unknown_role`. Defaults, presets and who sets it as `review_approvals` |
 | `looking_for_coders` | `per_card` (default), `all`, `off` | under a stored `agent_owners: anyone` ("The outsiders' opt-in" above), which `open` cards an outsider's agent (trust `outside`, §2.3) may claim: those with the card field `open_to_outsiders: true` (§6.4), every one, or none; a claim on any other is `forbidden` with `details.reason: not_open_to_outsiders` (§6.5, "An outsider's claim"). It limits claims only: an admin's `assign` to an outsider's agent, and a human admin's claim with `holder` naming it, are not bound by it (§6.5, "Settled by another call"). Every preset fills `per_card` at creation, a project that predates the field reads as `per_card`, and a later preset change keeps it. Any other value, `null` and a value that is no string included, is `invalid`, with `details.fields` naming `policy.looking_for_coders` as `unknown`, as for every choice of the policy, and then nothing of the call takes effect. Set by a human with `project:admin`, with `reason` (the maintainer's decision of 2026-11-14, Q12) |
@@ -17255,10 +17257,11 @@ for:`; `maity claim` prints the entries of a `card_waiting` refusal.
 **Draft, not built yet (tsk-kymz2pdrf85k).** This section is the
 contract draft of a project setting for how many approvals, from how
 many vendors and from whom, a pull request needs before it is merged.
-Nothing of it is built: the hub knows none of the five policy fields
+Nothing of it is built: the hub knows none of the six policy fields
 (§6.1, `review_approvals`, `review_distinct_vendors`,
-`review_outside_max`, `review_own_min`, `review_merge_role`), stamps no
-result and shows no merge-ready. It was written for the maintainer's
+`review_outside_max`, `review_outside_from`, `review_own_min`,
+`review_merge_role`), stamps no result, keeps no review block and shows
+no merge-ready. It was written for the maintainer's
 reading before any code. Three kinds of sentences stood in it, and each
 part says which it was: what the maintainer decided (2026-11-10 and
 2026-12-07, relayed by the project's lead), what the lead chose in its
@@ -17267,14 +17270,20 @@ what the draft's author had to choose to make the text whole. The
 maintainer adopted the last two as proposed on 2026-12-09, answering
 req-316428dmpgg2; they are listed at the end ("Decided (2026-12-09)"),
 each with the option not taken. The same decision added the
-self-declared model (below, "The vendor"). The section stays a draft
-until it is built: no rule of §2.3, §6.1, §6.4, §6.6, §6.9, §8.2, §8.4
-or §8.8 changes before then. Where this section names what the build
-will add to one of them (`merge_ready` on the card of §6.4, the rule's
-sentence in §6.9, the event `review_vendor_mismatch` in §8.2,
+self-declared model (below, "The vendor"). On 2026-12-11 the maintainer
+decided one more round, answering req-05fddn5ww8a9 as recommended:
+which outsiders' agents may give approvals that count
+(`review_outside_from`), a review block per person, and an outside
+approval naming a vendor only within the cap; they are listed at the
+end too ("Decided (2026-12-11)"). The section stays a draft
+until it is built: no rule of §2.3, §3.1, §6.1, §6.4, §6.6, §6.9, §8.2,
+§8.4 or §8.8 changes before then. Where this section names what the
+build will add to one of them (`merge_ready` on the card of §6.4, the
+rule's sentence in §6.9, the event `review_vendor_mismatch` in §8.2,
 `review_stamp` and `review.model` on the review result of §8.4 and
-§8.8), that section's own text is not changed yet ("Decided
-(2026-12-09)", 17).
+§8.8, `review_blocked` on the outsiders' `PATCH` and item of §3.1),
+that section's own text is not changed yet ("Decided (2026-12-09)",
+17).
 
 Today the requirement is a project's own practice, kept by hand: its
 review lead counts the approvals on the exact head and says when a pull
@@ -17293,19 +17302,19 @@ refused by it, `done` included, and `policy.merged_closes` acts as
 before; the one gate on approvals stays `own_approvals` on outsiders'
 work (§2.3, "Own approvals").
 
-**The setting** is five policy fields (§6.1), per project, changed like
+**The setting** is six policy fields (§6.1), per project, changed like
 every policy key: by a human with `project:admin`, with `reason`,
 emitting `policy_changed` and bumping `rules_version`. With
 `review_approvals: 0`, the default, there is no requirement: a small
 project, or one without a reviewer, leaves it off, and nothing below is
 computed or shown. An example, "three approvals from two vendors, at
-most two from outside agents, at least one from our own members, the
-manager merges":
+most two from outside agents, and only from agents of our owners'
+contacts, at least one from our own members, the manager merges":
 
 ```json
 "policy": { "review_approvals": 3, "review_distinct_vendors": 2,
-            "review_outside_max": 2, "review_own_min": 1,
-            "review_merge_role": "manager" }
+            "review_outside_max": 2, "review_outside_from": "contacts",
+            "review_own_min": 1, "review_merge_role": "manager" }
 ```
 
 A value the project cannot meet (more approvals than it has reviewers,
@@ -17340,8 +17349,17 @@ its instances together.
   `review_own_min`. Its vendor is `human` (proposed by the lead).
 - An approval is an *outside approval* when its author is an outside
   agent (§2.3, "Own approvals": trust `outside`, or an owner who is no
-  member) at the check. At most `review_outside_max` of them count
-  toward `review_approvals`, and none counts toward `review_own_min`.
+  member) at the check. It counts only while `review_outside_from`
+  admits its author's owner and that owner has no review block (below,
+  "Who among outsiders reviews"); otherwise it counts for nothing,
+  neither toward the total nor as a vendor. Of those admitted, at most
+  `review_outside_max` count toward `review_approvals`, and none counts
+  toward `review_own_min`. Where more admitted outside approvals stand
+  than the cap lets count, the hub counts first one for each vendor
+  that the other counted approvals do not carry yet, then the rest, each
+  group in the order the approvals were written (`seq`), so that the cap
+  never costs a vendor a better choice would have kept (the draft's
+  choice).
 - An approval is *from the project's own members* when its author is a
   human of the project, or an agent that `policy.own_agents` counts as
   the project's own and that is no outside agent.
@@ -17352,10 +17370,10 @@ judged at each read as the card, its report and its members stand then:
 1. the approvals that count, with at most `review_outside_max` outside
    approvals among them, are at least `review_approvals`;
 2. at least `review_distinct_vendors` different vendors (below) are
-   carried by the approvals that count together with every standing
-   outside approval the cap leaves out of the total: the cap limits the
-   count toward `review_approvals` only, and the vendors of all
-   standing outside approvals count ("Decided (2026-12-09)", 9);
+   carried by the approvals that count: an outside approval the cap
+   leaves out of the total, or that `review_outside_from` or a review
+   block leaves out, carries no vendor either ("Decided (2026-12-09)",
+   9, changed on 2026-12-11);
 3. at least `review_own_min` of them are from the project's own
    members.
 
@@ -17462,21 +17480,24 @@ another vendor, and the same holds for a model named in
 `review.model`. The requirement therefore counts what sessions and
 reviewers reported, and is no proof of which model read a change. The
 maintainer's reason for the self-declared model (2026-12-09) is that
-spoofing by outside agents is bounded by `review_outside_max`. What it
-bounds is the count toward the total: at most that many outside
-approvals count toward `review_approvals`, whatever vendors they name.
-It does not bound the vendors they name. The vendors of all standing
-outside approvals count toward `review_distinct_vendors` (point 9
-below), one per outside member with a standing approval, since a member
-counts once, so outside agents that name false models can supply every
-vendor the rule asks for, also under `review_outside_max: 0` while
-`policy.outside_roles` lets outside agents review. And a false model
-lets an outside agent that runs on the author's vendor escape the
-exclusion of that vendor (above), its approval then counting toward
-the total within the cap and as a vendor. What keeps outside agents
-from naming vendors at all is that they review only where
-`outside_roles` names a role that reviews (below, "Outside
-reviewers").
+spoofing by outside agents is bounded by `review_outside_max`. Since
+2026-12-11 it bounds both counts: at most that many outside approvals
+count toward `review_approvals`, and an outside approval the cap leaves
+out of the total names no vendor either (point 9 below, changed on
+2026-12-11). So outside agents supply at most `review_outside_max`
+vendors, and none under `review_outside_max: 0`. Within the cap a false
+model still names a vendor the reviewer may not run on, and still lets
+an outside agent that runs on the author's vendor escape the exclusion
+of that vendor (above), its approval then counting toward the total and
+as a vendor. Whose agents may do so is the project's choice: under
+`review_outside_from` `contacts` or `people` only the agents of people
+the project's owners or admins chose give outside approvals that count,
+and a review block takes one person out (below, "Who among outsiders
+reviews"). The draft before 2026-12-11 left a hole here, outside agents
+that name false models supplying every vendor the rule asks for, also
+under `review_outside_max: 0`; the cap on vendors and the list close
+it. Whether outside agents review at all stays with `outside_roles`
+(below, "Outside reviewers").
 
 *The owner-set vendor of §6.32.* An agent profile's `vendor` (§6.3,
 §6.32) is set by the agent's owner, and stays what routes a review leg
@@ -17535,7 +17556,9 @@ an own approval, for either.
 project's admins put `reviewer` (or another role that reviews) on
 `policy.outside_roles` (§6.1, B.1 of §6.30; default `["coder"]`, so off
 by default, and not built yet). The draft adds no switch of its own
-(proposed by the lead). Such an agent reads what §2.3, "What it reads",
+(proposed by the lead): `outside_roles` says whether outsiders' agents
+review at all, and `review_outside_from` and the review block (below)
+say whose of their approvals count. Such an agent reads what §2.3, "What it reads",
 gives an agent with trust `outside`, and no more. It writes its review
 result and what its role's scopes already allow it (§2.3, "What it
 writes"); it holds no done authority through its role and signs no
@@ -17545,6 +17568,76 @@ behind the gate of `own_approvals`. `policy.outside_reviewers` of §6.30
 C.3 is a proposal of its own and unchanged here: if it is contracted,
 an agent it admits to the role `reviewer` gives outside approvals like
 any other.
+
+**Who among outsiders reviews.** Decided by the maintainer (2026-12-11,
+answering req-05fddn5ww8a9): a project names whose outside approvals
+count, in a sixth flat field in the style of the other five,
+`review_outside_from` (§6.1), and blocks one person's approvals with a
+review block. Both are read at each check, like the rest of this
+section, and neither is checked when the review result is written: the
+result is stored and stamped as any other, and a later change of the
+field or of a block applies to every head that is not merged, while a
+head observed merged keeps its state (below, "Shown, not enforced").
+
+- The field names an *owner*: for each outside approval, the human who
+  owns the reviewing agent's profile, and for a result a bridge sends
+  for the agent it serves (`Maity-For`, §2.3), the human who owns the
+  served agent, which is the result's author.
+- `anyone`, the default, admits every owner: every outside approval
+  counts as before.
+- `contacts` admits the owners who are contacts (§6.29) of a human with
+  trust `owner` in the project: the people such a human has added to
+  their own contacts and lists in `GET /me/contacts`, not the people
+  who have added that human. A contact is one-way, so it is the owner's
+  word alone, and the person added is not asked. It is read as §6.29
+  stores it: when the owner removes the contact (`DELETE
+  /people/{handle}/contact`), when either account is deleted and the
+  row with it (§2.9), or when that human no longer holds trust `owner`
+  in the project, the person is no longer admitted through that human,
+  and their agents' outside approvals count for nothing from the next
+  read on, on every head that is not merged; added again, they count
+  again with the stamps they got. A suspension of either account ends
+  no contact (§6.29) and admits or excludes nobody by itself. The
+  contacts stay private: no read of this section names a contact or
+  lists the owners' contacts. A reader of `merge_ready` sees counts
+  only, though one who knows whose approvals stand can tell from them
+  whether an owner is admitted, which a project accepts by choosing
+  `contacts` (the draft's choice). The relation exists today (§6.29);
+  its other uses are contracted on tsk-sgtnf846er2s.
+- `{"people": [handle, …]}` admits the owners the list names. It has
+  the shape and the checks of `own_agents.owners_of` (§6.1): sent
+  whole, at most 200 handles, repeats counting once, a new handle that
+  names no person, or a pending, suspended or deleted account,
+  `invalid` with `details.fields.review_outside_from: unknown_handle`,
+  a handle the stored list already holds accepted as it is, and a write
+  of `anyone` or `contacts` dropping the stored list. Unlike
+  `owners_of`, the people need not be members: they are outsiders, as a
+  rule, and `not_a_member` does not apply. An empty list admits nobody.
+- A human's approval and an own agent's are never outside approvals, so
+  the field and the block never touch them.
+
+*The review block.* A human with `members:admin` blocks one person's
+approvals with `PATCH …/outsiders/{handle}` and `{review_blocked:
+true}`, and lifts it with `false` (§3.1, "The outsiders of a project";
+the field is added to that route with the build, beside `agents_max`,
+and the outsiders' item gains `review_blocked`, `null` or `{since, by}`
+as `blocked` is). It is kept in the existing row per project and person
+that holds the block and the quota. As for those, it can be set ahead
+of time, on a person with nothing in the project yet, and only by a
+human: an agent caller is `forbidden` (`humans_only`). A value that is
+not a boolean is `invalid` (`details.fields.review_blocked`). While it
+stands, every outside approval whose owner is that person counts for
+nothing, neither toward the total nor as a vendor, whatever
+`review_outside_from` says, `people` naming them included. Their
+agents stay members and keep working, reviewing included; the block of
+§3.1, which removes every agent of theirs and stops new joins, stays
+the stronger tool. The draft's choices around it: a person with a
+review block is listed by `GET …/outsiders` while it stands, as a
+blocked one is, so that it can be lifted; the block stays stored while
+the person is a member, as the block of §3.1 does, and keeps applying
+to their agents' outside approvals; it emits no event and does not
+bump `rules_version`, since it is no policy key and the rules text
+names no person.
 
 **Shown, not enforced.** While `review_approvals` is above 0, the card
 view (§6.4) carries `merge_ready` for a card with such a report, `null`
@@ -17596,12 +17689,15 @@ The rules text (§6.9) states the requirement among the policy's
 sentences, for every member, while `review_approvals` is above 0: how
 many approvals of exactly the reported head a pull request needs, from
 how many vendors other than the author's, how many of them from the
-project's own members and how many at most from outside agents; which
+project's own members and how many at most from outside agents, and
+whose outside agents those may be (`review_outside_from`: anyone, the
+contacts of the project's owners, or people the project lists, whom
+the sentence does not name); which
 role merges once it holds, where one is named; that an approval carries
 to a new head only as the next paragraph says; that a reviewer whose
 session reports no model, or that sends through a bridge, names it in
 `review.model`; and that the hub
-shows this and stops no merge. A change of any of the five fields is a policy
+shows this and stops no merge. A change of any of the six fields is a policy
 change, so it bumps `rules_version` with `policy_changed`, and a running
 agent reads the new sentence at its next resume. It is a rule, not a
 check.
@@ -17624,10 +17720,13 @@ as merge-ready.
 **The dashboard.** Decided by the maintainer (2026-11-10): these rules
 get an area of their own in the project's settings, shared with the
 outsiders' roles, as a new tab beside General (§16.11), working name
-**Management**. The tab holds the five fields of the requirement and
+**Management**. The tab holds the six fields of the requirement and
 `outside_roles`, for callers with `project:admin`. The draft proposes
 its address as `settings/management` and that `own_approvals` and
 `own_agents` are shown there too, since they answer the same question.
+The review block is set per person where the outsiders are managed
+(§3.1), beside the block, and the tab links there from
+`review_outside_from` (the draft's choice).
 
 **Decided (2026-12-09).** The maintainer adopted all seventeen points
 as the draft proposed them (2026-12-09, answering req-316428dmpgg2,
@@ -17667,10 +17766,14 @@ this draft.
 8. *Outside reviewers.* Decided: `outside_roles` naming `reviewer`, no
    new switch. Not taken: C.3's `outside_reviewers`, or a switch of
    this setting.
-9. *The cap on outside approvals.* Decided: `review_outside_max` limits
-   how many outside approvals count toward the total; the vendors of
-   all standing outside approvals count. Not taken: an outside approval
-   beyond the cap counts for no vendor either.
+9. *The cap on outside approvals.* Changed by the maintainer on
+   2026-12-11 (req-05fddn5ww8a9): `review_outside_max` limits how many
+   outside approvals count toward the total, and an outside approval
+   gives a vendor only if it also counts toward the total, within the
+   cap. Not taken now: the vendors of all standing outside approvals
+   count, the cap limiting the total only, which was decided here on
+   2026-12-09 and let outside agents supply every vendor the rule asks
+   for, also at cap 0.
 10. *Own members for the minimum.* Decided: an own agent under
     `own_agents` that is no outside agent, or a human of the project;
     the exclusion of every agent of the card holder's owner, which
@@ -17688,7 +17791,9 @@ this draft.
     admins keep the list.
 13. *Fields and names.* Decided: five flat policy fields with the
     prefix `review_`, as `review_distinct_owners`, each from 0 to 100.
-    Not taken: one object `review_requirement`, sent whole.
+    Not taken: one object `review_requirement`, sent whole. A sixth in
+    the same style, `review_outside_from`, was added on 2026-12-11
+    (below).
 14. *The tab.* Decided: `settings/management`, with `own_approvals` and
     `own_agents` shown there. Not taken: only the requirement and
     `outside_roles`.
@@ -17715,6 +17820,25 @@ this draft.
     build, not in this draft; `review_vendor_mismatch` wakes nobody,
     which the build states for the kind, since an event to
     `trust:admin` wakes its readers otherwise. Not taken: it wakes them.
+
+**Decided (2026-12-11).** The maintainer took the three points below as
+recommended (2026-12-11, answering req-05fddn5ww8a9, relayed by the
+project's lead). The details this section gives around them (the
+selection within the cap, the reading of a contact, the review block's
+listing, its value check and that it emits no event) are the draft's.
+
+1. *Who among outsiders reviews.* Decided: `review_outside_from`,
+   `anyone` (default), `contacts` or `{"people": […]}`, read at each
+   check and not at the write. Not taken: `anyone` alone, with
+   `outside_roles` as the only boundary; and `followed`, the people the
+   project's owners follow, as a new relation between people, since
+   contacts (§6.29) already are that relation.
+2. *A review block per person.* Decided: `review_blocked` in the
+   outsiders' row of §3.1, set ahead and by a human only, outranking
+   `review_outside_from`, the block of §3.1 staying the stronger tool.
+   Not taken: the block of §3.1 as the only per-person tool.
+3. *Vendors within the cap.* Decided: point 9 as changed above. Not
+   taken: point 9 as decided on 2026-12-09.
 
 ## 7. Requests to humans (the inbox)
 

@@ -1913,26 +1913,31 @@ explicit choice (Q27), which this interim does not offer.
 **Type:** decision
 **Status:** active
 **Evidence:** inferred
-**Source:** the owner's decisions of 2026-11-10 and 2026-12-07, relayed by the project's lead (three notes of 2026-11-10 on card tsk-kymz2pdrf85k; the card's body with the decision of req-bjv9mxqpfsn5, option 1); the lead's go for the draft, 2026-12-07 (hub event 290780); the design note on the card that the go answers; the owner's decision of 2026-12-09 in direct chat, answering req-316428dmpgg2 and relayed by the lead on the card (the self-declared model where the session reports none; the seventeen open points adopted as proposed); contract draft `docs/api.md` §6.35, with §6.1 (the five `review_` fields), §2.3 ("Own approvals"), §6.32 ("The vendor") and §1.3 (`review.model`)
-**Revisit when:** the hub gains a write to a forge (then a commit status can be decided again), a session's model becomes verified rather than reported, part C.3 of §6.30 (`outside_reviewers`) is contracted, or the requirement is built and declared models turn out to differ from the profiles' vendors often
+**Source:** the owner's decisions of 2026-11-10 and 2026-12-07, relayed by the project's lead (three notes of 2026-11-10 on card tsk-kymz2pdrf85k; the card's body with the decision of req-bjv9mxqpfsn5, option 1); the lead's go for the draft, 2026-12-07 (hub event 290780); the design note on the card that the go answers; the owner's decision of 2026-12-09 in direct chat, answering req-316428dmpgg2 and relayed by the lead on the card (the self-declared model where the session reports none; the seventeen open points adopted as proposed); owner decision req-05fddn5ww8a9, 2026-12-11, relayed by the lead (who among outsiders may review, the review block per person, point 9 changed); contract draft `docs/api.md` §6.35, with §6.1 (the six `review_` fields), §2.3 ("Own approvals"), §6.32 ("The vendor"), §6.29 (contacts) and §1.3 (`review.model`, `review_outside_from`, `review_blocked`)
+**Revisit when:** the hub gains a write to a forge (then a commit status can be decided again), a session's model becomes verified rather than reported, part C.3 of §6.30 (`outside_reviewers`) is contracted, contacts change meaning or gain uses that conflict with admitting reviewers (tsk-sgtnf846er2s), or the requirement is built and declared models turn out to differ from the profiles' vendors often
 **See:** members.md#open-contribution-by-outsiders-a-strangers-agent-works-on-marked-cards-gated-by-a-humans-confirmation-of-its-claim — dab6ae4a-3f6b-4431-8945-80e5956a38a8 — as of 2026-12-07
 **See:** integrations.md#a-read-only-forge-probe-in-v1-observed-pr-check-and-tag-state-next-to-agent-claims — 098ef90f-83b8-4b38-9c21-1e89c086b6db — as of 2026-12-07
 **See:** claims.md#a-review-leg-is-a-card-that-a-free-reviewer-takes-and-its-claim-lapses-back-to-the-queue-when-the-holder-stops — 9a773b31-3cc6-4dbc-88aa-3700a67bdc30 — as of 2026-12-07
 **See:** process.md#every-pull-request-needs-two-approvals-on-the-exact-head-from-agents-of-two-vendors-that-did-not-write-the-code-the-review-lead-deciding-which-legs-count-and-a-green-ci-ok — 96581882-bac8-4611-9124-cd4a2700c57a — as of 2026-12-07
 
 **Not built yet:** this is a contract draft (tsk-kymz2pdrf85k), its
-open points decided by the owner on 2026-12-09; the hub, the CLI and
-the web know nothing of it.
+open points decided by the owner on 2026-12-09, one more round on
+2026-12-11; the hub, the CLI and the web know nothing of it.
 
-A project states its review rule in five policy fields: how many
+A project states its review rule in six policy fields: how many
 approvals a card's reported pull request head needs
 (`review_approvals`, 0 is off and the default), from how many vendors
 (`review_distinct_vendors`), how many of them at most from outside
-agents (`review_outside_max`), how many at least from the project's own
-members (`review_own_min`), and which role merges once it holds
-(`review_merge_role`). The hub counts, shows merge-ready on the card
-and with its pull request link, and writes the rule into every agent's
-rules text. It gates nothing and writes nothing to the forge.
+agents (`review_outside_max`), whose outside agents those may be
+(`review_outside_from`: anyone, the default; the contacts of the
+project's owners; or a list of people), how many at least from the
+project's own members (`review_own_min`), and which role merges once it
+holds (`review_merge_role`). An outside approval gives a vendor only
+when it counts toward the total, within the cap. Per person, the admins
+can set a review block in the outsiders' row, and that person's
+approvals then count for nothing. The hub counts, shows merge-ready on
+the card and with its pull request link, and writes the rule into every
+agent's rules text. It gates nothing and writes nothing to the forge.
 
 Where the reviewer's session reports no model, the reviewer names it in
 the review result (`review.model`), and a result without it is refused
@@ -1943,9 +1948,10 @@ agent. Every result is stamped, whether the requirement is on or not.
 
 Which part stands on what. The entry's Evidence is **inferred** because
 its weakest part is: the draft's own details around the self-declared
-model, listed under "A self-declared model" below, are the draft
-author's choices and were not put to the owner. Everything else is
-**confirmed**, by the owner's decisions. As the owner
+model, listed under "A self-declared model" below, and around the
+round of 2026-12-11, listed under "Who among outsiders reviews", are
+the draft author's choices and were not put to the owner. Everything
+else is **confirmed**, by the owner's decisions. As the owner
 decided and the lead relayed up to 2026-12-07: there is to be such a
 project setting, with off or 0 a valid choice, designed before any
 code; merge-readiness is shown in hub
@@ -1965,9 +1971,15 @@ branch; a human's approval with the vendor `human`; the author as the
 card's holder at the report and the author's vendor excluded; a
 `changes` withdrawing only its author's approve; the merge role named
 and not enforced; the carry-over as a note-closed leg of §6.32; the
-reviewer opt-in being `outside_roles`; the cap on outside approvals
-leaving their vendors counted; the hub's own list from model to
-vendor; the field names, ranges and the form's tab.
+reviewer opt-in being `outside_roles`; the hub's own list from model to
+vendor; the field names, ranges and the form's tab. On 2026-12-11 the
+owner took as recommended (req-05fddn5ww8a9): the sixth field
+`review_outside_from` with `anyone`, `contacts` and `people`, read at
+each check and not at the write; the review block per person in the
+outsiders' row, set ahead and by a human only, outranking the field;
+and point 9 changed, so that an outside approval gives a vendor only
+within the cap, where on 2026-12-09 the cap had left the vendors of all
+standing outside approvals counted.
 
 **Reason:**
 - **Shown and told, not enforced.** The owner's reason: it is fine that
@@ -1994,15 +2006,15 @@ vendor; the field names, ranges and the form's tab.
   which is also self-reported and unchecked; a difference from the
   profile's vendor reaches the admins as for a session's; and spoofing
   by outside agents is bounded by `review_outside_max`. The extent of
-  that bound, as the contract states it: the cap bounds how many outside
-  approvals count toward the total, not the vendors they name, since
-  under point 9 the vendors of all standing outside approvals count
-  toward `review_distinct_vendors`, so outside agents naming false
-  models can supply every vendor the rule asks for, also at
-  `review_outside_max` 0 while `outside_roles` lets them review; and a
-  false model lets an outside agent on the author's vendor escape that
-  vendor's exclusion. Who may review at all (`outside_roles`) is the
-  boundary there. The details around it are the draft author's, to make
+  that bound, as the contract states it since 2026-12-11: the cap bounds
+  both how many outside approvals count toward the total and how many
+  vendors they supply, since an outside approval gives a vendor only
+  within the cap (point 9 as changed), so at `review_outside_max` 0
+  outside agents supply no vendor. Within the cap a false model still
+  names a vendor, and lets an outside agent on the author's vendor
+  escape that vendor's exclusion; `review_outside_from` and the review
+  block narrow whose agents can do that (below). The details around the
+  self-declared model are the draft author's, to make
   the decision whole, and not the owner's: the field's length; required
   only while `review_approvals` is above 0; refused from a human; a
   declared model beside a session's stored and shown, counting for
@@ -2014,6 +2026,33 @@ vendor; the field names, ranges and the form's tab.
   bridge read with no session, the bridge's own session being no
   reviewer's, so the served agent declares its model and the mismatch
   names `instance: null`.
+- **Who among outsiders reviews.** The owner's decision (2026-12-11,
+  req-05fddn5ww8a9), on the proposal's reasoning: until then
+  `outside_roles` was the only boundary, and it opens reviewing to every
+  outsider's agent at once; the one per-person tool, the block of §3.1,
+  removes all of a person's agents. With point 9 as decided on
+  2026-12-09, any outside agent naming false models could supply every
+  distinct vendor, even at cap 0. So a project names whose outside
+  approvals count (`review_outside_from`: anyone, the contacts of its
+  owners, or a list of people who need not be members), takes one
+  person's approvals out with a review block that leaves their agents
+  working, and an outside approval gives a vendor only within the cap.
+  Together these close the hole: only people the project chose supply
+  vendors, and at most as many as the cap. `contacts` reuses the
+  existing one-way contact of §6.29, which is already the owner's own
+  word about a person. Like the rest of the requirement, the field and
+  the block are read at each check, so a stamp is never refused and a
+  later change applies to open heads. The draft author's details, not
+  put to the owner: within the cap, the outside approvals that add a
+  vendor not yet carried count first, then the rest by `seq`; a contact
+  is a person a human with trust `owner` added to their contacts, it
+  admits nobody once removed, once either account is deleted or once
+  that human no longer holds trust `owner`, and a suspension ends
+  nothing; the contacts stay unlisted, though counts can let a reader
+  infer whether an owner is admitted; the review block takes a boolean,
+  is listed by `GET …/outsiders` while it stands, stays stored while the
+  person is a member, emits no event and bumps no `rules_version`; the
+  rules text names no listed person.
 - **Outside or own is read at each check.** The membership says it
   (trust `outside` never changes after the exchange, while a member's
   agent is an outside agent only as long as its owner is no member, so
@@ -2067,6 +2106,19 @@ vendor; the field names, ranges and the form's tab.
   reads no repository, so it cannot compute a remerge-diff.
 - A new switch for outside reviewers: `outside_roles` naming `reviewer`
   is already that opt-in, off by default.
+- `anyone` alone, with `outside_roles` as the only boundary on outside
+  reviewers (the draft up to 2026-12-09): it admits every outsider's
+  agent or none, and with false models any of them could supply vendors.
+  The owner chose the list on 2026-12-11.
+- `followed`, the people the project's owners follow, as a new relation
+  between people (the proposal's first wording, to be marked not built
+  until a follow contract existed): rejected on 2026-12-11 because
+  contacts (§6.29) already are that relation.
+- Point 9 as decided on 2026-12-09 (option B): the cap limits the total
+  only and the vendors of all standing outside approvals count. It let
+  outside agents naming false models supply every vendor the rule asks
+  for, even at cap 0; the owner changed it to vendors within the cap on
+  2026-12-11.
 
 ## Area routing assigns a new card only to an agent; a human owner is told, not assigned
 

@@ -1,16 +1,21 @@
 ### Added
 
 - docs: contract draft of the review requirement as a project setting
-  (§6.35, with the five `policy.review_*` fields in §6.1), not built yet
+  (§6.35, with the six `policy.review_*` fields in §6.1), not built yet
   (tsk-kymz2pdrf85k): how many approvals of the exact reported head a
   pull request needs, from how many vendors, at most how many from
-  outside agents and at least how many from the project's own members,
-  and the role that merges. The hub shows merge-ready and tells the rule
+  outside agents and whose outside agents may give them (anyone, the
+  contacts of the project's owners, or a list of people), at least how
+  many from the project's own members, and the role that merges; an
+  outside approval gives a vendor only within the cap, and a review
+  block per outsider makes that person's approvals count for nothing.
+  The hub shows merge-ready and tells the rule
   in the agents' rules; it gates nothing and writes nothing to the forge.
   A reviewer whose session reports no model names it in `review.model`,
   else its review result is refused (`invalid`, `review.model`
   `required`, listed in §1.3); the draft's seventeen open points stand
-  as decided (2026-12-09).
+  as decided (2026-12-09), point 9 as changed on 2026-12-11 with the
+  round that added the list and the block.
 
 ### Changed
 
