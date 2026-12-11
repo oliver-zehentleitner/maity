@@ -93,8 +93,8 @@ def _limited(status: int, headers: Any) -> bool:
         return True
     if status != 403:
         return False
-    remaining = (headers.get("ratelimit-remaining") or "").strip()
-    return remaining == "0" or bool((headers.get("retry-after") or "").strip())
+    remaining = (headers.get("ratelimit-remaining") or "").strip(" \t")
+    return remaining == "0" or bool((headers.get("retry-after") or "").strip(" \t"))
 
 
 def budget_source(host: str, token: str) -> str:
@@ -176,19 +176,19 @@ class GitLab:
             except outbound.Refused as refused:
                 if refused.reason == "redirect_refused" and refused.same_host and project_read:
                     raise forge.NotCoveredError("repository_moved") from None
+                if refused.answered is not None:
+                    # The head came and the body was refused (too large, cut off): what the
+                    # head said about the budget still counts, a rate limit above all.
+                    status, said = refused.answered
+                    limited = self._note(status, said)
+                    noted = True
+                    if limited:
+                        raise self._refusal(status, limited) from None
                 raise forge.ForgeUnavailableError(
                     f"the forge did not answer: {refused.reason}"
                 ) from None
             headers = answer.headers
-            limited = _limited(answer.status, headers)
-            forge.budget_note(
-                self._source,
-                limit=headers.get("ratelimit-limit"),
-                remaining=headers.get("ratelimit-remaining"),
-                reset=headers.get("ratelimit-reset"),
-                retry_after=headers.get("retry-after"),
-                spent=limited,
-            )
+            limited = self._note(answer.status, headers)
             noted = True
         finally:
             if not noted:
@@ -196,16 +196,33 @@ class GitLab:
         if answer.status == 404:
             return None
         if not 200 <= answer.status < 300:
-            raise forge.ForgeUnavailableError(
-                f"the forge answered {answer.status}" + (" (rate limit)" if limited else ""),
-                answer.status,
-                rate_limited=limited,
-                retry_at=forge.source_retry_at(self._source) if limited else None,
-            )
+            raise self._refusal(answer.status, limited)
         try:
             return json.loads(answer.body), headers
         except ValueError:
             raise forge.ForgeUnavailableError("the forge's answer is no JSON") from None
+
+    def _note(self, status: int, headers: Any) -> bool:
+        """What an answer's head says about the budget, noted (the read is no longer in
+        flight); whether it is a rate limit (`_limited`)."""
+        limited = _limited(status, headers)
+        forge.budget_note(
+            self._source,
+            limit=headers.get("ratelimit-limit"),
+            remaining=headers.get("ratelimit-remaining"),
+            reset=headers.get("ratelimit-reset"),
+            retry_after=headers.get("retry-after"),
+            spent=limited,
+        )
+        return limited
+
+    def _refusal(self, status: int, limited: bool) -> forge.ForgeUnavailableError:
+        return forge.ForgeUnavailableError(
+            f"the forge answered {status}" + (" (rate limit)" if limited else ""),
+            status,
+            rate_limited=limited,
+            retry_at=forge.source_retry_at(self._source) if limited else None,
+        )
 
     def _object(
         self, endpoint: str, query: dict[str, Any] | None = None, *, project_read: bool = True
@@ -234,9 +251,13 @@ class GitLab:
         if not isinstance(items, list) or not all(isinstance(i, dict) for i in items):
             raise forge.ForgeUnavailableError("the forge's answer has an unexpected shape")
         following = headers.get("x-next-page")
-        if following is not None and following.strip() == "":
+        if following is None or not following.isascii():
+            # Missing, or with a character outside ASCII: a non-ASCII space must neither end
+            # a list nor pad a number, so nothing is stripped before this test.
+            raise forge.ForgeUnavailableError("the forge's list names no next page it can have")
+        text = following.strip(" \t")  # HTTP's own white space only
+        if text == "":
             return items, None
-        text = (following or "").strip()
         if not _PAGE_NUMBER.fullmatch(text) or int(text) != page + 1:
             raise forge.ForgeUnavailableError("the forge's list names no next page it can have")
         return items, page + 1

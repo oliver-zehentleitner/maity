@@ -236,6 +236,47 @@ def test_with_no_redirects_allowed_even_one_on_the_same_host_is_refused(net: Net
     assert len(net.sockets) == 1
 
 
+def test_a_body_refused_after_the_head_still_names_the_head(net: Net) -> None:
+    net.answers.append(response(429, b"x", {"Content-Length": "1000", "Retry-After": "30"}))
+    with pytest.raises(outbound.Refused) as refused:
+        outbound.read("https://example.org/x", cap=100)
+    assert refused.value.reason == "too_large"
+    assert refused.value.answered is not None
+    status, headers = refused.value.answered
+    assert status == 429 and headers["retry-after"] == "30"
+
+
+def test_a_read_refused_before_any_head_names_none(net: Net) -> None:
+    net.addresses["example.org"] = [ipaddress.ip_address("127.0.0.1")]
+    with pytest.raises(outbound.Refused) as refused:
+        outbound.read("https://example.org/x", cap=100)
+    assert refused.value.answered is None
+
+
+def test_the_watchdog_closes_the_tls_socket_of_a_handshake_under_way() -> None:
+    """Wrapping moves the plain socket's descriptor into the TLS socket: the watchdog
+    closes the TLS socket the handshake runs on, registered by the reading thread."""
+
+    class Handshaking:
+        def __init__(self) -> None:
+            self.calls: list[str] = []
+
+        def shutdown(self, how: int) -> None:
+            self.calls.append("shutdown")
+
+        def close(self) -> None:
+            self.calls.append("close")
+
+    tls = Handshaking()
+    connection = outbound._Connection("example.org", PUBLIC, timeout=1.0)
+    outbound._handshaking[4242] = tls  # type: ignore[assignment]
+    try:
+        outbound._expire(connection, 4242)
+    finally:
+        outbound._handshaking.pop(4242, None)
+    assert tls.calls == ["shutdown", "close"]
+
+
 @pytest.mark.parametrize(
     "headers",
     [

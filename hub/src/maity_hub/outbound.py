@@ -51,13 +51,24 @@ class Refused(Exception):
     `unavailable` (connect, TLS or protocol failure) or `url_invalid`. `same_host`: a
     `redirect_refused` for a redirect to `https` on the same host and port, refused only
     because no more redirects were allowed; one elsewhere, to another scheme or port, or
-    without a `Location` has it False."""
+    without a `Location` has it False. `answered`: the status and headers (names in lower
+    case) of an answer whose body was then refused (`too_large`, `timeout`, `unavailable`),
+    so a caller still sees what the head said, a rate limit above all; None when no head
+    came."""
 
-    def __init__(self, reason: str, status: int | None = None, *, same_host: bool = False) -> None:
+    def __init__(
+        self,
+        reason: str,
+        status: int | None = None,
+        *,
+        same_host: bool = False,
+        answered: tuple[int, Mapping[str, str]] | None = None,
+    ) -> None:
         super().__init__(reason if status is None else f"{reason} {status}")
         self.reason = reason
         self.status = status
         self.same_host = same_host
+        self.answered = answered
 
 
 @dataclass(frozen=True)
@@ -133,31 +144,39 @@ def _resolve(host: str) -> list[IPAddress]:
     return found
 
 
-# The plain socket of a TLS handshake under way, by the thread that reads: the read's watchdog
+# The TLS socket of a handshake under way, by the thread that reads: the read's watchdog
 # closes it at the deadline (`_expire`), since the connection holds no socket until the
-# handshake is done, and a server that drips its handshake would otherwise outlast the
-# deadline one short wait at a time.
-_handshaking: dict[int, socket.socket] = {}
+# handshake is done. It is the TLS socket, not the plain one: wrapping moves the plain
+# socket's descriptor into the TLS socket, and the plain one is detached from then on.
+_handshaking: dict[int, ssl.SSLSocket] = {}
 _handshaking_lock = threading.Lock()
 
 
 def _connect(host: str, address: IPAddress, timeout: float) -> socket.socket:
     """A TLS socket to the checked address, with SNI and certificate verification against
-    the host name. `timeout` is what is left of the read's deadline, for the connection and
-    the handshake together."""
+    the host name. `timeout` is what is left of the read's deadline, for the connection, the
+    trust store's setup and the handshake together: what is left of it is set on the TLS
+    socket just before the handshake."""
     deadline = time.monotonic() + timeout
     sock = socket.create_connection((str(address), PORT), timeout)
+    try:
+        context = ssl.create_default_context()
+        tls = context.wrap_socket(sock, server_hostname=host, do_handshake_on_connect=False)
+    except BaseException:
+        sock.close()
+        raise
     reader = threading.get_ident()
     with _handshaking_lock:
-        _handshaking[reader] = sock
+        _handshaking[reader] = tls
     try:
         left = deadline - time.monotonic()
         if left <= 0:
             raise TimeoutError
-        sock.settimeout(left)
-        return ssl.create_default_context().wrap_socket(sock, server_hostname=host)
+        tls.settimeout(left)
+        tls.do_handshake()
+        return tls
     except BaseException:
-        sock.close()
+        tls.close()
         raise
     finally:
         with _handshaking_lock:
@@ -306,10 +325,13 @@ def _one(
     connection = _Connection(host, address, timeout=remaining)
     # A per-recv timeout is no total deadline: a server that drips its handshake or its
     # headers a byte at a time would keep the read open. The watchdog closes the socket at
-    # the deadline, the plain one of a handshake still under way included.
+    # the deadline, the TLS socket of a handshake still under way included.
     watchdog = threading.Timer(remaining, _expire, (connection, threading.get_ident()))
     watchdog.daemon = True
     watchdog.start()
+    # The head of the answer once it came: a body refused after it still says what the head
+    # said (`Refused.answered`), so a rate limit is not lost with the body.
+    answered: tuple[int, Mapping[str, str]] | None = None
     try:
         connection.request(method, path, body=body, headers=dict(headers))
         if connection.sock is not None:
@@ -320,19 +342,22 @@ def _one(
             if not location:
                 raise Refused("redirect_refused")
             return Answer(response.status, {}, b""), location
+        found = {k.lower(): v for k, v in response.getheaders()}
+        answered = (response.status, found)
         if response.length is not None and response.length > cap:
             raise Refused("too_large")  # declared over the cap: refused before any byte of it
         data = _body(response, cap, deadline, connection.sock)
-        found = {k.lower(): v for k, v in response.getheaders()}
         return Answer(response.status, found, data), None
-    except Refused:
+    except Refused as refused:
+        if refused.answered is None and answered is not None:
+            refused.answered = answered
         raise
     except TimeoutError:
-        raise Refused("timeout") from None
+        raise Refused("timeout", answered=answered) from None
     except (OSError, ssl.SSLError, http.client.HTTPException, zlib.error, ValueError):
         if time.monotonic() >= deadline:
-            raise Refused("timeout") from None
-        raise Refused("unavailable") from None
+            raise Refused("timeout", answered=answered) from None
+        raise Refused("unavailable", answered=answered) from None
     finally:
         watchdog.cancel()
         connection.close()
@@ -340,7 +365,7 @@ def _one(
 
 def _expire(connection: http.client.HTTPConnection, reader: int) -> None:
     """The deadline passed: close the socket under whatever read is blocked on it, the
-    connection's, or the plain socket of the handshake `reader` (the reading thread) is in."""
+    connection's, or the TLS socket of the handshake `reader` (the reading thread) is in."""
     sock = connection.sock
     if sock is None:
         with _handshaking_lock:

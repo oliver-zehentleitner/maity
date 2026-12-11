@@ -502,6 +502,52 @@ def test_a_next_page_that_is_missing_repeats_skips_or_is_no_number_is_no_answer(
     assert not isinstance(refused.value, forge.NotCoveredError)
 
 
+@pytest.mark.parametrize("following", [" ", " ", "2 ", " 2", "　2"])
+def test_white_space_outside_ascii_neither_ends_a_list_nor_pads_a_number(
+    lab: FakeGitLab, following: str
+) -> None:
+    lab.answers += [
+        project(),
+        answer(body=[{"name": "a"}], headers={"X-Next-Page": following}),
+    ]
+    with pytest.raises(forge.ForgeUnavailableError):
+        client().statuses("abc")
+
+
+@pytest.mark.parametrize("following", [" ", "\t", " \t "])
+def test_http_white_space_alone_ends_a_list(lab: FakeGitLab, following: str) -> None:
+    lab.answers += [project(), answer(body=[{"name": "a"}], headers={"X-Next-Page": following})]
+    assert client().statuses("abc") == ([{"name": "a"}], True)
+
+
+def test_a_rate_limit_whose_body_is_refused_still_holds_the_token(lab: FakeGitLab) -> None:
+    """A 429 that declares a body over the cap: the body is refused unread, and the head's
+    rate limit still holds the token, nothing sent until it lapses."""
+    lab.answers += [
+        answer(429, body=b"x", headers={"Content-Length": str(gitlab.ANSWER_CAP + 1)}),
+    ]
+    reader = client()
+    with pytest.raises(forge.ForgeUnavailableError) as refused:
+        reader.project()
+    assert refused.value.rate_limited and refused.value.status == 429
+    assert refused.value.retry_at is not None
+    with pytest.raises(forge.ForgeUnavailableError) as held:
+        reader.project()
+    assert held.value.rate_limited
+    assert len(lab.connected) == 1
+    assert forge._budgets[reader._source].in_flight == 0
+
+
+def test_a_refused_body_of_an_ordinary_answer_is_no_rate_limit(lab: FakeGitLab) -> None:
+    lab.answers += [answer(200, body=b"x", headers={"Content-Length": str(gitlab.ANSWER_CAP + 1)})]
+    reader = client()
+    with pytest.raises(forge.ForgeUnavailableError) as refused:
+        reader.project()
+    assert not refused.value.rate_limited
+    assert str(refused.value) == "the forge did not answer: too_large"
+    assert forge._budgets[reader._source].in_flight == 0
+
+
 def test_a_404_after_the_first_page_is_no_answer(lab: FakeGitLab) -> None:
     lab.answers += [
         project(),
