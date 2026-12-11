@@ -9,6 +9,7 @@ from __future__ import annotations
 import gzip
 import io
 import ipaddress
+import ssl
 import threading
 import time
 from typing import Any
@@ -251,6 +252,13 @@ def test_a_read_refused_before_any_head_names_none(net: Net) -> None:
     with pytest.raises(outbound.Refused) as refused:
         outbound.read("https://example.org/x", cap=100)
     assert refused.value.answered is None
+
+
+def test_tls_is_1_2_at_least_with_the_certificate_and_host_name_checked() -> None:
+    context = outbound.tls_context()
+    assert context.minimum_version >= ssl.TLSVersion.TLSv1_2
+    assert context.verify_mode == ssl.CERT_REQUIRED
+    assert context.check_hostname
 
 
 def test_the_watchdog_closes_the_tls_socket_of_a_handshake_under_way() -> None:

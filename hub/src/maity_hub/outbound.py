@@ -152,6 +152,15 @@ _handshaking: dict[int, ssl.SSLSocket] = {}
 _handshaking_lock = threading.Lock()
 
 
+def tls_context() -> ssl.SSLContext:
+    """The TLS of every read here: the system's trust store, the host name checked, and TLS
+    1.2 at least, named here rather than left to the defaults of the Python and OpenSSL the
+    hub happens to run on."""
+    context = ssl.create_default_context()
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
+    return context
+
+
 def _connect(host: str, address: IPAddress, timeout: float) -> socket.socket:
     """A TLS socket to the checked address, with SNI and certificate verification against
     the host name. `timeout` is what is left of the read's deadline, for the connection, the
@@ -160,7 +169,7 @@ def _connect(host: str, address: IPAddress, timeout: float) -> socket.socket:
     deadline = time.monotonic() + timeout
     sock = socket.create_connection((str(address), PORT), timeout)
     try:
-        context = ssl.create_default_context()
+        context = tls_context()
         tls = context.wrap_socket(sock, server_hostname=host, do_handshake_on_connect=False)
     except BaseException:
         sock.close()
