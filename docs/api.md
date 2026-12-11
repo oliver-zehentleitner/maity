@@ -3830,7 +3830,8 @@ own pending status.
   (§2.8.2). An account whose address is still unconfirmed (§2.11.4;
   not built yet) may also confirm it: `POST /me/address-confirmation`
   and `…/confirm`, and delete itself with `POST /me/deletion` as
-  §2.11.4 allows. `GET /auth/methods` stays what it is for everyone:
+  §2.11.4 allows, with `POST /auth/reauthenticate` (§2.8.1) for that
+  deletion's proof. `GET /auth/methods` stays what it is for everyone:
   it never depends on an account.
 - **Everything else** is `forbidden` with `details.reason:
   account_pending`, before any side effect: no project, no agent
@@ -4493,7 +4494,7 @@ without an operator's help.
 | Endpoint | Scope | Notes |
 |---|---|---|
 | `GET /me/export` | human only (agents `forbidden`, `humans_only`); a sensitive call (§2.8.4) | one JSON document, `Content-Disposition: attachment; filename="maity-export-<handle>-<date>.json"`; at most once per 10 minutes per account (`rate_limited`) |
-| `POST /me/deletion` | human only; the proof of §2.8.1 (password in the last 10 minutes, or the passwordless guard there); a sensitive call (§2.8.4) | `{"confirm": "<the caller's handle>"}`; `202` with `{"deletion": {requested_at, expires_at}}`; sends the confirmation mail below. `invalid` (`details.fields.confirm: "mismatch"`) when the handle is not the caller's; `409 namespace_owner` (§6.25) while a project in their namespace is not `archived`; `409 org_last_owner` (`details.orgs`, §6.26) while they are the last owner of an organisation; `409 last_instance_admin` when the caller is the instance's last admin (§16); `409 mail_not_configured` and `409 address_unverified` as for the mails of §2.8.3, except for an unconfirmed account made through a sign-in provider, which is deleted at once without the mail (§2.11.4; not built yet). From such an account's `via: email` second-factor session the password and `confirm` in the body suffice, with neither re-authentication nor step-up; `rate_limited` past 3 requests an hour (§2.8.6) |
+| `POST /me/deletion` | human only; the proof of §2.8.1 (password in the last 10 minutes, or the passwordless guard there); a sensitive call (§2.8.4) | `{"confirm": "<the caller's handle>"}`; `202` with `{"deletion": {requested_at, expires_at}}`; sends the confirmation mail below. `invalid` (`details.fields.confirm: "mismatch"`) when the handle is not the caller's; `409 namespace_owner` (§6.25) while a project in their namespace is not `archived`; `409 org_last_owner` (`details.orgs`, §6.26) while they are the last owner of an organisation; `409 last_instance_admin` when the caller is the instance's last admin (§16); `409 mail_not_configured` and `409 address_unverified` as for the mails of §2.8.3, except for an unconfirmed account made through a sign-in provider, which is deleted at once without the mail (§2.11.4; not built yet). From such an account's `via: email` second-factor session the password and `confirm` in the body suffice, with neither re-authentication nor step-up, and the password is checked before `confirm`; `rate_limited` past 3 requests an hour (§2.8.6) |
 | `DELETE /me/deletion` | human only | withdraws a deletion that is not confirmed yet; `200 {"deletion": null}` |
 | `GET /me` | human | carries `deletion: {requested_at, expires_at}` while one is pending, else `null` |
 
@@ -5473,9 +5474,15 @@ is complete. The expiry is the owner's decision.
   as the expiry does, without the `namespace_owner` check, since its
   projects go with it: `200 {"deleted": true}`, and the session ends.
   - From a full session it needs §2.9's proof: the password in the last
-    10 minutes, and step-up where §2.8.4 asks for it, that is for TOTP.
+    10 minutes (`POST /auth/reauthenticate`), and step-up where §2.8.4
+    asks for it. That is TOTP for an enrolled human, or a code by mail
+    when `second_factor: email` was turned on while the session stood.
   - From a `via: email` second-factor session the password in the body
-    suffices (above).
+    suffices (above). The hub checks and counts the password first, and
+    only then compares `confirm`. A wrong password is `invalid` with
+    `details.fields.password: "mismatch"` and says nothing about
+    `confirm`, so a session without the password cannot probe the handle
+    through `confirm`'s `mismatch`.
 
   Every other rule of §2.9 stays.
 - **Approval.** Under `approval: operator` the instance admin approves
@@ -5484,7 +5491,12 @@ is complete. The expiry is the owner's decision.
   time. An unconfirmed account that waits for approval reaches, beyond
   §2.7.5's restricted calls, `POST /me/address-confirmation`, `POST
   /me/address-confirmation/confirm` and `POST /me/deletion` (its own
-  deletion, above), with the proofs this section gives them.
+  deletion, above), with the proofs this section gives them. It also
+  reaches `POST /auth/reauthenticate` (§2.8.1), so that a full pending
+  session can give the deletion's proof: the password cannot sign it
+  in while the address is unconfirmed (§2.1). The call checks only the
+  account's own password, in its own rate-limited bucket, and grants no
+  scope and no good standing.
 - **Suspension** (§16.8) applies as to every account.
 
 #### 2.11.5 Linking and unlinking

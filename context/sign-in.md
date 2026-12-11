@@ -571,6 +571,13 @@ Which parts are confirmed and which are inferred:
   also says whether the account is unconfirmed and whether its address
   was taken, without a member or an unmasked address.
 
+  The fourth round:
+  - an unconfirmed account waiting for approval reaches `POST
+    /auth/reauthenticate`, so its own deletion has a proof it can give;
+  - in a second-factor session the password is checked before the
+    handle in `confirm`, so the deletion cannot be used to probe the
+    handle.
+
   So the entry's grade is inferred.
 
 **Reason:**

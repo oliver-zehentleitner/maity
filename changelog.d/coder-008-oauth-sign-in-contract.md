@@ -15,6 +15,7 @@
   provider token is kept. A maintenance window keeps the sign-in of linked accounts open and
   refuses sign-up and linking. Under `second_factor: email`, an unconfirmed account's
   second-factor session can replace its address or delete the account with the password, and
-  `GET /auth/session` says whether the address is unconfirmed or was taken. Self-hosted GitLab
-  comes later.
+  `GET /auth/session` says whether the address is unconfirmed or was taken. An unconfirmed
+  account waiting for approval can re-authenticate to delete itself. Self-hosted GitLab comes
+  later.
 - web: words for the error code `provider_unavailable` in every catalog.
