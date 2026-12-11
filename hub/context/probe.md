@@ -268,7 +268,7 @@ gained keys for as long as the process ran, and nothing removed them.
 - **Budgets:** once more than `BUDGETS_KEPT` (256) sources are known, a
   read drops every budget that says nothing any more. That is one with
   nothing in flight, no hold, and no `remaining` that still counts
-  (none, or its window over). Such a budget answers exactly as a new
+  (none, none within a window, or its window over: 3b11697a). Such a budget answers exactly as a new
   `_Budget()` would, so dropping it changes no answer. A budget still
   in use is never dropped, whatever the count.
 - **Visibility and publicness:** a write first drops the entries past
@@ -999,3 +999,52 @@ then stop the mint that renews it. Leaving the App's calls outside the budget
 as before: the hub's count of what is left stays wrong. A typed reader
 interface (`Protocol`) for the GitLab client now: left to the card that
 builds that client.
+
+## A count of reads left counts only within a window, and a stand-in that ran out is a forge that did not answer
+
+**Id:** 3b11697a-6add-47fd-9f8e-9fb6b1c2d64e
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-e77g3nhqqnex, follow-up of PR #2592 (merged as 68527e29): the post-merge review the owner ordered (seq 305865, P1 and P2) and the lead's order on it (seq 305867, 306103: a follow-up pull request from main, no revert); where the count is dropped (in `_take` once a hold is over, in `_note_here` right after the hold is set, and in the shared row) is the coder's choice, not stated in the review or the order; `hub/tests/test_forge_transport.py` (`test_a_low_remaining_without_a_usable_reset_holds_once_and_then_reads_again`, `test_a_count_whose_poisoned_window_is_dropped_in_take_goes_with_it`, `test_a_count_whose_poisoned_window_is_dropped_in_note_goes_with_it`, `test_a_new_window_without_a_usable_remaining_carries_no_count_of_the_old_one`), `hub/tests/test_shared_budget.py` (`test_a_count_without_a_window_is_not_shared_and_holds_another_pod_once`), `hub/tests/test_forge_access.py` (`test_a_fresh_read_that_crosses_the_stand_in_deadline_is_forge_unavailable_on_the_views`)
+**Revisit when:** the forge starts to send a count of reads left without a reset on purpose (a limit with no fixed window), or the §11.5 views get a refusal of their own for a stand-in installation that ran out
+
+A budget's `remaining` (ca19bd24) is the count the forge said was left in the window its
+`X-RateLimit-Reset` names. Without a window it says nothing about when reads are possible
+again, so it is used once and not kept:
+
+- An answer whose count is low and whose reset is absent or unusable holds the source for
+  `WAIT_UNKNOWN`, once, as `until` (`_note_here`); the count is then dropped, so it is
+  neither kept in the process nor written to the shared row (`shared_budget.write` stores
+  no count when neither the write nor the row has a reset).
+- `_take` drops a count without a window together with a window that is over, before the
+  floor check. Before, a count without a window re-armed the hold on every read once the
+  first one lapsed: no read was sent again, so no answer could ever replace the count, and
+  `_says_nothing` never let such a budget go. It now says nothing once its hold is over.
+- A stored window that is poisoned is dropped with its count in `_take` and `_note_here`,
+  as `_shared` and `_merge` already did.
+- A newer window in `_note_here` drops the old window's count whether or not the answer
+  carries a usable count of its own, as `_merge` and the shared row take a new window.
+  Before, an answer with a later reset and no count kept the old, spent count, which then
+  held the source for the whole new window.
+
+A fresh read of the Keep the Why family that ends after the deadline of the stand-in
+installation it was read with (`ktw.Cache.get`, `serves_until`) is answered as a forge that
+did not answer: `ktw_unavailable` with `forge_unavailable`, and no reason of a link on a
+forge organisation. The §11.5 views (`ktw_reads._member`) check `not_covered` before the
+error, and `errors.forge_refusal_for` answers `org:unanswered` by reader, so every reader
+but the confirmer got 409 `probe_not_configured` there, also on a link on a user account,
+while the Why answered 503 as this file (ca19bd24) and the changelog say. A link on an
+organisation that stops serving during a read (`still_serves`) keeps `org:unanswered`: that
+one is about the link.
+
+**Reason:** a hold that renews itself on its own state, with nothing sent that could change
+that state, stops every read of the source until the process restarts, and the shared row
+carried it to the other replicas. A transient deadline overrun is no statement about the
+installation link.
+
+**Rejected alternatives:** keeping the count and dropping it only when a windowless hold
+lapses (`_take` alone): the shared row would still carry it to processes that start later
+and they would hold once more on a count that says nothing. Ignoring a low count without a
+window altogether: an answer that is spent but names no reset would then not hold at all,
+where `WAIT_UNKNOWN` exists for it. A revert of #2592: the owner ruled for a follow-up.
