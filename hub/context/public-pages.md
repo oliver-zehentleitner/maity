@@ -335,10 +335,10 @@ theirs, and what moves with a transfer must not publish under a name the sender 
 
 **Id:** 05d38e67-97ac-4fee-b0ac-e0f75c03862f
 **Type:** decision
-**Status:** needs-review
+**Status:** active
 **Evidence:** confirmed
 **Source:** `docs/api.md` §16.9 ("A person's links"), the maintainer's decision of 2026-10-30 (names, not URLs; five independent values); the card tsk-xr6fqx8e0vw5
-**Revisit when:** follow exists (the value `friends` starts to mean something), or an eighth network is added
+**Revisit when:** the build of tsk-sgtnf846er2s gives `friends` its readers, or an eighth network is added
 
 `human.website`, `human.social` (an object of names) and `human.links_visible` (`private` by default) are
 set by `PATCH /me` for a human only; `person_links.checked` validates every field and answers `invalid` naming
@@ -356,12 +356,14 @@ reader, so a change is `member_updated` with `changed: ["links"]`, sent only whe
 reads the member again. The
 person's page shows them, with `rel="me nofollow"`, only under `everyone`.
 
-The Revisit condition holds: follow exists as the contacts of §6.29
-(`contacts.py`). `admitted` still gives `friends` nobody; the contract
-draft of card tsk-sgtnf846er2s makes it the person's contacts, one-way,
-in the member views and in `GET /people/{handle}` (§16.9, §6.27). That
-waits on the maintainer's answer (the root context's members.md, entry
-32d7b186-da02-4ec7-b652-4f653e7fdd5b), and the build changes this entry.
+Re-checked on 2026-12-11, when the Revisit condition "follow exists" had
+held since the contacts of §6.29 (`contacts.py`) were built: what this
+entry says of the code stands, `admitted` still gives `friends` nobody.
+The contract of card tsk-sgtnf846er2s now makes `friends` the people the
+person follows (their contacts), one-way, in the member views and in
+`GET /people/{handle}` (§16.9, §6.27), the maintainer's decision (the
+root context's members.md, entry 32d7b186-da02-4ec7-b652-4f653e7fdd5b);
+the build of that card changes `admitted` and this entry.
 
 **Reason:** a link built from a name always goes where its label says, which a stored URL would not guarantee,
 and the reader-dependent visibility cannot go into an event that goes to all.
