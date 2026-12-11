@@ -1053,15 +1053,19 @@ in `_marks`. `_observed` keeps an answer "public" only when no mark newer than t
 request's ticket stands; an obsolete one is kept nowhere, and the check that made it
 raises `ForgeUnavailableError` instead of reading on it. What a later read does depends
 on what is kept: a retained refusal serves the next check from the cache, a forgotten
-answer needs a fresh check, and a later read can still reuse a kept `public` from before
-the refusal within its age, as the guarantee above is bounded by the ages (600 s). A
-refusal is never obsolete: it is kept whichever request found it, and a "public" asked
+answer needs a fresh check. A kept `public` from before the refusal is reused only while
+the hub has not observed the change, within its age (600 s), as the guarantee above is
+bounded by the ages; recording the refusal replaces the key's one entry, so no later read
+reuses it. A refusal is never obsolete: it is kept whichever request found it, and a "public" asked
 after it is kept as any. The ticket is a counter and not a clock, so two events in the same
 instant (and a test's frozen clock) still order. `_marks` is one map for every token and
 repository, bounded like `_seen` (`CACHE_KEPT`, entries past `PUBLIC_SECONDS` first), so
 marks of other keys can drop a refusal's mark. A dropped mark therefore raises one floor,
 `_marks_floor`, to its ticket, and a "public" whose ticket is at or below the floor is
-obsolete like one older than its key's mark: it fails closed, and the next read asks again. A reader without a token (`forget_visibility` from the tokenless sweep and
+obsolete like one older than its key's mark: it fails closed. What the next check does
+depends on what is kept, as above: a retained refusal serves it from the cache, and a
+forgotten answer needs a fresh check. A reader without a token
+(`forget_visibility` from the tokenless sweep and
 `repository_public`) drops the kept answer but writes no mark: it keeps no answer and has
 no request in flight that could write one, so its marks would only fill the bound.
 

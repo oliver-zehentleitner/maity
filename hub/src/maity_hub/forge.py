@@ -1268,7 +1268,9 @@ class Forge:
                 raise ForgeUnavailableError("the forge did not say whether it is public")
             if not _observed(key, state, ticket):
                 # Asked before a refusal or a dropped answer, answered after: it says nothing
-                # about now, and no read goes out on it; the next read asks again.
+                # about now, and no read goes out on it. What the next check does depends on
+                # what is kept: a retained refusal serves it from the cache, and a forgotten
+                # answer needs a fresh check.
                 raise ForgeUnavailableError("the visibility changed while it was asked")
         if state != PUBLIC:
             raise NotCoveredError(_REFUSED[state])
