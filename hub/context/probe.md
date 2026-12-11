@@ -260,9 +260,9 @@ alternatives: unknown.
 **Source:** card tsk-7865c6c2gszb (the hub's in-process structures without a bound), the lead's ruling, 2026-10-29; the review of #671 (the gate's trade-off, the scan's cost); `hub/tests/test_forge.py` (`test_budgets_that_say_nothing_go_beyond_the_kept_number`, `test_a_visibility_cache_drops_stale_entries_and_keeps_at_most_the_bound`)
 **Revisit when:** the load test (tsk-ryas52q9k53z) or prod's memory curve shows the bounds (256 budgets, 4096 visibility entries) too small or too large
 
-The budgets (`forge._budgets`), the visibility of a repository to a
-token (`_visible`) and its publicness (`_public`) are keyed by a token's
-digest. Installation tokens are minted anew every hour, so these maps
+The budgets (`forge._budgets`) and the kept answer on a repository to a
+token (`_seen`, before 9b7a590b two maps: `_visible` and `_public`) are keyed by a
+token's digest. Installation tokens are minted anew every hour, so these maps
 gained keys for as long as the process ran, and nothing removed them.
 
 - **Budgets:** once more than `BUDGETS_KEPT` (256) sources are known, a
@@ -272,10 +272,10 @@ gained keys for as long as the process ran, and nothing removed them.
   `_Budget()` would, so dropping it changes no answer. A budget still
   in use is never dropped, whatever the count.
 - **Visibility and publicness:** a write first drops the entries past
-  their time (300 s and 600 s), then the oldest written beyond
+  their time (600 s, the longer of its two ages), then the oldest written beyond
   `CACHE_KEPT` (4096). A dropped entry costs one more read of
-  `/repos/{repository}`, nothing else. The writes and the `forget_visibility` of
-  `_public` go under one lock, since the probe's worker and the requests
+  `/repos/{repository}`, nothing else. The writes, the reads and the `forget_visibility` of
+  `_seen` go under one lock, since the probe's worker and the requests
   write them from different threads.
 - **A contract text read's gate** (`contract_text._pending`) goes in a
   `finally`, also when the forge did not answer. Every new commit is a
@@ -894,8 +894,10 @@ limit headers, and a hold the forge still wants is sent again by the forge. Two 
 source are an exception to "starts cold": a read without a token keeps its empty key, which
 did not change, so its row carries over; and the old unprefixed inputs carried no namespace
 version, so nothing in a stored row says which key scheme wrote it, which is one more reason
-the rows are left to age out and not read. No row is read under a new key that was written
-under an old one.
+the rows are left to age out and not read. A new key is the SHA-256 of a prefixed input
+(`token:` or `app:`), an old one of an unprefixed input, so a new key equals an old one only
+if two such inputs hash alike; nothing is known that makes them, but no stored row was
+checked against it either.
 Callers outside `forge.py` use public reads instead of the private ones:
 `Forge.read_repository` (the uncached `GET /repos/{r}`, which the owner
 token's check in `forge_access` makes), `Forge.visibility` (the one
@@ -945,9 +947,11 @@ a user account has none, so the check is made on the entry's deadline, whichever
 
 A shared row whose stored window is no window gives its count up together with its reset: a
 write takes the count it brings along with the reset it brings (`shared_budget.write`), so
-the row is the same whether that write or the repair of the row (`shared_budget.repair`,
-which clears both) comes first, and another process does not hold an available source until
-a reset the write made valid.
+the count and the reset are the same whether that write or the repair of the row
+(`shared_budget.repair`, which clears both) comes first, and another process does not hold
+an available source until a reset the write made valid. The hold is not part of that: when
+the repair comes first, the row keeps the hold the repair made of an `until` that was no time,
+for one repair interval (`test_shared_budget.py`).
 
 **What the hub stores of a forge's rate limit headers.** Only what it can
 use: a limit or a count of reads left as a finite number up to 2^31 - 1 (the largest value of
@@ -1000,6 +1004,7 @@ as before: the hub's count of what is left stays wrong. A typed reader
 interface (`Protocol`) for the GitLab client now: left to the card that
 builds that client.
 
+<<<<<<< HEAD
 ## A count of reads left counts only within a window, and a stand-in that ran out is a forge that did not answer
 
 **Id:** 3b11697a-6add-47fd-9f8e-9fb6b1c2d64e
@@ -1048,3 +1053,82 @@ lapses (`_take` alone): the shared row would still carry it to processes that st
 and they would hold once more on a count that says nothing. Ignoring a low count without a
 window altogether: an answer that is spent but names no reset would then not hold at all,
 where `WAIT_UNKNOWN` exists for it. A revert of #2592: the owner ruled for a follow-up.
+=======
+## One kept answer per token and repository, read at two ages
+
+**Id:** 9b7a590b-1a8d-4201-adb8-c995d56ff89c
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-e77g3nhqqnex, PR 2 of 2 (clean-up audit tsk-hgnbapyw7hnh, items 4, 5 and 6 of the plan); the lead's go on the plan (2026-12-10); the two ages (`PUBLIC_SECONDS` 600 s, `VISIBILITY_SECONDS` 300 s) are the ones the two maps had, kept as they were; `hub/tests/test_forge.py` (`test_a_missing_ref_after_a_recent_visibility_still_asks_again`, `test_a_missing_ref_asks_once_whether_it_is_public`, `test_the_two_ages_of_one_kept_answer`, `test_an_older_public_answer_does_not_supersede_a_newer_refusal`, `test_an_older_public_answer_does_not_supersede_an_invalidation`, `test_an_evicted_mark_still_makes_an_older_public_answer_obsolete`, `test_an_older_grant_public_answer_does_not_supersede_a_newer_refusal`)
+**Revisit when:** the contract gives the check before a read with the operator's token and the question whether a 404 is an answer different freshness rules, or a second forge kind keeps its own answers
+
+`forge._seen` keeps the forge's answer to `GET /repos/{r}` per token digest and
+repository in lower case (`_cache_key`): `public`, `private`, `not_found` or
+`moved`, with when it was read. Two questions read it. The visibility check before a read
+with the operator's token (`Forge._require_public`, through `_check_public` for `_call` and
+`require_covered`) takes an answer up to `PUBLIC_SECONDS` old and lets only `public`
+through, refusing the others with the reasons it gave before (`private_without_grant`,
+`no_grant`, `repository_moved`, the owner's reason where the owner's grants say more). The
+question whether a ref's 404 is an answer (`Forge._missing`) takes it up to
+`VISIBILITY_SECONDS` old: with the operator's token it is that visibility check itself, so
+a repository the token may not read is refused there as any read of it, and a grant counts
+any answer that names the repository (`public` or `private`). `forget_visibility` drops
+the entry, whoever wrote it.
+
+Before, these were two maps, `_public` (the verdict, 600 s) and `_visible` (only "this token
+saw it", 300 s), filled by two requests for the same `/repos/{r}`, the second keyed by the
+name as written: a repository named in two spellings sat under two keys, and a refusal that
+dropped the verdict left "visible" standing. A 404 of a ref with the operator's token cost
+two reads of the repository after the forget (the check, then the question), now one; a
+repository that turned private between two reads was taken as a missing ref from the
+memory of `_missing`, now it is refused.
+
+**Reason:** one answer, so the two questions cannot disagree about the same moment, and
+one key function, so no repository sits under two keys and a refusal drops all that was
+kept about it. What this guarantees is bounded by the ages: a read that is refused or
+answers 404 or 401/403 drops the answer, and a 404 of a ref asks again after 300 s, but a
+successful read of a ref can still use a kept "public" up to 600 s old (599 s is within
+the age), so a repository that turned private is seen by the next check past that age at
+the latest, as §11.4 allows ("the visibility is read again at most every 10 minutes"). The
+two ages stay because the questions differ in cost: the check guards every read and is
+trusted ten minutes, the 404 question decides that something is not there and is asked
+again sooner.
+
+**Order of observations.** The grant's question (`_missing`) and the operator's check
+write the same entry, so a request still in flight may answer after a newer refusal or a
+dropped answer. Each request takes a ticket (`_ticket`) before it is sent, and a
+refusal recorded or an answer dropped (`forget_visibility`) leaves its own, later ticket
+in `_marks`. `_observed` keeps an answer "public" only when no mark newer than the
+request's ticket stands; an obsolete one is kept nowhere, and the check that made it
+raises `ForgeUnavailableError` instead of reading on it. What a later read does depends
+on what is kept: a retained refusal serves the next check from the cache, a forgotten
+answer needs a fresh check. A kept `public` from before the refusal is reused only while
+the hub has not observed the change, within its age (600 s), as the guarantee above is
+bounded by the ages; recording the refusal replaces the key's one entry, so no later read
+reuses it. A refusal is never obsolete: it is kept whichever request found it, and a "public" asked
+after it is kept as any. The ticket is a counter and not a clock, so two events in the same
+instant (and a test's frozen clock) still order. `_marks` is one map for every token and
+repository, bounded like `_seen` (`CACHE_KEPT`, entries past `PUBLIC_SECONDS` first), so
+marks of other keys can drop a refusal's mark. A dropped mark therefore raises one floor,
+`_marks_floor`, to its ticket, and a "public" whose ticket is at or below the floor is
+obsolete like one older than its key's mark: it fails closed. What the next check does
+depends on what is kept, as above: a retained refusal serves it from the cache, and a
+forgotten answer needs a fresh check. A reader without a token
+(`forget_visibility` from the tokenless sweep and
+`repository_public`) drops the kept answer but writes no mark: it keeps no answer and has
+no request in flight that could write one, so its marks would only fill the bound.
+
+**Rejected alternatives:** one age for both (600 s would let a 404 be taken as an answer
+on an older read than before; 300 s would ask the check twice as often as §11.4 needs). Letting the
+obsolete "public" stand for the one read in flight: that read goes out with the operator's
+token after the repository was recorded private. A lock only around the writes (before):
+each write is whole, but nothing orders them. A refusal that wins "until its age ends"
+without tickets: it would also keep a repository refused for its age after a later,
+newer "public" that is true. A global counter in place of one per key: any refusal would
+make every in-flight answer obsolete.
+Keeping two maps and only sharing the key: the second request and the "visible" left after
+a refusal stay. Keeping a token's own refusal reasons in the entry instead of the state:
+the state is what the forge said, the reason is the hub's reading of it, and the grant's
+`_missing` reads the same state differently.
+>>>>>>> origin/main

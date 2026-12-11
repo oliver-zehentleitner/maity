@@ -34,7 +34,7 @@ from maity_hub.access import membership
 from maity_hub.codes import digest, new_token
 from maity_hub.db import retrying
 from maity_hub.deps import HumanCaller, engine_of, origin_of, settings_of
-from maity_hub.errors import ApiError, invalid, not_found, rate_limited
+from maity_hub.errors import ApiError, invalid, not_found, project_closed, rate_limited
 from maity_hub.events import Actor
 from maity_hub.ids import new_id
 from maity_hub.mail import address
@@ -408,7 +408,7 @@ def _accept(
     conn: Connection, row: Any, project: Any, caller: Any
 ) -> tuple[ApiError | None, dict[str, Any] | None]:
     if project.state in CLOSED_STATES:
-        return ApiError(409, "project_closed", f"the project is {project.state}"), None
+        return project_closed(project.state), None
     if row.address_normalized is not None and (
         invitations.account_address(conn, caller.human_id) != row.address_normalized
     ):

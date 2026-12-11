@@ -76,7 +76,7 @@ def fake(monkeypatch: pytest.MonkeyPatch) -> Fake:
             refused=found.refused,  # type: ignore[attr-defined]
         )
 
-    def require_public(self: forge.Forge, repository: str) -> None:
+    def require_public(self: forge.Forge, repository: str, **_: Any) -> None:
         if found.own_private:  # type: ignore[attr-defined]
             raise forge.NotCoveredError("private_without_grant")
 
@@ -1022,10 +1022,10 @@ def test_the_visibility_verdict_is_dropped_whatever_the_case_of_the_name(
     monkeypatch.setattr(forge.Forge, "_send", asked)
     reader = forge.Forge("instance")
     key = (forge.hashlib.sha256(b"instance").hexdigest(), "acme/widget")  # type: ignore[attr-defined]
-    forge._public[key] = (forge.time.monotonic(), None)  # type: ignore[attr-defined]
+    forge._seen[key] = (forge.time.monotonic(), forge.PUBLIC)  # type: ignore[attr-defined]
     reader.require_covered("Acme/Widget")  # the verdict found under its lower-case key
     reader.forget_visibility("Acme/Widget")
-    assert key not in forge._public
+    assert key not in forge._seen
 
 
 def test_an_owners_reason_is_given_and_the_project_told(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1035,7 +1035,7 @@ def test_an_owners_reason_is_given_and_the_project_told(monkeypatch: pytest.Monk
         def not_covered(self, project_id: str) -> None:
             told.append(project_id)
 
-    def refuse(self: forge.Forge, repository: str) -> None:
+    def refuse(self: forge.Forge, repository: str, **_: Any) -> None:
         raise forge.NotCoveredError("private_without_grant")
 
     monkeypatch.setattr(forge.Forge, "_require_public", refuse)

@@ -88,7 +88,7 @@ def fake(monkeypatch: pytest.MonkeyPatch) -> FakeForge:
     monkeypatch.setattr(
         github_app.GitHubApp, "token", lambda _app, i, keep=True: fg.token(_app, i, keep)
     )
-    monkeypatch.setattr(forge, "_public", {})
+    monkeypatch.setattr(forge, "_seen", {})
     monkeypatch.setattr(forge_access, "_last_via", OrderedDict())
     monkeypatch.setattr(probe.Worker, "start", lambda self: None)  # the tests read themselves
     return fg
@@ -254,7 +254,7 @@ def test_a_repository_that_turns_private_falls_back_and_is_no_longer_read(
     assert reader.via == "instance"
     assert reader.branch(REPO, "main")["found"] is True
     fake.private = True
-    forge._public.clear()  # the next check is due (10 minutes, or a refusal)
+    forge._seen.clear()  # the next check is due (10 minutes, or a refusal)
     reads_before = len(fake.sent)
     with pytest.raises(forge.NotCoveredError) as raised:
         _reader(migrated).branch(REPO, "main")
