@@ -725,7 +725,7 @@ GitLab reader's card.
 **Type:** decision
 **Status:** active
 **Evidence:** confirmed
-**Source:** maintainer decision via inbox requests req-1kx309pnzhp7 and req-z5b2qett03g7, 2026-12-10/11 (card tsk-44qnhjh9nsdm, points G1, G2, G3, G12); contract `docs/api.md` §17.4.1, §16.14, §11.1
+**Source:** maintainer decision via inbox requests req-1kx309pnzhp7 and req-z5b2qett03g7, 2026-12-10/11 (card tsk-44qnhjh9nsdm, points G1, G2, G3, G12); refined after the first review of PR #2597, 2026-12-11; contract `docs/api.md` §17.4.1, §16.14, §11.1
 **Revisit when:** a site needs a GitLab under a path prefix or with a certificate from an internal CA, or the operator list gains per-host fields
 **See:** integrations.md#the-project-admin-declares-the-forge-kind-of-the-own-host-for-links-only-hosts-on-the-operators-list-are-ever-read — ab3eeebc-2fd2-454b-8446-6abdc22f411e — as of 2026-12-11
 
@@ -738,6 +738,20 @@ the operator's listing makes it a host "the operator configures" in
 a path prefix is not read (G2), and certificates are verified against
 the system store only, so a GitLab with an internal-CA certificate is
 not read either (G12). Both are named as known limits.
+
+Refined after review, 2026-12-11, within these decisions. `MAITY_FORGE_HOSTS`
+set and empty is an explicit empty list, `gitlab.com` included; only an
+unset variable takes the default, so an operator can turn GitLab reads
+off without naming a host. The private-address exemption covers only
+hosts the operator names, never the built-in `gitlab.com` default, and
+covers private, shared and unique local ranges only; loopback,
+unspecified, link-local and multicast stay refused. No GitLab read
+follows a redirect, and a token goes only to `https://{host}/api/v4` of
+the project's own listed host. The reason: the exemption exists for
+self-managed GitLabs on internal networks, and none of those narrowings
+takes anything from them, while each closes a path by which a
+misconfigured name or a redirect could carry a token or a request
+somewhere the operator did not mean.
 
 **Reason:** gitlab.com is a public SaaS host like `api.github.com`,
 which is built in, and nothing is read before a project's namespace
@@ -763,7 +777,7 @@ site needs it.
 **Type:** decision
 **Status:** active
 **Evidence:** confirmed
-**Source:** maintainer decision via inbox requests req-1kx309pnzhp7 and req-z5b2qett03g7, 2026-12-10/11 (card tsk-44qnhjh9nsdm, points G4, G5, G14); contract `docs/api.md` §17.4.1
+**Source:** maintainer decision via inbox requests req-1kx309pnzhp7 and req-z5b2qett03g7, 2026-12-10/11 (card tsk-44qnhjh9nsdm, points G4, G5, G14); refined after the first review of PR #2597, 2026-12-11; contract `docs/api.md` §17.4.1
 **Revisit when:** GitLab offers a per-repository grant narrower than a project access token, or sites where project access tokens are turned off ask to be read
 **See:** integrations.md#the-instance-token-serves-only-the-operators-own-namespaces-every-other-project-connects-its-repository-itself — ce611bd9-ef89-43e2-8895-2340f87f6c6e — as of 2026-12-11
 
@@ -774,6 +788,19 @@ an agent, and is used only while the owner's confirmation of §11.4
 stands (G4). There is no instance token for GitLab (G5). A group or
 personal token is refused (`not_a_project_token`), so a GitLab whose
 admin turned project access tokens off is not read (G14).
+
+Refined after review, 2026-12-11, within these decisions:
+- A stored token is bound to the repository URL it was checked for, and
+  every change or clearing of `repository.url` removes it.
+- `PUT` carries the URL the owner saw and is refused with
+  `repository_changed` before GitLab is called when the project's URL
+  differs, as `repository/confirm` is.
+- The scope check is an allowlist: `read_api` and nothing beside it.
+
+The reason: with several GitLab hosts on one list, a token kept across
+a URL change, or sent before the URL is checked, could reach another
+listed host than the one it belongs to. A denylist of write scopes
+would admit scopes GitLab adds later.
 
 **Reason:** a project access token reads exactly one repository. A
 personal token reads every project its person can see, which would put
@@ -796,7 +823,7 @@ reopens exactly the reach G4 avoids.
 **Type:** decision
 **Status:** active
 **Evidence:** confirmed
-**Source:** maintainer decision via inbox requests req-1kx309pnzhp7 and req-z5b2qett03g7, 2026-12-10/11 (card tsk-44qnhjh9nsdm, points G6, G7, G8, G9, G10, G11, G13); contract `docs/api.md` §17.4.1, §17.6
+**Source:** maintainer decision via inbox requests req-1kx309pnzhp7 and req-z5b2qett03g7, 2026-12-10/11 (card tsk-44qnhjh9nsdm, points G6, G7, G8, G9, G10, G11, G13); refined after the first review of PR #2597, 2026-12-11; contract `docs/api.md` §17.4.1, §17.6
 **Revisit when:** GitLab signs its webhook bodies, a team needs pipeline events for faster checks, or GitLab issue links are asked for
 **See:** ticker.md#merges-are-announced-only-by-the-hub-a-manual-merge-post-is-refused — 657e8d51-360b-4c94-bf3e-30a24ec6dc33 — as of 2026-12-11
 
@@ -813,8 +840,30 @@ reopens exactly the reach G4 avoids.
   counted (G9).
 - Only `public` visibility is public; `internal` is not (G10).
 - A verified delivery for a project the hub does not read as GitLab is
-  refused with `409 probe_not_configured` (`host_not_listed`) (G11).
+  refused with `409 probe_not_configured`: `host_not_listed` for a
+  GitLab host not on the list, `forge_not_gitlab` for a project on
+  GitHub or another forge or without a repository (G11).
 - A merge is still never posted by hand, read project or not (G13).
+
+Refined after review, 2026-12-11, within these decisions:
+- The body's project URL fails closed: missing, malformed or different,
+  the delivery is ignored.
+- `close` and `update` read GitLab only when a card report in the
+  project names that merge request, and the card refreshes run whether
+  the ticker is on or not.
+- GitLab's `canceled` stays `cancelled` in `checks_detail`, so
+  `required_check` reports it as on GitHub, while the summary `checks`
+  counts it as failure (§6.6). A `skipped` required check is `failure`,
+  a `manual` one `pending`, and an `allow_failure` job that failed is
+  `success`.
+- The reason name `forge_not_gitlab` replaces a reading that would have
+  answered a GitLab delivery to a GitHub project with
+  `forge_not_github`.
+
+The reason: the token does not sign the body, so a missing project must
+not count as a match. A read per untracked merge request number would
+let any holder of the secret spend the project's GitLab budget. And
+§6.6 already keeps `cancelled` apart from `failure`.
 
 **Reason:** one URL and one secret keep every limit and refusal rule of
 §17.4 unchanged. On GitLab `#<n>` is an issue. Issues and watches each
