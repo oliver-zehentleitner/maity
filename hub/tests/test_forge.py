@@ -902,6 +902,31 @@ def test_an_evicted_mark_still_makes_an_older_public_answer_obsolete(
     assert len(forge._marks) == 4
 
 
+def test_a_mark_dropped_for_its_age_still_makes_an_older_public_answer_obsolete(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A mark is also dropped when it is past PUBLIC_SECONDS and the map is full. That
+    removal raises the floor too, so the older "public" stays obsolete."""
+    now = [1000.0]
+    monkeypatch.setattr("maity_hub.forge.time.monotonic", lambda: now[0])
+    monkeypatch.setattr(forge, "CACHE_KEPT", 2)
+    monkeypatch.setattr(forge, "_marks", {})
+    monkeypatch.setattr(forge, "_marks_floor", 0)
+    gated, outcome, thread = _in_flight(monkeypatch)
+    gated.answers["/repos/a/b"] = {"private": True}
+    with pytest.raises(forge.NotCoveredError):
+        READER.require_covered("a/b")  # private, and marks it
+    READER.forget_visibility("other/0")  # the map of marks is full
+    assert len(forge._marks) == 2
+    now[0] += forge.PUBLIC_SECONDS + 1  # both marks are past their age
+    READER.forget_visibility("other/1")  # drops them for their age
+    assert (_digest(TOKEN), "a/b") not in forge._marks
+    gated.gate.set()
+    thread.join(10)
+    assert isinstance(outcome[0], forge.ForgeUnavailableError)
+    assert forge._seen.get((_digest(TOKEN), "a/b"), (0, None))[1] != forge.PUBLIC
+
+
 class _GatedGet(FakeOpener):
     """The first `GET /repos/a/b` through `_get` stops on `gate`; answered `first` when let go."""
 
