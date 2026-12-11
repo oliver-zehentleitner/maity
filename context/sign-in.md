@@ -504,7 +504,12 @@ it is **unconfirmed**:
 - its address is `pending` and reserves nothing;
 - it may not reach other people or the public, or link and unlink
   providers;
-- it confirms the address only from a session of its own;
+- it confirms the address only from a session of its own, and the
+  confirm gives no session good standing;
+- its second factor works as for any account. Under `second_factor:
+  email` the mail factor goes to the unconfirmed address and also
+  confirms it, and under `required_admins` it may enrol TOTP with its
+  password and confirm from the enrolment session;
 - it is deleted after 7 days if still unconfirmed, with a reminder 24
   hours before. The handle is freed and the address is not blocked.
 
@@ -543,7 +548,12 @@ Which parts are confirmed and which are inferred:
     takeover by address, no stored tokens.
 - **Inferred:** the reasons below, and the limits of an unconfirmed
   account: the lead accepted them, and the owner did not rule on each.
-  So the entry's grade is inferred.
+  The first review round on the contract pull request (2026-12-11)
+  tightened them. The confirm no longer gives good standing; the list
+  of what waits covers reports, contacts, joins and runners outside its
+  own projects, address edits, handle renames and being found by
+  others; and the second factor's calls stay open so that no setting
+  locks it out. So the entry's grade is inferred.
 
 **Reason:**
 - The owner wants a start that feels like "just GitHub" without ever
@@ -559,6 +569,11 @@ Which parts are confirmed and which are inferred:
   Binding the confirmation to the account's own session, and asking the
   password again on the mail path, closes both. This is why the binding
   survived after self-hosted GitLab, its first reason, went.
+- The confirm proves the mailbox, inside a session from the provider.
+  Those two together are what an agent holding both the browser and the
+  mailbox has, and good standing exists to distrust them (7865693c). So
+  the confirm gives no standing; a later sign-in by password does, as
+  for every human.
 - An unconfirmed account reaches nobody else, so a throwaway provider
   account cannot use the instance against its people. The expiry and
   `max_new_accounts_per_hour` bound what it holds.
@@ -604,6 +619,18 @@ Which parts are confirmed and which are inferred:
   mailbox owner, or whoever a link is forwarded to, would confirm an
   account whose provider way in is someone else's, for an address the
   provider still shows as verified after its domain changed hands.
+- A confirm that gives the session good standing as a completed
+  registration does (the first draft of the rules): without the
+  password it rests on the mailbox and the provider's browser alone.
+- Asking the password at the confirm and giving good standing then:
+  offered by the review. It is not needed, since a password sign-in
+  gives the same standing once the address is verified, and it would
+  add a field to a step the owner wanted light.
+- Sending the sign-up through the mail-first path under `second_factor:
+  email` (offered by the review): the owner wanted a start with the
+  provider alone under `open`, and under `email` the mail factor that
+  every sign-in waits for can carry the confirmation, so the start stays
+  as it is.
 - A cookie binding the mail path to the starting browser for 1 hour
   (the first draft): asking the password chosen at sign-up again proves
   the same person, as §2.7.1 does, and works on any device.
