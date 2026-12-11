@@ -32185,7 +32185,10 @@ list by default (§16.14). A host that is `gitlab` only by its name or by
 `probe_configured: false`, and every probe read answers
 `probe_not_configured` with `details.reason: host_not_listed` for
 `project:admin` (`forge_not_github` stays the reason for `gitea`,
-`bitbucket` and `other`).
+`bitbucket` and `other`). The kind the operator gives a host in
+`MAITY_FORGE_HOSTS` wins over its name and over
+`settings.repository_forge`: with `gitlab.corp.example=gitea` that host
+is no GitLab project and keeps `forge_not_github`.
 
 - A GitLab project is read through `https://{host}/api/v4` on port 443,
   under §11.1's transport rule. No GitLab read follows a redirect, and a
