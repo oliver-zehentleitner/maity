@@ -225,7 +225,7 @@ async def read_events(slug: str, request: Request, caller: EventsCaller) -> JSON
                 after = after_param
                 if reader.bridge is None:  # a bridge's read for an agent moves no cursor (§2.3)
                     _acknowledge(conn, caller, after)
-            not_listening.called(conn, caller.session_id)
+            not_listening.called(conn, caller.session_id, caller.events_at)
             return reader, mine, after, supervised
 
     reader, mine, after, supervised = await run_in_threadpool(start)
@@ -634,7 +634,7 @@ def head_body(conn: Connection, caller: Caller, slug: str) -> dict[str, Any]:
         mine.principal_id,
         carried=getattr(caller, "bridge", None) is not None,  # `Maity-For` (§2.3)
     )
-    not_listening.called(conn, caller.session_id)
+    not_listening.called(conn, caller.session_id, getattr(caller, "events_at", None))
     return answer_body([], after, superseded=False)
 
 

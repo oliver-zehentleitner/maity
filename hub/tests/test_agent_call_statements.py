@@ -1069,10 +1069,78 @@ def test_an_events_wait_costs_a_bounded_number_of_statements(
 ) -> None:
     """The whole held wait of an agent with nothing to read, within the minute of its last
     write, as `statements.count_statements` counts it (transaction control included). Measured
-    on SQLite: 20 before the supervisor came with the session, 19 since. PostgreSQL adds the
-    nonce's insert and the wait's announcement (`wakeups.opened`)."""
+    on SQLite: 20 before the supervisor came with the session, 19 since, 18 since the call for
+    events is written only when due (one more when it is). PostgreSQL adds the nonce's insert
+    and the wait's announcement (`wakeups.opened`)."""
     if migrated.dialect.name != "sqlite":
         pytest.skip("the bound is SQLite's; PostgreSQL adds the nonce and the announcement")
     call = _wait(make_client, agent, _head(make_client, agent))
     call()
+    assert statements.count_statements(migrated, call) <= 18
+    _age_events_at(migrated, agent)
     assert statements.count_statements(migrated, call) <= 19
+
+
+def _events_writes(sent: list[str]) -> int:
+    """The updates of the session's call for events (`not_listening.called`)."""
+    return sum(s.startswith("UPDATE agent_session SET events_at") for s in sent)
+
+
+def _age_events_at(engine: Engine, agent: factory.Agent) -> Any:
+    """The session's stored call for events, made one `SEEN_EVERY` and a second old: due."""
+    aged = clock.now() - SEEN_EVERY - timedelta(seconds=1)
+    with engine.begin() as conn:
+        conn.execute(
+            update(t.agent_session)
+            .where(t.agent_session.c.id == agent.session_id)
+            .values(events_at=aged)
+        )
+    return aged
+
+
+def _events_at(engine: Engine, agent: factory.Agent) -> Any:
+    with engine.connect() as conn:
+        return conn.execute(
+            select(t.agent_session.c.events_at).where(t.agent_session.c.id == agent.session_id)
+        ).scalar()
+
+
+def test_a_call_for_events_is_written_only_when_the_stored_one_is_due(
+    make_client: ClientFactory, agent: factory.Agent, migrated: Engine
+) -> None:
+    """`events_at` at most once every `SEEN_EVERY` (§5.3, §2.4), decided from the session row
+    authentication read: a wait and the head (`after=latest&wait=0`) within the minute of the
+    stored call write nothing; one at least a minute after it writes it. Before, every call for
+    events wrote it."""
+    call = _wait(make_client, agent, _head(make_client, agent))
+    head = _get(make_client, agent, EVENTS, "after=latest&wait=0")
+    call()  # never written by the factory's session: due, and written
+    stored = _events_at(migrated, agent)
+    assert stored is not None
+    for each in (call, head):
+        _, everything = _sent(migrated, each)
+        assert _events_writes(everything) == 0, everything
+    assert _events_at(migrated, agent) == stored
+    for each in (call, head):
+        aged = _age_events_at(migrated, agent)
+        _, everything = _sent(migrated, each)
+        assert _events_writes(everything) == 1, everything
+        assert _events_at(migrated, agent) > aged
+
+
+def test_two_calls_for_events_that_overlap_when_it_is_due_write_it_once(
+    agent: factory.Agent, migrated: Engine
+) -> None:
+    """Both read the same due row; the update tests the stored row again, so the second matches
+    nothing, as the presence updates do."""
+    from maity_hub import not_listening
+
+    aged = _age_events_at(migrated, agent)
+    with migrated.begin() as conn:
+        not_listening.called(conn, agent.session_id, aged)
+    first = _events_at(migrated, agent)
+    moment = clock.now() + timedelta(seconds=1)
+    clock.set_source(lambda: moment)
+    with migrated.begin() as conn:
+        not_listening.called(conn, agent.session_id, aged)  # read before the first wrote
+    assert first > aged and _events_at(migrated, agent) == first
