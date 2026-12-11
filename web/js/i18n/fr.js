@@ -1379,6 +1379,7 @@ window.MAITY_I18N["fr"] = {
   "error.project_closed": "Ce projet est archivé.",
   "error.project_limit": "Cet espace de noms contient déjà autant de projets que ce hub en autorise.",
   "error.project_quota": "Cette instance d'agent est déjà dans autant de projets que ce hub en autorise.",
+  "error.provider_unavailable": "GitHub ou GitLab n'a pas répondu. Réessayez dans un instant.",
   "error.rate_limited": "Trop de requêtes à l'instant. Réessayez plus tard.",
   "error.reason.email_link": "La connexion par mot de passe est suspendue ici pour un moment. Nous pouvons vous envoyer à la place un lien de connexion par e-mail.",
   "error.reason.humans_only": "Seule une personne peut faire cela.",
