@@ -260,9 +260,9 @@ alternatives: unknown.
 **Source:** card tsk-7865c6c2gszb (the hub's in-process structures without a bound), the lead's ruling, 2026-10-29; the review of #671 (the gate's trade-off, the scan's cost); `hub/tests/test_forge.py` (`test_budgets_that_say_nothing_go_beyond_the_kept_number`, `test_a_visibility_cache_drops_stale_entries_and_keeps_at_most_the_bound`)
 **Revisit when:** the load test (tsk-ryas52q9k53z) or prod's memory curve shows the bounds (256 budgets, 4096 visibility entries) too small or too large
 
-The budgets (`forge._budgets`), the visibility of a repository to a
-token (`_visible`) and its publicness (`_public`) are keyed by a token's
-digest. Installation tokens are minted anew every hour, so these maps
+The budgets (`forge._budgets`) and the kept answer on a repository to a
+token (`_seen`, before 9b7a590b two maps: `_visible` and `_public`) are keyed by a
+token's digest. Installation tokens are minted anew every hour, so these maps
 gained keys for as long as the process ran, and nothing removed them.
 
 - **Budgets:** once more than `BUDGETS_KEPT` (256) sources are known, a
@@ -272,10 +272,10 @@ gained keys for as long as the process ran, and nothing removed them.
   `_Budget()` would, so dropping it changes no answer. A budget still
   in use is never dropped, whatever the count.
 - **Visibility and publicness:** a write first drops the entries past
-  their time (300 s and 600 s), then the oldest written beyond
+  their time (600 s, the longer of its two ages), then the oldest written beyond
   `CACHE_KEPT` (4096). A dropped entry costs one more read of
-  `/repos/{repository}`, nothing else. The writes and the `forget_visibility` of
-  `_public` go under one lock, since the probe's worker and the requests
+  `/repos/{repository}`, nothing else. The writes, the reads and the `forget_visibility` of
+  `_seen` go under one lock, since the probe's worker and the requests
   write them from different threads.
 - **A contract text read's gate** (`contract_text._pending`) goes in a
   `finally`, also when the forge did not answer. Every new commit is a
@@ -1003,3 +1003,47 @@ then stop the mint that renews it. Leaving the App's calls outside the budget
 as before: the hub's count of what is left stays wrong. A typed reader
 interface (`Protocol`) for the GitLab client now: left to the card that
 builds that client.
+
+## One kept answer per token and repository, read at two ages
+
+**Id:** 9b7a590b-1a8d-4201-adb8-c995d56ff89c
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-e77g3nhqqnex, PR 2 of 2 (clean-up audit tsk-hgnbapyw7hnh, items 4, 5 and 6 of the plan); the lead's go on the plan (2026-12-10); the two ages (`PUBLIC_SECONDS` 600 s, `VISIBILITY_SECONDS` 300 s) are the ones the two maps had, kept as they were; `hub/tests/test_forge.py` (`test_a_missing_ref_after_a_recent_visibility_still_asks_again`, `test_a_missing_ref_asks_once_whether_it_is_public`, `test_the_two_ages_of_one_kept_answer`)
+**Revisit when:** the contract gives the check before a read with the operator's token and the question whether a 404 is an answer different freshness rules, or a second forge kind keeps its own answers
+
+`forge._seen` keeps the forge's answer to `GET /repos/{r}` per token digest and
+repository in lower case (`_cache_key`): `public`, `private`, `not_found` or
+`moved`, with when it was read. Two questions read it. The visibility check before a read
+with the operator's token (`Forge._require_public`, through `_check_public` for `_call` and
+`require_covered`) takes an answer up to `PUBLIC_SECONDS` old and lets only `public`
+through, refusing the others with the reasons it gave before (`private_without_grant`,
+`no_grant`, `repository_moved`, the owner's reason where the owner's grants say more). The
+question whether a ref's 404 is an answer (`Forge._missing`) takes it up to
+`VISIBILITY_SECONDS` old: with the operator's token it is that visibility check itself, so
+a repository the token may not read is refused there as any read of it, and a grant counts
+any answer that names the repository (`public` or `private`). `forget_visibility` drops
+the entry, whoever wrote it.
+
+Before, these were two maps, `_public` (the verdict, 600 s) and `_visible` (only "this token
+saw it", 300 s), filled by two requests for the same `/repos/{r}`, the second keyed by the
+name as written: a repository named in two spellings sat under two keys, and a refusal that
+dropped the verdict left "visible" standing. A 404 of a ref with the operator's token cost
+two reads of the repository after the forget (the check, then the question), now one; a
+repository that turned private between two reads was taken as a missing ref from the
+memory of `_missing`, now it is refused.
+
+**Reason:** one answer, so the two questions cannot disagree about the same moment, and
+one key function, so no repository sits under two keys and a refusal drops all that was
+kept about it (§11.4: a private repository never reads through the operator's token). The
+two ages stay because the questions differ in cost: the check guards every read and is
+trusted ten minutes as §11.4 allows, the 404 question decides that something is not there
+and is asked again sooner.
+
+**Rejected alternatives:** one age for both (600 s would let a 404 be taken as an answer
+on an older read than before; 300 s would ask the check twice as often as §11.4 needs).
+Keeping two maps and only sharing the key: the second request and the "visible" left after
+a refusal stay. Keeping a token's own refusal reasons in the entry instead of the state:
+the state is what the forge said, the reason is the hub's reading of it, and the grant's
+`_missing` reads the same state differently.
