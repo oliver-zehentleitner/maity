@@ -239,7 +239,8 @@ def test_a_write_and_the_repair_of_a_poisoned_window_leave_the_same_row_in_eithe
     for step in (write, repair) if write_first else (repair, write):
         step()
     row = _row(shared)
-    assert row.remaining == 4000
+    counted = 4000 if window else None  # a count no window bounds says nothing
+    assert row.remaining == counted
     assert (row.reset is None) == (not window)
     if window:
         assert abs(row.reset - reset) < 1
@@ -247,7 +248,7 @@ def test_a_write_and_the_repair_of_a_poisoned_window_leave_the_same_row_in_eithe
     # the count is the same; only the repair's own hold (the one interval it makes of an
     # until that is no time) is there when it came first
     assert (forge._take(SOURCE) is None) == write_first
-    assert _row(shared).remaining == 4000
+    assert _row(shared).remaining == counted
 
 
 def test_a_count_without_a_window_is_not_shared_and_holds_another_pod_once(
