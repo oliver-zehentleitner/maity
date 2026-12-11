@@ -506,10 +506,14 @@ it is **unconfirmed**:
   providers;
 - it confirms the address only from a session of its own, and the
   confirm gives no session good standing;
-- its second factor works as for any account. Under `second_factor:
-  email` the mail factor goes to the unconfirmed address and also
-  confirms it, and under `required_admins` it may enrol TOTP with its
-  password and confirm from the enrolment session;
+- its second factor works as for any account:
+  - under `second_factor: email`, the mail factor goes to the
+    unconfirmed address and also confirms it. A second-factor session
+    may replace that address or delete the account with the password,
+    so a taken or bouncing address does not hold the identity for 7
+    days;
+  - under `required_admins`, it may enrol TOTP with its password and
+    confirm from the enrolment session;
 - it is deleted after 7 days if still unconfirmed, with a reminder 24
   hours before. The handle is freed and the address is not blocked.
 
@@ -553,7 +557,14 @@ Which parts are confirmed and which are inferred:
   of what waits covers reports, contacts, joins and runners outside its
   own projects, address edits, handle renames and being found by
   others; and the second factor's calls stay open so that no setting
-  locks it out. So the entry's grade is inferred.
+  locks it out. The second round settled the rest:
+  - the mail factor under `email` and the ways out of a second-factor
+    session;
+  - the flow cookie cleared only by a callback that consumed the flow;
+  - a maintenance window keeps the sign-in of linked accounts and
+    refuses sign-up and linking, as for the password and registration.
+
+  So the entry's grade is inferred.
 
 **Reason:**
 - The owner wants a start that feels like "just GitHub" without ever
