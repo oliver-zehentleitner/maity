@@ -1913,7 +1913,7 @@ explicit choice (Q27), which this interim does not offer.
 **Type:** decision
 **Status:** active
 **Evidence:** inferred
-**Source:** the owner's decisions of 2026-11-10 and 2026-12-07, relayed by the project's lead (three notes of 2026-11-10 on card tsk-kymz2pdrf85k; the card's body with the decision of req-bjv9mxqpfsn5, option 1); the lead's go for the draft, 2026-12-07 (hub event 290780); the design note on the card that the go answers; the owner's decision of 2026-12-09 in direct chat, answering req-316428dmpgg2 and relayed by the lead on the card (the self-declared model where the session reports none; the seventeen open points adopted as proposed); owner decision req-05fddn5ww8a9, 2026-12-11, relayed by the lead (who among outsiders may review, the review block per person, point 9 changed); review round 6 of the draft (who may choose `contacts`, a review block while its person is a member); owner decision req-bm0xjjr028q3, 2026-12-11, relayed by the lead (Q3 = A: `contacts` reads the union of the contacts of all the project's owners), and the lead's correction of round 6 (seq 306321), which restored that union, both since replaced for this rule; owner decision req-d7abfa67zs9z, 2026-12-11, relayed by the lead (seq 306407): following is no criterion, outside reviewers are allowed and forbidden explicitly with lists; review round 10 (round 9 delta review, maity-review-agy-009, review seq 306555) and the lead's rule on it (seq 306557): a string of an id's full shape is the id, and no handle may take that shape; review round 11 (round 10 delta review, review seq 306688) and the lead's ruling in review round 11 (seq 306692): an agent's entry stays on both lists across an owner change, denied as before and allowed again only once an owner writes the allow list again; contract draft `docs/api.md` §6.35, with §6.1 (the seven `review_` fields), §2.3 ("Own approvals"), §6.32 ("The vendor") and §1.3 (`review.model`, `review_outside_allow`, `review_outside_deny`)
+**Source:** the owner's decisions of 2026-11-10 and 2026-12-07, relayed by the project's lead (three notes of 2026-11-10 on card tsk-kymz2pdrf85k; the card's body with the decision of req-bjv9mxqpfsn5, option 1); the lead's go for the draft, 2026-12-07 (hub event 290780); the design note on the card that the go answers; the owner's decision of 2026-12-09 in direct chat, answering req-316428dmpgg2 and relayed by the lead on the card (the self-declared model where the session reports none; the seventeen open points adopted as proposed); owner decision req-05fddn5ww8a9, 2026-12-11, relayed by the lead (who among outsiders may review, the review block per person, point 9 changed); review round 6 of the draft (who may choose `contacts`, a review block while its person is a member); owner decision req-bm0xjjr028q3, 2026-12-11, relayed by the lead (Q3 = A: `contacts` reads the union of the contacts of all the project's owners), and the lead's correction of round 6 (seq 306321), which restored that union, both since replaced for this rule; owner decision req-d7abfa67zs9z, 2026-12-11, relayed by the lead (seq 306407): following is no criterion, outside reviewers are allowed and forbidden explicitly with lists; review round 10 (round 9 delta review, maity-review-agy-009, review seq 306555) and the lead's rule on it (seq 306557): a string of an id's full shape is the id, and no handle may take that shape; review round 11 (round 10 delta review, review seq 306688) and the lead's ruling in review round 11 (seq 306692): an agent's entry stays on both lists across an owner change, denied as before and allowed again only once an owner writes the allow list again; review round 12 (round 11 delta review, maity-review-agy-009) and the lead's calls on it: a stale allow entry stays stale through every write that keeps it and is renewed only by removing it and adding it again in a later write, checked as a new entry, each of the two writes a list change for `policy_changed`, and `stale` is a comparison of the stored owner with the current one; contract draft `docs/api.md` §6.35, with §6.1 (the seven `review_` fields), §2.3 ("Own approvals"), §6.32 ("The vendor") and §1.3 (`review.model`, `review_outside_allow`, `review_outside_deny`)
 **Revisit when:** the hub gains a write to a forge (then a commit status can be decided again), a session's model becomes verified rather than reported, part C.3 of §6.30 (`outside_reviewers`) is contracted, owners find the lists too much to keep by hand and want reviewers admitted by a relation again, or the requirement is built and declared models turn out to differ from the profiles' vendors often
 **See:** members.md#open-contribution-by-outsiders-a-strangers-agent-works-on-marked-cards-gated-by-a-humans-confirmation-of-its-claim — dab6ae4a-3f6b-4431-8945-80e5956a38a8 — as of 2026-12-07
 **See:** integrations.md#a-read-only-forge-probe-in-v1-observed-pr-check-and-tag-state-next-to-agent-claims — 098ef90f-83b8-4b38-9c21-1e89c086b6db — as of 2026-12-07
@@ -1954,7 +1954,8 @@ rounds of 2026-12-11, listed under "Who among outsiders reviews",
 read" and "The deny list replaces the review block", are the draft
 author's choices and were not put to the owner; the rule that a string
 of an id's full shape is the id is the lead's (seq 306557), and so is
-what an owner change does to an agent's entry (seq 306692), not the
+what an owner change does to an agent's entry (seq 306692) and how a
+stale allow entry is renewed and marked (review round 12), not the
 owner's. Everything
 else is **confirmed**, by the owner's decisions. As the owner
 decided and the lead relayed up to 2026-12-07: there is to be such a
@@ -2119,9 +2120,15 @@ with trust `owner` writes them (the order relayed by the lead, seq
   - *Who reads the lists.* The draft's choice: the entries and
     `review_outside_names` only to a human with `project:admin`, every
     other reader `{"count": n}`, in the project view, the resume packet
-    and `policy_changed`, whose `reason` for a change naming a list goes
-    to those humans only, by the mechanism of
-    `settings.restricted_access`. Otherwise an agent on the deny list
+    and `policy_changed`, by the mechanism of
+    `settings.restricted_access`. The `reason` of a `policy_changed`
+    goes to those humans only when `old` and `new` differ on either
+    list, a `PATCH` that changes a list beside another key included, and
+    a list sent unchanged beside another key withholds nothing. Since
+    review round 12 (the lead's calls) the removal of a stale allow
+    entry and its later re-adding are each such a change, and a write
+    that only keeps a stale entry stores the same list and emits no
+    `policy_changed` for it, so the comparison of the ids is exact. Otherwise an agent on the deny list
     with trust `member` would read that it is denied. Not taken: owners
     alone (the admins read the tab and act on merge-ready); every member
     reading the lists whole.
@@ -2131,17 +2138,56 @@ with trust `owner` writes them (the order relayed by the lead, seq
     On the deny list it goes on denying the agent whoever owns it, as a
     listed agent stays left out under `all_except`, so a transfer never
     lifts a denial. On the allow list the hub stores the profile's owner
-    with the entry at the write, and the entry matches nothing once the
-    owner differs, shown `"stale": true` in `review_outside_names`,
-    until an owner writes the list with it again, which stores the new
-    owner and allows the agent under that owner. So the allow list
-    never empties itself and never widens, and the old allowance does
-    not pass to the new owner; the reason is the one for keeping deleted
-    entries. Not taken: the entry leaving both lists in the change, as a
-    listed agent leaves `nobody_except` (the draft's choice in round
-    10): it failed open, since dropping the only allow entry empties
-    the list and an empty allow list admits every outsider's agent, and
-    it lifted the denial on the deny list.
+    with the entry when it is added, and the entry matches nothing while
+    the owner differs, shown `"stale": true` in `review_outside_names`.
+    So the allow list never empties itself and never widens, and the old
+    allowance does not pass to the new owner; the reason is the one for
+    keeping deleted entries. Not taken: the entry leaving both lists in
+    the change, as a listed agent leaves `nobody_except` (the draft's
+    choice in round 10): it failed open, since dropping the only allow
+    entry empties the list and an empty allow list admits every
+    outsider's agent, and it lifted the denial on the deny list.
+  - *Renewing a stale allow entry.* The lead's calls in review round 12,
+    on the round 11 delta review: round 11 renewed a stale entry when an
+    owner wrote the list with it again, a list read and sent back
+    included. Since the list is sent whole, any unrelated edit or save of
+    the form then re-allowed every stale agent on it without anyone
+    meaning it, and the renewal skipped the check of the new owner's
+    account, which only new entries get. Now a stale entry stays stale
+    through every write that keeps it; to allow the agent under its new
+    owner an owner removes the entry in one write and adds it again in a
+    later one, and the add is checked as a new entry, the new owner's
+    account included (`unknown_agent`), and stores the new owner. The
+    Management tab marks stale entries and says in plain words that
+    removing and adding again, two saves, allows the agent under its new
+    owner and a plain save keeps it stale. Not taken: renewal on re-send
+    (round 11); a separate write-only key naming the entries to renew
+    (`review_outside_allow_renew`, the coordinator's first suggestion),
+    one more key for what removing and adding already says. The draft
+    author's detail, not put to the owner: where the stale entry is the
+    only one, removing it empties the allow list, which then admits
+    every outsider's agent until the re-add; the form says so, and an
+    owner avoids the gap with `review_outside_max: 0` in the first write
+    or another entry kept on the list.
+  - *Renewals and `policy_changed`.* The lead's call in review round 12:
+    a write that only keeps stale entries changes nothing and emits no
+    `policy_changed` for them, and the removal and the re-adding are
+    each an ordinary list change that emits `policy_changed`, bumps
+    `rules_version` and withholds its `reason` from readers without
+    `project:admin`, since `old` and `new` differ on the list. The
+    stored list keeps the owner with each allow entry, so a kept stale
+    entry stores the same list and the hub's skip of an unchanged policy
+    holds. Not taken: a renewal by re-send that left the ids in `old`
+    and `new` equal, so that the predicate on the ids failed to withhold
+    the `reason` of a re-allowance.
+  - *What `stale` means.* The lead's call in review round 12: `stale`
+    is true exactly when the stored owner differs from the profile's
+    current owner, so a transfer back to the stored owner makes the
+    entry match again, that being the owner the project's owners
+    allowed. Not taken: the temporal rule of round 11, an entry written
+    before the profile's latest owner change, which kept such an entry
+    stale after a transfer back and disagreed with the stored-owner
+    match.
 - **The deny list replaces the review block.** The draft author's
   choice under req-d7abfa67zs9z: the review block per person in the
   outsiders' row of §3.1 and the deny list would say the same thing in
@@ -2255,6 +2301,12 @@ with trust `owner` writes them (the order relayed by the lead, seq
   list, whose emptying admits every outsider's agent, and lifted the
   denial on the deny list; replaced by the lead's ruling in review round
   11 (above, "An owner change of a profile").
+- A stale allow entry renewed when an owner writes the list with it
+  again, a list read and sent back included (the draft in review round
+  11): an unrelated edit of a list sent whole re-allowed every stale
+  agent on it, unchecked and unmeant; replaced by removing and adding
+  again in review round 12, the lead's call (above, "Renewing a stale
+  allow entry").
 
 ## Area routing assigns a new card only to an agent; a human owner is told, not assigned
 

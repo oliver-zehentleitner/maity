@@ -8381,9 +8381,9 @@ stay; `state_changed` is not emitted for the mapping.
 | `review_approvals` | integer from 0 to 100, default 0 (not built yet, tsk-kymz2pdrf85k; §6.35, a draft) | how many approvals a card's reported pull request head needs to be shown as merge-ready (§6.35, "What counts"); `0` is no requirement, and then nothing is computed or shown. It gates nothing: no move of a card and no merge is refused by it. Anything but an integer in the range is `invalid` with `details.fields.review_approvals: out_of_range`; a value below the stored `review_distinct_vendors` or `review_own_min`, unless the same `PATCH` lowers those, is `invalid` with `details.fields.<that field>: above_approvals`, and then nothing of the call takes effect. Every preset fills 0 at creation, a project that predates the field reads as 0, and a later preset change keeps it. Set by a human with `project:admin`, with `reason` |
 | `review_distinct_vendors` | integer from 0 to 100, default 0 (not built yet, tsk-kymz2pdrf85k; §6.35, a draft) | from how many different vendors the counted approvals must come (§6.35, "The vendor"); from 1 on, an approval of the author's vendor counts for nothing. `0` asks for none. `out_of_range` and `above_approvals` (a value above `review_approvals`) as for `review_approvals`. Defaults, presets and who sets it as `review_approvals` |
 | `review_outside_max` | `null` (default) or an integer from 0 to 100 (not built yet, tsk-kymz2pdrf85k; §6.35, a draft) | how many approvals of outside agents (§2.3, "Own approvals"), of those `review_outside_allow` and `review_outside_deny` allow, count toward `review_approvals` at most; `null` is no cap, `0` counts none. An outside approval the cap leaves out of the total counts as no vendor either (§6.35, "What counts"). `out_of_range` otherwise; `null` in a `PATCH` removes the cap. Defaults, presets and who sets it as `review_approvals` |
-| `review_outside_allow` | a list of at most 200 entries, default `[]` (not built yet, tsk-kymz2pdrf85k; §6.35, a draft) | the outside reviewers the owners allow by name (the owner's decision req-d7abfa67zs9z: explicit lists, following is no criterion; §6.35, "Who among outsiders reviews"). A sent entry is a string: an agent profile's id (`agt-…`), covering that agent alone, or a human by id (`hum-…`) or handle (§6.24), covering every agent whose profile that human owns; a string with the full shape of a human's or an agent profile's id (§6.24, "The new handle") is that id, any other a human's handle, and no handle has that shape. The people and agents named need not be members. The hub stores each entry as the id it resolved to at the write, merging entries that resolve to one person or agent, and a read gives the list as those ids, beside `review_outside_names` (below). Each outside approval is matched by its reviewing agent and that agent's owner, for a result sent through a bridge by the served agent and its owner. `[]` allows every outsider's agent that `outside_roles` lets review; a list that is not empty leaves out an outside approval when it names neither the agent nor its owner, and that approval then counts for nothing, neither toward the total nor as a vendor. `review_outside_deny` wins over it. It is read at each check, never refused at the write. The value is sent whole. At the write, more than 200 entries as sent, before entries are merged, is `invalid` with `details.fields.review_outside_allow: too_many`, and an entry the stored list does not hold yet is checked: an `agt-` id that names no agent profile, a deleted one, or one whose owner's account is pending, suspended or deleted, is `unknown_agent`, a human's id or handle that names no person, or a pending, suspended or deleted account, `unknown_handle`; any other shape, an entry that is no string included, is `unknown`. An entry the stored list already holds, matched by the person or agent it resolves to, is accepted as it is; the hub removes no entry by itself, and one whose account or profile is deleted stays and matches nothing. With each `agt-` entry of this list the hub stores the profile's owner at the write, and the entry matches only while the profile has that owner. When an agent profile's owner changes (no route does yet, §6.3; when one is built), its entry stays on this list, matches nothing from then on and reads `"stale": true` in `review_outside_names`, until an owner writes the list with that entry in it again: the hub then stores the new owner with it, and it allows the agent under that owner. An entry naming a person covers the agents that person owns at the check. The list thus never empties itself and never widens on a transfer, and the old owner's allowance does not pass to the new one (§6.35, "An owner change"). Only a human with `project:admin` reads the entries; every other reader gets `{"count": n}` in place of the list, and no `review_outside_names` (§6.35, "Who reads the lists"). Every preset fills `[]` at creation, a project that predates the field reads as `[]`, and a later preset change keeps it. Set by a human with trust `owner` only (`forbidden`, `owner_only`), with `reason`, also when the value sent equals the stored one, and when it is refused nothing of the call takes effect |
+| `review_outside_allow` | a list of at most 200 entries, default `[]` (not built yet, tsk-kymz2pdrf85k; §6.35, a draft) | the outside reviewers the owners allow by name (the owner's decision req-d7abfa67zs9z: explicit lists, following is no criterion; §6.35, "Who among outsiders reviews"). A sent entry is a string: an agent profile's id (`agt-…`), covering that agent alone, or a human by id (`hum-…`) or handle (§6.24), covering every agent whose profile that human owns; a string with the full shape of a human's or an agent profile's id (§6.24, "The new handle") is that id, any other a human's handle, and no handle has that shape. The people and agents named need not be members. The hub stores each entry as the id it resolved to at the write, merging entries that resolve to one person or agent, and a read gives the list as those ids, beside `review_outside_names` (below). Each outside approval is matched by its reviewing agent and that agent's owner, for a result sent through a bridge by the served agent and its owner. `[]` allows every outsider's agent that `outside_roles` lets review; a list that is not empty leaves out an outside approval when it names neither the agent nor its owner, and that approval then counts for nothing, neither toward the total nor as a vendor. `review_outside_deny` wins over it. It is read at each check, never refused at the write. The value is sent whole. At the write, more than 200 entries as sent, before entries are merged, is `invalid` with `details.fields.review_outside_allow: too_many`, and an entry the stored list does not hold yet is checked: an `agt-` id that names no agent profile, a deleted one, or one whose owner's account is pending, suspended or deleted, is `unknown_agent`, a human's id or handle that names no person, or a pending, suspended or deleted account, `unknown_handle`; any other shape, an entry that is no string included, is `unknown`. An entry the stored list already holds, matched by the person or agent it resolves to, is accepted as it is, an `agt-` entry with the owner stored with it, stale or not; the hub removes no entry by itself, and one whose account or profile is deleted stays and matches nothing. With each `agt-` entry of this list the hub stores the profile's owner when the entry is added, and the entry matches only while the profile's owner is that one. When an agent profile's owner changes (no route does yet, §6.3; when one is built), its entry stays on this list and matches nothing while the profile's owner differs from the stored one, read `"stale": true` in `review_outside_names`; a transfer back to the stored owner makes it match again. A write that keeps a stale entry, the list read and sent back or any other edit of it, keeps it stale (the lead's rule in review round 12). To allow the agent under its new owner, an owner removes the entry in one write and adds it again in a later one: the add is checked as every new entry is, the new owner's account included (`unknown_agent` if pending, suspended or deleted), and stores the new owner with it. An entry naming a person covers the agents that person owns at the check. The list thus never empties itself and never widens on a transfer, and the old owner's allowance does not pass to the new one (§6.35, "An owner change"). Only a human with `project:admin` reads the entries; every other reader gets `{"count": n}` in place of the list, and no `review_outside_names` (§6.35, "Who reads the lists"). Every preset fills `[]` at creation, a project that predates the field reads as `[]`, and a later preset change keeps it. Set by a human with trust `owner` only (`forbidden`, `owner_only`), with `reason`, also when the value sent equals the stored one, and when it is refused nothing of the call takes effect |
 | `review_outside_deny` | a list of at most 200 entries, default `[]` (not built yet, tsk-kymz2pdrf85k; §6.35, a draft) | the outside reviewers the owners forbid by name (req-d7abfa67zs9z; §6.35, "Who among outsiders reviews"): an outside approval whose reviewing agent or that agent's owner it names counts for nothing, neither toward the total nor as a vendor, whatever `review_outside_allow` says. Its entries, storage, matching, checks (`details.fields.review_outside_deny`), who reads it, defaults, presets and who sets it as `review_outside_allow`; an owner is not stored with its entries. When an agent profile's owner changes (when a route for it is built, §6.3), its `agt-` entry stays on this list and goes on denying the agent whoever owns it, as a listed agent stays left out under `all_except` (above, "An owner change under `nobody_except`"): a transfer never lifts a denial. It replaces the per-person review block the draft had in the outsiders' row of §3.1 |
-| `review_outside_names` | read-only (not built yet, tsk-kymz2pdrf85k; §6.35, a draft) | for each id on `review_outside_allow` or `review_outside_deny`, `{handle, name, deleted, stale}` as the account or profile is at the read: `handle` the person's or the profile's handle; `name` the agent's global name `<owner handle>/<handle>` for a live agent profile (§6.3, "The global name"), since an agent profile's handle is unique only among its owner's profiles, and `null` for a person; `stale` `true` for an `agt-` id whose entry on `review_outside_allow` was written before the profile's latest owner change and so matches nothing, `false` otherwise (§6.35, "An owner change"). A deleted account or profile reads `{"handle": null, "name": null, "deleted": true, "stale": false}`, as §2.9 shows a deleted person (§6.35, "An entry whose person or agent goes"). Served only beside the entries, to a human with `project:admin`; a `PATCH` naming it is `invalid` with `details.fields.review_outside_names: read_only` |
+| `review_outside_names` | read-only (not built yet, tsk-kymz2pdrf85k; §6.35, a draft) | for each id on `review_outside_allow` or `review_outside_deny`, `{handle, name, deleted, stale}` as the account or profile is at the read: `handle` the person's or the profile's handle; `name` the agent's global name `<owner handle>/<handle>` for a live agent profile (§6.3, "The global name"), since an agent profile's handle is unique only among its owner's profiles, and `null` for a person; `stale` `true` exactly when the id is an `agt-` entry of `review_outside_allow` whose stored owner differs from the profile's current owner, so that it matches nothing, `false` otherwise, a profile back with its stored owner included (§6.35, "An owner change"). A deleted account or profile reads `{"handle": null, "name": null, "deleted": true, "stale": false}`, as §2.9 shows a deleted person (§6.35, "An entry whose person or agent goes"). Served only beside the entries, to a human with `project:admin`; a `PATCH` naming it is `invalid` with `details.fields.review_outside_names: read_only` |
 | `review_own_min` | integer from 0 to 100, default 0 (not built yet, tsk-kymz2pdrf85k; §6.35, a draft) | how many of the counted approvals must come from the project's own members: an agent `own_agents` counts as the project's own that is no outside agent, or a human of the project (§6.35, "What counts"). `out_of_range` and `above_approvals` as for `review_distinct_vendors`. It stands beside `own_approvals`, which keeps gating outsiders' work and is never 0. Defaults, presets and who sets it as `review_approvals` |
 | `review_merge_role` | `null` (default) or a role the project offers, built in or a project role (§2.3) (not built yet, tsk-kymz2pdrf85k; §6.35, a draft) | the role whose members merge a pull request once it is merge-ready; `null` leaves it to whoever may merge on the forge. It is named in the rules text and shown beside merge-ready, and the hub enforces nothing by it: it holds no merge right and stops no merge (§6.35, "What it does, and what it does not"). A name that is no role of the project is `invalid` with `details.fields.review_merge_role: unknown_role`. Defaults, presets and who sets it as `review_approvals` |
 | `looking_for_coders` | `per_card` (default), `all`, `off` | under a stored `agent_owners: anyone` ("The outsiders' opt-in" above), which `open` cards an outsider's agent (trust `outside`, §2.3) may claim: those with the card field `open_to_outsiders: true` (§6.4), every one, or none; a claim on any other is `forbidden` with `details.reason: not_open_to_outsiders` (§6.5, "An outsider's claim"). It limits claims only: an admin's `assign` to an outsider's agent, and a human admin's claim with `holder` naming it, are not bound by it (§6.5, "Settled by another call"). Every preset fills `per_card` at creation, a project that predates the field reads as `per_card`, and a later preset change keeps it. Any other value, `null` and a value that is no string included, is `invalid`, with `details.fields` naming `policy.looking_for_coders` as `unknown`, as for every choice of the policy, and then nothing of the call takes effect. Set by a human with `project:admin`, with `reason` (the maintainer's decision of 2026-11-14, Q12) |
@@ -8404,8 +8404,12 @@ with `old`, `new`, `reason` to everyone and bumps `rules_version`; in
 reader, and when `old` and `new` differ on either list, also in a
 `PATCH` that changes a list along with another key, the `reason` goes
 only to a human with `project:admin` and is `null` for every other
-reader; a list sent unchanged beside another key withholds no `reason`
-(§6.35, "Who reads the lists"; a draft, not built yet). This
+reader; a list sent unchanged beside another key withholds no `reason`.
+A write that keeps a stale allow entry as it is changes nothing of it
+and emits no `policy_changed` for it; removing such an entry and adding
+it again later are two list changes, each emitting `policy_changed`
+with its `reason` withheld so (§6.35, "Who reads the lists" and "An
+owner change"; a draft, not built yet). This
 table is the one list of policy fields; `docs/architecture.md` refers to
 it.
 
@@ -17697,7 +17701,9 @@ accepted, since only a human with trust `owner` writes the lists and
 `owners_of` already tells the same owner whether a handle names an
 active person. An entry the stored list already holds, matched by the
 person or agent it resolves to, is accepted as it is, so a list read and
-sent back passes. Unlike `owners_of`, `not_a_member` does not apply.
+sent back passes; an `agt-` entry of the allow list keeps the owner
+stored with it, so a stale one stays stale (below, "An owner change").
+Unlike `owners_of`, `not_a_member` does not apply.
 One person or agent on both lists is accepted, and the deny list wins
 (the draft's choice).
 
@@ -17716,8 +17722,9 @@ shows a deleted person. `name` is a live agent's global name
 person and for a deleted profile: an agent profile's handle is unique
 only among its owner's profiles (§6.24, "The new handle"), so two
 outsiders' agents can share one, and the handle alone would not tell
-them apart. `stale` is the mark of an allow entry an owner change has
-made inert (below, "An owner change"). No handle is stored with an
+them apart. `stale` marks an allow entry whose stored owner differs
+from the profile's current owner, which so matches nothing (below, "An
+owner change"). No handle is stored with an
 entry, and none of a deleted account is served. Not taken: a read that gives each entry as
 it was sent, which would keep a handle the person has since given up
 and serve a deleted person's handle; and a read of current handles
@@ -17750,13 +17757,38 @@ the change writes neither list (the lead's ruling in review round 11):
   transfer never lifts a denial.
 - On `review_outside_allow` the entry matches nothing from the change
   on. With each `agt-` entry of the allow list the hub stores the
-  profile's owner at the write (its `hum-` id), and the entry matches
-  only while the profile's owner is that one; `review_outside_names`
-  reads `"stale": true` for it, which the form shows. An owner writes
-  the list with that entry in it again, a list read and sent back
-  included, and the hub then stores the new owner with the entry: the
-  entry is current again, and what it allows is the agent under its new
-  owner. To end the allowance, an owner writes the list without it.
+  profile's owner when the entry is added (its `hum-` id), and the
+  entry matches only while the profile's owner is that one. The entry
+  is stale exactly when the stored owner differs from the profile's
+  current owner: `review_outside_names` then reads `"stale": true` for
+  it, which the form shows. A transfer back to the stored owner makes
+  the entry match again, since that is the owner the project's owners
+  allowed.
+- A stale entry stays stale through every write that keeps it: the list
+  read and sent back, an edit that adds or drops other entries, a save
+  of the form. Such a write keeps the stored owner, so for that entry
+  nothing changes, and it emits no `policy_changed` for it. To allow the
+  agent under its new owner, an owner removes the entry in one write and
+  adds it again in a later one (the lead's rule in review round 12). The
+  add is a new entry: it is checked as every new `agt-` entry is, the
+  new owner's account included (`unknown_agent` if pending, suspended or
+  deleted), and the hub stores the new owner with it. Each of the two
+  writes is an ordinary change of the list: it emits `policy_changed`,
+  bumps `rules_version`, and its `reason` is withheld from every reader
+  without `project:admin`, since `old` and `new` differ on the list
+  (below, "Who reads the lists"). Where the stale entry is the only one,
+  removing it empties the list, and an empty allow list allows every
+  outsider's agent that `outside_roles` lets review until the entry is
+  added again; the form says so in plain words, and an owner who wants
+  no such gap sets `review_outside_max: 0` in the first write and back
+  in the second, or adds another entry in the first (the draft's
+  choice). To end the allowance, an owner writes the list without it.
+  Not taken: renewing a stale entry when it is sent back, which an
+  unrelated edit of a list sent whole would do without anyone meaning
+  it, and without the new owner's account being checked; and a separate
+  write-only key naming the stale entries to renew
+  (`review_outside_allow_renew`), one more key for an act that removing
+  and adding already expresses.
 
 So a transfer neither passes the old owner's allowance to a new owner
 the project's owners never named nor shakes off a denial meant for the
@@ -17792,7 +17824,11 @@ the change. The `reason` is withheld when `old` and `new` differ on
 either list, also in a `PATCH` that changes a list along with another
 key: it then goes to the same readers only and is `null` for every
 other, since it may name a person. A list sent unchanged beside
-another key withholds no `reason`. A public page
+another key withholds no `reason`. The stored list holds the owner kept
+with each `agt-` entry of the allow list, so a write that keeps a stale
+entry stores the same list, and a write that removes it or adds it again
+changes the ids in `old` and `new`: the predicate on the ids is then
+exact (above, "An owner change"). A public page
 never shows the lists (§16.9). The draft's choice is `project:admin`
 rather than trust `owner`: the admins read the tab and act on what
 merge-ready shows, and `restricted_access` draws the same line. Not
@@ -17898,9 +17934,12 @@ its address as `settings/management` and that `own_approvals` and
 The two lists are shown there to every human with `project:admin`, a
 person's entry by the handle `review_outside_names` gives it and an
 agent's by the global name it gives, an entry whose account or profile
-is deleted marked as gone and a stale allow entry marked as matching
-nothing until an owner writes it again, and can be changed only
-by a human with trust `owner`, as `own_agents` (the draft's choice).
+is deleted marked as gone, and can be changed only by a human with
+trust `owner`, as `own_agents` (the draft's choice). A stale allow
+entry is marked as matching nothing because its agent has a new owner,
+and the tab tells the owner in plain words that removing the entry and
+adding it again, in two saves, allows the agent under its new owner,
+and that a plain save keeps it stale. A save never renews an entry.
 An admin agent and every other reader see only how many entries each
 list has (above, "Who reads the lists").
 
@@ -18017,9 +18056,12 @@ whole only by a human with `project:admin`; the deny list replacing the
 review block) are the draft's. That a string of an id's full shape is
 the id and no handle may take that shape is the lead's rule
 (2026-12-11), and so is what an owner change does to an agent's entry:
-it stays denied, and stays allowed only as a stale entry that matches
-nothing until an owner writes the list again (the lead's ruling in
-review round 11, 2026-12-11).
+it stays denied, and stays on the allow list as a stale entry that
+matches nothing while the profile's owner differs from the one stored
+with it (the lead's ruling in review round 11, 2026-12-11); a write
+that keeps it keeps it stale, and only removing it and adding it again
+in a later write, checked as a new entry, allows the agent under its
+new owner (the lead's rule in review round 12, 2026-12-11).
 
 1. *Who among outsiders reviews.* Decided: an allow list and a deny
    list, `review_outside_allow` and `review_outside_deny`, written only
