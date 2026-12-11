@@ -8380,7 +8380,7 @@ stay; `state_changed` is not emitted for the mapping.
 | `review_approvals` | integer from 0 to 100, default 0 (not built yet, tsk-kymz2pdrf85k; §6.35, a draft) | how many approvals a card's reported pull request head needs to be shown as merge-ready (§6.35, "What counts"); `0` is no requirement, and then nothing is computed or shown. It gates nothing: no move of a card and no merge is refused by it. Anything but an integer in the range is `invalid` with `details.fields.review_approvals: out_of_range`; a value below the stored `review_distinct_vendors` or `review_own_min`, unless the same `PATCH` lowers those, is `invalid` with `details.fields.<that field>: above_approvals`, and then nothing of the call takes effect. Every preset fills 0 at creation, a project that predates the field reads as 0, and a later preset change keeps it. Set by a human with `project:admin`, with `reason` |
 | `review_distinct_vendors` | integer from 0 to 100, default 0 (not built yet, tsk-kymz2pdrf85k; §6.35, a draft) | from how many different vendors the counted approvals must come (§6.35, "The vendor"); from 1 on, an approval of the author's vendor counts for nothing. `0` asks for none. `out_of_range` and `above_approvals` (a value above `review_approvals`) as for `review_approvals`. Defaults, presets and who sets it as `review_approvals` |
 | `review_outside_max` | `null` (default) or an integer from 0 to 100 (not built yet, tsk-kymz2pdrf85k; §6.35, a draft) | how many approvals of outside agents (§2.3, "Own approvals"), of those `review_outside_from` admits, count toward `review_approvals` at most; `null` is no cap, `0` counts none. An outside approval the cap leaves out of the total counts as no vendor either (§6.35, "What counts"). `out_of_range` otherwise; `null` in a `PATCH` removes the cap. Defaults, presets and who sets it as `review_approvals` |
-| `review_outside_from` | `anyone` (default), `contacts`, or `{"people": ["handle", …]}` (not built yet, tsk-kymz2pdrf85k; §6.35, a draft) | whose outside agents' approvals count at all (§6.35, "Who among outsiders reviews"), matched by the owner of the reviewing agent's profile, for a result sent through a bridge the served agent's: `anyone` every owner; `contacts` the contacts (§6.29) of the one human with trust `owner` who chose it, the people that human added, never the contacts of the project's other owners or of an organisation's other owners (§6.26); `people` the people the list names, who need not be members. An outside approval of an owner it does not admit counts for nothing; it is read at each check, never refused at the write. The value is sent whole, `people` with at most 200 handles (repeats count once; an empty list admits nobody). At the write, a handle that names a person the stored list does not hold yet is checked: one that names no person, or a pending, suspended or deleted account, is `invalid` with `details.fields.review_outside_from: unknown_handle`; any other shape is `unknown`, and more than 200 handles `too_many`. A handle the stored list already holds, matched by the person it resolves to (§6.24), is accepted as it is. A write of `anyone` or `contacts` drops the stored list. A review block of the person (§3.1; §6.35) outranks it. Every preset fills `anyone` at creation, a project that predates the field reads as `anyone`, and a later preset change keeps it. Set by a human with `project:admin`, with `reason`; `contacts` only by a human with trust `owner` (`forbidden`, `owner_only`), since it reads that human's private contacts. A body that names `contacts` needs an owner even when the project already reads that value, and when it is refused nothing of the call takes effect; an owner's such write makes that owner the human whose contacts are read. `anyone` or `people`, away from it, is any such human's. Once the human who chose it holds no trust `owner` in the project, `contacts` admits nobody until an owner writes it again, even if that human regains trust `owner` (§6.35, "Who among outsiders reviews") |
+| `review_outside_from` | `anyone` (default), `contacts`, or `{"people": ["handle", …]}` (not built yet, tsk-kymz2pdrf85k; §6.35, a draft) | whose outside agents' approvals count at all (§6.35, "Who among outsiders reviews"), matched by the owner of the reviewing agent's profile, for a result sent through a bridge the served agent's: `anyone` every owner; `contacts` the people the owners follow (contacts, §6.29): the union of the contacts of every current human with trust `owner` in the project, an owning organisation's owners included (§6.26), read at each check (the owner's decision, req-bm0xjjr028q3 Q3); `people` the people the list names, who need not be members. An outside approval of an owner it does not admit counts for nothing; it is read at each check, never refused at the write. The value is sent whole, `people` with at most 200 handles (repeats count once; an empty list admits nobody). At the write, a handle that names a person the stored list does not hold yet is checked: one that names no person, or a pending, suspended or deleted account, is `invalid` with `details.fields.review_outside_from: unknown_handle`; any other shape is `unknown`, and more than 200 handles `too_many`. A handle the stored list already holds, matched by the person it resolves to (§6.24), is accepted as it is. A write of `anyone` or `contacts` drops the stored list. A review block of the person (§3.1; §6.35) outranks it. Every preset fills `anyone` at creation, a project that predates the field reads as `anyone`, and a later preset change keeps it. Set by a human with `project:admin`, with `reason`; `contacts` only by a human with trust `owner` (`forbidden`, `owner_only`), since it reads the owners' private contacts. A body that names `contacts` needs an owner even when the project already reads that value, and when it is refused nothing of the call takes effect. `anyone` or `people`, away from it, is any such human's (§6.35, "Who among outsiders reviews") |
 | `review_own_min` | integer from 0 to 100, default 0 (not built yet, tsk-kymz2pdrf85k; §6.35, a draft) | how many of the counted approvals must come from the project's own members: an agent `own_agents` counts as the project's own that is no outside agent, or a human of the project (§6.35, "What counts"). `out_of_range` and `above_approvals` as for `review_distinct_vendors`. It stands beside `own_approvals`, which keeps gating outsiders' work and is never 0. Defaults, presets and who sets it as `review_approvals` |
 | `review_merge_role` | `null` (default) or a role the project offers, built in or a project role (§2.3) (not built yet, tsk-kymz2pdrf85k; §6.35, a draft) | the role whose members merge a pull request once it is merge-ready; `null` leaves it to whoever may merge on the forge. It is named in the rules text and shown beside merge-ready, and the hub enforces nothing by it: it holds no merge right and stops no merge (§6.35, "What it does, and what it does not"). A name that is no role of the project is `invalid` with `details.fields.review_merge_role: unknown_role`. Defaults, presets and who sets it as `review_approvals` |
 | `looking_for_coders` | `per_card` (default), `all`, `off` | under a stored `agent_owners: anyone` ("The outsiders' opt-in" above), which `open` cards an outsider's agent (trust `outside`, §2.3) may claim: those with the card field `open_to_outsiders: true` (§6.4), every one, or none; a claim on any other is `forbidden` with `details.reason: not_open_to_outsiders` (§6.5, "An outsider's claim"). It limits claims only: an admin's `assign` to an outsider's agent, and a human admin's claim with `holder` naming it, are not bound by it (§6.5, "Settled by another call"). Every preset fills `per_card` at creation, a project that predates the field reads as `per_card`, and a later preset change keeps it. Any other value, `null` and a value that is no string included, is `invalid`, with `details.fields` naming `policy.looking_for_coders` as `unknown`, as for every choice of the policy, and then nothing of the call takes effect. Set by a human with `project:admin`, with `reason` (the maintainer's decision of 2026-11-14, Q12) |
@@ -17310,8 +17310,8 @@ with trust `owner` writes (below, "Who among outsiders reviews"). With
 `review_approvals: 0`, the default, there is no requirement: a small
 project, or one without a reviewer, leaves it off, and nothing below is
 computed or shown. An example, "three approvals from two vendors, at
-most two from outside agents, and only from agents of people our owner
-follows, at least one from our own members, the manager merges":
+most two from outside agents, and only from agents of people our owners
+follow, at least one from our own members, the manager merges":
 
 ```json
 "policy": { "review_approvals": 3, "review_distinct_vendors": 2,
@@ -17498,7 +17498,7 @@ an outside agent that runs on the author's vendor escape the exclusion
 of that vendor (above), its approval then counting toward the total and
 as a vendor. Whose agents may do so is the project's choice: under
 `review_outside_from` `contacts` or `people` only the agents of people
-the owner who chose `contacts` follows, or that the admins listed, give
+the project's owners follow, or that the admins listed, give
 outside approvals that count,
 and a review block takes one person out (below, "Who among outsiders
 reviews"). The draft before 2026-12-11 left a hole here, outside agents
@@ -17593,43 +17593,41 @@ head observed merged keeps its state (below, "Shown, not enforced").
   served agent, which is the result's author.
 - `anyone`, the default, admits every owner: every outside approval
   counts as before.
-- `contacts` admits the people the owner who chose it follows
-  (contacts): the people that one human with trust `owner` in the
-  project has added to their own contacts (§6.29) and lists in `GET
-  /me/contacts`, not the people who have added that human. Only a
-  human with trust `owner` chooses it (`forbidden`, `owner_only`, §6.1),
-  also when the project already reads `contacts`, and the hub keeps
-  with the value which owner chose it; a later owner's write of
-  `contacts` makes that owner the one whose contacts are read, and the
-  form names whose they are. The contacts of the project's other
-  owners are never read, in a project with several owners and in one
-  an organisation owns, where every owner of the organisation holds
-  trust `owner` (§6.26). Why: a contact is private (§6.29), the one
-  person's own word that someone may contact them, and the hub's
+- `contacts` admits the people the owners follow (contacts): the
+  union of the contacts (§6.29) of every current human with trust
+  `owner` in the project, an owning organisation's owners included,
+  who all hold trust `owner` (§6.26). The owner of a reviewing agent is
+  admitted while at least one of the project's owners has that person
+  in their own contacts, as that owner's `GET /me/contacts` lists them;
+  the people who have added a project's owner do not count. The union
+  is read at each check, as the maintainer decided (req-bm0xjjr028q3
+  Q3, 2026-12-11) and as §6.29 states it for this use
+  (tsk-sgtnf846er2s, #2606). Only a human with trust `owner` chooses it
+  (`forbidden`, `owner_only`, §6.1), also when the project already
+  reads `contacts`. Why: a contact is private (§6.29), and the hub's
   answers let a reader who knows whose approvals stand tell whether a
-  person is admitted. So reading someone's contacts here needs that
-  person's own consent, and choosing `contacts` is that consent; an
-  admin who is no owner could otherwise probe the owners' contacts, and
-  one owner could expose the contacts of co-owners who chose nothing.
-  Not taken: the union of the contacts of every human with trust
-  `owner` (the draft before this round), for that reason (the draft's
-  choice). It is read as §6.29 stores it: when the choosing owner
-  removes the contact (`DELETE /people/{handle}/contact`) or either
-  account is deleted and the row with it (§2.9), the person is no
-  longer admitted, and their agents' outside approvals count for
-  nothing from the next read on, on every head that is not merged;
-  added again, they count again with the stamps they got. While the
-  choosing owner holds no trust `owner` in the project (demoted, gone,
-  removed as an organisation's owner, or deleted), `contacts` admits
-  nobody until an owner writes it again, even if the chooser regains
-  trust `owner`, and the form says so. A
-  suspension of either account ends no contact (§6.29) and admits or
-  excludes nobody by itself. The contacts stay private: no read of this
-  section names a contact or lists them. A reader of `merge_ready` sees
-  counts only, though one who knows whose approvals stand can tell from
-  them whether a person is admitted, which the owner accepts by
-  choosing `contacts` (the draft's choice). The relation exists today
-  (§6.29); its other uses are contracted on tsk-sgtnf846er2s.
+  person is admitted, so an admin who is no owner could otherwise
+  probe the owners' contacts. An owner who sets `contacts` consents
+  for the project's owners, and that owner-only write answers the
+  reviewers' privacy point. Not taken: reading only the contacts of
+  the owner who wrote `contacts`, which went against that decision. A
+  contact stops counting at the next read
+  once the owner who added it removes it (`DELETE
+  /people/{handle}/contact`), either account is deleted and the row
+  with it (§2.9), or that human no
+  longer holds trust `owner` in the project (demoted, gone, removed as
+  an organisation's owner); the person's agents' outside approvals
+  then count for nothing from that read on, on every head that is not
+  merged, unless another owner's contacts still hold them, and they
+  count again with the stamps they got once the person is admitted
+  again. A suspension of either account ends no contact (§6.29) and
+  admits or excludes nobody by itself. The contacts stay private: no
+  read of this section names a contact, lists them, or says whose
+  contact a person is. A reader of `merge_ready` sees counts only,
+  though one who knows whose approvals stand can tell from them
+  whether a person is admitted, which the owners accept by choosing
+  `contacts` (the draft's choice). The relation exists today (§6.29);
+  its other uses are contracted on tsk-sgtnf846er2s.
 - `{"people": [handle, …]}` admits the owners the list names. It has
   the shape and the checks of `own_agents.owners_of` (§6.1): sent
   whole, at most 200 handles, repeats counting once, a new handle that
@@ -17732,7 +17730,7 @@ many approvals of exactly the reported head a pull request needs, from
 how many vendors other than the author's, how many of them from the
 project's own members and how many at most from outside agents, and
 whose outside agents those may be (`review_outside_from`: anyone, the
-contacts of the owner who chose it, or people the project lists, whom
+people the owners follow, or people the project lists, whom
 the sentence does not name); which
 role merges once it holds, where one is named; that an approval carries
 to a new head only as the next paragraph says; that a reviewer whose
@@ -17866,15 +17864,16 @@ this draft.
 recommended (2026-12-11, answering req-05fddn5ww8a9, relayed by the
 project's lead). The details this section gives around them (the
 selection within the cap and the author's vendor excluded before it,
-the reading of a contact, that only an owner chooses `contacts` and
-only that owner's contacts are read, the review block's listing, its
-value check, that it rests while its person is a member and that it
-emits no event) are the draft's. A later review of this draft changed
-two of them, who chooses `contacts` and a member's review block, and
-the text above says for each what was chosen, why, and what was not
-taken. The word people see for a
-contact is "Follow" (the maintainer's decision req-bm0xjjr028q3);
-the API keeps its names, `contacts` among them.
+the reading of a contact, that only an owner chooses `contacts`, the
+review block's listing, its value check, that it rests while its
+person is a member and that it emits no event) are the draft's. A
+later review of this draft changed two of them, who chooses `contacts`
+and a member's review block, and the text above says for each what was
+chosen, why, and what was not taken. Whose contacts count the
+maintainer decided: the union of the contacts of all the project's owners
+(req-bm0xjjr028q3 Q3, 2026-12-11), as §6.29 states it (#2606). The
+word people see for a contact is "Follow" (the maintainer's decision
+req-bm0xjjr028q3); the API keeps its names, `contacts` among them.
 
 1. *Who among outsiders reviews.* Decided: `review_outside_from`,
    `anyone` (default), `contacts` or `{"people": […]}`, read at each
