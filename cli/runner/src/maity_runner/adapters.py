@@ -1090,13 +1090,20 @@ def push_record(ctx: Context) -> str:
     launch left. Codex's `maity` runs inside its sandbox, opencode and agy have none. Only a
     plain `host/owner/name` (`gitpush.plain_repository`: no port, no `.` or `..` owner or
     name): the push goes to `https://<host>/<owner>/<name>.git`."""
-    if ctx.harness.id != "claude-code":
+    repository = pushed_repository(ctx.harness.id, ctx.placement)
+    return _with_path(repository) if repository else ""
+
+
+def pushed_repository(harness_id: str, placement: dict[str, Any]) -> str:
+    """The repository a placement of `harness_id` pushes to through the runner (`push_record`),
+    as a plain `host/owner/name`, or empty: one predicate for the push record and for the
+    forge login (supervisor `_forge_login`), so no placement has its login hidden without
+    a push record."""
+    if harness_id != "claude-code":
         return ""
-    workspace = ctx.placement.get("workspace") or {}
+    workspace = placement.get("workspace") or {}
     repository = config.normalise_repository(workspace.get("repository") or "")
-    if not gitpush.plain_repository(repository):
-        return ""
-    return _with_path(repository)
+    return repository if gitpush.plain_repository(repository) else ""
 
 
 def pushes_through_maity(ctx: Context) -> bool:
@@ -1119,19 +1126,26 @@ _ANONYMOUS_ENV = tuple(name for name in skills._KEPT_ENV if name != "HOME")
 
 def answers_anonymously(repository: str, timeout: float = LS_REMOTE_TIMEOUT) -> bool:
     """Whether `repository` (`host/owner/name`) answers `git ls-remote` over https with no
-    login: no credential helper, no user or system configuration, an empty HOME, no prompt, no
-    redirect. A failure, a timeout or no git reads as no (private)."""
+    login: no credential helper, no user or system configuration, no repository's
+    configuration, an empty HOME, no prompt, no redirect. A failure, a timeout or no git reads
+    as no (private)."""
     program = proc.program("git")
     if program is None:
         return False
     with tempfile.TemporaryDirectory(prefix="maity-ls-remote-") as empty:
+        # git looks for a repository from its working directory upwards and reads the
+        # configuration of one it finds; GIT_CEILING_DIRECTORIES stops that search at `empty`
+        # itself (both spellings of its parent, for a temp root behind a symlink).
+        parents = [os.path.dirname(empty), os.path.dirname(os.path.realpath(empty))]
+        above = os.pathsep.join(dict.fromkeys(parents))
         env = {
             **{k: v for k, v in os.environ.items() if k in _ANONYMOUS_ENV},
             **proc.NO_PROMPT,
             "HOME": empty,
-            "GIT_ALLOW_PROTOCOL": "https",
+            "GIT_ALLOW_PROTOCOL": proc.allowed("https"),
             "GIT_CONFIG_NOSYSTEM": "1",
             "GIT_CONFIG_GLOBAL": os.devnull,
+            "GIT_CEILING_DIRECTORIES": above,
         }
         command = [program, "-c", f"core.hooksPath={os.devnull}", "-c", "credential.helper=",
                    "-c", "http.followRedirects=false", "ls-remote", "--",

@@ -32,7 +32,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from maity import __version__, clonecheck, ghpr, hub, repourl, state, textsafe
+from maity import __version__, clonecheck, hub, repourl, state, textsafe
 from maity.runner import gitleftovers, limitread, loop, restart, scratchop
 from maity.stamp import stamp as utc_stamp
 
@@ -3519,10 +3519,8 @@ class Supervisor:
         Code placement whose push goes through the runner (`adapters.push_record`'s repository)
         and whose repository answers without a login now (`adapters.answers_anonymously`).
         Logged per placement as a state only: public, hidden, or private, unchanged."""
-        if harness.id not in MAITY_OUTSIDE_HARNESSES or not sandbox:
-            return False
-        repository = config.normalise_repository(p["workspace"].get("repository") or "")
-        if not ghpr.REPOSITORY.fullmatch(repository):
+        repository = adapters.pushed_repository(harness.id, p) if sandbox else ""
+        if not repository:
             return False
         public = adapters.answers_anonymously(repository)
         state_text = adapters.LOGIN_PUBLIC if public else adapters.LOGIN_PRIVATE

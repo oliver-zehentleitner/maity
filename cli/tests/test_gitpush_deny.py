@@ -5,7 +5,10 @@ where the repository answers without one (adapters, supervisor)."""
 from __future__ import annotations
 
 import os
+import shutil
+import subprocess
 import sys
+import tempfile
 import types
 from pathlib import Path
 from typing import Any
@@ -124,6 +127,15 @@ def test_other_placements_keep_the_login_unasked(
     assert decide(harness_id, sandbox, repository, True, monkeypatch) == (False, [], [])
 
 
+def test_no_login_is_hidden_without_a_push_record(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The login follows the push record's own predicate (`adapters.pushed_repository`): a
+    further harness whose `maity` runs outside its sandbox but that has no push record keeps
+    its login, unasked."""
+    monkeypatch.setattr(supervisor, "MAITY_OUTSIDE_HARNESSES", ("claude-code", "opencode"))
+    assert decide("opencode", True, REPOSITORY, True, monkeypatch) == (False, [], [])
+    assert decide("claude-code", True, REPOSITORY, True, monkeypatch)[0] is True
+
+
 def fake_git(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, body: str) -> Path:
     """A git first on PATH (the system's after it, for `env`) that notes its arguments and
     environment, then runs `body`."""
@@ -159,7 +171,55 @@ def test_the_anonymous_ls_remote_carries_no_login(
     assert "GH_TOKEN" not in env and "GIT_CONFIG_COUNT" not in env
     assert env["HOME"] != os.environ["HOME"]
     assert env["HOME"] == Path(f"{noted}.cwd").read_text().strip()
+    assert os.path.dirname(env["HOME"]) in env["GIT_CEILING_DIRECTORIES"].split(os.pathsep)
     assert not Path(env["HOME"]).exists()  # an empty directory of its own, gone afterwards
+
+
+def test_the_anonymous_ls_remote_narrows_to_the_operators_protocols(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An operator's GIT_ALLOW_PROTOCOL narrows the https the check asks for, never widens it."""
+    monkeypatch.setenv("GIT_ALLOW_PROTOCOL", "ssh:file")
+    noted = fake_git(tmp_path, monkeypatch, "exit 0")
+    REAL_ANSWERS_ANONYMOUSLY(REPOSITORY)
+    assert "GIT_ALLOW_PROTOCOL=" in Path(f"{noted}.env").read_text().splitlines()
+
+
+def test_the_anonymous_ls_remote_reads_no_repository_above_its_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A repository around the temp directory: its configuration (a URL rewrite, a credential
+    helper) does not reach the check's git. The real git, asked for its configuration in the
+    check's own directory and environment, sees none of it; the same git without the ceiling
+    does (the control)."""
+    git = shutil.which("git")
+    if git is None:
+        pytest.skip("no git")
+    outer = tmp_path / "outer"
+    subprocess.run([git, "init", "--quiet", str(outer)], check=True)
+    for key, value in [("url.https://elsewhere.invalid/.insteadOf", "https://github.com/"),
+                       ("credential.helper", "!echo planted")]:  # fmt: skip
+        subprocess.run([git, "-C", str(outer), "config", key, value], check=True)
+    (outer / "tmp").mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(outer / "tmp"))
+    real_run = subprocess.run
+    seen: dict[str, str] = {}
+
+    def run(command: list[str], **kwargs: Any) -> subprocess.CompletedProcess[bytes]:
+        def config(env: dict[str, str]) -> str:
+            shown = real_run([git, "config", "--list", "--show-origin"], cwd=kwargs["cwd"],
+                             env=env, capture_output=True, text=True, check=False)  # fmt: skip
+            return shown.stdout
+
+        seen["pinned"] = config(kwargs["env"])
+        unpinned = {k: v for k, v in kwargs["env"].items() if k != "GIT_CEILING_DIRECTORIES"}
+        seen["control"] = config(unpinned)
+        return subprocess.CompletedProcess(command, 0, b"", b"")
+
+    monkeypatch.setattr(subprocess, "run", run)
+    assert REAL_ANSWERS_ANONYMOUSLY(REPOSITORY) is True
+    assert "elsewhere.invalid" in seen["control"] and "planted" in seen["control"]
+    assert "elsewhere.invalid" not in seen["pinned"] and "planted" not in seen["pinned"]
 
 
 @pytest.mark.parametrize("body", ["exit 128", "exit 1", "exec sleep 5"])
