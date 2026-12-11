@@ -566,9 +566,9 @@ def _confirm(engine: Engine, by: str | None, confirmed: bool = True, slug: str =
     return project_row(engine, slug)
 
 
-def _no_grant(engine: Engine, project: Any, key: bytes | None = KEY, **kw: Any) -> str:
+def _no_grant(engine: Engine, project: Any, key: bytes | None = KEY) -> str:
     with engine.connect() as conn, pytest.raises(forge_project_tokens.NoGrant) as refused:
-        forge_project_tokens.grant(conn, key, project, **kw)
+        forge_project_tokens.grant(conn, key, project)
     return refused.value.reason
 
 
@@ -608,14 +608,18 @@ def test_an_organisations_token_is_unused_once_another_owner_confirms(
     assert _no_grant(migrated, _confirm(migrated, None, False, "shop")) == "no_grant"
 
 
-def test_an_expired_or_later_refused_token_is_token_rejected(
+def test_only_gitlabs_refusal_makes_a_token_rejected_never_its_stored_expiry(
     owner: flow.Human, gitlab: GitLab, migrated: Engine
 ) -> None:
+    """GitLab decides whether a token expired (§17.4.1): a stored `expires_at` long past still
+    hands the token to the read, which GitLab then refuses; only that refusal, recorded by a
+    later check, answers `token_rejected`."""
+    gitlab.answer = read(expires_at=date(2000, 1, 1))
     assert put(owner).status_code == 200
     project = _confirm(migrated, owner.id)
-    with migrated.connect() as conn:  # the last day it is valid
-        assert forge_project_tokens.grant(conn, KEY, project, today=date(2027, 6, 30))
-    assert _no_grant(migrated, project, today=date(2027, 7, 1)) == "token_rejected"
+    with migrated.connect() as conn:
+        assert forge_project_tokens.grant(conn, KEY, project).token == TOKEN
+    assert owner.get(TOKEN_PATH).json()["expires_at"] == "2000-01-01"  # shown, nothing more
     # A later check reads expiry and scopes again; a refusal there is `rejected`.
     with migrated.begin() as conn:
         forge_project_tokens.checked_again(conn, project.id, read(expires_at=date(2028, 1, 1)))
@@ -637,7 +641,33 @@ def test_the_tokens_a_deleted_account_set_go_with_it(
         account_deletion.delete_account(conn, settings, owner.id)
     assert stored(migrated) == []
     with migrated.connect() as conn:
-        payloads = conn.execute(
-            select(t.event.c.payload).where(t.event.c.kind == "forge_token_changed")
-        ).scalars()
-        assert [p["action"] for p in payloads] == ["set", "removed"]
+        rows = conn.execute(
+            select(t.event.c.payload, t.event.c.actor_membership, t.event.c.actor_human_id)
+            .where(t.event.c.kind == "forge_token_changed")
+            .order_by(t.event.c.seq)
+        ).all()
+    # The removal names nobody (§2.9, §17.4.1): `by: null` and no actor, never the deleted account.
+    assert [r.payload for r in rows] == [
+        {"action": "set", "by": owner.id},
+        {"action": "removed", "by": None},
+    ]
+    assert rows[0].actor_membership is not None  # the owner's own PUT has its actor
+    assert (rows[1].actor_membership, rows[1].actor_human_id) == (None, None)
+
+
+def test_the_pre_checks_come_in_the_contracts_order_before_any_outbound_call(
+    make_client: ClientFactory, migrated: Engine, gitlab: GitLab, no_key: None
+) -> None:
+    """§17.4.1 fixes the first three refusals and their order, all before GitLab is asked:
+    the URL compare, then a project the hub does not read as GitLab, then no instance key.
+    A request that would fail all three gets the first; with the URL right, the second."""
+    owner = flow.human(make_client, migrated)
+    github = "https://github.com/acme/widget"
+    flow.project(owner, "maity", repository={"url": github})
+    assert refusal(put(owner, url=URL))[2] == {"reason": "repository_changed", "url": github}
+    assert refusal(put(owner, url=github)) == (
+        409,
+        "probe_not_configured",
+        {"reason": "forge_not_gitlab"},
+    )
+    assert gitlab.asked == []

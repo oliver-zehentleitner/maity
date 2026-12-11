@@ -714,7 +714,9 @@ def _forget_confirmations(conn: Connection, human_id: str) -> None:
                 t.forge_project_token.c.set_by == human_id,
             )
         )
-        forge_project_tokens.changed(conn, project_id, "removed", HUB, human_id)
+        # `by: null`, as every event the deletion writes names no actor (`HUB`): the hub's own
+        # change, never a pointer at the deleted account.
+        forge_project_tokens.changed(conn, project_id, "removed", HUB, None)
 
 
 def _end_access(conn: Connection, hub: Settings, human_id: str) -> None:

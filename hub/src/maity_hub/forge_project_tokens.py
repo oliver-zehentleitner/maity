@@ -11,8 +11,9 @@ higher, scope `read_api` and nothing else. This module holds what the hub keeps 
 - the binding to that URL: every change or clearing of `repository.url`, and a transfer,
   removes the token (`unbind`);
 - what a read may use (`grant`): the token only while the repository is confirmed by the very
-  human who set it, a token GitLab refused or that expired answers `token_rejected`, and one
-  the instance key no longer opens counts as none.
+  human who set it, a token GitLab refused (an expired one included: GitLab decides, never
+  the stored `expires_at`) answers `token_rejected`, and one the instance key no longer opens
+  counts as none.
 
 The token is a credential. It is sealed with `MAITY_SECRET_KEY` under associated data naming
 the field and the project, so a sealed value copied into another project's row does not open;
@@ -23,7 +24,6 @@ agent sets or reads it.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import date
 from typing import Any
 
 from sqlalchemy import Connection, delete, insert, select, update
@@ -285,12 +285,13 @@ class Grant:
     url: str
 
 
-def grant(conn: Connection, key: bytes | None, project: Any, today: date | None = None) -> Grant:
+def grant(conn: Connection, key: bytes | None, project: Any) -> Grant:
     """The project's token for a GitLab read (§17.4.1), or `NoGrant` with the reason the read
     answers: `no_grant` without a token, with one the instance key does not open, while the
     repository is not confirmed, or when the human it names in `confirmed_by` (for a human's
     project, the namespace owner) is not the one who set it; `token_rejected` once GitLab
-    refused it at a later check, or its `expires_at` has passed."""
+    refused it at a later check, an expired one included. GitLab decides whether a token has
+    expired: the stored `expires_at` is only shown (and warned of), never compared here."""
     row = _row(conn, project.id)
     if row is None or row.url != project.repository_url:
         raise NoGrant("no_grant")
@@ -299,8 +300,7 @@ def grant(conn: Connection, key: bytes | None, project: Any, today: date | None 
     opened = _opens(key, project.id, row.token_sealed)
     if opened is None:
         raise NoGrant("no_grant")
-    day = today or clock.now().date()
-    if row.last_result == "rejected" or (row.expires_at is not None and row.expires_at < day):
+    if row.last_result == "rejected":
         raise NoGrant("token_rejected")
     return Grant(opened.decode(), row.url)
 

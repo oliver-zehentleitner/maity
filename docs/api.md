@@ -312,7 +312,7 @@ always encodes.
 | 409 | `project_closed` | claim or task creation while the project is `archived`, an import included; there also creating a group chat or adding a participant to one (§9.2), adding a card link and posting a note (§6.13, §6.16), an attachment upload and a message that names one (§8.7), and creating a milestone (§6.33; not built yet) |
 | 409 | `already_linked` | the same forge item or URL is linked on the card already (`details.link`), or the issue is imported on a card that is not closed (`details.task`) (§6.13, §6.14) |
 | 409 | `idempotency_mismatch` | same `Idempotency-Key`, a different call (method, route, project, path parameters or body) |
-| 409 | `probe_not_configured` | no grant covers the project's repository, or the repository is not on GitHub (§11, §11.4); `details.reason` (`no_grant`, `private_without_grant`, `installation_suspended`, `installation_removed`, `installation_not_admin` and `installation_link_invalid` (by reader, §11.4, "What a project sees"), `token_rejected`, `unconfirmed`, `repository_moved`, `forge_not_github`) for `project:admin` only; `forge_not_github` applies to every probe read off GitHub, not only `GET …/probe` (the contract text §6.8, an import §6.14, the views §11.5). Adopted, not built yet (§17.4.1): `host_not_listed` for a GitLab host the operator does not list, and `forge_not_gitlab` for a verified GitLab webhook delivery to a project whose repository is not GitLab or that has none |
+| 409 | `probe_not_configured` | no grant covers the project's repository, or the repository is not on GitHub (§11, §11.4); `details.reason` (`no_grant`, `private_without_grant`, `installation_suspended`, `installation_removed`, `installation_not_admin` and `installation_link_invalid` (by reader, §11.4, "What a project sees"), `token_rejected`, `unconfirmed`, `repository_moved`, `forge_not_github`) for `project:admin` only; `forge_not_github` applies to every probe read off GitHub, not only `GET …/probe` (the contract text §6.8, an import §6.14, the views §11.5). Adopted, not built yet (§17.4.1): `host_not_listed` for a GitLab host the operator does not list, and `forge_not_gitlab` for a verified GitLab webhook delivery to a project whose repository is not GitLab or that has none. Both answer `PUT …/forge/token` already (§17.4.1): `host_not_listed` on a project whose host is GitLab only by its name or `settings.repository_forge`, `forge_not_gitlab` on one whose repository is not GitLab or that has none |
 | 409 | `placement_exists` | a second active placement for (runner, clone) in a project, for one agent credential, or that creates the same new profile (§15.5); `details.placement` |
 | 409 | `runner_not_attached` | a placement names a runner that is not attached to the project (§15.4) |
 | 409 | `already_attached` | attaching a runner that is attached already, under a new idempotency key (§15.4); `details.attachment` |
@@ -4584,7 +4584,7 @@ What deletion does:
 
 - **Ends access at once**: every session and device code of the
   account ends; its second factor, recovery codes, forge links and
-  tokens, pending sign-in links and the fingerprints of its known
+  tokens, the GitLab project tokens it set (§17.4.1), pending sign-in links and the fingerprints of its known
   sources (§2.1) are deleted; the instance's pending
   mail to the account is dropped (§18.7). Its contacts end both ways,
   as theirs and as others' (§6.29).
@@ -32250,7 +32250,10 @@ GitHub's.
 - A stored token is bound to the repository URL it was checked for.
   Every change of `repository.url`, a clearing included, removes it and
   emits `forge_token_changed` (`removed`, `by` whoever changed the URL);
-  so does a transfer (§6.25). A new URL needs a new `PUT`.
+  so does a transfer (§6.25). A new URL needs a new `PUT`. Deleting the
+  account of the human who set it (§2.9) removes it too and emits
+  `forge_token_changed` (`removed`, `by: null`): the events an account's
+  deletion writes name no actor, and none points at the deleted account.
 - The token is a credential: it is never returned, never logged, in no
   event and no export (§2.9), and no agent sets or reads it, admin
   agents included. A stored token the hub can no longer open counts as
@@ -32262,8 +32265,10 @@ GitHub's.
   `no_grant` until the confirming owner sets one.
 - With it, `probe_via` is `owner_token` and `probe_configured` is `true`.
   A token GitLab refuses later, an expired one included, answers
-  `token_rejected` (§11.4). GitLab tokens expire, so the dashboard shows
-  `expires_at` and warns from 14 days before it.
+  `token_rejected` (§11.4). Whether a token has expired is GitLab's
+  answer, never the hub's reading of `expires_at`: GitLab tokens expire,
+  so the dashboard shows `expires_at` and warns from 14 days before it,
+  and the stored date decides nothing else.
 - A GitLab whose admin turned project access tokens off is not read: no
   token can be set, and every probe read answers `no_grant` (§11.4). The
   dashboard's token form says so.
