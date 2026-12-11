@@ -211,12 +211,17 @@ def run(
                 # The action's own errors (a unique conflict included) propagate.
                 outcome = action(conn)
                 # Only a success is stored: a failed call changed nothing (§1.5).
-                if (
-                    key
-                    and 200 <= outcome.status < 300
-                    and not _store(conn, who, key, body_hash, outcome)
-                ):
-                    raise _KeyTaken
+                if key and 200 <= outcome.status < 300:
+                    try:
+                        stored = _store(conn, who, key, body_hash, outcome)
+                    except IntegrityError:
+                        # A key write that raises is a lost key too, on every engine: the
+                        # upsert has no savepoint of its own, and `db.retrying` never runs an
+                        # IntegrityError again. The whole transaction rolls back (a go it
+                        # spent included) and is run again or replayed.
+                        stored = False
+                    if not stored:
+                        raise _KeyTaken
                 return respond(outcome.body, outcome.status, _error_headers(outcome))
         except _KeyTaken:
             # A concurrent call with the same key committed first: this one

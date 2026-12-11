@@ -195,6 +195,11 @@ POST at 6.58 a second in the measured mix. Now:
   the key's own expired row is deleted by its primary key before the
   insert, for the same reason as the `WHERE` above. A SQLite older than
   3.35, without RETURNING, takes this path too.
+- `idempotency.run` still takes an IntegrityError raised by `_store` on any
+  engine as the key lost, as the savepoint did before: the upsert has no
+  savepoint to catch one, and `db.retrying` never runs an IntegrityError
+  again, so without it the call would answer 500 instead of rolling back
+  (a spent go included) and running again or replaying.
 
 **Rejected alternatives:**
 - The delete every N writes, as `auth.nonces` sweeps its nonces: still a
