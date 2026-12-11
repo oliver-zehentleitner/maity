@@ -5,10 +5,12 @@
   (tsk-kymz2pdrf85k): how many approvals of the exact reported head a
   pull request needs, from how many vendors, at most how many from
   outside agents and whose outside agents may give them (anyone, the
-  contacts of the project's owners, or a list of people), at least how
-  many from the project's own members, and the role that merges; an
-  outside approval gives a vendor only within the cap, and a review
-  block per outsider makes that person's approvals count for nothing.
+  people the owner who chose it follows (contacts), which only an owner
+  may choose, or a list of people), at least how many from the
+  project's own members, and the role that merges; an outside approval
+  gives a vendor only within the cap, and a review block per outsider
+  makes that person's approvals count for nothing while they are no
+  member.
   The hub shows merge-ready and tells the rule
   in the agents' rules; it gates nothing and writes nothing to the forge.
   A reviewer whose session reports no model names it in `review.model`,
