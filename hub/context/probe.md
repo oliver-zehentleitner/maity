@@ -1005,8 +1005,8 @@ builds that client.
 **Id:** 43a61a66-cf14-43ea-a1d7-de1835325d72
 **Type:** decision
 **Status:** active
-**Evidence:** inferred
-**Source:** card tsk-en7hs4w9cjs1 (GitLab 1/8, the read gate), 2026-12-11; contract `docs/api.md` §17.4.1 "Which projects are read as GitLab" and "What stays GitHub's", §16.14; `forge.gate_reason`, `ForgeAccess._choose`, `hub/tests/test_forge_kinds.py`
+**Evidence:** confirmed
+**Source:** card tsk-en7hs4w9cjs1 (GitLab 1/8, the read gate), 2026-12-11, the three readings confirmed by the contract's author against the merged contract the same day; contract `docs/api.md` §17.4.1 "Which projects are read as GitLab" and "What stays GitHub's", §16.14; `forge.gate_reason`, `ForgeAccess._choose`, `hub/tests/test_forge_kinds.py`
 **Revisit when:** the GitLab project token (card 3) or the GitLab probe (card 4) is built, or the read list gains a kind other cards read
 **See:** https://github.com/oliver-zehentleitner/maity — 31620342-8e5b-4e5f-a147-7b8fbcc61406 — as of 2026-12-11
 
@@ -1035,6 +1035,4 @@ project until the GitLab probe exists: no change of answer now, but a second
 change of reason later for the same state, and a reason that says the wrong
 forge for a project the hub does read as GitLab. Answering `host_not_listed`
 on the GitHub-only reads for a GitLab project too: the contract gives those
-reads `forge_not_github`, and the host is listed. Whether these readings
-match the contract's intent is the coder's reading; an open question went to
-the contract author with the pull request.
+reads `forge_not_github`, and the host is listed.
