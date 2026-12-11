@@ -59,6 +59,7 @@ def placed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     git("-C", str(clone), "remote", "add", "origin", URL)
     (clone / ".git" / "maity").mkdir()
     log, default, said = tmp_path / "git.log", tmp_path / "default", tmp_path / "said"
+    answer, code = tmp_path / "answer", tmp_path / "code"
     default.write_text("main")
     stand_in = tmp_path / "pinned" / "git"
     stand_in.parent.mkdir()
@@ -74,11 +75,14 @@ def placed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
         f"seen = {{k: os.environ.get(k) for k in {list(SEEN)!r}}}\n"
         f"open({str(log)!r}, 'a').write(json.dumps({{'argv': args, 'env': seen}}) + '\\n')\n"
         "if sub == 'ls-remote':\n"
+        f"    if os.path.exists({str(answer)!r}):\n"
+        f"        sys.stdout.buffer.write(open({str(answer)!r}, 'rb').read()); sys.exit(0)\n"
         f"    name = open({str(default)!r}).read()\n"
         "    if not name:\n"
         "        sys.stderr.write('fatal: repository not found\\n'); sys.exit(128)\n"
         "    print('ref: refs/heads/' + name + '\\tHEAD'); sys.exit(0)\n"
         f"sys.stderr.write(open({str(said)!r}).read() if os.path.exists({str(said)!r}) else '')\n"
+        f"sys.exit(int(open({str(code)!r}).read()) if os.path.exists({str(code)!r}) else 0)\n"
     )
     stand_in.chmod(0o755)
     gh = tmp_path / "bin" / "gh"
@@ -89,14 +93,19 @@ def placed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     monkeypatch.setenv("GIT_COMMON_DIR", str(clone / ".git"))
     monkeypatch.setenv(clonecheck.GIT_INODE_ENV, str(os.lstat(clone / ".git").st_ino))
     monkeypatch.setenv(clonecheck.GIT_DEVICE_ENV, str(os.lstat(clone / ".git").st_dev))
-    private = tmp_path / "agent" / "git"
-    private.mkdir(parents=True)
+    # The runner's layout, `…/agents/<placement>/git`, resolved and 0700 (ghpr.placement_layout).
+    private = tmp_path.resolve() / "st" / "agents" / "plc-0003" / "git"
+    private.parent.parent.parent.mkdir()
+    for step in (private.parent.parent, private.parent, private):
+        step.mkdir(mode=0o700)
+        step.chmod(0o700)
     monkeypatch.setenv(clonecheck.GIT_PRIVATE_ENV, str(private))
     (private / clonecheck.GIT_PATH.name).write_text(f"{stand_in}\n")
     (private / gitpush.PUSH).write_text(f"{REPOSITORY}\n{gh.parent}\n")
     monkeypatch.chdir(clone)
     return {"clone": clone, "log": log, "gh": str(gh), "default": default, "said": said,
-            "record": private / gitpush.PUSH, "private": private}  # fmt: skip
+            "answer": answer, "code": code, "record": private / gitpush.PUSH,
+            "private": private}  # fmt: skip
 
 
 def calls(placed: dict[str, Any], sub: str) -> list[dict[str, Any]]:
@@ -237,6 +246,39 @@ def test_an_unread_default_branch_pushes_nothing(
 
 
 @pytest.mark.parametrize(
+    "answer",
+    [
+        b"ref: refs/heads/\tHEAD\n",  # an empty name
+        b"ref: refs/heads/a..b\tHEAD\n",  # a name git does not take
+        b"ref: refs/heads/ main\tHEAD\n",
+        b"ref: refs/heads/main\r\tHEAD\n",  # a stray carriage return
+        b"ref: refs/tags/v1\tHEAD\n",  # no branch
+        b"ref: main\tHEAD\n",
+        f"{SHA}\tHEAD\n".encode(),  # no symref line
+        b"",
+        b"ref: refs/heads/main\tHEAD\nref: refs/heads/other\tHEAD\n",  # two answers
+    ],
+)
+def test_a_default_branch_answer_that_names_no_single_branch_pushes_nothing(
+    placed: dict[str, Any], answer: bytes, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """ls-remote exits 0 but names no default branch: fail closed, as when it cannot run."""
+    placed["answer"].write_bytes(answer)
+    assert "default branch could not be read" in refused(["git", "push"], capsys)
+    assert calls(placed, "push") == [] and len(calls(placed, "ls-remote")) == 1
+
+
+def test_a_default_branch_answer_with_crlf_line_ends_is_read(
+    placed: dict[str, Any], capsys: pytest.CaptureFixture[str]
+) -> None:
+    placed["answer"].write_bytes(f"ref: refs/heads/main\tHEAD\r\n{SHA}\tHEAD\r\n".encode())
+    assert "default branch" in refused(["git", "push", "main"], capsys)
+    assert calls(placed, "push") == []
+    assert cli.main(["git", "push"]) == 0
+    assert len(calls(placed, "push")) == 1
+
+
+@pytest.mark.parametrize(
     "origin",
     [
         "https://GitHub.com/Oliver-Zehentleitner/Maity.git",
@@ -290,7 +332,8 @@ def test_a_missing_local_branch_is_refused(
 @pytest.mark.parametrize(
     "content",
     [None, "", "github.com/o/n\n", f"{REPOSITORY}\n/bin\nextra\n", "github.com:2222/o/n\n/bin\n",
-     "https://github.com/o/n\n/bin\n", "x" * (gitpush.RECORD_MAX + 1)],
+     "https://github.com/o/n\n/bin\n", "x" * (gitpush.RECORD_MAX + 1), "github.com/./n\n/bin\n",
+     "github.com/o/..\n/bin\n", "../o/n\n/bin\n", "-github.com/o/n\n/bin\n"],
 )  # fmt: skip
 def test_a_record_the_runner_does_not_write_is_refused(
     placed: dict[str, Any], content: str | None, capsys: pytest.CaptureFixture[str]
@@ -318,6 +361,24 @@ def test_a_record_in_the_clone_is_never_read(
     assert calls(placed, "push") == []
 
 
+def test_a_record_outside_this_placements_own_directory_is_refused(
+    placed: dict[str, Any], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Only `…/agents/<this placement>/git`, the runner's layout (ghpr.placement_layout)."""
+    private: Path = placed["private"]
+    other = private.parent.parent / "plc-0004" / "git"
+    other.mkdir(parents=True, mode=0o700)
+    for record in private.iterdir():
+        (other / record.name).write_bytes(record.read_bytes())
+    monkeypatch.setenv(clonecheck.GIT_PRIVATE_ENV, str(other))
+    assert "not this placement's directory" in refused(["git", "push"], capsys)
+    monkeypatch.setenv(clonecheck.GIT_PRIVATE_ENV, str(private))
+    private.chmod(0o770)
+    assert "writable by group or others" in refused(["git", "push"], capsys)
+    private.chmod(0o700)
+    assert calls(placed, "push") == []
+
+
 def test_a_replaced_git_directory_or_no_placement_is_refused(
     placed: dict[str, Any], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -330,13 +391,43 @@ def test_a_replaced_git_directory_or_no_placement_is_refused(
     assert calls(placed, "push") == []
 
 
-def test_the_remote_text_is_cleaned_and_a_failure_keeps_its_code(
+def test_the_remote_text_is_cleaned(
     placed: dict[str, Any], capsys: pytest.CaptureFixture[str]
 ) -> None:
     placed["said"].write_text("remote: \x1b[2Jhi from https://user:tok@example.invalid/x\n")
     assert cli.main(["git", "push"]) == 0
     err = capsys.readouterr().err
     assert "\x1b" not in err and "user:tok@" not in err and "hi from" in err
+
+
+def test_a_failed_push_keeps_its_code_and_says_no_pushed(
+    placed: dict[str, Any], capsys: pytest.CaptureFixture[str]
+) -> None:
+    placed["said"].write_text("! [rejected] (non-fast-forward)\n")
+    placed["code"].write_text("1")
+    assert cli.main(["git", "push"]) == 1
+    out, err = capsys.readouterr()
+    assert "pushed" not in out and "[rejected]" in err
+
+
+@pytest.mark.parametrize("code", [0, 1])
+def test_a_proxy_with_credentials_keeps_the_remote_text_back(
+    placed: dict[str, Any],
+    code: int,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """While a proxy variable carries credentials only git's exit code and class are said."""
+    monkeypatch.setenv("HTTPS_PROXY", "http://u:secret@proxy.invalid:3128")
+    placed["said"].write_text("remote: the remote's own words\n")
+    placed["code"].write_text(str(code))
+    assert cli.main(["git", "push"]) == code
+    out, err = capsys.readouterr()
+    assert "own words" not in out + err and "secret" not in out + err
+    if code:
+        assert "git push failed (exit 1" in err and "pushed" not in out
+    else:
+        assert err == "" and f"pushed {BRANCH} to {REPOSITORY}" in out
 
 
 def context(tmp_path: Path, harness_id: str, repository: str | None) -> adapters.Context:
@@ -369,7 +460,9 @@ def test_the_runner_records_the_repository_and_its_path_for_claude_code(
 @pytest.mark.parametrize(
     ("harness_id", "repository"),
     [("codex", REPOSITORY), ("opencode", REPOSITORY), ("antigravity", REPOSITORY),
-     ("claude-code", None), ("claude-code", "github.com:2222/o/n"), ("claude-code", "/srv/o/n")],
+     ("claude-code", None), ("claude-code", "github.com:2222/o/n"), ("claude-code", "/srv/o/n"),
+     ("claude-code", "github.com/./n"), ("claude-code", "github.com/o/.."),
+     ("claude-code", "../o/n"), ("claude-code", "-github.com/o/n")],
 )  # fmt: skip
 def test_no_push_record_without_claude_code_or_a_plain_repository(
     tmp_path: Path, harness_id: str, repository: str | None

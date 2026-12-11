@@ -77,12 +77,18 @@ def parser(sub: argparse._SubParsersAction) -> argparse.ArgumentParser:  # type:
 def granted(root: Path, dot_git: int | None = None) -> tuple[str, str]:
     """The repository and gh the runner recorded for the clone at `root`; Refused when the
     runner wrote no push record for this placement or one it does not write. Never read from
-    the clone (Codex, whose records lie there): its maity runs inside its own sandbox."""
-    if clonecheck.runner_dir(root) is None:
+    the clone (Codex, whose records lie there): its maity runs inside its own sandbox, and
+    only from this placement's own directory of the runner's (`ghpr.placement_layout`)."""
+    where = clonecheck.runner_dir(root)
+    if where is None:
         raise Refused(
             "maity git push runs only where the runner keeps its records outside the clone"
             " (not under Codex); push with git itself there"
         )
+    try:
+        ghpr.placement_layout(where)
+    except ghpr.Refused as exc:
+        raise Refused(str(exc)) from None
     try:
         lines = clonecheck.runner_record(root, dot_git, PUSH, RECORD_MAX)
         text = lines.decode("utf-8").splitlines()
@@ -95,12 +101,20 @@ def granted(root: Path, dot_git: int | None = None) -> tuple[str, str]:
             "the runner recorded no repository to push to for this placement (a Claude Code"
             " placement with a repository gets one at its start)"
         )
-    if len(text) != 2 or not ghpr.REPOSITORY.fullmatch(text[0]):
+    if len(text) != 2 or not plain_repository(text[0]):
         raise Refused(f"the runner's record {PUSH} is not one it writes")
     try:
         return text[0], ghpr.find_gh(text[1], root, dot_git)
     except ghpr.Refused as exc:
         raise Refused(str(exc)) from None
+
+
+def plain_repository(value: str) -> bool:
+    """Whether `value` is a repository the push record holds, for its writer
+    (`adapters.push_record`) and its reader alike: `host/owner/name` (`ghpr.REPOSITORY`, no
+    port) that is also a repository entry (`repourl.problem`: a host name, no `.` or `..`
+    owner or name)."""
+    return bool(ghpr.REPOSITORY.fullmatch(value)) and repourl.problem(value) is None
 
 
 def branch_of(words: list[str], root: Path) -> str:
@@ -199,13 +213,25 @@ def has_branch(root: Path, branch: str) -> None:
 
 def default_branch(root: Path, gh: str, url: str) -> str:
     """The repository's default branch as it answers now (`ls-remote --symref`, through the
-    same helper as the push). Refused when it cannot be read: nothing is pushed then."""
+    same helper as the push). Refused when it cannot be read, fail closed: nothing is pushed
+    then. Read means exactly one symref line for HEAD, to `refs/heads/<name>` with a branch
+    name git takes (`ghpr.head_branch`); none, an empty or malformed name or two such lines
+    is no answer."""
     done = _git(root, [*helper(gh), "ls-remote", "--symref", "--", url, "HEAD"], proc.TIMEOUT)
     if done.returncode == 0:
+        symrefs: list[str] = []
         for line in done.stdout.decode("utf-8", "replace").splitlines():
             ref, _, name = line.partition("\t")
-            if name == "HEAD" and ref.startswith("ref: refs/heads/"):
-                return ref.removeprefix("ref: refs/heads/")
+            if name == "HEAD" and ref.startswith("ref: "):
+                symrefs.append(ref)
+        if len(symrefs) == 1 and symrefs[0].startswith("ref: refs/heads/"):
+            found = symrefs[0].removeprefix("ref: refs/heads/")
+            if ghpr.head_branch(found):
+                return found
+        raise Refused(
+            "the repository's default branch could not be read, so nothing is pushed: git"
+            " ls-remote named no single branch for HEAD"
+        )
     raise Refused(
         "the repository's default branch could not be read, so nothing is pushed: "
         + gitfacts._failure("git ls-remote", done.stderr.decode("utf-8", "replace"),

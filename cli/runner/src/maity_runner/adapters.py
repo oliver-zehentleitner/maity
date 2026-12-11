@@ -1071,12 +1071,13 @@ def push_record(ctx: Context) -> str:
     runner's PATH (`_with_path`, where `maity git push` looks gh up at each call), for Claude
     Code, whose `maity` runs outside its sandbox; else empty, which also clears one a former
     launch left. Codex's `maity` runs inside its sandbox, opencode and agy have none. Only a
-    plain `host/owner/name` (no port): the push goes to `https://<host>/<owner>/<name>.git`."""
+    plain `host/owner/name` (`gitpush.plain_repository`: no port, no `.` or `..` owner or
+    name): the push goes to `https://<host>/<owner>/<name>.git`."""
     if ctx.harness.id != "claude-code":
         return ""
     workspace = ctx.placement.get("workspace") or {}
     repository = config.normalise_repository(workspace.get("repository") or "")
-    if not ghpr.REPOSITORY.fullmatch(repository):
+    if not gitpush.plain_repository(repository):
         return ""
     return _with_path(repository)
 
