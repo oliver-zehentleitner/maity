@@ -21,6 +21,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import http.client
+import itertools
 import json
 import math
 import re
@@ -922,7 +923,7 @@ MAX_PAGES = 10  # 1000 check runs; past that the sum is `unknown`
 # ages: the visibility check before a read with the operator's token (`_require_public`)
 # trusts it PUBLIC_SECONDS, the question whether a ref's 404 is an answer (`_missing`)
 # VISIBILITY_SECONDS. Two ages of one answer, so a repository that turned private is seen
-# by both from the same read (hub/context/integrations.md).
+# by both from the same read (hub/context/probe.md, 9b7a590b).
 VISIBILITY_SECONDS = 300
 PUBLIC_SECONDS = 600  # §11.4: the visibility is read again at most every 10 minutes
 PUBLIC = "public"
@@ -932,6 +933,12 @@ MOVED = "moved"
 # (token digest, lower-case repository) -> (when it was read, monotonic; PUBLIC | PRIVATE |
 # NOT_FOUND | MOVED); the digest, never the token
 _seen: dict[tuple[str, str], tuple[float, str]] = {}
+# (token digest, lower-case repository) -> (when, ticket) of the latest refusal recorded or
+# kept answer dropped on it. A request for the repository takes a ticket before it is sent;
+# an answer "public" of a request whose ticket is older than the entry here is obsolete: the
+# refusal or the invalidation came after it was asked, and it may not supersede them.
+_marks: dict[tuple[str, str], tuple[float, int]] = {}
+_tickets = itertools.count(1)
 
 # Keyed by a token's digest, and installation tokens are minted anew every hour: an entry
 # past PUBLIC_SECONDS is dropped when one is written, and the oldest go beyond CACHE_KEPT. A
@@ -956,15 +963,43 @@ def _cache_key(token: str | None, repository: str) -> tuple[str, str]:
 def _keep(cache: dict[Any, Any], key: Any, value: tuple[float, Any], seconds: float) -> None:
     """`cache[key] = value`, read at `value[0]` (monotonic); the entries older than
     `seconds` go first, and beyond `CACHE_KEPT` the oldest written."""
-    at = value[0]
     with _caches_lock:
-        cache.pop(key, None)  # written again: it moves to the end, the newest
-        if len(cache) >= CACHE_KEPT:
-            for old in [k for k, v in cache.items() if at - v[0] >= seconds]:
-                del cache[old]
-            while len(cache) >= CACHE_KEPT:
-                del cache[next(iter(cache))]
-        cache[key] = value
+        _put(cache, key, value, seconds)
+
+
+def _put(cache: dict[Any, Any], key: Any, value: tuple[float, Any], seconds: float) -> None:
+    """`_keep` with `_caches_lock` already held."""
+    at = value[0]
+    cache.pop(key, None)  # written again: it moves to the end, the newest
+    if len(cache) >= CACHE_KEPT:
+        for old in [k for k, v in cache.items() if at - v[0] >= seconds]:
+            del cache[old]
+        while len(cache) >= CACHE_KEPT:
+            del cache[next(iter(cache))]
+    cache[key] = value
+
+
+def _ticket() -> int:
+    """The ticket a request for a repository's visibility takes before it is sent."""
+    with _caches_lock:
+        return next(_tickets)
+
+
+def _observed(key: tuple[str, str], state: str, ticket: int) -> bool:
+    """Keep what a request taken at `ticket` found; False when it is obsolete and kept
+    nothing. A refusal (private, not found, moved) is always kept and marks the key, so an
+    answer "public" of a request asked before it, still in flight, is dropped; the same for
+    a kept answer dropped (`Forge.forget_visibility`) after the request was asked."""
+    now = time.monotonic()
+    with _caches_lock:
+        if state == PUBLIC:
+            mark = _marks.get(key)
+            if mark is not None and mark[1] > ticket:
+                return False
+        else:
+            _put(_marks, key, (now, next(_tickets)), PUBLIC_SECONDS)
+        _put(_seen, key, (now, state), PUBLIC_SECONDS)
+    return True
 
 
 def _fresh(key: tuple[str, str], seconds: float) -> str | None:
@@ -1170,8 +1205,10 @@ class Forge:
         """Drop the kept answer on the repository (`_seen`, which the visibility check and
         `_missing` read), so the next read asks again: after a refused read (§11.4), and before
         each Keep the Why family read from outside (`ktw_reads._before_outside_read`)."""
+        key = _cache_key(self.token, repository)
         with _caches_lock:
-            _seen.pop(_cache_key(self.token, repository), None)
+            _seen.pop(key, None)
+            _put(_marks, key, (time.monotonic(), next(_tickets)), PUBLIC_SECONDS)
 
     def require_covered(self, repository: str) -> None:
         """What `_call` checks before a read with the operator's token, for a caller that
@@ -1206,6 +1243,7 @@ class Forge:
         key = _cache_key(self.token, repository)
         state = _fresh(key, seconds)
         if state is None:
+            ticket = _ticket()
             try:
                 found = self._send(f"/repos/{repository}")
             except NotCoveredError as error:  # moved: kept like the other refusals
@@ -1215,7 +1253,10 @@ class Forge:
             state = _state_of(found)
             if state is None:
                 raise ForgeUnavailableError("the forge did not say whether it is public")
-            _keep(_seen, key, (time.monotonic(), state), PUBLIC_SECONDS)
+            if not _observed(key, state, ticket):
+                # Asked before a refusal or a dropped answer, answered after: it says nothing
+                # about now, and no read goes out on it; the next read asks again.
+                raise ForgeUnavailableError("the visibility changed while it was asked")
         if state != PUBLIC:
             raise NotCoveredError(_REFUSED[state])
 
@@ -1249,12 +1290,13 @@ class Forge:
             return
         if _fresh(key, VISIBILITY_SECONDS) in (PUBLIC, PRIVATE):
             return
+        ticket = _ticket()
         found = self._get(f"/repos/{repository}")
         if found is None:
             raise ForgeUnavailableError("the repository is not visible to the forge token")
         state = _state_of(found)
         if state is not None:
-            _keep(_seen, key, (time.monotonic(), state), PUBLIC_SECONDS)
+            _observed(key, state, ticket)  # obsolete: this 404 is an answer, but none is kept
 
     def _check_runs(self, repository: str, sha: str) -> list[dict[str, str]] | None:
         """Every check run on the commit; None when there are more than MAX_PAGES pages."""

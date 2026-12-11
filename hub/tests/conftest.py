@@ -501,6 +501,7 @@ def _fresh_process_state(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     # that delete by chance (review A3228 of #2409); none claims that many itself.
     nonces._claims[0] = 0
     forge._seen.clear()
+    forge._marks.clear()
     forge._budgets.clear()
     images.reset()
     ktw.CACHE.clear()

@@ -1010,7 +1010,7 @@ builds that client.
 **Type:** decision
 **Status:** active
 **Evidence:** inferred
-**Source:** card tsk-e77g3nhqqnex, PR 2 of 2 (clean-up audit tsk-hgnbapyw7hnh, items 4, 5 and 6 of the plan); the lead's go on the plan (2026-12-10); the two ages (`PUBLIC_SECONDS` 600 s, `VISIBILITY_SECONDS` 300 s) are the ones the two maps had, kept as they were; `hub/tests/test_forge.py` (`test_a_missing_ref_after_a_recent_visibility_still_asks_again`, `test_a_missing_ref_asks_once_whether_it_is_public`, `test_the_two_ages_of_one_kept_answer`)
+**Source:** card tsk-e77g3nhqqnex, PR 2 of 2 (clean-up audit tsk-hgnbapyw7hnh, items 4, 5 and 6 of the plan); the lead's go on the plan (2026-12-10); the two ages (`PUBLIC_SECONDS` 600 s, `VISIBILITY_SECONDS` 300 s) are the ones the two maps had, kept as they were; `hub/tests/test_forge.py` (`test_a_missing_ref_after_a_recent_visibility_still_asks_again`, `test_a_missing_ref_asks_once_whether_it_is_public`, `test_the_two_ages_of_one_kept_answer`, `test_an_older_public_answer_does_not_supersede_a_newer_refusal`, `test_an_older_public_answer_does_not_supersede_an_invalidation`)
 **Revisit when:** the contract gives the check before a read with the operator's token and the question whether a 404 is an answer different freshness rules, or a second forge kind keeps its own answers
 
 `forge._seen` keeps the forge's answer to `GET /repos/{r}` per token digest and
@@ -1036,13 +1036,36 @@ memory of `_missing`, now it is refused.
 
 **Reason:** one answer, so the two questions cannot disagree about the same moment, and
 one key function, so no repository sits under two keys and a refusal drops all that was
-kept about it (§11.4: a private repository never reads through the operator's token). The
+kept about it. What this guarantees is bounded by the ages: a read that is refused or
+answers 404 or 401/403 drops the answer, and a 404 of a ref asks again after 300 s, but a
+successful read of a ref can still use a kept "public" up to 600 s old (599 s is within
+the age), so a repository that turned private is seen by the next check past that age at
+the latest, as §11.4 allows ("the visibility is read again at most every 10 minutes"). The
 two ages stay because the questions differ in cost: the check guards every read and is
-trusted ten minutes as §11.4 allows, the 404 question decides that something is not there
-and is asked again sooner.
+trusted ten minutes, the 404 question decides that something is not there and is asked
+again sooner.
+
+**Order of observations.** The grant's question (`_missing`) and the operator's check
+write the same entry, so a request still in flight may answer after a newer refusal or a
+dropped answer. Each request takes a ticket (`_ticket`) before it is sent, and a
+refusal recorded or an answer dropped (`forget_visibility`) leaves its own, later ticket
+in `_marks`. `_observed` keeps an answer "public" only when no mark newer than the
+request's ticket stands; an obsolete one is kept nowhere, and the check that made it
+raises `ForgeUnavailableError` instead of reading on it, so the next read asks again. A
+refusal is never obsolete: it is kept whichever request found it, and a "public" asked
+after it is kept as any. The ticket is a counter and not a clock, so two events in the same
+instant (and a test's frozen clock) still order. `_marks` is bounded like `_seen`
+(`CACHE_KEPT`, entries past `PUBLIC_SECONDS` first); a mark dropped for the bound costs
+at worst one obsolete "public" kept for its age, which is where the entry stood before.
 
 **Rejected alternatives:** one age for both (600 s would let a 404 be taken as an answer
-on an older read than before; 300 s would ask the check twice as often as §11.4 needs).
+on an older read than before; 300 s would ask the check twice as often as §11.4 needs). Letting the
+obsolete "public" stand for the one read in flight: that read goes out with the operator's
+token after the repository was recorded private. A lock only around the writes (before):
+each write is whole, but nothing orders them. A refusal that wins "until its age ends"
+without tickets: it would also keep a repository refused for its age after a later,
+newer "public" that is true. A global counter in place of one per key: any refusal would
+make every in-flight answer obsolete.
 Keeping two maps and only sharing the key: the second request and the "visible" left after
 a refusal stay. Keeping a token's own refusal reasons in the entry instead of the state:
 the state is what the forge said, the reason is the hub's reading of it, and the grant's

@@ -799,6 +799,105 @@ def test_a_visibility_cache_drops_stale_entries_and_keeps_at_most_the_bound(
     assert set(cache) == {(f"more-{n}", "a/b") for n in range(20, 30)}
 
 
+class _Gated(FakeOpener):
+    """The first request for `/repos/a/b` stops on `gate` until the test lets it go, and is
+    answered `first`; every later one is answered at once from `answers`."""
+
+    def __init__(self, first: Any) -> None:
+        super().__init__()
+        self.first = first
+        self.gate = threading.Event()
+        self.asked = threading.Event()
+        self._taken = False
+
+    def open(self, request: Any, timeout: float) -> Any:
+        if request.full_url.endswith("/repos/a/b") and not self._taken:
+            self._taken = True
+            self.asked.set()
+            assert self.gate.wait(10)
+            self.requests.append(request)
+            return io.BytesIO(json.dumps(self.first).encode())
+        return super().open(request, timeout)
+
+
+def _in_flight(monkeypatch: pytest.MonkeyPatch) -> tuple[_Gated, list[Any], threading.Thread]:
+    """A visibility check asking the forge, which answers "public" only when the test says."""
+    gated = _Gated({"private": False})
+    monkeypatch.setattr(forge, "_opener", gated)
+    monkeypatch.setattr(forge, "_seen", {})
+    outcome: list[Any] = []
+
+    def check() -> None:
+        try:
+            READER.require_covered("a/b")
+            outcome.append("covered")
+        except Exception as error:  # noqa: BLE001 - the test reads what the check raised
+            outcome.append(error)
+
+    thread = threading.Thread(target=check)
+    thread.start()
+    assert gated.asked.wait(10)
+    return gated, outcome, thread
+
+
+def test_an_older_public_answer_does_not_supersede_a_newer_refusal(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A check asked before the repository was seen private (the operator's check, the same
+    token) and answered after it: its "public" is obsolete, kept nowhere, and no read goes
+    out on it. §11.4: a private repository never reads through the operator's token."""
+    gated, outcome, thread = _in_flight(monkeypatch)
+    gated.answers["/repos/a/b"] = {"private": True}
+    with pytest.raises(forge.NotCoveredError):
+        READER.require_covered("a/b")  # a later check: the forge says private
+    gated.gate.set()
+    thread.join(10)
+    assert isinstance(outcome[0], forge.ForgeUnavailableError)
+    assert not isinstance(outcome[0], forge.NotCoveredError)
+    assert forge._seen[(_digest(TOKEN), "a/b")][1] == forge.PRIVATE
+    with pytest.raises(forge.NotCoveredError):  # still refused, without a request
+        READER.require_covered("a/b")
+    assert len(gated.requests) == 2
+
+
+def test_an_older_public_answer_does_not_supersede_an_invalidation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A refused read drops the kept answer (`forget_visibility`): a check asked before it
+    keeps nothing, so the next read asks again."""
+    gated, outcome, thread = _in_flight(monkeypatch)
+    READER.forget_visibility("A/b")  # whichever spelling
+    gated.gate.set()
+    thread.join(10)
+    assert isinstance(outcome[0], forge.ForgeUnavailableError)
+    assert forge._seen == {}
+    gated.answers["/repos/a/b"] = {"private": False}
+    READER.require_covered("a/b")  # asked again, and kept
+    assert forge._seen[(_digest(TOKEN), "a/b")][1] == forge.PUBLIC
+
+
+def test_a_public_answer_asked_after_a_refusal_is_kept(seen: FakeOpener) -> None:
+    """Only a request asked before the refusal or the invalidation is obsolete."""
+    seen.answers["/repos/a/b"] = {"private": True}
+    with pytest.raises(forge.NotCoveredError):
+        READER.require_covered("a/b")
+    READER.forget_visibility("a/b")
+    seen.answers["/repos/a/b"] = {"private": False}
+    READER.require_covered("a/b")
+    assert forge._seen[(_digest(TOKEN), "a/b")][1] == forge.PUBLIC
+
+
+def test_a_refusal_found_late_is_kept_over_a_newer_public_answer(seen: FakeOpener) -> None:
+    """A refusal wins, whichever request it came from: it is never obsolete."""
+    key = (_digest(TOKEN), "a/b")
+    older, newer = forge._ticket(), forge._ticket()
+    assert forge._observed(key, forge.PUBLIC, newer)
+    assert forge._observed(key, forge.PRIVATE, older)
+    assert forge._seen[key][1] == forge.PRIVATE
+    assert not forge._observed(key, forge.PUBLIC, older)
+    assert forge._seen[key][1] == forge.PRIVATE
+
+
 # --- a raw read takes the same route as every read (§6.8, §11.4) ---------------------------
 
 BIG = b"## 1 Big\n" + b"x" * 2000

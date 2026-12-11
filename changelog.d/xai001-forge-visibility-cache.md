@@ -8,3 +8,6 @@
   with the operator's token now asks the repository once instead of twice, and a repository
   that turned private since the last read is refused there instead of taken as a missing
   ref (§11.4).
+  An answer "public" that was asked before a refusal was recorded or before the kept answer
+  was dropped, and arrived after it, is no longer kept: it cannot supersede the newer
+  refusal, and the check that asked it reads nothing on it; the next read asks again.
