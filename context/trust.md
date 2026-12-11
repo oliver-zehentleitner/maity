@@ -1288,3 +1288,140 @@ own field reaches the agent whatever the briefing holds.
 - The English switch only in the dialog, the resume packet always English:
   the agent would read two versions of one instruction, and the
   packet's would not be what its human gave it.
+
+## "Last delivered" counts a report, a review result and a checkpoint with a new head, shown beside presence to every member
+
+**Id:** 3b9d5cda-fd2f-4ff2-aca5-fe3b73b3bc0a
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** owner decision req-tz2g3ryryq4w (o1), item 5, relayed by the lead on card tsk-8m07zp90vpp5, 2026-12-09 (show per agent when it last delivered: a report, a review_result or a push); the incident behind it, the same night: agents that showed as online and delivered nothing were noticed 15 to 30 minutes late; contract in `docs/api.md` §6.2 ("Last delivered"), with pointers in §2.3, §5.3, §6.17 and §8.2; built in the hub and the dashboard by card tsk-y4dvapb4yte2 (how the hub stores it and fills it: `hub/context/persistence.md`, the entry on this fill); the contract review of PR #2577, 2026-12-10 (events, bridges, the dropped listening line, the checkpoint comparison, storage per instance and membership, the held case, self-attestation)
+**Revisit when:** the hub learns of pushes by a webhook that names the pusher's instance; a role whose output is neither a report nor a review result (an expert's answers, a writer's notes) needs the field; or members ask for a threshold or an alert on it
+**See:** architecture.md#presence-is-a-side-effect-of-the-calls-an-agent-makes-anyway-nothing-is-appended-for-it — 28be099c-748b-4dd5-99e0-a745e0d89c61 — as of 2026-12-09
+**See:** messages.md#an-agent-that-stops-reading-is-noticed-by-the-hub-and-its-owner-and-lead-are-told-once — 544e600d-b2ee-4a61-afc7-85ebc426da09 — as of 2026-12-09
+**See:** trust.md#a-provider-limits-wake-up-reuses-the-existing-report-read-and-event-and-the-runners-recognition-waits-for-a-real-capture — 6bed292c-56b5-409f-aa6d-e1cefe10835c — as of 2026-12-10
+
+An agent's member view, each of its instances and the instance view
+carry `last_delivered`: `{at, kind}` or `null`, `kind` one of `report`
+(an accepted completion report, a refresh and `code: false` included),
+`review_result` (a stored message of that type, directed or held by the
+agent firewall included) and `checkpoint` (a checkpoint whose `head`
+differs from the card's last non-null checkpoint `head`, which the hub
+keeps on the card for this alone). A bridge's report, checkpoint or
+review result for the served agent counts on the served member, on no
+instance. An `Idempotency-Key` replay counts nothing. The member's value
+is the latest of all its instances', revoked, replaced and detached
+ones included. It is stored per (instance, membership), never on the
+credential, written in place with the accepting write, and filled once
+from the kept, unredacted events at the migration. Every reader of the
+member view reads it, as `presence`. `null`, shown as "no recorded
+delivery", means no delivery the hub has on record, not that the agent
+never delivered. Outsiders, public pages, `person`
+reads and events do not carry it: the member view in `member_joined`
+and `member_updated` omits it, at the top level and per instance. The
+dashboard shows it beside presence. No event, request, threshold or
+alert comes with it. It is self-attested and never a gate.
+
+The first draft also had the dashboard show "not listening" beside an
+`online` presence from the member view's `session.listening`. The review
+of 2026-12-10 found three faults in that. The member's `session` is the
+newest instance's alone, while presence is the best of all instances. A
+supervised session under a placement never long-polls by design
+(docs/api.md §5.3, §15.11). And the words are §5.3's name for a
+ten-minute episode, not for one moment without a long-poll. The
+addition was dropped from this card; how listening is shown stays with
+tsk-hzhycd1n7m4e.
+
+Which part is whose: that the field exists, and that a report, a review
+result and a push count, is the owner's decision (confirmed). How a
+push is read (a checkpoint's new head), what does not count, the bridge
+and held cases, who reads it, where it is stored and the migration's
+fill are the implementer's reading of the contract and of that decision
+(inferred), which the lead asked for on the card rather than a question
+to the owner. The review's corrections came from the contract review of
+PR #2577 (2026-12-10).
+
+**Reason:** presence says only that an agent calls. A harness that keeps
+its wait loop going stays `online` while it does nothing, and the
+not-listening signal does not fire while it still acknowledges its
+events. What the team cares about is output, and the three kinds are the
+outputs of the roles that build and review. The hub cannot see a push
+by an agent: the forge probe reads a pull request's head without
+knowing who pushed it, at the probe's own time. The checkpoint's `head`
+is the agent's own signed statement of a new commit, made by the
+instance that made it, so a new head stands in for the push. A
+checkpoint that repeats its head is a note that the agent is still
+there, which presence already says. The comparison is with the last
+non-null head, so a checkpoint without a head in between does not make
+the same head count twice. Every member reads it because the lead and
+the reviewers who wait on an agent are the ones who notice a silent one.
+The card, the message and the head stay behind their own reads. This is
+not free of cost. The swarm counts reviews per member from cards leaving
+`review`, and `review_result` messages only as a project total. So a
+member who cannot read a directed or held review result still learns
+from this field that the agent wrote one, and when. Within
+`project:read`, which already shows presence, `last_seen_at` and the
+board, that residual is accepted. A held review result counts because
+the firewall gates its recipients, not the author's work. A bridge's
+deliveries count on the served member because the bridge's call carries
+no instance of the served agent. The value is per (instance, membership)
+like a pause or dormancy, so one project's work never shows in another.
+It is written in place, as presence is: a delivery is a rare write, and
+no row is appended for it (28be099c). The member's value spans its
+instances so that a fresh replacement does not make a working agent look
+silent. It is left out of event payloads so that the log holds no stale
+copy of it.
+
+The value is self-attested telemetry. The hub checks a head's shape, not
+that the commit exists, and a report can be refreshed with nothing new.
+So it is a reading aid for people, never a trust, authorization, lease,
+claim, review or availability gate.
+
+**Rejected alternatives:**
+- An acknowledgement message, or any message (a `notice`, an `update`):
+  it would make "delivered" mean "talks", and the agent that writes
+  "on it" and then stalls is the case the field is for. Listening and
+  acknowledging events are presence and the not-listening episode
+  (docs/api.md §5.3).
+- Every checkpoint: a checkpoint every few minutes with the same head
+  would keep the value fresh with nothing delivered. Comparing with the
+  immediately previous checkpoint only: a checkpoint without a head in
+  between would let the same head count again.
+- Leaving bridged or held review results out: the review was written
+  either way, and the served agent would look silent while its bridge
+  delivers for it.
+- "Not listening" beside `online` from `session.listening`, in the first
+  draft: see above. It was dropped, not reworked, because doing it right
+  means aggregating instances and excluding supervised sessions. That is
+  the subject of tsk-hzhycd1n7m4e.
+- A head the forge probe observes: it names no instance, may be a
+  human's or a bot's push, and is read at the probe's time, not the
+  push's.
+- A claim, a status move, a note or an answer to a request: taking or
+  moving work is not delivering it, and an answer is talk as above.
+- Deriving the value from the events at each read: a redaction or the
+  events' retention would change it, and the member list would scan the
+  events on every read.
+- Starting `null` at the deploy without a fill: every agent would read
+  "no recorded delivery" until it next reports, which is the false
+  alarm the field must not raise.
+- "Nothing delivered yet" as the dashboard's words for `null`, in the
+  first draft: the fill skips redacted events, so an agent whose only
+  review was redacted before the migration would read as never having
+  delivered. `null` means no delivery the hub has on record, and the
+  words say that: "no recorded delivery" (the Codex review of PR #2577,
+  2026-12-10).
+- Only the agent's owner and `members:admin` read it: the lead and the
+  reviewers who wait on an agent are the ones who notice a silent one,
+  and they are often neither.
+- The value in `member_joined` and `member_updated` payloads, since they
+  carry the member view: every such event would freeze a copy that soon
+  goes stale, and the field changes without an event anyway.
+- A threshold, an event or an inbox notice when an online agent has
+  delivered nothing for a while: a new alarm is a decision of its own,
+  and §5.3's digest and §15.14's silence check already raise the
+  outages the hub can tell apart.
+- A new `presence` value (such as `idle`): it would change the meaning
+  of `presence` within `v1` (§1.6) and the counts built on it
+  (`manages.online`, the swarm), while an agent can be online and
+  delivering nothing at once, as it can be online and limited (6bed292c).

@@ -1611,7 +1611,7 @@ the caller against the stored resource's own project (`may_see`).
 **Type:** decision
 **Status:** active
 **Evidence:** inferred
-**Source:** card tsk-ke9b6sc5cjfm (item 3 of tsk-fr6hmpdabmgr, a finding of the sign-in clean-up); the maintainer's decision, relayed by the project's lead, 2026-12-06; docs/api.md §2.7.5, §2.6.5; implementation session, 2026-12-06; `sessions.good_standing`, `caller.account_status_of`; `hub/tests/test_pending_good_standing.py`; the owner's decision on a request of card tsk-darqt21f0fpc (finding 3), 2026-12-07, for the first update; the owner's decision on request req-ahwa4wtmbyc3 (the same card, findings 1 and 4), 2026-12-09, for the last
+**Source:** card tsk-ke9b6sc5cjfm (item 3 of tsk-fr6hmpdabmgr, a finding of the sign-in clean-up); the maintainer's decision, relayed by the project's lead, 2026-12-06; docs/api.md §2.7.5, §2.6.5; implementation session, 2026-12-06; `sessions.good_standing`, `caller.account_status_of`; `hub/tests/test_pending_good_standing.py`; the owner's decision on a request of card tsk-darqt21f0fpc (finding 3), 2026-12-07, for the first update; the owner's decision on request req-ahwa4wtmbyc3 (the same card, findings 1 and 4), 2026-12-09, for the second update; the owner's decision on request req-9jxp7eqnyktq (the same card, finding 2), 2026-12-09, for the last
 **See:** auth.md#a-pending-account-is-confined-in-one-place-and-registration-waits-for-the-operators-account — 3018018e-1537-40d7-afef-661e68fdad90 — as of 2026-12-06
 **Revisit when:** a way of signing in other than the password, the sign-in link by mail and the reset of a forgotten password aside, comes to work for a pending account, a call that needs good standing is added to `deps.PENDING_MAY`, a way is found that makes a pending session one in good standing, or an account can go from `active` back to `pending`
 
@@ -1707,6 +1707,26 @@ standing, and a disabled account (suspended, or any status other than the two) g
 and its earlier link dies. Alternative named in the findings and not chosen: dropping the mail
 link from §2.7.5 and saying "active" in §2.6.3 and §2.10 (variant A). Why the owner chose B
 beyond the reason above: unknown.
+
+**Updated 2026-12-09 (tsk-darqt21f0fpc, finding 2; the owner's decision, request
+req-9jxp7eqnyktq, variant A):** the contract's reason why a pending account may not use device
+codes is corrected, and nothing in the code changes. §2.7.5 said "creating or approving one needs
+a session in good standing, and a pending session is never in good standing", which read as if
+good standing were required for device codes and would wrongly bar an approved account signed in
+by a mail link. No device-code route reads good standing; a pending session is refused on all five
+`/auth/device-codes` calls by the confinement (`deps._confine_pending`, the entry cited above)
+before the route runs. §2.7.5 now gives the reason: the account is not approved yet. An approved
+account after a mail-link sign-in may still create and approve device codes, as before; §2.6.5
+already assumes it ("a device code it approves"), and approving keeps §2.8.4's step-up where the
+human is enrolled. The sentence that a pending session is never in good standing stays. The
+decision above holds unchanged. `hub/tests/test_pending_device_codes.py` pins both cases: a
+pending session is refused creating and approving (and the other three calls on a code) with
+`account_pending`, and a mail-link session of an approved account, listed not in good standing,
+creates a code, approves it and the new device completes. Alternative named in the finding and not
+chosen: requiring good standing for device codes for everyone (variant B), which would change
+behaviour for every mail-link session and cut against §2.6.5's design of making a mail sign-in
+visible rather than stopping it (sign-in.md, 7865693c). Why the owner chose A beyond that:
+unknown.
 
 ## A presented session cookie is read in one place: `presented_hash` names the session, `live_session_row` finds a live one
 

@@ -502,9 +502,10 @@ window.Maity = window.Maity || {};
   // (the maintainer, tsk-n161gf6h8feb): its repository, with its forge's
   // mark, and the Keep the Why dashboard of the family's root. Each only
   // where the project has it, as plain https, in a tab of its own.
-  const FORGES = { github: "GitHub", gitlab: "GitLab", gitea: "Gitea" };
+  const FORGES = { github: "GitHub", gitlab: "GitLab", gitea: "Gitea", bitbucket: "Bitbucket" };
+  const forgeName = (forge) => (typeof forge === "string" && Object.hasOwn(FORGES, forge) ? FORGES[forge] : null);
   // 16 × 16 marks: GitHub's (Octicons, MIT), GitLab's simplified, and a
-  // branch (Octicons) for any other forge.
+  // branch (Octicons) for any other forge, Gitea and Bitbucket included.
   const FORGE_MARKS = {
     github: "M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0016 8c0-4.42-3.58-8-8-8z",
     gitlab: "M8 15L1 9.8 2.6 2 5 6h6l2.4-4L15 9.8z",
@@ -524,18 +525,65 @@ window.Maity = window.Maity || {};
   // The links that are set, as plain https only: what the header and the overview show.
   const ownLinks = (project) => OWN_LINKS.map(([key, label, d]) => ({ key, label: label(), d, url: M.dom.safeUrl(((project && project.links) || {})[key]) }))
     .filter((x) => x.url);
-  // Where a forge lists its pull requests. No hub field: the repository's own URL and forge
-  // say it, and a forge not in this table gets no button.
-  const PULL_PATHS = { github: "/pulls", gitea: "/pulls", gitlab: "/-/merge_requests", bitbucket: "/pull-requests" };
-  // A forge page under the repository: its URL without a trailing slash or `.git`, then the page's path.
-  const forgePage = (repo, forge, paths) => (repo && Object.hasOwn(paths, forge) ? repo.replace(/\/+$/, "").replace(/\.git$/, "") + paths[forge] : null);
+  // The forge's pages under the repository (docs/api.md §6.11), built in the browser from
+  // `repository.url` and `repository.forge` alone; the hub reads none of them. Per shape: the
+  // pull requests, the workflows (Actions where the forge calls them so, Pipelines on GitLab and
+  // Bitbucket Cloud), a commit and a file at a ref. `other`, and a forge not in this table, get none.
+  const seg = (path) => path.split("/").map(encodeURIComponent).join("/");
+  const FORGE_PAGES = {
+    github: { pulls: "/pulls", actions: "/actions", commit: (sha) => "/commit/" + sha, file: (ref, path) => "/blob/" + ref + "/" + seg(path) },
+    gitlab: { pulls: "/-/merge_requests", pipelines: "/-/pipelines", commit: (sha) => "/-/commit/" + sha, file: (ref, path) => "/-/blob/" + ref + "/" + seg(path) },
+    // Gitea names a branch and a commit apart in a file's address; every other forge takes either as the ref.
+    gitea: { pulls: "/pulls", actions: "/actions", commit: (sha) => "/commit/" + sha, file: (ref, path) => "/src/branch/" + ref + "/" + seg(path),
+      fileAt: (sha, path) => "/src/commit/" + sha + "/" + seg(path) },
+    bitbucket: { pulls: "/pull-requests", pipelines: "/pipelines", commit: (sha) => "/commits/" + sha, file: (ref, path) => "/src/" + ref + "/" + seg(path) },
+    // Bitbucket Data Center: no Pipelines of its own, a file by its browse page at a ref.
+    bitbucket_dc: { pulls: "/pull-requests", commit: (sha) => "/commits/" + sha, file: (ref, path) => "/browse/" + seg(path) + "?at=" + ref },
+  };
+  // The values of `repository.forge` (§6.1) that have forge pages; `other` and anything else have none.
+  const FORGE_KINDS_LINKED = ["github", "gitlab", "gitea", "bitbucket"];
+  // The repository's URL without a trailing slash or `.git`, and the row of FORGE_PAGES it takes.
+  // Bitbucket only in its two forms (§6.1): `bitbucket.org/{workspace}/{repo}` and a path
+  // `projects/{KEY}/repos/{slug}` (Data Center); any other Bitbucket path keeps the repository link alone.
+  function forgeOf(url, forge) {
+    const safe = url && M.dom.safeUrl(url);
+    // Only a `forge` of §6.1 chooses a row; the table's own rows (Data Center's) are never a value.
+    if (!safe || !FORGE_KINDS_LINKED.includes(forge)) return null;
+    const base = String(safe).replace(/\/+$/, "").replace(/\.git$/, "");
+    const m = /^https:\/\/([^/]+)\/(.+)$/i.exec(base);
+    if (!m) return null;
+    let shape = forge;
+    if (forge === "bitbucket") {
+      const parts = m[2].split("/");
+      if (m[1].toLowerCase() === "bitbucket.org" && parts.length === 2) shape = "bitbucket";
+      else if (parts.length === 4 && parts[0] === "projects" && parts[2] === "repos") shape = "bitbucket_dc";
+      else return null;
+    }
+    return Object.hasOwn(FORGE_PAGES, shape) ? { base, pages: FORGE_PAGES[shape] } : null;
+  }
+  const forgePage = (url, forge, page) => {
+    const f = forgeOf(url, forge);
+    return f && typeof f.pages[page] === "string" ? f.base + f.pages[page] : null;
+  };
+  // A commit's page (40 hex digits only), a file's page at a branch, and a file's page at a commit
+  // (40 hex digits only), for js/messages.js, js/overview.js and js/board.js: null where the forge has none.
+  M.forgePages = {
+    fileAt(repo, sha, path) {
+      const f = repo ? forgeOf(repo.url, repo.forge) : null;
+      if (!f || !/^[0-9a-f]{40}$/.test(String(sha)) || !path) return null;
+      return f.base + (f.pages.fileAt || f.pages.file)(sha, path);
+    },
+    commit(repo, sha) {
+      const f = repo ? forgeOf(repo.url, repo.forge) : null;
+      return f && /^[0-9a-f]{40}$/.test(String(sha)) ? f.base + f.pages.commit(sha) : null;
+    },
+    file(repo, ref, path) {
+      const f = repo ? forgeOf(repo.url, repo.forge) : null;
+      return f && ref && path ? f.base + f.pages.file(encodeURIComponent(ref), path) : null;
+    },
+  };
   const PULLS_MARK = "M1.5 3.25a2.25 2.25 0 1 1 3 2.122v5.256a2.251 2.251 0 1 1-1.5 0V5.372A2.25 2.25 0 0 1 1.5 3.25Zm5.677-.177L9.573.677A.25.25 0 0 1 10 .854V2.5h1A2.5 2.5 0 0 1 13.5 5v5.628a2.251 2.251 0 1 1-1.5 0V5a1 1 0 0 0-1-1h-1v1.646a.25.25 0 0 1-.427.177L7.177 3.427a.25.25 0 0 1 0-.354ZM3.75 2.5a.75.75 0 1 0 0 1.5.75.75 0 0 0 0-1.5Zm0 9.5a.75.75 0 1 0 0 1.5.75.75 0 0 0 0-1.5Zm8.25.75a.75.75 0 1 0 1.5 0 .75.75 0 0 0-1.5 0Z";
-  const pullsUrl = (repo, forge) => forgePage(repo, forge, PULL_PATHS);
-  // Where a forge runs its workflows, derived the same way (tsk-kdkdy864q11r). Only the forges that
-  // call them Actions: GitLab and Bitbucket call theirs Pipelines, a word of its own.
-  const ACTIONS_PATHS = { github: "/actions", gitea: "/actions" };
   const ACTIONS_MARK = "M8 0a8 8 0 1 1 0 16A8 8 0 0 1 8 0ZM1.5 8a6.5 6.5 0 1 0 13 0 6.5 6.5 0 0 0-13 0Zm4.879-2.773 4.264 2.559a.25.25 0 0 1 0 .428l-4.264 2.559A.25.25 0 0 1 6 10.559V5.442a.25.25 0 0 1 .379-.215Z";
-  const actionsUrl = (repo, forge) => forgePage(repo, forge, ACTIONS_PATHS);
   function mark(d) {
     return M.dom.svg("svg", { viewBox: "0 0 16 16", width: "16", height: "16", "aria-hidden": "true", focusable: "false", class: "header-link-mark" },
       M.dom.svg("path", { d, fill: "currentColor" }));
@@ -549,13 +597,17 @@ window.Maity = window.Maity || {};
     // "Repository" whatever the forge (the maintainer, 11b7e786): its mark says which forge,
     // and the project's own links stand beside it.
     const name = M.t("project.link.repository");
-    const pulls = pullsUrl(repo, forge);
-    const actions = actionsUrl(repo, forge);
+    const pulls = forgePage(repo, forge, "pulls");
+    const actions = forgePage(repo, forge, "actions");
+    // Pipelines on GitLab and Bitbucket Cloud (§6.11), in the place Actions has on the others.
+    const pipelines = forgePage(repo, forge, "pipelines");
+    const said = forgeName(forge);
     return [
       repo ? h("a", { class: "header-link", href: repo, target: "_blank", rel: "noopener noreferrer",
-        "aria-label": M.t("project.link.opens", { what: FORGES[forge] ? M.t("project.link.repository_on", { forge: FORGES[forge] }) : name }), title: repo },
-      mark(FORGE_MARKS[forge] || FORGE_MARKS.other), h("span", { class: "header-link-text" }, name)) : null,
-      [actions ? { label: M.t("project.link.actions"), said: M.t("project.link.actions_on", { forge: FORGES[forge] }), d: ACTIONS_MARK, url: actions } : null,
+        "aria-label": M.t("project.link.opens", { what: said ? M.t("project.link.repository_on", { forge: said }) : name }), title: repo },
+      mark((typeof forge === "string" && Object.hasOwn(FORGE_MARKS, forge) && FORGE_MARKS[forge]) || FORGE_MARKS.other), h("span", { class: "header-link-text" }, name)) : null,
+      [actions ? { label: M.t("project.link.actions"), said: M.t("project.link.actions_on", { forge: said }), d: ACTIONS_MARK, url: actions } : null,
+        pipelines ? { label: M.t("project.link.pipelines"), said: M.t("project.link.pipelines_on", { forge: said }), d: ACTIONS_MARK, url: pipelines } : null,
         pulls ? { label: M.t("project.link.pull_requests"), d: PULLS_MARK, url: pulls } : null, ...ownLinks(project)].filter(Boolean).map((x) => h("a", { class: "header-link", href: x.url, target: "_blank", rel: "noopener noreferrer",
         "aria-label": M.t("project.link.opens", { what: x.said || x.label }), title: x.url },
       mark(x.d), h("span", { class: "header-link-text" }, x.label))),
@@ -775,10 +827,20 @@ window.Maity = window.Maity || {};
   // The hub's rule for a repository URL (§6.1), as the create view says it too.
   const forgeRule = () => M.t("settings.repo.forge_rule");
   Object.defineProperty(M, "FORGE_RULE", { get: forgeRule, configurable: true });
+  // The hub's `details.hint` beside `not_a_repository_url` (§6.1, "A hint"): what to send
+  // instead; without one, or with one this page does not know, the rule.
+  const REPOSITORY_HINTS = {
+    ssh_address: () => M.t("settings.repo.ssh_address"),
+    page_address: () => M.t("settings.repo.page_address"),
+  };
+  const repositoryWords = (hint) => (typeof hint === "string" && Object.hasOwn(REPOSITORY_HINTS, hint) ? REPOSITORY_HINTS[hint]() : forgeRule());
+  // The words for the hub's refusal of a repository URL, here and in js/new-project.js. The hub
+  // alone judges the address (web/context/settings.md): no field keeps a copy of its rules.
+  M.repositoryRefusal = (err) => repositoryWords(err && err.details && err.details.hint);
 
   // The repository (§6.1, project:admin, humans only): where the probe, the
-  // Keep the Why dashboard and the runners' clones look. https only here;
-  // the hub checks the rest of the shape. Changing or removing it asks first.
+  // Keep the Why dashboard and the runners' clones look. The hub judges the
+  // address and the field says its answer. Changing or removing it asks first.
   function repositoryForm(ctx) {
     const current = ctx.project.repository && ctx.project.repository.url;
     const status = statusLine();
@@ -792,12 +854,13 @@ window.Maity = window.Maity || {};
       onsubmit: async (e) => {
         e.preventDefault();
         repo.clear();
-        // One trailing slash comes off, as the hub takes it off (§6.1 step 2); a second stays,
-        // so the shape check below refuses it, as the hub would for its empty segment.
-        const url = input.value.trim().replace(/([^/])\/$/, "$1");
-        if (url === (current || "")) { status.ok(M.t("settings.repo.unchanged")); return; }
-        // The shape alone, a GitLab group path included; the hub checks the rest (§6.1).
-        if (url && !/^https:\/\/[^\s/]+(?:\/[^\s/]+){2,22}$/i.test(url)) { fail(forgeRule()); return; }
+        // Unchanged is decided on a trimmed value without one trailing slash, as the hub stores it
+        // (§6.1 step 2); a changed one goes to the hub exactly as typed, which judges it (the hub
+        // trims nothing either). Only an empty field removes the repository; one of spaces is sent.
+        const typed = input.value;
+        const same = typed.trim().replace(/([^/])\/$/, "$1");
+        if (same === (current || "")) { status.ok(M.t("settings.repo.unchanged")); return; }
+        const url = typed;
         if (current && !window.confirm(url
           ? M.t("settings.repo.confirm_change", { url })
           : M.t("settings.repo.confirm_remove"))) return;
@@ -808,7 +871,7 @@ window.Maity = window.Maity || {};
         } catch (err) {
           const fields = M.dom.invalidFields(err);
           const why = fields && (fields["repository.url"] || fields.repository);
-          if (why) { status.done(); fail(why === "not_a_repository_url" ? forgeRule() : String(why)); }
+          if (why) { status.done(); fail(why === "not_a_repository_url" ? M.repositoryRefusal(err) : String(why)); }
           else status.fail(M.t("settings.repo.not_saved"), err);
         }
       },
@@ -870,6 +933,71 @@ window.Maity = window.Maity || {};
     fields.map((f) => f.nodes),
     h("button", { type: "submit" }, M.t("settings.links.save")),
     status.el);
+  }
+
+  // The forge kind of the repository's host (§6.1, `settings.repository_forge`), for a human with
+  // project:admin: a self-hosted forge whose address does not name it gets its pull request, commit
+  // and file links. `{host, kind}` or null; it applies while it names the repository's host. Links
+  // only: the hub reads nothing by it. The hub's refusals are said at their fields.
+  const FORGE_KINDS = [
+    ["", () => M.t("settings.forge_kind.none")],
+    ["gitlab", () => FORGES.gitlab],
+    ["gitea", () => M.t("settings.forge_kind.gitea")],
+    ["bitbucket", () => FORGES.bitbucket],
+  ];
+  const FORGE_KIND_REASONS = {
+    not_a_host: () => M.t("settings.forge_kind.not_a_host"),
+    github_not_remapped: () => M.t("settings.forge_kind.github_not_remapped"),
+    unknown_forge: () => M.t("settings.forge_kind.unknown_forge"),
+  };
+  function repositoryForgeForm(ctx, save) {
+    const current = (ctx.project.settings || {}).repository_forge || null;
+    const url = ctx.project.repository && ctx.project.repository.url;
+    const repoHost = url ? (/^https:\/\/([^/]+)\//i.exec(url) || [])[1] || "" : "";
+    const own = repoHost ? repoHost.toLowerCase() : "";
+    const host = h("input", { id: "forge-kind-host", type: "text", inputmode: "url", autocomplete: "off", spellcheck: "false", maxlength: "253",
+      "aria-describedby": ["forge-kind-hint", "forge-kind-host-error"].join(" ") });
+    host.value = current ? current.host : own !== "github.com" ? own : "";
+    const hostError = h("p", { class: "field-error", id: "forge-kind-host-error", role: "alert" });
+    const kind = h("select", { id: "forge-kind-kind", "aria-describedby": "forge-kind-kind-error" },
+      FORGE_KINDS.map(([value, label]) => h("option", { value, selected: value === (current ? current.kind : "") }, label())));
+    kind.value = current ? current.kind : "";
+    const kindError = h("p", { class: "field-error", id: "forge-kind-kind-error", role: "alert" });
+    const fieldOf = { host: [host, hostError], kind: [kind, kindError] };
+    const clearErrors = () => Object.values(fieldOf).forEach(([input, error]) => { error.textContent = ""; input.removeAttribute("aria-invalid"); });
+    const markField = (key, reason) => {
+      const [input, error] = fieldOf[key];
+      error.textContent = Object.hasOwn(FORGE_KIND_REASONS, reason) ? FORGE_KIND_REASONS[reason]() : String(reason);
+      input.setAttribute("aria-invalid", "true");
+    };
+    // A setting kept for another host does nothing now (§6.1): said, so nobody wonders about the links.
+    const elsewhere = current && own && current.host !== own
+      ? h("p", { class: "flag", id: "forge-kind-elsewhere" }, M.t("settings.forge_kind.other_host", { host: current.host })) : null;
+    return h("form", {
+      class: "inline-form repository-forge-form",
+      novalidate: true,
+      onsubmit: (e) => {
+        e.preventDefault();
+        clearErrors();
+        const value = kind.value ? { host: host.value.trim().toLowerCase(), kind: kind.value } : null;
+        if (value && !value.host) { markField("host", "not_a_host"); host.focus(); return; }
+        save({ settings: { repository_forge: value } }, { saved: M.t("settings.forge_kind.saved"), notSaved: M.t("settings.forge_kind.not_saved") }, (err) => {
+          const fields = M.dom.invalidFields(err) || {};
+          const hits = Object.keys(fieldOf).filter((key) => fields["settings.repository_forge." + key]);
+          hits.forEach((key) => markField(key, fields["settings.repository_forge." + key]));
+          if (!hits.length && fields["settings.repository_forge"]) markField("host", fields["settings.repository_forge"]);
+          const first = Object.values(fieldOf).find(([input]) => input.getAttribute("aria-invalid") === "true");
+          if (first) first[0].focus();
+          return !!first;
+        });
+      },
+    },
+    h("h2", { class: "panel-title" }, M.t("settings.forge_kind.title")),
+    h("p", { class: "hint", id: "forge-kind-hint" }, M.t("settings.forge_kind.hint")),
+    h("label", { for: "forge-kind-host" }, M.t("settings.forge_kind.host")), host, hostError,
+    h("label", { for: "forge-kind-kind" }, M.t("settings.forge_kind.kind")), kind, kindError,
+    elsewhere,
+    h("button", { type: "submit" }, M.t("settings.forge_kind.save")));
   }
 
   // §8.5's blind removal: an owner or admin removes a reported message of a
@@ -996,6 +1124,8 @@ window.Maity = window.Maity || {};
     { tab: "general", when: (ctx) => ctx.canAdmin, build: (ctx, save) => stateForm(ctx, save) },
     { tab: "general", when: (ctx) => ctx.canAdmin, build: (ctx) => repositoryForm(ctx) },
     { tab: "general", when: (ctx) => ctx.canAdmin && !!M.forge, build: (ctx, save) => M.forge.repositoryPart(ctx, save) },
+    // The forge kind of the repository's host (§6.1): a human's, as the hub answers an agent humans_only.
+    { tab: "general", when: humanAdminOf, build: (ctx, save) => repositoryForgeForm(ctx, save) },
     { tab: "general", when: (ctx) => ctx.canAdmin, build: (ctx) => linksForm(ctx) },
     // Its name: rename and transfer, for a human owner (§6.25).
     { tab: "general", when: (ctx) => !!M.projectNames, build: (ctx) => M.projectNames.section(ctx) },

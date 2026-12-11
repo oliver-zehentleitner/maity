@@ -413,6 +413,83 @@ between writers into a short wait instead of a 500.
 application — more code in every write path for what SQLite offers as
 one pragma.
 
+## SQLite takes the planner's statistics after every migrate, so an index's width does not decide a read
+
+**Id:** 155e8aec-d393-4cc7-bad9-50eae05ae164
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** review of #2580 (card tsk-f5fw4f4y3pqj), measured in VM steps on SQLite 3.46; card tsk-0y9zaq7ezqye; review of #2589 (the sample's skew and the skip-scan of the pull request read)
+**Revisit when:** a SQLite hub's `maity-hub migrate` takes noticeably longer on its log, a SQLite read picks an index that statistics do not explain, or a hub runs from a database that is never migrated after it has grown
+
+`db.migrate` ends, on SQLite, with `ANALYZE`, read in full (`db.collect_statistics`), also when the
+database was at its revision already. The connection's own `analysis_limit` is read first, set to
+0 for the analysis and put back as it was in a `finally` (a connection that cannot put it back is
+dropped from the pool); a limit another part of the process set therefore neither samples this
+analysis nor is lost to the next user. A failure of any kind that SQLAlchemy raises, a
+`DatabaseError` included, is logged and does not fail the migrate. PostgreSQL and MariaDB are left
+to their own statistics.
+
+**Reason:** without a `sqlite_stat1` row SQLite rates an index by its leading equality columns
+alone. A later, wider index on `event` (`ix_event_project_kind_subject_seq`: project, kind,
+subject type, seq, subject id) has more of them than `ix_event_subject` (project, subject type,
+subject id, seq), so reads that name a kind and `subject_id IN (...)` went to it and walked
+every event of the kind: `swarm._durations` 147-659 → 14,092-22,350 steps at 500 closed cards,
+`export._withdrawn_by` 100 → 3,042 at 300 withdrawn requests, the jour fixe's `_redaction_line`
+23 → 817. With statistics the planner counts rows per equality and takes the subject index again.
+Every release runs `maity-hub migrate`, so the statistics are renewed when the schema changes,
+which is when a new index is likely to tip a plan.
+
+- **The analysis is not sampled.** `PRAGMA analysis_limit=1000` reads the first thousand entries
+  of each project in an index, and in `ix_event_subject` those are the messages with no subject
+  (null sorts first): any project with a thousand of them was rated by them alone, and the reads
+  stayed on the wide index, or moved to it from `ix_event_subject` where they had been right
+  without statistics (card results 129 → 306 steps, `probe._last_observed` 155 → 22,629,
+  the redaction's creation lookup 74 → 4,325, on 23,000 events with 2,000 such messages). Read in
+  full, the same reads take 4,346 (durations), 985 (withdrawn), 96, 95, 167 and 185 steps. A full
+  analysis of 2 million events (512 MB, four projects, half of them messages) took 1.3 s under the
+  write lock, against 0.12 s sampled.
+- **A statistic of `review_pr` is skewed the same way, and the read by it is told its index.**
+  The column is null on nearly every row, so with statistics the average rows per pull request is
+  the table's rows over the number of distinct pull requests plus one, and looks large. The read
+  of the results named by their pull request alone (`own_approvals._review_approvers`) was
+  skip-scanned through `ix_event_subject` for its `subject_id IS NULL` (74 → 18,374 steps at
+  2,000 messages without a subject); it no longer names that term in SQL and drops the rows
+  tied to a card in Python. That alone was not enough while the project had few distinct pull
+  requests: the planner then rated the project's messages by kind (`ix_event_project_kind_seq`)
+  cheaper than the pull request's own rows, 10,608 steps at seven pull requests and 50,632 at
+  two with 10,000 more messages, against 52 and 149 on `ix_event_review_pr`. The read is
+  built with `db.indexed_by`: on SQLite it renders `FROM event INDEXED BY ix_event_review_pr`, on
+  the other engines the plain table, the same statement and rows. `INDEXED BY` makes SQLite fail
+  when the index is missing; it exists from the revision that added `review_pr`, which the read
+  needs anyway. The plan test runs it with 20, 7 and 2 distinct pull requests and up to 11,500
+  messages without a subject, and the other reads of the test keep their index in each.
+- **A running hub keeps its old plans.** A connection that has the schema loaded does not see
+  statistics taken by another. A SQLite engine does not recycle its connections (`pool_recycle`
+  is set for the other engines only), so the hub is restarted after an upgrade, as it is for the
+  new schema; a hub not restarted keeps its plans until it is.
+- **A database that starts empty has none** until its next migrate: `ANALYZE` writes no row for
+  an empty table. The plans only differ once a log has grown, and a release comes by then.
+
+**Rejected alternatives:**
+- `PRAGMA analysis_limit`: see the first point. A larger limit only moves the cliff.
+- `PRAGMA optimize` (at hub start or after migrate): on the seeded log of this entry's
+  measurements, without statistics, it wrote the same rows as `ANALYZE` and had the same
+  skip-scan; on another table it may write other values, and it skips what it judges unchanged
+  later, so what it does depends on the statements run before it. The migrate is one fixed
+  moment that the operator already runs.
+- Hints in the three reads by subject (`INDEXED BY`, `+` on a column): SQLite-only syntax,
+  repeated at every read that will meet the next wide index; statistics settle those. The one
+  read whose statistic cannot be right, since `review_pr` is null on most rows, has the hint.
+- Editing `sqlite_stat1` by hand for `ix_event_review_pr` after the analysis: undone by the next
+  `ANALYZE` anyone runs, and invisible in the read that depends on it.
+- Dropping `project_id` and `kind` from the read, to leave the pull request's index the only
+  one with a usable term: moves the project's boundary of the approval path into Python.
+- A partial index on `review_pr IS NOT NULL`, to make its statistics honest: a migration and an
+  index MariaDB cannot have, for one read the statement above settles.
+- Dropping the wide index on SQLite: it serves the reads that name a kind and a subject type, and
+  the other engines need it.
+
 ## Concurrent writes touch rows in one order, and a deadlock is run again a few times
 
 **Id:** 308ec265-2ca6-463a-9006-6d149c5b0b79
@@ -591,9 +668,10 @@ a pull request would not see, a key built from nothing) and change no behaviour 
   That error is not lost: the read then finds no row, the second attempt meets it again, and
   "vanished twice" raises. It is not a regression of #2543 (the seven copies caught it the same
   way) and it fails closed, so narrowing the catch was judged not worth changing.
-- **The landing lock reads the settings row twice:** `landing.lock` now reads through
-  `db.ensure_row`, which inserts and then reads, where the lock it calls next reads again. One more
-  read of a one-row settings table, not a regression, so it stays.
+- **The landing lock reads the settings row twice:** `landing.lock` takes the row with a locked
+  read (through `db.ensure_row`, which inserts and then reads it locked), and the route then reads
+  the settings again through `landing.stored` after the lock. One more read of a one-row settings
+  table, not a regression, so it stays.
 
 ## A transaction that only reads takes no write lock on SQLite
 
@@ -1595,6 +1673,63 @@ grows with the instance's history, where nobody measures it before the deploy.
 - A temporary table of humans and languages joined once per table: the same bound, but more statements and a table to clean up.
 - An index on `created_by` / `subagents_by` for the loop: it makes the loop cheaper, not bounded, and keeps an index only
   this migration needs.
+
+## "Last delivered" lives in two pairs of columns and a card's last head in a column of its own; its fill reads the events once in Python
+
+**Id:** 8917fab9-b6d2-46ba-ac37-0b7da7bdb587
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-y4dvapb4yte2 (the build of docs/api.md §6.2, "Last delivered"); the contract review's note nte-atjd20rkaer8 on tsk-8m07zp90vpp5 (the fill seeds each card's head); `maity_hub.delivered`, migration `20261210113135_last_delivered`, `hub/tests/test_last_delivered.py`
+**Revisit when:** a backfill helper that carries a running value across rows on every supported engine exists; the events of the three kinds grow to where one ordered read of them is measured as too slow for a deploy; or the card's checkpoint becomes a table of its own rows
+**See:** https://github.com/oliver-zehentleitner/maity — 3b9d5cda-fd2f-4ff2-aca5-fe3b73b3bc0a — as of 2026-12-10
+**See:** persistence.md#a-migrations-backfill-is-a-fixed-number-of-set-based-statements-never-a-loop-over-humans — 319da070-d55d-4e2f-a59e-2b74e94423df — as of 2026-12-10
+
+The contract stores the value per (instance, membership) and per membership. So `instance_attachment` and `membership`
+each get `last_delivered_at` and `last_delivered_kind`. `delivered.record` writes both by key in the accepting write's
+transaction, the attachment first and then the membership, the order authentication writes them (308ec265). A bridge's
+call writes the membership only. A write never moves a stored value back, since two replicas' clocks may differ. The
+member's value is read from its own row and never taken as a maximum over the attachments at read time: a bridge's
+delivery has no attachment, and ended attachments would have to be read too.
+
+**Known limit:** on a substitute's first touch of a card it was handed (§6.12), `cover.touch` writes
+the card before `delivered.record` writes the attachment and the membership, in both the checkpoint
+and the report. That is the opposite of authentication's order (membership, then cards). Both
+routes hold the project lock, and a deadlock between them and a concurrent call's side effects is
+run again by `db.retrying` (308ec265). The order was left as it is after the review of #2585
+(maity-review-agy-004, P3), rather than moving the write. In the report, `cover.touch` stands before
+six refusals: the delivery would have to be written before those refusals and rely on the rollback
+to undo it. That is not a one-line move, and the case is rare.
+
+The card's last non-null checkpoint `head` is `card.checkpoint_head`, a column of its own. The `checkpoint` JSON is not
+the place: a checkpoint without a head overwrites it whole, and the card read serves it, while the contract wants the
+head shown in no view.
+
+The migration's fill does not follow 319da070's "set-based statements". It reads the unredacted `task_reported`,
+`task_checkpoint` and `message` events once, in `seq` order, a batch at a time. The messages are cut first by a
+`LIKE '%review_result%'` on the payload's text, and the payload's `type` decides. It computes the values in Python
+and writes them in at most three executemany calls by key (membership, attachment, card), each one keyed `UPDATE`
+per result row. Streaming bounds the fetch size, but the maps and parameter lists grow with the distinct members,
+instances and cards. The work grows with those events, read once, and with the rows written, each found by its key.
+The migration test counts the batched calls; it does not measure deploy time or peak memory. A card's seeded head is the `head` of its stored `checkpoint` where that has one: it is
+the card's own last checkpoint, which no redaction or retention touched. Otherwise it is the last non-null head among
+its kept checkpoint events.
+
+**Reason:** whether a checkpoint counts depends on a running value, the card's last non-null head before it. In SQL
+that is a window over a card's checkpoints that skips nulls (`LAG … IGNORE NULLS`), which SQLite and MariaDB do not
+have. The head also sits on a JSON path that every engine spells differently. 319da070's concern was work that grows
+with humans × rows. One ordered pass over the events and keyed writes do not grow that way.
+
+**Rejected alternatives:**
+- A set-based fill per engine (a recursive CTE, or a correlated subquery for the previous non-null head per event):
+  three dialects to keep and test, and the correlated form is quadratic in a card's checkpoints.
+- Seeding a card's head from the events alone: a redacted or no-longer-kept last checkpoint would leave an older head,
+  and the next checkpoint with the card's current head would count as new.
+- A `last_head` key inside `card.checkpoint`: it would be served with the card and lost to the next checkpoint
+  without a head.
+- The member's value as the maximum over its attachments at read time: a bridge's deliveries have no attachment.
+
+The evidence is the implementer's reading (inferred): the lead asked for the build, not for these choices.
 
 ## On PostgreSQL a migration run stays one transaction and is run again after a deadlock or a lock timeout
 

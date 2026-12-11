@@ -34,7 +34,7 @@ def login_of(token: str) -> str:
     if not token.startswith(FINE_GRAINED):
         raise invalid({"token": "classic_token"}, "only a fine-grained token is taken")
     try:
-        user = github_app._call("/user", f"Bearer {token}")
+        user = github_app.GitHubApp.user(token)
     except forge.ForgeUnavailableError as error:
         if error.status in (401, 403) and not error.rate_limited:
             raise invalid({"token": "rejected"}, "the forge refused the token") from None

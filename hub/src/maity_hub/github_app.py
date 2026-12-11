@@ -5,20 +5,19 @@ The operator registers one App and sets five values in the environment, all or n
 The private key and the client secret come from a Secret: never logged, never in a
 `repr`, never in an answer. The App's token (a JWT signed with the key) and the
 installation tokens live in memory only. An installation token is kept until five
-minutes before it expires, then minted again. Requests go through the forge's opener,
-which follows no redirect (§11.4).
+minutes before it expires, then minted again. Requests go through the forge's one
+transport (`forge.request`), which follows no redirect and counts every call of the API
+against its source's budget (§11.4): an installation or user token's own, the App's own
+for its JWT (`GitHubApp.source`).
 """
 
 from __future__ import annotations
 
-import http.client
 import json
 import re
 import threading
 import time
-import urllib.error
 import urllib.parse
-import urllib.request
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
@@ -80,6 +79,21 @@ class GitHubApp:
         signature = key.sign(signing_input, padding.PKCS1v15(), hashes.SHA256())
         return signing_input.decode() + "." + b64url.encode(signature)
 
+    @property
+    def source(self) -> str:
+        """The budget of the App's own calls with its JWT (§11.4): one per App, as the forge
+        keeps one limit per App for them. A JWT is signed anew for every call, so its digest
+        would name a new budget each time; this one is the digest of the App's id under a
+        prefix (`forge.app_source_of`) that no `source_of` of any credential has. It is not the
+        budget of any installation token, so a spent JWT budget holds no probe read."""
+        return forge.app_source_of(self.app_id)
+
+    @staticmethod
+    def user(token: str) -> Any | None:
+        """`GET /user` with a user's token (an OAuth user token, an owner's fine-grained
+        token), against that token's own budget (`forge.source_of`); None for a `404`."""
+        return _call("/user", token, forge.source_of(token))
+
     # --- the App's reads (with its JWT) --------------------------------------------------
 
     def installation(self, installation_id: int) -> dict[str, Any] | None:
@@ -88,7 +102,7 @@ class GitHubApp:
         numeric `id` and `account.id`, or without a non-empty `account.login` and
         `account.type`, is no answer (`ForgeUnavailableError`): the account check and the
         owner check compare these, and a missing one must never read as a match or a "no"."""
-        found = _call(f"/app/installations/{installation_id}", f"Bearer {self.jwt()}")
+        found = _call(f"/app/installations/{installation_id}", self.jwt(), self.source)
         if found is None:
             return None
         account = found.get("account") if isinstance(found, dict) else None
@@ -110,7 +124,7 @@ class GitHubApp:
     def installation_of(self, repository: str) -> int | None:
         """The App's installation that includes `owner/name`, or None (§11.4: the only
         one ever tried for that repository)."""
-        found = _call(f"/repos/{repository}/installation", f"Bearer {self.jwt()}")
+        found = _call(f"/repos/{repository}/installation", self.jwt(), self.source)
         if found is None:
             return None
         if not isinstance(found, dict) or not is_id(found.get("id")):
@@ -133,17 +147,19 @@ class GitHubApp:
         body = urllib.parse.urlencode(
             {"client_id": self.client_id, "client_secret": self.client_secret, "code": code}
         ).encode()
-        request = urllib.request.Request(
-            f"https://{OAUTH_HOST}/login/oauth/access_token", data=body
+        answer = forge.request(
+            "/login/oauth/access_token",
+            host=OAUTH_HOST,
+            authorization=None,
+            source=None,  # no read of the API: no budget of one (`forge.request`)
+            data=body,
+            accept="application/json",
         )
-        request.add_header("Accept", "application/json")
-        request.add_header("User-Agent", "maity-hub")
-        answer = _open(request)
         token = answer.get("access_token") if isinstance(answer, dict) else None
         if not isinstance(token, str) or not token:
             raise forge.ForgeUnavailableError("the forge exchanged no user token")
         try:
-            user = _call("/user", f"Bearer {token}")
+            user = GitHubApp.user(token)
             if not isinstance(user, dict) or not is_id(user.get("id")):
                 raise forge.ForgeUnavailableError("the forge answered no user")
             if not is_name(user.get("login")):
@@ -151,7 +167,7 @@ class GitHubApp:
             found: dict[str, Any] = {"id": user["id"], "login": user["login"]}
             if organisation is not None:
                 path = f"/user/memberships/orgs/{urllib.parse.quote(organisation, safe='')}"
-                found["membership"] = membership_of(_call(path, f"Bearer {token}"))
+                found["membership"] = membership_of(_call(path, token, forge.source_of(token)))
         finally:
             del token
         return found
@@ -160,7 +176,9 @@ class GitHubApp:
 
     def user_login(self, installation_token: str, user_id: int) -> str | None:
         """The forge user's current login by their id (`GET /user/{id}`), None for a `404`."""
-        found = _call(f"/user/{int(user_id)}", f"Bearer {installation_token}")
+        found = _call(
+            f"/user/{int(user_id)}", installation_token, forge.source_of(installation_token)
+        )
         if found is None:
             return None
         if not isinstance(found, dict) or not is_name(found.get("login")):
@@ -177,7 +195,11 @@ class GitHubApp:
         org = urllib.parse.quote(organisation, safe="")
         user = urllib.parse.quote(username, safe="")
         return membership_of(
-            _call(f"/orgs/{org}/memberships/{user}", f"Bearer {installation_token}")
+            _call(
+                f"/orgs/{org}/memberships/{user}",
+                installation_token,
+                forge.source_of(installation_token),
+            )
         )
 
     # --- installation tokens (memory only) -----------------------------------------------
@@ -196,7 +218,8 @@ class GitHubApp:
         try:
             minted = _call(
                 f"/app/installations/{installation_id}/access_tokens",
-                f"Bearer {self.jwt()}",
+                self.jwt(),
+                self.source,
                 post=True,
             )
         except forge.ForgeUnavailableError as error:
@@ -216,10 +239,8 @@ class GitHubApp:
 
     def repositories(self, installation_id: int, limit: int = 100) -> list[str]:
         """At most `limit` full names the installation covers, read with its token."""
-        found = _call(
-            f"/installation/repositories?per_page={limit}",
-            f"Bearer {self.token(installation_id)}",
-        )
+        token = self.token(installation_id)
+        found = _call(f"/installation/repositories?per_page={limit}", token, forge.source_of(token))
         repos = found.get("repositories") if isinstance(found, dict) else None
         if not isinstance(repos, list):
             return []
@@ -331,37 +352,14 @@ def _expiry(value: Any) -> float | None:
         return None
 
 
-def _call(path: str, authorization: str, post: bool = False) -> Any | None:
-    """A read on the forge API with the given credential; None for a 404."""
+def _call(path: str, token: str, source: str, post: bool = False) -> Any | None:
+    """A call on the forge API with `token` as the bearer, counted against `source` (§11.4);
+    None for a 404. Through `forge.request`, the hub's one transport."""
     forge.repository_checked(path)
-    request = urllib.request.Request(
-        f"https://{forge.API_HOST}{path}",
+    return forge.request(
+        path,
+        authorization=f"Bearer {token}",
+        source=source,
         data=b"" if post else None,
         method="POST" if post else "GET",
     )
-    request.add_header("Accept", "application/vnd.github+json")
-    request.add_header("X-GitHub-Api-Version", "2022-11-28")
-    request.add_header("Authorization", authorization)
-    request.add_header("User-Agent", "maity-hub")
-    return _open(request)
-
-
-def _open(request: urllib.request.Request) -> Any | None:
-    try:
-        with forge.bounded(), forge._opener.open(request, timeout=forge.TIMEOUT) as response:
-            return forge.json_answer(response)
-    except urllib.error.HTTPError as error:
-        if error.code == 404:
-            return None
-        headers: Any = error.headers or {}
-        limited = error.code in (403, 429) and (
-            headers.get("X-RateLimit-Remaining") == "0" or "Retry-After" in headers
-        )
-        raise forge.ForgeUnavailableError(
-            f"the forge answered {error.code}", error.code, rate_limited=limited
-        ) from None
-    except (OSError, ValueError, http.client.HTTPException) as error:
-        # Never the error text: it may quote the request, and the request carries a secret.
-        raise forge.ForgeUnavailableError(
-            f"the forge did not answer: {type(error).__name__}"
-        ) from None
