@@ -331,7 +331,7 @@ def _record(engine: Engine, owner: Any, agent: Any, kind: str) -> None:
             "placement_id": "plc-x",
             "generation": 1,
             "agent_id": agent.id,
-            "runner_id": None,
+            "runner_id": "rnr-gone",  # a runner no longer there reads as its id
         },
     }[kind]
     with engine.begin() as conn:
@@ -370,3 +370,72 @@ def test_the_security_mode_off_mails_none_and_the_bell_still_lists_it(
     run(migrated)
     assert notifications(migrated) == []
     assert len(security(owner)) == 1  # the bell lists it whatever the mail mode
+
+
+# --- the pinned block, the export, an organisation's invitation (review of #2582) ---------
+
+
+def test_records_that_no_longer_reach_the_human_take_no_place_in_the_pinned_block(
+    make_client: ClientFactory, migrated: Engine, at: Any
+) -> None:
+    owner, _ = setup(make_client, migrated)
+    with migrated.begin() as conn:
+        records.write(conn, owner.id, "second_factor_changed", {"change": "disabled", "by": "x"})
+    at(minutes=1)
+    gone = {"project_id": "prj-gone", "member_id": "agt-x", "old": None, "new": "admin"}
+    with migrated.begin() as conn:
+        for _ in range(60):  # newer than the alert, and more than the block's 50
+            records.write(conn, owner.id, security_events.TRUST_RAISED, gone)
+    answer = owner.get("/me/notifications").json()
+    assert [i["title"] for i in answer["pinned"]] == ["Two-factor sign-in turned off"]
+    assert answer["counts"]["security"] == 1
+
+
+def _export(who: flow.Human) -> dict[str, dict[str, Any]]:
+    from maity_hub.routes import me
+
+    me.EXPORTS.reset()
+    response = who.get("/me/export")
+    assert response.status_code == 200, response.text
+    return {r["type"]: r["data"] for r in response.json()["account_records"]}
+
+
+def test_the_export_names_nobody_elses_member_and_follows_the_recipient_rule(
+    make_client: ClientFactory, migrated: Engine, at: Any
+) -> None:
+    owner, agent = setup(make_client, migrated)
+    other = co_owner(make_client, migrated)
+    assert owner.patch(f"{M}/members/{agent.id}", {"trust": "admin"}).status_code == 200
+    shown = _export(other)[security_events.TRUST_RAISED]
+    assert shown == {"project_id": project_id(migrated), "old": "member", "new": "admin"}
+    # demoted, the export drops it as the bell does
+    assert owner.patch(f"{M}/members/{other.id}", {"trust": "member"}).status_code == 200
+    assert security_events.TRUST_RAISED not in _export(other)
+
+
+def test_an_organisation_owner_by_invitation_is_told_to_the_projects_other_owners(
+    make_client: ClientFactory, migrated: Engine
+) -> None:
+    from tests.test_orgs import make_org
+
+    owner = flow.human(make_client, migrated)
+    make_org(owner)
+    made = owner.post("/projects", {"slug": "shop", "name": "Shop", "owner": "oz-team"})
+    assert made.status_code in (200, 201), made.text
+    other = flow.human(make_client, migrated, "grace")
+    shop = project_id(migrated, "shop")
+    factory.membership(migrated, shop, role="coder", trust="owner", human_id=other.id)
+    guest = flow.human(make_client, migrated, "guest")
+    invited = owner.post("/orgs/oz-team/members/invitations", {"handle": "guest", "role": "owner"})
+    assert invited.status_code == 202, invited.text
+    [pending] = guest.get("/requests").json()["items"]
+    assert guest.post(f"/requests/{pending['id']}/answer", {"reply_id": "go"}).status_code == 200
+    [data] = records_of(migrated, other.id, security_events.TRUST_RAISED)
+    assert (data["project_id"], data["member_id"], data["new"], data["by"]) == (
+        shop,
+        guest.id,
+        "owner",
+        owner.id,
+    )
+    assert records_of(migrated, owner.id, security_events.TRUST_RAISED) == []  # the inviter
+    assert records_of(migrated, guest.id, security_events.TRUST_RAISED) == []  # the invited

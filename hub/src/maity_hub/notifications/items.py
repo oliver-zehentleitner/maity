@@ -570,20 +570,25 @@ def count_items(conn: Connection, where: Scope) -> list[Item]:
 def pinned(conn: Connection, where: Scope, limit: int) -> list[Item]:
     """The newest `limit` unread security items of the human, of every kind and any age
     while their record lives (§18.2 "Pinned"). They come from account records alone, so no
-    project's events are read. The limit is taken in SQL, so the rows that never become an
-    item (`records_without_item`) are left out there: otherwise they take places, and an
-    older alert drops out of the block while it is still counted in `counts.security`."""
+    project's events are read. The rows that never become an item (`records_without_item`)
+    are left out in SQL; a security event of a project whose human is no longer its
+    recipient (`security_events.still_for`) can only be told apart in Python, so the rows are
+    read in chunks until `limit` items are found or none are left: otherwise such a record
+    takes a place, and an older alert drops out of the block while it is still counted in
+    `counts.security`."""
     now = clock.now()
     c = t.account_record.c
-    rows = conn.execute(
-        _record_rows(where, now, records.SECURITY)
-        .where(c.read_at.is_(None), ~records_without_item())
-        .order_by(c.at.desc(), c.n.desc())
-        .limit(limit)
-    ).all()
-    found = [i for i in _record_items(conn, where, now, rows) if i.kind == "security"]
-    found.sort(key=lambda item: item.order, reverse=True)
-    return found
+
+    def read(beyond: tuple[Any, ...], sort: tuple[Any, ...], size: int) -> Sequence[Any]:
+        query = _record_rows(where, now, records.SECURITY).where(
+            c.read_at.is_(None), ~records_without_item(), *beyond
+        )
+        return conn.execute(query.order_by(*sort).limit(size)).all()
+
+    def take(rows: Sequence[Any]) -> list[Item]:
+        return [i for i in _record_items(conn, where, now, rows) if i.kind == "security"]
+
+    return _chunked(c.at, c.n, read, take, limit, True, max(limit, 1))
 
 
 def records_without_item() -> Any:
@@ -1205,7 +1210,9 @@ def _project_security_item(
     )
     agent_id = data.get("agent_id")
     agent = _handle(conn, agent_id) if isinstance(agent_id, str) else None
-    target: dict[str, str] = {"type": "agents"}
+    target: dict[str, str] = (
+        {"type": "agents", "id": agent_id} if isinstance(agent_id, str) else {"type": "agents"}
+    )
     route = f"/agents/{agent_id}" if isinstance(agent_id, str) else "/agents"
     if row.type == security_events.LEAKED and not agent_id:
         title = where.say("leaked_runner", runner=runner_name or runner_id)
@@ -1216,7 +1223,7 @@ def _project_security_item(
         title = where.say(
             "sandbox_off",
             agent=agent or data.get("placement_id"),
-            runner=runner_name or runner_id,
+            runner=runner_name or runner_id or "-",
         )
     elif row.type == security_events.TRUST_RAISED:
         member = str(data.get("member_id") or "")

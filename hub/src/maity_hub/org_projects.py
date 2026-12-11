@@ -60,10 +60,20 @@ def _membership(conn: Connection, project_id: str, human_id: str) -> Any:
     ).first()
 
 
-def keep_owner(conn: Connection, project: Any, human_id: str, by: str | None = None) -> None:
+def keep_owner(
+    conn: Connection,
+    project: Any,
+    human_id: str,
+    by: str | None = None,
+    *,
+    raised_by: str | None = None,
+) -> None:
     """Make `human_id`, an owner of the project's organisation, a member with trust `owner`.
     `by`: the human whose call made it, named when it lets them into the project's
-    restricted-access set (§6.1, §6.4); the owner themselves when not given."""
+    restricted-access set (§6.1, §6.4); the owner themselves when not given. `raised_by`:
+    who made them an owner, for the project's other owners (§18.1, `_told`), when that is not
+    `by` (an organisation invitation, accepted by the invited human, sent by its inviter)."""
+    raised_by = raised_by or by
     lock_project(conn, project.id)
     found = _membership(conn, project.id, human_id)
     now = clock.now()
@@ -99,7 +109,7 @@ def keep_owner(conn: Connection, project: Any, human_id: str, by: str | None = N
             subject=("member", human_id),
         )
         _entered(conn, project, in_set_before, "joined", by or human_id)
-        _told(conn, project, row, None, by)
+        _told(conn, project, row, None, raised_by)
         from maity_hub import invitations
 
         # A member now: their open invitations by handle to it end (§3.4).
@@ -120,7 +130,7 @@ def keep_owner(conn: Connection, project: Any, human_id: str, by: str | None = N
     _announce(conn, project, found.id, human_id)
     _entered(conn, project, in_set_before, "trust_raised", by or human_id)
     raised = conn.execute(select(t.membership).where(t.membership.c.id == found.id)).one()
-    _told(conn, project, raised, found.trust, by)
+    _told(conn, project, raised, found.trust, raised_by)
 
 
 def _told(conn: Connection, project: Any, row: Any, old: str | None, by: str | None) -> None:
@@ -181,11 +191,19 @@ def _announce(conn: Connection, project: Any, membership_id: int, human_id: str)
     )
 
 
-def keep_in_all(conn: Connection, org_id: str, human_id: str, by: str | None = None) -> None:
+def keep_in_all(
+    conn: Connection,
+    org_id: str,
+    human_id: str,
+    by: str | None = None,
+    *,
+    raised_by: str | None = None,
+) -> None:
     """A human became an owner of the organisation: every project it owns now. `by`: who
-    promoted them, the human themselves for an invitation's `go` (§6.4)."""
+    promoted them, the human themselves for an invitation's `go` (§6.4); `raised_by`: the
+    invitation's sender, who is told nothing and whose raise the other owners hear of (§18.1)."""
     for project in projects_of(conn, org_id):
-        keep_owner(conn, project, human_id, by)
+        keep_owner(conn, project, human_id, by, raised_by=raised_by)
 
 
 def release_in_all(conn: Connection, org_id: str, human_id: str) -> None:

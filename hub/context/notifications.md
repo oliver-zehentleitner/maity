@@ -2004,7 +2004,7 @@ listed only while the request is addressed to the human, who reads that status i
 **Status:** active
 **Evidence:** confirmed
 **Source:** the owner's decision of 2026-12-05 (req-9nefnrjmvmcf, step 1 of unattended anomaly monitoring) and the lead's go on the contract wording with its seven points, 2026-12-09, card tsk-zc7nv7c3faa9; contract `docs/api.md` §18.1 ("Security events of a project"), §16.2, §18.4, §18.5
-**See:** notifications.md#a-mail-from-the-hub-carries-only-the-hubs-links-security-mail-has-its-own-budget-and-a-watch-is-never-visible-to-others — 0f0fb324-e995-42b3-88d3-33063e32918c — as of 2026-12-09
+**See:** https://github.com/oliver-zehentleitner/maity — 0f0fb324-e995-42b3-88d3-33063e32918c — as of 2026-12-09
 **Revisit when:** a second step of anomaly monitoring adds kinds, a runner's owner and its agents' owner differ in practice, or project owners ask to hear of leaks of agents they do not own
 
 Four things that mostly happen with no human at hand become `security` items
@@ -2017,10 +2017,10 @@ change, one per human, never to the human who made it, never to an agent:
   event and get no record.
 - `trust_raised`: a trust moved up to `admin` or `owner`, or a membership starting with one (the
   members PATCH, a join, an invitation by a project, an organisation's owner made an owner of its
-  projects by someone); every human with trust `owner` in the project and, for an agent, its
-  profile's owner, never the one who made or approved it, nor the human whose trust it is. The
-  owners an organisation gives a project at its creation or by the hub's own step are not told:
-  nobody raised them.
+  projects by someone, its invitation's sender included); every human with trust `owner` in the
+  project and, for an agent, its profile's owner, never the one who made or approved it, nor the
+  human whose trust it is. The owners an organisation gives a project at its creation or by the
+  hub's own step are not told: nobody raised them.
 - `policy_changed_by_agent`: a `policy_changed` whose actor is an agent, read where every policy
   change passes (`rules.bump`); the project's owners. The record names the fields, not values.
 - `sandbox_unavailable`: a current `running` report with that detail (`placements.report`); the
@@ -2037,8 +2037,16 @@ security budget is separate so that churn others can cause does not crowd out th
 protect the account (0f0fb324); these events are caused by members, agents and runners, so in
 that budget they would be exactly that churn.
 
-**Known limit:** the pinned block takes its `limit` in SQL, and `still_for` runs after it, so an
-item that dropped out takes a place of the 50 until its record expires.
+The pinned block reads its records in chunks until 50 items pass `still_for` or none are left
+(`items.pinned` through `_chunked`): taken in SQL before that rule, as first built, records that no
+longer reach the human held the places, and older alerts, account takeovers among them, dropped
+out of the block for up to 90 days while `counts.security` still counted them (review of #2582).
+The export applies the same rule, and names no `member_id`: whose trust was raised is another
+person's id (§2.9).
+
+A leak writes its records only for a revocation the call made itself (`revoke` returns True), so
+two concurrent leaks of one credential tell its owner once, and in the order of the owners' ids,
+since each record locks its human's row.
 
 **Reason:** security events landed only in the project's feed, where nobody looks unattended.
 Account records, not event items, because the agent's owner may be no member of the project

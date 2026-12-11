@@ -113,6 +113,7 @@ def trust_raised(
     told, nor the human whose trust it is."""
     if not raised(old, membership.trust):
         return
+    by = list(by)  # read twice below: a generator would be spent by the first
     member_id = membership.agent_id or membership.human_id
     left_out = {p for p in by if p} | {membership.human_id}
     told = [*project_owners(conn, project_id), agent_owner(conn, membership.agent_id)]

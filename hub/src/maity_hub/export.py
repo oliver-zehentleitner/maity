@@ -47,6 +47,7 @@ from maity_hub.access import Membership
 from maity_hub.auth import second_factor
 from maity_hub.chunks import chunks
 from maity_hub.notifications import preferences as notification_preferences
+from maity_hub.notifications import records, security_events
 from maity_hub.views import git_identity, principal_ids, ts
 
 FORMAT = 1
@@ -629,9 +630,11 @@ _RECORD_FIELDS: dict[str, tuple[str, ...]] = {
     "agents_not_listening": ("instances", "holding"),
     # The security events of a project (notifications/security_events.py): ids of the
     # account's own agent, runner or credential, and the project; never `by` or `actor`, who
-    # made a change, nor `projects`, which no reference rule above covers.
+    # made a change, nor `member_id`, whose trust was raised (another person's id), nor
+    # `projects`, which no reference rule above covers. They are in the export only while the
+    # account is still their recipient, as in the bell (`kept`).
     "credential_leaked": ("credential_id", "agent_id", "runner_id"),
-    "trust_raised": ("project_id", "member_id", "old", "new"),
+    "trust_raised": ("project_id", "old", "new"),
     "policy_changed_by_agent": ("project_id", "seq", "fields"),
     "sandbox_unavailable": ("project_id", "placement_id", "generation", "agent_id", "runner_id"),
 }
@@ -661,6 +664,10 @@ def _account_records(
             data = row.data if isinstance(row.data, dict) else {}
             mine = readers.get(str(data.get("project_id")))
             return mine is not None and notices.reads(mine, data.get("seq"))
+        if row.type in records.PROJECT_SECURITY:
+            # Only while the account is still what made it a recipient, as the bell lists it.
+            data = row.data if isinstance(row.data, dict) else {}
+            return security_events.still_for(conn, human_id, row.type, data)
         return True
 
     c = t.account_record.c
