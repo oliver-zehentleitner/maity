@@ -175,10 +175,11 @@ def _deliver(
             # It carries a project they left (§18.5); its subject may name that project's text.
             _finish(conn, row.id, "dropped", forget_subject=True)
             return 0
-        if recorded and _security_ended(conn, row.human_id, marks):
-            # A security event of a project it carries no longer reaches the human (demoted, or
-            # no longer the agent's owner, §18.1), as the bell no longer lists it: the items go
-            # back to the mailer, which mails the others again without it.
+        if recorded and _records_ended(conn, row.human_id, marks):
+            # A record it carries is gone (`retention`), or a security event of a project it
+            # carries no longer reaches the human (demoted, or no longer the agent's owner,
+            # §18.1), as the bell no longer lists it: the items go back to the mailer, which
+            # mails the others again without it.
             _finish(conn, row.id, "dropped", forget_subject=True)
             quotes.give_back(conn, row.human_id, marks)
             return 0
@@ -363,20 +364,29 @@ def _record_numbers(marks: dict[str, Any]) -> set[int]:
     return {int(k[2:]) for k in keys if k.startswith("r:") and k[2:].isdigit()}
 
 
-def _security_ended(conn: Connection, human_id: str, marks: dict[str, Any]) -> bool:
-    """Whether the mail carries a security event of a project whose human is no longer what
-    made them its recipient (`security_events.still_for`), read as the bell reads it."""
+def _records_ended(conn: Connection, human_id: str, marks: dict[str, Any]) -> bool:
+    """Whether a record the mail carries is gone, or is a security event of a project whose
+    human is no longer what made them its recipient (`security_events.still_for`), read as the
+    bell reads it. Every record the mail names must still be the human's: one deleted since
+    (`retention`, while the mail waited for its budget) is evidence missing, and fails closed
+    as a quote whose rows are gone does (`quotes.changed`), whatever the other records."""
     from maity_hub.notifications import security_events
 
     c = t.account_record.c
+    expected = _record_numbers(marks)
+    rows = [
+        row
+        for part in chunks(sorted(expected))
+        for row in conn.execute(
+            select(c.n, c.type, c.data).where(c.human_id == human_id, c.n.in_(part))
+        )
+    ]
+    if {int(row.n) for row in rows} != expected:
+        return True
     found = [
         (row.type, row.data if isinstance(row.data, dict) else {})
-        for part in chunks(sorted(_record_numbers(marks)))
-        for row in conn.execute(
-            select(c.type, c.data).where(
-                c.human_id == human_id, c.n.in_(part), c.type.in_(records.PROJECT_SECURITY)
-            )
-        )
+        for row in rows
+        if row.type in records.PROJECT_SECURITY
     ]
     if not found:
         return False

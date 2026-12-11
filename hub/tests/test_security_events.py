@@ -449,9 +449,11 @@ def test_an_organisation_owner_is_told_after_every_project_is_locked(
     make_client: ClientFactory, migrated: Engine, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The hub locks projects before humans: made an owner of an organisation with two
-    projects, every project is locked before any recipient's human row (`records.write`), and
-    those are locked in the order of their ids, not project by project."""
-    from maity_hub import org_projects
+    projects, every project is locked before any human row, and each human row is first
+    locked in the order of their ids, not project by project: the recipients'
+    (`records.write`) and the incoming owner's, whose start tabs are written while their
+    membership is made (`start_tabs.membership_made`), alike."""
+    from maity_hub import org_projects, start_tabs
     from tests.test_orgs import make_org
 
     owner = flow.human(make_client, migrated)
@@ -459,19 +461,24 @@ def test_an_organisation_owner_is_told_after_every_project_is_locked(
     for slug in ("shop", "store"):
         made = owner.post("/projects", {"slug": slug, "name": slug, "owner": "oz-team"})
         assert made.status_code in (200, 201), made.text
-    told = [flow.human(make_client, migrated, h) for h in ("grace", "heidi")]
+    people = [flow.human(make_client, migrated, h) for h in ("grace", "heidi", "ivan")]
+    # The invited one has the highest id: a lock of their row taken while their first
+    # membership is made, ahead of the recipients', is out of order whatever ids are drawn.
+    *told, guest = sorted(people, key=lambda h: h.id)
     for slug in ("shop", "store"):
         for human in told:
             factory.membership(
                 migrated, project_id(migrated, slug), role="coder", trust="owner", human_id=human.id
             )
-    guest = flow.human(make_client, migrated, "guest")
-    invited = owner.post("/orgs/oz-team/members/invitations", {"handle": "guest", "role": "owner"})
+    invited = owner.post(
+        "/orgs/oz-team/members/invitations", {"handle": guest.handle, "role": "owner"}
+    )
     assert invited.status_code == 202, invited.text
     [pending] = guest.get("/requests").json()["items"]
 
     locks: list[tuple[str, str]] = []
     project_lock, human_lock = events.lock_project, records.lock_human
+    tabs_lock = start_tabs.membership_made
 
     def locking_project(conn: Any, key: str) -> Any:
         locks.append(("project", key))
@@ -481,19 +488,30 @@ def test_an_organisation_owner_is_told_after_every_project_is_locked(
         locks.append(("human", key))
         human_lock(conn, key)
 
+    def locking_tabs(conn: Any, key: str, project: str) -> None:
+        locks.append(("human", key))  # its `SELECT … FOR UPDATE` of the human's row
+        tabs_lock(conn, key, project)
+
     monkeypatch.setattr(events, "lock_project", locking_project)
     monkeypatch.setattr(org_projects, "lock_project", locking_project)
     monkeypatch.setattr(records, "lock_human", locking_human)
+    monkeypatch.setattr(start_tabs, "membership_made", locking_tabs)
     assert guest.post(f"/requests/{pending['id']}/answer", {"reply_id": "go"}).status_code == 200
     projects = {project_id(migrated, s) for s in ("shop", "store")}
-    told_ids = {h.id for h in told}
-    recipients = [i for i, (kind, key) in enumerate(locks) if kind == "human" and key in told_ids]
-    first, last = min(recipients), max(recipients)
-    # both projects locked before the first recipient, and none between the recipients
-    assert {key for kind, key in locks[:first] if kind == "project"} >= projects, locks
-    assert not [key for kind, key in locks[first:last] if kind == "project"], locks
-    in_order = [locks[i][1] for i in recipients]
+    # From the first lock of one of the organisation's projects on: both projects before any
+    # human, no project but those (held already) after, and every human first locked in
+    # ascending order of ids, the incoming owner among them.
+    start = next(i for i, (kind, key) in enumerate(locks) if kind == "project" and key in projects)
+    tail = locks[start:]
+    first_human = next(i for i, (kind, _) in enumerate(tail) if kind == "human")
+    assert {key for kind, key in tail[:first_human] if kind == "project"} >= projects, locks
+    assert {key for kind, key in tail[first_human:] if kind == "project"} <= projects, locks
+    in_order: list[str] = []
+    for kind, key in tail:
+        if kind == "human" and key not in in_order:
+            in_order.append(key)
     assert in_order == sorted(in_order), locks
+    assert {guest.id, *(h.id for h in told)} <= set(in_order), locks
     for human in told:
         assert len(records_of(migrated, human.id, security_events.TRUST_RAISED)) == 2
 
@@ -582,3 +600,48 @@ def test_a_queued_mail_of_an_event_that_no_longer_reaches_the_human_goes_back(
     at(minutes=10)
     run(migrated)
     assert notifications(migrated) == []  # not mailed again, nor rebuilt without it
+
+
+@pytest.mark.parametrize("mixed", [False, True])
+def test_a_queued_mail_whose_record_is_gone_is_not_sent(
+    make_client: ClientFactory, migrated: Engine, at: Any, mixed: bool
+) -> None:
+    """Retention may delete a record while its mail waits: a mail whose records cannot all be
+    found again is not sent, even when the records left would pass, and its items go back to
+    the mailer, which mails what is still there (`mixed`) and nothing that is gone."""
+    from maity_hub.notifications import quotes
+    from tests.test_mail_quotes import _deliver, _sent_marks
+
+    owner, _ = setup(make_client, migrated)
+    pid = project_id(migrated)
+    handles = ["grace", "heidi"] if mixed else ["grace"]
+    others = [co_owner(make_client, migrated, h) for h in handles]
+    numbers = []
+    with migrated.begin() as conn:
+        for other in others:
+            raised = {
+                "project_id": pid,
+                "member_id": other.id,
+                "old": "member",
+                "new": "owner",
+                "by": None,
+            }
+            numbers.append(records.write(conn, owner.id, security_events.TRUST_RAISED, raised))
+    at(minutes=3)
+    run(migrated)
+    [mail] = notifications(migrated)
+    keys = {f"r:{n}" for n in numbers}
+    assert set(str(mail.headers[quotes.ITEMS_MARK]).split()) == keys  # one mail, every item
+    gone, *kept = numbers
+    with migrated.begin() as conn:  # as the retention sweep deletes it
+        conn.execute(t.account_record.delete().where(t.account_record.c.n == gone))
+    after, server = _deliver(migrated, mail.id)
+    assert after.status == "dropped"
+    assert server.data == b""  # nothing went to the server
+    assert not keys & _sent_marks(migrated, owner.id)  # given back
+    at(minutes=10)
+    run(migrated)
+    rebuilt = notifications(migrated)
+    assert [set(str(r.headers[quotes.ITEMS_MARK]).split()) for r in rebuilt] == (
+        [{f"r:{n}" for n in kept}] if mixed else []
+    )

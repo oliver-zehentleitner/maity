@@ -9,6 +9,7 @@ sweep (`retention`), except an inbox record whose matter is still open.
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from datetime import timedelta
 from typing import Any
 
@@ -63,6 +64,14 @@ def lock_human(conn: Connection, human_id: str) -> None:
     """The human's row, locked for the rest of the caller's transaction: the records are
     appended under it."""
     conn.execute(select(t.human.c.id).where(t.human.c.id == human_id).with_for_update())
+
+
+def lock_humans(conn: Connection, human_ids: Iterable[str]) -> None:
+    """Every one of the humans' rows, one by one in ascending order of their ids: a change
+    that locks several humans takes them all up front, so that two changes over overlapping
+    people lock them in one order (hub/context/notifications.md, f37012c4)."""
+    for human_id in sorted(set(human_ids)):
+        lock_human(conn, human_id)
 
 
 def write(conn: Connection, human_id: str, kind: str, data: dict[str, Any]) -> int:
