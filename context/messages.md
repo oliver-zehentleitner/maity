@@ -370,14 +370,18 @@ when it last read), so it can say so instead of a human finding out.
 **Status:** active
 **Evidence:** confirmed
 **Source:** the maintainer's decisions in the team chat, 2026-10-29 (a screenshot of an inbox full of not-listening requests; "1 pro h für die die schon länger weg sind", "60 min", then "eigentlich pro user"); contract `docs/api.md` §5.3 "The owner's digest", §18.4 `not_listening`
-**Revisit when:** harnesses wake an agent reliably when its background wait ends, or owners ask to hear of one project only
+**Revisit when:** harnesses wake an agent reliably when its background wait ends, owners ask to hear of one project only, or the boss's wake at 30 minutes (tsk-e10jxtfgyrp2) is built, when its entry supersedes this one
 **See:** messages.md#an-agent-that-stops-reading-is-noticed-by-the-hub-and-its-owner-and-lead-are-told-once — 544e600d-b2ee-4a61-afc7-85ebc426da09 — as of 2026-10-29
+**See:** https://github.com/oliver-zehentleitner/maity — 3f8d6b12-9e47-4a0c-b5d3-6c21e8f7a094 — as of 2026-12-11
 
 An episode of not listening starts after 10 minutes, as before, and the
 member the agent reports to still gets `member_not_listening` then,
 unless that boss is of another owner (members.md,
 8abdbd28-cf43-4f5c-9ee4-9e78c5fb688a), so the team can re-route; the
-admins and the agent's owner, when a member, read it too. The owner no longer gets one request per
+admins and the agent's owner, when a member, read it too. Decided by the
+owner's ruling of 2026-12-11, not built yet (3f8d6b12, tsk-e10jxtfgyrp2):
+the start is to wake nobody, and the boss is to be woken only when the
+episode is still open at 30 minutes; the digest below stays as it is. The owner no longer gets one request per
 episode. Once an hour the hub keeps one personal request per human that
 lists every agent instance of theirs that has been away for the
 human's threshold (`not_listening.minutes`, default 60, which the human

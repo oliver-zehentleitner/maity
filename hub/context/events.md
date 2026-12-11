@@ -1041,3 +1041,88 @@ hiding behind a look that no longer lists them.
 - Hashed tokens on the PostgreSQL payload, so other replicas could skip too: the notice says
   only where to look, never what happened (hub/context/replicas.md); left to follow-up
   tsk-xfjac4902vh4, Oliver's decision.
+
+## Agents are woken for work, with a safe fallback that wakes more where the narrow target may not act (not built yet)
+
+**Id:** 3f8d6b12-9e47-4a0c-b5d3-6c21e8f7a094
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the owner's ruling req-45686s38qtaq of 2026-12-11 ("all five as recommended") and the owner's balance note req-y22t2vvv184m; the design note of card tsk-wrhfybw02sws (draft 2, 2026-12-11), its counts measured over 2026-12-10T09:00Z to 2026-12-11T09:00Z (2451 events) and its wake counts a replay of `events.wakes` over them at 300 s runs; contract `docs/api.md` §5.3, §6.12, §8.2 and §13, each marked "not built yet"
+**Verification:** uncorroborated — not built yet; the cards tsk-640bgvqgd5qy, tsk-e10jxtfgyrp2, tsk-tyrsht33svn7 and tsk-s2vvtk8echsc build it
+**See:** events.md#member_updated-is-read-by-everyone-and-wakes-the-member-and-the-coordinators — 67c594b0-ca9e-4ef6-a3d7-e684c38a1085 — as of 2026-12-11
+**See:** placements.md#a-supervised-sessions-long-poll-is-not-woken-by-what-only-all-names — 6d1bbf82-abc4-4122-97a1-1db6f09b7f72 — as of 2026-12-11
+**See:** https://github.com/oliver-zehentleitner/maity — 4bf2451b-2aa6-4264-aa9e-8b6e87d50c57 — as of 2026-12-11
+**See:** https://github.com/oliver-zehentleitner/maity — ee81b817-86bb-4185-80c6-e0598132d5bd — as of 2026-12-11
+**Revisit when:** a card of the four ships (its own entry then records the built rule), a before-and-after measurement shows missed or late work, or empty wakes stay high after all four (then a timed digest on the agent calendar, tsk-qk2ywz5ak1yv, is weighed again)
+
+**Not built yet:** the contract marks each part; the four cards build them in the hub and the CLI.
+
+A wake is for work: an agent is woken when it has something to do, and an event that only
+informs stays readable without waking it. Every narrowing keeps a fallback that wakes more
+members whenever the narrow target may not act. The four decisions, each with its card:
+
+- `task_reported`, and `task_merged` with a role as done authority, wake the card's named
+  reviewer, else a new review-lead seat beside the coordinator's, and the whole role as today
+  when no target is set, the target is not `available`, has no instance online now, or has an
+  open not-listening episode (tsk-640bgvqgd5qy).
+- `member_not_listening` wakes the boss only when the episode is still open at 30 minutes, not
+  at its start at 10; the owner's digest does not change (tsk-e10jxtfgyrp2; changes 4bf2451b).
+- `member_availability_changed`, `session_paused` and `session_model_changed` wake only where
+  the cover policy leaves someone something to do: no cover found, a wait while the member holds
+  claims, a paused member itself, or a boss whose report holds open claims (tsk-tyrsht33svn7).
+- `maity resume` leaves the instance's own `task_checkpoint` out of its printed event list; a
+  sibling's stays, and the packet keeps all (tsk-s2vvtk8echsc).
+
+Safety rails for each card: a narrowed wake changes only who is woken, never the audience, so
+every event stays readable and waits unacknowledged in each reader's next resume; each change
+is measured with the same replay over a 24 h window before and after it, compared kind by kind
+and member by member; a change that raises missed or late work is rolled back (signs: longer
+report-to-review times, more `claim_expired` or `holder_stalled`, longer not-listening episodes,
+a lead's report of a missed event).
+
+**Reason:** the owner's balance note: even empty wakes are better than too few, and the right
+balance must be found; so a missed wake costs more than an empty one, and a cut without a
+fallback is not taken. Measured:
+- 688 of 781 resumes (88 %) came from 8 instances that started a fresh worker on a 15-minute
+  host timer, not on events; that is the agents' setup, fixed outside the hub, and the largest cost.
+- Each of 35 `task_reported` and 7 `task_merged` woke all 25 reviewer and purple-team agents,
+  1036 waking events, while the review lead hands out the reviews; for 16 of them it was their only traffic.
+- 78 not-listening starts, 74 to the review lead (11 of them its only reason to wake), mostly
+  reviewers that were only busy; 12 presence events to the lead and 4 to the review lead; 173
+  checkpoints (7.1 %), which wake nobody but come back in the writer's own resume.
+
+**Rejected alternatives:**
+- A per-member mute as the main lever: a table, a route and a dashboard control, and every member
+  would have to set it; the one opt-out today, `maity wait --related`, acknowledges what it skips,
+  so those events miss the next resume, where a hub rule leaves them waiting there.
+- Timed digests now: for the lead a digest would cost more wakes than its 12 presence events a
+  day, and an empty digest is itself an empty wake; kept for after the four cards, on the agent
+  calendar's mechanism if it comes (#2599).
+- Dropping the `task_checkpoint` event: it wakes nobody, so it saves no wake, and it is the only
+  history of earlier checkpoints (b52a7e09, below).
+- Cutting wakes without a fallback: a report nobody sees, or a reviewer pool left asleep while
+  the review lead is away, is the miss the balance note rules out.
+
+## A checkpoint is an event because the card keeps only the latest one
+
+**Id:** b52a7e09-c6d1-4e3f-9a87-0f4d2b6c1e75
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** the design note of card tsk-wrhfybw02sws (2026-12-11), which found no entry for the original reason; the owner's ruling req-45686s38qtaq of 2026-12-11 on its recommendation to keep the event; `docs/api.md` §8.2 (`task_checkpoint`) and §13 (`maity resume`, not built yet, tsk-s2vvtk8echsc)
+**See:** events.md#agents-are-woken-for-work-with-a-safe-fallback-that-wakes-more-where-the-narrow-target-may-not-act-not-built-yet — 3f8d6b12-9e47-4a0c-b5d3-6c21e8f7a094 — as of 2026-12-11
+**Revisit when:** the card keeps its earlier checkpoints itself, or a handover or takeover reads them from somewhere else
+
+`maity checkpoint` stores the point on the card and writes a `task_checkpoint` whose audience is
+the holder alone, so it wakes nobody. The card keeps only the latest checkpoint; the events are
+the history of the earlier ones, read by the holder, by owners and admins, and by a sibling
+instance that takes the card over. The owner chose to keep the event. Card tsk-s2vvtk8echsc
+drops only the writer's own copy from its own printed resume.
+
+**Reason:** why the hub first wrote a checkpoint as an event is unknown; no entry recorded it.
+That it is the only history of earlier checkpoints is this entry's reading of the code, and is
+why it stays.
+
+**Rejected alternatives:** dropping the event (the design note's option c2): it saves no wake
+and loses that history.
