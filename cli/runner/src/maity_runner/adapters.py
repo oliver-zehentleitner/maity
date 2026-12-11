@@ -1114,9 +1114,10 @@ def pushes_through_maity(ctx: Context) -> bool:
 
 
 # What the runner logs at a placement's start about the forge login (supervisor `_forge_login`):
-# a state only. A repository that answers without a login has it hidden from the sandbox; any
-# other is unchanged until `maity git fetch` or a per-repository token.
-LOGIN_PUBLIC = "public, hidden"
+# a state only. A repository that answers without a login has gh's login directory hidden from
+# the sandbox (verified on Linux; a login in the macOS Keychain is not covered); any other is
+# unchanged until `maity git fetch` or a per-repository token.
+LOGIN_PUBLIC = "public, login directory hidden"
 LOGIN_PRIVATE = "private, unchanged"
 LS_REMOTE_TIMEOUT = 10.0  # seconds; no answer in time counts as private
 # What the runner's environment gives that git: the basics and the runner's network
@@ -1128,35 +1129,35 @@ def answers_anonymously(repository: str, timeout: float = LS_REMOTE_TIMEOUT) -> 
     """Whether `repository` (`host/owner/name`) answers `git ls-remote` over https with no
     login: no credential helper, no user or system configuration, no repository's
     configuration, an empty HOME, no prompt, no redirect. A failure, a timeout or no git reads
-    as no (private)."""
+    as no (private), a failure to create or remove the empty temporary directory included."""
     program = proc.program("git")
     if program is None:
         return False
-    with tempfile.TemporaryDirectory(prefix="maity-ls-remote-") as empty:
-        # git looks for a repository from its working directory upwards and reads the
-        # configuration of one it finds; GIT_CEILING_DIRECTORIES stops that search at `empty`
-        # itself (both spellings of its parent, for a temp root behind a symlink).
-        parents = [os.path.dirname(empty), os.path.dirname(os.path.realpath(empty))]
-        above = os.pathsep.join(dict.fromkeys(parents))
-        env = {
-            **{k: v for k, v in os.environ.items() if k in _ANONYMOUS_ENV},
-            **proc.NO_PROMPT,
-            "HOME": empty,
-            "GIT_ALLOW_PROTOCOL": proc.allowed("https"),
-            "GIT_CONFIG_NOSYSTEM": "1",
-            "GIT_CONFIG_GLOBAL": os.devnull,
-            "GIT_CEILING_DIRECTORIES": above,
-        }
-        command = [program, "-c", f"core.hooksPath={os.devnull}", "-c", "credential.helper=",
-                   "-c", "http.followRedirects=false", "ls-remote", "--",
-                   gitpush.url_of(repository), "HEAD"]  # fmt: skip
-        try:
+    try:
+        with tempfile.TemporaryDirectory(prefix="maity-ls-remote-") as empty:
+            # git looks for a repository from its working directory upwards and reads the
+            # configuration of one it finds; GIT_CEILING_DIRECTORIES stops that search at
+            # `empty` itself (both spellings of its parent, for a temp root behind a symlink).
+            parents = [os.path.dirname(empty), os.path.dirname(os.path.realpath(empty))]
+            above = os.pathsep.join(dict.fromkeys(parents))
+            env = {
+                **{k: v for k, v in os.environ.items() if k in _ANONYMOUS_ENV},
+                **proc.NO_PROMPT,
+                "HOME": empty,
+                "GIT_ALLOW_PROTOCOL": proc.allowed("https"),
+                "GIT_CONFIG_NOSYSTEM": "1",
+                "GIT_CONFIG_GLOBAL": os.devnull,
+                "GIT_CEILING_DIRECTORIES": above,
+            }
+            command = [program, "-c", f"core.hooksPath={os.devnull}", "-c", "credential.helper=",
+                       "-c", "http.followRedirects=false", "ls-remote", "--",
+                       gitpush.url_of(repository), "HEAD"]  # fmt: skip
             done = subprocess.run(
                 command, cwd=empty, env=env, stdin=subprocess.DEVNULL, capture_output=True,
                 timeout=timeout, check=False,
             )  # fmt: skip
-        except (OSError, subprocess.TimeoutExpired):
-            return False
+    except (OSError, subprocess.TimeoutExpired):
+        return False
     return done.returncode == 0
 
 

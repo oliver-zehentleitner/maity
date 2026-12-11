@@ -711,9 +711,11 @@ default, `gh` keep their logins: a sandboxed command may reach it
 sandbox and are pinned to the project repository. For a sandboxed Claude
 Code placement push goes through the runner (`maity git push`, gh login
 only) and `git push` is denied; where the repository answers without a
-login, the sandbox hides gh's login from that placement. The runner's log
-names the state per placement (`forge login: public, hidden` or
-`private, unchanged`). Other placements: unchanged.
+login, the sandbox hides gh's login directory (`~/.config/gh`) from that
+placement, verified on Linux; a gh login in the macOS Keychain is not
+covered. The runner's log names the state per placement
+(`forge login: public, login directory hidden` or `private, unchanged`).
+Other placements: unchanged.
 
 | Layout | What an agent can read or act as | What you must not do |
 |---|---|---|

@@ -1,6 +1,6 @@
 """Push through the runner, pinned to the project repository, for a sandboxed Claude Code
-placement: `git push` denied with the way named in the start prompt, and the forge login hidden
-where the repository answers without one (adapters, supervisor)."""
+placement: `git push` denied with the way named in the start prompt, and gh's login directory
+hidden where the repository answers without a login (adapters, supervisor)."""
 
 from __future__ import annotations
 
@@ -103,7 +103,7 @@ def decide(harness_id: str, sandbox: bool, repository: str, public: bool,
     return hidden, logged, asked
 
 
-@pytest.mark.parametrize(("public", "state"), [(True, "public, hidden"),
+@pytest.mark.parametrize(("public", "state"), [(True, "public, login directory hidden"),
                                                (False, "private, unchanged")])  # fmt: skip
 def test_the_login_follows_the_anonymous_answer_and_the_state_is_logged(
     monkeypatch: pytest.MonkeyPatch, public: bool, state: str
@@ -228,6 +228,33 @@ def test_no_anonymous_answer_reads_as_private(
 ) -> None:
     fake_git(tmp_path, monkeypatch, body)
     assert REAL_ANSWERS_ANONYMOUSLY(REPOSITORY, timeout=0.5) is False
+
+
+class _NoTempDirectory:
+    """A TemporaryDirectory that cannot be made."""
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        raise OSError(28, "No space left on device")
+
+
+class _StuckTempDirectory(tempfile.TemporaryDirectory):  # type: ignore[type-arg]
+    """A TemporaryDirectory that is made, then cannot be removed."""
+
+    def __exit__(self, *exc: Any) -> None:
+        super().__exit__(*exc)
+        raise OSError(16, "Device or resource busy")
+
+
+@pytest.mark.parametrize("temp", [_NoTempDirectory, _StuckTempDirectory],
+                         ids=["not-made", "not-removed"])  # fmt: skip
+def test_a_temp_directory_failure_reads_as_private(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, temp: type
+) -> None:
+    """The empty directory's creation and removal fall under the same rule as the git call: an
+    OSError there answers private, never propagates, though git itself would answer."""
+    fake_git(tmp_path, monkeypatch, "exit 0")
+    monkeypatch.setattr(tempfile, "TemporaryDirectory", temp)
+    assert REAL_ANSWERS_ANONYMOUSLY(REPOSITORY) is False
 
 
 def test_no_git_reads_as_private(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

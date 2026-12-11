@@ -11,7 +11,9 @@
   whether it answers `git ls-remote` (a short timeout; no answer counts as private), with no
   user, system or repository configuration and only the transports the operator's
   `GIT_ALLOW_PROTOCOL` keeps of https. A public
-  repository's placement starts with gh's login hidden from the sandbox; a private repository's
-  placement is unchanged until `maity git fetch` or a per-repository token. The runner logs
-  the state per placement (`forge login: public, hidden` or `private, unchanged`). The sandbox
-  probe gains a point that checks the push deny and the hidden login.
+  repository's placement starts with gh's login directory (`~/.config/gh`) hidden from the
+  sandbox, verified on Linux; a gh login in the macOS Keychain is not covered. A private
+  repository's placement is unchanged until `maity git fetch` or a per-repository token. The
+  runner logs the state per placement (`forge login: public, login directory hidden` or
+  `private, unchanged`). The sandbox probe gains a point that checks the push deny and the
+  hidden login directory.

@@ -3515,10 +3515,12 @@ class Supervisor:
                              maity_outside=outside, forge_login=login)  # fmt: skip
 
     def _forge_login(self, p: dict[str, Any], harness: config.Harness, sandbox: bool) -> bool:
-        """Whether the forge login is hidden from this placement's sandbox: a sandboxed Claude
-        Code placement whose push goes through the runner (`adapters.push_record`'s repository)
-        and whose repository answers without a login now (`adapters.answers_anonymously`).
-        Logged per placement as a state only: public, hidden, or private, unchanged."""
+        """Whether gh's login directory (FORGE_LOGIN) is hidden from this placement's sandbox:
+        a sandboxed Claude Code placement whose push goes through the runner
+        (`adapters.push_record`'s repository) and whose repository answers without a login now
+        (`adapters.answers_anonymously`). Only the directory: a login in the macOS Keychain is
+        not covered. Logged per placement as a state only: public, login directory hidden, or
+        private, unchanged."""
         repository = adapters.pushed_repository(harness.id, p) if sandbox else ""
         if not repository:
             return False
@@ -3911,10 +3913,11 @@ HOME_SECRETS = (
 # (maity's environment.py), and agy keeps the test slots' default under it (tools/run_slot.sh).
 MAITY_HOME_STATE = (".local/state/maity",)
 MAITY_OUTSIDE_HARNESSES = ("claude-code",)
-# In the agents' home too: gh's login, which `maity gh` and `maity git push` use outside the
-# sandbox. Hidden from a sandboxed Claude Code placement whose push goes through the runner
-# and whose repository answers without a login (`Supervisor._forge_login`); a private
-# repository's placement is unchanged until `maity git fetch` or a per-repository token.
+# In the agents' home too: gh's login directory, which `maity gh` and `maity git push` use
+# outside the sandbox. Hidden from a sandboxed Claude Code placement whose push goes through
+# the runner and whose repository answers without a login (`Supervisor._forge_login`); a
+# private repository's placement is unchanged until `maity git fetch` or a per-repository
+# token. A directory only: a gh login kept in the macOS Keychain is not covered.
 FORGE_LOGIN = (".config/gh",)
 
 

@@ -2473,7 +2473,7 @@ Code's sandbox denies its commands the clone's own `.git/maity`, since
 its `maity` runs outside it. The forge login stays readable, because pushing
 needs it. (For a sandboxed Claude Code placement of a public repository,
 superseded by b791cf1a-2c28-484e-9553-ddf042a1c7be: push goes through the runner, pinned
-to the project repository, and the login is hidden there.) opencode's `grep` and `glob` are off, since they cannot be
+to the project repository, and gh's login directory is hidden there; a macOS Keychain login is not covered.) opencode's `grep` and `glob` are off, since they cannot be
 scoped to a path. maity and the runner
 run git only through `proc.GIT`, a clone into a missing directory, and
 `gc`'s pinned read; a test pins that.
@@ -9995,7 +9995,7 @@ next `open`, showed the hub `open` twice.
 - Starting without checking that the earlier file was removed (round 1):
   a start could read the prior run's file.
 
-## A sandboxed Claude Code placement pushes through `maity git push`, and a public repository's placement starts without the forge login
+## A sandboxed Claude Code placement pushes through `maity git push`, and a public repository's placement starts without gh's login directory
 
 **Id:** b791cf1a-2c28-484e-9553-ddf042a1c7be
 **Type:** decision
@@ -10003,7 +10003,7 @@ next `open`, showed the hub `open` twice.
 **Evidence:** confirmed
 **Source:** owner decision (req-4heshq9ycxsa), lead answers to the option's open questions, 2026-12-11; card tsk-anek9pkb5r82; `gitpush.py`, `adapters.py` (`push_record`, `pushes_through_maity`, `answers_anonymously`, GIT_PUSH_DENIED), `supervisor.py` (FORGE_LOGIN, `_forge_login`); tests in `cli/tests/test_gitpush.py` and `cli/tests/test_gitpush_deny.py`
 **See:** runner.md — ea36c196-f8e6-43ae-bc47-49c8d5379a65 — as of 2026-12-11
-**Revisit when:** `maity git fetch` lands; a per-repository token (option 2) lands; Claude Code's permission rules or sandbox change how a deny on `git push` or on a home directory applies
+**Revisit when:** `maity git fetch` lands; a per-repository token (option 2) lands; Claude Code's permission rules or sandbox change how a deny on `git push` or on a home directory applies; the runner is to keep a gh login in the macOS Keychain from a sandboxed command
 
 Push goes through the runner, pinned to the project repository: a
 sandboxed Claude Code placement with a plain `host/owner/name`
@@ -10017,12 +10017,16 @@ refused: the owner pushes them.
 
 At each such start the runner asks the repository, without a login,
 whether it answers `git ls-remote` (short timeout; no answer counts as
-private). A public repository's placement starts with gh's login hidden
-from the sandbox, for reading and writing. A private repository's
-placement is unchanged, because its fetch needs the login, until
-`maity git fetch` (a later card) or a per-repository token. The runner
-logs the state per placement only (`public, hidden` or
-`private, unchanged`). Other harnesses: unchanged.
+private). A public repository's placement starts with gh's login
+directory (`~/.config/gh`) hidden from the sandbox, for reading and
+writing; that is verified on Linux. A gh login kept in the macOS
+Keychain is not covered: the deny names a directory, and no
+platform-specific protection is part of this decision. A private
+repository's placement is unchanged, because its fetch needs the login,
+until `maity git fetch` (a later card) or a per-repository token. The
+runner logs the state per placement only
+(`public, login directory hidden` or `private, unchanged`). Other
+harnesses: unchanged.
 
 **Reason:** the owner wants a push pinned to the project repository now,
 with no new credential and no new hub rights; `maity` already runs
