@@ -28,7 +28,9 @@ subject is a ticker item. Waking for `ticker` goes by the reader's
 `reasons` entry, never by `all`; humans get `wake: false` but keep their
 `member:` token, which names them for their notifications (§18.1). The read side
 lives in `ticker_read`, which imports neither `events` nor `views`, so
-both use it without a cycle. The listing and the packet read the same
+both use it without a cycle; who reads a decision is the project route's
+`inbox.may_read_in_project`, which `ticker_read` imports where it calls it,
+as `inbox` reads `events` through `proposals`. The listing and the packet read the same
 events through the same functions; their filters work on the stored row
 and only a page becomes views, but `for=me`, `area`, `since` and the
 packet's counts still scan the project's ticker events. A member's

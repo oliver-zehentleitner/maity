@@ -599,9 +599,7 @@ def may_see(conn: Connection, request_id: str, caller: Caller) -> bool:
         return inbox.outside_ask(row, mine)  # its own ask of its owner alone (§7)
     if _withdrew_the_pair(conn, row, mine):
         return True
-    if row.personal and (row.filed_by == "hub" or not inbox.is_asker(row, mine)):
-        return False
-    return inbox.may_read(conn, row, mine)
+    return inbox.may_read_in_project(conn, row, mine)
 
 
 def _withdrew_the_pair(conn: Connection, row: Any, mine: Membership) -> bool:
@@ -2065,6 +2063,8 @@ def get_request(slug: str, request_id: str, request: Request, caller: AnyCaller)
     with read_transaction(engine_of(request)) as conn:
         mine = membership(conn, caller, slug)
         row = _project_request(conn, mine, request_id)
+        # `inbox.may_read_in_project` in two steps, for its two refusals: a ticker decision
+        # item reaches exactly the members it answers yes for (§17.5).
         if row.personal and (row.filed_by == "hub" or not inbox.is_asker(row, mine)):
             raise not_found()  # the project route never tells anyone else it exists (§7)
         if not inbox.may_read(conn, row, mine):

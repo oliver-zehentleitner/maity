@@ -1132,6 +1132,9 @@ class CarriedRow:
     row's own `isolation_windows`, as the member view shows it, stays the agent's."""
 
     __slots__ = ("_row", "reader_windows")
+    # A bridge's read: `ticker_read.RequestReader` withholds the governance scopes from it, as
+    # `access.Membership.may` does for a bridged call (§2.3).
+    bridged_read = True
 
     def __init__(self, row: Any, bridge_windows: Sequence[dict[str, int]]) -> None:
         own: list[dict[str, int]] = list(getattr(row, "isolation_windows", None) or [])

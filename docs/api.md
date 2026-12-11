@@ -32020,10 +32020,8 @@ supervised agent per push is a model run each.
 - **Reading.** A ticker event's audience holds `all` and the computed
   `member:` tokens; every member reads every item. A `decision` is the
   exception: its audience holds no `all` and no `role:` or `trust:` token. The
-  request's readers (§7: the asker, the addressee — a member, or every
-  member the addressed role or trust token resolves to —, the holders of
-  `requests:answer`; and the `on_behalf_of` member, who receives the
-  whole request with `request_answered`, §8.2) are resolved to
+  request's readers — who reads the request on the project route (§7,
+  `GET …/requests/{id}`) — are resolved to
   `member:` tokens when the item is written, and the computed audience
   and the followers are filtered by the same rule then (§17.3). At read
   time the hub checks the rule again, per reader, on every read path

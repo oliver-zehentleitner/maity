@@ -3,46 +3,70 @@ the per-reader shape, and who it wakes.
 
 Kept apart from `ticker.py`, which writes items through `events`: `events` and
 `views` read through these functions on every read path, so this module imports
-neither of them.
+neither of them. Who reads a decision is `inbox.may_read_in_project`, the project route's
+rule; `inbox` reads `events` through `proposals`, so it is imported where it is called.
 """
 
 from __future__ import annotations
 
 from collections.abc import Sequence
+from dataclasses import dataclass
 from typing import Any
 
 from sqlalchemy import Connection, select
 
 from maity_hub import tables as t
 from maity_hub.replies import replies
-from maity_hub.scopes import has_scope, tokens_of
+from maity_hub.scopes import GOVERNANCE, has_scope
+
+# What a bridge never calls under for the agent it serves (`access.BRIDGE_WITHHELD`, §2.3).
+_BRIDGE_WITHHELD = frozenset({*GOVERNANCE, "line:lead"})
 
 
-def may_read_request(request: Any, member: Any) -> bool:
-    """§7's readers of a request, from a membership row or a `ticker.Member`: the asker and
-    the member asked for, the addressee (a member, the owner, every holder of the role),
-    and whoever holds `requests:answer`; never an agent it is held for (§9.6)."""
-    membership_id = getattr(member, "membership_id", None) or member.id
-    trust, role, base = member.trust, member.role, member.role_base
-    kind = getattr(member, "kind", None)
-    if kind not in ("human", "agent"):
-        kind = "agent" if member.agent_id else "human"
-    if membership_id in (request.asked_by, request.on_behalf_of):
-        return True
-    principal = (
-        getattr(member, "principal", None)
-        or getattr(member, "principal_id", None)
-        or getattr(member, "agent_id", None)
-    )
-    if principal and principal in (getattr(request, "held", None) or ()):
-        return False  # held for this agent when it was filed (§7, §9.6)
-    if request.to_kind == "member" and request.to_member == membership_id:
-        return True
-    if request.to_kind == "owner" and trust == "owner":
-        return True
-    if request.to_kind == "role" and request.to_role in tokens_of(trust, role, base):
-        return True
-    return has_scope(trust, base, kind, "requests:answer")
+@dataclass(frozen=True)
+class RequestReader:
+    """A member as `inbox.may_read_in_project` decides for it (`inbox.Reader`), from a
+    `ticker.Member` or a membership row: `may` is `access.Membership.may` without a proxy's
+    go, which opens no read. `bridged` is a bridge's read for the agent (`events.CarriedRow`,
+    `Maity-For`, §2.3), whose trust the row already holds without `owner` and `admin`."""
+
+    id: int
+    principal_id: str
+    trust: str
+    role: str
+    role_base: str
+    kind: str
+    bridged: bool = False
+
+    @classmethod
+    def of_member(cls, member: Any) -> RequestReader:
+        """A `ticker.Member`: an active membership as the item's writer read it."""
+        return cls(
+            member.membership_id,
+            member.principal,
+            member.trust,
+            member.role,
+            member.role_base,
+            member.kind,
+        )
+
+    @classmethod
+    def of_row(cls, row: Any) -> RequestReader:
+        """A membership row, or the row a bridge reads for its agent (`bridged_read`)."""
+        return cls(
+            row.id,
+            row.agent_id or row.human_id,
+            row.trust,
+            row.role,
+            row.role_base,
+            "agent" if row.agent_id else "human",
+            bool(getattr(row, "bridged_read", False)),
+        )
+
+    def may(self, scope: str) -> bool:
+        if self.bridged and scope in _BRIDGE_WITHHELD:
+            return False
+        return has_scope(self.trust, self.role_base, self.kind, scope)
 
 
 def _decision_request(row: Any) -> str | None:
@@ -56,24 +80,40 @@ def _decision_request(row: Any) -> str | None:
 
 def withheld(conn: Connection, rows: Sequence[Any], membership: Any) -> frozenset[int]:
     """The `seq`s of the decision items among `rows`, redacted ones included, that
-    `membership` may not read now: no item and no placeholder for it (§17.5). A bridge's read
-    for an agent passes the agent's row as the bridge reads it (`events.CarriedRow`), whose
-    trust holds nothing `owner` and `admin` add (§2.3)."""
+    `membership` may not read now on the project route (`inbox.may_read_in_project`): no item
+    and no placeholder for it (§17.5). A bridge's read for an agent passes the agent's row as
+    the bridge reads it (`events.CarriedRow`), whose trust holds nothing `owner` and `admin`
+    add and which calls under no governance scope (§2.3). One statement, whatever the batch
+    holds: the requests with their rounds' `config` (`inbox.owners_round`)."""
     if membership is None:
         return frozenset()
     wanted = {r.seq: _decision_request(r) for r in rows}
     ids = {request_id for request_id in wanted.values() if request_id}
     if not ids:
         return frozenset()
-    requests = {
-        r.id: r for r in conn.execute(select(t.request).where(t.request.c.id.in_(ids))).all()
-    }
+    from maity_hub import inbox  # it reads `events` through `proposals`
+
+    # The requests with the `config` of the round each was filed from, in one statement: what
+    # `inbox.owners_alone` would read from the rounds afterwards.
+    rounds = t.jour_fixe_round
+    found = conn.execute(
+        select(t.request, rounds.c.config.label("round_config"))
+        .select_from(
+            t.request.outerjoin(
+                rounds, rounds.c.id == t.request.c.jour_fixe["round_id"].as_string()
+            )
+        )
+        .where(t.request.c.id.in_(ids))
+    ).all()
+    requests = {r.id: r for r in found}
+    alone = {r.id for r in found if r.jour_fixe and inbox.owners_round(r.round_config)}
+    reader = RequestReader.of_row(membership)
     hidden = set()
     for seq, request_id in wanted.items():
         if request_id is None:
             continue
         request = requests.get(request_id)
-        if request is None or not may_read_request(request, membership):
+        if request is None or not inbox.may_read_in_project(conn, request, reader, alone):
             hidden.add(seq)
     return frozenset(hidden)
 
