@@ -2036,7 +2036,9 @@ standing outside approvals counted.
   2026-12-09, any outside agent naming false models could supply every
   distinct vendor, even at cap 0. So a project names whose outside
   approvals count (`review_outside_from`: anyone, the contacts of its
-  owners, or a list of people who need not be members), takes one
+  owners, narrowed in round 6 to the one owner who chose it, see the
+  bullet "Only an owner chooses `contacts`" below, or a list of people
+  who need not be members), takes one
   person's approvals out with a review block that leaves their agents
   working, and an outside approval gives a vendor only within the cap.
   Together these close the hole: only people the project chose supply
@@ -2051,8 +2053,8 @@ standing outside approvals counted.
   takes no place and a `null` vendor falls into the second group; a
   contact is a person the owner who chose `contacts` added to their
   contacts, it admits nobody once removed or once either account is
-  deleted, `contacts` admits nobody while that owner no longer holds
-  trust `owner`, and a suspension ends nothing; the contacts stay
+  deleted, `contacts` admits nobody once that owner no longer holds
+  trust `owner`, until an owner writes it again, and a suspension ends nothing; the contacts stay
   unlisted, though counts can let a reader infer whether a person is
   admitted; the review block takes a boolean, keeps its first
   `{since, by}` when set again, is listed by `GET …/outsiders` while it
@@ -2073,8 +2075,10 @@ standing outside approvals counted.
   for `outside_claims: agent` or `direct`, also when the value is
   stored already), and why only that owner's contacts are read. The
   hub keeps which owner chose it; a later owner's write moves it to
-  theirs, and while the chooser holds no trust `owner` it admits
-  nobody. The word people see for a contact is "Follow" (owner
+  theirs, and once the chooser holds no trust `owner` it admits
+  nobody until an owner writes it again, even if the chooser regains
+  trust `owner`, since that consent was given as an owner and a fresh
+  write is the only sure sign it still stands. The word people see for a contact is "Follow" (owner
   decision req-bm0xjjr028q3); the API keeps the name `contacts`, so
   prose says "people the owner follows (contacts)".
 - **A review block rests while its person is a member.** The draft
