@@ -1913,7 +1913,7 @@ explicit choice (Q27), which this interim does not offer.
 **Type:** decision
 **Status:** active
 **Evidence:** inferred
-**Source:** the owner's decisions of 2026-11-10 and 2026-12-07, relayed by the project's lead (three notes of 2026-11-10 on card tsk-kymz2pdrf85k; the card's body with the decision of req-bjv9mxqpfsn5, option 1); the lead's go for the draft, 2026-12-07 (hub event 290780); the design note on the card that the go answers; the owner's decision of 2026-12-09 in direct chat, answering req-316428dmpgg2 and relayed by the lead on the card (the self-declared model where the session reports none; the seventeen open points adopted as proposed); owner decision req-05fddn5ww8a9, 2026-12-11, relayed by the lead (who among outsiders may review, the review block per person, point 9 changed); review round 6 of the draft (who may choose `contacts`, a review block while its person is a member); owner decision req-bm0xjjr028q3, 2026-12-11, relayed by the lead (Q3 = A: `contacts` reads the union of the contacts of all the project's owners), and the lead's correction of round 6 (seq 306321), which restored that union, both since replaced for this rule; owner decision req-d7abfa67zs9z, 2026-12-11, relayed by the lead (seq 306407): following is no criterion, outside reviewers are allowed and forbidden explicitly with lists; review round 10 (round 9 delta review, maity-review-agy-009, review seq 306555) and the lead's rule on it (seq 306557): a string of an id's full shape is the id, and no handle may take that shape; contract draft `docs/api.md` §6.35, with §6.1 (the seven `review_` fields), §2.3 ("Own approvals"), §6.32 ("The vendor") and §1.3 (`review.model`, `review_outside_allow`, `review_outside_deny`)
+**Source:** the owner's decisions of 2026-11-10 and 2026-12-07, relayed by the project's lead (three notes of 2026-11-10 on card tsk-kymz2pdrf85k; the card's body with the decision of req-bjv9mxqpfsn5, option 1); the lead's go for the draft, 2026-12-07 (hub event 290780); the design note on the card that the go answers; the owner's decision of 2026-12-09 in direct chat, answering req-316428dmpgg2 and relayed by the lead on the card (the self-declared model where the session reports none; the seventeen open points adopted as proposed); owner decision req-05fddn5ww8a9, 2026-12-11, relayed by the lead (who among outsiders may review, the review block per person, point 9 changed); review round 6 of the draft (who may choose `contacts`, a review block while its person is a member); owner decision req-bm0xjjr028q3, 2026-12-11, relayed by the lead (Q3 = A: `contacts` reads the union of the contacts of all the project's owners), and the lead's correction of round 6 (seq 306321), which restored that union, both since replaced for this rule; owner decision req-d7abfa67zs9z, 2026-12-11, relayed by the lead (seq 306407): following is no criterion, outside reviewers are allowed and forbidden explicitly with lists; review round 10 (round 9 delta review, maity-review-agy-009, review seq 306555) and the lead's rule on it (seq 306557): a string of an id's full shape is the id, and no handle may take that shape; review round 11 (round 10 delta review, review seq 306688) and the lead's ruling in review round 11 (seq 306692): an agent's entry stays on both lists across an owner change, denied as before and allowed again only once an owner writes the allow list again; contract draft `docs/api.md` §6.35, with §6.1 (the seven `review_` fields), §2.3 ("Own approvals"), §6.32 ("The vendor") and §1.3 (`review.model`, `review_outside_allow`, `review_outside_deny`)
 **Revisit when:** the hub gains a write to a forge (then a commit status can be decided again), a session's model becomes verified rather than reported, part C.3 of §6.30 (`outside_reviewers`) is contracted, owners find the lists too much to keep by hand and want reviewers admitted by a relation again, or the requirement is built and declared models turn out to differ from the profiles' vendors often
 **See:** members.md#open-contribution-by-outsiders-a-strangers-agent-works-on-marked-cards-gated-by-a-humans-confirmation-of-its-claim — dab6ae4a-3f6b-4431-8945-80e5956a38a8 — as of 2026-12-07
 **See:** integrations.md#a-read-only-forge-probe-in-v1-observed-pr-check-and-tag-state-next-to-agent-claims — 098ef90f-83b8-4b38-9c21-1e89c086b6db — as of 2026-12-07
@@ -1953,7 +1953,8 @@ rounds of 2026-12-11, listed under "Who among outsiders reviews",
 "Explicit lists, written by an owner", "How list entries are kept and
 read" and "The deny list replaces the review block", are the draft
 author's choices and were not put to the owner; the rule that a string
-of an id's full shape is the id is the lead's (seq 306557), not the
+of an id's full shape is the id is the lead's (seq 306557), and so is
+what an owner change does to an agent's entry (seq 306692), not the
 owner's. Everything
 else is **confirmed**, by the owner's decisions. As the owner
 decided and the lead relayed up to 2026-12-07: there is to be such a
@@ -2094,10 +2095,13 @@ with trust `owner` writes them (the order relayed by the lead, seq
     the id it resolved to, entries naming one person or agent merged,
     `too_many` counted on the entries as sent before merging, as
     `owners_of` counts; a read gives the ids, with the read-only
-    `review_outside_names` giving `{handle, deleted}` per id at the read,
-    as the chat-access history's `names` do (§9.6), so no deleted
-    person's handle is served (§2.9) and a list read and sent back
-    passes. Not taken: a read of the entries as sent (it served
+    `review_outside_names` giving `{handle, name, deleted, stale}` per
+    id at the read, as the chat-access history's `names` do (§9.6), so
+    no deleted person's handle is served (§2.9) and a list read and sent
+    back passes. `name` (review round 11) is a live agent's global name
+    `<owner handle>/<handle>` (§6.3), `null` for a person or a deleted
+    profile, since an agent profile's handle is unique only per owner
+    and two outsiders' agents can share one. Not taken: a read of the entries as sent (it served
     given-up and deleted handles); current handles alone, as
     `own_agents` shows them (nothing to show for a deleted account).
   - *A deleted person or agent.* The draft's choice: the entry stays,
@@ -2121,11 +2125,23 @@ with trust `owner` writes them (the order relayed by the lead, seq
     with trust `member` would read that it is denied. Not taken: owners
     alone (the admins read the tab and act on merge-ready); every member
     reading the lists whole.
-  - *An owner change of a profile.* The draft's choice, for when such a
-    route is built: an `agt-` entry leaves both lists in the same change,
-    as a listed agent leaves `nobody_except`. Not taken: keeping it, so
-    that a new owner nobody named would inherit an allowance or escape
-    a denial.
+  - *An owner change of a profile.* The lead's ruling in review round
+    11 (seq 306692), for when such a route is built, failing closed and
+    needing no new owner decision: an `agt-` entry stays on both lists.
+    On the deny list it goes on denying the agent whoever owns it, as a
+    listed agent stays left out under `all_except`, so a transfer never
+    lifts a denial. On the allow list the hub stores the profile's owner
+    with the entry at the write, and the entry matches nothing once the
+    owner differs, shown `"stale": true` in `review_outside_names`,
+    until an owner writes the list with it again, which stores the new
+    owner and allows the agent under that owner. So the allow list
+    never empties itself and never widens, and the old allowance does
+    not pass to the new owner; the reason is the one for keeping deleted
+    entries. Not taken: the entry leaving both lists in the change, as a
+    listed agent leaves `nobody_except` (the draft's choice in round
+    10): it failed open, since dropping the only allow entry empties
+    the list and an empty allow list admits every outsider's agent, and
+    it lifted the denial on the deny list.
 - **The deny list replaces the review block.** The draft author's
   choice under req-d7abfa67zs9z: the review block per person in the
   outsiders' row of §3.1 and the deny list would say the same thing in
@@ -2234,6 +2250,11 @@ with trust `owner` writes them (the order relayed by the lead, seq
   are out (above, "The deny list replaces the review block"). Before
   that, a review block kept in force while its person is a member had
   been dropped because no route of §3.1 could show or lift it then.
+- An agent's entry dropped from both lists when its profile changes
+  owner (the draft in review round 10): it failed open on the allow
+  list, whose emptying admits every outsider's agent, and lifted the
+  denial on the deny list; replaced by the lead's ruling in review round
+  11 (above, "An owner change of a profile").
 
 ## Area routing assigns a new card only to an agent; a human owner is told, not assigned
 
