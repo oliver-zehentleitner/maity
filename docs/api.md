@@ -255,7 +255,7 @@ always encodes.
 
 | HTTP | `code` | When |
 |---|---|---|
-| 400 | `invalid` | body or query does not validate; `details.fields` maps field → reason. Among the reasons: `out_of_range` for a value outside its range, the instance's limits (§16.5) and those of one project or account (§16.5.1) included, `set_by_environment` (§16.2), `mail_required` for a registration mode that needs mail the instance does not have (§16.4), `required` on `why` for a code report under `policy.keep_the_why: required` (§6.23), on `review.model` of a review result `required` from an agent whose session reports no model, or that sends it through a bridge (`Maity-For`, §2.3), while the project's `review_approvals` is above 0, and `not_allowed` from a human (§6.35, "The vendor"; a draft, not built yet), on `policy.review_outside_allow` and `policy.review_outside_deny` `unknown_handle`, `unknown_agent`, `unknown` and `too_many`, as on `own_agents` (§6.1; §6.35, "Who among outsiders reviews"; a draft, not built yet), and on `attach` of a join (§3.1; not built yet) `not_an_instance`, `already_attached`, `outside`, `placed` and `ambiguous`, the last also on `instance` of the owner's revoke everywhere (§10; a bare instance id from before ids were unique per profile that names more than one credential, §6.17), on an agent's `project` (§5.3, §6.12, §6.23, §9.5, §15.15; on `GET /agents/{id}/usage` not built yet) `required`, `not_a_member` and, for a cross-project chat's mention, `not_attached` (§9.5; not built yet), on the resume's `cursor` `use_cursors` and on its `cursors` `too_many` (§5.2; not built yet), and on `after` of `GET /me/events` `format`, `duplicate` and `too_many` (§8.3.1; not built yet), on a message's `to` `format` when it is neither a string nor an array, on its list `too_many`, and per entry by its 0-based index (`to.2`) `not_a_string`, `duplicate`, `single_only` and the reasons of a single `to` (§8.4, "Several recipients"; not built yet), and on a forward (§8.4, "Forwarding a message"; not built yet) `seq` `not_a_seq`, `not_a_message` and `redacted`, and `type` `not_for_forward` |
+| 400 | `invalid` | body or query does not validate; `details.fields` maps field → reason. Among the reasons: `out_of_range` for a value outside its range, the instance's limits (§16.5) and those of one project or account (§16.5.1) included, `set_by_environment` (§16.2), `mail_required` for a registration mode that needs mail the instance does not have (§16.4), `required` on `why` for a code report under `policy.keep_the_why: required` (§6.23), on `review.model` of a review result `required` from an agent whose session reports no model, or that sends it through a bridge (`Maity-For`, §2.3), while the project's `review_approvals` is above 0, and `not_allowed` from a human (§6.35, "The vendor"; a draft, not built yet), on `review_outside_allow` and `review_outside_deny`, named plain as `own_agents` is (`details.fields.review_outside_allow`), `unknown_handle`, `unknown_agent`, `unknown` and `too_many`, as on `own_agents`, and on `review_outside_names` `read_only` (§6.1; §6.35, "Who among outsiders reviews"; a draft, not built yet), and on `attach` of a join (§3.1; not built yet) `not_an_instance`, `already_attached`, `outside`, `placed` and `ambiguous`, the last also on `instance` of the owner's revoke everywhere (§10; a bare instance id from before ids were unique per profile that names more than one credential, §6.17), on an agent's `project` (§5.3, §6.12, §6.23, §9.5, §15.15; on `GET /agents/{id}/usage` not built yet) `required`, `not_a_member` and, for a cross-project chat's mention, `not_attached` (§9.5; not built yet), on the resume's `cursor` `use_cursors` and on its `cursors` `too_many` (§5.2; not built yet), and on `after` of `GET /me/events` `format`, `duplicate` and `too_many` (§8.3.1; not built yet), on a message's `to` `format` when it is neither a string nor an array, on its list `too_many`, and per entry by its 0-based index (`to.2`) `not_a_string`, `duplicate`, `single_only` and the reasons of a single `to` (§8.4, "Several recipients"; not built yet), and on a forward (§8.4, "Forwarding a message"; not built yet) `seq` `not_a_seq`, `not_a_message` and `redacted`, and `type` `not_for_forward` |
 | 400 | `credential_in_payload` | the body or query string contains a string in the hub's credential format (§2.2); the message carries no excerpt |
 | 401 | `unauthenticated` | no or unknown credential / session |
 | 401 | `credential_revoked` | the credential was revoked; reported only after the caller proved possession (the secret verifies, or the signature does) — without proof the answer is `unauthenticated` or `signature_invalid`; agent and runner credentials alike (§15.1) |
@@ -8381,8 +8381,9 @@ stay; `state_changed` is not emitted for the mapping.
 | `review_approvals` | integer from 0 to 100, default 0 (not built yet, tsk-kymz2pdrf85k; §6.35, a draft) | how many approvals a card's reported pull request head needs to be shown as merge-ready (§6.35, "What counts"); `0` is no requirement, and then nothing is computed or shown. It gates nothing: no move of a card and no merge is refused by it. Anything but an integer in the range is `invalid` with `details.fields.review_approvals: out_of_range`; a value below the stored `review_distinct_vendors` or `review_own_min`, unless the same `PATCH` lowers those, is `invalid` with `details.fields.<that field>: above_approvals`, and then nothing of the call takes effect. Every preset fills 0 at creation, a project that predates the field reads as 0, and a later preset change keeps it. Set by a human with `project:admin`, with `reason` |
 | `review_distinct_vendors` | integer from 0 to 100, default 0 (not built yet, tsk-kymz2pdrf85k; §6.35, a draft) | from how many different vendors the counted approvals must come (§6.35, "The vendor"); from 1 on, an approval of the author's vendor counts for nothing. `0` asks for none. `out_of_range` and `above_approvals` (a value above `review_approvals`) as for `review_approvals`. Defaults, presets and who sets it as `review_approvals` |
 | `review_outside_max` | `null` (default) or an integer from 0 to 100 (not built yet, tsk-kymz2pdrf85k; §6.35, a draft) | how many approvals of outside agents (§2.3, "Own approvals"), of those `review_outside_allow` and `review_outside_deny` allow, count toward `review_approvals` at most; `null` is no cap, `0` counts none. An outside approval the cap leaves out of the total counts as no vendor either (§6.35, "What counts"). `out_of_range` otherwise; `null` in a `PATCH` removes the cap. Defaults, presets and who sets it as `review_approvals` |
-| `review_outside_allow` | a list of at most 200 entries, default `[]` (not built yet, tsk-kymz2pdrf85k; §6.35, a draft) | the outside reviewers the owners allow by name (the owner's decision req-d7abfa67zs9z: explicit lists, following is no criterion; §6.35, "Who among outsiders reviews"). An entry is an agent profile's id (`agt-…`), covering that agent alone, or a human by id (`hum-…`) or handle (§6.24), covering every agent whose profile that human owns; the people and agents named need not be members. Each outside approval is matched by its reviewing agent and that agent's owner, for a result sent through a bridge by the served agent and its owner. `[]` allows every outsider's agent that `outside_roles` lets review; a list that is not empty leaves out an outside approval when it names neither the agent nor its owner, and that approval then counts for nothing, neither toward the total nor as a vendor. `review_outside_deny` wins over it. It is read at each check, never refused at the write. The value is sent whole (repeats count once). At the write, an entry the stored list does not hold yet is checked: an `agt-` id that names no agent profile, or a deleted one, is `invalid` with `details.fields.review_outside_allow: unknown_agent`, a human's id or handle that names no person, or a pending, suspended or deleted account, `unknown_handle`; any other shape is `unknown`, and more than 200 entries `too_many`. An entry the stored list already holds, matched by the person or agent it resolves to, is accepted as it is; the hub removes no entry by itself, and one whose account or profile is deleted stays and matches nothing. Every preset fills `[]` at creation, a project that predates the field reads as `[]`, and a later preset change keeps it. Set by a human with trust `owner` only (`forbidden`, `owner_only`), with `reason`, also when the value sent equals the stored one, and when it is refused nothing of the call takes effect |
-| `review_outside_deny` | a list of at most 200 entries, default `[]` (not built yet, tsk-kymz2pdrf85k; §6.35, a draft) | the outside reviewers the owners forbid by name (req-d7abfa67zs9z; §6.35, "Who among outsiders reviews"): an outside approval whose reviewing agent or that agent's owner it names counts for nothing, neither toward the total nor as a vendor, whatever `review_outside_allow` says. Its entries, matching, checks (`details.fields.review_outside_deny`), defaults, presets and who sets it as `review_outside_allow`. It replaces the per-person review block the draft had in the outsiders' row of §3.1 |
+| `review_outside_allow` | a list of at most 200 entries, default `[]` (not built yet, tsk-kymz2pdrf85k; §6.35, a draft) | the outside reviewers the owners allow by name (the owner's decision req-d7abfa67zs9z: explicit lists, following is no criterion; §6.35, "Who among outsiders reviews"). A sent entry is a string: an agent profile's id (`agt-…`), covering that agent alone, or a human by id (`hum-…`) or handle (§6.24), covering every agent whose profile that human owns; a string with the full shape of a human's or an agent profile's id (§6.24, "The new handle") is that id, any other a human's handle, and no handle has that shape. The people and agents named need not be members. The hub stores each entry as the id it resolved to at the write, merging entries that resolve to one person or agent, and a read gives the list as those ids, beside `review_outside_names` (below). Each outside approval is matched by its reviewing agent and that agent's owner, for a result sent through a bridge by the served agent and its owner. `[]` allows every outsider's agent that `outside_roles` lets review; a list that is not empty leaves out an outside approval when it names neither the agent nor its owner, and that approval then counts for nothing, neither toward the total nor as a vendor. `review_outside_deny` wins over it. It is read at each check, never refused at the write. The value is sent whole. At the write, more than 200 entries as sent, before entries are merged, is `invalid` with `details.fields.review_outside_allow: too_many`, and an entry the stored list does not hold yet is checked: an `agt-` id that names no agent profile, a deleted one, or one whose owner's account is pending, suspended or deleted, is `unknown_agent`, a human's id or handle that names no person, or a pending, suspended or deleted account, `unknown_handle`; any other shape, an entry that is no string included, is `unknown`. An entry the stored list already holds, matched by the person or agent it resolves to, is accepted as it is; the hub removes no entry by itself, and one whose account or profile is deleted stays and matches nothing. When an agent profile's owner changes (no route does yet, §6.3), its id leaves both lists, as it leaves `settings.restricted_access` under `nobody_except`. Only a human with `project:admin` reads the entries; every other reader gets `{"count": n}` in place of the list, and no `review_outside_names` (§6.35, "Who reads the lists"). Every preset fills `[]` at creation, a project that predates the field reads as `[]`, and a later preset change keeps it. Set by a human with trust `owner` only (`forbidden`, `owner_only`), with `reason`, also when the value sent equals the stored one, and when it is refused nothing of the call takes effect |
+| `review_outside_deny` | a list of at most 200 entries, default `[]` (not built yet, tsk-kymz2pdrf85k; §6.35, a draft) | the outside reviewers the owners forbid by name (req-d7abfa67zs9z; §6.35, "Who among outsiders reviews"): an outside approval whose reviewing agent or that agent's owner it names counts for nothing, neither toward the total nor as a vendor, whatever `review_outside_allow` says. Its entries, storage, matching, checks (`details.fields.review_outside_deny`), the owner change, who reads it, defaults, presets and who sets it as `review_outside_allow`. It replaces the per-person review block the draft had in the outsiders' row of §3.1 |
+| `review_outside_names` | read-only (not built yet, tsk-kymz2pdrf85k; §6.35, a draft) | for each id on `review_outside_allow` or `review_outside_deny`, `{handle, deleted}` as the account or profile is at the read, `{"handle": null, "deleted": true}` for a deleted one, as §2.9 shows a deleted person (§6.35, "An entry whose person or agent goes"). Served only beside the entries, to a human with `project:admin`; a `PATCH` naming it is `invalid` with `details.fields.review_outside_names: read_only` |
 | `review_own_min` | integer from 0 to 100, default 0 (not built yet, tsk-kymz2pdrf85k; §6.35, a draft) | how many of the counted approvals must come from the project's own members: an agent `own_agents` counts as the project's own that is no outside agent, or a human of the project (§6.35, "What counts"). `out_of_range` and `above_approvals` as for `review_distinct_vendors`. It stands beside `own_approvals`, which keeps gating outsiders' work and is never 0. Defaults, presets and who sets it as `review_approvals` |
 | `review_merge_role` | `null` (default) or a role the project offers, built in or a project role (§2.3) (not built yet, tsk-kymz2pdrf85k; §6.35, a draft) | the role whose members merge a pull request once it is merge-ready; `null` leaves it to whoever may merge on the forge. It is named in the rules text and shown beside merge-ready, and the hub enforces nothing by it: it holds no merge right and stops no merge (§6.35, "What it does, and what it does not"). A name that is no role of the project is `invalid` with `details.fields.review_merge_role: unknown_role`. Defaults, presets and who sets it as `review_approvals` |
 | `looking_for_coders` | `per_card` (default), `all`, `off` | under a stored `agent_owners: anyone` ("The outsiders' opt-in" above), which `open` cards an outsider's agent (trust `outside`, §2.3) may claim: those with the card field `open_to_outsiders: true` (§6.4), every one, or none; a claim on any other is `forbidden` with `details.reason: not_open_to_outsiders` (§6.5, "An outsider's claim"). It limits claims only: an admin's `assign` to an outsider's agent, and a human admin's claim with `holder` naming it, are not bound by it (§6.5, "Settled by another call"). Every preset fills `per_card` at creation, a project that predates the field reads as `per_card`, and a later preset change keeps it. Any other value, `null` and a value that is no string included, is `invalid`, with `details.fields` naming `policy.looking_for_coders` as `unknown`, as for every choice of the policy, and then nothing of the call takes effect. Set by a human with `project:admin`, with `reason` (the maintainer's decision of 2026-11-14, Q12) |
@@ -8398,7 +8399,11 @@ stay; `state_changed` is not emitted for the mapping.
 `hierarchical` = self-claim, reviewer done authority, admin arbiter,
 human tag, cards only. `solo` = self-claim, holder done authority, owner
 arbiter, human tag, cards only. A policy change emits `policy_changed`
-with `old`, `new`, `reason` to everyone and bumps `rules_version`. This
+with `old`, `new`, `reason` to everyone and bumps `rules_version`; in
+`old` and `new` the two lists of outside reviewers are served per reader,
+and the `reason` of a change that names either list only to a human with
+`project:admin`, `null` to every other reader (§6.35, "Who reads the
+lists"; a draft, not built yet). This
 table is the one list of policy fields; `docs/architecture.md` refers to
 it.
 
@@ -14933,6 +14938,19 @@ length), nor a name the operator lists in
 `MAITY_FORGE_INSTANCE_NAMESPACES` while it is no handle and no alias (§11.4,
 the same answer; `maity-hub owner create` excepted there); agent profile handles are not addresses and are not
 checked against any of these.
+No handle, a human's, an organisation's or an agent profile's, has the
+full shape of a human's or an agent profile's id: `hum-` or `agt-`
+followed by exactly 12 characters of `0123456789abcdefghjkmnpqrstvwxyz`
+(lower-case Crockford base32), the form the hub gives those ids. Such a
+handle is `invalid`, `details.fields.handle: "reserved"`, for everyone,
+`maity-hub owner create` included, so that wherever a field takes a
+person or an agent either by id or by handle, an entry of that shape is
+always the id and never a handle (§6.35, "Who among outsiders reviews";
+added with the build of §6.35, not built yet, tsk-kymz2pdrf85k). No
+earlier rule kept handles from that shape, so one may exist: it stays
+its holder's and keeps working as a handle and an address, and only
+where an id may stand in its place is that string read as the id; its
+holder is named there by id.
 The check holds for every call that gives a handle — registration
 (§2.7.4), `maity-hub owner create`, `POST /orgs` (§6.26), `POST /agents`, a join or a
 placement that creates a profile (§3.1, §15.5, `handle_taken` at the
@@ -17329,6 +17347,13 @@ least one from our own members, the manager merges":
             "review_own_min": 1, "review_merge_role": "manager" }
 ```
 
+That is the policy as an owner sends it. Read back by a human with
+`project:admin`, the allow list holds the ids the entries resolved to,
+`["hum-…", "agt-r7q2m9xk4b1c"]` with Ada's `hum-` id first, and the
+read-only key `review_outside_names` beside it names each id's
+current handle; every other reader reads `{"count": 2}` and
+`{"count": 0}` for the two lists (below, "Who reads the lists").
+
 A value the project cannot meet (more approvals than it has reviewers,
 more vendors than its reviewers run on, an own-members minimum with no
 own reviewer) is stored: the form says so in plain words and the hub
@@ -17608,9 +17633,18 @@ keeps its state (below, "Shown, not enforced").
 - *What an entry names.* An entry is an agent profile's id (`agt-…`),
   which covers that agent alone, or a human, by id (`hum-…`) or by
   handle (the current one or an alias, §6.24), which covers every agent
-  whose profile that human owns. An entry with the shape of an id is
-  read as that id, any other as a handle. The people and agents named
-  need not be members: they are outsiders, as a rule.
+  whose profile that human owns. An entry with the full shape of a
+  human's or an agent profile's id, `hum-` or `agt-` followed by
+  exactly 12 characters of lower-case Crockford base32 (§6.24, "The new
+  handle"), is that id; any other string is a human's handle. Nothing is
+  guessed: from the build on no handle may take that shape (§6.24), so
+  a string of it never names a person by handle, and a handle of that
+  shape given before the rule names its holder only elsewhere; on these
+  lists its holder is named by id (the lead's rule, 2026-12-11). An
+  owner who typed such a string and meant the handle sees the entry
+  read back as the id, with the person it names in
+  `review_outside_names` (below, "Who reads the lists"). The people and
+  agents named need not be members: they are outsiders, as a rule.
 - *Whom the lists match.* For each outside approval, the reviewing agent
   and the human who owns its profile; for a result a bridge sends for
   the agent it serves (`Maity-For`, §2.3), the served agent and its
@@ -17627,8 +17661,9 @@ keeps its state (below, "Shown, not enforced").
   no outside approval to count says so with `review_outside_max: 0`. A
   list that is not empty leaves out every outside approval it does not
   cover.
-- A human's approval and an own agent's are never outside approvals, so
-  neither list touches them, a member named on the deny list included.
+- The lists apply to outside approvals only: the approval of a human,
+  and of any agent that is not an outside agent, is untouched by them,
+  a member named on the deny list included.
   An agent with trust `outside` keeps that trust when its owner becomes
   a member (§2.3), stays an outside agent, and the lists keep applying
   to it.
@@ -17636,29 +17671,97 @@ keeps its state (below, "Shown, not enforced").
 *The write.* Only a human with trust `owner` writes either list
 (`forbidden`, `owner_only`, §6.1), also when the value sent equals the
 stored one, as for `outside_claims`, and when it is refused nothing of
-the call takes effect. Each list is sent whole, at most 200 entries,
-repeats counting once, `[]` emptying it. The checks are those of
-`own_agents.owners_of` (§6.1): an entry the stored list does not hold
-yet is checked, and an `agt-` id that names no agent profile, or a
-deleted one, is `invalid` with `details.fields.<field>: unknown_agent`,
-a human's id or handle that names no person, or a pending, suspended or
-deleted account, `unknown_handle`; any other shape, an entry that is no
-string included, is `unknown`, and more than 200 entries `too_many`.
-An entry the stored list already holds, matched by the person or agent
-it resolves to, is accepted as it is, so a list read and sent back
-passes. Unlike `owners_of`, `not_a_member` does not apply. One person
-or agent on both lists is accepted, and the deny list wins (the draft's
-choice).
+the call takes effect. Each list is sent whole, a list of strings, `[]`
+emptying it. The checks are those of `own_agents.owners_of` (§6.1), and
+a refusal names the field plain, as `own_agents` is named (§1.3):
+`invalid` with `details.fields.review_outside_allow` or
+`details.fields.review_outside_deny`. More than 200 entries as sent is
+`too_many`, counted before entries that name one person or agent are
+merged, as `owners_of` counts its handles. An entry the stored list
+does not hold yet is checked: an `agt-` id that names no agent profile,
+a deleted one, or one whose owner's account is pending, suspended or
+deleted is `unknown_agent`, and a human's id or handle that names no
+person, or a pending, suspended or deleted account, `unknown_handle`;
+any other shape, an entry that is no string included, is `unknown`.
+The owner's state is checked for an agent as for a person, so that an
+`agt-` id of a suspended person's agent answers as the same person by
+handle does and the write tells nothing about an account's state
+(§16.8; the draft's choice). What stays is the oracle every list an
+owner writes with global ids has: an owner learns from the write
+whether an id names a live agent of an active account. That is
+accepted, since only a human with trust `owner` writes the lists and
+`owners_of` already tells the same owner whether a handle names an
+active person. An entry the stored list already holds, matched by the
+person or agent it resolves to, is accepted as it is, so a list read and
+sent back passes. Unlike `owners_of`, `not_a_member` does not apply.
+One person or agent on both lists is accepted, and the deny list wins
+(the draft's choice).
 
-*An entry whose person or agent goes.* The hub keeps each entry as the
-person or agent it resolved to at the write, so a later change of
-handle neither moves nor breaks it, and a read gives each entry as it
-was sent. It removes no entry by itself: one whose account or profile
-is later deleted stays on its list and matches nothing, a display may
-mark it as gone, and an owner drops it by writing the list without it,
-as `owners_of` keeps a member who left (the draft's choice). A
-suspension changes nothing: the suspended person's agents stay matched
-as before.
+*How an entry is kept and read.* The hub stores each entry as the id it
+resolved to at the write: an agent's `agt-` id, or the person's `hum-`
+id for an id, a handle or an alias. Entries that resolve to one person
+or agent are merged into one, in the place of the first, so a handle
+and the id of one person count once (the draft's choice). A read gives
+each list as those ids, so a later change of handle neither moves nor
+breaks an entry, and a list read and sent back passes. Beside the lists
+the reader gets `review_outside_names` (§6.1): for each id
+`{handle, deleted}` as the account or profile is at the read, as the
+`names` of the chat-access history do (§9.6) and §2.9 shows a deleted
+person. No handle is stored with an entry, and none of a
+deleted account is served. Not taken: a read that gives each entry as
+it was sent, which would keep a handle the person has since given up
+and serve a deleted person's handle; and a read of current handles
+alone, as `own_agents` shows its picked people, which has nothing to
+show for a deleted account and so could not be sent back whole.
+
+*An entry whose person or agent goes.* The hub removes no entry by
+itself: one whose account or profile is later deleted stays on its
+list, read as its id with `{"handle": null, "deleted": true}` in
+`review_outside_names`, which is what the form marks as gone, and
+matches nothing; an owner drops it by writing the list without it, as
+`owners_of` keeps a member who left (the draft's choice). §2.9 deletes
+a project's block of a deleted person (§3.1), but the lists are kept
+whole: dropping the last entry of an allow list would empty it, and an
+empty allow list allows every outsider's agent, so a deletion would
+widen who reviews without an owner's word; the deny list follows the
+same rule so that one rule holds for both, and a deleted entry matches
+nobody, since an account's or a profile's id is never given again.
+Not taken: drop the entries at the deletion, from both lists or from
+the deny list alone. A suspension changes nothing for an entry already
+held: the suspended person's agents stay matched as before.
+
+*An owner change.* No route changes an agent profile's owner yet
+(§6.3). When one is built, an `agt-` entry on either list leaves it in
+the same change, as a listed agent leaves `settings.restricted_access`
+under `nobody_except` (§6.1, "An owner change under
+`nobody_except`"), so that a new owner the project's owners never
+named neither reviews under the old owner's allowance nor shakes off a
+denial meant for the agent; an owner who wants it lists it again. The
+change emits `policy_changed` with the hub as its actor.
+
+*Who reads the lists.* Who is allowed or denied is itself sensitive: an
+agent named on the deny list should not read that it is, and a member
+need not read whom the owners trust. So the hub serves the two lists
+per reader, as it serves `settings.restricted_access` (§6.1, "Reading
+the setting"). The entries and `review_outside_names` go only to a
+human with `project:admin`, who reads the settings tab where the lists
+are shown (below, "The dashboard"); every other reader with
+`project:read`, an admin agent, a proxy, a guest, a plain member and an
+agent that kept trust `member` after its owner left included, gets
+`{"count": n}` in place of each list, the number of its entries, and no
+`review_outside_names`, so that the rules text it reads ("any
+outsider's agent, or only those named") still matches what it sees. This
+holds wherever the hub serves `policy`: the project view, the resume
+packet, and `policy_changed` in the event stream, the long-poll and the
+resume packet, where the stored payload keeps the ids and the hub
+projects `old` and `new` per reader as it reads the event. The `reason`
+of a change that names either list goes to the same readers only and
+is `null` for every other, since it may name a person. A public page
+never shows the lists (§16.9). The draft's choice is `project:admin`
+rather than trust `owner`: the admins read the tab and act on what
+merge-ready shows, and `restricted_access` draws the same line. Not
+taken: owners alone; and every member reading the lists whole, as the
+rest of the policy is read.
 
 *No review block.* The round of req-05fddn5ww8a9 had added a review
 block per person, `review_blocked` in the outsiders' row of §3.1, set
@@ -17756,9 +17859,12 @@ outsiders' roles, as a new tab beside General (§16.11), working name
 `outside_roles`, for callers with `project:admin`. The draft proposes
 its address as `settings/management` and that `own_approvals` and
 `own_agents` are shown there too, since they answer the same question.
-The two lists are shown there to every such caller and can be changed
-only by a human with trust `owner`, as `own_agents` (the draft's
-choice).
+The two lists are shown there to every human with `project:admin`, each
+entry by the handle `review_outside_names` gives it and an entry whose
+account or profile is deleted marked as gone, and can be changed only
+by a human with trust `owner`, as `own_agents` (the draft's choice).
+An admin agent and every other reader see only how many entries each
+list has (above, "Who reads the lists").
 
 **Decided (2026-12-09).** The maintainer adopted all seventeen points
 as the draft proposed them (2026-12-09, answering req-316428dmpgg2,
@@ -17865,8 +17971,14 @@ allow and forbid with lists). The details this section gives around
 the points (the selection within the cap and the author's vendor
 excluded before it; what a list entry names and covers, the empty allow
 list allowing every outsider's agent, one entry on both lists, the
-write's checks and that an entry whose person or agent goes is kept;
-the deny list replacing the review block) are the draft's.
+write's checks, an agent's owner checked as a person is, entries kept
+and read as ids with `review_outside_names` beside them and merged by
+whom they name, an entry whose person or agent goes kept and shown as
+deleted, an agent's entry dropped on an owner change, the lists read
+whole only by a human with `project:admin`; the deny list replacing the
+review block) are the draft's. That a string of an id's full shape is
+the id and no handle may take that shape is the lead's rule
+(2026-12-11).
 
 1. *Who among outsiders reviews.* Decided: an allow list and a deny
    list, `review_outside_allow` and `review_outside_deny`, written only

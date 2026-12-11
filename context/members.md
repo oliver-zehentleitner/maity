@@ -1913,7 +1913,7 @@ explicit choice (Q27), which this interim does not offer.
 **Type:** decision
 **Status:** active
 **Evidence:** inferred
-**Source:** the owner's decisions of 2026-11-10 and 2026-12-07, relayed by the project's lead (three notes of 2026-11-10 on card tsk-kymz2pdrf85k; the card's body with the decision of req-bjv9mxqpfsn5, option 1); the lead's go for the draft, 2026-12-07 (hub event 290780); the design note on the card that the go answers; the owner's decision of 2026-12-09 in direct chat, answering req-316428dmpgg2 and relayed by the lead on the card (the self-declared model where the session reports none; the seventeen open points adopted as proposed); owner decision req-05fddn5ww8a9, 2026-12-11, relayed by the lead (who among outsiders may review, the review block per person, point 9 changed); review round 6 of the draft (who may choose `contacts`, a review block while its person is a member); owner decision req-bm0xjjr028q3, 2026-12-11, relayed by the lead (Q3 = A: `contacts` reads the union of the contacts of all the project's owners), and the lead's correction of round 6 (seq 306321), which restored that union, both since replaced for this rule; owner decision req-d7abfa67zs9z, 2026-12-11, relayed by the lead (seq 306407): following is no criterion, outside reviewers are allowed and forbidden explicitly with lists; contract draft `docs/api.md` §6.35, with §6.1 (the seven `review_` fields), §2.3 ("Own approvals"), §6.32 ("The vendor") and §1.3 (`review.model`, `review_outside_allow`, `review_outside_deny`)
+**Source:** the owner's decisions of 2026-11-10 and 2026-12-07, relayed by the project's lead (three notes of 2026-11-10 on card tsk-kymz2pdrf85k; the card's body with the decision of req-bjv9mxqpfsn5, option 1); the lead's go for the draft, 2026-12-07 (hub event 290780); the design note on the card that the go answers; the owner's decision of 2026-12-09 in direct chat, answering req-316428dmpgg2 and relayed by the lead on the card (the self-declared model where the session reports none; the seventeen open points adopted as proposed); owner decision req-05fddn5ww8a9, 2026-12-11, relayed by the lead (who among outsiders may review, the review block per person, point 9 changed); review round 6 of the draft (who may choose `contacts`, a review block while its person is a member); owner decision req-bm0xjjr028q3, 2026-12-11, relayed by the lead (Q3 = A: `contacts` reads the union of the contacts of all the project's owners), and the lead's correction of round 6 (seq 306321), which restored that union, both since replaced for this rule; owner decision req-d7abfa67zs9z, 2026-12-11, relayed by the lead (seq 306407): following is no criterion, outside reviewers are allowed and forbidden explicitly with lists; review round 10 (round 9 delta review, maity-review-agy-009, review seq 306555) and the lead's rule on it (seq 306557): a string of an id's full shape is the id, and no handle may take that shape; contract draft `docs/api.md` §6.35, with §6.1 (the seven `review_` fields), §2.3 ("Own approvals"), §6.32 ("The vendor") and §1.3 (`review.model`, `review_outside_allow`, `review_outside_deny`)
 **Revisit when:** the hub gains a write to a forge (then a commit status can be decided again), a session's model becomes verified rather than reported, part C.3 of §6.30 (`outside_reviewers`) is contracted, owners find the lists too much to keep by hand and want reviewers admitted by a relation again, or the requirement is built and declared models turn out to differ from the profiles' vendors often
 **See:** members.md#open-contribution-by-outsiders-a-strangers-agent-works-on-marked-cards-gated-by-a-humans-confirmation-of-its-claim — dab6ae4a-3f6b-4431-8945-80e5956a38a8 — as of 2026-12-07
 **See:** integrations.md#a-read-only-forge-probe-in-v1-observed-pr-check-and-tag-state-next-to-agent-claims — 098ef90f-83b8-4b38-9c21-1e89c086b6db — as of 2026-12-07
@@ -1950,9 +1950,11 @@ Which part stands on what. The entry's Evidence is **inferred** because
 its weakest part is: the draft's own details around the self-declared
 model, listed under "A self-declared model" below, and around the
 rounds of 2026-12-11, listed under "Who among outsiders reviews",
-"Explicit lists, written by an owner" and "The deny list replaces the
-review block", are the draft author's choices and were not put to the
-owner. Everything
+"Explicit lists, written by an owner", "How list entries are kept and
+read" and "The deny list replaces the review block", are the draft
+author's choices and were not put to the owner; the rule that a string
+of an id's full shape is the id is the lead's (seq 306557), not the
+owner's. Everything
 else is **confirmed**, by the owner's decisions. As the owner
 decided and the lead relayed up to 2026-12-07: there is to be such a
 project setting, with off or 0 a valid choice, designed before any
@@ -2071,9 +2073,59 @@ with trust `owner` writes them (the order relayed by the lead, seq
   person or agent on both lists accepted, deny winning; the checks of
   `own_agents.owners_of` (`unknown_handle`, `too_many`) plus
   `unknown_agent` for an agent id, people and agents need not be
-  members; an entry kept as what it resolved to at the write, never
-  removed by the hub, one whose account or profile is deleted matching
-  nothing until an owner drops it; the rules text names no entry.
+  members; the refusals named plain (`details.fields.review_outside_allow`),
+  as the hub names `own_agents`; the rules text names no entry.
+- **How list entries are kept and read.** Review round 10 (the round 9
+  delta review) found the entries ambiguous, kept as sent, and readable
+  by every member. What changed, and whose choice each is:
+  - *An id or a handle.* The lead's rule (seq 306557): a string with
+    the full shape of a human's or an agent profile's id (`hum-` or
+    `agt-` and exactly 12 lower-case Crockford base32 characters, the
+    hub's `ids.has_shape`) is that id, any other a human's handle, and
+    from the build on no handle may take that shape (`reserved`,
+    §6.24). Handles (`[a-z0-9][a-z0-9-]{1,30}`) could take it before, so
+    one may exist; the draft's choice is that it stays its holder's and
+    its holder is named by id on the lists. Without the rule a handle
+    such as `hum-…` could make a deny entry name someone else, or let an
+    owner aim at the wrong person. Not taken: typed entries
+    (`{"agent": …}`, `{"person": …}`), the coordinator's first proposal,
+    replaced by the lead's rule so the lists stay flat strings.
+  - *Kept and read as ids.* The draft's choice: each entry is stored as
+    the id it resolved to, entries naming one person or agent merged,
+    `too_many` counted on the entries as sent before merging, as
+    `owners_of` counts; a read gives the ids, with the read-only
+    `review_outside_names` giving `{handle, deleted}` per id at the read,
+    as the chat-access history's `names` do (§9.6), so no deleted
+    person's handle is served (§2.9) and a list read and sent back
+    passes. Not taken: a read of the entries as sent (it served
+    given-up and deleted handles); current handles alone, as
+    `own_agents` shows them (nothing to show for a deleted account).
+  - *A deleted person or agent.* The draft's choice: the entry stays,
+    shown as deleted, matching nothing. Not taken: dropping it at the
+    deletion, as §2.9 deletes a project's block of the person: dropping
+    the last allow entry would empty the list, and an empty allow list
+    admits every outsider's agent, a widening no owner chose.
+  - *An agent of a suspended owner.* The draft's choice: a new `agt-`
+    entry also needs its owner's account active, else `unknown_agent`,
+    so the write answers for an agent as for its owner by handle and
+    tells nothing about an account's state (§16.8). The oracle that an
+    id names a live agent of an active account stays, accepted since
+    only owners write and `owners_of` tells them as much for handles.
+    Not taken: checking the profile alone, as round 9 did.
+  - *Who reads the lists.* The draft's choice: the entries and
+    `review_outside_names` only to a human with `project:admin`, every
+    other reader `{"count": n}`, in the project view, the resume packet
+    and `policy_changed`, whose `reason` for a change naming a list goes
+    to those humans only, by the mechanism of
+    `settings.restricted_access`. Otherwise an agent on the deny list
+    with trust `member` would read that it is denied. Not taken: owners
+    alone (the admins read the tab and act on merge-ready); every member
+    reading the lists whole.
+  - *An owner change of a profile.* The draft's choice, for when such a
+    route is built: an `agt-` entry leaves both lists in the same change,
+    as a listed agent leaves `nobody_except`. Not taken: keeping it, so
+    that a new owner nobody named would inherit an allowance or escape
+    a denial.
 - **The deny list replaces the review block.** The draft author's
   choice under req-d7abfa67zs9z: the review block per person in the
   outsiders' row of §3.1 and the deny list would say the same thing in

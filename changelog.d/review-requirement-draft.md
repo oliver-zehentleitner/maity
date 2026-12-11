@@ -9,7 +9,10 @@
   deny list winning and an empty allow list allowing any outsider's
   agent; following is no criterion), at least how many from the
   project's own members, and the role that merges; an outside approval
-  gives a vendor only within the cap.
+  gives a vendor only within the cap. The lists are kept as ids, with
+  the read-only `review_outside_names` beside them, and shown whole only
+  to a human with `project:admin`; with the build no handle may take the
+  full shape of a `hum-` or `agt-` id (§6.24, `reserved`).
   The hub shows merge-ready and tells the rule
   in the agents' rules; it gates nothing and writes nothing to the forge.
   A reviewer whose session reports no model names it in `review.model`,
