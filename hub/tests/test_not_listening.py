@@ -147,6 +147,26 @@ def test_a_session_that_called_for_events_lately_is_listening(setup: Setup) -> N
     assert s.session().not_listening_since is None and s.events() == []
 
 
+def test_a_call_for_events_within_the_minute_counts_though_it_is_not_stored(
+    setup: Setup,
+) -> None:
+    """A call for events within `SEEN_EVERY` of the stored one writes nothing (§5.3, §2.4), so
+    the check counts from the latest call the stored one may stand for: never before 10 minutes
+    after the real last call, and by 10 minutes and `SEEN_EVERY` after the stored one."""
+    s = setup
+    s.message()
+    s.at(0.5)
+    s.agent.get(f"{BASE}/events", params={"after": "latest", "wait": 0})
+    assert s.session().events_at == s.now  # the resume's, within the minute
+    s.at(10.25)
+    s.sweep()  # 10.25 minutes after the stored call, 9.75 after the last one
+    assert s.session().not_listening_since is None and s.events() == []
+    s.at(11)
+    s.sweep()  # 10 minutes and SEEN_EVERY after the stored call
+    assert s.session().not_listening_since == s.now + timedelta(minutes=11)
+    assert len(s.events()) == 1
+
+
 def test_a_resume_starts_the_ten_minutes_again(setup: Setup) -> None:
     s = setup
     s.message()
@@ -155,9 +175,12 @@ def test_a_resume_starts_the_ten_minutes_again(setup: Setup) -> None:
     s.at(11)
     s.sweep()  # the event is 11 minutes old, but the resume is 3 minutes ago
     assert s.session().not_listening_since is None and s.events() == []
+    s.at(18.5)
+    s.sweep()  # 10.5 minutes after the resume: within the minute it may stand for
+    assert s.session().not_listening_since is None
     s.at(19)
-    s.sweep()  # 11 minutes after the resume
-    assert s.session().not_listening_since == s.now + timedelta(minutes=18)
+    s.sweep()  # 11 minutes after the resume, counted from the minute after it (§5.3)
+    assert s.session().not_listening_since == s.now + timedelta(minutes=19)
 
 
 def test_the_cursor_a_resume_sends_counts_as_acknowledged(setup: Setup) -> None:
@@ -185,8 +208,8 @@ def test_a_resume_without_a_cursor_leaves_the_events_above_the_old_one_waiting(
     s.at(1)
     assert s.agent.resume().status_code == 200
     s.at(12)
-    s.sweep()
-    assert s.session().not_listening_since == s.now + timedelta(minutes=11)
+    s.sweep()  # counted from the minute after the resume (§5.3)
+    assert s.session().not_listening_since == s.now + timedelta(minutes=12)
     [started] = s.events()
     assert started.payload["ended"] is False
 

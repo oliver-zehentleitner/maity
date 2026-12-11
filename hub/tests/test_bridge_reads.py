@@ -101,6 +101,27 @@ def test_the_long_poll_with_for_answers_the_served_agents_wake(
     assert seq in _seqs(waited)
 
 
+def test_a_supervised_bridge_s_wait_for_an_agent_is_not_supervised(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine
+) -> None:
+    """A runner supervises the bridge's session, not the agent it reads for (§15.11): with
+    `for` a note to everyone wakes the wait, as it wakes the agent's own; the bridge's own wait
+    skips it. The session's `supervisor` comes with authentication (`Caller.supervisor`)."""
+    served, bridge = _pair(migrated, owner)
+    with migrated.begin() as conn:
+        conn.execute(
+            update(t.agent_session)
+            .where(t.agent_session.c.id == bridge.session_id)
+            .values(supervisor="maity-runner/0.1.0")
+        )
+    client = make_client()
+    before = _tell(owner, served.agent_id)
+    seq = _tell(owner, "all", "everyone")
+    carried = f"{PROJECT}/events?for={served.agent_id}&after={before}&wait=1"
+    assert seq in _seqs(_get(client, bridge, carried))
+    assert seq not in _seqs(_get(client, bridge, f"{PROJECT}/events?after={before}&wait=1"))
+
+
 def test_a_wait_for_an_agent_and_the_bridges_own_stand_beside_each_other(
     owner: flow.Human, make_client: ClientFactory, migrated: Engine
 ) -> None:

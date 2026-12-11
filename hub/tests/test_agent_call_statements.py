@@ -1026,3 +1026,121 @@ def test_a_signed_call_before_the_shared_epoch_is_refused_for_an_unknown_credent
     before_route, _ = _sent(migrated, lambda: client.get(path, headers=signed(agent, "GET", path)))
     assert "SELECT nonce_epoch" not in _kinds(before_route), before_route
     assert _kinds(before_route).count("INSERT INTO request_nonce") == 1
+
+
+# --- an events wait (tsk-j8fccggzb6ev) ----------------------------------------------------
+
+
+def _head(make_client: ClientFactory, agent: factory.Agent) -> int:
+    """A notice of the agent's own, so the wait below has a cursor to acknowledge (`after=N`,
+    §8.3) and nothing that wakes it: what it caused itself never does (§8.2)."""
+    client = make_client()
+    body = json.dumps(
+        {"kind": "message", "type": "notice", "to": agent.owner_id, "body": "head"}
+    ).encode()
+    headers = signed(agent, "POST", EVENTS, body=body)
+    headers |= {"Content-Type": "application/json", "Idempotency-Key": "h" * 24}
+    sent = client.post(EVENTS, content=body, headers=headers)
+    assert sent.status_code == 201, sent.text
+    seq: int = sent.json()["seq"]
+    return seq
+
+
+def _wait(make_client: ClientFactory, agent: factory.Agent, after: int) -> Any:
+    """`GET …/events?after=N&wait=1`: a held wait that nothing wakes, answered at its end."""
+    return _get(make_client, agent, EVENTS, f"after={after}&wait=1")
+
+
+def test_an_events_wait_reads_the_session_only_in_its_authentication(
+    make_client: ClientFactory, agent: factory.Agent, migrated: Engine
+) -> None:
+    """The session's `supervisor` (§15.11) comes with the session row authentication reads
+    (`_present`), so the wait's start sends no SELECT of `agent_session` of its own. Before, it
+    read `supervisor` in a statement of its own on every wait."""
+    call = _wait(make_client, agent, _head(make_client, agent))
+    call()
+    before_route, everything = _sent(migrated, call)
+    assert _kinds(before_route).count("SELECT agent_session") == 1, before_route
+    assert _kinds(everything).count("SELECT agent_session") == 1, everything
+
+
+def test_an_events_wait_costs_a_bounded_number_of_statements(
+    make_client: ClientFactory, agent: factory.Agent, migrated: Engine
+) -> None:
+    """The whole held wait of an agent with nothing to read, within the minute of its last
+    write, as `statements.count_statements` counts it (transaction control included). Measured
+    on SQLite: 20 before the supervisor came with the session, 19 since, 18 since the call for
+    events is written only when due (one more when it is). PostgreSQL adds the nonce's insert
+    and the wait's announcement (`wakeups.opened`)."""
+    if migrated.dialect.name != "sqlite":
+        pytest.skip("the bound is SQLite's; PostgreSQL adds the nonce and the announcement")
+    call = _wait(make_client, agent, _head(make_client, agent))
+    call()
+    assert statements.count_statements(migrated, call) <= 18
+    _age_events_at(migrated, agent)
+    assert statements.count_statements(migrated, call) <= 19
+
+
+def _events_writes(sent: list[str]) -> int:
+    """The updates of the session's call for events (`not_listening.called`)."""
+    return sum(s.startswith("UPDATE agent_session SET events_at") for s in sent)
+
+
+def _age_events_at(engine: Engine, agent: factory.Agent) -> Any:
+    """The session's stored call for events, made one `SEEN_EVERY` and a second old: due."""
+    aged = clock.now() - SEEN_EVERY - timedelta(seconds=1)
+    with engine.begin() as conn:
+        conn.execute(
+            update(t.agent_session)
+            .where(t.agent_session.c.id == agent.session_id)
+            .values(events_at=aged)
+        )
+    return aged
+
+
+def _events_at(engine: Engine, agent: factory.Agent) -> Any:
+    with engine.connect() as conn:
+        return conn.execute(
+            select(t.agent_session.c.events_at).where(t.agent_session.c.id == agent.session_id)
+        ).scalar()
+
+
+def test_a_call_for_events_is_written_only_when_the_stored_one_is_due(
+    make_client: ClientFactory, agent: factory.Agent, migrated: Engine
+) -> None:
+    """`events_at` at most once every `SEEN_EVERY` (§5.3, §2.4), decided from the session row
+    authentication read: a wait and the head (`after=latest&wait=0`) within the minute of the
+    stored call write nothing; one at least a minute after it writes it. Before, every call for
+    events wrote it."""
+    call = _wait(make_client, agent, _head(make_client, agent))
+    head = _get(make_client, agent, EVENTS, "after=latest&wait=0")
+    call()  # never written by the factory's session: due, and written
+    stored = _events_at(migrated, agent)
+    assert stored is not None
+    for each in (call, head):
+        _, everything = _sent(migrated, each)
+        assert _events_writes(everything) == 0, everything
+    assert _events_at(migrated, agent) == stored
+    for each in (call, head):
+        aged = _age_events_at(migrated, agent)
+        _, everything = _sent(migrated, each)
+        assert _events_writes(everything) == 1, everything
+        assert _events_at(migrated, agent) > aged
+
+
+def test_two_calls_for_events_that_overlap_when_it_is_due_write_it_once(
+    agent: factory.Agent, migrated: Engine
+) -> None:
+    """Both read the same due row; the update tests the stored row again, so the second matches
+    nothing, as the presence updates do."""
+    from maity_hub import not_listening
+
+    aged = _age_events_at(migrated, agent)
+    with migrated.begin() as conn:
+        not_listening.called(conn, agent.session_id, aged)
+    first = _events_at(migrated, agent)
+    moment = clock.now() + timedelta(seconds=1)
+    clock.set_source(lambda: moment)
+    with migrated.begin() as conn:
+        not_listening.called(conn, agent.session_id, aged)  # read before the first wrote
+    assert first > aged and _events_at(migrated, agent) == first

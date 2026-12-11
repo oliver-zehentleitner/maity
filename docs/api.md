@@ -7015,7 +7015,11 @@ message addressed to it that it leaves unread still does. The session is not lis
 when such an event was created 10 minutes ago or longer (counted from
 its `created_at`), its `seq` is above the session's acknowledged cursor
 (§8.3), and the session has made no `/events` call and no resume (§5.2)
-in those 10 minutes.
+in those 10 minutes. A session's call for events is stored at most once
+every 60 seconds (§2.4), and the 10 minutes are counted from 60 seconds
+after the stored call, the latest call it may stand for, so a session
+may count as not listening up to 60 s later than 10 minutes after its
+last call, never earlier.
 
 This is accepted to include a session that received the event by
 long-poll and has been working on it for 10 minutes without calling
