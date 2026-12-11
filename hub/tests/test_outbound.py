@@ -232,7 +232,27 @@ def test_with_no_redirects_allowed_even_one_on_the_same_host_is_refused(net: Net
     with pytest.raises(outbound.Refused) as refused:
         outbound.read("https://example.org/old", cap=100, redirects=0)
     assert refused.value.reason == "redirect_refused"
+    assert refused.value.same_host
     assert len(net.sockets) == 1
+
+
+@pytest.mark.parametrize(
+    "headers",
+    [
+        {"Location": "https://elsewhere.example/x"},
+        {"Location": "http://example.org/x"},
+        {"Location": "https://example.org:8443/x"},
+        {},
+    ],
+)
+def test_a_redirect_refused_elsewhere_is_not_marked_same_host(
+    net: Net, headers: dict[str, str]
+) -> None:
+    net.answers.append(response(302, b"", headers))
+    with pytest.raises(outbound.Refused) as refused:
+        outbound.read("https://example.org/old", cap=100, redirects=0)
+    assert refused.value.reason == "redirect_refused"
+    assert not refused.value.same_host
 
 
 def test_a_redirect_on_the_same_host_is_followed(net: Net) -> None:

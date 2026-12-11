@@ -11,7 +11,7 @@ import io
 import ipaddress
 import json
 import time
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta, timezone
 from typing import Any
 
 import pytest
@@ -147,6 +147,105 @@ def test_a_read_goes_to_api_v4_of_the_projects_own_host_with_the_token(lab: Fake
     assert sent["accept-encoding"] == "identity"
 
 
+def test_a_host_that_folds_into_a_listed_one_is_not_listed(lab: FakeGitLab) -> None:
+    """`str.lower()` folds the Kelvin sign (U+212A) into an ASCII `k`: the host is taken as
+    ASCII first, so `gitlab.\\u212ait.example` never becomes the listed `gitlab.kit.example`."""
+    kelvin = "gitlab.Kit.example"
+    assert kelvin.lower() == "gitlab.kit.example"  # the fold the check guards against
+    with pytest.raises(forge.NotCoveredError) as refused:
+        gitlab.GitLab(kelvin, PATH, TOKEN, (("gitlab.kit.example", "gitlab"),))
+    assert refused.value.reason == "host_not_listed"
+    assert lab.connected == []
+
+
+def test_an_upper_case_listed_host_is_read_as_the_same_host(lab: FakeGitLab) -> None:
+    lab.answers += [project()]
+    assert gitlab.GitLab("GitLab.Example.Org", PATH, TOKEN, HOSTS).project()["id"] == 7
+    assert lab.connected[0][0] == "gitlab.example.org"
+
+
+@pytest.mark.parametrize("host", ["gitlab.com", "GITLAB.COM", "GitLab.com"])
+def test_gitlab_com_is_no_operator_host_however_it_is_written(host: str) -> None:
+    assert not gitlab.operator_host(host)
+
+
+@pytest.mark.parametrize("token", ["", "   "])
+def test_an_empty_token_is_no_grant_and_nothing_is_sent(lab: FakeGitLab, token: str) -> None:
+    with pytest.raises(forge.NotCoveredError) as refused:
+        gitlab.GitLab("gitlab.example.org", PATH, token, HOSTS)
+    assert refused.value.reason == "no_grant"
+    assert lab.connected == []
+
+
+def test_a_bare_dash_segment_is_no_projects_path(lab: FakeGitLab) -> None:
+    with pytest.raises(forge.InvalidRepositoryError):
+        gitlab.GitLab("gitlab.example.org", "acme/-/tree/main", TOKEN, HOSTS)
+
+
+@pytest.mark.parametrize("ref", ["", ".", ".."])
+def test_a_ref_that_cannot_be_one_is_never_sent(lab: FakeGitLab, ref: str) -> None:
+    """An empty ref would read the list, `.` and `..` another resource once a proxy or
+    GitLab removes the dot segment: none of them is sent, with the token or without."""
+    reader = client()
+    assert reader.branch(ref) is None
+    assert reader.tag(ref) is None
+    assert reader.commit(ref) is None
+    assert reader.statuses(ref) == ([], True)
+    assert lab.connected == []
+
+
+def test_a_ref_with_dots_inside_is_sent_whole(lab: FakeGitLab) -> None:
+    lab.answers += [project(), answer(body={"name": "release/1..2"})]
+    client().tag("release/1..2")
+    assert "/repository/tags/release%2F1..2 " in lab.requests()[1]
+
+
+def test_a_commit_is_read_by_its_sha(lab: FakeGitLab) -> None:
+    lab.answers += [project(), answer(body={"id": "abc123"})]
+    assert client().commit("abc123") == {"id": "abc123"}
+    assert lab.requests()[1] == (
+        "GET /api/v4/projects/acme%2Ftools%2Fwidget/repository/commits/abc123 HTTP/1.1"
+    )
+
+
+def test_a_deployment_is_read_by_its_id(lab: FakeGitLab) -> None:
+    lab.answers += [project(), answer(body={"id": 12, "status": "success"})]
+    assert client().deployment(12) == {"id": 12, "status": "success"}
+    assert lab.requests()[1] == "GET /api/v4/projects/acme%2Ftools%2Fwidget/deployments/12 HTTP/1.1"
+
+
+def test_a_deployment_gitlab_does_not_know_is_none(lab: FakeGitLab) -> None:
+    lab.answers += [project(), answer(404)]
+    assert client().deployment(12) is None
+
+
+def test_merged_requests_take_a_time_with_a_zone_and_send_it_in_utc(lab: FakeGitLab) -> None:
+    with pytest.raises(ValueError):
+        client().merged_requests("main", datetime(2026, 12, 11, 10, 0))
+    lab.answers += [project(), answer(body=[], headers={"X-Next-Page": ""})]
+    vienna = timezone(timedelta(hours=1))
+    client().merged_requests("main", datetime(2026, 12, 11, 11, 0, tzinfo=vienna))
+    assert "updated_after=2026-12-11T10%3A00%3A00%2B00%3A00" in lab.requests()[1]
+
+
+@pytest.mark.parametrize("page", [0, -1])
+def test_merged_requests_count_pages_from_one(lab: FakeGitLab, page: int) -> None:
+    with pytest.raises(ValueError):
+        client().merged_requests("main", datetime(2026, 12, 11, tzinfo=UTC), page)
+    assert lab.connected == []
+
+
+def test_a_moved_path_with_characters_that_fold_into_the_stored_one_is_moved(
+    lab: FakeGitLab,
+) -> None:
+    folded = "acme/Kits/widget"
+    assert folded.lower() == "acme/kits/widget"
+    lab.answers += [project(path=folded)]
+    with pytest.raises(forge.NotCoveredError) as refused:
+        client(path="acme/kits/widget").project()
+    assert refused.value.reason == "repository_moved"
+
+
 def test_the_token_is_never_in_the_clients_repr() -> None:
     assert TOKEN not in repr(client())
 
@@ -160,11 +259,34 @@ def test_no_redirect_is_followed_not_even_on_the_same_host(lab: FakeGitLab, stat
     assert len(lab.connected) == 1
 
 
-def test_a_redirect_to_another_host_sends_nothing_there(lab: FakeGitLab) -> None:
-    lab.answers += [answer(302, headers={"Location": "https://evil.example.net/x"})]
-    with pytest.raises(forge.NotCoveredError):
+@pytest.mark.parametrize(
+    "headers",
+    [
+        {"Location": "https://evil.example.net/x"},  # another host: an SSO page, say
+        {"Location": "http://gitlab.example.org/x"},  # a downgrade
+        {"Location": "https://gitlab.example.org:8443/x"},  # another port
+        {},  # no Location at all
+    ],
+)
+def test_a_redirect_elsewhere_is_gitlab_not_answering_and_sends_nothing_there(
+    lab: FakeGitLab, headers: dict[str, str]
+) -> None:
+    """Only a redirect to `https` on the same host, on a project read, is a moved project."""
+    lab.answers += [answer(302, headers=headers)]
+    with pytest.raises(forge.ForgeUnavailableError) as refused:
         client().project()
+    assert not isinstance(refused.value, forge.NotCoveredError)
     assert [host for host, _ in lab.connected] == ["gitlab.example.org"]
+
+
+def test_a_redirect_on_the_token_read_is_never_a_moved_project(lab: FakeGitLab) -> None:
+    """A sign-in page or a path prefix in front of the token's own read is GitLab not
+    answering: no project is read there."""
+    lab.answers += [answer(302, headers={"Location": "/users/sign_in"})]
+    with pytest.raises(forge.ForgeUnavailableError) as refused:
+        client().token_self()
+    assert not isinstance(refused.value, forge.NotCoveredError)
+    assert len(lab.connected) == 1
 
 
 def test_a_project_answered_under_another_path_is_moved(lab: FakeGitLab) -> None:
@@ -326,7 +448,19 @@ def test_statuses_are_read_page_by_page(lab: FakeGitLab) -> None:
     found, complete = client().statuses("abc123")
     assert [s["name"] for s in found] == ["a", "b"]
     assert complete
-    assert "/repository/commits/abc123/statuses?all=true&per_page=100&page=2 " in lab.requests()[2]
+    assert "/repository/commits/abc123/statuses?per_page=100&page=2 " in lab.requests()[2]
+
+
+def test_statuses_ask_for_the_latest_per_job_so_a_retried_job_counts_by_its_last_run(
+    lab: FakeGitLab,
+) -> None:
+    """GitLab answers the latest status of each job unless asked for `all`; a retried job's
+    failed first run would otherwise stand beside its green retry (docs/api.md §17.4.1)."""
+    lab.answers += [project(), answer(body=[{"name": "test", "status": "success"}],
+                                      headers={"X-Next-Page": ""})]  # fmt: skip
+    found, complete = client().statuses("abc")
+    assert found == [{"name": "test", "status": "success"}] and complete
+    assert "all=" not in lab.requests()[1]
 
 
 def test_statuses_stop_after_the_last_page_the_hub_reads(lab: FakeGitLab) -> None:
@@ -339,10 +473,62 @@ def test_statuses_stop_after_the_last_page_the_hub_reads(lab: FakeGitLab) -> Non
     assert not complete
 
 
-def test_a_next_page_that_goes_back_ends_the_list(lab: FakeGitLab) -> None:
-    lab.answers += [project(), answer(body=[{"name": "a"}], headers={"X-Next-Page": "1"})]
-    found, complete = client().statuses("abc")
-    assert len(found) == 1 and complete
+@pytest.mark.parametrize(
+    "following",
+    [
+        None,
+        "1",
+        "3",
+        "0",
+        "-2",
+        "two",
+        "²",
+        "\xb2",
+        "２",
+        "2.0",
+        "99999999999999999999",
+        "9" * 5000,
+    ],
+)
+def test_a_next_page_that_is_missing_repeats_skips_or_is_no_number_is_no_answer(
+    lab: FakeGitLab, following: str | None
+) -> None:
+    """Only an empty `X-Next-Page` ends a list: anything else that is not the page after
+    this one fails closed, never a partial list that passes for complete."""
+    headers = {} if following is None else {"X-Next-Page": following}
+    lab.answers += [project(), answer(body=[{"name": "a"}], headers=headers)]
+    with pytest.raises(forge.ForgeUnavailableError) as refused:
+        client().statuses("abc")
+    assert not isinstance(refused.value, forge.NotCoveredError)
+
+
+def test_a_404_after_the_first_page_is_no_answer(lab: FakeGitLab) -> None:
+    lab.answers += [
+        project(),
+        answer(body=[{"name": "a"}], headers={"X-Next-Page": "2"}),
+        answer(404),
+    ]
+    with pytest.raises(forge.ForgeUnavailableError):
+        client().statuses("abc")
+
+
+def test_a_commit_gitlab_does_not_know_has_no_statuses(lab: FakeGitLab) -> None:
+    lab.answers += [project(), answer(404)]
+    assert client().statuses("abc") == ([], True)
+
+
+def test_merged_requests_fail_closed_on_a_bad_next_page_too(lab: FakeGitLab) -> None:
+    lab.answers += [project(), answer(body=[{"iid": 4}], headers={"X-Next-Page": "7"})]
+    with pytest.raises(forge.ForgeUnavailableError):
+        client().merged_requests("main", datetime(2026, 12, 11, tzinfo=UTC))
+
+
+def test_merged_requests_end_on_an_empty_next_page(lab: FakeGitLab) -> None:
+    lab.answers += [project(), answer(body=[{"iid": 4}], headers={"X-Next-Page": ""})]
+    assert client().merged_requests("main", datetime(2026, 12, 11, tzinfo=UTC)) == (
+        [{"iid": 4}],
+        None,
+    )
 
 
 def test_merged_requests_ask_for_the_target_since_a_time(lab: FakeGitLab) -> None:
@@ -408,9 +594,77 @@ def test_a_retry_after_holds_the_token(lab: FakeGitLab) -> None:
     assert refused.value.retry_at is not None
 
 
-def test_the_budget_is_the_tokens_not_the_tokens_text() -> None:
-    assert client()._source == forge.source_of(TOKEN)
-    assert TOKEN not in client()._source
+def test_the_budget_is_the_hosts_and_the_tokens_never_the_tokens_text() -> None:
+    source = client()._source
+    assert source == gitlab.budget_source("gitlab.example.org", TOKEN)
+    assert TOKEN not in source and len(source) == 64
+    assert source != client("gitlab.com")._source  # the same token on another host
+    assert source != forge.source_of(TOKEN)  # and never a GitHub source
+
+
+def test_the_same_token_on_another_host_is_not_held_by_this_ones_limit(lab: FakeGitLab) -> None:
+    lab.answers += [answer(429), project()]
+    with pytest.raises(forge.ForgeUnavailableError):
+        client().project()
+    assert client("gitlab.com").project()["id"] == 7
+
+
+def test_a_bare_429_is_a_rate_limit_that_holds_the_token(lab: FakeGitLab) -> None:
+    """A proxy in front of a self-managed GitLab throttles with a 429 and none of GitLab's
+    headers: it still holds the token, for the usual wait, and nothing is sent meanwhile."""
+    lab.answers += [answer(429)]
+    reader = client()
+    with pytest.raises(forge.ForgeUnavailableError) as refused:
+        reader.project()
+    assert refused.value.rate_limited and refused.value.retry_at is not None
+    assert reader.retry_at() is not None
+    with pytest.raises(forge.ForgeUnavailableError):
+        reader.project()
+    assert len(lab.connected) == 1
+
+
+@pytest.mark.parametrize(
+    ("headers", "limited"),
+    [
+        ({"Retry-After": ""}, False),
+        ({"Retry-After": "  "}, False),
+        ({"RateLimit-Remaining": "5"}, False),
+        ({}, False),
+        ({"RateLimit-Remaining": " 0 "}, True),
+        ({"Retry-After": "30"}, True),
+    ],
+)
+def test_a_403_is_a_rate_limit_only_when_it_says_so(
+    lab: FakeGitLab, headers: dict[str, str], limited: bool
+) -> None:
+    lab.answers += [answer(403, headers=headers)]
+    with pytest.raises(forge.ForgeUnavailableError) as refused:
+        client().project()
+    assert refused.value.rate_limited is limited
+    assert refused.value.status == 403
+
+
+def test_a_read_that_fails_another_way_is_no_longer_in_flight(
+    lab: FakeGitLab, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Whatever ends a read, its count in flight is given back: a read that stays counted
+    would shrink the token's budget for good."""
+
+    def broken(host: str, address: Any, timeout: float) -> Any:
+        raise RuntimeError("a fault of the hub's own")
+
+    monkeypatch.setattr(outbound, "connector", broken)
+    reader = client()
+    with pytest.raises(RuntimeError):
+        reader.project()
+    assert forge._budgets[reader._source].in_flight == 0
+
+
+def test_a_refused_read_is_no_longer_in_flight_either(lab: FakeGitLab) -> None:
+    reader = client()
+    with pytest.raises(forge.ForgeUnavailableError):
+        reader.project()  # the fake's connection fails
+    assert forge._budgets[reader._source].in_flight == 0
 
 
 def test_the_token_self_read_is_on_the_same_host(lab: FakeGitLab) -> None:

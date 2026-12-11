@@ -86,11 +86,16 @@ address is the operator's list, read in code.
 **Verification:** uncorroborated
 **Revisit when:** GitLab's API answers a renamed project's old path with a redirect for every read, or the hub reads GitLab projects by numeric id instead of path
 
-`gitlab.py` reads with `redirects=0`: any 3xx is refused, and on a
-project read it is `repository_moved`. Each client reads the project
-itself first and compares `path_with_namespace` with the stored path,
-ignoring case; another path is `repository_moved` too, and no read below
-the project goes out.
+`gitlab.py` reads with `redirects=0`: a redirect (301, 302, 303, 307
+or 308) is never followed. One to `https` on the same host and port, on
+a read of the project or below it, is `repository_moved`
+(`outbound.Refused.same_host`); one to another host, scheme or port, one
+without a `Location`, and any redirect on the token's own read
+(`/personal_access_tokens/self`, where a sign-in page or a path prefix
+answers so) is GitLab not answering (`probe_unavailable`). Each client
+reads the project itself first and compares `path_with_namespace` with
+the stored path, both ASCII and ignoring case; another path is
+`repository_moved` too, and no read below the project goes out.
 
 **Reason:** a GitLab token must reach only `https://{host}/api/v4` of
 the project's own listed host, so no redirect may carry it anywhere,
@@ -104,5 +109,9 @@ is the cost.
 **Rejected alternatives:**
 - Following same-host redirects as `outbound` does for image hosts: the
   token would follow the redirect, which the contract forbids.
+- Every refused redirect as `repository_moved`, as first built: a
+  sign-in page, a downgrade or a redirect to another host is no move of
+  the project, and an operator would look for a rename that never
+  happened (review of #2608).
 - Reading by GitLab's numeric project id: it survives a rename, which is
   the opposite of what §11.4 wants (a moved repository is reported).

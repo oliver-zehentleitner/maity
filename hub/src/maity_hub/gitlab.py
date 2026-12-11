@@ -10,14 +10,17 @@ the operator's read list `MAITY_FORGE_HOSTS` with kind `gitlab` (§16.14). Every
 - may reach a private, shared or unique local address only for a host the operator listed
   that is not `gitlab.com` (`outbound.operator_reachable`); loopback, unspecified,
   link-local and multicast stay refused for every host;
-- counts against the token's budget (`forge.source_of`), which GitLab's `RateLimit-*`
-  headers keep, by the same rules and shared with the other replicas as GitHub's;
+- counts against the budget of that host and token (`budget_source`), which GitLab's
+  `RateLimit-*` headers keep, by the same rules and shared with the other replicas as
+  GitHub's; every 429 holds it;
 - fails as `forge.ForgeUnavailableError` (the probe's `probe_unavailable`), never with
   GitLab's own text; a 404 is None.
 
 GitLab answers a renamed or moved project under its old path too, without a redirect: so the
 project is read first, and a `path_with_namespace` other than the stored one is
-`repository_moved` (§11.4), as a redirect is. Known limits (§17.4.1): no path prefix
+`repository_moved` (§11.4), as a redirect to `https` on the same host is on a project read.
+Any other redirect is GitLab not answering. A ref or commit that cannot be one (empty, `.`,
+`..`) is never sent. Known limits (§17.4.1): no path prefix
 (`https://host/gitlab/…`) and no CA of the operator's.
 
 The client reads; mapping GitLab's answers to the probe's fields is the probe's (card 4).
@@ -25,10 +28,12 @@ The client reads; mapping GitLab's answers to the probe's fields is the probe's 
 
 from __future__ import annotations
 
+import hashlib
 import json
+import re
 import urllib.parse
 from collections.abc import Iterable
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 
 from maity_hub import forge, outbound
@@ -41,9 +46,12 @@ PAGE = 100
 MAX_PAGES = 10
 # A project's full path: a group, any subgroups and the project, 2 to 22 segments (§17.4.1).
 PATH_SEGMENTS = (2, 22)
-# What a refused read of `outbound` becomes: a redirect is a moved project (§11.4, §17.4.1);
-# everything else is GitLab not answering, by its code alone.
-_MOVED = "redirect_refused"
+# The values of `X-Next-Page` the hub takes for a number: ASCII digits, a few of them.
+_PAGE_NUMBER = re.compile(r"[0-9]{1,6}")
+
+
+class NoSuchRef(Exception):
+    """A ref or a commit that cannot name one (empty, `.` or `..`): nothing is sent for it."""
 
 
 def listed(host: str, hosts: Iterable[tuple[str, str]]) -> bool:
@@ -54,19 +62,46 @@ def listed(host: str, hosts: Iterable[tuple[str, str]]) -> bool:
 def operator_host(host: str) -> bool:
     """Whether a listed host may be read on a private, shared or unique local address: every
     listed host but `gitlab.com`, which never is, by default or listed by name (§17.4.1)."""
-    return host != GITLAB_COM
+    return host.lower() != GITLAB_COM
 
 
 def valid_path(path: str) -> bool:
-    """A project's full path as the hub reads it: 2 to 22 segments, each a `forge.valid_segment`."""
+    """A project's full path as the hub reads it: 2 to 22 segments, each a
+    `forge.valid_segment` and none a bare `-`, which in GitLab begins a page's part of a URL
+    (`/-/tree/…`), not a project's path."""
     segments = path.split("/")
     low, high = PATH_SEGMENTS
-    return low <= len(segments) <= high and all(forge.valid_segment(s) for s in segments)
+    return low <= len(segments) <= high and all(
+        forge.valid_segment(s) and s != "-" for s in segments
+    )
 
 
 def _quoted(value: str) -> str:
-    """One path parameter of the API, every reserved character encoded, `/` included."""
+    """One path parameter of the API, every reserved character encoded, `/` included. An
+    empty value, `.` or `..` would name another resource (the list, or one a proxy or GitLab
+    reaches by removing a dot segment), so none is sent (`NoSuchRef`)."""
+    if value in ("", ".", ".."):
+        raise NoSuchRef
     return urllib.parse.quote(value, safe="")
+
+
+def _limited(status: int, headers: Any) -> bool:
+    """Whether an answer says "later": every 429 (a proxy's throttle sends one without
+    GitLab's headers too), and a 403 that says the budget is spent (`RateLimit-Remaining: 0`)
+    or names a wait (a `Retry-After` with a value)."""
+    if status == 429:
+        return True
+    if status != 403:
+        return False
+    remaining = (headers.get("ratelimit-remaining") or "").strip()
+    return remaining == "0" or bool((headers.get("retry-after") or "").strip())
+
+
+def budget_source(host: str, token: str) -> str:
+    """The budget of a GitLab token: per host and token, as 64 hex characters (as
+    `forge_budget.source` holds), apart from any GitHub source (`forge.source_of` hashes a
+    text that starts `token:`, `forge.app_source_of` one that starts `app:`)."""
+    return hashlib.sha256(b"gitlab:" + host.encode() + b"\0" + token.encode()).hexdigest()
 
 
 class GitLab:
@@ -75,7 +110,11 @@ class GitLab:
     def __init__(self, host: str, path: str, token: str, hosts: Iterable[tuple[str, str]]) -> None:
         """`hosts` is the operator's read list (`config.forge_hosts`). A host that is not on
         it as `gitlab` is refused before anything is sent (`host_not_listed`), and so is a
-        path that names no project (`forge.InvalidRepositoryError`)."""
+        path that names no project (`forge.InvalidRepositoryError`) and an empty token
+        (`no_grant`). The host is ASCII before it is compared: `lower()` folds some other
+        characters into ASCII letters (the Kelvin sign into `k`)."""
+        if not host.isascii():
+            raise forge.NotCoveredError("host_not_listed")
         host = host.lower()
         if not forge.dns_host(host) or not listed(host, hosts):
             raise forge.NotCoveredError("host_not_listed")
@@ -83,10 +122,12 @@ class GitLab:
             raise forge.InvalidRepositoryError(
                 "the project's repository URL names no valid project"
             )
+        if not token.strip():
+            raise forge.NotCoveredError("no_grant")
         self.host = host
         self.path = path
         self._token = token
-        self._source = forge.source_of(token)
+        self._source = budget_source(host, token)
         self._project: dict[str, Any] | None = None
 
     def __repr__(self) -> str:  # never the token
@@ -98,9 +139,18 @@ class GitLab:
 
     # --- the one transport ------------------------------------------------------------------
 
-    def _send(self, endpoint: str, query: dict[str, Any] | None = None) -> tuple[Any, Any] | None:
+    def _send(
+        self, endpoint: str, query: dict[str, Any] | None = None, *, project_read: bool = True
+    ) -> tuple[Any, Any] | None:
         """(the answer's JSON, its headers) of `GET https://{host}/api/v4{endpoint}`, or None
-        for a 404."""
+        for a 404. No redirect is followed. One to `https` on the same host, on a read of the
+        project or below it (`project_read`), is the project moved (§11.4): `repository_moved`.
+        Any other redirect (another host, scheme or port, no `Location`, or on a read that is
+        no project's, such as a sign-in page in front of `/personal_access_tokens/self`) is
+        GitLab not answering."""
+        url = f"https://{self.host}{API}{endpoint}"
+        if query:
+            url += "?" + urllib.parse.urlencode(query)
         held = forge.budget_take(self._source)
         if held is not None:
             raise forge.ForgeUnavailableError(
@@ -108,41 +158,41 @@ class GitLab:
                 rate_limited=True,
                 retry_at=held,
             )
-        url = f"https://{self.host}{API}{endpoint}"
-        if query:
-            url += "?" + urllib.parse.urlencode(query)
+        noted = False  # whether the answer's headers took the read out of flight
         try:
-            answer = outbound.read(
-                url,
-                cap=ANSWER_CAP,
-                headers={
-                    "Accept": "application/json",
-                    "Accept-Encoding": "identity",
-                    "PRIVATE-TOKEN": self._token,
-                },
-                host=self.host,
-                redirects=0,
-                operator_host=operator_host(self.host),
+            try:
+                answer = outbound.read(
+                    url,
+                    cap=ANSWER_CAP,
+                    headers={
+                        "Accept": "application/json",
+                        "Accept-Encoding": "identity",
+                        "PRIVATE-TOKEN": self._token,
+                    },
+                    host=self.host,
+                    redirects=0,
+                    operator_host=operator_host(self.host),
+                )
+            except outbound.Refused as refused:
+                if refused.reason == "redirect_refused" and refused.same_host and project_read:
+                    raise forge.NotCoveredError("repository_moved") from None
+                raise forge.ForgeUnavailableError(
+                    f"the forge did not answer: {refused.reason}"
+                ) from None
+            headers = answer.headers
+            limited = _limited(answer.status, headers)
+            forge.budget_note(
+                self._source,
+                limit=headers.get("ratelimit-limit"),
+                remaining=headers.get("ratelimit-remaining"),
+                reset=headers.get("ratelimit-reset"),
+                retry_after=headers.get("retry-after"),
+                spent=limited,
             )
-        except outbound.Refused as refused:
-            forge.budget_settled(self._source)
-            if refused.reason == _MOVED:
-                raise forge.NotCoveredError("repository_moved") from None
-            raise forge.ForgeUnavailableError(
-                f"the forge did not answer: {refused.reason}"
-            ) from None
-        headers = answer.headers
-        limited = answer.status in (403, 429) and (
-            headers.get("ratelimit-remaining") == "0" or "retry-after" in headers
-        )
-        forge.budget_note(
-            self._source,
-            limit=headers.get("ratelimit-limit"),
-            remaining=headers.get("ratelimit-remaining"),
-            reset=headers.get("ratelimit-reset"),
-            retry_after=headers.get("retry-after"),
-            spent=limited,
-        )
+            noted = True
+        finally:
+            if not noted:
+                forge.budget_settled(self._source)
         if answer.status == 404:
             return None
         if not 200 <= answer.status < 300:
@@ -157,8 +207,10 @@ class GitLab:
         except ValueError:
             raise forge.ForgeUnavailableError("the forge's answer is no JSON") from None
 
-    def _object(self, endpoint: str, query: dict[str, Any] | None = None) -> dict[str, Any] | None:
-        found = self._send(endpoint, query)
+    def _object(
+        self, endpoint: str, query: dict[str, Any] | None = None, *, project_read: bool = True
+    ) -> dict[str, Any] | None:
+        found = self._send(endpoint, query, project_read=project_read)
         if found is None:
             return None
         if not isinstance(found[0], dict):
@@ -168,15 +220,26 @@ class GitLab:
     def _page(
         self, endpoint: str, query: dict[str, Any], page: int
     ) -> tuple[list[dict[str, Any]], int | None] | None:
-        """One page of a list and the number of the next, or None for a 404."""
+        """One page of a list and the number of the next (None on the last page), or None for
+        a 404. Only an `X-Next-Page` that is present and empty ends a list; one that is
+        missing, not a number or not the page after this one is no answer, so a page that
+        repeats, skips or goes back never passes for a complete list. The header's text is
+        never in the error."""
+        if page < 1:
+            raise ValueError("a page is numbered from 1")
         found = self._send(endpoint, {**query, "per_page": PAGE, "page": page})
         if found is None:
             return None
         items, headers = found
         if not isinstance(items, list) or not all(isinstance(i, dict) for i in items):
             raise forge.ForgeUnavailableError("the forge's answer has an unexpected shape")
-        following = headers.get("x-next-page") or ""
-        return items, int(following) if following.isdigit() and int(following) > page else None
+        following = headers.get("x-next-page")
+        if following is not None and following.strip() == "":
+            return items, None
+        text = (following or "").strip()
+        if not _PAGE_NUMBER.fullmatch(text) or int(text) != page + 1:
+            raise forge.ForgeUnavailableError("the forge's list names no next page it can have")
+        return items, page + 1
 
     # --- the project ------------------------------------------------------------------------
 
@@ -192,7 +255,11 @@ class GitLab:
             if found is None:
                 raise forge.NotCoveredError("no_grant")
             named = found.get("path_with_namespace")
-            if not isinstance(named, str) or named.lower() != self.path.lower():
+            if (
+                not isinstance(named, str)
+                or not named.isascii()  # `lower()` folds some other characters into ASCII
+                or named.lower() != self.path.lower()
+            ):
                 raise forge.NotCoveredError("repository_moved")
             self._project = found
         return self._project
@@ -212,31 +279,45 @@ class GitLab:
         """The merge request with the iid `iid`, or None."""
         return self._read(f"/merge_requests/{int(iid)}")
 
+    def _ref_read(self, kind: str, name: str) -> dict[str, Any] | None:
+        """A commit, branch or tag by `name`; None when GitLab has none, and for a name that
+        cannot be one (`NoSuchRef`), with nothing sent."""
+        try:
+            rest = f"/repository/{kind}/{_quoted(name)}"
+        except NoSuchRef:
+            return None
+        return self._read(rest)
+
     def commit(self, sha: str) -> dict[str, Any] | None:
-        return self._read(f"/repository/commits/{_quoted(sha)}")
+        return self._ref_read("commits", sha)
 
     def branch(self, name: str) -> dict[str, Any] | None:
-        return self._read(f"/repository/branches/{_quoted(name)}")
+        return self._ref_read("branches", name)
 
     def tag(self, name: str) -> dict[str, Any] | None:
-        return self._read(f"/repository/tags/{_quoted(name)}")
+        return self._ref_read("tags", name)
 
     def deployment(self, deployment_id: int) -> dict[str, Any] | None:
         return self._read(f"/deployments/{int(deployment_id)}")
 
     def statuses(self, sha: str) -> tuple[list[dict[str, Any]], bool]:
-        """The commit statuses of `sha` (one per job and per external status), and whether
-        they are all: past `MAX_PAGES` pages the rest is not read."""
+        """The latest commit status of `sha` for each job and each external status (GitLab's
+        default without `all`: a retried job counts by its last run, not by the failed one
+        before it), and whether they are all: past `MAX_PAGES` pages the rest is not read.
+        A commit GitLab does not know has none, and so has a name that cannot be one (nothing
+        is sent); a 404 after the first page is no answer."""
+        try:
+            endpoint = self._in_project(f"/repository/commits/{_quoted(sha)}/statuses")
+        except NoSuchRef:
+            return [], True
         self.project()
         found: list[dict[str, Any]] = []
         page: int | None = 1
         while page is not None and page <= MAX_PAGES:
-            answer = self._page(
-                self._in_project(f"/repository/commits/{_quoted(sha)}/statuses"),
-                {"all": "true"},
-                page,
-            )
+            answer = self._page(endpoint, {}, page)
             if answer is None:
+                if page > 1:
+                    raise forge.ForgeUnavailableError("the forge's list ended without a last page")
                 return found, True
             items, page = answer
             found.extend(items)
@@ -246,22 +327,30 @@ class GitLab:
         self, target: str, since: datetime, page: int = 1
     ) -> tuple[list[dict[str, Any]], int | None]:
         """One page of the merge requests merged into `target` and updated since `since`,
-        oldest update first, and the next page's number."""
+        oldest update first, and the next page's number. `since` must name its zone (sent in
+        UTC, so a GitLab in another zone reads the same moment); `page` counts from 1."""
+        if since.tzinfo is None or since.utcoffset() is None:
+            raise ValueError("since must be a time with a zone")
+        if page < 1:
+            raise ValueError("a page is numbered from 1")
         self.project()
         answer = self._page(
             self._in_project("/merge_requests"),
             {
                 "state": "merged",
                 "target_branch": target,
-                "updated_after": since.isoformat(),
+                "updated_after": since.astimezone(UTC).isoformat(),
                 "order_by": "updated_at",
                 "sort": "asc",
             },
             page,
         )
+        if answer is None and page > 1:
+            raise forge.ForgeUnavailableError("the forge's list ended without a last page")
         return answer if answer is not None else ([], None)
 
     def token_self(self) -> dict[str, Any] | None:
         """What GitLab says about the token itself (its scopes, its expiry), for the check
-        before it is stored; None when GitLab does not know it."""
-        return self._object("/personal_access_tokens/self")
+        before it is stored; None when GitLab does not know it. No project read: a redirect
+        here (a sign-in page, a path prefix) is GitLab not answering, never a moved project."""
+        return self._object("/personal_access_tokens/self", project_read=False)

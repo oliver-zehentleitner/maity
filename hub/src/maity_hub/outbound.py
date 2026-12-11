@@ -48,12 +48,16 @@ _SITE_LOCAL = ipaddress.ip_network("fec0::/10")  # deprecated, still local, and 
 class Refused(Exception):
     """The read did not produce an answer. `reason` is one of `address_refused`,
     `redirect_refused`, `timeout`, `http_status` (with `status`), `too_large`,
-    `unavailable` (connect, TLS or protocol failure) or `url_invalid`."""
+    `unavailable` (connect, TLS or protocol failure) or `url_invalid`. `same_host`: a
+    `redirect_refused` for a redirect to `https` on the same host and port, refused only
+    because no more redirects were allowed; one elsewhere, to another scheme or port, or
+    without a `Location` has it False."""
 
-    def __init__(self, reason: str, status: int | None = None) -> None:
+    def __init__(self, reason: str, status: int | None = None, *, same_host: bool = False) -> None:
         super().__init__(reason if status is None else f"{reason} {status}")
         self.reason = reason
         self.status = status
+        self.same_host = same_host
 
 
 @dataclass(frozen=True)
@@ -129,15 +133,35 @@ def _resolve(host: str) -> list[IPAddress]:
     return found
 
 
+# The plain socket of a TLS handshake under way, by the thread that reads: the read's watchdog
+# closes it at the deadline (`_expire`), since the connection holds no socket until the
+# handshake is done, and a server that drips its handshake would otherwise outlast the
+# deadline one short wait at a time.
+_handshaking: dict[int, socket.socket] = {}
+_handshaking_lock = threading.Lock()
+
+
 def _connect(host: str, address: IPAddress, timeout: float) -> socket.socket:
     """A TLS socket to the checked address, with SNI and certificate verification against
-    the host name."""
+    the host name. `timeout` is what is left of the read's deadline, for the connection and
+    the handshake together."""
+    deadline = time.monotonic() + timeout
     sock = socket.create_connection((str(address), PORT), timeout)
+    reader = threading.get_ident()
+    with _handshaking_lock:
+        _handshaking[reader] = sock
     try:
+        left = deadline - time.monotonic()
+        if left <= 0:
+            raise TimeoutError
+        sock.settimeout(left)
         return ssl.create_default_context().wrap_socket(sock, server_hostname=host)
     except BaseException:
         sock.close()
         raise
+    finally:
+        with _handshaking_lock:
+            _handshaking.pop(reader, None)
 
 
 # The two seams tests replace: name resolution and the connection. Production code never
@@ -252,7 +276,8 @@ def read(
         url = f"https://{next_host}{path}"
         if method == "POST" and answer.status in (301, 302, 303):
             method, body = "GET", None
-    raise Refused("redirect_refused")
+    # The last redirect passed `_redirect`: it pointed to `https` on the same host.
+    raise Refused("redirect_refused", same_host=True)
 
 
 def _redirect(base: str, location: str, host: str) -> tuple[str, str]:
@@ -279,9 +304,10 @@ def _one(
     if remaining <= 0:
         raise Refused("timeout")
     connection = _Connection(host, address, timeout=remaining)
-    # A per-recv timeout is no total deadline: a server that drips its headers a byte at
-    # a time would keep the read open. The watchdog closes the socket at the deadline.
-    watchdog = threading.Timer(remaining, _expire, (connection,))
+    # A per-recv timeout is no total deadline: a server that drips its handshake or its
+    # headers a byte at a time would keep the read open. The watchdog closes the socket at
+    # the deadline, the plain one of a handshake still under way included.
+    watchdog = threading.Timer(remaining, _expire, (connection, threading.get_ident()))
     watchdog.daemon = True
     watchdog.start()
     try:
@@ -294,6 +320,8 @@ def _one(
             if not location:
                 raise Refused("redirect_refused")
             return Answer(response.status, {}, b""), location
+        if response.length is not None and response.length > cap:
+            raise Refused("too_large")  # declared over the cap: refused before any byte of it
         data = _body(response, cap, deadline, connection.sock)
         found = {k.lower(): v for k, v in response.getheaders()}
         return Answer(response.status, found, data), None
@@ -310,9 +338,13 @@ def _one(
         connection.close()
 
 
-def _expire(connection: http.client.HTTPConnection) -> None:
-    """The deadline passed: close the socket under whatever read is blocked on it."""
+def _expire(connection: http.client.HTTPConnection, reader: int) -> None:
+    """The deadline passed: close the socket under whatever read is blocked on it, the
+    connection's, or the plain socket of the handshake `reader` (the reading thread) is in."""
     sock = connection.sock
+    if sock is None:
+        with _handshaking_lock:
+            sock = _handshaking.get(reader)
     if sock is not None:
         with contextlib.suppress(OSError):
             sock.shutdown(socket.SHUT_RDWR)
