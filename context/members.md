@@ -1273,8 +1273,10 @@ rather than `followed`. A contact now:
   invitations and the pause for an organisation's invitations too (the
   lead's call: the same count, the same consent);
 - admits the person added to the links under `links_visible: friends`;
-- feeds the review requirement's `review_outside_from: contacts`, whose
-  rule stays in that draft (tsk-kymz2pdrf85k);
+- feeds the review requirement's `review_outside_from: contacts`, which
+  reads the union of the people every owner follows (the maintainer's
+  decision on req-bm0xjjr028q3, Q3 = A; the rest of the rule is in that
+  draft, tsk-kymz2pdrf85k);
 - is not ended by a report, which asks instead (entry a7ade8a8).
 
 The maintainer settled the second and third uses, the reach of the
@@ -1355,7 +1357,7 @@ design's part 3), replaced by the maintainer's answer.
 **Type:** decision
 **Status:** active
 **Evidence:** confirmed
-**Source:** maintainer decision via inbox request req-bm0xjjr028q3, 2026-12-11 (questions Q1 to Q5 of card tsk-sgtnf846er2s); lead decision, 2026-12-11 (the API keeps its published names); `docs/api.md` §6.29, §16.9, §6.27, §3.4
+**Source:** maintainer decision via inbox request req-bm0xjjr028q3, 2026-12-11 (questions Q1 to Q5 of card tsk-sgtnf846er2s); lead decision, 2026-12-11 (the API keeps its published names; after the review of #2606, the union kept with its privacy trade-off); `docs/api.md` §6.29, §16.9, §6.27, §3.4
 **Revisit when:** people read "follow" as a feed or as reach, or a client needs the API to say `follow`
 **See:** members.md#a-contact-is-one-way-consent-to-be-contacted-private-to-the-two-with-no-way-to-remove-someone-who-added-you — 9012bf86-7111-40eb-93b1-4a01da266af1 — as of 2026-12-11
 
@@ -1373,9 +1375,16 @@ says once that "follow" is the word people see for a contact.
 The other answers, each the recommended one:
 - Q2: `friends` in `links_visible` is the people the person follows,
   one-way.
-- Q3: `review_outside_from: contacts` reads the union of the people
+- Q3 = A: `review_outside_from: contacts` reads the union of the people
   every human with trust `owner` in the project follows, live at each
-  count.
+  count. This holds whatever the review requirement's draft
+  (tsk-kymz2pdrf85k) says at a given round; it is aligned to this
+  answer. The trade-off is accepted (lead decision, 2026-12-11, after
+  the review of #2606, under the maintainer's A): a reader who can see
+  whose outside approvals count may infer that some owner follows that
+  human, which the privacy of following otherwise hides. Only an owner
+  can switch the value on, so the owners choose that exposure for
+  themselves.
 - Q4: following the inviter exempts an invitation from the ten open
   invitations, "once" and the pause.
 - Q5: no blocking; the report stays the way out.
@@ -1400,6 +1409,11 @@ built, and his refusal of a follower removal.
   to almost nobody.
 - Q3: the namespace owner's contacts alone: an organisation's project
   has no single owner, and a second owner is a real owner.
+- Q3: only the contacts of the owner who chose the value (a round of
+  the review requirement's draft narrowed it so by mistake): it would
+  hide less of who follows whom, but the maintainer chose the union,
+  and the lead kept it after the review, the exposure being the owners'
+  own choice when they switch the value on.
 - Q4: the exemption from the per-person count only.
 - Q5: a block that ends following both ways: it would bring back the
   removal of followers he refused.
@@ -1410,7 +1424,7 @@ built, and his refusal of a follower removal.
 **Type:** decision
 **Status:** active
 **Evidence:** inferred
-**Source:** the contract of card tsk-sgtnf846er2s, 2026-12-11, details written by its author and not asked of the maintainer or the lead; `docs/api.md` §3.4, §6.26, §16.8 "An invitation", §18.6, §2.9
+**Source:** the contract of card tsk-sgtnf846er2s, 2026-12-11, details written by its author and not asked of the maintainer or the lead; the review of #2606, 2026-12-11 (the German words); `docs/api.md` §3.4, §6.26, §6.29, §16.8 "An invitation", §18.6, §2.9
 **Revisit when:** the build or a review finds one of them wrong, or the maintainer rules on one
 **See:** members.md#an-invitation-by-handle-reaches-a-person-once-unless-they-have-the-inviter-as-a-contact-and-reports-pause-an-inviter — efce7c6d-c866-4e21-9917-9c0de5edf5cd — as of 2026-12-11
 
@@ -1427,7 +1441,11 @@ Contract only, not built yet:
 - the record of "once" is left out of the export, since it names the
   invitee and `invitations` names none;
 - the mail link page takes no sign-in and sets no cookie, as §18.6's
-  other pages.
+  other pages;
+- the German words "Entfolgen" (unfollow), "Folge ich" (the people one
+  follows) and "Folgen mir" (one's followers) beside "Folgen" (§6.29):
+  derived from the maintainer's "folgen", which is the only word he
+  confirmed.
 
 **Reason:** each follows a rule the contract already has: the 30-day
 window of the reports, the 403 with a time where a wait is known, a
