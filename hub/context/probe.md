@@ -1002,7 +1002,7 @@ builds that client.
 
 ## A GitLab project's token is checked through a stand-in until the GitLab client lands
 
-**Id:** PENDING-UUID-1
+**Id:** 4bb77788-50fd-415b-8281-455f7d0eeb8e
 **Type:** workaround
 **Status:** active
 **Evidence:** confirmed
@@ -1034,7 +1034,7 @@ function's body and nothing in the store.
 
 ## The token's save compares the URL and the owner under the project's lock, after the GitLab check
 
-**Id:** PENDING-UUID-2
+**Id:** dcedd91c-7099-4ee1-82c1-e2394f6c10c1
 **Type:** decision
 **Status:** active
 **Evidence:** inferred
@@ -1070,7 +1070,7 @@ argued with anyone):
 
 ## An access level the hub does not list refuses the token, and only fixed names reach `details.role`
 
-**Id:** PENDING-UUID-3
+**Id:** efd91850-7695-43e4-a759-40eb573f3f8c
 **Type:** decision
 **Status:** active
 **Evidence:** inferred

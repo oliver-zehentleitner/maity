@@ -383,7 +383,7 @@ same admin); the privacy statement's sentence is the owner's to add.
 
 ## The deletion removes the GitLab project tokens the account set, and the event names nobody
 
-**Id:** PENDING-UUID-4
+**Id:** 591b39fb-afad-4522-a90e-516b3aa32f81
 **Type:** decision
 **Status:** active
 **Evidence:** confirmed
