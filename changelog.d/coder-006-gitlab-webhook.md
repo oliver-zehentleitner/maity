@@ -7,9 +7,10 @@
   unset), a listed self-managed host on a private address included; a path prefix and an
   internal-CA certificate are known limits; no GitLab read follows a redirect. The
   namespace owner sets a project access token (`GET`, `PUT`, `DELETE …/forge/token`) for
-  the repository URL they saw, `read_api` and nothing else, never readable by agents and
-  removed by any change of the URL; a group or personal token is refused. The probe maps a merge request and its pipeline statuses
-  onto §11's shapes, so `observed`, `task_merged` and `merged_closes` work on GitLab
+  the repository URL they saw, `read_api` and nothing else, role Reporter or higher, saved
+  only if the URL and owner are unchanged, never readable by agents and removed by any
+  change of the URL; a group or personal token is refused. The probe maps a merge request and its pipeline statuses
+  onto §11's shapes (a blocking manual job keeps `checks` pending), so `observed`, `task_merged` and `merged_closes` work on GitLab
   cards; the merge scan announces merged merge requests as `merge` items written `!<n>`;
   the existing webhook route takes GitLab deliveries by `X-Gitlab-Token` as triggers for
   a read, and refuses a verified delivery for an unlisted host with `host_not_listed`, or

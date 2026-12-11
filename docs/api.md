@@ -21948,8 +21948,8 @@ read:
   on a private network is not fetched, with one exception, adopted and
   not built yet (§17.4.1): a self-managed GitLab host the operator names
   in `MAITY_FORGE_HOSTS` is read on a private (`10/8`, `172.16/12`,
-  `192.168/16`), shared or unique local address. The built-in
-  `gitlab.com` default never is, and loopback, unspecified, link-local
+  `192.168/16`), shared or unique local address. `gitlab.com` never is,
+  by default or listed by name, and loopback, unspecified, link-local
   and multicast addresses stay refused for every host.
 - Adopted, not built yet (§17.4.1): no read of a GitLab API follows a
   redirect, whatever it reads, and a GitLab token is sent only to
@@ -32065,8 +32065,8 @@ list by default (§16.14). A host that is `gitlab` only by its name or by
   listed host and nowhere else.
 - A self-managed host the operator names in the list is read on a
   private, shared or unique local address too: the operator's listing
-  makes it a host "the operator configures" (§11.1). The built-in
-  `gitlab.com` default never is, a member's setting never is, and
+  makes it a host "the operator configures" (§11.1). `gitlab.com` never
+  is, by default or listed by name, a member's setting never is, and
   loopback, unspecified, link-local and multicast addresses stay
   refused for every host.
 - `MAITY_FORGE_HOSTS` set and empty is an empty list: no GitLab is read,
@@ -32085,8 +32085,8 @@ list by default (§16.14). A host that is `gitlab` only by its name or by
 
 **The grant: a project access token, set by the namespace owner.**
 GitLab has no App installation. The one source is a GitLab project
-access token of the project's own repository, role Reporter, scope
-`read_api`, which the namespace owner (§6.25; for an organisation, one of
+access token of the project's own repository, role Reporter or higher,
+scope `read_api`, which the namespace owner (§6.25; for an organisation, one of
 its owners, §11.4) gives the hub. No instance token reads GitLab:
 `MAITY_FORGE_INSTANCE_NAMESPACES` and `MAITY_FORGE_GITHUB_TOKEN` stay
 GitHub's.
@@ -32100,17 +32100,26 @@ GitHub's.
 - `PUT` first compares `url` with the project's current `repository.url`,
   as `POST …/repository/confirm` does (§11.4). Another URL is `409
   conflict` with `details.reason: repository_changed` and `details.url`
-  the current one, and GitLab is not called. So the token only ever
-  goes to the host the owner saw.
+  the current one, and GitLab is not called. Every request of the check
+  goes to that URL's host only, so the token only ever goes to the host
+  the owner saw.
 - Then, with nothing stored on any refusal: a project that is no GitLab
   project (`409 probe_not_configured` with its reason); no
   `MAITY_SECRET_KEY` (`409 secret_key_missing`); a token GitLab does not
   accept for the project, or one without `read_api`
-  (`invalid`, `details.fields.token: "rejected"`); one with any scope
-  beside `read_api` (`"too_broad"`); one that is not a project access
-  token of this project, a group or personal token included
+  (`invalid`, `details.fields.token: "rejected"`); one whose role in the
+  project is below Reporter (`"rejected"`, with `details.role` naming
+  the role GitLab reports, such as `"guest"`); one with any scope beside
+  `read_api` (`"too_broad"`); one that is not a project access token of
+  this project, a group or personal token included
   (`"not_a_project_token"`); GitLab not answering (`503
-  forge_unavailable`).
+  forge_unavailable`). Reporter and any higher role are accepted: the
+  `read_api`-only scope already keeps the token read-only.
+- The save is conditional. The token is stored only if the project's
+  `repository.url` and its namespace owner are still what `PUT` checked
+  when it started. A check that went stale meanwhile is `409 conflict`
+  with `details.reason: repository_changed`: nothing is stored and no
+  `forge_token_changed` is emitted.
 - A stored token is bound to the repository URL it was checked for.
   Every change of `repository.url`, a clearing included, removes it and
   emits `forge_token_changed` (`removed`, `by` whoever changed the URL);
@@ -32145,8 +32154,8 @@ the iid `n`:
 | `base` | the target branch |
 | `mergeable` | GitLab's merge status: mergeable → `mergeable`; a conflict → `conflicting`; anything else `unknown` |
 | `checks_detail` | the head's commit statuses, one per job and per external status, by `name`: `success` → `success`; `failed` → `failure`, but `success` for a job with `allow_failure`; `canceled` → `cancelled`; `created`, `waiting_for_resource`, `preparing`, `pending`, `running`, `scheduled` and `manual` → `pending`; `skipped` → `skipped` |
-| `checks` | GitLab's own pipeline verdict over `checks_detail`: `failure` when any is `failure` or `cancelled` (as §6.6 counts a cancelled run), else `pending` when any is `pending` but a `manual` job, else `success`; `skipped` and `manual` jobs do not count; no status at all → `none` |
-| `required_check` | matched against a status's `name`, exactly, as §6.1, with §6.6's statuses: `success`, also for a failed job with `allow_failure`; `failure`, also for `skipped` (a check that did not pass is not green, §6.6); `cancelled`; `pending`, also for `manual`; `missing` |
+| `checks` | GitLab's own pipeline verdict, computed from the raw statuses: `failure` when any job failed (not one with `allow_failure`) or was cancelled (as §6.6 counts a cancelled run); else `pending` when any job is still to run, a blocking manual job included; else `success` when at least one job counts. `skipped` jobs and optional manual jobs do not count, and a head with no status, or only such jobs, is `none`. A manual job is blocking when GitLab marks it as not allowed to fail (GitLab's "manual, blocking"), optional otherwise; the hub reads that mark with the statuses |
+| `required_check` | matched against a status's `name`, exactly, as §6.1, with §6.6's statuses: `success`, also for a failed job with `allow_failure`; `failure`, also for `skipped` (a check that did not pass is not green, §6.6); `cancelled`; `pending`, also for a manual job, blocking or optional, since it has not run; `missing` |
 | `merged_at`, `merge_sha` | `merged_at`; `merge_commit_sha`, else `squash_commit_sha`, else (a fast-forward merge) `sha` |
 | `card_ids` | from `title` and `description`, as §11 |
 
@@ -32274,9 +32283,10 @@ with `host_not_listed`, `forge_not_gitlab` (a verified GitLab delivery),
 reads), `no_grant`, `unconfirmed`, `token_rejected` or
 `repository_moved`; `probe_unavailable` for a read that fails, never with
 GitLab's own text (§11.1); on `PUT …/forge/token`, `409 conflict`
-(`repository_changed`), `invalid` (`token`: `rejected`, `too_broad`,
-`not_a_project_token`), `409 secret_key_missing` and `503
-forge_unavailable`; `400 invalid` for a verified body that is not a JSON
+(`repository_changed`, before the check or after it went stale),
+`invalid` (`token`: `rejected`, with `details.role` for a role below
+Reporter, `too_broad`, `not_a_project_token`), `409 secret_key_missing`
+and `503 forge_unavailable`; `400 invalid` for a verified body that is not a JSON
 object, after the project check above; `payload_too_large`,
 `rate_limited` and `request_timeout` as §17.4.
 

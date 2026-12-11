@@ -725,7 +725,7 @@ GitLab reader's card.
 **Type:** decision
 **Status:** active
 **Evidence:** confirmed
-**Source:** maintainer decision via inbox requests req-1kx309pnzhp7 and req-z5b2qett03g7, 2026-12-10/11 (card tsk-44qnhjh9nsdm, points G1, G2, G3, G12); refined after the first review of PR #2597, 2026-12-11; contract `docs/api.md` §17.4.1, §16.14, §11.1
+**Source:** maintainer decision via inbox requests req-1kx309pnzhp7 and req-z5b2qett03g7, 2026-12-10/11 (card tsk-44qnhjh9nsdm, points G1, G2, G3, G12); refined after the first and second reviews of PR #2597, 2026-12-11; contract `docs/api.md` §17.4.1, §16.14, §11.1
 **Revisit when:** a site needs a GitLab under a path prefix or with a certificate from an internal CA, or the operator list gains per-host fields
 **See:** integrations.md#the-project-admin-declares-the-forge-kind-of-the-own-host-for-links-only-hosts-on-the-operators-list-are-ever-read — ab3eeebc-2fd2-454b-8446-6abdc22f411e — as of 2026-12-11
 
@@ -743,8 +743,9 @@ Refined after review, 2026-12-11, within these decisions. `MAITY_FORGE_HOSTS`
 set and empty is an explicit empty list, `gitlab.com` included; only an
 unset variable takes the default, so an operator can turn GitLab reads
 off without naming a host. The private-address exemption covers only
-hosts the operator names, never the built-in `gitlab.com` default, and
-covers private, shared and unique local ranges only; loopback,
+hosts the operator names, never `gitlab.com` (by default or listed by
+name, refined in review round 2), and covers private, shared and unique
+local ranges only; loopback,
 unspecified, link-local and multicast stay refused. No GitLab read
 follows a redirect, and a token goes only to `https://{host}/api/v4` of
 the project's own listed host. The reason: the exemption exists for
@@ -777,7 +778,7 @@ site needs it.
 **Type:** decision
 **Status:** active
 **Evidence:** confirmed
-**Source:** maintainer decision via inbox requests req-1kx309pnzhp7 and req-z5b2qett03g7, 2026-12-10/11 (card tsk-44qnhjh9nsdm, points G4, G5, G14); refined after the first review of PR #2597, 2026-12-11; contract `docs/api.md` §17.4.1
+**Source:** maintainer decision via inbox requests req-1kx309pnzhp7 and req-z5b2qett03g7, 2026-12-10/11 (card tsk-44qnhjh9nsdm, points G4, G5, G14); refined after the first and second reviews of PR #2597, 2026-12-11, and the lead decision of 2026-12-11 on the token's role; contract `docs/api.md` §17.4.1
 **Revisit when:** GitLab offers a per-repository grant narrower than a project access token, or sites where project access tokens are turned off ask to be read
 **See:** integrations.md#the-instance-token-serves-only-the-operators-own-namespaces-every-other-project-connects-its-repository-itself — ce611bd9-ef89-43e2-8895-2340f87f6c6e — as of 2026-12-11
 
@@ -802,6 +803,24 @@ a URL change, or sent before the URL is checked, could reach another
 listed host than the one it belongs to. A denylist of write scopes
 would admit scopes GitLab adds later.
 
+Refined in review round 2, 2026-12-11:
+- The save is a compare-and-set. The token is stored only if
+  `repository.url` and the namespace owner are what `PUT` checked when
+  it started; a check that went stale is `409 repository_changed`, with
+  nothing stored and no `forge_token_changed`. Every request of the
+  check goes to the checked URL's host only. The reason: a removal by a
+  URL change could otherwise finish before a pending save and leave a
+  token bound to a URL it was not checked for.
+- Role, a lead decision of 2026-12-11 within G4: a project access token
+  whose role is below Reporter is refused (`rejected`, with
+  `details.role`). Reporter and any higher role are accepted. The
+  `read_api`-only scope already keeps the token read-only, so a higher
+  role adds no write path.
+- Rejected alternative: accepting exactly Reporter and refusing higher
+  roles as `too_broad`. It adds a refusal that protects nothing the
+  scope does not already protect, and owners would have to make a second
+  token for no gain.
+
 **Reason:** a project access token reads exactly one repository. A
 personal token reads every project its person can see, which would put
 private repositories in reach of the probe that no project should see
@@ -823,7 +842,7 @@ reopens exactly the reach G4 avoids.
 **Type:** decision
 **Status:** active
 **Evidence:** confirmed
-**Source:** maintainer decision via inbox requests req-1kx309pnzhp7 and req-z5b2qett03g7, 2026-12-10/11 (card tsk-44qnhjh9nsdm, points G6, G7, G8, G9, G10, G11, G13); refined after the first review of PR #2597, 2026-12-11; contract `docs/api.md` §17.4.1, §17.6
+**Source:** maintainer decision via inbox requests req-1kx309pnzhp7 and req-z5b2qett03g7, 2026-12-10/11 (card tsk-44qnhjh9nsdm, points G6, G7, G8, G9, G10, G11, G13); refined after the first and second reviews of PR #2597, 2026-12-11, and the lead decision of 2026-12-11 on manual jobs; GitLab's job-control documentation; contract `docs/api.md` §17.4.1, §17.6
 **Revisit when:** GitLab signs its webhook bodies, a team needs pipeline events for faster checks, or GitLab issue links are asked for
 **See:** ticker.md#merges-are-announced-only-by-the-hub-a-manual-merge-post-is-refused — 657e8d51-360b-4c94-bf3e-30a24ec6dc33 — as of 2026-12-11
 
@@ -859,6 +878,20 @@ Refined after review, 2026-12-11, within these decisions:
 - The reason name `forge_not_gitlab` replaces a reading that would have
   answered a GitLab delivery to a GitHub project with
   `forge_not_github`.
+
+Refined in review round 2, 2026-12-11, a lead decision within G9
+("follow GitLab's pipeline verdict"). GitLab tells blocking manual jobs
+(not allowed to fail) from optional ones (allowed to fail), and a
+blocking one keeps the pipeline blocked (GitLab's job control,
+https://docs.gitlab.com/ci/jobs/job_control/#types-of-manual-jobs).
+- A blocking manual job keeps `checks` `pending`, never `success`.
+- An optional manual job does not count, nor does a skipped one, and a
+  head with only such jobs is `none`, not `success`.
+- `required_check` is `pending` for a manual job of either kind.
+- The summary is computed from the raw statuses.
+
+The earlier wording, which dropped every manual job, could show a green
+summary for a pipeline GitLab holds blocked.
 
 The reason: the token does not sign the body, so a missing project must
 not count as a match. A read per untracked merge request number would
