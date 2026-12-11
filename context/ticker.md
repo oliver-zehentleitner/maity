@@ -136,7 +136,15 @@ not a title, not a placeholder. Only the computed audience (asker,
 followers of `decision` are listed, and the request's other readers can
 read the item without being woken.
 
-The decision is the contract owner's ruling (confirmed); the reasons are the review findings it answered, and why each alternative lost is inferred from them.
+Since tsk-k915x41s9c59 the read rule is one function,
+`inbox.may_read_in_project`: who reads the request on the project route
+(§7, `GET …/requests/{id}`). The ticker asks it when the item is written
+(`ticker.on_request_answered`) and at every read (`ticker_read.withheld`,
+through `ticker_read.RequestReader`), so the member a forwarded request is
+held by now and the substitute covering its addressee get the item, and
+every other reader follows the route.
+
+The decision is the contract owner's ruling (confirmed); the reasons are the review findings it answered, and why each alternative lost is inferred from them. The one function is the lead's ruling on the plan of tsk-k915x41s9c59 (confirmed), 2026-12-10.
 
 **Reason:** the request's read rule is the inbox's privacy boundary;
 that a request was decided, on which card, is itself content behind it
@@ -155,6 +163,11 @@ run per answer, the broadcast the ticker exists to avoid.
   that a request they cannot see exists and was answered.
 - Keeping the readers as `role:` tokens in the audience: §8.2 makes them
   wake-relevant, so every decision woke every admin and proxy.
+- A copy of the request's read rule in `ticker_read`
+  (`may_read_request`, until tsk-k915x41s9c59): it drifted from the
+  inbox's, with no forwarded holder and no substitute among its readers,
+  and the route's rules for personal requests, hub notices and bridged
+  calls missing.
 
 ## Merges are announced only by the hub; a manual merge post is refused
 
@@ -162,11 +175,20 @@ run per answer, the broadcast the ticker exists to avoid.
 **Type:** decision
 **Status:** active
 **Evidence:** inferred
-**Source:** contract owner's rulings on the review of the ticker pull request, 2026-10-22
-**Revisit when:** a project needs merge items without a configured probe
+**Source:** contract owner's rulings on the review of the ticker pull request, 2026-10-22; re-confirmed by maintainer decision via inbox requests req-1kx309pnzhp7 and req-z5b2qett03g7, 2026-12-10/11 (card tsk-44qnhjh9nsdm, point G13)
+**Revisit when:** a project needs merge items without a configured probe and no forge read is planned that would give it them
 **See:** ticker.md#a-change-ticker-announces-merges-contract-changes-decisions-deploys-and-releases-the-hub-computes-who-it-concerns-and-only-they-are-woken — adf83367-00aa-4fb1-bac1-1531dd0d3f88 — as of 2026-10-22
+**See:** integrations.md#gitlab-deliveries-share-the-webhook-route-and-only-trigger-reads-gitlabs-own-notation-and-pipeline-verdict-apply — 85c08129-b8a4-4de5-a76a-32b8926d4e0b — as of 2026-12-11
 
 `POST …/ticker` with `type: merge` is `invalid` (`not_for_type`).
+
+Re-checked 2026-12-11. The old "Revisit when" was met: a project on a
+self-managed GitLab needed merge items before the GitLab reads exist,
+and asked for a manual merge post as a stopgap. The owner kept the
+refusal (G13 A), for the reason below: the GitLab reads of
+`docs/api.md` §17.4.1 give such a project its merge items from observed
+state. The stopgap, a manual merge post while `probe_configured` is
+false, is the rejected alternative.
 
 The decision is the contract owner's ruling (confirmed); the reasons are the review findings it answered, and why each alternative lost is inferred from them.
 

@@ -685,7 +685,8 @@ through `unknown` needs a stored value the observation does not have today.
 **Revisit when:** a real answer (a check-runs page, a large repository's metadata) comes near 16 MiB, or reads that time out at 10 seconds show up in the probe's log
 
 Every request the hub makes to the forge's API, the probe's (`forge.Forge._send`)
-and the GitHub App's (`github_app._open`), runs inside `forge.bounded`: a timer
+and the GitHub App's (`github_app._call`), both through the one transport
+`forge.request` (ca19bd24), runs inside `forge.bounded`: a timer
 shuts the sockets the request opened (`_Registering`) `READ_SECONDS` (10 s)
 after it starts, so the connection, the headers and the body all end there.
 The connection attempts themselves (`_connect`, in place of
@@ -845,3 +846,156 @@ outside readers what members see.
   later report, and mixed live statuses into a past view (round 2). Each
   fix left another divergence between the view and the cards it names, so
   the lead closed the release card to outside readers instead.
+
+## One transport to GitHub, and every call of the API counts against its source's budget
+
+**Id:** ca19bd24-dbe1-410e-a90b-84eb94afc4e2
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-e77g3nhqqnex (clean-up audit tsk-hgnbapyw7hnh, findings A3-1, A3-2, A3-3); the lead's go on the plan (2026-12-10), which asked to say which budget source the App's calls use, why that cannot starve the probe (§11.4 **Rate limits**), and why the OAuth exchange bypasses the budget; the source keys are the coder's choice, not stated on the card or in the contract
+**Revisit when:** a second forge kind (GitLab) gets a client of its own, the forge changes how it limits an App's JWT calls, or the OAuth exchange starts to carry the API's rate limit headers
+
+Every request the hub sends to GitHub goes through `forge.request`: the
+probe's reads (`Forge._send`), the App's calls (`github_app._call`) and the
+OAuth code exchange. It sets the headers, runs inside `bounded` through
+`_opener` (no redirect followed), maps a 404 to None and anything else that
+is no answer to `ForgeUnavailableError`, and counts the request against a
+budget source (`_take`, `_note`, `_settled`). The source is named by the
+caller:
+
+- a token's own digest (`source_of`: the SHA-256 of `token:` and the token) for every call
+  with a token: the
+  probe's reads with the operator's, an owner's or an installation token,
+  the App's owner check with an installation token (`user_login`,
+  `org_membership`, `repositories`), and `GET /user` with a user's OAuth
+  token or an owner's fine-grained token before it is stored
+  (`GitHubApp.user`);
+- one source per App for its JWT calls (`GitHubApp.source`,
+  the SHA-256 of `app:` and the id, `forge.app_source_of`): installation, `installation_of` and the token mint. A JWT is signed anew
+  for every call, so its own digest would name a new budget each time; the
+  forge keeps one limit for an App's JWT calls;
+- none (`source=None`) for the OAuth code exchange on `github.com`.
+
+The two kinds of key are disjoint by construction: each hashes a text that starts with its
+own domain (`token:`, `app:`), so no string either input can be, whatever characters it
+holds, makes the other's key. Nothing relies on what a header value or a stored token can
+contain.
+
+**Budget rows stored under the earlier keys are not migrated; they age out.** The keys
+before this change were the bare SHA-256 of a token and a NUL-delimited hash for an App. A
+token's old key cannot be turned into its new one without the token, so no migration can
+re-key the rows, and one that tried would have to open every sealed token. The rows stay in
+`forge_budget` unread (PostgreSQL only; no other database stores them) until the sweep
+that deletes sources not seen for `shared_budget.KEPT` (two hours). The effect of the
+deploy: every source that has a token or an App starts without the count and the hold the
+replicas knew, once; the first answer of the forge teaches them again, with its own rate
+limit headers, and a hold the forge still wants is sent again by the forge. Two kinds of
+source are an exception to "starts cold": a read without a token keeps its empty key, which
+did not change, so its row carries over; and the old unprefixed inputs carried no namespace
+version, so nothing in a stored row says which key scheme wrote it, which is one more reason
+the rows are left to age out and not read. No row is read under a new key that was written
+under an old one.
+Callers outside `forge.py` use public reads instead of the private ones:
+`Forge.read_repository` (the uncached `GET /repos/{r}`, which the owner
+token's check in `forge_access` makes), `Forge.visibility` (the one
+uncached "is it public" check, which `ktw_reads._visibility` and
+`Forge.repository_public` call), `GitHubApp.user` (`forge_tokens`).
+
+**What the budget can and cannot hold back from the probe.** Counting adds no request: GitHub
+counts the App's calls against the same limits whether the hub counts them or
+not, so before this the hub thought more was left than was, and a probe read
+could run into a spent limit unannounced. A call with an installation token
+now shares that token's budget with the probe's reads through the same
+grant, which is the forge's own limit; it is held only when the forge says it
+is spent or under 5 %, as every probe read already is. The App's JWT calls
+have a source no token's digest equals, so a spent JWT budget holds no read of
+a reader that is chosen already (an installation token in hand), and a spent
+installation budget holds no JWT call. A held source makes an App call fail as
+`ForgeUnavailableError` with `retry_at`, which the owner check, the link and
+`GET /me/forge` already take as "no answer", never as a "no".
+
+The limit: choosing a project's reader needs two JWT calls the reader does not
+repeat, the installation lookup (`installation_of`) and, when the installation
+token has expired, the mint. While the App's budget is spent and a choice is
+not kept, the lookup stands in with the installation this process last found
+for the repository, at most an hour old (`ForgeAccess._installation_of`,
+only for a rate limit, never for another failure): the link must name it,
+its status and owner check apply, and the forge refuses the installation token
+for a repository the installation no longer covers, so the grant is validated
+as for a fresh answer. With nothing known (a process that never found it), or
+with the token expired and the mint held, the choice fails as before and the
+project reads without a token until the budget is back: no owner token or
+operator token takes its place. A due owner check of a link on a forge
+organisation (it starts with the App's own calls) waits for the budget the same way:
+`ForgeAccess._by_org_link` does not claim the check, which would use up the ten minutes
+of its cadence for every replica, while the App's budget is held, and the reader is left
+without a token as for any choice the forge did not answer.
+
+A choice made with a stand-in installation is kept no longer than the stand-in lasts, and
+what it read is answered no longer than that either (`serves_until`, with the reader cache's
+deadline): the deadline is carried out of `_installation_of` through `_by_app`, for a link
+on a user account (which has none of its own) as for a link on an organisation (whose own
+deadline, ten minutes after its last owner check, is the earlier one when it is). The
+deadline is checked when a read completes, too, not only when a cached answer is reused: a
+read that starts before it and ends after it is answered to its own call as
+`forge_unavailable`, with none of what it read, and kept for no other (`ktw.Cache.get`).
+A link on an organisation has its own callback that asks whether it serves still, a link on
+a user account has none, so the check is made on the entry's deadline, whichever the link.
+
+A shared row whose stored window is no window gives its count up together with its reset: a
+write takes the count it brings along with the reset it brings (`shared_budget.write`), so
+the row is the same whether that write or the repair of the row (`shared_budget.repair`,
+which clears both) comes first, and another process does not hold an available source until
+a reset the write made valid.
+
+**What the hub stores of a forge's rate limit headers.** Only what it can
+use: a limit or a count of reads left as a finite number up to 2^31 - 1 (the largest value of
+the 32-bit INTEGER columns of `forge_budget`; a count above it is not stored, so the shared
+row is not lost), a reset as
+an epoch second at most a day ahead, a `Retry-After` in seconds up to a day.
+Anything else (`inf`, `nan`, a negative, a number no datetime holds) counts as
+if the header were not there, and a spent source is then held for
+`WAIT_UNKNOWN`; `Retry-After: 0` names no time to wait and is treated so too. A value
+already stored that cannot be a time, from another replica or an older version, is
+healed when it is read (`forge._shared`, `_sane_until`, `_sane_reset`): a hold beyond a
+day is one hold of `WAIT_UNKNOWN` from now, written back to the shared row once
+(`shared_budget.repair`) so that every process reads the same time and it lapses, a nan
+hold is none, a window end that is no time is no window and the count of reads left in
+it goes with it. Reading such a hold anew as a fresh interval at every read would
+have renewed it for as long as the row was stored. When the row cannot be rewritten
+(the database does not answer), the process keeps the one hold the poisoned value
+became (`_Budget.healed`) and reads the same time again, so the read does not make a
+new one; a later write of the row replaces a stored time that is no time instead of
+keeping it (`shared_budget.write`).
+
+**What a failing shared budget logs.** The kind of the failure (`RuntimeError`,
+`OperationalError`) and no traceback. The write runs while a forge answer is
+being handled (`forge.request`'s `except`), so a traceback carries that
+answer's chained exception and with it the upstream's reason text, and the
+database's own message may quote a statement.
+
+**Why the OAuth exchange has no budget.** It is no read of the API: it goes
+to `github.com/login/oauth/access_token`, carries the client secret, not a
+token, and answers without the API's rate limit headers, so there is nothing
+to count it against and nothing to learn from its answer. Counting it against
+the anonymous source (`""`, the probe's reads without a token) would let
+spent anonymous reads stop an owner's link, and its answer would never move
+that budget. It runs once per link, by a person.
+
+**Reason:** the two transports had drifted: `github_app._open` caught
+fewer errors than `Forge._send` until tsk-qtr9myhtysbs, and the App's calls
+skipped the budget. Other modules called `_send` and `_get` directly and so
+depended on how the visibility check and the budget are layered.
+
+**Rejected alternatives:** falling back to the owner's or the operator's token
+while the JWT budget is spent, to keep the choice alive: the project's source
+would change on a rate limit, and the operator's token reads only what is public
+(§11.4), so a private repository would read as not covered instead of
+unavailable. Budgeting the JWT calls by the JWT's digest (a new
+budget per call: nothing ever held). Putting the JWT calls on the installation
+token's budget: the forge limits them apart, and a spent installation would
+then stop the mint that renews it. Leaving the App's calls outside the budget
+as before: the hub's count of what is left stays wrong. A typed reader
+interface (`Protocol`) for the GitLab client now: left to the card that
+builds that client.

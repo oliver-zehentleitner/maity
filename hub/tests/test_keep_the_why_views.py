@@ -702,20 +702,27 @@ def test_the_visibility_is_read_again_within_600_seconds_whatever_max_age(
     assert gone.status_code == 404 and gone.json()["error"]["details"]["reason"] == "not_public"
 
 
-class _Reader:
-    """A forge reader whose `_get` answers as told (§11.5's `_visibility` against it)."""
+def _answering(monkeypatch: pytest.MonkeyPatch, answer: Any) -> list[tuple[Any, ...]]:
+    """`Forge._get` and `Forge._send` answer as told (§11.5's `_visibility` against
+    `Forge.visibility`); the list records what was asked, and how."""
+    asked: list[tuple[Any, ...]] = []
 
-    token = "instance"
+    def answered() -> Any:
+        if isinstance(answer, BaseException):
+            raise answer
+        return answer
 
-    def __init__(self, answer: Any) -> None:
-        self.answer = answer
-        self.asked: list[tuple[str, bool]] = []
+    def get(_self: Any, path: str, *, uncached: bool = False, raw_cap: Any = None) -> Any:
+        asked.append(("get", path, uncached))
+        return answered()
 
-    def _get(self, path: str, *, uncached: bool = False) -> Any:
-        self.asked.append((path, uncached))
-        if isinstance(self.answer, BaseException):
-            raise self.answer
-        return self.answer
+    def send(_self: Any, path: str, query: Any = None, *, raw_cap: Any = None) -> Any:
+        asked.append(("send", path))
+        return answered()
+
+    monkeypatch.setattr(forge.Forge, "_get", get)
+    monkeypatch.setattr(forge.Forge, "_send", send)
+    return asked
 
 
 @pytest.mark.parametrize(
@@ -734,19 +741,22 @@ class _Reader:
         (forge.ForgeUnavailableError("down"), "not_public"),
     ],
 )
-def test_the_real_visibility_check(answer: Any, expected: str | None) -> None:
-    reader = _Reader(answer)
-    assert ktw_reads._visibility(reader, "acme/other") == expected  # type: ignore[arg-type]
-    assert reader.asked == [("/repos/acme/other", True)], "asks the forge itself, by the name"
+def test_the_real_visibility_check(
+    monkeypatch: pytest.MonkeyPatch, answer: Any, expected: str | None
+) -> None:
+    asked = _answering(monkeypatch, answer)
+    assert ktw_reads._visibility(forge.Forge("instance"), "acme/other") == expected
+    assert asked == [("get", "/repos/acme/other", True)], "asks the forge itself, by the name"
 
 
-def test_the_visibility_check_passes_a_spent_budget_on() -> None:
+def test_the_visibility_check_passes_a_spent_budget_on(monkeypatch: pytest.MonkeyPatch) -> None:
     from datetime import UTC, datetime
 
     spent = forge.ForgeUnavailableError("rate limited")
     spent.retry_at = datetime(2099, 11, 3, 12, 0, tzinfo=UTC)
+    _answering(monkeypatch, spent)
     with pytest.raises(forge.ForgeUnavailableError):
-        ktw_reads._visibility(_Reader(spent), "acme/other")  # type: ignore[arg-type]
+        ktw_reads._visibility(forge.Forge("instance"), "acme/other")
 
 
 def test_the_project_slots_stay_bounded(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -902,28 +912,15 @@ def test_a_stale_file_whose_refresh_failed_is_not_read_again_within_30_seconds(
     assert len(fake.state_reads) > reads
 
 
-class _Anonymous:
-    """A reader without a token: `_visibility` asks the forge anonymously (`_send`)."""
-
-    token = None
-
-    def __init__(self, answer: Any) -> None:
-        self.answer = answer
-        self.sent: list[str] = []
-
-    def _get(self, path: str, *, uncached: bool = False) -> Any:
-        raise AssertionError("_get needs a token")
-
-    def _send(self, path: str) -> Any:
-        self.sent.append(path)
-        return self.answer
-
-
-def test_the_visibility_is_read_anonymously_without_a_token() -> None:
-    reader = _Anonymous({"private": False})
-    assert ktw_reads._visibility(reader, "acme/other") is None  # type: ignore[arg-type]
-    assert reader.sent == ["/repos/acme/other"]
-    assert ktw_reads._visibility(_Anonymous({"private": True}), "acme/other") == "not_public"  # type: ignore[arg-type]
+def test_the_visibility_is_read_anonymously_without_a_token(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A reader without a token asks the forge anonymously (`_send`; `_get` needs a token)."""
+    asked = _answering(monkeypatch, {"private": False})
+    assert ktw_reads._visibility(forge.Forge(None), "acme/other") is None
+    assert asked == [("send", "/repos/acme/other")]
+    _answering(monkeypatch, {"private": True})
+    assert ktw_reads._visibility(forge.Forge(None), "acme/other") == "not_public"
 
 
 def test_the_named_reader_is_the_instance_token_only_where_it_serves_the_project() -> None:

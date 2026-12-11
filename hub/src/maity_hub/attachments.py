@@ -24,8 +24,7 @@ from maity_hub import attachment_store, clock, events, image_tools, worker_runs
 from maity_hub import tables as t
 from maity_hub.access import Membership
 from maity_hub.config import Settings
-from maity_hub.errors import ApiError, invalid, rate_limited
-from maity_hub.policy import CLOSED_STATES
+from maity_hub.errors import ApiError, invalid, rate_limited, require_open
 from maity_hub.ratelimit import Limiter, Mark
 from maity_hub.views import principal_ids, ts
 
@@ -308,8 +307,7 @@ def bind(
         return []
     if not attachment_store.configured(settings):
         raise attachment_store.not_configured()
-    if mine.project.state in CLOSED_STATES:
-        raise ApiError(409, "project_closed", f"the project is {mine.project.state}")
+    require_open(mine.project.state)
     if len(ids) > MESSAGE_MAX:
         raise invalid({"attachments": "too_many"})
     rows = {

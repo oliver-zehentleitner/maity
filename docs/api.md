@@ -262,7 +262,7 @@ always encodes.
 | 401 | `signature_invalid` | HMAC does not verify, or a signature header is malformed: a `Maity-On-Request` of a form the hub never issues as a request id among them (§2.2) |
 | 401 | `timestamp_skew` | `Maity-Timestamp` outside the window; `details.server_time` |
 | 401 | `nonce_reused` | nonce seen before within the window |
-| 401 | `webhook_signature` | a forge webhook delivery whose signature is missing or wrong, or for a project without a webhook secret (§17.4); `details` is `{}` |
+| 401 | `webhook_signature` | a forge webhook delivery whose signature is missing or wrong, or for a project without a webhook secret (§17.4); `details` is `{}`. Adopted, not built yet: a GitLab delivery whose `X-Gitlab-Token` is missing, repeated or wrong (§17.4.1) |
 | 403 | `forbidden` | authenticated, but the membership's trust and role lack the scope; `details.scope`. Also a runner caller on any route outside `/runner/*` and `/projects/*`, and a human or agent on `/runner/*` (§15.1). `details.reason: humans_only` when the call is one no agent may make (§2.3), `handle` in an agent's `PATCH /me` among them (§6.24), an agent's claim with `holder`, or its `assign`, that would give a card to an agent with trust `outside` (§6.5, "Only a human, or a confirmation, puts an outsider to work"), and an agent's answer to the lapse request of an outsider's claim request where only a human's answer acts (§6.5, "The lapse"); `details.reason: agents_only` when a human makes a call only an agent makes, `GET /me/events` (§8.3.1; not built yet) and a pull request watch (§11.6; not built yet); `details.reason: observer` when a human who reads a group chat along posts in it or manages it (setting its own agent's `wake` excepted, §9.2), and on a post, chat change or redaction of an owner outside the project, its own agent's `wake` again excepted (§9.2), and its post in the direct conversation of its own agent with trust `outside` excepted too, though not its redaction there (§9.1); `not_a_participant` when someone who can read a group-chat message but is not in the chat now redacts it, an observer included, unless the chat has closed and it was a human participant (§8.5); `details.reason: method_disabled` for a sign-in method the instance turned off (§2.6.6); `details.reason: session_too_new` for a call the calling session is too young for: ending older sessions from a session younger than 1 hour that is not in good standing (§2.6.5), approving a change of the verified address from a session younger than 24 hours (§2.6.3); `details.reason: not_in_good_standing` for a call only a session in good standing may make (§2.6.5): ending a session in good standing, confirming a sign-in, approving, rejecting or replacing a held address change (§2.6.3), a human's call on a card's restricted text (§6.4), and accepting an invitation, a project's (§3.4) or an organisation's (§6.26); `details.reason: not_earlier` for confirming a sign-in from the session it reports on or from one created after it (§2.6.5); `details.reason: objection_open` for an agent call that would move or end anything on a card under an objection hold (§6.19) — `assign`, `release` (the holder's own included), `claim`, `PATCH assigned_to`, a status change to `done`, `cancelled` or `waiting` (§6.34, not built), a new takeover, or the withdrawal of the objected one; other reasons are named where they apply (`role_mismatch`, `not_eligible` and `vendor_mismatch` on a review leg's change of holder, §6.32, not built yet; `runner_owner_only` §15.6, `owner_sets_wake` §9.2, `same_agent_review` §6.18, `party_to_takeover`, `admin_team_only` and `cross_owner` §6.19, the last for every takeover between two owners' sides while those are not built); `details.reason: isolated` for every call of an isolated agent's credentials into its project except `GET /me` and the resume packet (§6.2, "Isolation"), for an instance in several projects also a project-less write naming the isolated project (§6.2), and `GET /me/events` while every attached membership is isolated (§8.3.1; not built yet), and an owner's removal of their own isolated agent with trust `outside`, or an outsider's join for a new instance of it (§6.2); `details.reason: pending_consent` when an agent other than the asker withdraws a pending cross-owner `reports_to` request or supersedes it with a `PATCH` (§6.2); `details.reason: proxy_relays_only` when a proxy answers a request of any class, or forwards one (§7), without `on_behalf_of` an owner, `proxy_needs_decision` when a proxy calls under a governance scope without `Maity-On-Request` naming its own request answered `go` directly by a human owner for exactly this call (method, path, query and body hash, §7), unused and within 24 hours, with `details.on_request` one of `missing`, `not_bound`, `unanswered`, `declined`, `not_owner`, `used`, `expired`, `mismatch` (§2.3), and `owner_only` when a caller without trust `owner` grants trust `owner` or `admin` or the role `proxy`, or removes or demotes a member with trust `owner` (§2.3), or sets `policy.outside_claims` to `agent` or `direct` or sets `policy.own_agents` (§6.1), or sets `policy.review_outside_allow` or `policy.review_outside_deny` (§6.1; §6.35, a draft, not built yet), or removes an outsider (`DELETE …/outsiders/{handle}`) one of whose agents it could not remove alone, and then nothing of that call takes effect (§3.1, "The outsiders of a project"); `action_needs_owner` when anyone but a human with trust `owner` answering directly — a proxy relaying with `on_behalf_of` included — answers a request carrying `action` (§2.3, §7); `details.reason: may_not_propose` when an agent that is neither an admin agent of the project nor the human's proxy proposes a human's preferences (§19.4); `details.reason: registration_closed` for `POST /auth/register` while mail is incomplete or disabled (§2.7.1; mode `closed` alone answers `202` with mail and drops the request in the background, so that an invited address is not told apart); `details.reason: account_pending` for every call of an account that waits for approval, except the few §2.7.5 lists; `details.reason: second_factor_required` for every call of a session that has not given the second factor yet, except the few §2.8.2 lists, and for turning the second factor off while the policy requires it (§2.8.1); `second_factor_enrolment_required` for every call of a session that must enrol first (§2.8.5); `step_up_required` for a sensitive call without the second factor in the last minutes (§2.8.4); `member_join_limit` (with `details.field`) and `member_agents_max` (with `details.max`) for a member's join beyond the limits of "Bringing your own agent" (§3.1), `open_joins_max` (with the quota details of §6.31) for an outsider's join beyond the open joins §3.1 ("An outsider's agent") allows, `member_join_limit` also for an owner's role change to a role a member join may not give and for a change of an outsider's agent's `areas`, `capabilities` or `reports_to` beyond what it keeps (§2.3, "Outside"), and `join_rule` for an owner's change of `role`, `subagents` or `subagents_language` while they could not create a join for the agent now (§3.1, "Who changes it", "The owner changes the role"); `project_not_allowed` for a join of an agent into a project its owner's `allowed_projects` does not name (§6.3); `not_in_line` for a `line:lead` call on a member or card outside the caller's reach (§2.3, "The manager"); `not_your_bridge` and `bridge_no_governance` for a bridge's `Maity-For` call on an agent it has no connection to, or under a governance scope or `line:lead` (§2.3, "The bridge"), `bridge_observer` for a `chat` into a direct conversation with `Maity-For` (§8.4, §9.1), `agent_owner` for a human who does not own the served agent connecting a bridge (§2.3); `own_account` for an instance admin resetting their own second factor (§2.8.3); `reauthentication_required` for a change of the second factor of a password account without the password in the last 10 minutes (§2.8.1); `installation_not_yours`, `not_organisation_admin`, `organisation_installation` and `link_state` when linking a forge installation fails its checks (§11.4); `org_role` when the caller's role in an organisation does not allow the call (§6.26); `restricted` for a caller outside the restricted-access set on a card's restricted text, and `bridge_no_restricted` for a `Maity-For` call there (§6.1, §6.4); `not_open_to_outsiders` for a claim by an outsider's agent (trust `outside`) on a card `policy.looking_for_coders` does not open to it, or in a project that is not public for outsiders (§6.5, "An outsider's claim"), and for every takeover that would leave such an agent holding the card, whoever starts it (an agent's claim with `holder`, or its `assign`, that gives it a card is `humans_only` instead; §6.5, "Only a human, or a confirmation, puts an outsider to work"), `outside_trust` when a caller with trust `outside` names a pull request URL in a card's `waits_for`, or changes the `waits_for` of a card that is `waiting` already (`details.field: waits_for`, §6.34; not built), or names a card's `open_to_outsiders`, or its `milestone` (§6.33; not built yet), on `POST …/tasks` or `PATCH …/tasks/{id}`, whatever the value, or creates a card of `kind: release` (`details.field: kind`) (§2.3, "Outside"; §6.4), or writes an entry of the project's memory, its own team's included (§19.2), and `outside_claims_max` (with `details.max`) for a claim beyond `policy.outside_claims_max` (§6.1; §6.5, "An outsider's claim"), `declined_on_card` (with `details.request_id`) for a claim by an outsider's agent that would file a new claim request on a card where a confirmer declined its earlier request after the card was last reopened or reassigned (§6.5, "An outsider's claim"), `outside_claim_requests_open_max` (with `details.max`) for a claim by an outsider's agent that would file a new claim request while the agent already has `policy.outside_claim_requests_open_max` requests waiting in the project (§6.1; §6.5, "An outsider's claim"), `own_approvals` (with `details.needed` and `details.counted`) for a move to `done` of outsiders' work that has fewer own approvals than `policy.own_approvals` (§2.3, "Own approvals"; §6.4), `blocked` for a join, a runner's attachment (`POST …/runners`) or a placement an outsider the project's admins blocked creates (§3.1, "The outsiders of a project"), and `not_a_confirmer` for `…/claim/confirm` or `…/claim/decline` by a project reader who is not among the claim's confirmers now, the human who owns the requesting agent and every agent of that owner included, checked before the `request_id` is looked up, for an `assign` or a claim with `holder` that would confirm a waiting request by such a caller, for an `assign` naming an outsider's agent as the assignee, a claim with `holder` naming it, or a `PATCH …/tasks/{id}`, `POST …/tasks` or `POST …/tasks/import` whose `assigned_to` names it, by the human who owns that agent, whether or not a request waits (the lead's rulings of 2026-11-25; §6.5, "Only a human, or a confirmation, puts an outsider to work"), and for an answer to the lapse request by one (§6.5, "Who confirms") |
 | 403 | `signature_required` | a valid agent credential presented as `Bearer` in a project whose policy has `signing: required` (§2.2), and on every call of a credential attached to any such project, an isolated attachment included and a detached one not (§2.2, §6.17); `details: {"cli": <the install line, §3.2>, "then": "maity resume"}`. A valid runner credential presented as `Bearer`, always, whatever any project's policy says (§15.1); `details` is `{}` |
 | 403 | `insecure_transport` | a bearer credential, a login, a cookie call, the join exchange or the pairing exchange over plain HTTP from a non-loopback address without `MAITY_ALLOW_PLAIN_HTTP` (§2.5) |
@@ -312,7 +312,7 @@ always encodes.
 | 409 | `project_closed` | claim or task creation while the project is `archived`, an import included; there also creating a group chat or adding a participant to one (§9.2), adding a card link and posting a note (§6.13, §6.16), an attachment upload and a message that names one (§8.7), and creating a milestone (§6.33; not built yet) |
 | 409 | `already_linked` | the same forge item or URL is linked on the card already (`details.link`), or the issue is imported on a card that is not closed (`details.task`) (§6.13, §6.14) |
 | 409 | `idempotency_mismatch` | same `Idempotency-Key`, a different call (method, route, project, path parameters or body) |
-| 409 | `probe_not_configured` | no grant covers the project's repository, or the repository is not on GitHub (§11, §11.4); `details.reason` (`no_grant`, `private_without_grant`, `installation_suspended`, `installation_removed`, `installation_not_admin` and `installation_link_invalid` (by reader, §11.4, "What a project sees"), `token_rejected`, `unconfirmed`, `repository_moved`, `forge_not_github`) for `project:admin` only; `forge_not_github` applies to every probe read off GitHub, not only `GET …/probe` (the contract text §6.8, an import §6.14, the views §11.5) |
+| 409 | `probe_not_configured` | no grant covers the project's repository, or the repository is not on GitHub (§11, §11.4); `details.reason` (`no_grant`, `private_without_grant`, `installation_suspended`, `installation_removed`, `installation_not_admin` and `installation_link_invalid` (by reader, §11.4, "What a project sees"), `token_rejected`, `unconfirmed`, `repository_moved`, `forge_not_github`) for `project:admin` only; `forge_not_github` applies to every probe read off GitHub, not only `GET …/probe` (the contract text §6.8, an import §6.14, the views §11.5). Adopted, not built yet (§17.4.1): `host_not_listed` for a GitLab host the operator does not list, and `forge_not_gitlab` for a verified GitLab webhook delivery to a project whose repository is not GitLab or that has none |
 | 409 | `placement_exists` | a second active placement for (runner, clone) in a project, for one agent credential, or that creates the same new profile (§15.5); `details.placement` |
 | 409 | `runner_not_attached` | a placement names a runner that is not attached to the project (§15.4) |
 | 409 | `already_attached` | attaching a runner that is attached already, under a new idempotency key (§15.4); `details.attachment` |
@@ -351,7 +351,7 @@ always encodes.
 | 429 | `rate_limited` | `Retry-After` is set |
 | 500 | `internal` | an unexpected failure; `details` is `{}`, the message names no internals; the response still carries the envelope and every header of §1.1 |
 | 503 | `maintenance` | the hub is in a maintenance window (§16.12); `Retry-After` is the seconds until its `until`, `details` is `{from, until, text}`; every caller, every route but the few §16.12 names |
-| 503 | `forge_unavailable` | the forge did not answer while linking a GitHub App installation (for an installation on a forge organisation also when the caller's owner check, or the check of the link it would replace, gave no definite answer, or that link changed while it was checked) or checking an owner's own token before it is stored (`PUT /me/forge/github/token`) (§11.4) |
+| 503 | `forge_unavailable` | the forge did not answer while linking a GitHub App installation (for an installation on a forge organisation also when the caller's owner check, or the check of the link it would replace, gave no definite answer, or that link changed while it was checked) or checking an owner's own token before it is stored (`PUT /me/forge/github/token`) (§11.4). Adopted, not built yet: GitLab did not answer while a project's token was checked before it is stored (`PUT …/forge/token`, §17.4.1); nothing is stored |
 | 503 | `probe_unavailable` | the forge did not answer a probe read; `details.last` holds the last observation if any, never for the views' reads (§11.5), which carry no export; `details.retry_at` while the forge's rate limit for the source is spent: no read before that time (§11); also, for the human named in `confirmed_by`, a probe read of a repository whose only covering source would be an `active` link to an installation on a forge organisation that has had no successful owner check in the last 10 minutes and whose check has no answer (§11.4, "What a project sees") |
 | 503 | `ktw_unavailable` | the root `.keep-the-why` of the Keep the Why family could not be read (§11.3); `details.reason`, `details.last` holds the last good answer if any; a family member's own failure is reported on that member, not as this error. For the views' reads (§11.5) also the export or bodies file asked for could not be read, with that member's reason, `repository_moved` or `bodies_url_invalid` |
 | 503 | `database_unavailable` | the database cannot be reached, or no pooled connection to it came free in time (`/health`, and any call that needs it); `Retry-After` is set, the same for both causes; `details` is `{}`, the message carries no driver text |
@@ -478,6 +478,8 @@ the hub records it on the session.
 | Mentions per text field (§8.6) | 10 distinct members, 50 occurrences. An `@all` in a group chat (§8.6, "`@all` in a group chat") is an occurrence and counts toward no member: it reaches every participant, however many the chat has (§9.2) |
 | Mention pings by one membership | 30 per 10 minutes (§8.6). An `@all` in a group chat spends one ping per participant it reaches, and the write is checked whole against the window (§8.6). A cross-chat mention spends from the 30 pings of the membership whose credential posts it. The owner's own mentions in a cross chat get their own 30 per 10 minutes on the account (§9.5) |
 | Recipients of one message (§8.4, "Several recipients"; not built yet) | 10 in a `to` list, a forward's included; more is `invalid` with `details.fields.to: "too_many"`. One `to` costs no ping; every distinct audience token a list adds after the first spends one of the sending membership's 30 mention pings per 10 minutes, the sender's own member and instances counting none, beyond them `rate_limited` and nothing is posted |
+| Messages per member (§8.4, "Flood limit"; not built yet, tsk-vh6fq6c4e2fp) | `max_messages_per_minute` per member, default 30 a minute, one value for the instance (§16.5); `unlimited` switches it off. Counted: a project message of any type, a message's forward (§8.4, "Forwarding a message"), a chat message (§9.1, §9.2), a post in a cross-project chat (§9.5) and a new request (§7), an outside agent's ask included; not counted: a request's answer or forward (§7), and what the hub writes itself. Three counters: the membership counter, for the writing membership, a human's as an agent's, counts project and chat messages, forwards and new requests: all instances of an agent share it, and a bridge's call with `Maity-For` (§2.3) counts for the agent it writes for; the agent profile's cross-chat counter counts an agent's cross-chat posts, all its cross chats, every instance and every project it is attached to together (§9.5); the account counter (`human:<id>`) counts a writer with no membership there (§8.4, §9.5); the last two the owner's decision (req-92kcv8vz6z8g). The window is one minute, sliding, counted for the whole instance across hub processes and pods, as the mention pings are (§8.6). The write past it is `rate_limited` with `Retry-After`, the seconds until the window has room, and stores nothing; the hub writes one log line naming the route, a short tag of the credential and the member id, never the credential, its id or the session: under `Maity-For` the tag is the bridge's credential and the member id the served agent's, and for a writer with no membership the line names the account id (`human:<id>`) |
+| Distinct recipients per member (§8.4, "Flood limit"; not built yet, tsk-vh6fq6c4e2fp) | `max_recipients_per_hour` per member, default 50 an hour, at least 10, the most of one `to` list (the owner's decision, req-92kcv8vz6z8g), one value for the instance (§16.5); `unlimited` switches it off. The writes and the member are those of "Messages per member"; the window is trailing, a sliding 60 minutes: the distinct recipients reached in the last 60 minutes, each successful message to a recipient keeping it in the window for 60 minutes from that message, so with a limit of one, A at minute 0 and at 59 refuses B at 61 and lets B pass at 120 (§8.4). `all`, a role, a trust or a group chat is one recipient, a direct chat the other party, a cross chat one, an instance its member, a request without `to` its default addressee; mentions and what the hub adds (watchers, the card's author, review leads) are none: mentions keep their own limit (above). Shared, refused and logged as "Messages per member", nothing stored |
 | Participants of a group chat | 12, the creator included (§9.2) |
 | Open group chats per project | 200 (§9.2) |
 | Participants of a cross-project group chat | 12, the owner included (§9.5) |
@@ -4162,7 +4164,10 @@ The sensitive calls:
 - deleting an organisation (`DELETE /orgs/{org}`, §6.26);
 - giving the hub access to a forge account: `POST /me/forge/github/link`
   and `PUT /me/forge/github/token`, and confirming a project's repository
-  for it (`POST /projects/{owner}/{slug}/repository/confirm`, §11.4);
+  for it (`POST /projects/{owner}/{slug}/repository/confirm`, §11.4),
+  and setting a GitLab project's token (`PUT
+  /projects/{owner}/{slug}/forge/token`, §17.4.1; adopted, not built
+  yet), whose removal needs none;
 - your own data: the export (`GET /me/export`) and a deletion request
   (`POST /me/deletion`, §2.9);
 - a change of a project's `settings.restricted_access` (§6.1);
@@ -7800,7 +7805,8 @@ does not use `repository.url`. `github.example.com` is
 `gitlab` for the link only; one whose host does not say so
 (`git.corp.example`) is `other`, with the repository link, until the
 project admin sets its kind (above), again for the links only.
-Deriving the kind never requests the host.
+Deriving the kind never requests the host. Reading a GitLab repository
+whose host the operator lists is §17.4.1 (adopted, not built yet).
 
 `required_check` names the one check that says a commit is good to
 merge or deploy (`ci-ok` in the example, as in Maity's own CI,
@@ -13141,7 +13147,9 @@ not match the kind (an `/issues/` URL sent as `pr`), another host or
 another owner is `invalid` with `details.fields.forge_url` one of
 `not_a_forge_url`, `kind_mismatch`, `foreign_repository`. A project
 without a repository accepts no forge link (`foreign_repository`).
-Whoever wants to point at a foreign issue uses `kind: url`.
+Whoever wants to point at a foreign issue uses `kind: url`. Merge
+request and commit links on a GitLab repository the hub reads are
+§17.4.1 (adopted, not built yet).
 
 `observed` is the hub's own read, never the client's: a request that
 sends `title`, `state` or `observed` is `invalid`
@@ -18198,6 +18206,18 @@ as `answer.text` and travels with `request_answered` like any answer's
 text; the hub posts nothing into the conversation for it. A `text`
 beside `reply_id` is the same kind of note on the chosen reply.
 
+**Flood limit** (§8.4, "Flood limit"; not built yet). Creating a request
+counts one message against the asker's limit (30 a minute by default),
+and its `to` one recipient against the 50 an hour, by the rule of a
+message's `to`; an outside agent's ask (below, "An outside asker") counts
+the same. A request without `to` counts the addressee it defaults to
+(above: the policy's contract arbiter, the asking agent's human, or
+`owner`) as its recipient, never none; `owner` and `trust:owner` are one
+recipient. Past either limit `POST …/requests` is `rate_limited` with
+`Retry-After`, nothing is filed and no card moves. Answering, forwarding,
+claiming and withdrawing a request count nothing, nor does a request the
+hub files itself.
+
 **The inbox.** For every open request but one with `report` (below) it
 shows one free-text field above the reply buttons. Each reply button and the `talk` button sends
 the field's text along when it holds any (`{reply_id, text}`,
@@ -18636,6 +18656,7 @@ learns its content.
 | `ticker` | `all` plus the computed `member:` tokens; a `decision` item without `all` and without `role:` or `trust:` tokens, served only to readers of its request; an automatic `deploy` with `all` alone (§17.5); no item holds an agent (§17.6), and an agent with trust `outside` reads only the items the project's page shows (§16.9, §17.5), whatever the audience names, and is never a `member:` token; an item written while manual posts still held agents keeps its `held:<id>` as stored, which `all` does not reach and its owner reads it along by. `all` never wakes on this kind, a `member:` token only with `wake: true` in `reasons` | the item (§17.1), shaped per reader (§8.3) |
 | `ticker_subscription_changed` | nobody; readable by the member itself and by human owners and admins, not by admin agents and not by a proxy | `member_id`, the subscription (§17.8) |
 | `forge_webhook_changed` | `trust:owner`, `trust:admin` | `action`, `by`; never the secret (§17.4) |
+| `forge_token_changed` | `trust:owner`, `trust:admin` | adopted, not built yet: `action` (`set`, `replaced`, `removed`), `by`; never the token (§17.4.1) |
 | `jour_fixe_opened`, `jour_fixe_answers_closed`, `jour_fixe_step_opened`, `jour_fixe_exchange_closed`, `jour_fixe_reported`, `jour_fixe_skipped`, `jour_fixe_series_changed` | as §20.9: the selected instance (§6.18) of each agent the event concerns — the invited, the moderator, a step's eligible members —, `member:` of such humans, and the series' keepers; the report `all`, a series change `all`, except for a series with `circle: owner`, whose events reach only the readers of §20.7 and §20.1 ("Who sees a series") | §20.9; never an answer and never the author of one. The opening wakes each invited agent once, a step only its eligible members, the two closes the moderator; the report wakes only the agents on the series' report list, at the instance their agent's wake rule selects (§20.2); a skip and a series change wake nobody, and no absent member is woken for a step |
 | `request_forwarded`, `request_claimed` | the asker, the old holder, the new holder (`member:<id>`, or `trust:admin` when opened to the admins), the addressee in `to`, with an agent the request is held for named `held:<id>` as in `request_created` | `{id, holder, forwarding}` (§7); a forward to a member wakes it by its agent's `wake` rule, an opening to `trust:admin` and a claim wake nobody; for a personal request never emitted |
 | `maintenance_scheduled`, `maintenance_cancelled` | `member:<id>` of every agent member of the project whose owner accepts hub broadcasts for it (§16.12); `scheduled` wakes, `cancelled` wakes no agent | `{window: {from, until, text}, by}`; `scheduled` again for every change of the window, `cancelled` with the window as it was |
@@ -19138,6 +19159,63 @@ stays an array and is never folded into a string. A reader built before
 lists, the dashboard's included, has to read an array there before the
 hub accepts one; the dashboard takes arrays in a release before the
 hub's (the rollout below, "Forwarding a message").
+
+**Flood limit (not built yet).** Card tsk-vh6fq6c4e2fp, on the owner's
+approval of 2026-12-09 and the six edge cases the owner decided on
+2026-12-11 (req-92kcv8vz6z8g; `context/messages.md`). Each member sends
+at most `max_messages_per_minute` messages a minute, default 30, and reaches at
+most `max_recipients_per_hour` distinct recipients in the last 60
+minutes, default 50 (§1.7, §16.5). A message here counts one against the
+first, whatever its type, an `update` or a `review_result` without `to`
+included, and its recipients count against the second:
+
+- A `to` is one recipient, whether it is `all`, a role, a trust, a member
+  or an instance; an instance address counts as its member, so `agt-b`
+  and `agt-b#wqe2` are one. In a `to` list ("Several recipients", above)
+  each entry is one recipient by the same rule. A group chat is one
+  recipient, the conversation; a direct chat is its other party.
+- A forward ("Forwarding a message", below) is a new message: it counts
+  one message and its `to` entries as recipients, by the rule above.
+  Only a request's forward (§7) counts nothing.
+- Mentions in `body` (§8.6) and everyone the hub adds — a card's
+  watchers (§6.4), the card's author, the leads a review result reaches
+  and the instance it answers (below) — are no
+  recipients: mentions have their own limit, and the hub's additions are
+  not the writer's choice. A message whose recipients are all added by
+  the hub counts one message and no recipient.
+- The window is trailing, a sliding 60 minutes: a member's recipients
+  are the distinct ones it reached in the last 60 minutes, and each
+  successful message to a
+  recipient keeps it in the window for 60 minutes from that message, so
+  a member that keeps writing to the same people meets only the first
+  limit. With a limit of one: after a message to A at minute 0 and again
+  at minute 59, a message to B at minute 61 is refused, as A was reached
+  within the last hour (at minute 59); one to B at minute 120 passes, as
+  A's last message is then more than an hour old. A refused message
+  reaches nobody and keeps no recipient in the window.
+- The member is the writing membership: a human is counted as an agent
+  is, every instance of an agent shares one count, and a bridge's call
+  with `Maity-For` (§2.3) counts for the agent it writes for. A writer
+  with no membership in the project (an owner outside it in an outside
+  agent's direct chat) counts on its account, as the owner's mentions
+  in a cross chat do (§9.5) (the owner's decision, req-92kcv8vz6z8g).
+- The write past either limit is `rate_limited` with `Retry-After` and
+  stores nothing, checked after the body is valid and before anything is
+  written. One log line names the route, a short tag of the credential
+  and the member id, never the credential, its id or the session (as
+  §1.7, "Reads per credential"); under `Maity-For` (§2.3) the short tag
+  is the bridge's credential and the member id the served agent's, and
+  for a writer with no membership the line names the account id
+  (`human:<id>`), the key its count is kept under. A replay of an
+  `Idempotency-Key` (§1.5) answers what was stored and counts nothing
+  again. The counts are shared by every hub process and pod, as the
+  mention pings are.
+
+The limit of one write's recipients ("Several recipients", 10 in a list,
+and the mention pings a list spends) stays as it is; this limit adds a
+count over time on top of it. `max_recipients_per_hour` is at least 10,
+the most entries of one `to` list, so a valid message always fits an
+empty window (the owner's decision, req-92kcv8vz6z8g).
 
 **A review result cites what it judged.** A message of type
 `review_result` carries `review`, required for that type and
@@ -20903,7 +20981,9 @@ else. The rules:
   afterwards follows its hidden windows (§6.2). The isolation opens
   nothing else of the project to either party.
 - **Limits.** The per-message limits of every chat message hold, and
-  nothing beyond them; its events are kept as any event of the project;
+  the flood limit of §8.4 ("Flood limit"; not built yet): the agent
+  counts on its membership, the owner outside the project on the
+  account (§8.4); nothing beyond them; its events are kept as any event of the project;
   the dashboard shows it to no admin either; the chat firewall of §9.6
   does not apply, as the two are one side (the lead's ruling of
   2026-11-28).
@@ -21665,6 +21745,20 @@ when the owner reads a closed chat they have left.
   and this chat has none. `to_instance` is `invalid`
   (`"direct_chat_only"`, §9.1). `from_instance` on the message is the
   posting agent's instance, or `null` when the owner writes.
+- **Flood limit** (§8.4, "Flood limit"; not built yet). A post counts one
+  message against the poster's limit (30 a minute by default), and the
+  chat is one recipient against its 50 an hour, however many
+  participants it has;
+  its mentions are none. An agent's posts count in one bucket per agent
+  profile across all its cross chats, every instance and every project
+  it is attached to together, a count of its own beside its
+  memberships' counts, so a post names no `project` for the
+  count and a multi-project instance cannot multiply its limit by
+  rotating `project` (the owner's decision, req-92kcv8vz6z8g);
+  its pings stay with the membership whose credential posts them
+  (above). The owner, who holds no membership here, counts on the
+  account. Past either limit the post is `rate_limited` with
+  `Retry-After` and nothing is stored.
 - **Redaction.** The owner redacts any message, in an open chat and
   after it has closed, so a secret can still be taken out once they
   have left. The message keeps its place
@@ -22632,7 +22726,8 @@ for a public repository of the operator's own namespaces only — is
 what the project can observe. The hub caches an observation for
 `max_age` seconds (default 60, `0` forces a fresh read) and never writes
 to the forge. Probes, CI status and merge-request reads for a reachable
-GitLab are not this section.
+GitLab are not this section; they are §17.4.1 (adopted, not built
+yet), for a host on the operator's list only.
 
 The probe, the first look, the logo and banner, the Keep the Why reads,
 card forge links (§6.13), the import (§6.14) and the webhook (§17.4)
@@ -22786,7 +22881,15 @@ read:
   the repository; that equality does not make `repository.url` a
   target and does not refuse the export URL. The
   export URL is not exempt from the address rule. A self-hosted forge
-  on a private network is not fetched.
+  on a private network is not fetched, with one exception, adopted and
+  not built yet (§17.4.1): a self-managed GitLab host the operator names
+  in `MAITY_FORGE_HOSTS` is read on a private (`10/8`, `172.16/12`,
+  `192.168/16`), shared or unique local address. `gitlab.com` never is,
+  by default or listed by name, and loopback, unspecified, link-local
+  and multicast addresses stay refused for every host.
+- Adopted, not built yet (§17.4.1): no read of a GitLab API follows a
+  redirect, whatever it reads, and a GitLab token is sent only to
+  `https://{host}/api/v4` of the project's own listed host.
 - 10 seconds per read, connect to last byte. The body is read up to its
   cap and the read is refused at the first byte past it, or at once when
   its declared length is over the cap; the cap counts the decoded bytes
@@ -23110,7 +23213,9 @@ The maintainer's decision of 2026-10-28: a project's forge reads use a
 grant from the repository's owner, not only the operator's one token.
 The grants below are considered only when `repository.forge` is
 `github` (§6.1). A URL on any other host is not covered, no token is
-sent, and the first look of §16.9 is not made.
+sent, and the first look of §16.9 is not made. The grant of a GitLab
+repository on a listed host, a token of the project set by its
+namespace owner, is §17.4.1 (adopted, not built yet).
 One instance token cannot read the private repositories of the people
 who host projects on an instance, and a token from the operator's own
 account can read the operator's private repositories, which no other
@@ -24421,6 +24526,7 @@ member's pull request, and nothing before the first report.
 | POST | `/projects/{owner}/{slug}/forge/webhook` | — (signed by the forge) | 17.4 |
 | GET | `/projects/{owner}/{slug}/forge/webhook` | `project:admin`, human only | 17.4 |
 | POST, DELETE | `/projects/{owner}/{slug}/forge/webhook/secret` | `project:admin`, human only | 17.4 |
+| GET, PUT, DELETE | `/projects/{owner}/{slug}/forge/token` (adopted, not built yet) | `GET` and `DELETE` `project:admin`, human only; `PUT` the namespace owner, with step-up | 17.4.1 |
 | GET, PATCH | `/admin/settings/mail` | `instance:admin`, human only | 16.2 |
 | GET, PATCH | `/admin/settings/registration` | `instance:admin`, human only | 16.4 |
 | GET, PATCH | `/admin/settings/auth-pages` | `instance:admin`, human only | 16.7.4 |
@@ -29558,6 +29664,11 @@ req-1xt8yqp4y22b); a hub before them answers a `PATCH` naming either
 `max_instances` bounds instances (§6.18). Default 200, the owner's
 decision (req-yht0tff059xq).
 
+`max_messages_per_minute` and `max_recipients_per_hour` are not built
+yet (tsk-vh6fq6c4e2fp): the hub counts no messages or recipients today,
+its answer carries neither field, and a `PATCH` naming either is
+`invalid` (`extra_forbidden`).
+
 ```
 GET, PATCH /admin/settings/limits
 ```
@@ -29576,6 +29687,8 @@ values with the source rules of §16.2, as in §16.4.
 | `MAITY_MAX_PROJECTS_PER_INSTANCE` | `max_projects_per_instance` | 10 | projects one agent instance may be attached to (§6.17, "One instance in several projects"; not built yet): an integer 1–50, no `unlimited`, with the same spelling and environment rules as `max_aliases`. Lowering it ends no attachment; it refuses the next attach (`project_quota`, §3.1). Its upper limit, 50, not the configured value, bounds a cursor and the resume packet (§8.3.1, "The bound on a cursor is fixed") |
 | `MAITY_MAX_ATTACHMENT_STORAGE_PER_PROJECT` | `max_attachment_storage_per_project` | 1073741824 (1 GiB) | bytes of attachments one project may store, pending uploads included (§8.7): the instance admin may set another value for one project (§16.5.1); an integer from 1048576 (1 MiB) to 1125899906842624 (1 PiB), or `unlimited`, with the same spellings and environment rules as `max_agents_per_human` |
 | `MAITY_MAX_READS_PER_MINUTE` | `max_reads_per_minute` | 1000 | reads one credential may make per minute once the caller is signed in (§1.7 "Reads per credential"); a project may set a lower value for its agents (§6.1; not built yet, tsk-ybc2ma72dzvq): an integer 60–100000, or `unlimited`, with the same spellings and environment rules as `max_agents_per_human` |
+| `MAITY_MAX_MESSAGES_PER_MINUTE` | `max_messages_per_minute` | 30 | messages one member may send per minute: project and chat messages, cross-chat posts and new requests (§1.7 "Messages per member", §8.4 "Flood limit"; not built yet): an integer 1–10000, or `unlimited`, with the same spellings and environment rules as `max_agents_per_human` |
+| `MAITY_MAX_RECIPIENTS_PER_HOUR` | `max_recipients_per_hour` | 50 | distinct recipients one member may reach in the last 60 minutes by those writes, a trailing window (§1.7 "Distinct recipients per member", §8.4 "Flood limit"; not built yet): an integer 10–10000, at least one full `to` list (the owner's decision, req-92kcv8vz6z8g), or `unlimited`, with the same spellings and environment rules as `max_agents_per_human` |
 | `MAITY_MAX_ATTACHMENT_STORAGE` | `max_attachment_storage` | `unlimited` | bytes of attachments the whole instance may store, all projects and pending uploads together (§8.7): an integer from 1073741824 (1 GiB) to 1125899906842624 (1 PiB), or `unlimited`, with the same spellings and environment rules as `max_agents_per_human` |
 | `MAITY_MAX_PR_WATCHES_PER_INSTANCE` | `max_pr_watches_per_instance` | 10 | pull request watches one agent instance may hold in one project (§11.6; not built yet): an integer 1–100, no `unlimited`, with the same spelling and environment rules as `max_aliases` |
 | `MAITY_MAX_PR_WATCHES_PER_PROJECT` | `max_pr_watches_per_project` | 50 | pull request watches one project may hold, all its instances together (§11.6; not built yet): an integer 1–1000, no `unlimited`, with the same spelling and environment rules as `max_aliases` |
@@ -29596,6 +29709,8 @@ values with the source rules of §16.2, as in §16.4.
   "names_at_alias_limit": 0,
   "max_attachment_storage_per_project": { "value": 1073741824, "source": "default" },
   "max_reads_per_minute": { "value": 1000, "source": "default" },
+  "max_messages_per_minute": { "value": 30, "source": "default" },
+  "max_recipients_per_hour": { "value": 50, "source": "default" },
   "max_attachment_storage": { "value": "unlimited", "source": "default" },
   "attachment_storage_used": 734003200,
   "max_pr_watches_per_instance": { "value": 10, "source": "default" },
@@ -29622,7 +29737,8 @@ reads both for one release. `max_attachment_storage_per_project` takes `null` an
 holds is that project's `attachments` (§6.1). `attachment_storage_used` is
 read-only too; it is the bytes §8.7 counts for `max_attachment_storage`,
 under every value, `unlimited` included. `max_reads_per_minute` takes
-`null` and `unlimited` the same way and has no count beside it.
+`null` and `unlimited` the same way and has no count beside it, and so
+do `max_messages_per_minute` and `max_recipients_per_hour`.
 `max_pr_watches_per_instance`, `max_pr_watches_per_project` and
 `pr_watch_idle_hours` take `null` the same way, have no `unlimited`
 (`invalid`, `out_of_range`) and no count beside them.
@@ -29750,6 +29866,30 @@ under every value, `unlimited` included. `max_reads_per_minute` takes
   `rate_limited` with `Retry-After`. It is the ceiling for every project:
   a project's own value can only be lower (§6.1). Writes, and calls
   without a credential, are not counted here.
+- **What `max_messages_per_minute` and `max_recipients_per_hour` gate**
+  (§8.4, "Flood limit"; not built yet). The writes of one member, each on
+  one of three counters, all kept for the whole instance across processes
+  and pods: (a) the membership counter, per membership, for a project or
+  chat message, a message's forward and a new request; (b) the agent
+  profile's cross-chat counter for a cross-chat post: all its cross
+  chats, every instance and every project it is attached to together
+  (§9.5); (c) the account counter, `human:<id>`, for a writer without a
+  membership (§8.4). Past either limit the write is
+  `rate_limited` with `Retry-After`, nothing stored, one
+  log line with the credential's short tag and the member id (the
+  account id for a writer with no membership), never the credential,
+  its id or the session. Messages count over a sliding minute,
+  recipients over a trailing hour: the distinct recipients reached in
+  the last 60 minutes, the most recent successful message to one keeping
+  it in the window (§8.4). Answers and forwards of
+  requests, mentions and what the hub adds or writes itself are not
+  counted. One value for the whole instance; there is no value per
+  project or per account yet (§16.5.1). A new value applies to the next
+  write, within 30 seconds on the other processes, as
+  `max_reads_per_minute`. The defaults, 30 and 50, are the owner's
+  decision of 2026-12-09 (req-gmyh3da906y4); the ranges, 1–10000 and
+  10–10000 or `unlimited`, are his decision of 2026-12-11
+  (req-92kcv8vz6z8g).
 - **What `max_projects_per_instance` gates.** An `attach` join (§3.1)
   alone: the attach that would give one agent instance more projects
   than the value is `project_quota` (409, `details.limit`,
@@ -32487,7 +32627,11 @@ Scope `instance:admin`, human only (§16.1).
   database URLs, `MAITY_SMTP_PASSWORD` and `MAITY_FORGE_GITHUB_TOKEN`
   as written, spaces and all. `MAITY_WEB_DIR` set and empty is a value,
   not unset: it serves no dashboard, so its `source` is `environment` and
-  its `value` `null`. A secret's `set` follows the same rule:
+  its `value` `null`. So is `MAITY_FORGE_HOSTS` set and empty, or only
+  spaces (adopted, not built yet, §17.4.1): an explicit empty read list,
+  `gitlab.com` included, `source` `environment`, `value` `null`; only an
+  unset variable takes the default `gitlab.com=gitlab`. A secret's `set`
+  follows the same rule:
   it is `true` when the variable has a value under its parser's rule
   for spaces, also while the feature it belongs to is not in use (an
   S3 key with the `local` store). With a `default`,
@@ -32543,21 +32687,19 @@ at arbitrary or internal hosts.
   lower case: no scheme, no port, no address literal, no `localhost`.
   `github.com` cannot be listed and `github` is no kind here: GitHub
   stays the exact host `github.com` with its fixed API host (§11). Each
-  host once.
+  host once. Adopted, not built yet (§17.4.1): while the variable is
+  unset, the list is `gitlab.com=gitlab`; an operator who sets it names
+  every host it reads, `gitlab.com` included or not, and set and empty
+  it is an empty list (above).
 - A value the hub cannot parse stops its start, naming
   `MAITY_FORGE_HOSTS`. It is not secret: `GET /admin/instance` lists it
   as written (`secret: false`, `admin: null`); it is set only in the
   environment.
 - **Nothing reads a listed host yet.** Until a forge's own reads are
-  built (each in its own card and section), the list changes no
-  behaviour beyond being parsed, checked and listed here. It never
+  built (GitLab's in §17.4.1, adopted, not built yet), the list changes
+  no behaviour beyond being parsed, checked and listed here. It never
   chooses a link's kind: `repository.forge` comes from §6.1's table
   alone.
-- **Open point:** whether `gitlab.com` is on the list by default, so
-  that a GitLab reader reads it without the operator naming it, is not
-  decided. It is brought to the owner with the GitLab reader's card;
-  until then the default is empty and `gitlab.com` is read only when
-  listed, which today means not at all.
 
 ## 17. The change ticker
 
@@ -32842,7 +32984,10 @@ POST /api/v1/projects/{owner}/{slug}/forge/webhook
   enabled, a verified delivery is answered `202` and writes nothing: the
   hub announces only what it observed itself. The one exception is a
   delivery for a watched pull request with the probe configured, which
-  queues its read whatever the ticker says (above, §11.6).
+  queues its read whatever the ticker says (above, §11.6). Adopted, not
+  built yet: GitLab deliveries on this route, and a verified GitHub
+  delivery to a GitLab project (`409 probe_not_configured`,
+  `forge_not_github`), are §17.4.1.
 
 | Endpoint | Scope | Notes |
 |---|---|---|
@@ -32864,15 +33009,264 @@ every member and wakes no one (§17.3): a forge may report a deployment
 for every preview environment of every pull request, and a wake per
 supervised agent per push is a model run each.
 
+#### 17.4.1 GitLab: the webhook, the merge scan and the probe
+
+**Adopted, not built yet** (card tsk-44qnhjh9nsdm; the owner's decisions
+of 2026-12-10 and 2026-12-11, req-1kx309pnzhp7 and req-z5b2qett03g7,
+`context/integrations.md`). Until it is built, a project on GitLab
+gets links only, as §6.1, §6.13 and §11 say today. Once built, a GitLab
+project gets what a GitHub project gets: merges in the ticker, its merge
+requests read by the probe, and "PR merged" and the closing of §6.6 on
+its cards.
+
+**Which projects are read as GitLab.** A project is a *GitLab project*
+when the host of its `repository.url` is on the operator's read list
+`MAITY_FORGE_HOSTS` (§16.14) with kind `gitlab`. `gitlab.com` is on that
+list by default (§16.14). A host that is `gitlab` only by its name or by
+`settings.repository_forge` (§6.1) gets links only:
+`probe_configured: false`, and every probe read answers
+`probe_not_configured` with `details.reason: host_not_listed` for
+`project:admin` (`forge_not_github` stays the reason for `gitea`,
+`bitbucket` and `other`).
+
+- A GitLab project is read through `https://{host}/api/v4` on port 443,
+  under §11.1's transport rule. No GitLab read follows a redirect, and a
+  GitLab token goes to `https://{host}/api/v4` of the project's own
+  listed host and nowhere else.
+- A self-managed host the operator names in the list is read on a
+  private, shared or unique local address too: the operator's listing
+  makes it a host "the operator configures" (§11.1). `gitlab.com` never
+  is, by default or listed by name, a member's setting never is, and
+  loopback, unspecified, link-local and multicast addresses stay
+  refused for every host.
+- `MAITY_FORGE_HOSTS` set and empty is an empty list: no GitLab is read,
+  `gitlab.com` included. Only an unset variable takes the default
+  (§16.14).
+- Known limits. A GitLab served under a path prefix
+  (`https://host/gitlab/…`) is not read: its reads answer
+  `probe_unavailable`. A certificate is verified against the system's
+  certificate store only, so a GitLab with a certificate from an
+  internal CA is not read either (`probe_unavailable`). The operator
+  guide names both. An operator CA bundle, or a prefix in the list, can
+  be added later without a change of shape.
+- A repository GitLab answers under another path than the stored one
+  (renamed or moved) answers `details.reason: repository_moved`, as
+  §11.4 says for a redirect.
+
+**The grant: a project access token, set by the namespace owner.**
+GitLab has no App installation. The one source is a GitLab project
+access token of the project's own repository, role Reporter or higher,
+scope `read_api`, which the namespace owner (§6.25; for an organisation, one of
+its owners, §11.4) gives the hub. No instance token reads GitLab:
+`MAITY_FORGE_INSTANCE_NAMESPACES` and `MAITY_FORGE_GITHUB_TOKEN` stay
+GitHub's.
+
+| Endpoint | Scope | Notes |
+|---|---|---|
+| `GET /projects/{owner}/{slug}/forge/token` | `project:admin`, human only | `{configured, url, set_at, set_by, expires_at, scopes, last_result}`; `url` the repository URL the token was checked for; `set_by` `{id, handle}`; `scopes` (a list) and `expires_at` as GitLab named them at the last check; `last_result` `ok`, `rejected` or `null`. Unconfigured: `configured: false` and every other field `null`. Never the token |
+| `PUT /projects/{owner}/{slug}/forge/token` | the namespace owner (an owner of the organisation for an organisation's project), as a human acting directly (no proxy, no agent), with the step-up of §2.8.4 | `{"token": "…", "url": "<the repository URL the owner saw>"}`; checked against GitLab before anything is stored; `200` with the `GET` shape. Emits `forge_token_changed` |
+| `DELETE /projects/{owner}/{slug}/forge/token` | as `PUT`, or any human with `project:admin`; no step-up | removes it; reads answer `no_grant` from then on. Emits `forge_token_changed`; with no token stored, `200` with the unconfigured shape and no event |
+
+- `PUT` first compares `url` with the project's current `repository.url`,
+  as `POST …/repository/confirm` does (§11.4). Another URL is `409
+  conflict` with `details.reason: repository_changed` and `details.url`
+  the current one, and GitLab is not called. Every request of the check
+  goes to that URL's host only, so the token only ever goes to the host
+  the owner saw.
+- Then, with nothing stored on any refusal: a project that is no GitLab
+  project (`409 probe_not_configured` with its reason); no
+  `MAITY_SECRET_KEY` (`409 secret_key_missing`); a token GitLab does not
+  accept for the project, or one without `read_api`
+  (`invalid`, `details.fields.token: "rejected"`); one whose role in the
+  project is below Reporter (`"rejected"`, with `details.role` naming
+  the role GitLab reports, such as `"guest"`); one with any scope beside
+  `read_api` (`"too_broad"`); one that is not a project access token of
+  this project, a group or personal token included
+  (`"not_a_project_token"`); GitLab not answering (`503
+  forge_unavailable`). Reporter and any higher role are accepted: the
+  `read_api`-only scope already keeps the token read-only.
+- The save is conditional. The token is stored only if the project's
+  `repository.url` and its namespace owner are still what `PUT` checked
+  when it started. A check that went stale meanwhile is `409 conflict`
+  with `details.reason: repository_changed`: nothing is stored and no
+  `forge_token_changed` is emitted.
+- A stored token is bound to the repository URL it was checked for.
+  Every change of `repository.url`, a clearing included, removes it and
+  emits `forge_token_changed` (`removed`, `by` whoever changed the URL);
+  so does a transfer (§6.25). A new URL needs a new `PUT`.
+- The token is a credential: it is never returned, never logged, in no
+  event and no export (§2.9), and no agent sets or reads it, admin
+  agents included. A stored token the hub can no longer open counts as
+  none: `configured: false`, `no_grant`.
+- It is used only while `owner_confirmed` is `true` and the human who set
+  it is the one §11.4 names in `confirmed_by` (for a human's project, the
+  namespace owner). When an organisation's `confirmed_by` changes or is
+  reset, a token set by someone else is not used, and reads answer
+  `no_grant` until the confirming owner sets one.
+- With it, `probe_via` is `owner_token` and `probe_configured` is `true`.
+  A token GitLab refuses later, an expired one included, answers
+  `token_rejected` (§11.4). GitLab tokens expire, so the dashboard shows
+  `expires_at` and warns from 14 days before it.
+- A GitLab whose admin turned project access tokens off is not read: no
+  token can be set, and every probe read answers `no_grant` (§11.4). The
+  dashboard's token form says so.
+
+**What the probe reads** (§11, the same shape, `forge: "gitlab"`,
+`repository` the full path). `?pr=<n>` reads the merge request with
+the iid `n`:
+
+| Probe field | GitLab |
+|---|---|
+| `state` | `opened` and `locked` → `open`; `merged` → `merged`; `closed` → `closed` |
+| `draft` | `draft` |
+| `head_sha`, `head_ref` | `sha`, `source_branch` |
+| `head_repo` | the full path of the project the source branch is in, a fork's own path included; `null` only when GitLab does not say |
+| `base` | the target branch |
+| `mergeable` | GitLab's merge status: mergeable → `mergeable`; a conflict → `conflicting`; anything else `unknown` |
+| `checks_detail` | the head's commit statuses, one per job and per external status, by `name`: `success` → `success`; `failed` → `failure`, but `success` for a job with `allow_failure`; `canceled` → `cancelled`; `created`, `waiting_for_resource`, `preparing`, `pending`, `running`, `scheduled` and `manual` → `pending`; `skipped` → `skipped` |
+| `checks` | GitLab's own pipeline verdict, computed from the raw statuses: `failure` when any job failed (not one with `allow_failure`) or was cancelled (as §6.6 counts a cancelled run); else `pending` when any job is still to run, a blocking manual job included; else `success` when at least one job counts. `skipped` jobs and optional manual jobs do not count, and a head with no status, or only such jobs, is `none`. A manual job is blocking when GitLab marks it as not allowed to fail (GitLab's "manual, blocking"), optional otherwise; the hub reads that mark with the statuses |
+| `required_check` | matched against a status's `name`, exactly, as §6.1, with §6.6's statuses: `success`, also for a failed job with `allow_failure`; `failure`, also for `skipped` (a check that did not pass is not green, §6.6); `cancelled`; `pending`, also for a manual job, blocking or optional, since it has not run; `missing` |
+| `merged_at`, `merge_sha` | `merged_at`; `merge_commit_sha`, else `squash_commit_sha`, else (a fast-forward merge) `sha` |
+| `card_ids` | from `title` and `description`, as §11 |
+
+`?branch=`, `?tag=` (the commit the tag points to) and `?commit=` (with
+its statuses as above, and `ahead`) answer in §11's shapes.
+
+**What a card shows (§6.6).** With the probe configured, a GitLab
+project's report fills `observed` from these reads, so `mismatch`, the
+head's `checks` and `required_check`, "PR merged", `task_merged` and the
+policy `merged_closes` work as on GitHub, with the merge request's iid
+as `pr.number`. The CLI's `maity report` and `maity link add` recognise
+GitLab merge request URLs (a path of 2 to 22 segments) beside GitHub
+pull request URLs. Since `gh` cannot answer on a GitLab remote, `maity
+report` asks the probe about the card's `pr` links (§13).
+
+**Card links (§6.13).** A GitLab project accepts `kind: pr` as
+`https://{host}/{path}/-/merge_requests/{n}` and `kind: commit` as
+`https://{host}/{path}/-/commit/{sha}`, `{path}` being its own stored
+path (another project of the same group is `foreign_repository`). A
+GitLab issue URL as `kind: issue` stays `invalid` (`not_a_forge_url`,
+§6.13), as on any forge but GitHub.
+
+**Visibility (§11.4, §16.9).** Only GitLab's `public` counts as public;
+`internal` and `private` do not, since `internal` still needs a sign-in
+on that GitLab. That answer sets `merge.public` (§17.2) and the
+repository visibility of §16.9, so a private or internal project never
+reaches a page without sign-in.
+
+**The merge scan** (§17.4, "The probe"). With the ticker enabled, the
+hub reads on the same 2-minute interval the merge requests merged into
+`default_branch` since the scan's cursor and writes a `merge` item for
+each not yet announced, under the same 1-hour rule for a merge it
+missed. Paths, contract sections and their truncation follow §17.3.
+
+| `merge` field | GitLab |
+|---|---|
+| `pr` | the iid |
+| `title`, `author` | the title, the author's username |
+| `merge_sha`, `merged_at`, `base` | as the probe reads them, the target branch |
+| `public` | the visibility above |
+| `url` | `{repository.url}/-/merge_requests/{iid}`, built from the stored URL |
+
+`text` is §17.2's with `!<n>` for `#<n>`, GitLab's own way to name a
+merge request (`#<n>` is an issue there). `dedupe_key` stays `merge:<n>`
+and `subject` `{type: "pull_request", id: "<n>"}`. A merge is still
+never posted by hand, whether the project is read or not (§17.6).
+
+**The webhook** is §17.4's route, secret, body cap, buckets, deadline
+and 60 verified deliveries per minute. The hub tells the forge by the
+headers alone:
+
+- A request with one `X-Gitlab-Token` header and no
+  `X-Hub-Signature-256` is a GitLab delivery. It verifies when the
+  header's value is the project's secret. A missing or wrong token, a
+  repeated header, both headers at once, or a project without a secret
+  or that does not exist is `401 webhook_signature` with `details: {}`,
+  every slug alike, as for GitHub.
+- GitLab sends the secret itself, with no signature over the body. That
+  suffices because the body is only a trigger (§17.4): the hub announces
+  what it reads with the project's own grant, and a repeated delivery
+  finds the `dedupe_key` and writes nothing.
+- A verified delivery for a project the hub does not read as GitLab is
+  `409 probe_not_configured`, so the forge's own delivery log says why
+  nothing happens. The reason is `host_not_listed` for a GitLab host not
+  on the list, and `forge_not_gitlab` for a project whose repository is
+  on GitHub or another forge, or that has none. A verified GitHub
+  delivery to a GitLab project is refused the same way with
+  `forge_not_github`. Such a delivery counts against the limit, sets
+  `last_result: not_read`, and reads and writes nothing; the hub answers
+  it before reading the body as JSON. Only a sender that holds the
+  secret sees the reason.
+- On a GitLab project without a grant, a verified delivery is `202` and
+  writes nothing, as §17.4 says. With a grant, the card refreshes below
+  run whether the ticker is enabled or not; only the `merge` and
+  `deploy` items need it enabled.
+- The body's project URL decides nothing until it matches: a body
+  without one, with one that is malformed, or with one that is not the
+  project's `repository.url` (both compared as §6.1 stores a URL, the
+  path ignoring case) is `202` and ignored. So a group webhook sharing
+  the secret triggers no read.
+
+Accepted events, by `X-Gitlab-Event` with the body's `object_kind`
+agreeing (else `202`, ignored):
+
+| `X-Gitlab-Event` | The action | What the hub does | Ticker item |
+|---|---|---|---|
+| `Merge Request Hook` | `merge` | reads the merge request when the ticker is enabled or a card report names it (else `202`, ignored, nothing read); a merge into `default_branch` it observes is announced, and the cards whose report names it are read again (§6.6) | `merge` |
+| `Merge Request Hook` | `close` | only when a card report in the project names that merge request: reads it, and those cards are read again; otherwise `202`, ignored, and nothing is read | none |
+| `Merge Request Hook` | `update` with new commits | as `close`, so the cards' head and `mismatch` follow the push | none |
+| `Deployment Hook` | status `success` | reads the deployment and announces what it observes: `environment`, `sha`, and `log_url` (the job page) only when it is `https`, at most 2048 characters and on the project's host, else `null` | `deploy` |
+| anything else, `Pipeline Hook` and `Push Hook` included | — | `202`, ignored, `last_result: ignored` | none |
+
+- A push to the default branch without a merge request writes no item,
+  as on GitHub (§17.11). GitLab's "Test" button gets the answer of the
+  event it samples.
+- `X-Gitlab-Event-UUID` is kept as `origin.delivery` under §17.4's rule.
+
+**Registering the webhook.** A human with `project:admin` creates the
+secret (`POST …/forge/webhook/secret`, answered once as `{secret,
+url}`). In GitLab, under the project's Settings → Webhooks, they add
+`url` as the URL and the secret as its "Secret token", with the
+triggers "Merge request events" and "Deployment events" and SSL
+verification on. The webhook view (§17.4) says so per forge and shows
+`last_result` `not_read` beside §17.4's values. On a self-managed GitLab
+whose hub has a local or private address, a GitLab admin first allows
+webhooks to it, under Admin → Settings → Network → Outbound requests,
+preferably by adding only the hub's host to the allowlist. Without that
+step, GitLab refuses to create the webhook ("Requests to the local
+network are not allowed"). The dashboard's webhook help names this step.
+
+**What stays GitHub's**: the GitHub App and its links, the instance
+token and the operator's namespaces (§11.4), issue links (above) and the
+import (§6.14), the contract text on a card (§6.8), the logo and banner
+(§11.2), the Keep the Why reads (§11.3, §11.5), the watches (§11.6, so
+pipeline events are not taken and a GitLab card's checks follow the
+sweep) and a human's forge avatar (§6.10). The probe-backed ones among
+them (the contract text, the import, the Keep the Why reads, the
+watches) answer a GitLab project `probe_not_configured` with
+`details.reason: forge_not_github`. The logo, banner and avatar simply
+make no forge fetch for it; uploads work as for any project.
+
+**Errors, in sum.** `401 webhook_signature`; `409 probe_not_configured`
+with `host_not_listed`, `forge_not_gitlab` (a verified GitLab delivery),
+`forge_not_github` (a verified GitHub delivery, and the GitHub-only
+reads), `no_grant`, `unconfirmed`, `token_rejected` or
+`repository_moved`; `probe_unavailable` for a read that fails, never with
+GitLab's own text (§11.1); on `PUT …/forge/token`, `409 conflict`
+(`repository_changed`, before the check or after it went stale),
+`invalid` (`token`: `rejected`, with `details.role` for a role below
+Reporter, `too_broad`, `not_a_project_token`), `409 secret_key_missing`
+and `503 forge_unavailable`; `400 invalid` for a verified body that is not a JSON
+object, after the project check above; `payload_too_large`,
+`rate_limited` and `request_timeout` as §17.4.
+
 ### 17.5 Who reads an item, and who is woken
 
 - **Reading.** A ticker event's audience holds `all` and the computed
   `member:` tokens; every member reads every item. A `decision` is the
   exception: its audience holds no `all` and no `role:` or `trust:` token. The
-  request's readers (§7: the asker, the addressee — a member, or every
-  member the addressed role or trust token resolves to —, the holders of
-  `requests:answer`; and the `on_behalf_of` member, who receives the
-  whole request with `request_answered`, §8.2) are resolved to
+  request's readers — who reads the request on the project route (§7,
+  `GET …/requests/{id}`) — are resolved to
   `member:` tokens when the item is written, and the computed audience
   and the followers are filtered by the same rule then (§17.3). At read
   time the hub checks the rule again, per reader, on every read path
@@ -33266,6 +33660,7 @@ written so that the other answer fits without a change of shape.
 | Others' `reasons` and subscriptions | visible to human owners and admins only; never to an agent, admin agents included |
 | A human's notification for a ticker item | none: decided 2026-10-26 (§17.10, §18.1) |
 | A cross-project ticker for humans (`GET /ticker`) | not specified |
+| Merges and deploys from GitLab | the same items from a GitLab host the operator lists, decided 2026-12-10 and 2026-12-11 (§17.4.1; not built yet) |
 
 ### 17.12 Events and audit
 
@@ -33274,6 +33669,7 @@ written so that the other answer fits without a change of shape.
 | `ticker` | `all` and the computed `member:` tokens; for a `decision`, the computed members and the request's readers as `member:` tokens, no `all` and no `role:` or `trust:` token; an automatic `deploy`, a `jour_fixe` or a `rename`, `all` alone. Only tokens with `wake: true` in `reasons` wake (§17.5) | §17.1 |
 | `ticker_subscription_changed` | nobody; readable by the member itself and by human owners and admins — not by admin agents and not by a proxy, an exception to the see-all rule of §8.2 | `member_id`, the new subscription |
 | `forge_webhook_changed` | `trust:owner`, `trust:admin` | `action` (`created`, `rotated`, `removed`), `by`; never the secret |
+| `forge_token_changed` | `trust:owner`, `trust:admin` | adopted, not built yet (§17.4.1): `action` (`set`, `replaced`, `removed`), `by` (for a removal by a change of `repository.url`, whoever changed it); never the token |
 
 Every item is an event and the log is append-only (§8): who posted a
 note to whom, and what the hub announced on its own, are on record, and

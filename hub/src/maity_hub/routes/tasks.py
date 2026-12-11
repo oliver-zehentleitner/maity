@@ -53,13 +53,13 @@ from maity_hub.board import history
 from maity_hub.board import links as card_links
 from maity_hub.db import read_transaction
 from maity_hub.deps import AnyCaller, HumanCaller, engine_of, reader_of
-from maity_hub.errors import ApiError, forbidden, humans_only, invalid, not_found
+from maity_hub.errors import ApiError, forbidden, humans_only, invalid, not_found, require_open
 from maity_hub.events import Actor, emit, lock_project
 from maity_hub.forge import Forge
 from maity_hub.ids import new_id
 from maity_hub.models import OUT_OF_RANGE, Strict, Written, in_utc, markdown, title
 from maity_hub.namespace import ProjectRoute
-from maity_hub.policy import CLOSED_STATES, REASON_STATES, keep_the_why_effective
+from maity_hub.policy import REASON_STATES, keep_the_why_effective
 from maity_hub.routes.members import AREA
 from maity_hub.scopes import OUTSIDE, in_admin_team, role_tokens
 from maity_hub.views import (
@@ -694,8 +694,7 @@ def _check_needs(project: Any, needs: str | None) -> None:
 def _require_open_project(mine: Membership, reason: str | None) -> dict[str, Any]:
     """`project_closed` in archived; a reason in plan and review (§6.1)."""
     state = mine.project.state
-    if state in CLOSED_STATES:
-        raise ApiError(409, "project_closed", f"the project is {state}")
+    require_open(state)
     if state in REASON_STATES and not reason:
         raise invalid({"reason": "required"}, f"the project is in {state}: say why")
     return {"project_state": state, "reason": reason}
@@ -2474,8 +2473,7 @@ def move(
         mine.require("tasks:admin")
         # The column as it is when the move runs, under the project's lock (§6.4).
         mine = _locked(conn, mine)
-        if mine.project.state in CLOSED_STATES:
-            raise ApiError(409, "project_closed", f"the project is {mine.project.state}")
+        require_open(mine.project.state)
         card = _project_card(conn, mine, card_id)
         column = sorted(
             conn.execute(

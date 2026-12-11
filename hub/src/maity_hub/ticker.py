@@ -21,7 +21,7 @@ from sqlalchemy import Connection, insert, select, update
 from maity_hub import cards, clock, events
 from maity_hub import tables as t
 from maity_hub.scopes import OUTSIDE, tokens_of
-from maity_hub.ticker_read import may_read_request, reason_of
+from maity_hub.ticker_read import RequestReader, reason_of
 from maity_hub.views import event_views
 
 log = logging.getLogger(__name__)
@@ -417,7 +417,13 @@ def on_request_answered(
     if inbox.owners_alone(conn, [request]):  # no item of an owner's round (§20.7, §20.9)
         return
     people = members(conn, project.id)
-    readable = [m for m in people if may_read_request(request, m)]
+    # Exactly who reads the request on the project route (§7, §17.5); not of an owner's round,
+    # as above, so `alone` is empty and no member costs a statement.
+    readable = [
+        m
+        for m in people
+        if inbox.may_read_in_project(conn, request, RequestReader.of_member(m), set())
+    ]
     may = {m.principal for m in readable}
     audience = Audience()
     asker = _principal_of(conn, request.asked_by)
@@ -478,13 +484,32 @@ def on_request_answered(
     )
 
 
+@dataclass(frozen=True)
+class ReleaseFacts:
+    version: str
+    key: str
+    facts: dict[str, Any]
+
+
+def release_facts(card: Any) -> ReleaseFacts:
+    """A release item's version, dedupe key and facts, from its card: the one place both the
+    manual post and `on_release_done` take them from, so the two keep deduplicating each
+    other (§17.7). `release_data`'s version first, then `release_version`, else empty."""
+    version = (card.release_data or {}).get("version") or card.release_version or ""
+    return ReleaseFacts(
+        version=version,
+        key=f"release:{version}",
+        facts={"release": {"task_id": card.id, "version": version}, "tasks": [card.id]},
+    )
+
+
 def on_release_done(
     conn: Connection, project: Any, card: Any, actor: events.Actor | None, by: str | None
 ) -> None:
     """A release card moved to `done` (§17.2): every active member; nothing while off."""
     if not settings(project)["enabled"] or card.kind != "release":
         return
-    version = (card.release_data or {}).get("version") or card.release_version or ""
+    release = release_facts(card)
     people = members(conn, project.id)
     audience = Audience()
     for m in people:
@@ -494,15 +519,15 @@ def on_release_done(
         conn,
         project.id,
         kind="release",
-        text=f"Released {version}: {card.title}",
+        text=f"Released {release.version}: {card.title}",
         url=None,
         audience=audience,
         origin="hub",
         actor=actor,
         actor_principal=by,
         subject=("task", card.id),
-        dedupe_key=f"release:{version}",
-        facts={"release": {"task_id": card.id, "version": version}, "tasks": [card.id]},
+        dedupe_key=release.key,
+        facts=release.facts,
         people=people,
     )
 
