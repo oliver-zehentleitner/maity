@@ -28,7 +28,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from maity import __version__, clonecheck, ghpr, proc
+from maity import __version__, clonecheck, ghpr, gitpush, proc
 from maity.runner import skillop, trust
 
 from . import capabilities, config, scratch, skills, stub
@@ -696,6 +696,8 @@ def launch(ctx: Context) -> Launch:
     ctx.as_user.write(records / ghpr.PULL_REQUESTS, pull_requests_record(ctx))
     # Whether `maity gh`'s lead commands are granted here; the role is checked per call.
     ctx.as_user.write(records / ghpr.LEAD, lead_record(ctx))
+    # Where `maity git push` pushes and the gh whose login it uses, or nothing.
+    ctx.as_user.write(records / gitpush.PUSH, push_record(ctx))
     # Where maity also reads a file the agent names (inclone): its scratch, or nowhere.
     scratch_record = f"{ctx.scratch}\n" if ctx.scratch is not None else ""
     ctx.as_user.write(records / clonecheck.SCRATCH_RECORD, scratch_record)
@@ -1048,8 +1050,13 @@ def pull_requests_record(ctx: Context) -> str:
     repository = config.normalise_repository(workspace.get("repository") or "")
     if not repository:
         return ""
-    # Whole entries, in PATH's order, as many as fit the size `maity gh` reads
-    # (ghpr.RECORD_MAX; review A2160 of #2125): the earlier ones are the ones that win.
+    return _with_path(repository)
+
+
+def _with_path(repository: str) -> str:
+    """`repository` and the runner's PATH, a line each. Whole entries, in PATH's order, as
+    many as fit the size `maity gh` and `maity git push` read (ghpr.RECORD_MAX; review A2160
+    of #2125): the earlier ones are the ones that win."""
     room = ghpr.RECORD_MAX - len(f"{repository}\n\n".encode())
     kept: list[str] = []
     for entry in (e for e in proc.search_path().split(os.pathsep) if e):
@@ -1057,6 +1064,22 @@ def pull_requests_record(ctx: Context) -> str:
             break
         kept.append(entry)
     return f"{repository}\n{os.pathsep.join(kept)}\n"
+
+
+def push_record(ctx: Context) -> str:
+    """The content of the runner's record `gitpush.PUSH`: the placement's repository and the
+    runner's PATH (`_with_path`, where `maity git push` looks gh up at each call), for Claude
+    Code, whose `maity` runs outside its sandbox; else empty, which also clears one a former
+    launch left. Codex's `maity` runs inside its sandbox, opencode and agy have none. Only a
+    plain `host/owner/name` (`gitpush.plain_repository`: no port, no `.` or `..` owner or
+    name): the push goes to `https://<host>/<owner>/<name>.git`."""
+    if ctx.harness.id != "claude-code":
+        return ""
+    workspace = ctx.placement.get("workspace") or {}
+    repository = config.normalise_repository(workspace.get("repository") or "")
+    if not gitpush.plain_repository(repository):
+        return ""
+    return _with_path(repository)
 
 
 def lead_record(ctx: Context) -> str:

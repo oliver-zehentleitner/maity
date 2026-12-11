@@ -34,11 +34,10 @@ from maity_hub import (
 from maity_hub import tables as t
 from maity_hub.access import Membership, membership
 from maity_hub.deps import AnyCaller, engine_of, settings_of
-from maity_hub.errors import ApiError, forbidden, humans_only, invalid, not_found
+from maity_hub.errors import ApiError, forbidden, humans_only, invalid, not_found, require_open
 from maity_hub.events import emit, lock_project, on_commit
 from maity_hub.ids import new_id
 from maity_hub.namespace import ProjectRoute
-from maity_hub.policy import CLOSED_STATES
 from maity_hub.routes.conversations import Outsider, _reader
 from maity_hub.routes.events import chat_parties
 from maity_hub.scopes import in_admin_team
@@ -111,8 +110,7 @@ def upload(slug: str, request: Request, caller: AnyCaller) -> JSONResponse:
     sniffed = image_tools.sniff(data, allow=image_tools.WITH_GIF)
     if sniffed is not None and declared != sniffed:
         raise invalid({"body": "unsupported_type"}, "the declared type does not name the image")
-    if mine.project.state in CLOSED_STATES:
-        raise ApiError(409, "project_closed", f"the project is {mine.project.state}")
+    require_open(mine.project.state)
     rate_key = str(mine.id)
     charged = attachments.check_rate(rate_key, len(data))  # the refund is this, whatever follows
     kind, width, height = "file", None, None
@@ -182,8 +180,7 @@ def upload(slug: str, request: Request, caller: AnyCaller) -> JSONResponse:
         _require_post(locked)
         if locked.project.id != mine.project.id:  # the blob's key names the project it was for
             raise not_found()
-        if project.state in CLOSED_STATES:
-            raise ApiError(409, "project_closed", f"the project is {project.state}")
+        require_open(project.state)
         _check_room(conn, locked, settings, len(data))
         if attachments.upload_clock() - started > attachments.UPLOAD_FRESH:
             # The database did not take the row in time (a lock wait, retries); the sweep may
