@@ -564,6 +564,13 @@ Which parts are confirmed and which are inferred:
   - a maintenance window keeps the sign-in of linked accounts and
     refuses sign-up and linking, as for the password and registration.
 
+  The third round made the ways out of a `via: email` second-factor
+  session complete. The password in the body suffices there, without
+  re-authentication or step-up, which such a session cannot give; this
+  holds only for unconfirmed accounts without TOTP. `GET /auth/session`
+  also says whether the account is unconfirmed and whether its address
+  was taken, without a member or an unmasked address.
+
   So the entry's grade is inferred.
 
 **Reason:**

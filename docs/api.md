@@ -3829,7 +3829,8 @@ own pending status.
   `POST /auth/second-factor/verify` and `POST /auth/second-factor/email`
   (§2.8.2). An account whose address is still unconfirmed (§2.11.4;
   not built yet) may also confirm it: `POST /me/address-confirmation`
-  and `…/confirm`. `GET /auth/methods` stays what it is for everyone:
+  and `…/confirm`, and delete itself with `POST /me/deletion` as
+  §2.11.4 allows. `GET /auth/methods` stays what it is for everyone:
   it never depends on an account.
 - **Everything else** is `forbidden` with `details.reason:
   account_pending`, before any side effect: no project, no agent
@@ -4045,14 +4046,20 @@ included:
   expires_at}`, under `via: email` also `mail`: `sent`, `rate_limited`
   (with `retry_after`) or `unavailable` (§2.8.8) and, while the address
   is verified, or is the unconfirmed address of an account made through
-  a sign-in provider (§2.11.4; not built yet), `address_hint` (§2.8.7),
-  and no member — the verify carries the CSRF token as
+  a sign-in provider (§2.11.4; not built yet), `address_hint` (§2.8.7);
+  under `via: email` also `unconfirmed`: `null` for an account whose
+  address is confirmed, and for an unconfirmed account `{deadline,
+  address_taken}` (§2.11.4), where `address_taken` is `true` while an
+  `address_taken` left it without an address; and no member, and no
+  address beyond the masked `address_hint` — the verify carries the CSRF token as
   every cookie call),
   `GET /bootstrap` (§5.4, its other parts carrying their refusals),
   `POST /auth/second-factor/verify`, under `via: email` `POST
-  /auth/second-factor/email` (§2.8.8), and `POST /auth/logout`; for such
-  an unconfirmed account also `POST /me/address-confirmation` and `POST
-  /me/deletion` with the password, as §2.11.4 allows them there. Every other
+  /auth/second-factor/email` (§2.8.8), and `POST /auth/logout`. Only a
+  `via: email` session of an unconfirmed account without TOTP also
+  reaches `POST /me/address-confirmation` and `POST /me/deletion`, each
+  with the password in the body, as §2.11.4 allows them there; a `via:
+  totp` session never does. Every other
   call is `forbidden` with `details.reason: second_factor_required`,
   before any side effect. It lives 5 minutes (15 under `via: email`)
   and is not listed in the session list.
@@ -4486,7 +4493,7 @@ without an operator's help.
 | Endpoint | Scope | Notes |
 |---|---|---|
 | `GET /me/export` | human only (agents `forbidden`, `humans_only`); a sensitive call (§2.8.4) | one JSON document, `Content-Disposition: attachment; filename="maity-export-<handle>-<date>.json"`; at most once per 10 minutes per account (`rate_limited`) |
-| `POST /me/deletion` | human only; the proof of §2.8.1 (password in the last 10 minutes, or the passwordless guard there); a sensitive call (§2.8.4) | `{"confirm": "<the caller's handle>"}`; `202` with `{"deletion": {requested_at, expires_at}}`; sends the confirmation mail below. `invalid` (`details.fields.confirm: "mismatch"`) when the handle is not the caller's; `409 namespace_owner` (§6.25) while a project in their namespace is not `archived`; `409 org_last_owner` (`details.orgs`, §6.26) while they are the last owner of an organisation; `409 last_instance_admin` when the caller is the instance's last admin (§16); `409 mail_not_configured` and `409 address_unverified` as for the mails of §2.8.3, except for an unconfirmed account made through a sign-in provider, which is deleted at once without the mail (§2.11.4; not built yet); `rate_limited` past 3 requests an hour (§2.8.6) |
+| `POST /me/deletion` | human only; the proof of §2.8.1 (password in the last 10 minutes, or the passwordless guard there); a sensitive call (§2.8.4) | `{"confirm": "<the caller's handle>"}`; `202` with `{"deletion": {requested_at, expires_at}}`; sends the confirmation mail below. `invalid` (`details.fields.confirm: "mismatch"`) when the handle is not the caller's; `409 namespace_owner` (§6.25) while a project in their namespace is not `archived`; `409 org_last_owner` (`details.orgs`, §6.26) while they are the last owner of an organisation; `409 last_instance_admin` when the caller is the instance's last admin (§16); `409 mail_not_configured` and `409 address_unverified` as for the mails of §2.8.3, except for an unconfirmed account made through a sign-in provider, which is deleted at once without the mail (§2.11.4; not built yet). From such an account's `via: email` second-factor session the password and `confirm` in the body suffice, with neither re-authentication nor step-up; `rate_limited` past 3 requests an hour (§2.8.6) |
 | `DELETE /me/deletion` | human only | withdraws a deletion that is not confirmed yet; `200 {"deletion": null}` |
 | `GET /me` | human | carries `deletion: {requested_at, expires_at}` while one is pending, else `null` |
 
@@ -5409,13 +5416,23 @@ is complete. The expiry is the owner's decision.
     without a mail. In both cases the account keeps its earlier address.
 - **From a second-factor session.** Under `second_factor: email` an
   unconfirmed account without TOTP holds only second-factor sessions
-  until its address is confirmed (§2.11.3). Such a session reaches two
-  calls beside §2.8.2's: `POST /me/address-confirmation` `{address,
-  password}` and `POST /me/deletion` `{confirm, password}`. Both take
-  the account's password in the body, checked and counted as `POST
-  /auth/reauthenticate` checks it (`invalid` with
-  `details.fields.password: "mismatch"`), since such a session cannot
-  re-authenticate.
+  (`via: email`) until its address is confirmed (§2.11.3). Such a
+  session, and no other second-factor session (never a `via: totp`
+  one, nor one of a confirmed account), reaches two calls beside
+  §2.8.2's:
+  - `POST /me/address-confirmation` `{address, password}`, where
+    `address` is required (`invalid`, `details.fields.address:
+    "required"`). Sending the mail factor again to the same address is
+    `POST /auth/second-factor/email` (§2.8.8).
+  - `POST /me/deletion` `{confirm, password}`.
+
+  Both take the account's password in the body, checked and counted as
+  `POST /auth/reauthenticate` checks it (`invalid` with
+  `details.fields.password: "mismatch"`). For these two calls in such a
+  session, the password and, for the deletion, `confirm` suffice: they
+  need neither `POST /auth/reauthenticate` nor the step-up of §2.8.4.
+  The session cannot give either, since its factor is the very mail
+  that may not arrive.
   - A replaced address gets the session's mail factor anew: the earlier
     mail-factor link and code are void, and §2.8.6's limits apply.
   - The deletion deletes at once, as below.
@@ -5423,6 +5440,18 @@ is complete. The expiry is the owner's decision.
   So an address that another account took, or that bounces, can be
   replaced or the account given up with the password. The identity is
   not held on an unreachable account until the deadline.
+- **A sign-in after `address_taken`.** Under `second_factor: email`, a
+  provider sign-in of an unconfirmed account whose address an
+  `address_taken` voided makes the second-factor session as always, and
+  sends no mail. `GET /auth/session` answers `mail: "unavailable"`, no
+  `address_hint`, and `unconfirmed: {deadline, address_taken: true}`.
+  `POST /auth/second-factor/email` is `409 address_unverified`. No
+  `second_factor_failed` record is written, since nothing failed that
+  the human did not already see. The dashboard shows "This address now
+  belongs to another account. Enter another one", with the password,
+  and offers the deletion beside it. Without `second_factor: email` the
+  sign-in gives the full session of §2.11.3, whose banner says the
+  same.
 - **Expiry: 7 days** (the owner's decision of 2026-12-11).
   `deadline` is 7 days after the account was made. 24 hours before it,
   a reminder mail goes to the unconfirmed address. At the deadline, an
@@ -5440,16 +5469,22 @@ is complete. The expiry is the owner's decision.
 
   Nobody had proved anything, so nothing is held back.
 - **Its own deletion.** An unconfirmed account cannot receive §2.9's
-  confirmation mail. `POST /me/deletion` with §2.9's proof (the password
-  in the last 10 minutes) therefore deletes it at once, as the expiry
-  does, without the `namespace_owner` check, since its projects go with
-  it: `200 {"deleted": true}`, and the session ends. Every other rule of
-  §2.9 stays.
+  confirmation mail. `POST /me/deletion` therefore deletes it at once,
+  as the expiry does, without the `namespace_owner` check, since its
+  projects go with it: `200 {"deleted": true}`, and the session ends.
+  - From a full session it needs §2.9's proof: the password in the last
+    10 minutes, and step-up where §2.8.4 asks for it, that is for TOTP.
+  - From a `via: email` second-factor session the password in the body
+    suffices (above).
+
+  Every other rule of §2.9 stays.
 - **Approval.** Under `approval: operator` the instance admin approves
   only an account whose address is confirmed (`409 conflict` with
   `details.reason: address_unconfirmed`, §16.4), and may reject at any
   time. An unconfirmed account that waits for approval reaches, beyond
-  §2.7.5's restricted calls, the two calls above.
+  §2.7.5's restricted calls, `POST /me/address-confirmation`, `POST
+  /me/address-confirmation/confirm` and `POST /me/deletion` (its own
+  deletion, above), with the proofs this section gives them.
 - **Suspension** (§16.8) applies as to every account.
 
 #### 2.11.5 Linking and unlinking
@@ -24065,7 +24100,7 @@ member's pull request, and nothing before the first report.
 | POST | `/auth/oauth/{provider}/start` (not built yet) | — | 2.11.2 |
 | GET | `/auth/oauth/{provider}/callback` (not built yet) | — (the flow cookie and `state`; a link flow also its session) | 2.11.2 |
 | GET, POST | `/auth/oauth/signup` (not built yet) | — (the sign-up draft's cookie) | 2.11.3 |
-| POST | `/me/address-confirmation`, `/me/address-confirmation/confirm` (not built yet) | human, an unconfirmed account's own session, an enrolment session included | 2.11.4 |
+| POST | `/me/address-confirmation`, `/me/address-confirmation/confirm` (not built yet) | human, an unconfirmed account's own session, an enrolment session included; `POST /me/address-confirmation` (with `address` and the password) also from a `via: email` second-factor session of an unconfirmed account without TOTP | 2.11.4 |
 | GET | `/me/identities` (not built yet) | human | 2.11.5 |
 | POST | `/me/identities/{provider}/start` (not built yet) | human, in good standing, the password re-given in the last 10 minutes, step-up; not while the account is unconfirmed, nor for a provider already linked | 2.11.5 |
 | DELETE | `/me/identities/{id}` (not built yet) | human, in good standing, step-up; not while the account is unconfirmed | 2.11.5 |
@@ -24312,7 +24347,7 @@ member's pull request, and nothing before the first report.
 | GET, POST | `/mail/second-factor-reset/{token}` (outside the API) | — (the token) | 18.6, 2.8.3 |
 | GET, POST | `/mail/second-factor-unlock/{token}` (outside the API) | — (the token) | 18.6, 2.8.6 |
 | GET | `/me/export` | human | 2.9 |
-| POST, DELETE | `/me/deletion` | human | 2.9 |
+| POST, DELETE | `/me/deletion` | human; `POST` also from a `via: email` second-factor session of an unconfirmed account without TOTP, with the password (§2.11.4; not built yet) | 2.9, 2.11.4 |
 | POST, GET | `/projects/{owner}/{slug}/invitations` | `members:admin`, human only | 3.4 |
 | DELETE | `/projects/{owner}/{slug}/invitations/{id}` | `members:admin`, human only | 3.4 |
 | GET | `/invitations/{token}` | — | 3.4 |
