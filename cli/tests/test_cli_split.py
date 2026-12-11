@@ -42,7 +42,7 @@ cmd_note_add cmd_note_list cmd_note_resolve cmd_link_add cmd_link_list cmd_link_
 cmd_ticker_post cmd_ticker_subscription cmd_jourfixe cmd_jourfixe_answer cmd_jourfixe_answers
 cmd_jourfixe_withdraw cmd_jourfixe_statement cmd_jourfixe_post cmd_jourfixe_step
 cmd_jourfixe_report cmd_jourfixe_start cmd_jourfixe_moderators cmd_jourfixe_opt_out
-cmd_jourfixe_report_to cmd_release_show cmd_release_tick cmd_api cmd_help cmd_uuid
+cmd_jourfixe_report_to cmd_release_show cmd_release_tick cmd_api cmd_help cmd_uuid cmd_git_push
 """.split()
 
 # The module each handler lives in once its group has moved; every other handler is in maity.cli.
@@ -59,6 +59,7 @@ HOMES: dict[str, str] = {
     "cmd_files_get": "maity.commands.files",
     "cmd_files_put": "maity.commands.files",
     "cmd_gh": "maity.commands.report",
+    "cmd_git_push": "maity.commands.report",
     "cmd_help": "maity.commands.api",
     "cmd_join": "maity.commands.join",
     "cmd_jourfixe": "maity.commands.jourfixe",
