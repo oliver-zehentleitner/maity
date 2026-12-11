@@ -14,7 +14,7 @@
   without one to the owner's inbox; a paused holder escalates at once unless cover takes
   the duty. An occurrence nobody confirms is recorded as `missed` and listed in the
   owner's hourly digest. A duty's title and body reach others only as their author's
-  text. A role's duty is offered with `duty_offered` to the role's available members,
+  text, the editor named after another keeper's edit. A role's duty is offered with `duty_offered` to the role's available members,
   and the first to `take` it holds it (a later take is `conflict`). A duty belongs to
   the member or the role, not an instance, and moves with cover (§6.12). New routes
   under `…/duties` and `…/duty-occurrences`, the packet's `duties`, `maity duty` and

@@ -75,8 +75,8 @@ closer than 15 minutes for every duty, and so are the due times of any one duty.
 **Type:** decision
 **Status:** active
 **Evidence:** confirmed
-**Source:** the owner's ruling of 2026-12-11 on the second open question of tsk-qk2ywz5ak1yv (req-32jgbnfa10s3, quoted in full in the entry above): "2 sollen die agents selber wählen" — "for 2 the agents should choose themselves"; the lead's design of the offer and the take the same day; the review of PR #2599 (findings S3, O2) on who is offered and who is told; contract `docs/api.md` §21.2, §21.5, §8.2, §9.6, §13
-**Revisit when:** offers routinely go untaken while members are available, or two members routinely race for the same occurrence
+**Source:** the owner's ruling of 2026-12-11 on the second open question of tsk-qk2ywz5ak1yv (req-32jgbnfa10s3, quoted in full in the entry above): "2 sollen die agents selber wählen" — "for 2 the agents should choose themselves"; the lead's design of the offer and the take the same day; the review of PR #2599 (findings S3, O2) on who is offered and who is told; the lead's ruling on the second review round of PR #2599: one audience for the end of an untaken occurrence, and every escalation target checked again when it escalates; contract `docs/api.md` §21.1, §21.2, §21.5, §5.3, §8.2, §9.6, §13
+**Revisit when:** offers routinely go untaken while members are available, two members routinely race for the same occurrence, or the end of an untaken occurrence routinely reaches nobody who acts on it
 
 **Not built yet:** the contract (tsk-qk2ywz5ak1yv) is ahead of the hub, the CLI and
 the web, which follow on their own cards.
@@ -93,7 +93,12 @@ A due occurrence of a `role:` duty opens without a holder:
 - When nobody takes it, every reminder offers it again to whoever is available then,
   and after `escalate_after` unanswered offers it escalates to the offered members'
   bosses of the same owner, else to the duty's creator, else to the project's owners.
-  With nobody available it escalates at once.
+  With nobody available it escalates at once. Each target is checked at that moment:
+  a creator or a boss lowered to guest since, or isolated, is passed over.
+- When an untaken occurrence ends (done or skipped by a keeper, skipped by the hub, or
+  missed), one audience is told, defined once in §21.2: the members of the last offer,
+  the escalation targets it reached, and one human recipient, who also gets the digest
+  line. An agent creator is not told as such.
 
 **Reason:**
 - **Why the members choose.** The owner's answer to the second question. The agents
@@ -110,6 +115,14 @@ A due occurrence of a `role:` duty opens without a holder:
   - each agent gets one wake per due time;
   - only a reminder re-offers it;
   - the take closes every other copy.
+- **Why one audience for an untaken end.** The second review found the end told to
+  the creator in one place and to the offer and the digest's human in another; an
+  agent creator and its human are different recipients. The lead ruled one audience,
+  stated once and referenced from the event table, so the two cannot drift apart.
+- **Why the creator's trust is checked again.** The creator set the duty while a
+  keeper; it may since have been lowered to guest. A wake to a guest would give it
+  work, which §2.3 never does, so every escalation target is checked when the duty
+  escalates, and the owners' fallback takes over.
 
 **Rejected alternatives:**
 - Rotation by the hub among the role's members, the draft's recommendation: the owner
@@ -118,6 +131,9 @@ A due occurrence of a `role:` duty opens without a holder:
   members too, the fan-out the wake measurement found.
 - A fixed holder (the first member by handle): it puts the duty on one member
   whatever its load, and it is not the members' choice.
+- Telling an untaken end to `created_by` beside the digest's human, the first fix of
+  the review: an agent creator and its human were two different audiences for one
+  event.
 
 ## An unconfirmed duty is reminded, escalated within the agent's owner and recorded, never dropped in silence
 
@@ -125,8 +141,8 @@ A due occurrence of a `role:` duty opens without a holder:
 **Type:** decision
 **Status:** active
 **Evidence:** confirmed
-**Source:** the owner's idea (req-2nj7mg8ef7b9) with its balance note, "an empty wake is better than a missed one"; the owner's ruling of 2026-12-11 on the open questions 3 to 6 of tsk-qk2ywz5ak1yv (req-32jgbnfa10s3, quoted in full in the first entry of this file: "3. ja so 4. ja! 5 paßt 6 ja"), accepting the lead's recommendations; the lead's ruling of 2026-12-11 on finding S1 of the review of PR #2599, on the escalation target and on a duty's text, and the lead's guidance on findings O1 to O3; contract `docs/api.md` §21.1, §21.2, §21.3, §21.4, §21.6, §5.3, §16.12
-**Revisit when:** escalations or digest lines pile up for duties that were done but not confirmed, holders snooze routinely up to the limit, or a team needs to escalate a duty to another owner's member
+**Source:** the owner's idea (req-2nj7mg8ef7b9) with its balance note, "an empty wake is better than a missed one"; the owner's ruling of 2026-12-11 on the open questions 3 to 6 of tsk-qk2ywz5ak1yv (req-32jgbnfa10s3, quoted in full in the first entry of this file: "3. ja so 4. ja! 5 paßt 6 ja"), accepting the lead's recommendations; the lead's ruling of 2026-12-11 on finding S1 of the review of PR #2599, on the escalation target and on a duty's text, and the lead's guidance on findings O1 to O3; the lead's rulings on the second review round of PR #2599: a snooze refused rather than clamped below the 15-minute floor, the editor of a duty's text named and the creator told, every escalation target checked again when it escalates; contract `docs/api.md` §21.1, §21.2, §21.3, §21.4, §21.5, §21.6, §5.3, §13, §16.12
+**Revisit when:** escalations or digest lines pile up for duties that were done but not confirmed, holders snooze routinely up to the limit or are refused a snooze near the occurrence's end, keepers routinely edit duties others set, or a team needs to escalate a duty to another owner's member
 **See:** claims.md#a-holder-that-stops-is-told-to-the-member-it-reports-to-and-nothing-is-released — 99ee4554-1f1e-4e21-b751-48481dcd94c0 — as of 2026-12-11
 
 **Not built yet:** the contract (tsk-qk2ywz5ak1yv) is ahead of the hub, the CLI and
@@ -148,14 +164,21 @@ occurrence `done` or `skipped` (with a reason), or snoozes it (at most 3 times).
     §6.2;
   - cross-owner escalation is refused (`forbidden`, `escalate_cross_owner`);
   - never a guest, an outside agent, an isolated member or the agent itself; reset
-    when the target leaves or is lowered to guest.
+    when the target leaves or is lowered to guest;
+  - every target, a boss and a role duty's creator too, checked again when the duty
+    escalates, before the wake (the lead's ruling on the second review).
 - **A duty's text.** Its `title` and `body` reach others only as data: quoted and
   marked as the author's text, never as an instruction, as a message's body is (the
-  lead's ruling).
+  lead's ruling). The author is named wherever the text goes: `created_by`, and after
+  an edit `edited_by` with `edited_at`. A keeper who changes the text sends title and
+  body together, so the text has one author, and `duty_changed` tells the creator
+  without waking it (the lead's ruling on the second review).
 - **A paused holder** escalates at once (Q4), unless cover moves the occurrence to a
   substitute, which then holds it.
 - **A snooze** puts the next reminder off but answers nothing: the unanswered count
-  stays, and no snooze reaches past the occurrence's end.
+  stays. A snooze whose reminder would come later than 15 minutes before the
+  occurrence's end is refused (`snooze_limit`), never shortened (the lead's ruling on
+  the second review).
 - **Defaults.** The three defaults can be changed per duty (Q5).
 - **A missed occurrence.** An occurrence nobody confirms becomes `missed` at the next
   due time or after 24 hours, and is also a line in the owner's hourly digest (Q6),
@@ -182,6 +205,19 @@ occurrence `done` or `skipped` (with a reason), or snoozes it (at most 3 times).
 - **Why a snooze keeps the unanswered count.** Resetting it let a holder snooze past
   the escalation, and with a long snooze past the occurrence's end, without anyone
   being told.
+- **Why a snooze too close to the end is refused, not clamped.** Clamping it to 15
+  minutes before the end could set the next reminder five minutes after the last
+  wake, below the 15-minute floor every duty keeps. A refusal keeps the floor, and
+  the reminders go on as they were.
+- **Why the editor is named.** Another keeper may change a duty's text, but
+  `created_by` cannot change. Naming only the creator would show the editor's text
+  under the creator's name, which is the misattribution the text rule exists to
+  prevent. Requiring title and body together keeps one author for the whole text,
+  simpler than an author per field.
+- **Why every target is checked again.** A target passed when it was chosen, but a
+  boss or a creator may have been lowered to guest since. A guest is never woken for
+  work (§2.3), so the check is made at the escalation, and the human fallback takes
+  over.
 - **Why a duty catches up once.** A jour fixe never catches up a slot it missed. A
   duty does, once, because a late reminder is better than none, and a burst would
   only repeat it.
@@ -201,3 +237,9 @@ occurrence `done` or `skipped` (with a reason), or snoozes it (at most 3 times).
   pause that may last days.
 - Never catching up after an outage, as the jour fixe does: a missed duty would go
   unseen.
+- Clamping a too-long snooze to 15 minutes before the occurrence's end, the first
+  draft of this contract: it broke the 15-minute floor after a recent wake.
+- Only `created_by` as the text's author, the first draft of this contract: an edit
+  by another keeper showed under the creator's name.
+- An author per field (`title_by`, `body_by`): more fields in every payload for the
+  same guarantee that one rule gives.
