@@ -1344,7 +1344,7 @@ only touches a source that is past three requests for one address in 15 minutes.
 
 **Id:** e3a7c1d5-4b62-4f09-9a8e-2c6d1f7b5034
 **Type:** decision
-**Status:** active
+**Status:** needs-review
 **Evidence:** confirmed
 **Source:** card tsk-2vtm39ykr7k4 from the lead (found by the maintainer's own test of a11, ops 3yc2); docs/api.md §2.1, §11.4; `caller.CROSS_SITE_NAVIGATIONS`, `_cross_site_allowed`, `deps.forge_setup_caller`; tests in `test_forge_links.py` (the cross-site section) and `test_permitted_calls.py`
 **Revisit when:** another forge or OAuth callback lands on the hub, or browsers stop sending `Sec-Fetch-*` on navigations
@@ -1786,3 +1786,111 @@ before their joined query, one statement fewer with the same refusal.
 
 `hub/tests/test_presented_session.py` pins each place's answer for a live, ended, expired and
 deleted-account session and for an unknown, non-ASCII, empty and absent value.
+
+## A provider's flow is a row keyed by its cookie's hash, used up by one conditional update before the provider is asked
+
+**Id:** 759359dd-6421-484f-9062-7bcd477c8ff4
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-0w4vqp95bmfr, part 1 (the lead's go on the cut, 2026-12-12); docs/api.md §2.11.2, §2.11.6; `auth/oauth_flows.py`, `routes/oauth.py`; `hub/tests/test_oauth_sign_in.py`
+**Revisit when:** linking (§2.11.5) adds `link` flows, or several replicas show flows piling up between starts
+**See:** auth.md#the-forges-setup-callback-is-the-one-cross-site-cookie-call-and-only-as-a-top-level-navigation — e3a7c1d5-4b62-4f09-9a8e-2c6d1f7b5034 — as of 2026-12-12
+
+`oauth_flow` is keyed by the `sha256` of the flow cookie `maity_oauth`, so "one flow per
+browser" is the primary key: a new `start` deletes the row the presented cookie names before it
+inserts its own. The callback's checks are one `UPDATE … SET used_at` whose `WHERE` holds the
+cookie's hash, the `state`'s hash, the provider, the purpose, `used_at IS NULL` and
+`expires_at > now`, in a transaction of its own committed before any other query parameter is
+read and before the provider is asked; a row count of 1 is the only way past. The callback
+also takes `CROSS_SITE_NAVIGATIONS` (two more entries), checked by the route itself, since it
+authenticates nobody. `consume` passes only `sign_in` flows, so a `link` flow, which no route
+makes yet, could not be used here before linking checks its session. Expired flows are deleted
+by the next `start` or callback (one set-based `DELETE`), not by a sweep.
+
+**Reason:** one statement is the check and the consumption at once: of two callbacks with the
+same flow one gets the row, and a callback that fails any part of it writes nothing, so a
+navigation another site forces with a made-up `state` neither uses nor ends the human's flow
+(§2.11.2). A flow holds no personal data (a verifier and a nonce, worthless without the
+provider's `code`), so it may outlive its expiry until the next sign-in of anyone; a worker for
+it would be a sweep loop for rows that are dead by their `WHERE` already.
+
+**Rejected alternatives:**
+- Keying the flow by `state`, the cookie a column: the cookie would be a second lookup, and a
+  forged `state` would find a row before the cookie refused it.
+- A `SELECT` and then an `UPDATE` by key: two callbacks could both read the row unused.
+- Deleting the flow on use instead of marking it: the contract names the conditional update
+  from unused to used; the row goes at its expiry either way.
+- A sweep worker for expired flows: see the reason above.
+
+## The sign-in's provider calls: one transport each, no budget source, the GitLab endpoints pinned, the ID token checked by hand
+
+**Id:** e8a52d5a-d1d2-4a17-8087-b82e62f58aff
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-0w4vqp95bmfr, part 1; docs/api.md §2.11.1, §2.11.2, §11.1; `auth/oauth_providers.py`
+**Revisit when:** self-hosted GitLab sign-in is taken up, GitHub offers OpenID Connect for sign-in, or a JWT library joins the hub's dependencies for another reason
+**See:** probe.md#one-transport-to-github-and-every-call-of-the-api-counts-against-its-sources-budget — ca19bd24-dbe1-410e-a90b-84eb94afc4e2 — as of 2026-12-12
+
+GitHub's three calls (the code exchange on `github.com`, `GET /user`, `GET /user/emails`) go
+through `forge.request`, the one transport to GitHub, with `source=None`: no budget source. The
+gitlab.com reads go through `outbound.read` with `host="gitlab.com"` and `redirects=0`. The
+authorization URL `start` hands out for GitLab is pinned (`https://gitlab.com/oauth/authorize`),
+not read from discovery; the discovery document and the key set are read together and kept in
+the process for at most an hour, a `kid` not kept reading them again at most every 5 minutes
+after the last read. The RS256 signature is verified with `cryptography` (RSA public numbers
+from the JWK, PKCS #1 v1.5, SHA-256); the token's parts are decoded strictly (only the
+base64url alphabet), the header only to choose the key, the claims only after the signature
+(`decode_claims`, which a test watches). GitLab's `nickname` must be a non-empty string, as
+GitHub's `login` must; the contract names both as the login name and every identity row keeps
+one.
+
+**Reason:**
+- No budget source: a sign-in's token is used once and discarded (§2.11.2); `forge.source_of`
+  would keep its digest in the process and, on PostgreSQL, in `forge_budget`, a stored trace of
+  a token the contract says is never stored, for a budget no later call would read. ca19bd24
+  names the code exchange as the one call without a source; the two reads with the user's token
+  join it for that reason.
+- `forge.request` passes any 2xx: GitHub's token endpoint answers 200 or an error status, so
+  "not 200" and "not 2xx" refuse the same answers in practice; a second GitHub transport for
+  that difference would break ca19bd24.
+- The authorization endpoint pinned: `start` stays free of network calls, and only the two
+  endpoints the hub itself calls need the discovery's check.
+- By hand rather than a JWT library: the checks are the contract's list, the library would be a
+  new dependency for one token, and its defaults (algorithms, `jku`, leeway) would each have to
+  be turned off and tested anyway.
+
+**Rejected alternatives:**
+- `outbound.read` for GitHub too: a second transport to GitHub (ca19bd24).
+- Reading the discovery at every callback: two requests to gitlab.com per sign-in for a document
+  that changes rarely; the contract allows keeping the keys an hour.
+- PyJWT or authlib: see the reason above.
+
+## Until the sign-up is built, an identity no account has gets step 1's or step 2's page
+
+**Id:** d48bebe0-0844-4c9a-8bb8-f75fc718ae41
+**Type:** decision
+**Status:** pending-confirmation
+**Evidence:** inferred
+**Source:** card tsk-0w4vqp95bmfr, part 1: the lead's cut (part 1 without sign-up, safe on its own) and the order to answer an unknown identity as §2.11 does when sign-up is not offered; docs/api.md §2.11.3; `routes/oauth.py` `_unknown`
+**Revisit when:** part 2 (the sign-up and unconfirmed accounts) lands, which builds steps 2 to 4 as the contract has them
+
+Part 1 builds the sign-in of a linked identity and no sign-up. A callback whose identity no
+account has answers step 1's page ("… has no verified address …") without a verified primary
+address and step 2's page ("No Maity account uses this … account …") otherwise, whatever the
+mail settings, both `404`; it stores nothing, looks up no account by address, and under a
+running maintenance window answers `503 maintenance` instead (§2.11.2). No route makes a `link`
+flow yet, so no callback of one reaches this code.
+
+**Reason:** step 2 is the contract's own answer for an instance where the sign-up cannot
+happen (no mail), and it discloses nothing; step 3's "this address already has an account" is a
+named exception made for the sign-up, which part 1 does not offer, so it is left out with it.
+The status `404` follows the dead flow's page: the contract names no status for steps 1 and 2.
+
+**Rejected alternatives:**
+- Step 3 already in part 1: it tells the holder of an identity that an address has an account,
+  an exception the owner made for the sign-up's sake.
+- The dead flow's page: it would tell a human whose provider sign-in worked to start again.
+
+The choice is the coder's, sent to the lead with the part; nobody has confirmed it yet.
