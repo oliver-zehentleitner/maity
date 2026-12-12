@@ -470,6 +470,140 @@ def test_links_past_the_cap_are_named_not_read(
     assert f"first {report_module.PROBED_LINKS_MAX} only" in err
 
 
+# A GitLab project (§17.4.1): gh cannot answer on its remote, so the card's `pr` link to a merge
+# request is read through the hub's probe, which names the project by its full path.
+GITLAB_REPO = "https://gitlab.example/Group/Sub/widget"
+
+
+def _mr_url(number: int, repo: str = GITLAB_REPO) -> str:
+    return f"{repo}/-/merge_requests/{number}"
+
+
+def _mr_link(number: int, repo: str = GITLAB_REPO) -> dict[str, Any]:
+    return {"id": f"lnk-{number}", "kind": "pr", "forge_url": _mr_url(number, repo),
+            "number": number}  # fmt: skip
+
+
+def _gitlab_remote(tmp_path: Path) -> None:
+    """The clone's origin on a GitLab host; git itself is still sent to the bare remote."""
+    work = tmp_path / "work"
+    git(work, "remote", "set-url", "origin", GITLAB_REPO)
+    git(work, "config", f"url.{tmp_path / 'remote.git'}.insteadOf", GITLAB_REPO)
+
+
+def _gitlab_probe(fake: fakehub.FakeHub, heads: dict[int, str], state: str = "open") -> list[str]:
+    """The probe of a GitLab project: `forge: gitlab`, `repository` the full path as stored."""
+    asked: list[str] = []
+
+    def answer(seen: fakehub.Seen) -> tuple[Any, ...]:
+        asked.append(seen.query)
+        number = int(dict(p.split("=", 1) for p in seen.query.split("&"))["pr"])
+        if number not in heads:
+            return 200, {"repository": "Group/Sub/widget", "pr": {"number": number, "found": False}}
+        pr = {"number": number, "found": True, "url": _mr_url(number),
+              "title": "Leases (tsk-0004)", "state": state, "head_sha": heads[number]}  # fmt: skip
+        return 200, {"forge": "gitlab", "repository": "Group/Sub/widget", "fresh": True, "pr": pr}
+
+    fake.routes[("GET", PROBE)] = answer
+    return asked
+
+
+@pytest.mark.parametrize(
+    "url, key",
+    [
+        (f"{REPO}/pull/12", ("acme/widget", 12)),  # GitHub as before
+        (f"{REPO}/pull/12/", ("acme/widget", 12)),
+        (_mr_url(12), ("group/sub/widget", 12)),
+        (_mr_url(12) + "/", ("group/sub/widget", 12)),
+        ("https://gitlab.example/g/p/-/merge_requests/3", ("g/p", 3)),
+        (f"https://h.example/{'/'.join(['s'] * 21)}/p/-/merge_requests/3",
+         ("/".join(["s"] * 21) + "/p", 3)),  # fmt: skip
+    ],
+)
+def test_the_pr_key_of_a_pull_or_merge_request(url: str, key: tuple[str, int]) -> None:
+    assert report_module._pr_key(url) == key
+    assert report_module._pr_key(url, 99) == (key[0], 99)  # the link's own number wins
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://gitlab.example/p/-/merge_requests/3",  # 1 segment
+        f"https://h.example/{'/'.join(['s'] * 22)}/p/-/merge_requests/3",  # 23 segments
+        f"{GITLAB_REPO}/-/merge_requests/x3",
+        f"{GITLAB_REPO}/-/issues/3",
+        f"{GITLAB_REPO}/-/commit/{'a' * 40}",
+        f"{GITLAB_REPO}.git/-/merge_requests/3",
+        f"{REPO}/issues/12",
+        None,
+        12,
+    ],
+)
+def test_no_pr_key_for_anything_else(url: Any) -> None:
+    assert report_module._pr_key(url) is None
+
+
+def test_on_gitlab_the_linked_merge_request_with_the_pushed_head_is_reported(
+    joined: Path, fake: fakehub.FakeHub, bin_dir: Path, tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:  # fmt: skip
+    """gh installed but never asked: the remote is on no GitHub host."""
+    fake_gh(bin_dir, "", exit_code=1, stderr="gh must not be asked about a GitLab remote")
+    _gitlab_remote(tmp_path)
+    head = _head(joined)
+    asked = _gitlab_probe(fake, {12: head})
+    _card(fake, links=[_mr_link(12), _link(780)])  # a GitHub link of another repository too
+    assert _report() == session_module.EXIT_OK
+    body = _report_body(fake)
+    assert body["pr_status"] == "found" and body["pr_unknown_reason"] is None
+    assert body["pr"] == {"number": 12, "url": _mr_url(12), "head": head, "state": "open"}
+    # In key order; #780 is GitHub's acme/widget, which the GitLab project's probe does not name.
+    assert [dict(p.split("=", 1) for p in q.split("&"))["pr"] for q in asked] == ["780", "12"]
+    assert 'PR #12 "Leases (tsk-0004)" (open, read by the hub\'s probe)' in capsys.readouterr().err
+
+
+def test_on_gitlab_a_linked_merge_request_with_another_head_is_refused(
+    joined: Path, fake: fakehub.FakeHub, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _gitlab_remote(tmp_path)
+    _gitlab_probe(fake, {12: "f" * 40})
+    _card(fake, links=[_mr_link(12)])
+    assert _report() == session_module.EXIT_REFUSED
+    err = capsys.readouterr().err
+    assert f"PR #12 (open) has head {'f' * 40}" in err and _head(joined) in err
+    assert not _sent(fake)
+
+
+def test_on_gitlab_a_merge_request_of_another_project_is_not_taken(
+    joined: Path, fake: fakehub.FakeHub, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The probe reads the project's own path only: a link to another project of the group
+    whose iid the probe answers for this project's merge request never stands in."""
+    _gitlab_remote(tmp_path)
+    _gitlab_probe(fake, {12: _head(joined)})
+    _card(fake, links=[_mr_link(12, "https://gitlab.example/Group/Other")])
+    assert _report() == session_module.EXIT_REFUSED
+    err = capsys.readouterr().err
+    assert "tsk-0004 links pull request #12, this checkout has an unknown pull request" in err
+    assert not _sent(fake)
+
+
+def test_on_gitlab_issue_and_plain_links_are_not_asked_about(
+    joined: Path, fake: fakehub.FakeHub, tmp_path: Path
+) -> None:
+    _gitlab_remote(tmp_path)
+    asked = _gitlab_probe(fake, {3: _head(joined)})
+    _card(fake, links=[
+        {"id": "lnk-1", "kind": "url", "url": f"{GITLAB_REPO}/-/issues/3"},
+        {"id": "lnk-2", "kind": "url", "url": _mr_url(3)},  # linked --plain
+    ])  # fmt: skip
+    assert _report() == session_module.EXIT_OK
+    assert asked == []  # no `pr` link: nothing stands in for gh, the pull request is unknown
+    body = _report_body(fake)
+    assert body["pr"] is None and body["pr_status"] == "unknown"
+    assert body["pr_unknown_reason"] == "gh is not installed"
+
+
 # The pull request found does not name the card (tsk-41hjdphkcw4e): shown with its title, then
 # asked on a terminal, refused without one, or confirmed with --yes.
 class _Terminal(io.StringIO):

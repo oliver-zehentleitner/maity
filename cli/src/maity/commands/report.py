@@ -13,6 +13,7 @@ from typing import Any
 
 from maity import (
     clonecheck,
+    forgeurl,
     ghpr,
     gitfacts,
     gitpush,
@@ -110,11 +111,16 @@ def _described(facts: gitfacts.Facts, probed: bool = False) -> str:
 
 
 def _pr_key(url: Any, number: Any = None) -> tuple[str, int] | None:
-    """`(owner/repo, number)` of a pull request URL, lowercased; None for anything else."""
-    match = _PR_URL.match(url) if isinstance(url, str) else None
-    if match is None:
+    """`(owner/repo, number)` of a GitHub pull request URL, or `(path, iid)` of a GitLab merge
+    request URL (§17.4.1: the probe names a GitLab project by its full path), lowercased; None
+    for anything else."""
+    if not isinstance(url, str):
         return None
-    return match.group(1).lower(), int(number if isinstance(number, int) else match.group(2))
+    match = _PR_URL.match(url)
+    found = (match.group(1), int(match.group(2))) if match else forgeurl.gitlab_merge_request(url)
+    if found is None:
+        return None
+    return found[0].lower(), int(number) if isinstance(number, int) else found[1]
 
 
 def _linked_prs(card: Any) -> set[tuple[str, int]]:
