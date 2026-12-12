@@ -981,5 +981,8 @@ def test_the_statements_a_report_and_a_merge_add(
     with_named = count(seated, assigned)
     print(f"\nstatements: seat unset {unset}, lead {with_lead}, named reviewer {with_named}")
     # Unset and no assignee: nothing read. A target: its membership, its instances, their
-    # sessions with any episode (one read), and the four reads of `own_approvals.outside_agent`.
-    assert (unset, with_lead, with_named) == (0, 7, 7)
+    # sessions with any episode (one read), and the four reads of `own_approvals.outside_agent`;
+    # on PostgreSQL one more, the open long-polls of other replicas (`listening.which` reads the
+    # `long_poll` table only there, `listening.start`).
+    target = 8 if migrated.dialect.name == "postgresql" else 7
+    assert (unset, with_lead, with_named) == (0, target, target)
