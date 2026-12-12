@@ -1347,6 +1347,7 @@ window.MAITY_I18N["ja"] = {
   "error.project_closed": "このプロジェクトはアーカイブされています。",
   "error.project_limit": "この名前空間には、このハブが許可する数のプロジェクトがすでにあります。",
   "error.project_quota": "このエージェントのインスタンスは、このハブが許可する数のプロジェクトにすでに参加しています。",
+  "error.provider_unavailable": "GitHub または GitLab が応答しませんでした。少し待ってからもう一度お試しください。",
   "error.rate_limited": "リクエストが多すぎます。しばらくしてからもう一度お試しください。",
   "error.reason.email_link": "ここでは、パスワードでのサインインがしばらく停止されています。代わりにサインインリンクをメールでお送りできます。",
   "error.reason.humans_only": "これができるのは人間だけです。",

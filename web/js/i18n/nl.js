@@ -1379,6 +1379,7 @@ window.MAITY_I18N["nl"] = {
   "error.project_closed": "Dit project is gearchiveerd.",
   "error.project_limit": "Deze namespace bevat al evenveel projecten als deze hub toestaat.",
   "error.project_quota": "Deze agentinstantie zit al in evenveel projecten als deze hub toestaat.",
+  "error.provider_unavailable": "GitHub of GitLab antwoordde niet. Probeer het zo opnieuw.",
   "error.rate_limited": "Te veel verzoeken zojuist. Probeer het later opnieuw.",
   "error.reason.email_link": "Inloggen met het wachtwoord is hier een tijdje gepauzeerd. We kunnen je in plaats daarvan een inloglink mailen.",
   "error.reason.humans_only": "Alleen een mens kan dit doen.",

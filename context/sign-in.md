@@ -4,7 +4,7 @@
 
 **Id:** ce4670d6-650f-4cac-9a44-a1b28797f333
 **Type:** decision
-**Status:** active
+**Status:** needs-review
 **Evidence:** inferred
 **Source:** the maintainer's request and decision, 2026-10-22 (a magic-link or code login for the phone; SMS codes and an OAuth-only login rejected, OAuth through a forge a later design of its own); contract in `docs/api.md` §2.6
 **Revisit when:** the OAuth design (GitHub, GitLab) is taken up, or a sign-in method is found to grant a session without the approval or the mailbox it is meant to require, or the mailbox it requires is found to be held by an agent in practice more often than the per-human switch can cover
@@ -231,7 +231,7 @@ well enough without a group break.
 
 **Id:** f592cf44-de6c-4eca-b83f-7c4125729373
 **Type:** decision
-**Status:** active
+**Status:** needs-review
 **Evidence:** confirmed
 **Source:** the maintainer's direction in the project chat, 2026-10-23, recorded in `scope.md`; contract in `docs/api.md` §2.7 and §16.4
 **Revisit when:** a registration path is added that verifies the address elsewhere (OAuth with a provider's verified address), or pending registrations are found to be abused as stored state
@@ -245,6 +245,14 @@ registration, and an invalid or rate-limited request is refused. Every
 request past them gets the same `202`, whether or not the address has
 an account; only the mail differs. Registration is `closed` by default, and opening it
 needs mail.
+(Since 2026-12-11, a sign-up through GitHub or GitLab under `open` makes
+an account at once. The account is unconfirmed and limited until the
+hub's mail is confirmed, and it is deleted after 7 days if it never is.
+An address that already has an account gets a "sign in and link" answer
+instead of the uniform one. Both are the owner's decisions and named
+exceptions to this entry: sign-in.md, 045bff96-74b4-4d00-8025-f3359f4a7cdd.
+This entry is in review because its Revisit-when, a registration path
+that verifies the address elsewhere, has fired.)
 
 **Reason:** the maintainer's direction names it — on a team's own
 instance the address is verified before an account exists. An
@@ -469,3 +477,245 @@ so every account has no known source until its next sign-in.
   warning at start is enough.
 - The source of the first wrong attempt as the one that keeps the
   password: that is the address the wrong passwords come from.
+
+## GitHub and GitLab are a linked alternative to mail and password; a new human may start with a provider alone, in an account that stays limited until the hub's mail is confirmed
+
+**Id:** 045bff96-74b4-4d00-8025-f3359f4a7cdd
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** the owner's topic of 2026-12-09 (card tsk-0w4vqp95bmfr); the owner's answers of 2026-12-11 on the ten decision points sent for the card (req-wjzm93crm2pf: points 1, 2 and 8 in the owner's words, the others as recommended), on the binding of the confirmation (req-4a00ascq5x8n) and on three follow-up points (req-gc08yn279hn1: "1A, 7 Tage, 3B"); the lead's acceptance the same day of the rules proposed for unconfirmed accounts; contract in `docs/api.md` §2.11
+**Revisit when:** self-hosted GitLab sign-in is taken up; the accounts design adds accounts without a password; GitHub offers OpenID Connect for sign-in; unconfirmed accounts are seen abused within their 7 days; or a provider's own "verified" address is to stand in for the hub's mail
+**See:** sign-in.md#humans-may-sign-in-without-a-password--a-device-code-approved-on-a-signed-in-device-or-a-link-by-mail--and-no-agent-credential-yields-a-human-session — ce4670d6-650f-4cac-9a44-a1b28797f333 — as of 2026-12-11
+**See:** sign-in.md#registration-verifies-the-address-before-an-account-exists — f592cf44-de6c-4eca-b83f-7c4125729373 — as of 2026-12-11
+**See:** sign-in.md#a-second-factor-for-humans-starts-with-totp-and-recovery-codes-asked-after-every-first-factor-passkeys-come-later — 3ec96221-b8f8-49d4-951f-9cbc9fc39d91 — as of 2026-12-11
+**See:** sign-in.md#a-sign-in-link-is-only-as-strong-as-the-mailbox--the-hub-says-so-and-makes-a-mail-sign-in-visible-instead-of-claiming-to-stop-it — 7865693c-fe02-4df8-ac9e-ebb1bbf8cf20 — as of 2026-12-11
+
+A human may sign up and sign in with github.com or gitlab.com, each off
+by default, with its client secret from a Secret. Every account has an
+address the hub verified and a password, so it can always sign in by
+mail and password; a provider is linked as an alternative. A new human
+may still start with the provider alone.
+
+The sign-up page after the callback asks for the handle, the display
+name, the password and the terms. The password signs in only once the
+address is verified. Under `open` the account then exists at once, and
+it is **unconfirmed**:
+- its address is `pending` and reserves nothing;
+- it may not reach other people or the public, or link and unlink
+  providers;
+- it confirms the address only from a session of its own, and the
+  confirm gives no session good standing;
+- its second factor works as for any account:
+  - under `second_factor: email`, the mail factor goes to the
+    unconfirmed address and also confirms it. A second-factor session
+    may replace that address or delete the account with the password,
+    so a taken or bouncing address does not hold the identity for 7
+    days;
+  - under `required_admins`, it may enrol TOTP with its password and
+    confirm from the enrolment session;
+- it is deleted after 7 days if still unconfirmed, with a reminder 24
+  hours before. The handle is freed and the address is not blocked.
+
+Under `allowlist`, and `closed` with an invitation, no account exists
+before the address is proved, as in registration: there the password
+chosen on the sign-up page is asked again at completion. An address that
+is already another account's verified address gets "sign in and link"
+on the page, and nothing is created. That is a named exception to
+registration's uniform answer.
+
+The points the owner left as recommended:
+- A provider sign-in is a first factor, with TOTP or the mail factor
+  after it.
+- A provider session is in good standing only with TOTP or "This was
+  me", and is alerted like a mail sign-in.
+- Linking needs good standing, the password within 10 minutes and
+  step-up.
+- GitHub uses an OAuth App with `user:email` only, and GitLab uses
+  OpenID Connect.
+- The switch lives in the environment or the instance admin's settings,
+  with the environment winning.
+- The callback is the second cross-site navigation, with a `Lax` flow
+  cookie, `state`, PKCE and `nonce`.
+
+An identity is matched only by the provider's user id, never by address
+or login name. No provider token outlives the callback.
+
+Which parts are confirmed and which are inferred:
+- **Confirmed (the owner's):**
+  - "always an address we hold and verify" with a provider start;
+  - "keine passwortlosen Konten";
+  - self-hosted GitLab later;
+  - the password on the first page, 7 days, and "sign in and link";
+  - the points kept as recommended;
+  - from the card: the providers, "not a replacement", default off, no
+    takeover by address, no stored tokens.
+- **Inferred:** the reasons below, and the limits of an unconfirmed
+  account: the lead accepted them, and the owner did not rule on each.
+  The first review round on the contract pull request (2026-12-11)
+  tightened them. The confirm no longer gives good standing; the list
+  of what waits covers reports, contacts, joins and runners outside its
+  own projects, address edits, handle renames and being found by
+  others; and the second factor's calls stay open so that no setting
+  locks it out. The second round settled the rest:
+  - the mail factor under `email` and the ways out of a second-factor
+    session;
+  - the flow cookie cleared only by a callback that consumed the flow;
+  - a maintenance window keeps the sign-in of linked accounts and
+    refuses sign-up and linking, as for the password and registration.
+
+  The third round made the ways out of a `via: email` second-factor
+  session complete. The password in the body suffices there, without
+  re-authentication or step-up, which such a session cannot give; this
+  holds only for unconfirmed accounts without TOTP. `GET /auth/session`
+  also says whether the account is unconfirmed and whether its address
+  was taken, without a member or an unmasked address.
+
+  The fourth round:
+  - an unconfirmed account waiting for approval reaches `POST
+    /auth/reauthenticate`, so its own deletion has a proof it can give;
+  - in a second-factor session the password is checked before the
+    handle in `confirm`, so the deletion cannot be used to probe the
+    handle.
+
+  The Codex review (2026-12-11):
+  - GitLab's missing or false `email_verified` means "no usable
+    address": the identity still signs in or links, and only a sign-up
+    needs the address;
+  - the ID token's signature must verify with the selected key before
+    any claim counts;
+  - a replaced address shows the same in every case until proof;
+  - a rejection mails and blocks only a proved address, since an
+    unproved one may be another person's mailbox.
+
+  The sixth round:
+  - that exception reaches §2.7.5 and the retention row of §1.7;
+  - every mail to an unconfirmed address (confirmation, resend,
+    reminder, mail factor at sign-in, resend and step-up) is checked
+    again at sending. A blocked address, or another account's verified
+    one, gets no link or code, and the buckets are spent as usual, so
+    the answers stay uniform;
+  - a blocked address can never be confirmed, even with a link or code
+    issued before the block. Without this, a throwaway address replaced
+    by a blocked one would get around the registration block.
+
+  The seventh round named each route's real answer for the suppressed
+  path: `202` for the address confirmation, `200 {"mail": "sent"}` for
+  the mail factor's resend, and the callback's `303` for a sign-in. A
+  status that differed would itself tell what the uniform answer hides.
+
+  So the entry's grade is inferred.
+
+**Reason:**
+- The owner wants a start that feels like "just GitHub" without ever
+  giving up an address the hub verified, or a password.
+- An account before the address is proved is the exception f592cf44's
+  rule makes room for here. It holds only under `open`, where no
+  allowlist or invitation depends on the address.
+- github.com keeps an address verified after its owner has lost the
+  domain. So under `allowlist` an account before the hub's mail would let
+  a former member of the domain in, and a confirmation that worked in
+  any browser would let a mailbox owner, or whoever a link is forwarded
+  to, confirm an account whose provider way in is someone else's.
+  Binding the confirmation to the account's own session, and asking the
+  password again on the mail path, closes both. This is why the binding
+  survived after self-hosted GitLab, its first reason, went.
+- The confirm proves the mailbox, inside a session from the provider.
+  Those two together are what an agent holding both the browser and the
+  mailbox has, and good standing exists to distrust them (7865693c). So
+  the confirm gives no standing; a later sign-in by password does, as
+  for every human.
+- An unconfirmed account reaches nobody else, so a throwaway provider
+  account cannot use the instance against its people. The expiry and
+  `max_new_accounts_per_hour` bound what it holds.
+- The "sign in and link" answer tells the holder of a provider identity
+  with that verified address what they almost always know already. The
+  owner preferred it to a confusing empty account.
+- Keeping a password on every account leaves the proofs that assume one
+  as they are (enrolment, address change, unlink), and leaves accounts
+  without a password to the pending accounts design (3ec96221).
+- The factor after every first factor is what closes a way around it
+  (3ec96221).
+- Good standing stays away from a provider session because that session
+  is usually a standing cookie in the same browser. One click there is
+  the "moment at an unlocked dashboard", or the agent driving the
+  browser, that good standing exists to distrust (7865693c). The limit
+  is stated in §2.3 rather than claimed away.
+- Linking adds a lasting way in, so it needs the proof that keeps a
+  mailbox session from installing a factor.
+- A sign-in app needs neither the GitHub App's repository reach nor its
+  setup, and the probe's own reason against an OAuth App (its `repo`
+  scope) does not apply to `user:email`.
+- OpenID Connect binds the answer to the request (`nonce`, `aud`) with a
+  narrower grant than GitLab's `read_user`.
+- The callback arrives cross-site by design, as the forge setup does, so
+  the `state` does what the site check does elsewhere.
+
+**Rejected alternatives:**
+- Trusting the provider's verified address with no mail of the hub's
+  own: the owner requires an address the hub holds and verifies, and
+  the allowlist and the address's uniqueness would rest on the
+  provider.
+- Mailing the address before any account exists under `open` too (this
+  contract's first recommendation): the owner wants a new human to
+  start with the provider alone.
+- Accounts without a password made through a provider: the owner ruled
+  them out ("keine passwortlosen Konten"). They would also pull the
+  pending accounts design into this card, and a lost provider account
+  would lock the human out.
+- Setting the password in the confirmation step (proposed as B): the
+  owner chose the sign-up page, so no account is without a password even
+  while unconfirmed.
+- Confirming the address from any browser that opens the link: a
+  mailbox owner, or whoever a link is forwarded to, would confirm an
+  account whose provider way in is someone else's, for an address the
+  provider still shows as verified after its domain changed hands.
+- A confirm that gives the session good standing as a completed
+  registration does (the first draft of the rules): without the
+  password it rests on the mailbox and the provider's browser alone.
+- Asking the password at the confirm and giving good standing then:
+  offered by the review. It is not needed, since a password sign-in
+  gives the same standing once the address is verified, and it would
+  add a field to a step the owner wanted light.
+- Sending the sign-up through the mail-first path under `second_factor:
+  email` (offered by the review): the owner wanted a start with the
+  provider alone under `open`, and under `email` the mail factor that
+  every sign-in waits for can carry the confirmation, so the start stays
+  as it is.
+- A cookie binding the mail path to the starting browser for 1 hour
+  (the first draft): asking the password chosen at sign-up again proves
+  the same person, as §2.7.1 does, and works on any device.
+- Starting at once under `allowlist`: a former member of a listed domain
+  whose provider still shows the old address as verified would get an
+  account on the team's instance.
+- An unconfirmed account deleted after 24 hours: the owner chose 7 days,
+  with a reminder and a resend.
+- Staying uniform for an address that already has an account, and making
+  an empty account that can never confirm (proposed as A): the owner
+  chose "sign in and link".
+- Self-hosted GitLab sign-in in this change: deferred by the owner, not
+  rejected. The draft gave it a sign-in list of its own, apart from the
+  forge list, because every admin of a listed GitLab can make
+  identities on it.
+- Trusting the provider's own two-factor sign-in and skipping the hub's
+  factor: the hub cannot see whether the provider asked for one.
+- A provider session in good standing like a password sign-in: one click
+  in a signed-in browser could end the human's trusted sessions and
+  confirm others.
+- Linking with step-up alone: a mailbox session of a human without TOTP
+  could link its own provider account and keep it past a password
+  change.
+- Reusing the instance's GitHub App for sign-in: its user token acts
+  within the App's repository permissions, and sign-in would depend on
+  the probe's setup.
+- Plain OAuth with `read_user` for GitLab: a wider grant, without
+  `nonce` or `aud`.
+- Keeping the flow cookie `Strict` and adding a "Continue" page after the
+  callback: it adds no safety beyond `state`, PKCE and the flow cookie,
+  and costs a click on every sign-in.
+- Matching an identity by address or login name: an address is the
+  takeover the card rules out, and a login name can be renamed and then
+  taken by someone else.
+- A provider sign-in replacing the password: the owner's card asks for an
+  alternative; ce4670d6 already rejected an outside provider as the only
+  way in for a self-hosted instance.

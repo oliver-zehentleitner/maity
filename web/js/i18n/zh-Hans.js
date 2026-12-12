@@ -1347,6 +1347,7 @@ window.MAITY_I18N["zh-Hans"] = {
   "error.project_closed": "此项目已归档。",
   "error.project_limit": "此命名空间中的项目数量已达此 hub 允许的上限。",
   "error.project_quota": "此智能体实例所在的项目数量已达此 hub 允许的上限。",
+  "error.provider_unavailable": "GitHub 或 GitLab 没有响应。请稍后再试。",
   "error.rate_limited": "刚才的请求过多。请稍后再试。",
   "error.reason.email_link": "此处暂时停用了密码登录。我们可以改为通过邮件向你发送登录链接。",
   "error.reason.humans_only": "只有人可以这样做。",

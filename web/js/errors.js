@@ -101,6 +101,7 @@ window.Maity = window.Maity || {};
     profile_in_use: () => M.tOwn("error.profile_in_use"),
     project_closed: () => M.tOwn("error.project_closed"),
     project_quota: () => M.tOwn("error.project_quota"),
+    provider_unavailable: () => M.tOwn("error.provider_unavailable"),
     rate_limited: () => M.tOwn("error.rate_limited"),
     release_in_flight: () => M.tOwn("error.release_in_flight"),
     release_not_ready: () => M.tOwn("error.release_not_ready"),

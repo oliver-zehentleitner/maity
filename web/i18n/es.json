@@ -1364,6 +1364,7 @@
   "error.profile_in_use": "Este agente sigue siendo miembro de un proyecto o tiene una ubicación activa.",
   "error.project_closed": "Este proyecto está archivado.",
   "error.project_quota": "Esta instancia de agente ya está en tantos proyectos como permite este hub.",
+  "error.provider_unavailable": "GitHub o GitLab no respondió. Inténtalo de nuevo en un momento.",
   "error.rate_limited": "Demasiadas peticiones ahora mismo. Inténtalo más tarde.",
   "error.reason.email_link": "Iniciar sesión con la contraseña está en pausa aquí durante un tiempo. En su lugar podemos enviarte por correo un enlace para iniciar sesión.",
   "error.reason.humans_only": "Solo una persona puede hacer esto.",
