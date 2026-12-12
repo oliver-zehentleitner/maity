@@ -1461,6 +1461,7 @@
   "forge.gitlab.replace": "Vervang het door een nieuw projecttoegangstoken",
   "forge.gitlab.repository_changed": "de repository van het project is intussen gewijzigd naar {url}; lees de pagina opnieuw voordat je het token instelt",
   "forge.gitlab.repository_gone": "de repository van het project is verwijderd, dus het nieuwe token is niet opgeslagen",
+  "forge.gitlab.repository_moved": "GitLab kent dit project onder een ander pad: het is hernoemd of verplaatst, dus er is niets opgeslagen. Wijzig de URL onder Repository naar het nieuwe pad en stel het token daarna opnieuw in.",
   "forge.gitlab.role.guest": "Guest",
   "forge.gitlab.role.minimal_access": "Minimal access",
   "forge.gitlab.role.no_access": "No access",

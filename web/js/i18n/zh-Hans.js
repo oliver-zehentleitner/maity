@@ -1455,6 +1455,7 @@ window.MAITY_I18N["zh-Hans"] = {
   "forge.gitlab.replace": "用新的项目访问令牌替换",
   "forge.gitlab.repository_changed": "项目的仓库在此期间已变为 {url}；请先重新读取页面再设置令牌",
   "forge.gitlab.repository_gone": "该项目的仓库已被移除，因此新令牌没有被存储",
+  "forge.gitlab.repository_moved": "GitLab 以另一个路径显示该项目：它已被重命名或移动，因此没有存储任何内容。请将“仓库”中的 URL 改为新路径，然后重新设置令牌。",
   "forge.gitlab.role.guest": "Guest",
   "forge.gitlab.role.minimal_access": "Minimal access",
   "forge.gitlab.role.no_access": "No access",
