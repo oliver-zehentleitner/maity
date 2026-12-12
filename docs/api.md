@@ -312,7 +312,7 @@ always encodes.
 | 409 | `project_closed` | claim or task creation while the project is `archived`, an import included; there also creating a group chat or adding a participant to one (§9.2), adding a card link and posting a note (§6.13, §6.16), an attachment upload and a message that names one (§8.7), and creating a milestone (§6.33; not built yet) |
 | 409 | `already_linked` | the same forge item or URL is linked on the card already (`details.link`), or the issue is imported on a card that is not closed (`details.task`) (§6.13, §6.14) |
 | 409 | `idempotency_mismatch` | same `Idempotency-Key`, a different call (method, route, project, path parameters or body) |
-| 409 | `probe_not_configured` | no grant covers the project's repository, or the repository is not on GitHub (§11, §11.4); `details.reason` (`no_grant`, `private_without_grant`, `installation_suspended`, `installation_removed`, `installation_not_admin` and `installation_link_invalid` (by reader, §11.4, "What a project sees"), `token_rejected`, `unconfirmed`, `repository_moved`, `forge_not_github`) for `project:admin` only; `forge_not_github` applies to every probe read off GitHub, not only `GET …/probe` (the contract text §6.8, an import §6.14, the views §11.5). Adopted, not built yet (§17.4.1): `host_not_listed` for a GitLab host the operator does not list, and `forge_not_gitlab` for a verified GitLab webhook delivery to a project whose repository is not GitLab or that has none. Both answer `PUT …/forge/token` already (§17.4.1): `host_not_listed` on a project whose host is GitLab only by its name or `settings.repository_forge`, `forge_not_gitlab` on one whose repository is not GitLab or that has none |
+| 409 | `probe_not_configured` | no grant covers the project's repository, or the repository is not on GitHub (§11, §11.4); `details.reason` (`no_grant`, `private_without_grant`, `installation_suspended`, `installation_removed`, `installation_not_admin` and `installation_link_invalid` (by reader, §11.4, "What a project sees"), `token_rejected`, `unconfirmed`, `repository_moved`, `forge_not_github`) for `project:admin` only; `forge_not_github` applies to every probe read off GitHub, not only `GET …/probe` (the contract text §6.8, an import §6.14, the views §11.5). Adopted, not built yet (§17.4.1): `host_not_listed` for a GitLab host the operator does not list, and `forge_not_gitlab` for a verified GitLab webhook delivery to a project whose repository is not GitLab or that has none. Both answer `PUT …/forge/token` already (§17.4.1): `host_not_listed` on a project whose host is GitLab only by its name or `settings.repository_forge`, `forge_not_gitlab` on one whose repository is not GitLab (a project with no repository answers `PUT` `409 conflict`, `repository_changed`, first: the `url` sent cannot match none) |
 | 409 | `placement_exists` | a second active placement for (runner, clone) in a project, for one agent credential, or that creates the same new profile (§15.5); `details.placement` |
 | 409 | `runner_not_attached` | a placement names a runner that is not attached to the project (§15.4) |
 | 409 | `already_attached` | attaching a runner that is attached already, under a new idempotency key (§15.4); `details.attachment` |
@@ -32292,11 +32292,13 @@ GitHub's.
 - `PUT` first compares `url` with the project's current `repository.url`,
   as `POST …/repository/confirm` does (§11.4). Another URL is `409
   conflict` with `details.reason: repository_changed` and `details.url`
-  the current one, and GitLab is not called. Every request of the check
-  goes to that URL's host only, so the token only ever goes to the host
-  the owner saw.
-- Then, with nothing stored on any refusal: a project that is no GitLab
-  project (`409 probe_not_configured` with its reason); no
+  the current one, and GitLab is not called. A project with no
+  repository answers so too, with `details.url: null`: no `url` matches
+  none. Every request of the check goes to that URL's host only, so the
+  token only ever goes to the host the owner saw.
+- Then, with nothing stored on any refusal: a project whose repository
+  is no GitLab project (`409 probe_not_configured`, `host_not_listed` or
+  `forge_not_gitlab`); no
   `MAITY_SECRET_KEY` (`409 secret_key_missing`); a token GitLab does not
   accept for the project, or one without `read_api`
   (`invalid`, `details.fields.token: "rejected"`); one whose role in the
@@ -32330,7 +32332,11 @@ GitHub's.
   `no_grant` until the confirming owner sets one.
 - With it, `probe_via` is `owner_token` and `probe_configured` is `true`.
   A token GitLab refuses later, an expired one included, answers
-  `token_rejected` (§11.4). Whether a token has expired is GitLab's
+  `token_rejected` (§11.4), and so does one a later check finds the hub
+  would not take now: inactive, no longer a project access token of the
+  project, without `read_api` or with a scope beside it, or with a role
+  below Reporter. Such a check keeps the `expires_at` and `scopes` of the
+  token that was taken. Whether a token has expired is GitLab's
   answer, never the hub's reading of `expires_at`: GitLab tokens expire,
   so the dashboard shows `expires_at` and warns from 14 days before it,
   and the stored date decides nothing else.

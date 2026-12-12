@@ -177,6 +177,7 @@ def test_a_gitlab_project_token_the_owner_set_stays_out(
                 token_sealed=b"sealed-project-token-bytes",
                 set_by=owner.id,
                 set_at=now,
+                generation="b" * 32,
                 checked_at=now,
                 scopes=["read_api"],
                 last_result="ok",

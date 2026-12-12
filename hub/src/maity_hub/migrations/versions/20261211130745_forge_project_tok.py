@@ -3,9 +3,10 @@
 - `forge_project_token`: one row per project whose namespace owner gave the hub a GitLab
   project access token (`PUT …/forge/token`). The token sealed with `MAITY_SECRET_KEY`
   (AES-256-GCM, `maity_hub.secretbox`), the repository URL it was checked for, who set it and
-  when, and what GitLab said of it at the last check: its expiry date, its scopes and the
-  result. `set_by` is indexed for the account deletion, which removes the tokens a deleted
-  account set.
+  when, a random `generation` every save writes anew (a later check's answer lands only on the
+  token it asked about), and what GitLab said of it at the last check: its expiry date, its
+  scopes and the result. `set_by` is indexed for the account deletion, which removes the
+  tokens a deleted account set.
 
 Empty, no backfill: no project could store a GitLab token before. The downgrade drops the
 table, and with it every token set since: those projects read as having none.
@@ -42,6 +43,7 @@ def upgrade() -> None:
         sa.Column("token_sealed", sa.LargeBinary(), nullable=False),
         sa.Column("set_by", sa.String(ID), nullable=False),
         sa.Column("set_at", TIMESTAMP, nullable=False),
+        sa.Column("generation", sa.String(32), nullable=False),
         sa.Column("checked_at", TIMESTAMP, nullable=False),
         sa.Column("expires_at", sa.Date(), nullable=True),
         sa.Column("scopes", JSON_VALUE, nullable=False),

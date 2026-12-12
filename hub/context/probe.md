@@ -1072,22 +1072,29 @@ argued with anyone):
   refuse only the changed-and-back case, which stores a correctly
   checked token anyway.
 
-**A later check is written the same way** (review of #2610, round 1). A
-read's grant carries the stored row's `set_at`, and `checked_again`
-writes GitLab's later answer (`ok` with expiry and scopes, or
-`rejected`) only while the row still has that `set_at`, in one
+**A later check is written the same way** (review of #2610, rounds 1
+and 2). Every save writes a random `generation` (`uuid4().hex`) on the
+row. A read's grant carries it, and `checked_again` writes GitLab's
+later answer only while the row still has that generation, in one
 conditional update. A token replaced or removed while GitLab was asked
 about the old one keeps its own state: a late `rejected` for the old
-token never marks the new one. Every `PUT` writes a new `set_at`, and
-`maity-hub rekey` leaves it alone.
+token never marks the new one. `maity-hub rekey` leaves the generation
+alone. The later answer is judged as at setup (`judge`): `ok` only for a
+token the hub would take now, `rejected` otherwise, and a rejected check
+keeps the expiry and scopes of the token that was taken.
 
 **Rejected alternatives for that marker:**
+- `set_at` (round 1): two saves at the same clock value (a coarse or
+  stepped clock, replicas whose clocks differ) share it, and a late
+  `rejected` for the first token would then disable the second.
 - A digest of `token_sealed`, as `forge_access` marks an owner's GitHub
   token: a rekey reseals the value, so a check in flight during a
-  rotation would find another digest and drop a true answer. `set_at`
-  moves only when the token does.
-- An update by project alone (before): the late answer about a replaced
-  token landed on its replacement.
+  rotation would find another digest and drop a true answer.
+- A counter: it needs a read of the old value under the lock on every
+  save, and a removed row would restart it, so a late answer for a
+  removed token could match a new one's count.
+- An update by project alone (before round 1): the late answer about a
+  replaced token landed on its replacement.
 
 ## An access level the hub does not list refuses the token, and only fixed names reach `details.role`
 

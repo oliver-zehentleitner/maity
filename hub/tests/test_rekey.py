@@ -147,6 +147,7 @@ def _seed(
                 ),
                 set_by=owner.id,
                 set_at=now,
+                generation="a" * 32,
                 checked_at=now,
                 scopes=["read_api"],
                 last_result="ok",

@@ -15,6 +15,7 @@ from sqlalchemy import Engine, select, update
 
 from maity_hub import (
     account_deletion,
+    clock,
     events,
     forge,
     forge_project_tokens,
@@ -303,9 +304,16 @@ def test_another_url_than_the_projects_is_repository_changed_before_gitlab_is_as
 def test_a_project_without_a_repository_is_repository_changed(
     make_client: ClientFactory, migrated: Engine, gitlab: GitLab
 ) -> None:
+    """§1.3, §17.4.1: with no repository, no `url` matches, so the compare answers first; never
+    `forge_not_gitlab`, whatever URL is sent."""
     owner = flow.human(make_client, migrated)
     flow.project(owner, "maity")
-    assert refusal(put(owner)) == (409, "conflict", {"reason": "repository_changed", "url": None})
+    for url in (URL, "https://github.com/acme/widget", "not a url"):
+        assert refusal(put(owner, url=url)) == (
+            409,
+            "conflict",
+            {"reason": "repository_changed", "url": None},
+        )
     assert gitlab.asked == []
 
 
@@ -580,7 +588,7 @@ def test_a_read_uses_it_only_while_its_setter_confirmed_the_repository(
     project = _confirm(migrated, owner.id)
     with migrated.connect() as conn:
         granted = forge_project_tokens.grant(conn, KEY, project)
-    assert (granted.token, granted.url) == (TOKEN, URL) and granted.set_at is not None
+    assert (granted.token, granted.url) == (TOKEN, URL) and len(granted.generation) == 32
     # A stored token the instance key cannot open counts as none.
     assert _no_grant(migrated, project, OTHER_KEY) == "no_grant"
     assert _no_grant(migrated, project, None) == "no_grant"
@@ -678,7 +686,7 @@ def test_the_pre_checks_come_in_the_contracts_order_before_any_outbound_call(
 
 
 def test_a_grants_repr_never_shows_the_token() -> None:
-    grant = forge_project_tokens.Grant(TOKEN, URL, None)
+    grant = forge_project_tokens.Grant(TOKEN, URL, "a" * 32)
     assert TOKEN not in repr(grant) and TOKEN not in str(grant)
     assert URL in repr(grant)
 
@@ -686,7 +694,7 @@ def test_a_grants_repr_never_shows_the_token() -> None:
 @pytest.mark.parametrize(
     "token",
     ["glpat-ab\r\nX-Evil: 1", "glpat-ab\ncd", "glpat ab", "glpat-\x00ab", "glpat-\x7fab",
-     "glpat-äb", "glpat-​ab", "\tglpat-ab"],
+     "glpat-" + chr(0xE4) + "b", "glpat-" + chr(0x200B) + "ab", "\tglpat-ab"],
     ids=["crlf", "lf", "space", "nul", "del", "non-ascii", "zero-width", "tab"],
 )  # fmt: skip
 def test_a_token_that_is_not_printable_ascii_is_malformed_before_anything_is_read(
@@ -713,7 +721,8 @@ def test_a_late_check_of_a_replaced_token_does_not_touch_the_new_one(
     assert owner.get(TOKEN_PATH).json()["last_result"] == "ok"
     with migrated.connect() as conn:
         second = forge_project_tokens.grant(conn, KEY, project)
-    assert second.token == "glpat-the-second-token" and second.set_at != first.set_at
+    assert second.token == "glpat-the-second-token"
+    assert second.generation != first.generation
     # A late check after a removal writes nothing either.
     assert owner.delete(TOKEN_PATH).status_code == 200
     with migrated.begin() as conn:
@@ -870,3 +879,94 @@ def test_deleting_the_account_that_set_an_organisations_token_removes_it(
         account_deletion.delete_account(conn, settings, people["owner2"].id)
     assert stored(migrated) == []
     assert token_events(people["owner"], SHOP)[-1] == {"action": "removed", "by": None}
+
+
+# --- review round 2 (#2610) -------------------------------------------------------------------
+
+
+def test_two_saves_at_the_same_clock_are_still_told_apart(
+    owner: flow.Human, gitlab: GitLab, migrated: Engine
+) -> None:
+    """Every save writes its own generation: a late `rejected` for the first token never marks
+    the second, even when both were saved at the very same moment."""
+    moment = clock.now()
+    clock.set_source(lambda: moment)
+    try:
+        assert put(owner).status_code == 200
+        project = _confirm(migrated, owner.id)
+        with migrated.connect() as conn:
+            first = forge_project_tokens.grant(conn, KEY, project)
+        assert put(owner, "glpat-the-second-token").status_code == 200
+        with migrated.connect() as conn:
+            second = forge_project_tokens.grant(conn, KEY, project)
+            set_at = conn.execute(select(t.forge_project_token.c.set_at)).scalar_one()
+        assert set_at == moment  # the two saves share their time
+        assert second.generation != first.generation
+        with migrated.begin() as conn:
+            assert not forge_project_tokens.checked_again(conn, project.id, first, None)
+        assert owner.get(TOKEN_PATH).json()["last_result"] == "ok"
+    finally:
+        clock.reset()
+
+
+@pytest.mark.parametrize(
+    "later",
+    [
+        read(active=False),
+        read(access_level=10),
+        read(access_level=None),
+        read(scopes=("read_api", "api")),
+        read(scopes=("read_repository",)),
+        read(kind="personal", token_project_id=None),
+    ],
+    ids=["inactive", "guest", "no level", "too broad", "no read_api", "not a project token"],
+)
+def test_a_later_check_records_ok_only_for_a_token_the_hub_would_take_now(
+    owner: flow.Human, gitlab: GitLab, migrated: Engine, later: gitlab_stub.TokenRead
+) -> None:
+    """§17.4.1: a follow-up check judges GitLab's answer as setup does; a token the hub would
+    refuse now is `rejected`, and its expiry and scopes are not taken over."""
+    assert put(owner).status_code == 200
+    project = _confirm(migrated, owner.id)
+    with migrated.connect() as conn:
+        used = forge_project_tokens.grant(conn, KEY, project)
+    before = owner.get(TOKEN_PATH).json()
+    changed_later = replace(later, expires_at=date(2031, 1, 1))
+    with migrated.begin() as conn:
+        assert forge_project_tokens.checked_again(conn, project.id, used, changed_later)
+    after = owner.get(TOKEN_PATH).json()
+    assert after["last_result"] == "rejected"
+    assert (after["expires_at"], after["scopes"]) == (before["expires_at"], before["scopes"])
+    assert _no_grant(migrated, project) == "token_rejected"
+
+
+@pytest.mark.parametrize("change", ["demoted", "removed"])
+def test_a_delete_decides_on_the_membership_as_it_is_under_the_lock(
+    owner: flow.Human,
+    gitlab: GitLab,
+    make_client: ClientFactory,
+    migrated: Engine,
+    monkeypatch: pytest.MonkeyPatch,
+    change: str,
+) -> None:
+    """A co-admin lowered or removed between the route's first read and its lock no longer
+    removes the token: the membership is read again under the lock."""
+    co_admin = flow.human(make_client, migrated, "co-admin")
+    member_id = factory.membership(
+        migrated, project_row(migrated).id, "admin", human_id=co_admin.id
+    )
+    assert put(owner).status_code == 200
+    locking = events.lock_project
+
+    def demote_then_lock(conn: Any, project_id: str) -> Any:
+        # A removal marks the row as no longer active (`active` NULL, the true-or-null marker).
+        values = {"trust": "member"} if change == "demoted" else {"active": None}
+        conn.execute(update(t.membership).where(t.membership.c.id == member_id).values(values))
+        return locking(conn, project_id)
+
+    monkeypatch.setattr(events, "lock_project", demote_then_lock)
+    refused = co_admin.delete(TOKEN_PATH)
+    assert refused.status_code == (403 if change == "demoted" else 404), refused.text
+    monkeypatch.setattr(events, "lock_project", locking)
+    assert len(stored(migrated)) == 1
+    assert [e["action"] for e in token_events(owner)] == ["set"]

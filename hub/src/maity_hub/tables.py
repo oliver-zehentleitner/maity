@@ -3292,6 +3292,9 @@ forge_project_token = Table(
     Column("token_sealed", LargeBinary, nullable=False),
     _ref("set_by", "human.id", nullable=False),
     Column("set_at", UtcDateTime, nullable=False),
+    # A random value written by every save: names the stored token apart from any other, so a
+    # later check's answer lands only on the token it asked about (rekey leaves it alone).
+    Column("generation", String(32), nullable=False),
     Column("checked_at", UtcDateTime, nullable=False),
     Column("expires_at", Date),
     Column("scopes", JSON_VALUE, nullable=False),

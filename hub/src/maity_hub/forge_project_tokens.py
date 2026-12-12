@@ -23,9 +23,9 @@ agent sets or reads it.
 
 from __future__ import annotations
 
+import uuid
 from dataclasses import dataclass
 from dataclasses import field as dataclass_field
-from datetime import datetime
 from typing import Any
 
 from sqlalchemy import Connection, delete, insert, select, update
@@ -248,6 +248,7 @@ def save(
         "token_sealed": secretbox.seal(key, field(project.id), token.encode()),
         "set_by": checked.human_id,
         "set_at": now,
+        "generation": uuid.uuid4().hex,  # unique per save, unlike `set_at` (equal clocks)
         "checked_at": now,
         "expires_at": read.expires_at,
         "scopes": list(read.scopes),
@@ -294,14 +295,14 @@ def changed(
 
 @dataclass(frozen=True)
 class Grant:
-    """The token a GitLab read of the project uses, for the URL it was checked for. `set_at`
-    names the stored row it came from: `checked_again` writes a later check's result only
-    while the row still holds that token (a `PUT` meanwhile sets a new `set_at`). The token
-    is left out of `repr`, so no log or traceback that prints a grant shows it."""
+    """The token a GitLab read of the project uses, for the URL it was checked for.
+    `generation` names the stored token it came from: `checked_again` writes a later check's
+    result only while the row still holds that token (every `PUT` writes a new generation).
+    The token is left out of `repr`, so no log or traceback that prints a grant shows it."""
 
     token: str = dataclass_field(repr=False)
     url: str = ""
-    set_at: datetime | None = None
+    generation: str = ""
 
 
 def grant(conn: Connection, key: bytes | None, project: Any) -> Grant:
@@ -321,7 +322,7 @@ def grant(conn: Connection, key: bytes | None, project: Any) -> Grant:
         raise NoGrant("no_grant")
     if row.last_result == "rejected":
         raise NoGrant("token_rejected")
-    return Grant(opened.decode(), row.url, row.set_at)
+    return Grant(opened.decode(), row.url, row.generation)
 
 
 class NoGrant(Exception):
@@ -333,21 +334,33 @@ class NoGrant(Exception):
 def checked_again(
     conn: Connection, project_id: str, used: Grant, read: gitlab_stub.TokenRead | None
 ) -> bool:
-    """What a later check of the token `used` found: `expires_at` and `scopes` as GitLab names
-    them now, `ok`; or, with no `read`, GitLab refused the token, `rejected` (§17.4.1).
+    """Record what a later check of the token `used` found (§17.4.1), for the reader that
+    checks a stored token again (card 4).
 
-    Written only while the row still holds that token, by its `set_at`, in one conditional
+    The reader passes GitLab's answer as `read`, or None when GitLab refused the token
+    (`TokenRefusedError`: wrong, revoked, expired). A `read` is judged as at setup (`judge`):
+    only a token the hub would take now is `ok`, with its `expires_at` and `scopes` as GitLab
+    names them; one it would refuse (inactive, no longer this project's, a scope beside
+    `read_api`, a role below Reporter or unknown) is `rejected`, and so is a refusal. A
+    rejected check leaves `expires_at` and `scopes` as they were: they describe the token the
+    hub took, never one it refuses. `rejected` makes every read answer `token_rejected` until
+    the owner sets a token again. A reader that could not reach GitLab records nothing.
+
+    Written only while the row still holds that token, by its `generation`, in one conditional
     update: a token replaced or removed while GitLab was asked keeps its own state, so a late
     `rejected` for the old token never marks the new one. False when nothing was written."""
-    values: dict[str, Any] = {"checked_at": clock.now()}
-    if read is None:
-        values["last_result"] = "rejected"
-    else:
-        values.update(expires_at=read.expires_at, scopes=list(read.scopes), last_result="ok")
+    values: dict[str, Any] = {"checked_at": clock.now(), "last_result": "rejected"}
+    if read is not None:
+        try:
+            judge(read)
+        except ApiError:
+            pass  # the hub would not take it now: `rejected`
+        else:
+            values.update(expires_at=read.expires_at, scopes=list(read.scopes), last_result="ok")
     c = t.forge_project_token.c
     written = conn.execute(
         update(t.forge_project_token)
-        .where(c.project_id == project_id, c.set_at == used.set_at)
+        .where(c.project_id == project_id, c.generation == used.generation)
         .values(values)
     ).rowcount
     return bool(written)
