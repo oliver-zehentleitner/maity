@@ -426,6 +426,44 @@ def test_an_episode_that_ends_at_twenty_minutes_wakes_nobody(
     assert _read(s, boss) == ["member_not_listening", "member_not_listening"]
 
 
+def test_an_episode_opened_overdue_escalates_at_once_though_it_is_read_before_the_next_sweep(
+    setup: Setup, make_client: ClientFactory
+) -> None:
+    """Review round 1: the first sweep that sees the episode comes late (minute 35, the
+    episode's 30 minutes already past), and the agent reads before the next one. The pass
+    that opens the episode escalates it, start first: the boss is woken once."""
+    s = setup
+    boss = _boss(s, make_client)
+    s.message()
+    s.at(35)
+    s.sweep()
+    [started] = s.events()
+    [escalated] = _escalations(s)
+    assert started.seq < escalated.seq
+    assert escalated.payload["since"] == started.payload["since"]
+    s.agent.get(f"{BASE}/events", params={"after": _cursor(s), "wait": 0})
+    s.at(36)
+    s.sweep()
+    assert [e.payload["ended"] for e in s.events()] == [False, True]
+    assert len(_escalations(s)) == 1
+    assert _woken(s, boss) == [ESCALATED]
+
+
+def test_an_episode_opened_overdue_and_still_open_escalates_once(
+    setup: Setup, make_client: ClientFactory
+) -> None:
+    s = setup
+    boss = _boss(s, make_client)
+    s.message()
+    s.at(35)
+    s.sweep()
+    s.at(36)
+    s.sweep()
+    assert [e.payload["ended"] for e in s.events()] == [False]
+    assert len(_escalations(s)) == 1
+    assert _woken(s, boss) == [ESCALATED]
+
+
 def test_a_later_episode_of_the_same_session_is_escalated_again(
     setup: Setup, make_client: ClientFactory
 ) -> None:

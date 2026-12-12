@@ -234,11 +234,25 @@ def _announce(
 
 def _escalate(conn: Connection, member: Any, credential: Any, session: Any) -> None:
     """The open episode's second event, once, when it reaches `ESCALATE` (§5.3): it wakes the
-    member the agent reports to; the audience is the start's. Under the project's lock, the
-    episode's mark is read and written in one transaction, so a later pass, a restart or
-    another replica's worker writes none."""
+    member the agent reports to; the audience is the start's. Called for an episode that stays
+    open and in the pass that opens one, which may already be due when the first sweep that
+    sees it comes late. Under the project's lock, the episode's mark is set in the transaction
+    that writes the event, so a later pass, a restart or another replica's worker writes none;
+    the mark is set only where it is still unset, and the event written only when that set
+    it, so a caller without the lock writes none twice either."""
     since = session.not_listening_since
     if session.not_listening_escalated_at is not None or clock.now() < since - WAIT + ESCALATE:
+        return
+    p = t.agent_session_project
+    marked = conn.execute(
+        update(p)
+        .where(
+            _position(session.id, session.membership_id),
+            p.c.not_listening_escalated_at.is_(None),
+        )
+        .values(not_listening_escalated_at=clock.now())
+    )
+    if marked.rowcount != 1:
         return
     emit(
         conn,
@@ -247,11 +261,6 @@ def _escalate(conn: Connection, member: Any, credential: Any, session: Any) -> N
         audience_of(conn, member),
         _payload(member, credential, session, since),
         subject=("member", member.agent_id),
-    )
-    conn.execute(
-        update(t.agent_session_project)
-        .where(_position(session.id, session.membership_id))
-        .values(not_listening_escalated_at=clock.now())
     )
 
 
@@ -362,14 +371,22 @@ def _check(engine: Engine, session_id: str, membership_id: int) -> None:
         if oldest is None or oldest.at > now - WAIT:
             return
         since = max(oldest.at, called_at) + WAIT
-        # No request of its own: the owner hears of it through the digest (§5.3).
+        # No request of its own: the owner hears of it through the digest (§5.3). The mark of
+        # an escalation is cleared too, should an earlier episode's end have left it.
         conn.execute(
             update(t.agent_session_project)
             .where(_position(session.id, membership_id))
-            .values(not_listening_since=since, not_listening_seq=oldest.seq)
+            .values(
+                not_listening_since=since,
+                not_listening_seq=oldest.seq,
+                not_listening_escalated_at=None,
+            )
         )
         refreshed = _session_in(conn, session_id, membership_id)
         _announce(conn, member, credential, refreshed, since, ended=False)
+        # A first sweep that comes late may find the episode due already: escalated in the
+        # same pass, after its start, or a read before the next pass would lose the wake.
+        _escalate(conn, member, credential, refreshed)
         # The same episode, to the same member: a holder that stops (§6.5).
         from maity_hub import holder_stalled
 

@@ -216,9 +216,11 @@ nor the end of `member_not_listening` wakes anybody (`NON_WAKING`); an
 episode still open 30 minutes after the session stopped listening writes
 `member_not_listening_escalated` once, which wakes only an agent the
 event names by `member:`, the reports-to. A fourth column on the episode,
-`not_listening_escalated_at`, keeps it to once: read and set under the
-project's lock in the pass that writes the event, cleared with the
-episode's other columns at its end.
+`not_listening_escalated_at`, keeps it to once: set under the project's
+lock, only where still unset, in the pass that writes the event, and
+cleared at the episode's end and its start. The pass that starts an
+episode checks it too, since a late first sweep may find it due already
+and a read before the next pass would end it unwoken.
 
 A resume counts as a call for events through the fallback `session.events_at or
 session.started_at` (`not_listening.py`): a resume sets `events_at` to its own moment, and a
