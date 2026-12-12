@@ -86,6 +86,7 @@ NOT_LISTS = {
     "/projects/{}/{}/contribution": "what the project allows; `outside_roles`: the policy's own",
     "/projects/{}/{}/conversations/{}": "one chat; `participants`: its own",
     "/projects/{}/{}/events/{}": "one event",
+    "/projects/{}/{}/forge/token": "a setting; `scopes`: the token's own, as GitLab named them",
     "/projects/{}/{}/forge/webhook": "a setting",
     "/projects/{}/{}/jour-fixe/rounds/{}": "one round",
     "/projects/{}/{}/keep-the-why": "the project's Keep the Why state, read from a stored export",
@@ -129,6 +130,7 @@ LIST_KEYS: dict[str, set[str]] = {
     "/projects/{}/{}": {"aliases"},
     "/projects/{}/{}/contribution": {"outside_roles"},
     "/projects/{}/{}/conversations/{}": {"participants"},
+    "/projects/{}/{}/forge/token": {"scopes"},
     "/projects/{}/{}/members/{}": {
         "aliases",
         "areas",
