@@ -8704,8 +8704,8 @@ does not use `repository.url`. `github.example.com` is
 (`git.corp.example`) is `other`, with the repository link, until the
 project admin sets its kind (above), again for the links only.
 Deriving the kind never requests the host. Reading a GitLab repository
-whose host the operator lists is §17.4.1 (its probe reads built, its
-webhook and merge scan not yet).
+whose host the operator lists is §17.4.1 (its probe reads, its webhook
+and its merge scan built).
 
 `required_check` names the one check that says a commit is good to
 merge or deploy (`ci-ok` in the example, as in Maity's own CI,
@@ -33013,8 +33013,8 @@ at arbitrary or internal hosts.
   as written (`secret: false`, `admin: null`); it is set only in the
   environment.
 - **What reads a listed host.** A host listed with kind `gitlab` is
-  read by the probe for a GitLab project with its project token
-  (§17.4.1; its webhook and merge scan are not built yet). A host of
+  read by the probe, its merge scan included, for a GitLab project with
+  its project token (§17.4.1). A host of
   another kind is not read until that forge's own reads are built: for
   it the list changes no behaviour beyond being parsed, checked and
   listed here, and the reason a refused read gives. A host that is
@@ -33361,16 +33361,16 @@ Built so far (card tsk-cwg5rt6v672y): the probe's reads with that token,
 `?commit=`; a card's report as "What a card shows (§6.6)" has it, with
 `mismatch`, "PR merged", `task_merged` and `merged_closes`; the
 repository's visibility for §16.9; `probe_via` and `probe_configured`.
-Not built yet: the merge scan and `merge.public`, the deploy read, the
-card links and the CLI's GitLab URLs, below.
+Not built yet: the card links and the CLI's GitLab URLs, below.
+
+Built so far (card tsk-qqrdw7v42fzb): the merge scan, below, with
+`merge.public`, and the deploy read of a `Deployment Hook`.
 
 Built so far: the webhook's intake (card tsk-4zw3fqw1jn2r), below, from
 the headers to the event table, with the grant decided by that token
-store. Of the reads it queues, a card's report read again (a merge
-request's `merge`, `close` or `update` that a report names) is answered
-by the probe's GitLab reads, which ask the grant again before every
-request whatever the intake decided; the merge and deploy reads wait for
-the merge scan.
+store. Every read it queues (a card's report read again, the merge scan,
+the deploy read) is answered by the probe's GitLab reads, which ask the
+grant again before every request whatever the intake decided.
 
 Built so far: the dashboard's part (card tsk-vffy49mqysw6), below: the
 token form with `expires_at` and its warning, the webhook view's GitLab
@@ -33558,8 +33558,8 @@ GitLab issue URL as `kind: issue` stays `invalid` (`not_a_forge_url`,
 
 **Visibility (§11.4, §16.9).** Only GitLab's `public` counts as public;
 `internal` and `private` do not, since `internal` still needs a sign-in
-on that GitLab. That answer sets `merge.public` (§17.2; with the merge
-scan, not built yet) and the repository visibility of §16.9, so a
+on that GitLab. That answer sets `merge.public` (§17.2) and the repository
+visibility of §16.9, so a
 private or internal project never reaches a page without sign-in. It
 is read with the project's token on the probe's rounds, for a project
 with a public page; a project without its token, a refusal (a token

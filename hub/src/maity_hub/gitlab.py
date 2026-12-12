@@ -57,6 +57,11 @@ class NoSuchRef(Exception):
     """A ref or a commit that cannot name one (empty, `.` or `..`): nothing is sent for it."""
 
 
+class FileTooLarge(Exception):
+    """A raw file GitLab answered with more bytes than the read's cap (`raw_file`): the file is
+    there, and the hub does not read it (§17.3, a contract file over 1 MiB)."""
+
+
 def listed(host: str, hosts: Iterable[tuple[str, str]]) -> bool:
     """Whether `host` is on the operator's read list with kind `gitlab` (§16.14)."""
     return any(name == host and kind == KIND for name, kind in hosts)
@@ -157,14 +162,20 @@ class GitLab:
     # --- the one transport ------------------------------------------------------------------
 
     def _send(
-        self, endpoint: str, query: dict[str, Any] | None = None, *, project_read: bool = True
+        self,
+        endpoint: str,
+        query: dict[str, Any] | None = None,
+        *,
+        project_read: bool = True,
+        raw_cap: int | None = None,
     ) -> tuple[Any, Any] | None:
         """(the answer's JSON, its headers) of `GET https://{host}/api/v4{endpoint}`, or None
         for a 404. No redirect is followed. One to `https` on the same host, on a read of the
         project or below it (`project_read`), is the project moved (§11.4): `repository_moved`.
         Any other redirect (another host, scheme or port, no `Location`, or on a read that is
         no project's, such as a sign-in page in front of `/personal_access_tokens/self`) is
-        GitLab not answering."""
+        GitLab not answering. With `raw_cap`, the body's bytes as they came instead of JSON,
+        at most `raw_cap` of them: a successful answer with more is `FileTooLarge`."""
         url = f"https://{self.host}{API}{endpoint}"
         if query:
             url += "?" + urllib.parse.urlencode(query)
@@ -186,9 +197,9 @@ class GitLab:
             try:
                 answer = outbound.read(
                     url,
-                    cap=ANSWER_CAP,
+                    cap=ANSWER_CAP if raw_cap is None else raw_cap,
                     headers={
-                        "Accept": "application/json",
+                        "Accept": "application/json" if raw_cap is None else "*/*",
                         "Accept-Encoding": "identity",
                         "PRIVATE-TOKEN": self._token,
                     },
@@ -207,6 +218,12 @@ class GitLab:
                     noted = True
                     if limited:
                         raise self._refusal(status, limited) from None
+                    if (
+                        raw_cap is not None
+                        and refused.reason == "too_large"
+                        and 200 <= status < 300
+                    ):
+                        raise FileTooLarge from None  # the file is there, over the cap
                 raise forge.ForgeUnavailableError(
                     f"the forge did not answer: {refused.reason}"
                 ) from None
@@ -220,6 +237,8 @@ class GitLab:
             return None
         if not 200 <= answer.status < 300:
             raise self._refusal(answer.status, limited)
+        if raw_cap is not None:
+            return answer.body, headers
         try:
             return json.loads(answer.body), headers
         except ValueError:
@@ -395,8 +414,13 @@ class GitLab:
         self, target: str, since: datetime, page: int = 1
     ) -> tuple[list[dict[str, Any]], int | None]:
         """One page of the merge requests merged into `target` and updated since `since`,
-        oldest update first, and the next page's number. `since` must name its zone (sent in
-        UTC, so a GitLab in another zone reads the same moment); `page` counts from 1."""
+        newest update first, and the next page's number. `since` must name its zone (sent in
+        UTC, so a GitLab in another zone reads the same moment); `page` counts from 1.
+
+        Newest first, as the GitHub scan reads (`forge.Forge.merged_pulls`): a merge request
+        updated while a scan pages on moves to the front, so the pages behind it shift back
+        and one is read twice (the dedupe key keeps it one item), never skipped. Oldest first,
+        a move to the end would shift a merge request not yet read onto a page already read."""
         if since.tzinfo is None or since.utcoffset() is None:
             raise ValueError("since must be a time with a zone")
         if page < 1:
@@ -409,13 +433,41 @@ class GitLab:
                 "target_branch": target,
                 "updated_after": since.astimezone(UTC).isoformat(),
                 "order_by": "updated_at",
-                "sort": "asc",
+                "sort": "desc",
             },
             page,
         )
         if answer is None and page > 1:
             raise forge.ForgeUnavailableError("the forge's list ended without a last page")
         return answer if answer is not None else ([], None)
+
+    def merge_request_diffs(
+        self, iid: int, page: int = 1
+    ) -> tuple[list[dict[str, Any]], int | None] | None:
+        """One page of a merge request's changed files with their diffs, in GitLab's order,
+        and the next page's number; None when GitLab has no such merge request (or no list of
+        its diffs, an older GitLab). A 404 after the first page is no answer."""
+        self.project()
+        answer = self._page(self._in_project(f"/merge_requests/{int(iid)}/diffs"), {}, page)
+        if answer is None and page > 1:
+            raise forge.ForgeUnavailableError("the forge's list ended without a last page")
+        return answer
+
+    def raw_file(self, path: str, ref: str, cap: int) -> bytes | None:
+        """The file at `path` in the commit `ref`, its bytes as stored; None when GitLab has
+        none there, or for a path or ref that cannot name one (nothing is sent). More than
+        `cap` bytes is `FileTooLarge`."""
+        try:
+            rest = f"/repository/files/{_quoted(path)}/raw"
+            _quoted(ref)
+        except NoSuchRef:
+            return None
+        self.project()  # the moved check first, as every read below the project
+        found = self._send(self._in_project(rest), {"ref": ref}, raw_cap=cap)
+        if found is None:
+            return None
+        body: bytes = found[0]
+        return body
 
     def token_self(self) -> dict[str, Any] | None:
         """What GitLab says about the token itself (its scopes, its expiry), for the check

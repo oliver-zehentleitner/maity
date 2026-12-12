@@ -1015,6 +1015,9 @@ class Merge:
     contract: dict[str, set[str] | None] = field(default_factory=dict)
     # Whether the read found the repository public, whichever source read it (§11.4).
     public: bool = False
+    # How the text names it: `#<n>` a pull request, `!<n>` a GitLab merge request, since
+    # `#<n>` is an issue there (§17.4.1). The dedupe key and the subject keep the number.
+    sign: str = "#"
 
 
 def write_merge(
@@ -1087,7 +1090,7 @@ def write_merge(
     touches = ", ".join(areas) or "no area"
     title = _forge_quoted(merge.title)
     by = f" by {merge.author}" if merge.author else ""
-    text = f"#{merge.number} {title}{by} — merged into {merge.base}; touches {touches}"
+    text = f"{merge.sign}{merge.number} {title}{by} — merged into {merge.base}; touches {touches}"
     for f in touched:
         secs = merge.contract[f]
         text += (

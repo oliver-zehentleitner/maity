@@ -387,8 +387,10 @@ in short (`docs/api.md` §16.14, §17.4.1):
 - Known limits: a GitLab under a path prefix (`https://host/gitlab/…`) and
   one with a certificate from an internal CA are not read
   (`probe_unavailable`).
-- Not built yet: reading merge requests, the merges in the ticker and the
-  deploys. Today the hub keeps the token and takes the webhook's deliveries.
+- With the token the hub reads the merge requests a card reports, announces
+  the merges into the default branch in the ticker (a merge request as
+  `!<n>`) and a successful deployment the webhook names. Not built yet:
+  GitLab merge request URLs as card links and in the CLI.
 
 ## Develop
 

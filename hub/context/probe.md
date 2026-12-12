@@ -1247,7 +1247,7 @@ the state is what the forge said, the reason is the hub's reading of it, and the
 
 **Id:** 89993a7e-577e-4669-839d-025d09bfb538
 **Type:** decision
-**Status:** active
+**Status:** needs-review
 **Evidence:** inferred
 **Source:** card tsk-cwg5rt6v672y (GitLab 4/8), 2026-12-12; the card names `forge_access.py` as the place of `owner_token` for GitLab; the shape is the coder's choice; contract `docs/api.md` §17.4.1 "What the probe reads", "What stays GitHub's"; `hub/tests/test_gitlab_probe.py` (`test_a_gitlab_projects_reader_refuses_every_github_read`, `test_the_projects_source_is_its_token_while_set`)
 **Revisit when:** a GitLab read is added outside the probe (the merge scan, the webhook's reads, card links), or `forge.Forge` gains a read that does not start from `_get`, `_call` or `refused`
@@ -1488,3 +1488,45 @@ ending the round for all would let one self-managed GitLab stop `task_merged` an
   of that host, every round.
 - Leaving out the whole host also for a spent budget: one project's token would stop its
   neighbours, whose tokens are their own.
+
+## A GitLab project's merges and deploys run through GitHub's scan, read by its reader under `forge.Forge`'s names
+
+**Id:** 2e8dd054-68e7-4f94-962c-d3dc64d20332
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-qqrdw7v42fzb (GitLab 6/8), 2026-12-12: "Follow the GitHub merge scan in probe.py/ticker.py as the model; reuse shared helpers rather than duplicating"; the shape is the coder's; contract `docs/api.md` §17.4 "The probe", §17.4.1 "The merge scan", the event table's `Deployment Hook`; `hub/tests/test_gitlab_merge_scan.py` (`test_a_merged_merge_request_is_announced_as_the_contract_says`, `test_a_gitlab_scan_that_fails_ends_only_its_own_part_of_the_round`, `test_a_deployment_hook_queues_the_read_and_a_success_is_announced`)
+**Revisit when:** GitLab's scan needs a read with no counterpart on GitHub beyond the diff's base, or a third forge gets a merge scan
+**See:** probe.md#a-gitlab-projects-reads-ride-on-its-source-choice-as-a-reader-of-their-own-and-every-github-read-refuses-it — 89993a7e-577e-4669-839d-025d09bfb538 — as of 2026-12-12
+**See:** probe.md#a-gitlab-host-that-does-not-answer-leaves-only-its-own-projects-out-of-a-sweeps-round — f0bb34e7-bbef-453a-ba9f-c54cf310f6df — as of 2026-12-12
+
+`gitlab_probe.Reader` answers `merged_pulls`, `pull_files`, `file_at` and `deployment` with
+the names, arguments and shapes of `forge.Forge`'s, and `probe.announce_merges`,
+`announce_deploy` and `merge_sweep` ask `Forge.probes` instead of `configured_for` and read
+through `fg.gitlab or fg`. Everything else of the scan is the one code path both forges
+take: the cursor (`merges_since`, `scanned_until`, `resume_page`), the one-hour rule before
+the files are read and again at the write, the stale check under the project lock, the
+dedupe key, `write_merge`'s audience and contract sections. What differs is named where it
+differs: the item's sign (`ticker.Merge.sign`, `!` for GitLab), the diff's base read from
+the merge request for a contract file only (`Reader.merge_base`), and a deploy's `log_url`
+kept only on the project's host (`forge_webhook.gitlab_log_url`). Card 7's queued jobs
+(`merges_now`, `deploy_now`) needed no change: the worker already called these two
+functions, which now read GitLab. In `merge_sweep` a GitLab scan that is not answered
+leaves out only its project (a spent budget) or its host's projects, as `sweep` does.
+
+`announce_deploy` now also writes nothing when the project's `repository.url` changed while
+the deployment was read, as `announce_merges` already refused; it applies to GitHub too.
+
+**Reason:** one scan keeps the cursor, the hour and the dedupe the same for both forges,
+which the contract states once ("under the same 1-hour rule", "follow §17.3"); every read
+still goes through the `Reader`, so the grant is asked before each request and a 401 marks
+the token sent. The deploy's repository check closes the window in which a deployment read
+for one repository would be announced in a project that now names another.
+
+**Rejected alternatives:**
+- A GitLab merge scan of its own beside `announce_merges`: a second copy of the cursor,
+  the hour and the stale check, which would drift.
+- Making `configured_for` true for GitLab: every GitHub-only read would then run for it
+  (89993a7e).
+- Ending the merge round on any GitLab failure, as before for GitHub: one self-managed
+  GitLab down would stop every project's merges each round.

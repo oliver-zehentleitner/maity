@@ -837,7 +837,7 @@ def sweep(engine: Engine, fg: forge.Forge, stop: worker_runs.Stopping | None = N
         "visibility",
     )
     # A GitLab project with its token too (§17.4.1): its reports and its release. Its links
-    # stay GitHub's (`links.observe` reads none off GitHub), and so does the merge scan below.
+    # stay GitHub's (`links.observe` reads none off GitHub); its merges are `merge_sweep`'s.
     observable: set[str] = set()
     # A GitLab project's host: each is a forge of its own, and each project reads with its
     # own token and budget, so one that does not answer stops only itself (a spent budget)
@@ -936,22 +936,28 @@ def announce_merges(
     rounds stop there. Nothing behind the bound is lost, and rounds stay short.
 
     A webhook delivery's id goes only on the merge it named (`named_pr`); every other merge
-    the same scan finds is the probe's own observation."""
+    the same scan finds is the probe's own observation.
+
+    A GitLab project with its token (§17.4.1) is scanned the same way through its reader
+    (`gitlab_probe.Reader`, the same names and shapes), which asks the grant again before
+    every request; its item names the merge request `!<n>`."""
     with engine.connect() as conn:
         project = conn.execute(select(t.project).where(t.project.c.id == project_id)).one()
         scan = ticker.merge_scan(conn, project_id)
     conf = ticker.settings(project)
     fg = fg.for_project(project.id)
-    if not conf["enabled"] or scan is None or not fg.configured_for(project.repository_url):
+    if not conf["enabled"] or scan is None or not fg.probes(project.repository_url):
         return 0
+    gitlab: Reader | None = fg.gitlab
+    source: forge.Forge | Reader = gitlab or fg
     since = scan.merges_since
     lower = max(since, scan.scanned_until) if scan.scanned_until else since
     going_on = scan.resume_page is not None
     started = scan.round_started if going_on else clock.now()
-    repository = forge.repository_of(project.repository_url)
+    repository = _repository(project, gitlab)
     base = project.repository_default_branch or "main"
     # Admitted by their update after `lower`, merged after the switch-on (forge.merged_pulls).
-    found, next_page = fg.merged_pulls(
+    found, next_page = source.merged_pulls(
         repository, base, lower, start=scan.resume_page or 1, merged_after=since
     )
     if next_page is not None:
@@ -972,13 +978,22 @@ def announce_merges(
         # the forge is not read for it. The round still ends in scan_done below.
         if ticker.missed_merge_too_old(pr["merged_at"], clock.now()):
             continue
-        files, truncated = fg.pull_files(repository, pr["number"])
+        files, truncated = source.pull_files(repository, pr["number"])
         contract: dict[str, set[str] | None] = {}
         for f in files:
             # A renamed contract file is still a change of the contract (§17.3).
             named = [n for n in (f["path"], f["previous"]) if n in conf["contract_files"]]
-            if named:
-                contract[named[0]] = _contract_sections(fg, repository, pr, f)
+            if not named:
+                continue
+            if gitlab is not None and pr["base_sha"] is None and f["patch"] is not None:
+                # GitLab's list names no base: the merge request's own diff base, read only
+                # for a merge that touches the contract. Without one, the deleted lines have
+                # no file to be read in, so the sections are unknown (§17.3), never fewer.
+                pr = {**pr, "base_sha": gitlab.merge_base(pr["number"])}
+                if pr["base_sha"] is None:
+                    contract[named[0]] = None
+                    continue
+            contract[named[0]] = _contract_sections(source, repository, pr, f)
         merge = ticker.Merge(
             number=pr["number"],
             title=pr["title"],
@@ -993,6 +1008,7 @@ def announce_merges(
             paths_truncated=truncated,
             contract=contract,
             public=pr.get("public") is True,
+            sign="!" if gitlab is not None else "#",
         )
         with transaction(engine) as conn:
             lock_project(conn, project_id)
@@ -1026,24 +1042,39 @@ def announce_deploy(
     engine: Engine, fg: forge.Forge, project_id: str, deployment_id: int, delivery: str | None
 ) -> bool:
     """§17.4: a `deployment_status` delivery is a trigger, never a fact: the deployment and
-    its latest status are read from the forge, and only a successful one is announced."""
+    its latest status are read from the forge, and only a successful one is announced.
+
+    A GitLab `Deployment Hook` (§17.4.1) reads the deployment through the project's reader,
+    the grant asked again before every request; its `log_url`, the job's page, is kept only
+    on the project's own host (`forge_webhook.gitlab_log_url`)."""
+    from maity_hub import forge_webhook  # the webhook's module is the app's, loaded late
+
     with engine.connect() as conn:
         project = conn.execute(select(t.project).where(t.project.c.id == project_id)).one()
     fg = fg.for_project(project.id)
-    if not ticker.settings(project)["enabled"] or not fg.configured_for(project.repository_url):
+    if not ticker.settings(project)["enabled"] or not fg.probes(project.repository_url):
         return False
-    found = fg.deployment(forge.repository_of(project.repository_url), deployment_id)
+    gitlab: Reader | None = fg.gitlab
+    found = (gitlab or fg).deployment(_repository(project, gitlab), deployment_id)
     if found is None or found["state"] != "success" or not found["environment"] or not found["sha"]:
         return False
+    if gitlab is not None:
+        found = {
+            **found,
+            "log_url": forge_webhook.gitlab_log_url(found["log_url"], project.repository_url),
+        }
     with transaction(engine) as conn:
         current = conn.execute(select(t.project).where(t.project.c.id == project_id)).one()
-        if not ticker.settings(current)["enabled"]:
-            return False
+        if (
+            not ticker.settings(current)["enabled"]
+            or current.repository_url != project.repository_url
+        ):
+            return False  # switched off, or another repository, while the forge was asked
         return ticker.write_deploy(conn, current, found, delivery) is not None
 
 
 def _contract_sections(
-    fg: forge.Forge, repository: str, pr: dict[str, Any], changed: dict[str, Any]
+    fg: forge.Forge | Reader, repository: str, pr: dict[str, Any], changed: dict[str, Any]
 ) -> set[str] | None:
     """The touched sections of one contract file, or None when the hub cannot tell (a file
     over 1 MiB, a diff without its patch, §17.3)."""
@@ -1074,7 +1105,10 @@ def _contract_sections(
 
 
 def merge_sweep(engine: Engine, fg: forge.Forge, stop: worker_runs.Stopping | None = None) -> None:
-    """Every project with the ticker on and an observable repository (§17.4)."""
+    """Every project with the ticker on and an observable repository (§17.4), a GitLab project
+    with its token included (§17.4.1). A scan the forge does not answer ends the round on
+    GitHub, whose one source serves every project; on GitLab it leaves out only that project
+    (its token's budget spent) or its host's projects (anything else), as in `sweep`."""
     with engine.connect() as conn:
         rows = conn.execute(
             select(t.project.c.id, t.project.c.repository_url).where(
@@ -1082,14 +1116,24 @@ def merge_sweep(engine: Engine, fg: forge.Forge, stop: worker_runs.Stopping | No
             )
         ).all()
     not_covered: set[str] = set()
+    down: set[str] = set()  # GitLab hosts that did not answer this round
     for row in _rotated(sorted(rows, key=lambda r: r.id), "merges"):
         if stop is not None and stop.is_set():
             return
-        if (
-            fg.for_project(row.id).configured_for(row.repository_url)
-            and _covered(not_covered, row.id, announce_merges, engine, fg, row.id) is False
-        ):
+        chosen = fg.for_project(row.id)
+        if not chosen.probes(row.repository_url):
+            continue
+        host = chosen.gitlab.host if chosen.gitlab is not None else None
+        if host is not None and host in down:
+            continue
+        failed: list[forge.ForgeUnavailableError] = []
+        answered = _covered(not_covered, row.id, announce_merges, engine, fg, row.id, failed=failed)
+        if answered is not False:
+            continue
+        if host is None:
             return
+        if not (failed and failed[0].rate_limited):
+            down.add(host)
 
 
 def observe_links(engine: Engine, fg: forge.Forge, project_id: str) -> int:

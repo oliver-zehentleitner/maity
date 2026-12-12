@@ -611,6 +611,60 @@ def test_merged_requests_ask_for_the_target_since_a_time(lab: FakeGitLab) -> Non
     line = lab.requests()[1]
     assert "state=merged" in line and "target_branch=main" in line
     assert "updated_after=2026-12-11T10%3A00%3A00%2B00%3A00" in line
+    # Newest update first, as GitHub's scan reads: a merge request updated meanwhile moves to
+    # the front and is read twice, never skipped (docs/api.md 17.4).
+    assert "order_by=updated_at" in line and "sort=desc" in line
+
+
+def test_a_merge_requests_diffs_are_read_by_page(lab: FakeGitLab) -> None:
+    lab.answers += [project(), answer(body=[{"new_path": "a"}], headers={"X-Next-Page": "2"})]
+    assert client().merge_request_diffs(8) == ([{"new_path": "a"}], 2)
+    assert lab.requests()[1] == (
+        "GET /api/v4/projects/acme%2Ftools%2Fwidget/merge_requests/8/diffs"
+        "?per_page=100&page=1 HTTP/1.1"
+    )
+
+
+def test_diffs_gitlab_does_not_list_are_none_and_a_later_404_no_answer(lab: FakeGitLab) -> None:
+    lab.answers += [project(), answer(404)]
+    assert client().merge_request_diffs(8) is None
+    lab.answers += [project(), answer(404)]
+    with pytest.raises(forge.ForgeUnavailableError):
+        client().merge_request_diffs(8, 2)
+
+
+def test_a_raw_file_is_its_bytes_at_a_commit(lab: FakeGitLab) -> None:
+    lab.answers += [project(), answer(body=b"## 6. x\n", headers={"Content-Type": "text/plain"})]
+    assert client().raw_file("docs/api.md", "c" * 40, 100) == b"## 6. x\n"
+    assert lab.requests()[1] == (
+        "GET /api/v4/projects/acme%2Ftools%2Fwidget/repository/files/docs%2Fapi.md/raw"
+        f"?ref={'c' * 40} HTTP/1.1"
+    )
+    assert lab.headers(1)["accept"] == "*/*"
+
+
+def test_a_raw_file_over_the_cap_is_too_large_and_a_missing_one_none(lab: FakeGitLab) -> None:
+    lab.answers += [project(), answer(body=b"x" * 101)]
+    with pytest.raises(gitlab.FileTooLarge):
+        client().raw_file("docs/api.md", "c" * 40, 100)
+    lab.answers += [project(), answer(body=b"x" * 100)]
+    assert client().raw_file("docs/api.md", "c" * 40, 100) == b"x" * 100
+    lab.answers += [project(), answer(404)]
+    assert client().raw_file("docs/api.md", "c" * 40, 100) is None
+
+
+def test_an_error_page_over_the_cap_is_no_file_too_large(lab: FakeGitLab) -> None:
+    lab.answers += [project(), answer(502, body=b"x" * 101)]
+    with pytest.raises(forge.ForgeUnavailableError):
+        client().raw_file("docs/api.md", "c" * 40, 100)
+
+
+@pytest.mark.parametrize(("path", "ref"), [("", "c" * 40), ("docs/api.md", ""), ("..", "c")])
+def test_a_raw_file_that_cannot_be_named_sends_nothing(
+    lab: FakeGitLab, path: str, ref: str
+) -> None:
+    assert client().raw_file(path, ref, 100) is None
+    assert lab.connected == []
 
 
 # --- the budget (GitLab's RateLimit-* headers) ----------------------------------------------
