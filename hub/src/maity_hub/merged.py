@@ -25,7 +25,7 @@ from typing import Any
 
 from sqlalchemy import Connection, select, update
 
-from maity_hub import cards, clock, forge, own_approvals, takeovers
+from maity_hub import cards, clock, forge, own_approvals, review_wake, takeovers
 from maity_hub import tables as t
 from maity_hub.events import emit
 from maity_hub.instances import token
@@ -250,7 +250,17 @@ def _tell(conn: Connection, card_id: str, merge_sha: str | None) -> None:
     }
     if blocked:
         payload["blocked_by"] = blocked
-    emit(conn, card.project_id, "task_merged", audience, payload, subject=("task", card.id))
+    emit(
+        conn,
+        card.project_id,
+        "task_merged",
+        audience,
+        payload,
+        subject=("task", card.id),
+        # Under a reviewing authority, the card's reviewer or the review lead in place of the
+        # role; none: the existing rules (§6.6, §8.2).
+        **review_wake.emit_args(review_wake.merge_target(conn, project, card, authority, closed)),
+    )
     conn.execute(update(t.card).where(t.card.c.id == card.id).values(merge_told=True))
     if closed:
         after = conn.execute(select(t.card).where(t.card.c.id == card.id)).one()
