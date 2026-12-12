@@ -10,6 +10,14 @@ tells nobody whether a project exists or has a secret.
 
 The body is a trigger, never a fact: a `pull_request` closed or a `deployment_status`
 queues a read by the probe worker, which announces what the forge itself says.
+
+GitLab (§17.4.1) delivers on the same route, told apart by its headers alone: one
+`X-Gitlab-Token`, which is the secret itself, and no `X-Hub-Signature-256`. A verified
+delivery for a project the hub does not read as that delivery's forge is `409
+probe_not_configured` before its body is parsed; a GitLab delivery whose body names
+another project is ignored. What a GitLab delivery queues goes through the same worker
+jobs as GitHub's (`merges_now`, `deploy_now`, `report_stored`): the probe's GitLab reads
+answer them once they are built.
 """
 
 from __future__ import annotations
@@ -20,7 +28,7 @@ import json
 import logging
 import re
 import secrets
-from typing import Any
+from typing import Any, TypeGuard
 
 from sqlalchemy import Connection, Engine, delete, insert, select, update
 from starlette.concurrency import run_in_threadpool
@@ -28,7 +36,16 @@ from starlette.responses import JSONResponse
 from starlette.types import Receive, Scope, Send
 
 from maity_hub import body as body_reader
-from maity_hub import clock, events, namespace, secretbox, ticker
+from maity_hub import (
+    cards,
+    clock,
+    events,
+    forge,
+    forge_project_tokens,
+    namespace,
+    secretbox,
+    ticker,
+)
 from maity_hub import tables as t
 from maity_hub.errors import ApiError, error_response
 from maity_hub.ratelimit import Limiter, Mark
@@ -190,16 +207,22 @@ async def handle(
         # Nothing to check against: refused like a wrong signature, after the body.
         return await _answer(_refused(), scope, receive, send)
     project, secret = found
-    given = _headers(scope, b"x-hub-signature-256")
-    expected = "sha256=" + hmac.new(secret, read, hashlib.sha256).hexdigest()
-    # One signature or none: with two, which one the forge meant is anyone's guess.
-    if len(given) != 1 or not hmac.compare_digest(given[0].encode(), expected.encode()):
+    sender = _verifies(scope, secret, read)
+    if sender is None:
         return await _answer(_refused(), scope, receive, send)
     wait = await run_in_threadpool(_verified, source, address_mark, bucket, bucket_mark, project.id)
     if wait:
         await run_in_threadpool(_record, engine, project.id, "rate_limited")
         return await _answer(_limited(wait), scope, receive, send)
-    result = _dispatch(scope, project, read)
+    # Before the body is parsed: a project the hub does not read as this forge (§17.4.1).
+    reason = unread_reason(sender, project, _forge_hosts(scope))
+    if reason is not None:
+        await run_in_threadpool(_record, engine, project.id, "not_read")
+        return await _answer(_not_read(reason), scope, receive, send)
+    if sender == GITLAB:
+        result = await run_in_threadpool(_dispatch_gitlab, scope, engine, key, project, read)
+    else:
+        result = _dispatch(scope, project, read)
     if result == "invalid":
         await run_in_threadpool(_record, engine, project.id, "ignored")
         return await _answer(
@@ -212,9 +235,74 @@ async def handle(
     return await _answer(JSONResponse({}, status_code=202), scope, receive, send)
 
 
-def delivery_id(scope: Scope) -> str | None:
-    value = _header(scope, b"x-github-delivery")
+GITHUB = "github"
+GITLAB = "gitlab"
+
+
+def _verifies(scope: Scope, secret: bytes, body: bytes) -> str | None:
+    """Which forge sent a delivery that verifies, told by its headers alone (§17.4.1); None
+    for one that does not. One `X-Gitlab-Token` and no `X-Hub-Signature-256` is GitLab's: it
+    verifies when the header is the secret itself, compared in constant time. A repeated
+    token, or a token beside a signature, verifies as neither. Anything else is GitHub's,
+    with exactly one signature over the body."""
+    tokens = _headers(scope, b"x-gitlab-token")
+    signatures = _headers(scope, b"x-hub-signature-256")
+    if tokens:
+        if len(tokens) != 1 or signatures:
+            return None
+        # The header was decoded as latin-1 (`_headers`): its bytes as the forge sent them.
+        return GITLAB if hmac.compare_digest(tokens[0].encode("latin-1"), secret) else None
+    expected = "sha256=" + hmac.new(secret, body, hashlib.sha256).hexdigest()
+    # One signature or none: with two, which one the forge meant is anyone's guess.
+    if len(signatures) != 1 or not hmac.compare_digest(signatures[0].encode(), expected.encode()):
+        return None
+    return GITHUB
+
+
+def _forge_hosts(scope: Scope) -> tuple[tuple[str, str], ...]:
+    """The operator's read list `MAITY_FORGE_HOSTS` (§16.14), as the app's forge access holds
+    it; empty without one."""
+    access = getattr(getattr(scope.get("app"), "state", None), "forge_access", None)
+    return tuple(getattr(access, "forge_hosts", ()) or ())
+
+
+def unread_reason(sender: str, project: Any, hosts: tuple[tuple[str, str], ...]) -> str | None:
+    """Why the hub does not read a verified delivery's project as the forge that sent it
+    (§17.4.1), None when it does. A GitLab delivery: `host_not_listed` for a GitLab host the
+    operator does not list, `forge_not_gitlab` for a project on GitHub or another forge, or
+    without a repository. A GitHub delivery: `forge_not_github` for a GitLab project only;
+    every other project keeps §17.4's handling."""
+    url = project.repository_url
+    if sender == GITHUB:
+        return "forge_not_github" if forge.gitlab_project(url, hosts) else None
+    if url is not None and forge.gitlab_project(url, hosts):
+        return None
+    settings = project.settings if isinstance(project.settings, dict) else {}
+    setting = settings.get("repository_forge")
+    if url is not None and forge.gate_reason(url, hosts, setting) == forge.HOST_NOT_LISTED:
+        return forge.HOST_NOT_LISTED
+    return "forge_not_gitlab"
+
+
+def _not_read(reason: str) -> Any:
+    """Only a sender that holds the secret gets here, so the reason is told (§17.4.1)."""
+    return error_response(
+        409, "probe_not_configured", "no forge access covers this repository", {"reason": reason}
+    )
+
+
+def delivery_id(scope: Scope, header: bytes = b"x-github-delivery") -> str | None:
+    value = _header(scope, header)
     return value if value is not None and DELIVERY.fullmatch(value) else None
+
+
+def _payload(body: bytes) -> dict[str, Any] | None:
+    """The body as a JSON object, None when it is not one."""
+    try:
+        payload = json.loads(body)
+    except (ValueError, RecursionError):  # nested too deep for the parser: no object either
+        return None
+    return payload if isinstance(payload, dict) else None
 
 
 def _object(payload: dict[str, Any], name: str) -> dict[str, Any]:
@@ -230,11 +318,8 @@ def _dispatch(scope: Scope, project: Any, body: bytes) -> str:
     worker = getattr(getattr(scope.get("app"), "state", None), "probe", None)
     if kind == "ping":
         return "ok"
-    try:
-        payload = json.loads(body)
-    except (ValueError, RecursionError):  # nested too deep for the parser: no object either
-        return "invalid"
-    if not isinstance(payload, dict):
+    payload = _payload(body)
+    if payload is None:
         return "invalid"
     if worker is None or not ticker.settings(project)["enabled"]:
         return "ignored"  # the hub announces only what it observed itself
@@ -248,6 +333,132 @@ def _dispatch(scope: Scope, project: Any, body: bytes) -> str:
             worker.deploy_now(project.id, deployment_id, delivery)
             return "ok"
     return "ignored"
+
+
+# --- GitLab (§17.4.1) ----------------------------------------------------------------------
+
+# `X-Gitlab-Event` -> the body's `object_kind` that must agree with it; any other event is
+# ignored (`Pipeline Hook` and `Push Hook` included).
+GITLAB_EVENTS = {"Merge Request Hook": "merge_request", "Deployment Hook": "deployment"}
+
+
+def same_repository(given: Any, stored: str | None) -> bool:
+    """Whether the body's project URL is the project's `repository.url`: both as §6.1 stores
+    a URL (scheme and host in lower case, one trailing `/` and a lower-case `.git` dropped),
+    the path ignoring case. The stored one is normalised too: a URL stored before §6.1's
+    normalisation keeps its trailing `/` or `.git` as written. A missing or malformed URL
+    matches nothing."""
+    if not isinstance(given, str) or stored is None:
+        return False
+    try:
+        candidate = forge.stored_repository_url(given)
+        own = forge.stored_repository_url(stored)
+    except forge.RepositoryURLError:
+        return False
+    return candidate.lower() == own.lower()
+
+
+def gitlab_log_url(value: Any, repository_url: str | None) -> str | None:
+    """A GitLab deploy's `log_url` (the job page, §17.4.1): kept only when it is one `https`
+    URL of at most 2048 characters (§17.1) on the project's own host, else None. The host is
+    compared as the whole authority, so a user part or a port is another host. For the
+    deploy read that announces what it observes. Only ASCII is compared, before any case
+    folding (`str.lower` maps U+212A KELVIN SIGN to `k`, as §6.1's check guards), and a
+    repository URL that names no host matches nothing."""
+    if not ticker.https_url(value) or not repository_url:
+        return None
+    authority = re.split(r"[/?#]", str(value)[len("https://") :], maxsplit=1)[0]
+    host = repository_url.split("://", 1)[-1].split("/", 1)[0]
+    if not host or not authority.isascii() or not host.isascii():
+        return None
+    return str(value) if authority.lower() == host.lower() else None
+
+
+def _integer(value: Any) -> TypeGuard[int]:
+    """A positive whole JSON number, as GitLab's iids and ids are; `true` and `false`, zero
+    and negative numbers are none."""
+    return isinstance(value, int) and not isinstance(value, bool) and value > 0
+
+
+def gitlab_reader(
+    scope: Scope, engine: Engine, project_id: str, key: bytes | None
+) -> tuple[Any, Any] | None:
+    """The worker that queues this GitLab project's reads and the project's row as read for
+    the grant, or None while the hub holds no grant for it (§17.4.1: such a delivery is
+    `202` and writes nothing, whatever its body). The grant is the
+    project's token store's own decision (`forge_project_tokens.grant`): a token for the
+    current URL, set by the human `confirmed_by` names while the repository is confirmed,
+    that the instance key opens and GitLab has not refused. The token itself is not kept
+    here: the read that uses it asks for it again."""
+    worker = getattr(getattr(scope.get("app"), "state", None), "probe", None)
+    if worker is None:
+        return None
+    with engine.connect() as conn:
+        # The project as it is now, not the row read before the body: a confirmation cleared
+        # meanwhile (an organisation owner's demotion, §6.26) grants nothing.
+        current = conn.execute(select(t.project).where(t.project.c.id == project_id)).first()
+        if current is None:
+            return None
+        try:
+            forge_project_tokens.grant(conn, key, current)
+        except forge_project_tokens.NoGrant:
+            return None
+    # Admission only: the reads these jobs start (cards 4 and 6) must ask
+    # `forge_project_tokens.grant` again before any GitLab call.
+    return worker, current
+
+
+def _new_commits(attributes: dict[str, Any]) -> bool:
+    """An `update` that pushed commits: GitLab names the previous head as `oldrev` then."""
+    oldrev = attributes.get("oldrev")
+    return isinstance(oldrev, str) and bool(oldrev.strip())
+
+
+def _dispatch_gitlab(
+    scope: Scope, engine: Engine, key: bytes | None, project: Any, body: bytes
+) -> str:
+    """§17.4.1's event table: queue the reads a GitLab delivery asks for; `ok`, `ignored`,
+    or `invalid` for a body that is not a JSON object. Without a grant the delivery is
+    ignored before its body is parsed; with one, every later step reads the project as the
+    grant found it."""
+    granted = gitlab_reader(scope, engine, project.id, key)
+    if granted is None:
+        return "ignored"
+    worker, project = granted
+    payload = _payload(body)
+    if payload is None:
+        return "invalid"
+    event = _header(scope, b"x-gitlab-event")
+    kind = GITLAB_EVENTS.get(event or "")
+    if kind is None or payload.get("object_kind") != kind:
+        return "ignored"
+    # Fail closed: a group webhook sharing the secret names its own projects.
+    if not same_repository(_object(payload, "project").get("web_url"), project.repository_url):
+        return "ignored"
+    delivery = delivery_id(scope, b"x-gitlab-event-uuid")
+    enabled = ticker.settings(project)["enabled"]
+    if kind == "deployment":
+        deployment_id = payload.get("deployment_id")
+        if not enabled or payload.get("status") != "success" or not _integer(deployment_id):
+            return "ignored"
+        worker.deploy_now(project.id, deployment_id, delivery)
+        return "ok"
+    attributes = _object(payload, "object_attributes")
+    iid, action = attributes.get("iid"), attributes.get("action")
+    merge = action == "merge"
+    pushed = action == "update" and _new_commits(attributes)
+    if not _integer(iid) or not (merge or pushed or action == "close"):
+        return "ignored"
+    with engine.connect() as conn:
+        named = [card.id for card in cards.naming_pr(conn, project.id, iid)]
+    announce = merge and enabled
+    if not announce and not named:
+        return "ignored"  # nothing is read
+    if announce:
+        worker.merges_now(project.id, delivery, iid)
+    for card_id in named:
+        worker.report_stored(card_id)  # the card's report is read again (§6.6)
+    return "ok"
 
 
 def _record(engine: Engine, project_id: str, result: str) -> None:
