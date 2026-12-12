@@ -31,7 +31,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
@@ -95,6 +95,9 @@ _SSH_SCHEMES = ("ssh://", "git+ssh://", "ssh+git://")
 TWO_SEGMENTS = frozenset({"github.com", "bitbucket.org"})
 # The kinds a host may be given, by the project's setting or the operator's read list.
 SET_KINDS = ("gitlab", "gitea", "bitbucket")
+# `details.reason` of a host that is GitLab by its name or the project's setting, but that the
+# operator's read list does not name with kind `gitlab` (§17.4.1).
+HOST_NOT_LISTED = "host_not_listed"
 
 
 def dns_host(host: str) -> bool:
@@ -240,6 +243,52 @@ def kind_of(url: str | None) -> str | None:
     return _kind(host.lower())
 
 
+def _host(url: str) -> str:
+    """The lower-case host of a stored repository URL (§6.1), "" when it names none."""
+    host = url.split("://", 1)[-1].split("/", 1)[0].split("@")[-1]
+    return "" if ":" in host else host.lower()
+
+
+def listed_kind(url: str | None, hosts: Iterable[tuple[str, str]]) -> str | None:
+    """The kind the operator's read list `MAITY_FORGE_HOSTS` gives the URL's host (§16.14),
+    None when the list does not name it. Only the operator's list: a project's own setting
+    never makes the hub read a host (§6.1)."""
+    if not url:
+        return None
+    host = _host(url)
+    return next((kind for listed, kind in hosts if listed == host), None) if host else None
+
+
+def gitlab_project(url: str | None, hosts: Iterable[tuple[str, str]]) -> bool:
+    """Whether the project of this repository URL is read as GitLab (§17.4.1): its host is on
+    the operator's read list with kind `gitlab`. No lookup and no connection."""
+    return listed_kind(url, hosts) == "gitlab"
+
+
+def gate_reason(url: str | None, hosts: Iterable[tuple[str, str]], setting: Any) -> str | None:
+    """Why the hub does not read the repository at `url` at all, before any grant is asked
+    (§17.4.1, "Which projects are read as GitLab"): None for github.com, for a GitLab project
+    and for no URL; `host_not_listed` for a host that is `gitlab` only by its name or by the
+    project's `settings.repository_forge` (§6.1); `forge_not_github` for every other host,
+    `gitea`, `bitbucket` and `other`, and for a host the list gives another kind."""
+    hosts = tuple(hosts)
+    if url is None or kind_of(url) == "github" or gitlab_project(url, hosts):
+        return None
+    if listed_kind(url, hosts) is None and link_kind(url, setting) == "gitlab":
+        return HOST_NOT_LISTED
+    return "forge_not_github"
+
+
+def github_only_reason(url: str | None, hosts: Iterable[tuple[str, str]], setting: Any) -> str:
+    """The reason a read that stays GitHub's (the contract text, the import, the Keep the Why
+    reads) gives a project off github.com (§17.4.1, "What stays GitHub's"):
+    `host_not_listed` for a GitLab host the operator does not list, else `forge_not_github`,
+    a GitLab project included."""
+    if gate_reason(url, hosts, setting) == HOST_NOT_LISTED:
+        return HOST_NOT_LISTED
+    return "forge_not_github"
+
+
 def link_kind(url: str | None, setting: Any) -> str | None:
     """`repository.forge` (§6.1): the project's `settings.repository_forge` when it names the
     URL's own host, else `kind_of`. `github.com` is never remapped. Only the dashboard's links
@@ -281,12 +330,18 @@ class NotCoveredError(ForgeUnavailableError):
         self.reason = reason
 
 
-def unread_reason(reader: Forge, url: str | None) -> str:
-    """Why `reader` does not read the repository at `url` (§11.4 `details.reason`): off
-    github.com always `forge_not_github` (§11), whatever reader asks, else the grant's own
-    refusal or `no_grant`."""
+def unread_reason(reader: Forge, url: str | None, *, github_only: bool = False) -> str:
+    """Why `reader` does not read the repository at `url` (§11.4 `details.reason`). On
+    github.com the grant's own refusal or `no_grant`. Off it the refusal the project's choice
+    gave (`ForgeAccess`, §17.4.1): `host_not_listed` for a GitLab host the operator does not
+    list, for a GitLab project its grant's refusal (`no_grant`), else `forge_not_github`.
+    A read that stays GitHub's (`github_only`) answers a GitLab project `forge_not_github`."""
     if url is not None and kind_of(url) != "github":
-        return "forge_not_github"
+        if reader.refused == HOST_NOT_LISTED:
+            return HOST_NOT_LISTED
+        if github_only:
+            return "forge_not_github"
+        return reader.refused or "forge_not_github"
     return reader.refused or "no_grant"
 
 
@@ -322,12 +377,16 @@ def repository_checked(path: str, query: dict[str, Any] | None = None) -> None:
         raise InvalidRepositoryError("the project's repository URL names no valid repository")
 
 
-def repository_of(url: str) -> str:
-    """`owner/name` of a repository URL on github.com. Any other host has no name the hub
-    reads by: whatever reaches here with one is refused as not covered, so no read and no
-    token go out for it by a path that missed its own check (§11). A stored URL with fewer
-    segments gives them empty (`acme/`): no valid repository, which a request refuses
-    (`repository_checked`) instead of the caller failing here."""
+def repository_of(url: str, hosts: Iterable[tuple[str, str]] = ()) -> str:
+    """`owner/name` of a repository URL on github.com; with the operator's read list
+    `hosts`, the full path of a GitLab project's repository (§17.4.1, 2 to 22 segments as
+    §6.1 stores it). Any other host has no name the hub reads by: whatever reaches here with
+    one is refused as not covered, so no read and no token go out for it by a path that missed
+    its own check (§11). A stored URL with fewer segments gives them empty (`acme/`): no
+    valid repository, which a request refuses (`repository_checked`) instead of the caller
+    failing here."""
+    if gitlab_project(url, hosts):
+        return url.split("://", 1)[-1].partition("/")[2].strip("/")
     if kind_of(url) != "github":
         raise NotCoveredError("forge_not_github")
     path = url.split("://", 1)[-1].partition("/")[2]

@@ -604,7 +604,11 @@ def create_app(
     app.state.schema_head = head_revision(engine)
     handles.hold_instance_names(settings.forge_instance_namespaces)
     app.state.forge_access = forge_access.ForgeAccess(
-        engine, settings.github_app, settings.secret_key, settings.forge_instance_namespaces
+        engine,
+        settings.github_app,
+        settings.secret_key,
+        settings.forge_instance_namespaces,
+        settings.forge_hosts,
     )
     app.state.probe = None  # the worker, from startup on when a forge token is set
     errors.install(app)
