@@ -1082,7 +1082,7 @@ def _without(jwk: dict[str, Any], *names: str) -> dict[str, Any]:
         ([{**_jwk(KEY, "k1"), "key_ops": "verify"}], KEY, 503),
         ([{**_jwk(KEY, "k1"), "use": "enc"}], KEY, 503),
         ([_jwk(SMALL_KEY, "k1")], SMALL_KEY, 503),
-        ([_jwk(KEY, "k1"), _jwk(OTHER_KEY, "k1")], KEY, 503),  # the kid named twice
+        ([_jwk(OTHER_KEY, "k1"), _jwk(KEY, "k1")], KEY, 503),  # named twice, the signer last
         ([{**_jwk(OTHER_KEY, "k1"), "kty": "EC"}, _jwk(KEY, "k1")], KEY, 503),
         ([{**_jwk(KEY, "k1"), "alg": "RS256", "key_ops": ["verify"]}], KEY, 303),
         ([_without(_jwk(KEY, "k1"), "use", "alg")], KEY, 303),
