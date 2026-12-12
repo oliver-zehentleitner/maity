@@ -224,6 +224,7 @@ window.Maity = window.Maity || {};
     }
     if (err.code === "probe_not_configured" && reason === "host_not_listed") return { message: M.t("forge.gitlab.host_not_listed") };
     if (err.code === "probe_not_configured" && reason === "forge_not_gitlab") return { message: M.t("forge.gitlab.forge_not_gitlab") };
+    if (err.code === "probe_not_configured" && reason === "repository_moved") return { message: M.t("forge.gitlab.repository_moved") };
     if (err.code === "secret_key_missing") return { message: M.t("forge.token.no_key") };
     if (err.code === "forge_unavailable") return { message: M.t("forge.gitlab.unavailable") };
     return err;

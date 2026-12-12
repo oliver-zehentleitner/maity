@@ -23,7 +23,9 @@ Any other redirect is GitLab not answering. A ref or commit that cannot be one (
 `..`) is never sent. Known limits (§17.4.1): no path prefix
 (`https://host/gitlab/…`) and no CA of the operator's.
 
-The client reads; mapping GitLab's answers to the probe's fields is the probe's (card 4).
+The client reads; mapping GitLab's answers to the probe's fields is `gitlab_probe`'s.
+What it reads of a project's token before `PUT …/forge/token` stores it is `read_token`'s
+(`TokenRead`); judging that answer is the token store's (`forge_project_tokens.judge`).
 """
 
 from __future__ import annotations
@@ -32,8 +34,9 @@ import hashlib
 import json
 import re
 import urllib.parse
-from collections.abc import Iterable
-from datetime import UTC, datetime
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass
+from datetime import UTC, date, datetime
 from typing import Any
 
 from maity_hub import forge, outbound
@@ -107,12 +110,25 @@ def budget_source(host: str, token: str) -> str:
 class GitLab:
     """Reads of one GitLab project, `path` on `host`, with the project's `token`."""
 
-    def __init__(self, host: str, path: str, token: str, hosts: Iterable[tuple[str, str]]) -> None:
+    def __init__(
+        self,
+        host: str,
+        path: str,
+        token: str,
+        hosts: Iterable[tuple[str, str]],
+        *,
+        granted: Callable[[], str] | None = None,
+    ) -> None:
         """`hosts` is the operator's read list (`config.forge_hosts`). A host that is not on
         it as `gitlab` is refused before anything is sent (`host_not_listed`), and so is a
         path that names no project (`forge.InvalidRepositoryError`) and an empty token
         (`no_grant`). The host is ASCII before it is compared: `lower()` folds some other
-        characters into ASCII letters (the Kelvin sign into `k`)."""
+        characters into ASCII letters (the Kelvin sign into `k`).
+
+        `granted`, when given, is asked right before every request for the token to send: the
+        project's grant as it stands then (§17.4.1). It raises (`forge.NotCoveredError`) when
+        there is none any more, and nothing is sent; a token other than the one held replaces
+        it, with its own budget."""
         if not host.isascii():
             raise forge.NotCoveredError("host_not_listed")
         host = host.lower()
@@ -128,6 +144,7 @@ class GitLab:
         self.path = path
         self._token = token
         self._source = budget_source(host, token)
+        self._granted = granted
         self._project: dict[str, Any] | None = None
 
     def __repr__(self) -> str:  # never the token
@@ -151,6 +168,12 @@ class GitLab:
         url = f"https://{self.host}{API}{endpoint}"
         if query:
             url += "?" + urllib.parse.urlencode(query)
+        if self._granted is not None:
+            token = self._granted()  # the grant asked again, right before the request
+            if not token.strip():
+                raise forge.NotCoveredError("no_grant")
+            if token != self._token:
+                self._token, self._source = token, budget_source(self.host, token)
         held = forge.budget_take(self._source)
         if held is not None:
             raise forge.ForgeUnavailableError(
@@ -235,7 +258,7 @@ class GitLab:
         return found[0]
 
     def _page(
-        self, endpoint: str, query: dict[str, Any], page: int
+        self, endpoint: str, query: dict[str, Any], page: int, *, project_read: bool = True
     ) -> tuple[list[dict[str, Any]], int | None] | None:
         """One page of a list and the number of the next (None on the last page), or None for
         a 404. Only an `X-Next-Page` that is present and empty ends a list; one that is
@@ -244,7 +267,9 @@ class GitLab:
         never in the error."""
         if page < 1:
             raise ValueError("a page is numbered from 1")
-        found = self._send(endpoint, {**query, "per_page": PAGE, "page": page})
+        found = self._send(
+            endpoint, {**query, "per_page": PAGE, "page": page}, project_read=project_read
+        )
         if found is None:
             return None
         items, headers = found
@@ -318,24 +343,46 @@ class GitLab:
     def tag(self, name: str) -> dict[str, Any] | None:
         return self._ref_read("tags", name)
 
+    def source_project(self, project_id: int) -> dict[str, Any] | None:
+        """Another project on the same host by its numeric id: the project a fork's merge
+        request comes from (§17.4.1 `head_repo`). None when GitLab has none or the token cannot
+        see it: a 404, and a 403 that is no rate limit (GitLab refuses a project the token has
+        no access to either way). No read of the stored project's own path: a redirect here is
+        GitLab not answering, never a moved project."""
+        self.project()  # the moved check first, as every read below the project
+        try:
+            return self._object(f"/projects/{int(project_id)}", project_read=False)
+        except forge.NotCoveredError:
+            raise
+        except forge.ForgeUnavailableError as error:
+            if error.status == 403 and not error.rate_limited:
+                return None
+            raise
+
     def deployment(self, deployment_id: int) -> dict[str, Any] | None:
         return self._read(f"/deployments/{int(deployment_id)}")
 
-    def statuses(self, sha: str) -> tuple[list[dict[str, Any]], bool]:
+    def statuses(
+        self, sha: str, project_id: int | None = None
+    ) -> tuple[list[dict[str, Any]], bool]:
         """The latest commit status of `sha` for each job and each external status (GitLab's
         default without `all`: a retried job counts by its last run, not by the failed one
         before it), and whether they are all: past `MAX_PAGES` pages the rest is not read.
         A commit GitLab does not know has none, and so has a name that cannot be one (nothing
-        is sent); a 404 after the first page is no answer."""
+        is sent); a 404 after the first page is no answer. With `project_id`, the statuses in
+        that project of the same host (a fork's, where its merge request's head runs), read
+        by its id: a redirect there is GitLab not answering, never the project moved."""
         try:
-            endpoint = self._in_project(f"/repository/commits/{_quoted(sha)}/statuses")
+            rest = f"/repository/commits/{_quoted(sha)}/statuses"
         except NoSuchRef:
             return [], True
+        own = project_id is None
+        endpoint = self._in_project(rest) if own else f"/projects/{int(project_id or 0)}{rest}"
         self.project()
         found: list[dict[str, Any]] = []
         page: int | None = 1
         while page is not None and page <= MAX_PAGES:
-            answer = self._page(endpoint, {}, page)
+            answer = self._page(endpoint, {}, page, project_read=own)
             if answer is None:
                 if page > 1:
                     raise forge.ForgeUnavailableError("the forge's list ended without a last page")
@@ -375,3 +422,166 @@ class GitLab:
         before it is stored; None when GitLab does not know it. No project read: a redirect
         here (a sign-in page, a path prefix) is GitLab not answering, never a moved project."""
         return self._object("/personal_access_tokens/self", project_read=False)
+
+    def user(self) -> dict[str, Any] | None:
+        """Whose token it is (`GET /user`): a project or group access token's bot, or a
+        person; None when GitLab does not know it. No project read, as `token_self`."""
+        return self._object("/user", project_read=False)
+
+
+# --- the check of a project's token before it is stored (§17.4.1) --------------------------
+
+# The bot GitLab creates for a project or group access token is named by that project's or
+# group's id: `project_{id}_bot_{hex}`, or, on GitLab before 14.x, `project_{id}_bot` with an
+# optional number. Only a user GitLab marks `bot: true` is read by its name at all.
+_BOT = re.compile(r"(project|group)_([1-9][0-9]{0,17})_bot(?:_[0-9a-f]{1,64}|[0-9]{0,6})")
+
+
+@dataclass(frozen=True)
+class TokenRead:
+    """What GitLab says of a token presented for one project. Every field is GitLab's own
+    answer, read as data: the store judges it (`forge_project_tokens.judge`), and never
+    forwards a string of it but the scopes of an accepted token."""
+
+    # The token's scopes as GitLab lists them.
+    scopes: tuple[str, ...]
+    # Its expiry date; None for a token that does not expire.
+    expires_at: date | None
+    # False for a revoked or expired token GitLab still describes.
+    active: bool
+    # Whose token it is: `project` (a project access token), `group` (a group access
+    # token) or `personal`; anything else (`other`) is no project access token.
+    kind: str
+    # For a project access token, the id of the project it belongs to; else None.
+    token_project_id: int | None
+    # The id of the project at the checked path, as GitLab answers it to this token.
+    project_id: int | None
+    # The token's numeric access level in that project (GitLab's 10 Guest, 20 Reporter,
+    # ...); None when GitLab names none.
+    access_level: int | None
+
+
+class TokenRefusedError(Exception):
+    """GitLab answered, and refused the token: a 401, a 403 that is no rate limit, or a 404
+    on the token's own reads or on the project. A wrong, revoked or expired token, one
+    without a scope that reads the API, or one with no access to the project."""
+
+
+def _shape() -> forge.ForgeUnavailableError:
+    return forge.ForgeUnavailableError("the forge's answer has an unexpected shape")
+
+
+def _number(value: Any) -> int | None:
+    """A JSON integer GitLab sent, never a boolean (`True` is an `int` in Python)."""
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
+def _scopes(own: dict[str, Any]) -> tuple[str, ...]:
+    scopes = own.get("scopes")
+    if not isinstance(scopes, list) or not all(isinstance(s, str) for s in scopes):
+        raise _shape()
+    return tuple(scopes)
+
+
+def _expiry(own: dict[str, Any]) -> date | None:
+    """`expires_at` as GitLab sends it: present, and either `YYYY-MM-DD` or an explicit null
+    for a token that never expires. A missing key is no answer, never "does not expire": the
+    store would record a never-expiring token from an answer that said nothing."""
+    if "expires_at" not in own:
+        raise _shape()
+    value = own["expires_at"]
+    if value is None:
+        return None
+    if not isinstance(value, str) or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", value):
+        raise _shape()
+    try:
+        return date.fromisoformat(value)
+    except ValueError:
+        raise _shape() from None
+
+
+def _active(own: dict[str, Any]) -> bool:
+    """Whether the token is active: `active` and `revoked` must both be present as JSON
+    booleans, or the answer is no answer. Only `active: true` with `revoked: false` is active;
+    a missing, null or textual flag never lets a token pass as one."""
+    active, revoked = own.get("active"), own.get("revoked")
+    if not isinstance(active, bool) or not isinstance(revoked, bool):
+        raise _shape()
+    return active and not revoked
+
+
+def _same_user(own: dict[str, Any], user: dict[str, Any]) -> None:
+    """The token's `user_id` and `/user`'s `id` are both JSON integers and the same: two
+    reads with one token that name two users are no answer the hub can judge."""
+    token_user, user_id = _number(own.get("user_id")), _number(user.get("id"))
+    if token_user is None or user_id is None or token_user != user_id:
+        raise _shape()
+
+
+def _owner(user: dict[str, Any]) -> tuple[str, int | None]:
+    """The kind of token by its user, and for a project access token the project's id."""
+    if user.get("bot") is not True:
+        return ("personal" if user.get("bot") is False else "other"), None
+    username = user.get("username")
+    found = _BOT.fullmatch(username) if isinstance(username, str) else None
+    if found is None:
+        return "other", None
+    kind, number = found.group(1), int(found.group(2))
+    return kind, (number if kind == "project" else None)
+
+
+def _access_level(project: dict[str, Any]) -> int | None:
+    """The token's level in the project: the higher of its own membership's and its group's,
+    as GitLab names them under `permissions`; None when it names neither."""
+    permissions = project.get("permissions")
+    if not isinstance(permissions, dict):
+        return None
+    levels = [
+        level
+        for name in ("project_access", "group_access")
+        if isinstance(access := permissions.get(name), dict)
+        and (level := _number(access.get("access_level"))) is not None
+    ]
+    return max(levels) if levels else None
+
+
+def read_token(host: str, path: str, token: str, hosts: Iterable[tuple[str, str]]) -> TokenRead:
+    """Ask `https://{host}/api/v4` about `token` for the project at `path`, with the token and
+    nowhere else (§17.4.1): the token itself (`/personal_access_tokens/self`: scopes, expiry,
+    whether it is active), whose it is (`/user`: a project access token's bot names its
+    project) and the project (`/projects/{path}`: its id and the token's access level there).
+
+    `TokenRefusedError` when GitLab refuses the token; `forge.NotCoveredError`
+    (`repository_moved`) when GitLab answers the project under another path;
+    `forge.ForgeUnavailableError` when GitLab does not answer, is rate limited, or answers in
+    a shape the hub does not read: the token's own answer without `expires_at`, without
+    boolean `active` and `revoked`, or naming another user than `/user` does."""
+    reader = GitLab(host, path, token, hosts)
+    try:
+        own = reader.token_self()
+        if own is None:
+            raise TokenRefusedError
+        scopes, expires_at, active = _scopes(own), _expiry(own), _active(own)
+        user = reader.user()
+        if user is None:
+            raise TokenRefusedError
+        _same_user(own, user)
+        project = reader.project()
+    except forge.NotCoveredError as refused:
+        if refused.reason == "no_grant":  # the token does not see the project at all
+            raise TokenRefusedError from None
+        raise
+    except forge.ForgeUnavailableError as failed:
+        if failed.status in (401, 403) and not failed.rate_limited:
+            raise TokenRefusedError from None
+        raise
+    kind, token_project_id = _owner(user)
+    return TokenRead(
+        scopes=scopes,
+        expires_at=expires_at,
+        active=active,
+        kind=kind,
+        token_project_id=token_project_id,
+        project_id=_number(project.get("id")),
+        access_level=_access_level(project),
+    )

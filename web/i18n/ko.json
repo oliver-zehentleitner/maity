@@ -1427,6 +1427,7 @@
   "forge.gitlab.replace": "새 프로젝트 액세스 토큰으로 교체",
   "forge.gitlab.repository_changed": "그사이 프로젝트의 저장소가 바뀌었습니다 ({url}). 토큰을 설정하기 전에 페이지를 다시 읽으세요",
   "forge.gitlab.repository_gone": "프로젝트의 저장소가 제거되어 새 토큰을 저장하지 않았습니다",
+  "forge.gitlab.repository_moved": "GitLab이 이 프로젝트를 다른 경로로 알려 줍니다. 이름이 바뀌었거나 이동되었으므로 아무것도 저장하지 않았습니다. 저장소의 URL을 새 경로로 바꾼 뒤 토큰을 다시 설정하세요.",
   "forge.gitlab.role.guest": "Guest",
   "forge.gitlab.role.minimal_access": "Minimal access",
   "forge.gitlab.role.no_access": "No access",

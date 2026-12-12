@@ -1,6 +1,7 @@
 """docs/api.md §17.4.1, "The grant": a GitLab project's access token, `GET`, `PUT` and `DELETE
 …/forge/token`, the conditional save, the binding to the repository URL, and what a read may
-use. GitLab itself is the stand-in `gitlab_stub.read_token`, faked here by `GitLab`."""
+use. GitLab's answer (`gitlab.read_token`) is faked here by `GitLab`; the reads it makes are
+tested against a fake GitLab server in test_gitlab_token_check.py."""
 
 from __future__ import annotations
 
@@ -19,10 +20,10 @@ from maity_hub import (
     events,
     forge,
     forge_project_tokens,
-    gitlab_stub,
     project_names,
     secretbox,
 )
+from maity_hub import gitlab as gitlab_client
 from maity_hub import tables as t
 from maity_hub.config import Settings
 from tests import factory, flow
@@ -63,7 +64,7 @@ def no_key() -> None:
     """The instance has no MAITY_SECRET_KEY."""
 
 
-def read(**changes: Any) -> gitlab_stub.TokenRead:
+def read(**changes: Any) -> gitlab_client.TokenRead:
     """What GitLab says of an acceptable token: this project's own, Reporter, `read_api`."""
     values: dict[str, Any] = {
         "scopes": ("read_api",),
@@ -75,11 +76,11 @@ def read(**changes: Any) -> gitlab_stub.TokenRead:
         "access_level": 20,
     }
     values.update(changes)
-    return gitlab_stub.TokenRead(**values)
+    return gitlab_client.TokenRead(**values)
 
 
 class GitLab:
-    """`gitlab_stub.read_token`, answering `answer` (a `TokenRead`, or an exception to raise)
+    """`gitlab_client.read_token`, answering `answer` (a `TokenRead`, or an exception to raise)
     and recording every (host, path, token) it was asked with. `during` runs inside the read,
     while no connection of the request is held: a change that lands during the check."""
 
@@ -88,20 +89,23 @@ class GitLab:
         self.asked: list[tuple[str, str, str]] = []
         self.during: Any = None
 
-    def __call__(self, host: str, path: str, token: str) -> gitlab_stub.TokenRead:
+    def __call__(
+        self, host: str, path: str, token: str, hosts: tuple[tuple[str, str], ...]
+    ) -> gitlab_client.TokenRead:
+        assert (host, "gitlab") in hosts  # asked only at a host the operator lists
         self.asked.append((host, path, token))
         if self.during is not None:
             self.during()
         if isinstance(self.answer, BaseException):
             raise self.answer
-        answer: gitlab_stub.TokenRead = self.answer
+        answer: gitlab_client.TokenRead = self.answer
         return answer
 
 
 @pytest.fixture
 def gitlab(monkeypatch: pytest.MonkeyPatch) -> GitLab:
     fake = GitLab()
-    monkeypatch.setattr(gitlab_stub, "read_token", fake)
+    monkeypatch.setattr(gitlab_client, "read_token", fake)
     return fake
 
 
@@ -223,7 +227,7 @@ def _nothing_stored(owner: flow.Human, migrated: Engine) -> None:
 @pytest.mark.parametrize(
     ("answer", "fields", "role"),
     [
-        (gitlab_stub.TokenRefusedError(), {"token": "rejected"}, None),
+        (gitlab_client.TokenRefusedError(), {"token": "rejected"}, None),
         (read(active=False), {"token": "rejected"}, None),
         (read(scopes=("read_repository",)), {"token": "rejected"}, None),
         (read(scopes=()), {"token": "rejected"}, None),
@@ -280,9 +284,20 @@ def test_gitlab_not_answering_is_forge_unavailable(
     _nothing_stored(owner, migrated)
 
 
-def test_without_the_client_wired_gitlab_never_answers(owner: flow.Human, migrated: Engine) -> None:
-    """The stand-in itself, until the GitLab client lands: no token is ever stored unchecked."""
+def test_a_gitlab_that_cannot_be_reached_stores_nothing(
+    owner: flow.Human, migrated: Engine
+) -> None:
+    """The real reader, unfaked: the test network reaches no GitLab, so the check is GitLab
+    not answering, and no token is ever stored unchecked."""
     assert refusal(put(owner))[:2] == (503, "forge_unavailable")
+    _nothing_stored(owner, migrated)
+
+
+def test_a_project_gitlab_answers_under_another_path_is_repository_moved(
+    owner: flow.Human, gitlab: GitLab, migrated: Engine
+) -> None:
+    gitlab.answer = forge.NotCoveredError("repository_moved")
+    assert refusal(put(owner)) == (409, "probe_not_configured", {"reason": "repository_moved"})
     _nothing_stored(owner, migrated)
 
 
@@ -922,7 +937,7 @@ def test_two_saves_at_the_same_clock_are_still_told_apart(
     ids=["inactive", "guest", "no level", "too broad", "no read_api", "not a project token"],
 )
 def test_a_later_check_records_ok_only_for_a_token_the_hub_would_take_now(
-    owner: flow.Human, gitlab: GitLab, migrated: Engine, later: gitlab_stub.TokenRead
+    owner: flow.Human, gitlab: GitLab, migrated: Engine, later: gitlab_client.TokenRead
 ) -> None:
     """§17.4.1: a follow-up check judges GitLab's answer as setup does; a token the hub would
     refuse now is `rejected`, and its expiry and scopes are not taken over."""

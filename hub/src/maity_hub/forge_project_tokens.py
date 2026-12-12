@@ -5,7 +5,7 @@ owners) gives the hub a project access token of the project's own repository, ro
 higher, scope `read_api` and nothing else. This module holds what the hub keeps of it:
 
 - the check before anything is stored (`judge`), on what GitLab says of the token
-  (`gitlab_stub.read_token`, until the GitLab client is wired in);
+  (`gitlab.read_token`);
 - the conditional save (`save`): stored only while the project's `repository.url` and its
   namespace owner are still what the check started from;
 - the binding to that URL: every change or clearing of `repository.url`, and a transfer,
@@ -30,10 +30,10 @@ from typing import Any
 
 from sqlalchemy import Connection, delete, insert, select, update
 
-from maity_hub import clock, events, forge, gitlab_stub, namespace, orgs, secretbox
+from maity_hub import clock, events, forge, gitlab, namespace, orgs, secretbox
 from maity_hub import tables as t
 from maity_hub.errors import ApiError, invalid, probe_not_configured
-from maity_hub.forge_access import grants_of
+from maity_hub.forge_access import grants_of, note_via
 
 FIELD = "forge_project_token"
 EVENT = "forge_token_changed"
@@ -71,19 +71,21 @@ def role_name(level: int | None) -> str:
 def gitlab_refusal(hosts: tuple[tuple[str, str], ...], project: Any) -> str | None:
     """None for a GitLab project: the host of its `repository.url` is on the operator's read
     list with kind `gitlab` (§17.4.1, §16.14). Otherwise the reason of its `409
-    probe_not_configured`: `host_not_listed` for a host that is GitLab only by its name or by
-    `settings.repository_forge`, `forge_not_gitlab` for any other repository, a URL that names
-    none included. The URL is read as creation stores one (`target`), so a row stored before
-    URLs were normalised is judged by its host, not by its spelling."""
+    probe_not_configured`: `host_not_listed` exactly where the probe's gate says so
+    (`forge.gate_reason`: a host the list does not name at all, GitLab by its name or by
+    `settings.repository_forge`), `forge_not_gitlab` for any other repository, a URL that
+    names none and a host the list gives another kind included (that kind wins over the
+    name). The URL is read as creation stores one (`target`), so a row stored before URLs were
+    normalised is judged by its host, not by its spelling."""
     found = target(project.repository_url)
     if found is None:
         return "forge_not_gitlab"
-    host, _ = found
-    if (host, "gitlab") in hosts:
+    stored = "https://{}/{}".format(*found)
+    if forge.gitlab_project(stored, hosts):
         return None
     setting = (project.settings or {}).get("repository_forge")
-    if forge.link_kind(f"https://{host}/{found[1]}", setting) == "gitlab":
-        return "host_not_listed"
+    if forge.gate_reason(stored, hosts, setting) == forge.HOST_NOT_LISTED:
+        return forge.HOST_NOT_LISTED
     return "forge_not_gitlab"
 
 
@@ -116,7 +118,7 @@ def repository_changed(url: str | None) -> ApiError:
 # --- the check --------------------------------------------------------------------------
 
 
-def judge(read: gitlab_stub.TokenRead) -> None:
+def judge(read: gitlab.TokenRead) -> None:
     """Refuse a token GitLab described but the hub does not take (§17.4.1), as
     `invalid` on `token`: not a project access token of this project (a group or personal
     token included) `not_a_project_token`; inactive or without `read_api` `rejected`; with any
@@ -144,18 +146,23 @@ def judge(read: gitlab_stub.TokenRead) -> None:
         )
 
 
-def check(url: str, token: str) -> gitlab_stub.TokenRead:
+def check(url: str, token: str, hosts: tuple[tuple[str, str], ...]) -> gitlab.TokenRead:
     """Ask GitLab about `token` for the repository at `url`, the URL the owner checked: every
-    request goes to that URL's host alone (§17.4.1). A refused or unacceptable token is
-    `invalid`; `forge.ForgeUnavailableError` when GitLab does not answer. Makes a GitLab read:
-    no connection is held."""
+    request goes to that URL's host alone, a host on the operator's list `hosts` (§17.4.1). A
+    refused or unacceptable token is `invalid`; a project GitLab answers under another path is
+    `409 probe_not_configured`, `repository_moved` (§11.4); `forge.ForgeUnavailableError`
+    when GitLab does not answer. Makes GitLab reads: no connection is held."""
     found = target(url)
     if found is None:  # `gitlab_refusal` refused it before; never sent anywhere
         raise probe_not_configured("forge_not_gitlab")
     try:
-        read = gitlab_stub.read_token(found[0], found[1], token)
-    except gitlab_stub.TokenRefusedError:
+        read = gitlab.read_token(found[0], found[1], token, hosts)
+    except gitlab.TokenRefusedError:
         raise invalid({"token": "rejected"}, "GitLab refused the token") from None
+    except forge.NotCoveredError as refused:
+        if refused.reason == "repository_moved":
+            raise probe_not_configured("repository_moved") from None
+        raise
     judge(read)
     return read
 
@@ -223,7 +230,7 @@ def save(
     key: bytes,
     checked: Checked,
     token: str,
-    read: gitlab_stub.TokenRead,
+    read: gitlab.TokenRead,
     actor: events.Actor,
 ) -> dict[str, Any]:
     """Store the checked token, compare-and-set: only while the project's `repository.url`
@@ -263,6 +270,12 @@ def save(
             .values(columns)
         )
     changed(conn, project.id, "replaced" if replaced else "set", actor, checked.human_id)
+    try:
+        grant(conn, key, project)
+    except NoGrant:
+        note_via(conn, project.id, None)  # stored, not used: another owner confirmed (§11.4)
+    else:
+        note_via(conn, project.id, "owner_token")
     return view(conn, project.id, key)
 
 
@@ -286,8 +299,11 @@ def unbind(conn: Connection, project_id: str, actor: events.Actor | None, by: st
 def changed(
     conn: Connection, project_id: str, action: str, actor: events.Actor | None, by: str | None
 ) -> None:
-    """`forge_token_changed` to the owners and admins; never the token (§8.2, §17.12)."""
+    """`forge_token_changed` to the owners and admins; never the token (§8.2, §17.12). A
+    removal leaves the project no source (`probe_via` null, §17.4.1) from this write on."""
     events.emit(conn, project_id, EVENT, AUDIENCE, {"action": action, "by": by}, actor=actor)
+    if action == "removed":
+        note_via(conn, project_id, None)
 
 
 # --- what a read may use ----------------------------------------------------------------
@@ -332,7 +348,7 @@ class NoGrant(Exception):
 
 
 def checked_again(
-    conn: Connection, project_id: str, used: Grant, read: gitlab_stub.TokenRead | None
+    conn: Connection, project_id: str, used: Grant, read: gitlab.TokenRead | None
 ) -> bool:
     """Record what a later check of the token `used` found (§17.4.1), for the reader that
     checks a stored token again (card 4).

@@ -56,8 +56,12 @@ def read_probe(
 
     fg = reader_of(request).for_project(project.id)
     first_kind, first_ref = next((k, r) for k, r in wanted if r is not None)
-    if not fg.configured_for(project.repository_url):
-        reason = forge.unread_reason(fg, project.repository_url)
+    # On GitHub a source for the repository; a GitLab project with its token (§17.4.1), whose
+    # every read asks that grant again before it goes out.
+    if not fg.probes(project.repository_url):
+        # A GitLab reader chosen for another URL (changed meanwhile) has no grant for this one.
+        stale = fg.gitlab is not None
+        reason = "no_grant" if stale else forge.unread_reason(fg, project.repository_url)
         raise refusal(reason, first_kind, first_ref or "")
     if fg.granted is None:
         # The operator's token covers only a repository the forge reports public, asked before
@@ -102,8 +106,14 @@ def read_probe(
             shown[kind] = probe.shown(project, kind, observation)
     return JSONResponse(
         {
-            "forge": forge.kind_of(project.repository_url),
-            "repository": forge.repository_of(project.repository_url),
+            # A GitLab project is `gitlab` by the operator's list, whatever its host's name
+            # says, and named by its full path (§17.4.1).
+            "forge": "gitlab" if fg.gitlab is not None else forge.kind_of(project.repository_url),
+            "repository": (
+                fg.gitlab.path
+                if fg.gitlab is not None
+                else forge.repository_of(project.repository_url)
+            ),
             "observed_at": clock.rfc3339(min(o.observed_at for o in observations)),
             "fresh": all(o.fresh for o in observations),
             **shown,

@@ -26,11 +26,24 @@ import queue
 import threading
 from collections.abc import Callable
 from datetime import datetime, timedelta
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import Connection, Engine, delete, insert, select, update
 
-from maity_hub import clock, forge, merged, public_pages, releases, rules, ticker, worker_runs
+if TYPE_CHECKING:
+    from maity_hub.gitlab_probe import Reader
+
+from maity_hub import (
+    clock,
+    forge,
+    forge_access,
+    merged,
+    public_pages,
+    releases,
+    rules,
+    ticker,
+    worker_runs,
+)
 from maity_hub import tables as t
 from maity_hub.cards import CLOSED
 from maity_hub.events import emit, lock_project, transaction
@@ -73,8 +86,9 @@ class Observation:
         self.changed = changed  # this read changed what is stored
 
     def shown(self) -> dict[str, Any]:
-        """The shape of §11; a tag carries its own `observed_at` (§6.7 `release.tag`)."""
-        data = dict(self.data)
+        """The shape of §11; a tag carries its own `observed_at` (§6.7 `release.tag`). A key
+        the hub keeps for itself (`_…`, such as `gitlab_probe.FORK`) is never shown."""
+        data = {k: v for k, v in self.data.items() if not k.startswith("_")}
         if "sha" in data:
             data["observed_at"] = clock.rfc3339(self.observed_at)
         return data
@@ -94,7 +108,9 @@ def _cached(conn: Connection, project_id: str, kind: str, ref: str) -> Any:
     ).first()
 
 
-def _read(fg: forge.Forge, repository: str, kind: str, ref: str) -> dict[str, Any]:
+def _read(fg: forge.Forge | Reader, repository: str, kind: str, ref: str) -> dict[str, Any]:
+    """One read through `fg`: a `forge.Forge` on GitHub, a `gitlab_probe.Reader` for a
+    GitLab project (the same names and arguments)."""
     try:
         if kind == "pr":
             return fg.pull_request(repository, int(ref))
@@ -110,11 +126,28 @@ def _read(fg: forge.Forge, repository: str, kind: str, ref: str) -> dict[str, An
         ) from None
 
 
-def _only_github(project: Any) -> None:
-    """A probe read exists only for `github.com` (§11). Anything else is not covered,
-    and nothing is requested: the host of `repository.url` is not a target."""
-    if forge.kind_of(project.repository_url) != "github":
-        raise forge.NotCoveredError("forge_not_github")
+def _gitlab_of(fg: forge.Forge, project: Any) -> Reader | None:
+    """None for a repository on `github.com`; a GitLab project's reads (`gitlab_probe.Reader`)
+    while it has its token (§17.4.1). Anything else is not covered, and nothing is requested:
+    the host of `repository.url` is a target only for a GitLab project, and only through its
+    reader. The project's source choice decides, with the refusal it gives (`no_grant`,
+    `token_rejected`, `host_not_listed`, `forge_not_github`)."""
+    if forge.kind_of(project.repository_url) == "github":
+        return None
+    reader = fg.for_project(project.id)
+    if reader.gitlab is not None and not reader.probes(project.repository_url):
+        # A reader chosen for another URL (the repository changed meanwhile): its grant was
+        # bound to that one, so this one has none yet.
+        raise forge.NotCoveredError("no_grant")
+    if reader.gitlab is None:
+        raise forge.NotCoveredError(reader.refused or "forge_not_github")
+    found: Reader = reader.gitlab
+    return found
+
+
+def _repository(project: Any, gitlab: Reader | None) -> str:
+    """The name a read is made by: `owner/name` on GitHub, a GitLab project's full path."""
+    return gitlab.path if gitlab is not None else forge.repository_of(project.repository_url)
 
 
 def observe(
@@ -131,7 +164,7 @@ def observe(
     Raises `forge.ForgeUnavailableError` when the forge must be asked and
     does not answer; the caller decides what the last observation is worth.
     """
-    _only_github(project)
+    gitlab = _gitlab_of(fg, project)
     cached = _young(engine, project.id, kind, ref, max_age, floor)
     if cached is not None:
         return cached
@@ -139,7 +172,7 @@ def observe(
     # older observation, whenever it ends.
     observed_at = clock.now()
     fg = fg.for_project(project.id)  # the source that covers this project (§11.4)
-    data = _read(fg, forge.repository_of(project.repository_url), kind, ref)
+    data = _read(gitlab or fg, _repository(project, gitlab), kind, ref)
     return _put(engine, fg, project, kind, ref, observed_at, data)
 
 
@@ -255,12 +288,12 @@ def observe_commit(
     The commit's own read is stored only once the branch read is in too: a read dropped
     after the commit part leaves no stored commit behind that `details.last` or a later
     round could take for a complete observation."""
-    _only_github(project)
+    gitlab = _gitlab_of(fg, project)
     commit = _young(engine, project.id, "commit", sha, max_age, floor)
     if commit is None:
         observed_at = clock.now()
         source = fg.for_project(project.id)  # the source that covers this project (§11.4)
-        data = _read(source, forge.repository_of(project.repository_url), "commit", sha)
+        data = _read(gitlab or source, _repository(project, gitlab), "commit", sha)
         if not data.get("found"):  # nothing more to read: complete as it is
             commit = _put(engine, source, project, "commit", sha, observed_at, data)
         else:
@@ -475,7 +508,7 @@ def observe_report(engine: Engine, fg: forge.Forge, card_id: str, max_age: int =
         return False
     project = _project(engine, card.project_id)
     fg = fg.for_project(project.id)
-    if not fg.configured_for(project.repository_url):
+    if not fg.probes(project.repository_url):
         return False
     report = card.report
     branch = (
@@ -504,12 +537,18 @@ def observe_report(engine: Engine, fg: forge.Forge, card_id: str, max_age: int =
     # closes a card on its own only by the pull request's own head branch and the rest of
     # `merged._not_its_own` (§6.6), never by what a branch read finds or misses.
     # A pull request from a fork: the reported branch lives in the fork, and a branch of its
-    # name in the project's repository is another one, whose head contradicts nothing.
+    # name in the project's repository is another one, whose head contradicts nothing. On
+    # GitLab a fork the token cannot see has no `head_repo`; its read says so (`_fork`).
     forked = bool(
         pr
         and pr.data.get("found")
-        and pr.data.get("head_repo") is not None
-        and str(pr.data["head_repo"]).lower() != merged.own_repository(project)
+        and (
+            pr.data.get("_fork") is True
+            or (
+                pr.data.get("head_repo") is not None
+                and str(pr.data["head_repo"]).lower() != merged.own_repository(project)
+            )
+        )
     )
     mismatch = bool(
         (pr and (not pr.data.get("found") or pr.data.get("head_sha") != report["pr"].get("head")))
@@ -677,7 +716,7 @@ def observe_release(
     if project is None:
         return False
     fg = fg.for_project(project.id)
-    if not fg.configured_for(project.repository_url):
+    if not fg.probes(project.repository_url):
         return False
     with engine.connect() as conn:
         card = conn.execute(
@@ -723,11 +762,23 @@ def observe_visibility(engine: Engine, fg: forge.Forge, project_id: str) -> None
     project = _project(engine, project_id)
     if project is None or project.public_page != "on" or project.repository_url is None:
         return
-    if forge.kind_of(project.repository_url) != "github":
-        return  # off GitHub the visibility is not asked (§11)
-    public = fg.for_project(project_id).repository_public(
-        forge.repository_of(project.repository_url)
-    )
+    if forge.kind_of(project.repository_url) == "github":
+        public = fg.for_project(project_id).repository_public(
+            forge.repository_of(project.repository_url)
+        )
+    elif forge.gitlab_project(project.repository_url, forge_access.hosts_of(fg)):
+        # A GitLab project is asked through its own token; without one nothing reads it, which
+        # counts as private, as a refusal does: only `public` is public (§17.4.1).
+        reader = fg.for_project(project_id)
+        public = reader.gitlab is not None and reader.gitlab.repository_public()
+    else:
+        # Off GitHub and GitLab the visibility is not asked (§11). A repository that is no
+        # longer read (its host taken off the operator's list, or listed as another kind) is
+        # no longer known public: a `true` from an earlier read is cleared, so the page stops
+        # showing its URL (§16.9, fail closed). Nothing is asked for it.
+        if project.repository_public is not True:
+            return
+        public = False
     with transaction(engine) as conn:
         lock_project(conn, project_id)
         current = conn.execute(select(t.project).where(t.project.c.id == project_id)).one()
@@ -767,15 +818,37 @@ def sweep(engine: Engine, fg: forge.Forge, stop: worker_runs.Stopping | None = N
     with engine.connect() as conn:
         visible = list(
             conn.execute(
-                select(t.project.c.id, t.project.c.repository_url)
+                select(t.project.c.id, t.project.c.repository_url, t.project.c.repository_public)
                 .where(t.project.c.public_page == "on", t.project.c.repository_url.is_not(None))
                 .order_by(t.project.c.id)
             ).all()
         )
+    hosts = forge_access.hosts_of(fg)
+    # Every repository the hub reads, and one it no longer reads that still counts as public
+    # from an earlier read (a host taken off the list): that one is cleared, asking nothing.
     visible = _rotated(
-        [p.id for p in visible if forge.kind_of(p.repository_url) == "github"], "visibility"
+        [
+            p.id
+            for p in visible
+            if forge.kind_of(p.repository_url) == "github"
+            or forge.gitlab_project(p.repository_url, hosts)
+            or p.repository_public is True
+        ],
+        "visibility",
     )
-    observable = {p.id for p in projects if fg.for_project(p.id).configured_for(p.repository_url)}
+    # A GitLab project with its token too (§17.4.1): its reports and its release. Its links
+    # stay GitHub's (`links.observe` reads none off GitHub), and so does the merge scan below.
+    observable: set[str] = set()
+    # A GitLab project's host: each is a forge of its own, and each project reads with its
+    # own token and budget, so one that does not answer stops only itself (a spent budget)
+    # or its host (anything else) for the round, never the round of every other project.
+    gitlab_hosts: dict[str, str] = {}
+    for p in projects:
+        chosen = fg.for_project(p.id)
+        if chosen.probes(p.repository_url):
+            observable.add(p.id)
+            if chosen.gitlab is not None:
+                gitlab_hosts[p.id] = chosen.gitlab.host
     work: list[tuple[str, Callable[..., Any], tuple[Any, ...]]] = [
         (card.project_id, observe_report, (engine, fg, card.id, MAX_AGE))
         for card in cards
@@ -800,24 +873,45 @@ def sweep(engine: Engine, fg: forge.Forge, stop: worker_runs.Stopping | None = N
             return
         _guarded(observe_visibility, engine, fg, project_id)
     not_covered: set[str] = set()
+    down: set[str] = set()  # GitLab hosts that did not answer this round
+
+    def skipped(project_id: str) -> bool:
+        return project_id in not_covered or gitlab_hosts.get(project_id) in down
+
+    def ends_round(project_id: str, failed: list[forge.ForgeUnavailableError]) -> bool:
+        """Whether a read that was not answered ends the round: on GitHub it does (one
+        source of every project, §11.4); on GitLab only that project's work (its token's
+        budget spent) or its host's (anything else) is left out."""
+        host = gitlab_hosts.get(project_id)
+        if host is None:
+            return True
+        if failed and failed[0].rate_limited:
+            not_covered.add(project_id)
+        else:
+            down.add(host)
+        return False
+
     for owning_project, job, args in work:
         if stop is not None and stop.is_set():
             return
-        if owning_project in not_covered:
+        if skipped(owning_project):
             continue
-        answered = _covered(not_covered, owning_project, job, *args)
-        if answered is False:
+        failed: list[forge.ForgeUnavailableError] = []
+        answered = _covered(not_covered, owning_project, job, *args, failed=failed)
+        if answered is False and ends_round(owning_project, failed):
             return
     left = REREAD_PER_ROUND
     for card in seen_open:
         if left == 0 or (stop is not None and stop.is_set()):
             return
-        if card.project_id in not_covered:
+        if skipped(card.project_id):
             continue
+        failed = []
         answered = _covered(
-            not_covered, card.project_id, observe_report, engine, fg, card.id, MAX_AGE
-        )
-        if answered is False:
+            not_covered, card.project_id, observe_report, engine, fg, card.id, MAX_AGE,
+            failed=failed,
+        )  # fmt: skip
+        if answered is False and ends_round(card.project_id, failed):
             return
         left -= 1 if answered else 0
 
@@ -1018,11 +1112,16 @@ def _guarded(work: Callable[..., Any], *args: Any) -> bool:
 
 
 def _covered(
-    not_covered: set[str], project_id: str, work: Callable[..., Any], *args: Any
+    not_covered: set[str],
+    project_id: str,
+    work: Callable[..., Any],
+    *args: Any,
+    failed: list[forge.ForgeUnavailableError] | None = None,
 ) -> bool | None:
     """`_guarded` for one project's work; None when no source covers its repository, which
     `not_covered` then remembers for the round. It costs the other projects nothing, and the line
-    names the project, as the reason alone can't be told apart when several have it."""
+    names the project, as the reason alone can't be told apart when several have it. A read the
+    forge did not answer is False, and its error goes to `failed` when one is given."""
     try:
         work(*args)
     except (forge.NotCoveredError, forge.InvalidRepositoryError) as error:
@@ -1033,6 +1132,8 @@ def _covered(
         return None
     except forge.ForgeUnavailableError as error:
         log.warning("probe: %s", error)  # the next round tries again
+        if failed is not None:
+            failed.append(error)
         return False
     except Exception:
         log.exception("probe: %s failed", work.__name__)

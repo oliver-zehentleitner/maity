@@ -23,12 +23,12 @@ from maity_hub import body as body_reader
 from maity_hub import (
     forge,
     forge_webhook,
-    gitlab_stub,
     probe,
     ratelimit,
     secretbox,
     shared_counts,
 )
+from maity_hub import gitlab as gitlab_client
 from maity_hub import tables as t
 from maity_hub.config import Settings
 from maity_hub.net import Origin
@@ -764,7 +764,7 @@ def grant_token(
     """A project token stored through `PUT …/forge/token` for `url`, the URL the project
     carries, with GitLab's check answered by a stand-in, and the repository confirmed by its
     setter."""
-    answer = gitlab_stub.TokenRead(
+    answer = gitlab_client.TokenRead(
         scopes=("read_api",),
         expires_at=date(2027, 6, 30),
         active=True,
@@ -773,7 +773,7 @@ def grant_token(
         project_id=4711,
         access_level=20,
     )
-    monkeypatch.setattr(gitlab_stub, "read_token", lambda _host, _path, _token: answer)
+    monkeypatch.setattr(gitlab_client, "read_token", lambda _host, _path, _token, _hosts: answer)
     response = owner.client.put(
         "/api/v1/projects/maintainer/lab/forge/token",
         json={"token": "glpat-the-lab-token", "url": url},
@@ -1032,6 +1032,48 @@ def test_a_stored_token_reads_only_while_the_store_grants_it(
     assert gitlab(owner.client, mr("merge"), lab).status_code == 202
     assert jobs(owner) == [], "a token GitLab refused"
     assert last_result(owner) == "ignored"
+
+
+def test_a_queued_card_read_asks_the_grant_again_before_every_gitlab_request(
+    owner: flow.Human,
+    lab: str,
+    granted: None,
+    migrated: Engine,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """§17.4.1 "The grant": the intake decided the grant when it queued the card's read; the
+    read itself does not rely on that. The token is removed while GitLab answers the read's
+    first request: no further request is sent, and the report stays unobserved."""
+    from maity_hub import outbound
+
+    card = card_naming(owner, migrated, 5)
+    with migrated.begin() as conn:
+        conn.execute(
+            update(t.card)
+            .where(t.card.c.id == card)
+            .values(report={"pr": {"number": 5, "head": "a" * 40}, "pr_status": "found"})
+        )
+    assert gitlab(owner.client, mr("close"), lab).status_code == 202
+    assert jobs(owner) == [card], "the intake queued the card's read with the grant it saw"
+    sent: list[str] = []
+
+    def gitlab_answers(url: str, **kwargs: Any) -> outbound.Answer:
+        assert kwargs["headers"]["PRIVATE-TOKEN"] == "glpat-the-lab-token"
+        sent.append(url.split("/api/v4", 1)[1])
+        with migrated.begin() as conn:  # removed while GitLab answers
+            conn.execute(t.forge_project_token.delete())
+        body = {"id": 1, "path_with_namespace": "Acme/Lab", "visibility": "private"}
+        return outbound.Answer(200, {}, json.dumps(body).encode())
+
+    monkeypatch.setattr(outbound, "read", gitlab_answers)
+    worker = owner.client.app.state.probe  # type: ignore[attr-defined]
+    with pytest.raises(forge.NotCoveredError) as refused:  # the queued job, as the worker runs it
+        probe.observe_report(migrated, worker.fg, card, 0)
+    assert refused.value.reason == "no_grant"
+    assert sent == ["/projects/Acme%2FLab"]
+    with migrated.connect() as conn:
+        report = conn.execute(select(t.card.c.report).where(t.card.c.id == card)).scalar_one()
+    assert report.get("observed") is None
 
 
 def test_a_merge_is_read_when_the_ticker_is_on_or_a_card_names_it(
