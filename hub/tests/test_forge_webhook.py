@@ -12,7 +12,7 @@ import logging
 import os
 import time
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from types import SimpleNamespace
 from typing import Any
 
@@ -20,7 +20,15 @@ import pytest
 from sqlalchemy import Engine, select, update
 
 from maity_hub import body as body_reader
-from maity_hub import forge, forge_webhook, probe, ratelimit, secretbox, shared_counts
+from maity_hub import (
+    forge,
+    forge_webhook,
+    gitlab_stub,
+    probe,
+    ratelimit,
+    secretbox,
+    shared_counts,
+)
 from maity_hub import tables as t
 from maity_hub.config import Settings
 from maity_hub.net import Origin
@@ -734,13 +742,37 @@ def lab(owner: flow.Human) -> str:
     return hook_secret(owner, "lab")
 
 
+def confirm(migrated: Engine, by: str | None, confirmed: bool = True) -> None:
+    """The lab project's repository confirmed (§11.4) by `by`, or not."""
+    with migrated.begin() as conn:
+        conn.execute(
+            update(t.project)
+            .where(t.project.c.slug == "lab")
+            .values(repository_owner_confirmed=confirmed, repository_confirmed_by=by)
+        )
+
+
 @pytest.fixture
-def granted(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The project's grant, which no GitLab project holds until its project token is built:
-    the worker answers for its reads."""
-    monkeypatch.setattr(
-        forge_webhook, "gitlab_reader", lambda scope, _project_id: scope["app"].state.probe
+def granted(owner: flow.Human, lab: str, migrated: Engine, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The project's grant (§17.4.1): a project token stored through `PUT …/forge/token`, with
+    GitLab's check answered by a stand-in, and the repository confirmed by its setter."""
+    answer = gitlab_stub.TokenRead(
+        scopes=("read_api",),
+        expires_at=date(2027, 6, 30),
+        active=True,
+        kind="project",
+        token_project_id=4711,
+        project_id=4711,
+        access_level=20,
     )
+    monkeypatch.setattr(gitlab_stub, "read_token", lambda _host, _path, _token: answer)
+    response = owner.client.put(
+        "/api/v1/projects/maintainer/lab/forge/token",
+        json={"token": "glpat-the-lab-token", "url": LAB},
+        headers={"X-CSRF-Token": owner.csrf},
+    )
+    assert response.status_code == 200, response.text
+    confirm(migrated, owner.id)
 
 
 def test_a_gitlab_token_missing_wrong_repeated_or_beside_a_signature_is_refused(
@@ -882,6 +914,26 @@ def test_without_a_grant_a_gitlab_delivery_reads_nothing(
     for body, event in ((mr("merge"), "Merge Request Hook"), (deployment(), "Deployment Hook")):
         assert gitlab(owner.client, body, lab, event).status_code == 202
     assert jobs(owner) == []
+    assert last_result(owner) == "ignored"
+
+
+def test_a_stored_token_reads_only_while_the_store_grants_it(
+    owner: flow.Human, lab: str, granted: None, migrated: Engine, make_client: ClientFactory
+) -> None:
+    ticker_on(owner)
+    pid = pid_of(migrated, "lab")
+    assert gitlab(owner.client, mr("merge"), lab).status_code == 202
+    assert jobs(owner) == [("merges", pid, UUID, 5)], "a granted token reads"
+    other = flow.human(make_client, migrated, "colleague")
+    for confirmed_by, confirmed in ((None, False), (other.id, True)):
+        confirm(migrated, confirmed_by, confirmed)
+        assert gitlab(owner.client, mr("merge"), lab).status_code == 202
+        assert jobs(owner) == [], "unconfirmed, or confirmed by another than its setter"
+    confirm(migrated, owner.id)
+    with migrated.begin() as conn:
+        conn.execute(update(t.forge_project_token).values(last_result="rejected"))
+    assert gitlab(owner.client, mr("merge"), lab).status_code == 202
+    assert jobs(owner) == [], "a token GitLab refused"
     assert last_result(owner) == "ignored"
 
 

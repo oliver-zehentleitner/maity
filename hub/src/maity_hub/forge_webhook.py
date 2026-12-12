@@ -36,7 +36,16 @@ from starlette.responses import JSONResponse
 from starlette.types import Receive, Scope, Send
 
 from maity_hub import body as body_reader
-from maity_hub import cards, clock, events, forge, namespace, secretbox, ticker
+from maity_hub import (
+    cards,
+    clock,
+    events,
+    forge,
+    forge_project_tokens,
+    namespace,
+    secretbox,
+    ticker,
+)
 from maity_hub import tables as t
 from maity_hub.errors import ApiError, error_response
 from maity_hub.ratelimit import Limiter, Mark
@@ -211,7 +220,7 @@ async def handle(
         await run_in_threadpool(_record, engine, project.id, "not_read")
         return await _answer(_not_read(reason), scope, receive, send)
     if sender == GITLAB:
-        result = await run_in_threadpool(_dispatch_gitlab, scope, engine, project, read)
+        result = await run_in_threadpool(_dispatch_gitlab, scope, engine, key, project, read)
     else:
         result = _dispatch(scope, project, read)
     if result == "invalid":
@@ -363,15 +372,22 @@ def _integer(value: Any) -> TypeGuard[int]:
     return isinstance(value, int) and not isinstance(value, bool)
 
 
-def gitlab_reader(scope: Scope, project_id: str) -> Any | None:
+def gitlab_reader(scope: Scope, engine: Engine, project: Any, key: bytes | None) -> Any | None:
     """The worker that queues this GitLab project's reads, or None while the hub holds no
     grant for it (§17.4.1: such a delivery is `202` and writes nothing). The grant is the
-    project's own reader as `ForgeAccess` chooses it, a project token once one is stored;
-    until then it refuses every read and every GitLab delivery is answered here."""
+    project's token store's own decision (`forge_project_tokens.grant`): a token for the
+    current URL, set by the human `confirmed_by` names while the repository is confirmed,
+    that the instance key opens and GitLab has not refused. The token itself is not kept
+    here: the read that uses it asks for it again."""
     worker = getattr(getattr(scope.get("app"), "state", None), "probe", None)
     if worker is None:
         return None
-    return worker if worker.fg.for_project(project_id).via is not None else None
+    with engine.connect() as conn:
+        try:
+            forge_project_tokens.grant(conn, key, project)
+        except forge_project_tokens.NoGrant:
+            return None
+    return worker
 
 
 def _new_commits(attributes: dict[str, Any]) -> bool:
@@ -380,7 +396,9 @@ def _new_commits(attributes: dict[str, Any]) -> bool:
     return isinstance(oldrev, str) and bool(oldrev)
 
 
-def _dispatch_gitlab(scope: Scope, engine: Engine, project: Any, body: bytes) -> str:
+def _dispatch_gitlab(
+    scope: Scope, engine: Engine, key: bytes | None, project: Any, body: bytes
+) -> str:
     """§17.4.1's event table: queue the reads a GitLab delivery asks for; `ok`, `ignored`,
     or `invalid` for a body that is not a JSON object."""
     payload = _payload(body)
@@ -393,7 +411,7 @@ def _dispatch_gitlab(scope: Scope, engine: Engine, project: Any, body: bytes) ->
     # Fail closed: a group webhook sharing the secret names its own projects.
     if not same_repository(_object(payload, "project").get("web_url"), project.repository_url):
         return "ignored"
-    worker = gitlab_reader(scope, project.id)
+    worker = gitlab_reader(scope, engine, project, key)
     if worker is None:
         return "ignored"
     delivery = delivery_id(scope, b"x-gitlab-event-uuid")

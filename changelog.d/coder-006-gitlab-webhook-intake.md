@@ -13,5 +13,6 @@
   with the ticker on and a read of every card whose report names the merge request;
   `close` and `update` with new commits read only such cards; `Deployment Hook` `success`
   queues the deployment read with the ticker on; anything else is ignored.
-  `X-Gitlab-Event-UUID` is the delivery id. Until the project token and the probe's
-  GitLab reads are built, a GitLab project has no grant and its deliveries read nothing.
+  `X-Gitlab-Event-UUID` is the delivery id. A delivery reads only while the project's token
+  store grants its token (set by the human who confirmed the repository, not refused by
+  GitLab); without that it is `202` and reads nothing.
