@@ -31834,7 +31834,7 @@ only. The reason: a server-side read with a token must not be aimable
 at arbitrary or internal hosts.
 
 - The value is a comma-separated list of `host=kind`, spaces around an
-  entry ignored, default empty. `kind` is `gitlab`, `gitea` or
+  entry ignored, default `gitlab.com=gitlab`. `kind` is `gitlab`, `gitea` or
   `bitbucket`. `host` is a DNS name as §6.1 step 4 takes it, written in
   lower case: no scheme, no port, no address literal, no `localhost`.
   `github.com` cannot be listed and `github` is no kind here: GitHub

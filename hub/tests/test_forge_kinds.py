@@ -517,9 +517,12 @@ def test_the_reason_off_github_follows_the_projects_choice() -> None:
 def _gated(
     make_client: ClientFactory, migrated: Engine, hosts: tuple[tuple[str, str], ...], url: str
 ) -> tuple[flow.Human, Any]:
-    owner = flow.human(lambda **kw: make_client(forge_hosts=hosts, **kw), migrated)
+    def client(**kw: Any) -> Any:
+        return make_client(forge_hosts=hosts, **kw)
+
+    owner = flow.human(client, migrated)
     flow.project(owner, repository={"url": url})
-    return owner, flow.agent(make_client, owner, "maity")
+    return owner, flow.agent(client, owner, "maity")
 
 
 def _reason(response: Any) -> Any:
