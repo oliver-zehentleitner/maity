@@ -173,7 +173,7 @@ def test_a_dripped_tls_handshake_ends_at_the_reads_deadline(
     elapsed = time.monotonic() - start
     assert refused.value.reason == "timeout"
     assert elapsed < 2.5, f"the handshake ran {elapsed:.1f}s past a 1.5 s deadline"
-    assert outbound._handshaking == {}
+    assert getattr(outbound._current, "watch", None) is None
 
 
 def test_slowloris_body_bounded(monkeypatch: pytest.MonkeyPatch) -> None:

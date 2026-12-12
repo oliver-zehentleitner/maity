@@ -144,20 +144,102 @@ def _resolve(host: str) -> list[IPAddress]:
     return found
 
 
-# The TLS socket of a handshake under way, by the thread that reads: the read's watchdog
-# closes it at the deadline (`_expire`), since the connection holds no socket until the
-# handshake is done. It is the TLS socket, not the plain one: wrapping moves the plain
-# socket's descriptor into the TLS socket, and the plain one is detached from then on.
-_handshaking: dict[int, ssl.SSLSocket] = {}
-_handshaking_lock = threading.Lock()
+def _shut(sock: Any) -> None:
+    """Shuts the connection under `sock` for both directions, which wakes a recv or a
+    handshake blocked on it in the reading thread. A TLS socket is shut through the plain
+    socket's shutdown: `SSLSocket.shutdown` drops the TLS object (`_sslobj = None`) that the
+    reading thread is using, and a recv that then finds it gone reads the raw TLS records
+    as if they were the answer. The descriptor is never closed here: only the reading
+    thread closes its sockets, so a descriptor number the system has given to another
+    connection meanwhile is never touched."""
+    with contextlib.suppress(OSError):
+        if isinstance(sock, socket.socket):
+            socket.socket.shutdown(sock, socket.SHUT_RDWR)
+        else:  # a test's fake socket
+            sock.shutdown(socket.SHUT_RDWR)
+
+
+class _Watch:
+    """The deadline of one request of a read (`_one`), kept by a timer thread. The reading
+    thread holds every socket it may block on (`hold`): the TLS socket before its
+    handshake, the connection's socket once it stands. Holding, the deadline and the end
+    of the request take one lock, so a socket held after the deadline is shut as it is
+    held, never missed between the handshake and the connection taking it, and nothing is
+    shut once the reading thread has ended the request (`end`) and closes the sockets."""
+
+    def __init__(self, deadline: float) -> None:
+        self.deadline = deadline
+        self.expired = False
+        self._lock = threading.Lock()
+        self._socks: list[Any] = []
+        self._ended = False
+        self._timer = threading.Timer(max(deadline - time.monotonic(), 0.0), self.expire)
+        self._timer.daemon = True
+
+    def start(self) -> None:
+        self._timer.start()
+
+    def hold(self, sock: Any) -> None:
+        with self._lock:
+            if self._ended:
+                return
+            if not any(held is sock for held in self._socks):
+                self._socks.append(sock)
+            if self.expired:
+                _shut(sock)
+
+    def release(self, sock: Any) -> None:
+        """The reading thread is about to close `sock`: the timer may no longer shut it."""
+        with self._lock:
+            self._socks = [held for held in self._socks if held is not sock]
+
+    def expire(self) -> None:
+        with self._lock:
+            if self._ended:
+                return
+            self.expired = True
+            for sock in self._socks:
+                _shut(sock)
+
+    def end(self) -> None:
+        self._timer.cancel()
+        with self._lock:
+            self._ended = True
+            self._socks = []
+
+
+# The `_Watch` of the request the current thread is making, for `_connect`, which the
+# connector seam calls with the host, the address and the time left only.
+_current = threading.local()
+
+
+def _held(sock: Any) -> Any:
+    watch: _Watch | None = getattr(_current, "watch", None)
+    if watch is not None:
+        watch.hold(sock)
+    return sock
+
+
+def _released(sock: Any) -> Any:
+    watch: _Watch | None = getattr(_current, "watch", None)
+    if watch is not None:
+        watch.release(sock)
+    return sock
+
+
+TLS_FLOOR = ssl.TLSVersion.TLSv1_2
 
 
 def tls_context() -> ssl.SSLContext:
     """The TLS of every read here: the system's trust store, the host name checked, and TLS
-    1.2 at least, named here rather than left to the defaults of the Python and OpenSSL the
-    hub happens to run on."""
+    1.2 at least. The floor only ever raises the minimum: a system policy or a Python that
+    already starts at TLS 1.3 keeps it."""
     context = ssl.create_default_context()
-    context.minimum_version = ssl.TLSVersion.TLSv1_2
+    current = context.minimum_version
+    if current == ssl.TLSVersion.MINIMUM_SUPPORTED or (
+        current != ssl.TLSVersion.MAXIMUM_SUPPORTED and current < TLS_FLOOR
+    ):
+        context.minimum_version = TLS_FLOOR
     return context
 
 
@@ -165,7 +247,9 @@ def _connect(host: str, address: IPAddress, timeout: float) -> socket.socket:
     """A TLS socket to the checked address, with SNI and certificate verification against
     the host name. `timeout` is what is left of the read's deadline, for the connection, the
     trust store's setup and the handshake together: what is left of it is set on the TLS
-    socket just before the handshake."""
+    socket just before the handshake. The TLS socket is held by the request's watch
+    (`_Watch`) before the handshake, since wrapping takes the descriptor from the plain
+    socket."""
     deadline = time.monotonic() + timeout
     sock = socket.create_connection((str(address), PORT), timeout)
     try:
@@ -174,9 +258,7 @@ def _connect(host: str, address: IPAddress, timeout: float) -> socket.socket:
     except BaseException:
         sock.close()
         raise
-    reader = threading.get_ident()
-    with _handshaking_lock:
-        _handshaking[reader] = tls
+    _held(tls)
     try:
         left = deadline - time.monotonic()
         if left <= 0:
@@ -185,11 +267,8 @@ def _connect(host: str, address: IPAddress, timeout: float) -> socket.socket:
         tls.do_handshake()
         return tls
     except BaseException:
-        tls.close()
+        _released(tls).close()
         raise
-    finally:
-        with _handshaking_lock:
-            _handshaking.pop(reader, None)
 
 
 # The two seams tests replace: name resolution and the connection. Production code never
@@ -198,15 +277,24 @@ resolver: Callable[[str], list[IPAddress]] = _resolve
 connector: Callable[[str, IPAddress, float], Any] = _connect
 
 
-class _Connection(http.client.HTTPSConnection):
-    """An HTTPS connection to a checked address, never a second resolution."""
+class _Connection(http.client.HTTPConnection):
+    """An HTTP connection over the TLS socket `connector` makes to a checked address, never
+    a second resolution. Not an `HTTPSConnection`: that one builds a TLS context of its own
+    that nothing here would use; the TLS is `_connect`'s (`tls_context`). `deadline` is the
+    read's (`time.monotonic()`): the connection gets what is left of it when it connects."""
 
-    def __init__(self, host: str, address: IPAddress, timeout: float) -> None:
-        super().__init__(host, PORT, timeout=timeout)
+    default_port = PORT  # so the Host header names no port, as an https URL on 443 does
+
+    def __init__(self, host: str, address: IPAddress, deadline: float) -> None:
+        super().__init__(host, PORT, timeout=max(deadline - time.monotonic(), 0.0))
         self._address = address
+        self._deadline = deadline
 
     def connect(self) -> None:
-        self.sock = connector(self.host, self._address, self.timeout or TIMEOUT)
+        left = self._deadline - time.monotonic()
+        if left <= 0:
+            raise TimeoutError
+        self.sock = _held(connector(self.host, self._address, left))
 
 
 def _target(url: str) -> tuple[str, str]:
@@ -328,16 +416,15 @@ def _one(
     cap: int,
     deadline: float,
 ) -> tuple[Answer, str | None]:
-    remaining = deadline - time.monotonic()
-    if remaining <= 0:
+    if deadline - time.monotonic() <= 0:
         raise Refused("timeout")
-    connection = _Connection(host, address, timeout=remaining)
+    connection = _Connection(host, address, deadline)
     # A per-recv timeout is no total deadline: a server that drips its handshake or its
-    # headers a byte at a time would keep the read open. The watchdog closes the socket at
-    # the deadline, the TLS socket of a handshake still under way included.
-    watchdog = threading.Timer(remaining, _expire, (connection, threading.get_ident()))
-    watchdog.daemon = True
-    watchdog.start()
+    # headers a byte at a time would keep the read open. The watch shuts every socket the
+    # request holds at the deadline, the TLS socket of a handshake still under way included.
+    watch = _Watch(deadline)
+    _current.watch = watch
+    watch.start()
     # The head of the answer once it came: a body refused after it still says what the head
     # said (`Refused.answered`), so a rate limit is not lost with the body.
     answered: tuple[int, Mapping[str, str]] | None = None
@@ -356,6 +443,10 @@ def _one(
         if response.length is not None and response.length > cap:
             raise Refused("too_large")  # declared over the cap: refused before any byte of it
         data = _body(response, cap, deadline, connection.sock)
+        if watch.expired:
+            # The watch shut the socket: a body read to the end of its stream (no declared
+            # length) ended where the deadline cut it, not where the server finished.
+            raise Refused("timeout")
         return Answer(response.status, found, data), None
     except Refused as refused:
         if refused.answered is None and answered is not None:
@@ -368,19 +459,7 @@ def _one(
             raise Refused("timeout", answered=answered) from None
         raise Refused("unavailable", answered=answered) from None
     finally:
-        watchdog.cancel()
+        # The watch ends before the sockets close, so it never shuts a closed descriptor.
+        watch.end()
+        _current.watch = None
         connection.close()
-
-
-def _expire(connection: http.client.HTTPConnection, reader: int) -> None:
-    """The deadline passed: close the socket under whatever read is blocked on it, the
-    connection's, or the TLS socket of the handshake `reader` (the reading thread) is in."""
-    sock = connection.sock
-    if sock is None:
-        with _handshaking_lock:
-            sock = _handshaking.get(reader)
-    if sock is not None:
-        with contextlib.suppress(OSError):
-            sock.shutdown(socket.SHUT_RDWR)
-        with contextlib.suppress(OSError):
-            sock.close()

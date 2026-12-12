@@ -115,3 +115,66 @@ is the cost.
   happened (review of #2608).
 - Reading by GitLab's numeric project id: it survives a rename, which is
   the opposite of what §11.4 wants (a moved repository is reported).
+
+## A read's deadline shuts the sockets it holds, and never closes them
+
+**Id:** 883479d2-17a6-4270-96cc-7815db851d4a
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** review round 3 of #2608 (the SSLSocket shutdown race, the deadline and the unused `HTTPSConnection` context), as relayed by the lead; implementation card tsk-g415v56kvkyw, 2026-12-12
+**See:** probe.md#a-forge-answer-is-read-within-a-size-cap-and-one-deadline-for-the-whole-body — e8417295-6766-4952-ac7b-a103d8d7d4a2 — as of 2026-12-12
+**Revisit when:** a read here moves to another HTTP client, or Python's `SSLSocket.shutdown` stops dropping its TLS object
+
+Each request of `outbound.read` has a `_Watch`: a timer at the read's
+deadline and one lock over the sockets the reading thread holds (the TLS
+socket before its handshake, the connection's socket once it stands), the
+deadline, and the end of the request. At the deadline the watch shuts
+each held socket through the plain socket's `shutdown`; it never closes
+one. A socket held after the deadline is shut as it is held. The reading
+thread ends the watch, or releases a socket, before it closes anything.
+A body read to the end of its stream after the watch fired is `timeout`.
+The connection is an `http.client.HTTPConnection` on port 443 over the
+TLS socket `_connect` makes, given the read's absolute deadline, and it
+connects with what is left of it then.
+
+**Reason:** `SSLSocket.shutdown` sets the TLS object to None under the
+reading thread, whose next `recv_into` then reads the raw TLS records as
+plain bytes. A close from the timer thread frees the descriptor number
+while the reading thread's OpenSSL still uses it, and the system can hand
+it to another connection meanwhile. The handshake socket used to be found
+through a per-thread table that it left before the connection took it, so
+a deadline in that gap was lost and the headers could drip on. The
+`HTTPSConnection` base built a default TLS context of its own that nothing
+used, and its timeout was what was left when it was made, not when it
+connected. The probe's `forge.bounded` already shuts through the plain
+socket under one lock; this follows it.
+
+**Rejected alternatives:**
+- Shutting and closing from the timer (the first version): the races
+  above.
+- Keeping `HTTPSConnection` and passing it `tls_context()`: the TLS
+  would then be made in two places, `_connect` and the connection, and
+  the connector seam the tests replace returns a socket that is already
+  TLS.
+
+## The TLS floor only ever raises the minimum version
+
+**Id:** bed8c9a4-dfd6-4372-8d22-3acc1829fd2b
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** review round 3 of #2608, as relayed by the lead; CodeQL's finding on `ssl.create_default_context` (8138e1c5)
+**Revisit when:** §11.1 names a TLS version of its own
+
+`outbound.tls_context()` sets `minimum_version` to TLS 1.2 only when the
+default context starts below it (or at `MINIMUM_SUPPORTED`). A system
+policy or a Python that starts at TLS 1.3 keeps 1.3.
+
+**Reason:** the floor was named for CodeQL and to not depend on the
+defaults of the Python and OpenSSL the hub runs on. Setting it
+unconditionally would lower an operator's stricter system policy, which
+the hub has no reason to override.
+
+**Rejected alternatives:** always setting TLS 1.2, as first built: it
+lowered a stricter minimum.
