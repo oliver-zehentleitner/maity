@@ -211,7 +211,7 @@ class WhyForge(why_tests.Fake):
                 return {"private": fake.named_private}
             return None
 
-        def require_public(reader: forge.Forge, repository: str) -> None:
+        def require_public(reader: forge.Forge, repository: str, **_: Any) -> None:
             return None
 
         monkeypatch.setattr(forge.Forge, "file", file)

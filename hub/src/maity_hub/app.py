@@ -31,6 +31,7 @@ from maity_hub import (
     forge,
     forge_access,
     handles,
+    idempotency,
     images,
     invitations,  # also registers the proposal of an invitation by handle (§3.4)
     join_line,
@@ -105,6 +106,7 @@ from maity_hub.routes import (
     device_codes,
     email_sign_in,
     forge_links,
+    forge_token,
     forge_webhook,
     joins,
     jour_fixe,
@@ -118,6 +120,7 @@ from maity_hub.routes import (
     memory,
     notification_settings,
     notifications,
+    oauth,
     overview,
     pages,
     password_reset,
@@ -291,6 +294,12 @@ def start_once(engine: Engine, settings: Settings) -> None:
             from maity_hub.auth import password_resets
 
             password_resets.void_open(conn)
+        from maity_hub.auth import oauth_flows
+
+        # A sign-in provider off, or without its client, voids its open flows (§2.11.1).
+        for provider, shown in sign_in.providers(conn, settings).items():
+            if not shown["available"]:
+                oauth_flows.void_open(conn, provider)
         # A second factor the environment switched off is told, once (§2.8.5).
         source = sign_in.resolve(conn, settings)["second_factor"][1]
         sign_in.note_second_factor(conn, settings, "environment" if source == "env" else "admin")
@@ -502,6 +511,9 @@ def create_app(
         # A known source's fingerprint goes after 30 days, sign-ins or not (§2.1).
         sources_worker = known_sources.Worker(engine)
         sources_worker.start()
+        # An expired Idempotency-Key goes once an hour, not on every write (§1.5).
+        keys_worker = idempotency.Worker(engine)
+        keys_worker.start()
         # An organisation's invitation expires without anybody calling (docs/api.md §6.26).
         invitations_worker = org_invitations.Worker(engine)
         invitations_worker.start()
@@ -561,6 +573,7 @@ def create_app(
         jour_fixe_clock.stop()
         reports_worker.stop()
         sources_worker.stop()
+        keys_worker.stop()
         invitations_worker.stop()
         handle_invitations_worker.stop()
         registrations_worker.stop()
@@ -598,7 +611,11 @@ def create_app(
     app.state.schema_head = head_revision(engine)
     handles.hold_instance_names(settings.forge_instance_namespaces)
     app.state.forge_access = forge_access.ForgeAccess(
-        engine, settings.github_app, settings.secret_key, settings.forge_instance_namespaces
+        engine,
+        settings.github_app,
+        settings.secret_key,
+        settings.forge_instance_namespaces,
+        settings.forge_hosts,
     )
     app.state.probe = None  # the worker, from startup on when a forge token is set
     errors.install(app)
@@ -664,9 +681,11 @@ def create_app(
     app.include_router(preferences.router, prefix=prefix)
     app.include_router(jour_fixe.router, prefix=prefix)
     app.include_router(forge_webhook.router, prefix=prefix)
+    app.include_router(forge_token.router, prefix=prefix)
     app.include_router(joins.page_router)  # /join/{token}, before the app shell
     app.include_router(runners.page_router)  # /r/{token}, likewise
     app.include_router(email_sign_in.router, prefix=prefix)
+    app.include_router(oauth.router, prefix=prefix)  # sign-in with GitHub or GitLab (§2.11)
     app.include_router(password_reset.router, prefix=prefix)
     app.include_router(email_sign_in.page_router)
     app.include_router(mail_links.page_router)  # /mail/*, likewise

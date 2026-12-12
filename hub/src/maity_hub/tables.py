@@ -467,6 +467,9 @@ human_session = Table(
     # Until when a dashboard tab of this session said the human is present (`POST
     # /me/presence`, §18.4): the mail hold's input only, never shown as presence (§18.5).
     Column("present_until", UtcDateTime),
+    # The sign-in provider of a session with `method: provider` (`github`, `gitlab`, §2.11.3);
+    # None for every other method.
+    Column("provider", String(16)),
     **MYSQL_TABLE,
 )
 
@@ -619,6 +622,48 @@ email_sign_in = Table(
     **MYSQL_TABLE,
 )
 
+# A sign-in provider's flow (docs/api.md §2.11.2), one per browser: keyed by the `sha256` of the
+# flow cookie `maity_oauth`, with the `sha256` of its `state`, the PKCE verifier and, for GitLab,
+# the OIDC `nonce` (both random, sent to the provider and needed again at the callback), the
+# provider, the purpose (`sign_in`, or `link` with the session that started it), the checked
+# `next`, and its expiry. `used_at` is set once, by the conditional update that consumes it.
+oauth_flow = Table(
+    "oauth_flow",
+    metadata,
+    Column("cookie_hash", String(HEX_SHA256), primary_key=True),
+    Column("state_hash", String(HEX_SHA256), nullable=False),
+    Column("provider", String(16), nullable=False),
+    Column("purpose", String(16), nullable=False),
+    Column("verifier", String(64), nullable=False),
+    Column("nonce", String(64)),
+    Column("session_hash", String(HEX_SHA256)),
+    Column("next_path", String(512), nullable=False),
+    Column("created_at", UtcDateTime, nullable=False),
+    Column("expires_at", UtcDateTime, nullable=False),
+    Column("used_at", UtcDateTime),
+    Index("ix_oauth_flow_expires_at", "expires_at"),
+    **MYSQL_TABLE,
+)
+
+# A provider identity linked to an account (docs/api.md §2.11.6): the provider, its user id,
+# which never changes and alone matches the identity, and the login name, only shown. Nothing
+# else: no token, no address. One identity belongs to one account, and an account holds at most
+# one identity per provider.
+sign_in_identity = Table(
+    "sign_in_identity",
+    metadata,
+    _id(primary_key=True),
+    _ref("human_id", "human.id", nullable=False),
+    Column("provider", String(16), nullable=False),
+    Column("provider_user_id", String(255), nullable=False),
+    Column("login", String(255), nullable=False),
+    Column("linked_at", UtcDateTime, nullable=False),
+    Column("last_used_at", UtcDateTime),
+    UniqueConstraint("provider", "provider_user_id", name="uq_sign_in_identity_user"),
+    UniqueConstraint("human_id", "provider", name="uq_sign_in_identity_human_provider"),
+    **MYSQL_TABLE,
+)
+
 email_sign_in_day = Table(
     "email_sign_in_day",
     metadata,
@@ -750,6 +795,8 @@ project = Table(
     # alone (§6.1, §6.12).
     Column("coordinator", String(ID + 8), nullable=False, server_default="trust:admin"),
     Column("coordinator_substitute", String(ID)),
+    # The agent reviewer work is meant to wake first (§6.1, §6.12); NULL: unset.
+    Column("review_lead", String(ID)),
     # What revoking a runner does to its agents here: keep, stop or inherit (§6.1, §15.3).
     Column("on_runner_revoke", String(16), nullable=False, server_default="inherit"),
     # What a human set for the Keep the Why commitment (NULL: nobody did) and whether a
@@ -2282,6 +2329,10 @@ event = Table(
     # request number its subject `#<n>` names, so a card finds the results that name it alone.
     Column("review_signer", Boolean),
     Column("review_pr", Integer),
+    # `task_reported` and `task_merged` only (§8.2): the agent id of the reviewer the event
+    # wakes in place of the reviewing role, decided at write (`review_wake.target`); null: no
+    # target, the existing rules wake. Internal, never served (no view reads it).
+    Column("wake_target", String(ID)),
     Index("ix_event_project_seq", "project_id", "seq"),
     # `review_pr` first: an index that begins with `project_id` was taken by PostgreSQL's
     # planner for reads filtered on the project alone (the chat sweep), and walked every event.
@@ -3277,6 +3328,29 @@ forge_token = Table(
     Column("status", String(16), nullable=False),  # active, rejected
     Column("set_at", UtcDateTime, nullable=False),
     Column("checked_at", UtcDateTime, nullable=False),
+    **MYSQL_TABLE,
+)
+
+# A GitLab project's access token, set by its namespace owner (docs/api.md §17.4.1): one per
+# project, bound to the repository URL it was checked for (`url`), sealed with
+# MAITY_SECRET_KEY (`secretbox`), never in an answer, an event or the export. `expires_at` and
+# `scopes` as GitLab named them at the last check; `last_result` `ok` or `rejected`.
+forge_project_token = Table(
+    "forge_project_token",
+    metadata,
+    _ref("project_id", "project.id", primary_key=True),
+    Column("url", String(2048), nullable=False),
+    Column("token_sealed", LargeBinary, nullable=False),
+    _ref("set_by", "human.id", nullable=False),
+    Column("set_at", UtcDateTime, nullable=False),
+    # A random value written by every save: names the stored token apart from any other, so a
+    # later check's answer lands only on the token it asked about (rekey leaves it alone).
+    Column("generation", String(32), nullable=False),
+    Column("checked_at", UtcDateTime, nullable=False),
+    Column("expires_at", Date),
+    Column("scopes", JSON_VALUE, nullable=False),
+    Column("last_result", String(16), nullable=False),
+    Index("ix_forge_project_token_set_by", "set_by"),
     **MYSQL_TABLE,
 )
 

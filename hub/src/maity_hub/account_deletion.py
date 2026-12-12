@@ -34,6 +34,7 @@ from maity_hub import (
     chat_access_history,
     clock,
     contacts,
+    forge_project_tokens,
     invitations,
     namespace,
     orgs,
@@ -254,6 +255,7 @@ def _projects_to_lock(conn: Connection, human_id: str) -> list[str]:
     found.update(
         _ids(conn, select(t.project.c.id).where(t.project.c.repository_confirmed_by == human_id))
     )
+    found.update(forge_project_tokens.set_by_human(conn, human_id))
     found.update(
         _ids(
             conn,
@@ -702,6 +704,20 @@ def _forget_confirmations(conn: Connection, human_id: str) -> None:
             .values(repository_owner_confirmed=False, repository_confirmed_by=None)
         )
         wakeups.forget_repository_everywhere(conn, project_id)
+    # The GitLab tokens it set go with it (§2.9, §17.4.1): a credential the account gave, which
+    # no read may use any more, as a token counts only for the human named in `confirmed_by`.
+    for project_id in forge_project_tokens.set_by_human(conn, human_id):
+        lock_project(conn, project_id)
+        gone = conn.execute(
+            delete(t.forge_project_token).where(
+                t.forge_project_token.c.project_id == project_id,
+                t.forge_project_token.c.set_by == human_id,
+            )
+        ).rowcount
+        if gone:  # as `remove`: an event only for a row this deletion removed
+            # `by: null`, as every event the deletion writes names no actor (`HUB`): the hub's
+            # own change, never a pointer at the deleted account.
+            forge_project_tokens.changed(conn, project_id, "removed", HUB, None)
 
 
 def _end_access(conn: Connection, hub: Settings, human_id: str) -> None:
@@ -722,6 +738,8 @@ def _end_access(conn: Connection, hub: Settings, human_id: str) -> None:
         for installation_id in installations:
             wakeups.forget_token_everywhere(conn, hub.github_app, installation_id)
     conn.execute(delete(t.email_sign_in).where(t.email_sign_in.c.human_id == human_id))
+    # Its identity links go: the provider accounts stay untouched at the provider (§2.11.4).
+    conn.execute(delete(t.sign_in_identity).where(t.sign_in_identity.c.human_id == human_id))
     # The instance admin's limits for this account (§16.5.1) go with it; who set a limit on
     # another account or a project stays, as with an instance setting.
     conn.execute(delete(t.limit_override).where(t.limit_override.c.human_id == human_id))

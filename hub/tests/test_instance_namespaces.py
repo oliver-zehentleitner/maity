@@ -47,7 +47,7 @@ def fake(monkeypatch: pytest.MonkeyPatch) -> FakeForge:
     monkeypatch.setattr(
         forge.Forge, "_send", lambda self, path, query=None: fg.send(self, path, query)
     )
-    monkeypatch.setattr(forge, "_public", {})
+    monkeypatch.setattr(forge, "_seen", {})
     monkeypatch.setattr(forge_access, "_last_via", OrderedDict())
     return fg
 

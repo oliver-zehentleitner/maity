@@ -118,10 +118,14 @@ def view(
 ) -> dict[str, Any]:
     finished = ended(row, now)
     record = (sign_ins or {}).get(row.public_id)
+    # A provider sign-in names its provider beside `method: provider` (§2.6.5); no other
+    # session carries the key.
+    named = {"provider": row.provider} if row.method == "provider" else {}
     return {
         "id": row.public_id,
         "current": row.id_hash == current,
         "method": row.method,
+        **named,
         "created_at": ts(row.created_at),
         "last_seen_at": ts(row.last_seen_at),
         "expires_at": ts(session_expires_at(row)),
@@ -271,9 +275,11 @@ def create(
     approved_by: str | None = None,
     state: str = "full",
     next_route: str | None = None,
+    provider: str | None = None,
 ) -> tuple[str, str, str]:
     """A new session of `human_id`: (cookie value, CSRF token, public id). Only the
-    cookie value's hash is stored. A session that still owes the second step of a
+    cookie value's hash is stored. `provider` names the sign-in provider of `method:
+    provider` (§2.11.3). A session that still owes the second step of a
     two-factor sign-in (`state` other than `full`, §2.8.2) is not a sign-in yet: no
     record, no `last_login_at`; `complete_sign_in` makes it one."""
     account = conn.execute(
@@ -309,6 +315,7 @@ def create(
             sign_in_complete=complete,
             password_at=now if method in ("password", "register") else None,
             next=next_route,
+            provider=provider,
         )
     )
     if complete:
@@ -344,6 +351,8 @@ def _signed_in(conn: Connection, human_id: str, public_id: str, now: datetime) -
         "ip": row.ip,
         "approved_by": row.approved_by,
     }
+    if row.provider is not None:
+        data["provider"] = row.provider  # beside `method: provider` (§2.6.5, §2.11.3)
     if row.second_factor is not None:
         data["second_factor"] = row.second_factor
     records.session_created(conn, human_id, data)

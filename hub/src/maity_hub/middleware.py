@@ -138,10 +138,12 @@ DASHBOARD_FILES = re.compile(r"/assets/(?:brand|css|js|vendor)/.+")
 
 # Not refused during a maintenance window (§16.12): health, the window's own routes, the
 # sign-in a signed-out admin needs to end it early, and `GET /bootstrap`, whose project parts
-# carry the refusal themselves (§5.4). Registration is refused like the rest.
+# carry the refusal themselves (§5.4). Registration is refused like the rest. A provider's
+# sign-in stays open too; its callback refuses an identity no account has itself (§2.11.2).
 MAINTENANCE_OPEN = re.compile(
     r"/api/v1/(health|maintenance|bootstrap|admin/maintenance(/end|/changes)?"
-    r"|auth/(login|logout|session|methods|pages/sign_in|email-link|email-code|second-factor/(verify|email)))"
+    r"|auth/(login|logout|session|methods|pages/sign_in|email-link|email-code|second-factor/(verify|email))"
+    r"|auth/oauth/(github|gitlab)/(start|callback))"
     r"|/mail/sign-in/[^/]+"
 )
 # Read only: the web learns from `GET /me` who signed in, so the instance admin finds the

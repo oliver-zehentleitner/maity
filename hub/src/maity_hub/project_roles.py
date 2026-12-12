@@ -238,7 +238,8 @@ def held_outside(conn: Connection, project: Any, name: str) -> bool:
 
 def rebase(conn: Connection, project: Any, new: list[dict[str, Any]], actor: Any) -> None:
     """The memberships of a role whose base a `PUT` changed take the new base, in the
-    same transaction (§2.3); a signature a new base no longer gives goes (§6.4)."""
+    same transaction (§2.3); a signature a new base no longer gives goes (§6.4), and so does
+    a review lead seat the new base may not hold (§6.2)."""
     old = {r["name"]: r["base"] for r in of(project)}
     moved = [r for r in new if r["name"] in old and old[r["name"]] != r["base"]]
     if not moved:
@@ -260,6 +261,9 @@ def rebase(conn: Connection, project: Any, new: list[dict[str, Any]], actor: Any
         .values(role_base=_case(moved))
     )
     cards.drop_signatures(conn, project.id, None, actor)
+    from maity_hub import seats  # seats imports availability and rules, which read this module
+
+    seats.rebased(conn, project.id, actor)  # a review lead whose base no longer reviews (§6.2)
 
 
 def _case(moved: list[dict[str, Any]]) -> Any:

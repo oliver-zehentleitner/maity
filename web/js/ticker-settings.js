@@ -100,14 +100,36 @@ window.Maity = window.Maity || {};
     return form;
   }
 
+  // The last verified delivery's result (§17.4, §17.4.1) in words; `not_read` is a GitLab or
+  // GitHub delivery to a project the hub does not read from that forge.
+  const LAST_RESULT = {
+    ok: () => M.t("webhook.result.ok"),
+    ignored: () => M.t("webhook.result.ignored"),
+    rate_limited: () => M.t("webhook.result.rate_limited"),
+    not_read: () => M.t("webhook.result.not_read"),
+  };
+  const resultOf = (r) => (Object.hasOwn(LAST_RESULT, r) ? LAST_RESULT[r]() : String(r));
+
+  // The steps at GitLab (§17.4.1, "Registering the webhook"): the secret as the Secret token, the
+  // two triggers, and the admin's step for a hub on a local or private address. What the
+  // deliveries would trigger is not built yet, and the panel says so rather than promise it.
+  function gitlabHelp() {
+    return h("div", { class: "webhook-gitlab" },
+      h("p", { class: "hint" }, M.t("webhook.gitlab.steps")),
+      h("p", { class: "hint" }, M.t("webhook.gitlab.admin_step")),
+      h("p", { class: "muted" }, M.t("webhook.gitlab.not_built")));
+  }
+
   // The forge's webhook (§17.4): set or not, its last delivery; a secret
   // made or rotated is shown once with the address to enter at the forge.
   function webhookPanel(ctx) {
+    const repo = ctx.project.repository;
+    const gitlab = !!repo && repo.forge === "gitlab";
     const box = h("section", { class: "panel webhook", "aria-labelledby": "webhook-title" });
     const body = h("div");
     const status = M.statusLine();
     append(box, h("h2", { class: "panel-title", id: "webhook-title" }, M.t("webhook.title")),
-      h("p", { class: "hint" }, M.t("webhook.hint")),
+      gitlab ? gitlabHelp() : h("p", { class: "hint" }, M.t("webhook.hint")),
       body, status.el);
     const path = ctx.base + "/forge/webhook";
     let busy = false;
@@ -123,7 +145,7 @@ window.Maity = window.Maity || {};
       const copy = M.dom.copyButton(() => shown.secret, {
         label: M.t("webhook.copy"), done: () => M.t("webhook.copied"), failed: () => M.t("webhook.copy_failed"), attrs: { class: "small" } });
       return h("div", { class: "webhook-secret", role: "status" },
-        h("p", { class: "flag" }, M.t("webhook.shown_once")),
+        h("p", { class: "flag" }, gitlab ? M.t("webhook.gitlab.shown_once") : M.t("webhook.shown_once")),
         h("p", null, M.tn("webhook.payload_url", { url: h("code", null, shown.url) })),
         h("p", null, M.tn("webhook.secret_line", { secret: h("code", { class: "webhook-secret-value" }, shown.secret) }), " ", copy));
     }
@@ -143,7 +165,7 @@ window.Maity = window.Maity || {};
         h("dt", null, M.t("webhook.secret")), h("dd", null, !w.configured ? M.t("webhook.secret.none")
           : w.rotated_at ? M.t("webhook.secret.rotated", { when: formatTime(w.rotated_at) })
             : w.created_at ? M.t("webhook.secret.set_at", { when: formatTime(w.created_at) }) : M.t("webhook.secret.set")),
-        h("dt", null, M.t("webhook.last")), h("dd", null, w.last_delivery_at ? [formatTime(w.last_delivery_at), w.last_result ? " · " + w.last_result : null] : M.t("webhook.last.none"))));
+        h("dt", null, M.t("webhook.last")), h("dd", null, w.last_delivery_at ? [formatTime(w.last_delivery_at), w.last_result ? " · " + resultOf(w.last_result) : null] : M.t("webhook.last.none"))));
       if (shown) append(body, secretBlock(shown));
       const make = h("button", { type: "button", class: "primary" }, w.configured ? M.t("webhook.rotate") : M.t("webhook.create"));
       make.addEventListener("click", () => act(async () => {

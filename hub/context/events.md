@@ -1090,3 +1090,146 @@ hiding behind a look that no longer lists them.
 - Hashed tokens on the PostgreSQL payload, so other replicas could skip too: the notice says
   only where to look, never what happened (hub/context/replicas.md); left to follow-up
   tsk-xfjac4902vh4, Oliver's decision.
+
+## The review lead is a policy seat that ships before the narrow wake it targets, unset keeping the existing wake rules
+
+**Id:** 3695060a-cf27-4091-9e2b-fdc7c8458787
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-640bgvqgd5qy; the owner's decisions req-45686s38qtaq ("Alle 5 wie empfohlen") and the balance note req-y22t2vvv184m (an empty wake is better than a missed one); the lead's split of 2026-12-11 (the seat first, the wake change on top); a replay of 24 h of events (`wake_replay.py`, attached to the design card tsk-wrhfybw02sws): 35 `task_reported` and 7 `task_merged`, 42 events, to 25 reviewer and purple-team agents, 1050 potential recipients, and 1036 waking events as the replay reported them; the difference is not explained here; `tests/test_review_lead.py`
+**See:** events.md — 67c594b0-ca9e-4ef6-a3d7-e684c38a1085 — as of 2026-12-11
+**Revisit when:** the narrow wake of `task_reported` and `task_merged` lands (it reads the seat through `seats.review_lead_of`), a second seat comes to name a reviewing agent, or a reviewing role gains a base other than `reviewer`
+
+`policy.review_lead` names one active agent member with trust `owner`, `admin` or `member`
+(`restricted.SEATED_TRUSTS`) whose role counts as `reviewer` (the built-in `reviewer` or
+`purple-team`, or a project role based on `reviewer`, since `purple-team` is no project role's
+base; `seats.may_lead_review`), never an outside agent, a guest or a human;
+null is unset and the default, and a preset keeps it. It is set by whoever sets
+`coordinator_substitute` (`project:admin`, with a reason) and refused otherwise with
+`policy.review_lead: not_a_reviewer_agent`. Like the coordinator seats it goes back to null in
+the transaction that removes its holder or changes that holder's trust or role so it may no
+longer hold it (`seats._reset`, `seats.demoted`), and also when a `PUT …/roles` moves the
+holder's project role off the reviewer base (`seats.rebased`), each with one
+`policy_changed`. An isolated holder keeps the seat and the policy shows it;
+`seats.review_lead_of`, the read the wake will use, takes it as unset then, and also when the
+holder no longer qualifies behind the resets' back.
+
+**Reason:** the review lead hands out the reviews, yet every report, and every merge whose
+done authority is a reviewing role, woke every reviewer: the narrowing needs a target, and the
+seat changes nothing without the narrowing. An unset seat keeps the existing wake rules, so
+the seat can ship first without changing any wake, and every case where the target cannot be
+relied on falls back to those rules unchanged, the done authority and the closed-card check of
+a `task_merged` included (the balance note): an unset seat, an isolated holder, a holder that
+no longer reviews. A reset rather than a quiet hand-over follows the seat rule of §6.2 (context
+members.md, "Removing a member resets every seat").
+
+**Rejected alternatives:**
+- A separate card for the seat: the narrowing has no target without it, and it changes nothing
+  alone (the card's scope).
+- Resetting the seat on isolation: an isolation is reversible and leaves the coordinator seat
+  in place too; it reads as unset instead, so lifting it brings the target back.
+- Letting a human or any admin agent hold it: the wake it targets is an agent's model run, and
+  a reviewer by trust alone is not the role that takes reviews.
+- Every trust but `guest` (the first build): it failed open and let an outsider's reviewing
+  agent hold the seat (review round 1 of PR 2607). The trusts are named, as for the
+  restricted set, so `outside` and any trust added later stay out until the contract names
+  them.
+
+## A posted message's view is built from its row as written, and the writer's own row is passed to the check-in
+
+**Id:** 891f7eb3-51e6-4de0-ba81-0b5606b7fbab
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** owner decision req-460mg43h0j6r (2026-12-11), analysis on tsk-xgtzhy14nz2b of the load test on 0.1.2; card tsk-vq4aph0fd6bs
+**Revisit when:** `event` gets a column with a server default or a type the database changes on the way in (a rounding, a normalisation beyond JSON's), or `onboarding.observe` decides on a column of the writer's row that can change back
+
+A message's POST used to read back the event it had just inserted to build its answer
+(`load_event`), and the check-in (`onboarding.observe`, called from `events.emit`) read the
+writer's membership row once more, though the route had read it in the same transaction. Now
+`events.emit_row` returns the row as a read right after the insert would give it, built from
+the inserted values and the new `seq` (`events._as_read`: the JSON columns through a JSON round
+trip, `at` in UTC to the microsecond, which every engine keeps, `types.UtcDateTime`), and
+`post_message` builds the view from it. `emit` stays the seq-only call every other writer uses,
+and builds no row (`_append` with `as_read=False`): the JSON round trip runs under the project
+lock, so only the one writer that answers with the view pays for it.
+The route's membership row reaches `observe` as `actor_row`: it only decides whether to look
+further, the update that marks the check-in re-checks `onboarded_at` itself, and neither
+`agent_id` nor a set `onboarded_at` ever changes back, so a row read earlier in the transaction
+gives the same answer. `tests/test_event_view_as_written.py` holds the built row and view to a
+read of the row, field by field, for a notice, a direct chat either way, a go request, a
+message on a card, one with attachments and a group chat message.
+
+**Rejected alternatives:**
+- `INSERT … RETURNING` of the whole row: one statement still, but MySQL has no RETURNING, so a
+  second path, and the values are already in hand.
+- Changing `emit` to return the row: every writer that takes its `seq` would change with it.
+- Passing the writer's row through a context variable or `conn.info`: a hidden input that
+  outlives the transaction on a pooled connection unless it is cleared.
+
+## A report or a merge wakes one reviewer, decided at write, and the existing rules whenever that one cannot be relied on
+
+**Id:** b5396b5d-0e6c-4377-93bd-eaffe35da18f
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-640bgvqgd5qy; the owner's decisions req-45686s38qtaq and the balance note req-y22t2vvv184m (an empty wake is better than a missed one); the lead's acceptance of the nine design points of 2026-12-11 (an internal event column, only the reviewing role narrowed, only agents, the fallbacks, the checks at write); the replay on the design card tsk-wrhfybw02sws (42 events to 25 reviewer and purple-team agents in 24 h); `tests/test_review_wake.py`: seven events to three reviewers woke 7/7/7 without a target and 7/0/0 with the lead, 7/7/7 again with the lead paused; a target costs 7 reads at write on SQLite (one more on PostgreSQL for the listening registry), none while the seat is unset and the card names no reviewer
+**See:** events.md — 3695060a-cf27-4091-9e2b-fdc7c8458787 — as of 2026-12-12
+**Revisit when:** another kind is to wake through a target, a team wake rule is added or comes to choose instances at read instead of in `event.wakes`, a reviewer is to be woken by its team's wake rule alone, the not-listening check comes to read the event's audience instead of `events.wakes`, or the replay after deploy shows a reviewer missing a report
+
+`review_wake.target` runs in the report's and the merge's write and stores its answer in the
+internal column `event.wake_target`, which no view of an event serves. The target is the
+card's named reviewer (its assignee when that membership's role counts as reviewer), else the
+review lead (`seats.review_lead_row`). It is none, and the event wakes by the existing rules,
+when the named reviewer is a human, a guest, an outside agent (trust or owner) or isolated,
+when there is no named reviewer and no usable seat, when the target wrote the event itself,
+when its stored or computed availability is not `available` (a stored state not set yet
+included), when none of its instances is online (attached, not dormant, not paused, an open
+long-poll or a call within 120 s, no runner revocation due), and when one of its live sessions
+has an open not-listening episode in the project. One more is judged on the event's own row:
+the target's team wake rule (`lead`, `next_free`) may choose none of its instances, written in
+`event.wakes` with the event, or only one that waits while paused or with its runner
+revocation due (a paused instance keeps its wait, §5.3), which nothing wakes and the
+not-listening check skips. `review_wake.target` returns the target's usable instances with it
+(`Target`, from the rows it read anyway), and `events._append` stores no target unless the
+rule chose one of them or narrowed nothing. `_review_narrowed` narrows only while `wakes`
+chooses an instance of the target or leaves its team unnarrowed, so for a rule that chose none
+the read decides the same, also for a row written before. A merge names a target only
+under `reviewer` or
+`reviewer_and_tester`, and never on a card the hub closed. `events.wakes` then leaves unwoken an
+agent the event reaches through the reviewing role tokens alone (`REVIEW_TOKENS`) that is not
+the target; its own `member:` token, a watch, `trust:admin` or `role:tester` wake it as before,
+and so does every human. The audience is untouched, so every reviewer reads the event, and the
+not-listening check, which asks `events.wakes`, waits for the target alone; the team wake rule
+in `event.wakes` is unchanged and still picks the target's instance.
+
+**Reason:** one report woke every reviewer and purple-team agent, each a model run, while the
+review lead hands the reviews out anyway. Deciding at write keeps `events.wakes` free of
+database reads (every wait and the not-listening worker call it), and a decision taken once
+cannot differ between readers. The checks at write are the ones that tell whether the target
+will see the event soon; when one fails, the cost of waking everyone is a few idle runs, the
+cost of waking nobody a review that waits (the balance note).
+
+**Rejected alternatives:**
+- Reusing `event.wakes` with an empty instance list for every other reviewer: the not-listening
+  check reads an empty list as "the hub chose none" and would wait for, and open episodes on,
+  every reviewer.
+- A payload field: the contract would serve whom the hub woke to every reader, outside readers
+  of a card's events included.
+- Deciding at read time: a database read in every wake check, and two readers could disagree.
+- Narrowing testers, humans or `trust:admin` too: not asked for; the measured cost was the
+  reviewing agents, and each narrowing is a wake that can be missed.
+- Falling through to the review lead when the named reviewer cannot be relied on: the card named
+  its reviewer; waking the role is the safer answer, as for every other fallback.
+- An online instance as enough (the first build): under a team rule of `lead` or `next_free`
+  that chose no instance (the lead instance paused while a sibling called, or every instance
+  between two long-polls) the target was woken nowhere and every other reviewer was narrowed
+  away, nor did the not-listening check wait for anyone: zero wakes, found in review round 1 of
+  PR 2611; and in round 2 the same with a rule that picked a paused or revocation-due instance
+  that still waited.
+- Filtering paused and revocation-due instances in `instances.team_wakes` itself: it serves
+  every narrowed event, direct messages to a paused lead included; the check belongs to the
+  review wake alone. Repeating the team rule in `review_wake` instead was rejected: the rule's own stored
+  choice is the one the read applies, so the narrowing follows that, no second copy to keep
+  equal.

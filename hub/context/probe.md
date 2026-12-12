@@ -260,9 +260,9 @@ alternatives: unknown.
 **Source:** card tsk-7865c6c2gszb (the hub's in-process structures without a bound), the lead's ruling, 2026-10-29; the review of #671 (the gate's trade-off, the scan's cost); `hub/tests/test_forge.py` (`test_budgets_that_say_nothing_go_beyond_the_kept_number`, `test_a_visibility_cache_drops_stale_entries_and_keeps_at_most_the_bound`)
 **Revisit when:** the load test (tsk-ryas52q9k53z) or prod's memory curve shows the bounds (256 budgets, 4096 visibility entries) too small or too large
 
-The budgets (`forge._budgets`), the visibility of a repository to a
-token (`_visible`) and its publicness (`_public`) are keyed by a token's
-digest. Installation tokens are minted anew every hour, so these maps
+The budgets (`forge._budgets`) and the kept answer on a repository to a
+token (`_seen`, before 9b7a590b two maps: `_visible` and `_public`) are keyed by a
+token's digest. Installation tokens are minted anew every hour, so these maps
 gained keys for as long as the process ran, and nothing removed them.
 
 - **Budgets:** once more than `BUDGETS_KEPT` (256) sources are known, a
@@ -272,10 +272,10 @@ gained keys for as long as the process ran, and nothing removed them.
   `_Budget()` would, so dropping it changes no answer. A budget still
   in use is never dropped, whatever the count.
 - **Visibility and publicness:** a write first drops the entries past
-  their time (300 s and 600 s), then the oldest written beyond
+  their time (600 s, the longer of its two ages), then the oldest written beyond
   `CACHE_KEPT` (4096). A dropped entry costs one more read of
-  `/repos/{repository}`, nothing else. The writes and the `forget_visibility` of
-  `_public` go under one lock, since the probe's worker and the requests
+  `/repos/{repository}`, nothing else. The writes, the reads and the `forget_visibility` of
+  `_seen` go under one lock, since the probe's worker and the requests
   write them from different threads.
 - **A contract text read's gate** (`contract_text._pending`) goes in a
   `finally`, also when the forge did not answer. Every new commit is a
@@ -851,10 +851,10 @@ outside readers what members see.
 
 **Id:** ca19bd24-dbe1-410e-a90b-84eb94afc4e2
 **Type:** decision
-**Status:** active
+**Status:** needs-review
 **Evidence:** inferred
 **Source:** card tsk-e77g3nhqqnex (clean-up audit tsk-hgnbapyw7hnh, findings A3-1, A3-2, A3-3); the lead's go on the plan (2026-12-10), which asked to say which budget source the App's calls use, why that cannot starve the probe (§11.4 **Rate limits**), and why the OAuth exchange bypasses the budget; the source keys are the coder's choice, not stated on the card or in the contract
-**Revisit when:** a second forge kind (GitLab) gets a client of its own, the forge changes how it limits an App's JWT calls, or the OAuth exchange starts to carry the API's rate limit headers
+**Revisit when:** a second forge kind (GitLab) gets a client of its own, the forge changes how it limits an App's JWT calls, or the OAuth exchange starts to carry the API's rate limit headers — the first triggered: `maity_hub.gitlab` (GitLab 2/8, #2608) sends through `outbound.read` with a budget source per host and token (`gitlab.budget_source`), and card tsk-cwg5rt6v672y makes the probe read through it
 
 Every request the hub sends to GitHub goes through `forge.request`: the
 probe's reads (`Forge._send`), the App's calls (`github_app._call`) and the
@@ -894,8 +894,10 @@ limit headers, and a hold the forge still wants is sent again by the forge. Two 
 source are an exception to "starts cold": a read without a token keeps its empty key, which
 did not change, so its row carries over; and the old unprefixed inputs carried no namespace
 version, so nothing in a stored row says which key scheme wrote it, which is one more reason
-the rows are left to age out and not read. No row is read under a new key that was written
-under an old one.
+the rows are left to age out and not read. A new key is the SHA-256 of a prefixed input
+(`token:` or `app:`), an old one of an unprefixed input, so a new key equals an old one only
+if two such inputs hash alike; nothing is known that makes them, but no stored row was
+checked against it either.
 Callers outside `forge.py` use public reads instead of the private ones:
 `Forge.read_repository` (the uncached `GET /repos/{r}`, which the owner
 token's check in `forge_access` makes), `Forge.visibility` (the one
@@ -945,9 +947,11 @@ a user account has none, so the check is made on the entry's deadline, whichever
 
 A shared row whose stored window is no window gives its count up together with its reset: a
 write takes the count it brings along with the reset it brings (`shared_budget.write`), so
-the row is the same whether that write or the repair of the row (`shared_budget.repair`,
-which clears both) comes first, and another process does not hold an available source until
-a reset the write made valid.
+the count and the reset are the same whether that write or the repair of the row
+(`shared_budget.repair`, which clears both) comes first, and another process does not hold
+an available source until a reset the write made valid. The hold is not part of that: when
+the repair comes first, the row keeps the hold the repair made of an `until` that was no time,
+for one repair interval (`test_shared_budget.py`).
 
 **What the hub stores of a forge's rate limit headers.** Only what it can
 use: a limit or a count of reads left as a finite number up to 2^31 - 1 (the largest value of
@@ -999,3 +1003,488 @@ then stop the mint that renews it. Leaving the App's calls outside the budget
 as before: the hub's count of what is left stays wrong. A typed reader
 interface (`Protocol`) for the GitLab client now: left to the card that
 builds that client.
+
+## A GitLab host off the read list says so; a listed GitLab project without its token is `no_grant`
+
+**Id:** 43a61a66-cf14-43ea-a1d7-de1835325d72
+**Type:** decision
+**Status:** needs-review
+**Evidence:** confirmed
+**Source:** card tsk-en7hs4w9cjs1 (GitLab 1/8, the read gate), 2026-12-11, the three readings confirmed by the contract's author against the merged contract the same day; contract `docs/api.md` §17.4.1 "Which projects are read as GitLab" and "What stays GitHub's", §16.14; `forge.gate_reason`, `ForgeAccess._choose`, `hub/tests/test_forge_kinds.py`
+**Revisit when:** the GitLab project token (card 3) or the GitLab probe (card 4) is built, or the read list gains a kind other cards read — triggered 2026-12-12 by card tsk-cwg5rt6v672y (GitLab 4/8): a GitLab project with its token is now read, `owner_token`; the gate's three readings are unchanged, and `PUT …/forge/token` now gives `host_not_listed` by the same gate (the entry linked as bfde1a65)
+**See:** https://github.com/oliver-zehentleitner/maity — 31620342-8e5b-4e5f-a147-7b8fbcc61406 — as of 2026-12-11
+
+The project's reader is chosen off github.com in three ways, before any grant
+is asked: a host on `MAITY_FORGE_HOSTS` with kind `gitlab` is a GitLab
+project and is refused `no_grant` until its own project token exists; a host
+that is `gitlab` only by its name or by `settings.repository_forge` is refused
+`host_not_listed`; every other host, a listed host of another kind included, keeps
+`forge_not_github`. The reads that stay GitHub's (the contract text, the import,
+the Keep the Why views) answer a GitLab project `forge_not_github` and an
+unlisted GitLab host `host_not_listed`. The list's kind wins over the name: a
+host named `gitlab.…` that the operator lists as `gitea` is not
+`host_not_listed`.
+
+**Reason:** the contract names the end state, where a GitLab project without
+a token answers `no_grant` (§11.4); answering that from the gate already
+keeps the reason stable when cards 3 and 4 add the token and the reads,
+and it is literally true while no token store exists. `host_not_listed` is
+the one reason that tells an admin the operator, not the project, has to act,
+so it is given on every read that refuses such a project, the GitHub-only ones
+included. The operator's list is the only source that aims a read (§16.14), so
+its kind decides over a host's name.
+
+**Rejected alternatives:** keeping `forge_not_github` for a listed GitLab
+project until the GitLab probe exists: no change of answer now, but a second
+change of reason later for the same state, and a reason that says the wrong
+forge for a project the hub does read as GitLab. Answering `host_not_listed`
+on the GitHub-only reads for a GitLab project too: the contract gives those
+reads `forge_not_github`, and the host is listed.
+
+## A GitLab project's token is checked through a stand-in until the GitLab client lands
+
+**Id:** 4bb77788-50fd-415b-8281-455f7d0eeb8e
+**Type:** workaround
+**Status:** superseded
+**Superseded by:** none — the workaround ended: the real check replaced the stand-in in card tsk-013as347zs6k (#2615); `gitlab.read_token` asks GitLab through the client and `gitlab_stub` is gone
+**Evidence:** confirmed
+**Source:** the lead's order for card tsk-wxesej2ns1x1 (GitLab 3/8), 2026-12-11: build against a stub of card 2's client, which is built in parallel
+**Revisit when:** the GitLab client (`maity_hub.gitlab`, GitLab 2/8) is on main
+
+`PUT …/forge/token` (§17.4.1) asks GitLab about the token through one
+function, `gitlab_stub.read_token`, and one answer shape, `TokenRead`:
+the token's scopes, expiry and state, whose token it is, the project's id
+at the checked path and the token's numeric access level there. Judging
+that answer (`forge_project_tokens.judge`) is the store's; how GitLab is
+asked is the client's. Until the client is wired in, `read_token` raises
+`ForgeUnavailableError`, so every `PUT` answers `503 forge_unavailable`
+and stores nothing.
+
+**Reason:** the token store and the client were ordered in parallel, and
+the store's refusals, the conditional save and the URL binding can be
+built and tested without a live GitLab. The one place they meet is kept
+to a function and a dataclass, so wiring the client changes that
+function's body and nothing in the store.
+
+**Rejected alternatives:**
+- Writing the three GitLab reads into the store now: they are the client
+  card's work (its transport, redirects, host rule, budget), and two
+  copies would drift.
+- A stand-in that accepts every token until the client lands: a token
+  would be stored that GitLab never checked, the one thing §17.4.1 rules
+  out ("checked against GitLab before anything is stored").
+
+## The token's save compares the URL and the owner under the project's lock, after the GitLab check
+
+**Id:** dcedd91c-7099-4ee1-82c1-e2394f6c10c1
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-wxesej2ns1x1 (compare-and-set save, the advisory re-check inside the save transaction); docs/api.md §17.4.1
+**Revisit when:** a project gains a version counter that every writer of `repository.url` and the namespace owner moves
+
+`PUT` reads, in a first short transaction, the project's `repository.url`
+and namespace owner and who the caller is, then asks GitLab with no
+connection held, then saves in a second transaction. That one takes the
+organisation's row (for an organisation's project) and then the
+project's lock, and stores only while the URL and the owner are still
+the ones the first read found and, for an organisation's project, the
+caller is still one of its owners. Otherwise it answers
+`409 repository_changed` (or `org_role`), stores nothing and emits no
+event. The comparison is by value. A URL that is changed and changed
+back during the check is stored with the token checked for it, which is
+the URL and owner the token was checked for.
+
+**Reason:** the forge is never read while a database connection or a
+lock is held (`forge_access`, the source choice). The contract's
+condition is the URL and the owner, so comparing them is the
+condition itself, not a stand-in for it.
+
+**Rejected alternatives** (inferred from the work they would take, not
+argued with anyone):
+- Holding the project's lock across the GitLab check: every write to the
+  project would wait up to the forge's deadline, and the hub reads no
+  forge under a lock.
+- A version column on the project, moved by every write of the URL or
+  the owner: a migration of `project` and a change at every writer, to
+  refuse only the changed-and-back case, which stores a correctly
+  checked token anyway.
+
+**A later check is written the same way** (review of #2610, rounds 1
+and 2). Every save writes a random `generation` (`uuid4().hex`) on the
+row. A read's grant carries it, and `checked_again` writes GitLab's
+later answer only while the row still has that generation, in one
+conditional update. A token replaced or removed while GitLab was asked
+about the old one keeps its own state: a late `rejected` for the old
+token never marks the new one. `maity-hub rekey` leaves the generation
+alone. The later answer is judged as at setup (`judge`): `ok` only for a
+token the hub would take now, `rejected` otherwise, and a rejected check
+keeps the expiry and scopes of the token that was taken. A rejection is
+sticky for its generation (round 3): an `ok` is written only where the row
+is not `rejected`, in the same conditional update, so only a new save
+clears it.
+
+**Rejected alternatives for that marker:**
+- `set_at` (round 1): two saves at the same clock value (a coarse or
+  stepped clock, replicas whose clocks differ) share it, and a late
+  `rejected` for the first token would then disable the second.
+- A digest of `token_sealed`, as `forge_access` marks an owner's GitHub
+  token: a rekey reseals the value, so a check in flight during a
+  rotation would find another digest and drop a true answer.
+- A counter: it needs a read of the old value under the lock on every
+  save, and a removed row would restart it, so a late answer for a
+  removed token could match a new one's count.
+- An update by project alone (before round 1): the late answer about a
+  replaced token landed on its replacement.
+
+## An access level the hub does not list refuses the token, and only fixed names reach `details.role`
+
+**Id:** efd91850-7695-43e4-a759-40eb573f3f8c
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-wxesej2ns1x1 (the advisory: a fixed allowlist of lowercase role names, never an upstream string); docs/api.md §17.4.1
+**Revisit when:** GitLab adds an access level at or above Reporter
+
+`forge_project_tokens.ROLES` maps GitLab's numeric access levels (0, 5,
+10, 15, 20, 30, 40, 50) to the lowercase names `details.role` may carry.
+A token is taken at a listed level of 20 (Reporter) or higher. A level
+not in the list, or none, is refused as `rejected` with `details.role:
+"unknown"`, whatever its number. The checks run in a fixed order:
+whose token it is (`not_a_project_token`), then active and `read_api`
+(`rejected`), then any further scope (`too_broad`), then the role.
+
+**Reason:** the token is a credential the hub keeps, so a level it does
+not know fails closed rather than being taken because its number is
+high. No string from GitLab reaches an answer.
+
+**Rejected alternatives:**
+- Accepting every level of 20 or higher, listed or not: an unknown
+  level's meaning is not known, and taking it is the open side of the
+  check.
+- Forwarding GitLab's own role name: the advisory rules it out, and an
+  upstream string in an answer is text the hub does not control.
+
+## One kept answer per token and repository, read at two ages
+
+**Id:** 9b7a590b-1a8d-4201-adb8-c995d56ff89c
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-e77g3nhqqnex, PR 2 of 2 (clean-up audit tsk-hgnbapyw7hnh, items 4, 5 and 6 of the plan); the lead's go on the plan (2026-12-10); the two ages (`PUBLIC_SECONDS` 600 s, `VISIBILITY_SECONDS` 300 s) are the ones the two maps had, kept as they were; `hub/tests/test_forge.py` (`test_a_missing_ref_after_a_recent_visibility_still_asks_again`, `test_a_missing_ref_asks_once_whether_it_is_public`, `test_the_two_ages_of_one_kept_answer`, `test_an_older_public_answer_does_not_supersede_a_newer_refusal`, `test_an_older_public_answer_does_not_supersede_an_invalidation`, `test_an_evicted_mark_still_makes_an_older_public_answer_obsolete`, `test_an_older_grant_public_answer_does_not_supersede_a_newer_refusal`)
+**Revisit when:** the contract gives the check before a read with the operator's token and the question whether a 404 is an answer different freshness rules, or a second forge kind keeps its own answers
+
+`forge._seen` keeps the forge's answer to `GET /repos/{r}` per token digest and
+repository in lower case (`_cache_key`): `public`, `private`, `not_found` or
+`moved`, with when it was read. Two questions read it. The visibility check before a read
+with the operator's token (`Forge._require_public`, through `_check_public` for `_call` and
+`require_covered`) takes an answer up to `PUBLIC_SECONDS` old and lets only `public`
+through, refusing the others with the reasons it gave before (`private_without_grant`,
+`no_grant`, `repository_moved`, the owner's reason where the owner's grants say more). The
+question whether a ref's 404 is an answer (`Forge._missing`) takes it up to
+`VISIBILITY_SECONDS` old: with the operator's token it is that visibility check itself, so
+a repository the token may not read is refused there as any read of it, and a grant counts
+any answer that names the repository (`public` or `private`). `forget_visibility` drops
+the entry, whoever wrote it.
+
+Before, these were two maps, `_public` (the verdict, 600 s) and `_visible` (only "this token
+saw it", 300 s), filled by two requests for the same `/repos/{r}`, the second keyed by the
+name as written: a repository named in two spellings sat under two keys, and a refusal that
+dropped the verdict left "visible" standing. A 404 of a ref with the operator's token cost
+two reads of the repository after the forget (the check, then the question), now one; a
+repository that turned private between two reads was taken as a missing ref from the
+memory of `_missing`, now it is refused.
+
+**Reason:** one answer, so the two questions cannot disagree about the same moment, and
+one key function, so no repository sits under two keys and a refusal drops all that was
+kept about it. What this guarantees is bounded by the ages: a read that is refused or
+answers 404 or 401/403 drops the answer, and a 404 of a ref asks again after 300 s, but a
+successful read of a ref can still use a kept "public" up to 600 s old (599 s is within
+the age), so a repository that turned private is seen by the next check past that age at
+the latest, as §11.4 allows ("the visibility is read again at most every 10 minutes"). The
+two ages stay because the questions differ in cost: the check guards every read and is
+trusted ten minutes, the 404 question decides that something is not there and is asked
+again sooner.
+
+**Order of observations.** The grant's question (`_missing`) and the operator's check
+write the same entry, so a request still in flight may answer after a newer refusal or a
+dropped answer. Each request takes a ticket (`_ticket`) before it is sent, and a
+refusal recorded or an answer dropped (`forget_visibility`) leaves its own, later ticket
+in `_marks`. `_observed` keeps an answer "public" only when no mark newer than the
+request's ticket stands; an obsolete one is kept nowhere, and the check that made it
+raises `ForgeUnavailableError` instead of reading on it. What a later read does depends
+on what is kept: a retained refusal serves the next check from the cache, a forgotten
+answer needs a fresh check. A kept `public` from before the refusal is reused only while
+the hub has not observed the change, within its age (600 s), as the guarantee above is
+bounded by the ages; recording the refusal replaces the key's one entry, so no later read
+reuses it. A refusal is never obsolete: it is kept whichever request found it, and a "public" asked
+after it is kept as any. The ticket is a counter and not a clock, so two events in the same
+instant (and a test's frozen clock) still order. `_marks` is one map for every token and
+repository, bounded like `_seen` (`CACHE_KEPT`, entries past `PUBLIC_SECONDS` first), so
+marks of other keys can drop a refusal's mark. A dropped mark therefore raises one floor,
+`_marks_floor`, to its ticket, and a "public" whose ticket is at or below the floor is
+obsolete like one older than its key's mark: it fails closed. What the next check does
+depends on what is kept, as above: a retained refusal serves it from the cache, and a
+forgotten answer needs a fresh check. A reader without a token
+(`forget_visibility` from the tokenless sweep and
+`repository_public`) drops the kept answer but writes no mark: it keeps no answer and has
+no request in flight that could write one, so its marks would only fill the bound.
+
+**Rejected alternatives:** one age for both (600 s would let a 404 be taken as an answer
+on an older read than before; 300 s would ask the check twice as often as §11.4 needs). Letting the
+obsolete "public" stand for the one read in flight: that read goes out with the operator's
+token after the repository was recorded private. A lock only around the writes (before):
+each write is whole, but nothing orders them. A refusal that wins "until its age ends"
+without tickets: it would also keep a repository refused for its age after a later,
+newer "public" that is true. A global counter in place of one per key: any refusal would
+make every in-flight answer obsolete.
+Keeping two maps and only sharing the key: the second request and the "visible" left after
+a refusal stay. Keeping a token's own refusal reasons in the entry instead of the state:
+the state is what the forge said, the reason is the hub's reading of it, and the grant's
+`_missing` reads the same state differently.
+
+## A GitLab project's reads ride on its source choice as a reader of their own, and every GitHub read refuses it
+
+**Id:** 89993a7e-577e-4669-839d-025d09bfb538
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-cwg5rt6v672y (GitLab 4/8), 2026-12-12; the card names `forge_access.py` as the place of `owner_token` for GitLab; the shape is the coder's choice; contract `docs/api.md` §17.4.1 "What the probe reads", "What stays GitHub's"; `hub/tests/test_gitlab_probe.py` (`test_a_gitlab_projects_reader_refuses_every_github_read`, `test_the_projects_source_is_its_token_while_set`)
+**Revisit when:** a GitLab read is added outside the probe (the merge scan, the webhook's reads, card links), or `forge.Forge` gains a read that does not start from `_get`, `_call` or `refused`
+**See:** probe.md#a-projects-source-is-chosen-per-project-and-a-grant-is-bound-to-its-repository — a5b07f08-306e-4f33-8643-8b59af50dd71 — as of 2026-12-12
+
+`ForgeAccess._choose` gives a GitLab project with a usable token (`forge_project_tokens.grant`)
+a `forge.Forge` that holds no token, is `refused` `forge_not_github`, and carries
+`gitlab_probe.Reader` as `gitlab`; `via` is `owner_token`. Without a usable token it is the
+plain refusing reader (`no_grant`, `token_rejected`). The probe asks `Forge.probes(url)`
+(GitHub's `configured_for`, or a GitLab reader for that URL) where it reads a pull or merge
+request, a branch, a tag or a commit and in the sweep's choice of projects, and reads
+through the `Reader`; everything that stays GitHub's (the merge scan, deploys, links, the
+contract text, the import, the Keep the Why reads, images) keeps asking `configured_for`,
+false off GitHub. `probe_via` takes the operator's list to tell a GitLab project, and a
+token set or removed notes `owner_token` or none at once (`forge_access.note_via`), as the
+next choice would.
+
+**Reason:** every GitHub read already starts from `refused` or `_get`/`_call`, so a reader
+that is refused `forge_not_github` cannot send anything to `api.github.com`, GitLab's token
+least of all (it never holds it), and needs no change in the many GitHub callers. The
+choice is still where the source and its reason are decided and kept, so `probe_via`,
+`unread_reason` and the refusals stay one path.
+
+**Rejected alternatives:**
+- A `Forge` subclass that answers the probe's reads from GitLab: every GitHub-only read it
+  does not override would run its GitHub code with a GitLab path, and one missed override
+  reads `api.github.com` anonymously or with a token. The refusal is closed by default.
+- Making `configured_for` true for a GitLab project: every GitHub-only caller (the merge
+  scan, deploys, the views) would then run for it.
+- A second chooser beside `ForgeAccess` for GitLab: two places that decide a project's
+  source and its reason, and `probe_via` read from one of them.
+
+**Added after the second review of PR #2613:** the grant's answer is part of the facts
+(`_Facts.gitlab_refusal`), asked in `_facts`' own connection on the rows it read, and a
+token row that changed between its read and `grant`'s (another generation) is `no_grant`.
+Before, `_gitlab` read the project and the token again in a connection of its own, so a
+confirmation or a token landing between the two reads could keep an active reader under
+facts that said unconfirmed or tokenless, and a return to those facts within ten minutes
+found it. Rejected: comparing the second read with the facts and not keeping a choice that
+differs (two reads where one does, and a reader still chosen on rows the key does not name).
+`gitlab_probe.Reader` asks the grant before every request either way; the facts decide only
+what the choice is kept under, and what a cached observation is answered with. A reader
+chosen for another URL than the project's now says `no_grant` (its grant was bound to that
+URL), not `forge_not_github`.
+
+## A GitLab read asks the grant again right before every request
+
+**Id:** 8f545921-8370-43e3-97bc-b18155266162
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the lead's note on card tsk-cwg5rt6v672y from #2612 (card 7, the webhook intake decides the grant when it queues a job): "the GitLab reads of this card must ask `forge_project_tokens.grant()` again, on the current project row, right before any GitLab call"; the per-request reading is the coder's; contract `docs/api.md` §17.4.1 "The grant"; `hub/tests/test_gitlab_probe.py` (`test_a_token_removed_during_a_read_sends_nothing_more`, `test_a_confirmation_moved_during_a_read_sends_nothing_more`, `test_a_token_replaced_during_a_read_is_the_one_sent_next`, `test_a_401_after_a_replacement_marks_only_the_token_sent`)
+**Revisit when:** a GitLab read needs many requests where one row read each costs too much, or the token store gains a version the client can compare without a read
+
+`gitlab.GitLab` takes `granted`, a function it calls before each request for the token to
+send; `gitlab_probe.Reader` passes one that reads the project's current row and asks
+`grant()`. A refusal sends nothing more and the read answers it (`no_grant`,
+`token_rejected`); a row that names another repository is `no_grant`; a token replaced
+meanwhile is sent from then on, with its own budget. The token sent is remembered per
+read, so a 401 marks that very token rejected (`checked_again` by its generation), never a
+newer one. Each read makes a new client, so the project read and the moved check are
+never older than the read.
+
+**Reason:** a read is up to a dozen requests (the project, the merge request, a fork,
+ten pages of statuses), and the choice that found the token is kept up to ten minutes; a
+check once per read would still send requests with a token removed or rejected after the
+read began. One row read per request is small beside a GitLab round trip, and it is
+taken with no connection held across the request.
+
+**Rejected alternatives:**
+- Trusting the source choice's grant (kept up to 10 minutes) or the webhook intake's
+  decision: exactly what the note rules out.
+- Asking once per probe read: the requests after the first still rely on an earlier
+  decision.
+
+## A fork's merge request is a fork even when the project's token cannot see the fork
+
+**Id:** 638beed7-0bb3-44d8-bda9-c55db13a9e28
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-cwg5rt6v672y: "`head_repo` the source project's full path, a fork's included, so a fork's merge request is not a false `mismatch` (probe.py treats `head_repo: null` as not forked)"; contract `docs/api.md` §17.4.1 (`head_repo`: `null` only when GitLab does not say); the reading for an unreadable fork is the coder's, returned to the contract's author as a question; `hub/tests/test_gitlab_probe.py` (`test_a_forks_merge_request_is_no_mismatch_beside_a_project_branch_of_its_name`, `test_a_forks_merged_merge_request_closes_nothing`)
+**Revisit when:** the contract settles `head_repo` for a fork the token cannot read, or GitLab's merge request answer names the source project's path itself
+
+GitLab's merge request names its source project by id only. The same id as the project's
+is the project's own path; another id is read (`gitlab.GitLab.source_project`) for its
+`path_with_namespace`. When the token cannot see the fork, `head_repo` is `null`, and
+the stored observation keeps `_fork: true` beside it. `probe.observe_report` counts a merge
+request as forked by `_fork` or by a `head_repo` other than the project's, so the
+project's branch of the reported name is not compared; `merged._not_its_own` refuses the
+close on a `null` `head_repo` as before. `Observation.shown` drops every key that starts
+with `_`, so no answer carries it.
+
+**Reason:** a `null` alone is the "not forked" of GitHub's reading, and would compare the
+project's unrelated branch: the false `mismatch` the card rules out. A fork a project's
+token cannot see is likely (a private fork of a private project), so the case is real.
+
+**Rejected alternatives:**
+- `null` alone: the false mismatch.
+- A stand-in value in `head_repo` (the source project's id): a field whose shape is a path
+  would carry something else.
+- Failing the read: the merge request is there, and every other field is known.
+
+**Added after the first review of PR #2613 (findings 1 and 2):** a 403 on the fork's
+project read is "GitLab does not say" as a 404 is (`gitlab.GitLab.source_project`), not
+GitLab failing, so a readable merge request is never a `probe_unavailable` for it. The
+head's statuses are read where the head is: in the fork, by its id, for a fork's merge
+request (`statuses(sha, project_id)`), since its pipeline runs there and the project
+itself has no status for that head; for a fork the token cannot see they are not read,
+and `checks` is `unknown`, never `none`. Rejected: the merge request's `head_pipeline`
+(one verdict, not the per-job commit statuses §17.4.1 names, so no `checks_detail` and no
+`required_check`); reading the statuses in the project as before (a failing fork pipeline
+showed no checks). Not covered: a parent project that runs the pipeline of a fork's merge
+request itself (GitLab's merge request pipelines in the parent) has its statuses in the
+project, not the fork; whether both are to be read is a question for the contract.
+
+## Only a 401 marks a GitLab project's token rejected
+
+**Id:** 93fa3639-8bec-4f24-ae12-4416dabb239c
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-cwg5rt6v672y; contract `docs/api.md` §17.4.1 ("A token GitLab refuses later, an expired one included, answers `token_rejected`"); the GitHub owner token's rule in `ForgeAccess.refused` (a 401 only); `hub/tests/test_gitlab_probe.py` (`test_a_token_gitlab_refuses_is_recorded_rejected_and_answers_token_rejected`, `test_only_a_401_rejects_the_token`)
+**Revisit when:** GitLab answers a revoked or expired token with another status, or a later check of a stored token (`read_token`) is wired into the reads
+
+A probe read that GitLab answers `401` records `rejected` for the token that read sent
+(`forge_project_tokens.checked_again(…, None)`) and answers `token_rejected`; the next
+choice refuses before any request. A 403 (no permission on one read, or a proxy), a 404
+(the project the token cannot see: `no_grant` for that read) and GitLab not answering mark
+nothing. The write that marks it also notes the project as having no source
+(`forge_access.note_via`, stored and in this process), so `probe_configured` and `probe_via`
+say so at once, not only after the next choice (the first review of PR #2613, finding 3).
+That write is the hub's own record of GitLab's answer, so it is exempt from the calling
+request's write guard (`write_guard.exempt`, as `ForgeAccess._note_via` and `_gone` are):
+an account deleted or a bridge ended during the read does not lose the rejection.
+
+**Reason:** a rejection stands until the owner sets a token again (§17.4.1), so it is
+taken only on GitLab's own answer that the token is not valid; a 403 on the statuses or a
+404 says something about one read, not the token. The same line the owner's GitHub token
+draws.
+
+**Rejected alternatives:** marking 403 too: a token without permission on one endpoint
+would lose every read for good. Marking nothing on a read and leaving it to a later full
+check: that check (`read_token`) is not wired yet, so an expired token would answer
+`probe_unavailable` for ever instead of `token_rejected`.
+
+## `PUT …/forge/token` refuses a host by the probe's own gate
+
+**Id:** bfde1a65-371a-47ab-878f-a32b2d3d14dc
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the lead's note on card tsk-cwg5rt6v672y from the #2609/#2610 merge: a host named like GitLab that the operator lists as another kind answered `forge_not_github` at the probe gate and `host_not_listed` at `PUT …/forge/token`, "align the two reasons here (one wording in docs/api.md §17.4.1 and one code path)"; the lead's ruling on the first review of PR #2613 (seq 308417, option (c)): the listed kind wins over the name, such a project is treated exactly like any other project of its listed kind, and "one code path" means `forge.gate_reason` decides by the listed kind only, not one word everywhere; contract `docs/api.md` §17.4.1 "Which projects are read as GitLab", §1.3; `hub/tests/test_gitlab_probe.py` (`test_the_probe_gate_and_the_token_route_refuse_a_host_alike`)
+**Revisit when:** the read list gains a kind with reads of its own, or the PUT route is given reasons of its own
+**See:** probe.md#a-gitlab-host-off-the-read-list-says-so-a-listed-gitlab-project-without-its-token-is-no_grant — 43a61a66-cf14-43ea-a1d7-de1835325d72 — as of 2026-12-12
+
+A host the operator lists answers as the projects of its listed kind do everywhere,
+whatever its name: a `gitlab.…` host listed as `gitea` is exactly a `gitea.…` host
+listed as `gitea`, `forge_not_github` on the probe's reads and `forge_not_gitlab` on the
+GitLab-only actions (`PUT …/forge/token`, a GitLab delivery). `host_not_listed` is only
+for a host the list does not name (and that is GitLab by its name or
+`settings.repository_forge`). `forge.gate_reason` decides it by the listed kind alone,
+with no branch on the name for a listed host, and `forge_project_tokens.gitlab_refusal`
+asks it, so the probe and `PUT` cannot drift.
+
+**Reason:** the list's kind wins over a host's name (43a61a66, §17.4.1), and
+`host_not_listed` tells an admin the operator has to act, which is false for a host the
+operator listed. The two reasons differ by action, not by host: a probe read is GitHub's
+question, `PUT` and a delivery are GitLab's.
+
+**Rejected alternatives:**
+- `host_not_listed` at `PUT` for every host GitLab by its name: the store's own test
+  before, which said "not listed" of a listed host (the real bug).
+- One reason for such a host everywhere (`forge_not_github` at `PUT` too, or
+  `forge_not_gitlab` on the probe): the lead chose to treat it as any project of its
+  listed kind, whose answers already differ by action.
+
+## A repository the hub no longer reads is no longer known public
+
+**Id:** 9cc77dee-0341-404d-8ea1-6eb0f0532894
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the first review of PR #2613 (card tsk-cwg5rt6v672y), security finding 5: a project whose host lost GitLab eligibility left the sweep's visibility reads and kept a stale `repository_public = true`, so its page went on showing the repository URL; the fix ("fail closed") is the coordinator's order, the shape the coder's; contract `docs/api.md` §16.9, §17.4.1 "Visibility"; `hub/tests/test_gitlab_probe.py` (`test_a_host_taken_off_the_list_takes_the_url_off_the_page`)
+**Revisit when:** a forge other than GitHub and GitLab gets a visibility read, or `repository_public` gains a third meaning beside "the last read said public"
+**See:** public-pages.md#the-repository-is-on-a-public-page-only-while-the-forges-last-answer-said-it-is-public — 915033f2-a416-41e1-b75a-2eb6dec9d9ca — as of 2026-12-12
+
+`probe.observe_visibility` reads GitHub's and a GitLab project's visibility as before. For
+any other repository with a public page (a host taken off `MAITY_FORGE_HOSTS`, or listed
+as another kind) it asks nothing, and a stored `true` is set to `false` with the page taken
+off and rendered again (`public_pages.touch(…, removal=True)`); `null` or `false` stays as
+it is. The sweep takes such a project into its visibility reads only while it is stored
+`true`, so a project the hub never read costs no write per round.
+
+**Reason:** `repository_public` means "the last read said public", and §16.9 shows the URL
+only while it does. Once nothing reads the repository, a later turn to private would
+never be seen, so the old answer may not stand: failing closed costs a link, keeping it
+may publish a private repository's address.
+
+**Rejected alternatives:**
+- Clearing to `null` instead of `false`: both read as not public; `false` is what every
+  other refusal of a visibility read already stores, and one value keeps the page's
+  removal path the same.
+- Clearing it where the operator's list is read (at start): the list is the process's
+  setting, while `repository_public` is shared by every replica and a restart need not
+  touch the database; the sweep already runs on every replica's claim.
+- Writing `false` for every such project on every round: a write per project and round for
+  a value that never changes.
+
+A GitLab project's own refusal while its visibility is read (a token rejected, a project
+gone, `repository_moved`) is the same "not known public": `Reader.repository_public`
+answers false for every `ForgeUnavailableError`, `NotCoveredError` and
+`InvalidRepositoryError` included (they are its subclasses), and the round stores it.
+
+## A GitLab host that does not answer leaves only its own projects out of a sweep's round
+
+**Id:** f0bb34e7-bbef-453a-ba9f-c54cf310f6df
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the second review of PR #2613 (card tsk-cwg5rt6v672y): one unreachable or rate-limited GitLab host or token ended `probe.sweep` for every project, and an open report of a failing GitLab project, the oldest in the rereads, would do so every round; the lead's order to fold every point into the round; the shape is the coder's; `hub/tests/test_gitlab_probe.py` (`test_a_gitlab_host_that_does_not_answer_ends_only_its_own_work_in_a_round`)
+**Revisit when:** GitLab gets a budget per host the hub keeps (not per token), or GitHub gets a second source whose failure should not end a round either
+**See:** probe.md#a-gitlab-projects-reads-ride-on-its-source-choice-as-a-reader-of-their-own-and-every-github-read-refuses-it — 89993a7e-577e-4669-839d-025d09bfb538 — as of 2026-12-12
+
+In `probe.sweep`, a read that is not answered still ends the round for GitHub: one source
+serves every GitHub project, and the rest would fail alike (§11.4). For a GitLab project it
+ends only that project's work for the round when its token's budget is spent (each
+project reads with its own token and budget), and every project of its host for anything
+else (a host down, a path prefix or internal CA it cannot pass). The round goes on with the
+others; the rereads count only answered reads.
+
+**Reason:** each GitLab host is a forge of its own, and each project a budget of its own;
+ending the round for all would let one self-managed GitLab stop `task_merged` and
+`merged_closes` hub-wide, for good once its report is the oldest to reread.
+
+**Rejected alternatives:**
+- Leaving out only the failing project: a host down costs a 10-second deadline per project
+  of that host, every round.
+- Leaving out the whole host also for a spent budget: one project's token would stop its
+  neighbours, whose tokens are their own.

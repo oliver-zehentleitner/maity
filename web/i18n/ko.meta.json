@@ -5115,6 +5115,10 @@
     "en": "dba6103fe1872d61",
     "text": "a1a7165ebe0ec368"
   },
+  "error.provider_unavailable": {
+    "en": "90a6591f0e966673",
+    "text": "4c84f7b28fb6cce0"
+  },
   "error.rate_limited": {
     "en": "eb225fd04f71a530",
     "text": "78067caa96d77485"
@@ -5426,6 +5430,170 @@
   "forge.failed": {
     "en": "30065ce0c5d151d1",
     "text": "4ec233dd73170829"
+  },
+  "forge.gitlab.checked_for": {
+    "en": "5ccb97c316004f75",
+    "text": "fe5f75370d9886fa"
+  },
+  "forge.gitlab.expires": {
+    "en": "65f1a099301335af",
+    "text": "a4923655b2eecc2d"
+  },
+  "forge.gitlab.expires_soon": {
+    "en": "fb40f81642604145",
+    "text": "22ee82706f06f1e9"
+  },
+  "forge.gitlab.expiry_passed": {
+    "en": "b1de2231a1042114",
+    "text": "b3e91152d4459d64"
+  },
+  "forge.gitlab.forge_not_gitlab": {
+    "en": "8126dfabcdaff115",
+    "text": "b38d6ec09c456dbf"
+  },
+  "forge.gitlab.hint": {
+    "en": "f698688ee87068a9",
+    "text": "49d5312ead8cd2eb"
+  },
+  "forge.gitlab.host_not_listed": {
+    "en": "a27568c0e50fabdc",
+    "text": "a1314bda183a8a9c"
+  },
+  "forge.gitlab.intro": {
+    "en": "7283a9e77c25ae19",
+    "text": "3f2cfa5029664724"
+  },
+  "forge.gitlab.label": {
+    "en": "da1cec3937e9c028",
+    "text": "f3ca95a0c7cf2976"
+  },
+  "forge.gitlab.last.none": {
+    "en": "c1c9acf7f861c9dc",
+    "text": "a59074d32da5a29e"
+  },
+  "forge.gitlab.last.ok": {
+    "en": "245aaf6d756914e8",
+    "text": "d5dd1446b49ca7c7"
+  },
+  "forge.gitlab.last.rejected": {
+    "en": "1f30d3d68ecf886d",
+    "text": "26811769e5e2d986"
+  },
+  "forge.gitlab.last_result": {
+    "en": "63551d1519482bd0",
+    "text": "2828fc1ac7db1568"
+  },
+  "forge.gitlab.malformed": {
+    "en": "1dd2fed9606260d3",
+    "text": "92784d926fd16ba5"
+  },
+  "forge.gitlab.no_expiry": {
+    "en": "371a1f097d97fc7e",
+    "text": "2fa335186db1cd51"
+  },
+  "forge.gitlab.none": {
+    "en": "cfceeaf08f04ba39",
+    "text": "2c838fdf8d2a5cfa"
+  },
+  "forge.gitlab.not_a_project_token": {
+    "en": "38968fa2d8a61334",
+    "text": "88ba74ad2c910ae8"
+  },
+  "forge.gitlab.not_built": {
+    "en": "739780a1d154cef5",
+    "text": "5b6c4abecc9178a4"
+  },
+  "forge.gitlab.org_owner_only": {
+    "en": "91844e8eafc32f7c",
+    "text": "8ca3351ed8ffa021"
+  },
+  "forge.gitlab.owner_only": {
+    "en": "789e7e927c024c3c",
+    "text": "47b74ffe5b9e71b4"
+  },
+  "forge.gitlab.project_tokens_only": {
+    "en": "32ac558abdc3c314",
+    "text": "651385432e813b8b"
+  },
+  "forge.gitlab.rejected": {
+    "en": "1c5193dd9c28660b",
+    "text": "6ec5727b203b4ad7"
+  },
+  "forge.gitlab.replace": {
+    "en": "d84423ff2c5082c2",
+    "text": "f9906cdaf1f17534"
+  },
+  "forge.gitlab.repository_changed": {
+    "en": "31959e028ef8975e",
+    "text": "8f10e67696c87cbe"
+  },
+  "forge.gitlab.repository_gone": {
+    "en": "976e16e5ba53cbd8",
+    "text": "69c19427208b89dc"
+  },
+  "forge.gitlab.repository_moved": {
+    "en": "6f3b82598ef76ac0",
+    "text": "20296932aba7a127"
+  },
+  "forge.gitlab.role.guest": {
+    "en": "b3a866eab668e923",
+    "text": "b3a866eab668e923"
+  },
+  "forge.gitlab.role.minimal_access": {
+    "en": "c5b36d0619dd3360",
+    "text": "c5b36d0619dd3360"
+  },
+  "forge.gitlab.role.no_access": {
+    "en": "09b2975e2bb4547f",
+    "text": "09b2975e2bb4547f"
+  },
+  "forge.gitlab.role.planner": {
+    "en": "4dfcffd3b2cd868e",
+    "text": "4dfcffd3b2cd868e"
+  },
+  "forge.gitlab.role.unknown": {
+    "en": "7d9753c4de05cc46",
+    "text": "26033f95cd399393"
+  },
+  "forge.gitlab.role_low": {
+    "en": "da23b16685aa3aff",
+    "text": "ac9a0c2a8efa4559"
+  },
+  "forge.gitlab.scopes": {
+    "en": "ee2a4869e206d5bc",
+    "text": "e36838e484de5444"
+  },
+  "forge.gitlab.set": {
+    "en": "4bf10608ddec6df2",
+    "text": "1216be212c2f4e4a"
+  },
+  "forge.gitlab.state": {
+    "en": "46a257ec631202f1",
+    "text": "0295aec7f5323354"
+  },
+  "forge.gitlab.title": {
+    "en": "133909585bb3ce7e",
+    "text": "de78eff446b45b8a"
+  },
+  "forge.gitlab.too_broad": {
+    "en": "1f23f1e0067df4cb",
+    "text": "9a43df22cdd7aa6c"
+  },
+  "forge.gitlab.unavailable": {
+    "en": "40dbcbc90f1c1337",
+    "text": "cedf9ef55e426484"
+  },
+  "forge.gitlab.unread": {
+    "en": "5fc99d25638f3e78",
+    "text": "8f6a87beee1d060b"
+  },
+  "forge.gitlab.via.none": {
+    "en": "f91ecc86167fb072",
+    "text": "1fe468551353ba8a"
+  },
+  "forge.gitlab.what": {
+    "en": "f22dcc7698a0b96d",
+    "text": "5331c54836234a5c"
   },
   "forge.intro": {
     "en": "4597536f99595f6b",
@@ -22403,6 +22571,22 @@
     "en": "46f3269b7e906043",
     "text": "096eccacbff78a6f"
   },
+  "webhook.gitlab.admin_step": {
+    "en": "fc27f4e59e2f3b74",
+    "text": "d1099a74c0e78f10"
+  },
+  "webhook.gitlab.not_built": {
+    "en": "2729a3ff3154b8d7",
+    "text": "30a6f686c2bae457"
+  },
+  "webhook.gitlab.shown_once": {
+    "en": "1feeba2d8e6d3443",
+    "text": "8bd9f667c1c505d6"
+  },
+  "webhook.gitlab.steps": {
+    "en": "dc797d11bd8e0a3d",
+    "text": "7548083df9de9853"
+  },
   "webhook.hint": {
     "en": "4eee25e634965686",
     "text": "bddf7967d5ca163d"
@@ -22450,6 +22634,22 @@
   "webhook.removing": {
     "en": "e58493ed3baaf9ae",
     "text": "bdba21b4126cd37a"
+  },
+  "webhook.result.ignored": {
+    "en": "f73837867df42fc9",
+    "text": "8d1b352f62b6741b"
+  },
+  "webhook.result.not_read": {
+    "en": "eb823267a4e54a58",
+    "text": "ee423bb308c6f942"
+  },
+  "webhook.result.ok": {
+    "en": "1bb6f72494c223c4",
+    "text": "b58d4df8ecb804a5"
+  },
+  "webhook.result.rate_limited": {
+    "en": "2433d4adbe7bdf6c",
+    "text": "595f98a8c6be599b"
   },
   "webhook.rotate": {
     "en": "8614ae4803bcd3ce",

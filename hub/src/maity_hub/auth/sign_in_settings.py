@@ -1,7 +1,7 @@
 """The instance's sign-in methods (docs/api.md §2.6.6): device codes, sign-in links by
-mail and the reset of a forgotten password by mail (§2.10), each switched by the environment
-or the instance admin, the environment winning, and the second factor's policy (§2.8.5). The
-password cannot be switched off."""
+mail, the reset of a forgotten password by mail (§2.10) and the sign-in providers (§2.11.1),
+each switched by the environment or the instance admin, the environment winning, and the second
+factor's policy (§2.8.5). The password cannot be switched off."""
 
 from __future__ import annotations
 
@@ -11,8 +11,8 @@ from typing import Any
 from sqlalchemy import Connection
 
 from maity_hub import instance_settings as store
-from maity_hub.auth import device_codes, email_links, mail_factor, password_resets
-from maity_hub.config import SECOND_FACTOR_POLICIES, Settings
+from maity_hub.auth import device_codes, email_links, mail_factor, oauth_flows, password_resets
+from maity_hub.config import SECOND_FACTOR_POLICIES, ProviderClient, Settings
 from maity_hub.db import xact_lock
 from maity_hub.errors import invalid
 from maity_hub.mail import settings as mail
@@ -25,11 +25,21 @@ SEEN = "sign_in.second_factor_seen"
 # voids every code mailed before, whichever admin asked. Not a secret, and in no view.
 PENDING = "sign_in.second_factor_pending"
 FIELDS = (*SWITCHES, "second_factor")
+# The sign-in providers in the order of §2.11.1, with what the login page calls them.
+PROVIDERS = ("github", "gitlab")
+LABELS = {"github": "GitHub", "gitlab": "GitLab"}
 
 store.register(
     *(
         store.Setting(f"sign_in.{name}", lambda v: v if isinstance(v, bool) else None, True)
         for name in SWITCHES
+    ),
+    # Off until the operator sets a provider up (§2.11.1).
+    *(
+        store.Setting(
+            f"sign_in.providers.{provider}", lambda v: v if isinstance(v, bool) else None, False
+        )
+        for provider in PROVIDERS
     ),
     store.Setting(
         "sign_in.second_factor",
@@ -50,6 +60,71 @@ def _environment(hub: Settings, name: str) -> bool | str | None:
         "password_reset": hub.sign_in_password_reset,
         "second_factor": hub.sign_in_second_factor,
     }[name]
+
+
+def _provider_environment(hub: Settings, provider: str) -> bool | None:
+    return {"github": hub.sign_in_github, "gitlab": hub.sign_in_gitlab}[provider]
+
+
+def provider_client(hub: Settings, provider: str) -> ProviderClient | None:
+    """The provider's client from the environment, None while it is incomplete (§2.11.1)."""
+    return {"github": hub.sign_in_github_client, "gitlab": hub.sign_in_gitlab_client}[provider]
+
+
+def providers(conn: Connection, hub: Settings) -> dict[str, dict[str, Any]]:
+    """`providers` of `GET /admin/settings/sign-in` (§2.11.1): per provider its switch with
+    its source, its label, whether the login page offers it, and why not: `client` while the
+    client id or secret is unset, `switched_off` while the switch is off."""
+    stored = store.stored(conn, "sign_in")
+    shown: dict[str, dict[str, Any]] = {}
+    for provider in PROVIDERS:
+        value, source = store.effective(
+            f"sign_in.providers.{provider}", _provider_environment(hub, provider), stored
+        )
+        missing = [] if provider_client(hub, provider) is not None else ["client"]
+        if not value:
+            missing.append("switched_off")
+        shown[provider] = {
+            "value": bool(value),
+            "source": source,
+            "label": LABELS[provider],
+            "available": not missing,
+            "missing": missing,
+        }
+    return shown
+
+
+def provider_available(conn: Connection, hub: Settings, provider: str) -> bool:
+    """Whether the provider is switched on with a complete client: its endpoints answer
+    `method_disabled` otherwise (§2.11.1)."""
+    return bool(providers(conn, hub)[provider]["available"])
+
+
+def offered_providers(conn: Connection, hub: Settings) -> list[dict[str, str]]:
+    """`providers` of `GET /auth/methods` (§2.6.1, §2.11.1): the available ones, in order."""
+    return [
+        {"id": provider, "kind": provider, "label": shown["label"]}
+        for provider, shown in providers(conn, hub).items()
+        if shown["available"]
+    ]
+
+
+def _provider_errors(hub: Settings, value: object) -> dict[str, str]:
+    """What a `PATCH` of `providers` refuses, by `providers.<id>` (§2.11.1)."""
+    if not isinstance(value, dict):
+        return {"providers": "invalid"}
+    errors: dict[str, str] = {}
+    for provider, switch in value.items():
+        field = f"providers.{provider}"
+        if provider not in PROVIDERS:
+            errors[field] = "extra_forbidden"
+        elif _provider_environment(hub, provider) is not None:
+            errors[field] = "set_by_environment"
+        elif switch is not None and not isinstance(switch, bool):
+            errors[field] = "invalid"
+        elif switch is True and provider_client(hub, provider) is None:
+            errors[field] = "client_missing"
+    return errors
 
 
 def resolve(conn: Connection, hub: Settings) -> dict[str, tuple[Any, str]]:
@@ -89,6 +164,7 @@ def view(conn: Connection, hub: Settings) -> dict[str, Any]:
         "missing": missing,
         "password_reset_available": not reset_missing,
         "password_reset_missing": reset_missing,
+        "providers": providers(conn, hub),
     }
 
 
@@ -101,6 +177,8 @@ def patch(
     for name, value in body.items():
         if name == "password":
             errors[name] = "fixed"
+        elif name == "providers":
+            errors.update(_provider_errors(hub, value))
         elif name not in FIELDS:
             errors[name] = "extra_forbidden"
         elif _environment(hub, name) is not None:
@@ -120,7 +198,10 @@ def patch(
         raise invalid(errors)
     waits = body.get("second_factor") == "email"
     for name, value in body.items():
-        if not (name == "second_factor" and waits):
+        if name == "providers":
+            for provider, switch in value.items():
+                store.put(conn, f"sign_in.providers.{provider}", switch, by)
+        elif not (name == "second_factor" and waits):
             store.put(conn, f"sign_in.{name}", value, by)
     if "second_factor" in body:  # a new `PATCH` replaces an open confirmation
         store.put(conn, PENDING, secrets.token_urlsafe(16) if waits else None, by)
@@ -163,6 +244,9 @@ def _settled(conn: Connection, hub: Settings, by: str) -> None:
     if not password_reset_enabled(conn, hub):
         # Turning the reset off voids every open reset link at once (§2.10).
         password_resets.void_open(conn)
+    for provider, shown in providers(conn, hub).items():
+        if not shown["available"]:
+            oauth_flows.void_open(conn, provider)  # a provider turned off voids its flows (§2.11.1)
     note_second_factor(conn, hub, by)
 
 

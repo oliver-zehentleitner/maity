@@ -25,7 +25,7 @@ from typing import Any
 
 from sqlalchemy import Connection, select, update
 
-from maity_hub import cards, clock, forge, own_approvals, takeovers
+from maity_hub import cards, clock, forge, own_approvals, review_wake, takeovers
 from maity_hub import tables as t
 from maity_hub.events import emit
 from maity_hub.instances import token
@@ -128,12 +128,21 @@ def _reported_branch(report: dict[str, Any]) -> str | None:
 
 
 def own_repository(project: Any) -> str | None:
-    """The project's repository as `owner/repo`, lowercased; None when the forge does not
-    cover its URL."""
-    try:
-        return forge.repository_of(project.repository_url or "").lower()
-    except forge.NotCoveredError:
+    """The project's repository as the forge names a pull request's `head_repo`, lowercased:
+    `owner/repo` on GitHub, the full path of the stored URL elsewhere (a GitLab project's,
+    §17.4.1; GitLab compares paths ignoring case too). None for no URL or one that names no
+    repository. Compared only with what the probe read, which it reads on GitHub and for a
+    GitLab project alone."""
+    url = project.repository_url
+    if url is None:
         return None
+    if forge.kind_of(url) == "github":
+        return forge.repository_of(url).lower()
+    try:
+        stored = forge.stored_repository_url(url)  # as `forge_project_tokens.target` reads it
+    except forge.RepositoryURLError:
+        return None
+    return stored.removeprefix("https://").partition("/")[2].lower()
 
 
 def _not_its_own(conn: Connection, card: Any, project: Any) -> list[str]:
@@ -250,7 +259,17 @@ def _tell(conn: Connection, card_id: str, merge_sha: str | None) -> None:
     }
     if blocked:
         payload["blocked_by"] = blocked
-    emit(conn, card.project_id, "task_merged", audience, payload, subject=("task", card.id))
+    emit(
+        conn,
+        card.project_id,
+        "task_merged",
+        audience,
+        payload,
+        subject=("task", card.id),
+        # Under a reviewing authority, the card's reviewer or the review lead in place of the
+        # role; none: the existing rules (§6.6, §8.2).
+        **review_wake.emit_args(review_wake.merge_target(conn, project, card, authority, closed)),
+    )
     conn.execute(update(t.card).where(t.card.c.id == card.id).values(merge_told=True))
     if closed:
         after = conn.execute(select(t.card).where(t.card.c.id == card.id)).one()

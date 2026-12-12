@@ -195,6 +195,149 @@ window.Maity = window.Maity || {};
     return { el: box, heading };
   }
 
+  // A GitLab project's token (§17.4.1): a project access token of the project's own repository,
+  // role Reporter or higher, scope read_api alone, set by the namespace owner (for an
+  // organisation's project one of its owners) after the second factor, removed by them or any
+  // human with project:admin without one. It is never shown, only what GitLab said of it.
+  const WARN_DAYS = 14;
+  const DAY_MS = 86400000;
+  // details.role of a token below Reporter, by the fixed names the hub sends (forge_project_tokens.ROLES).
+  const GITLAB_ROLE = {
+    no_access: () => M.t("forge.gitlab.role.no_access"),
+    minimal_access: () => M.t("forge.gitlab.role.minimal_access"),
+    guest: () => M.t("forge.gitlab.role.guest"),
+    planner: () => M.t("forge.gitlab.role.planner"),
+  };
+  const roleOf = (role) => (Object.hasOwn(GITLAB_ROLE, role) ? GITLAB_ROLE[role]() : M.t("forge.gitlab.role.unknown"));
+  // A refusal of PUT …/forge/token in words; `field` true for one said at the token's field.
+  function gitlabSaid(err) {
+    const fields = M.dom.invalidFields(err);
+    const token = fields && fields.token;
+    if (token === "malformed") return { field: true, message: M.t("forge.gitlab.malformed") };
+    if (token === "rejected" && err.details && err.details.role) return { field: true, message: M.t("forge.gitlab.role_low", { role: roleOf(err.details.role) }) };
+    if (token === "rejected") return { field: true, message: M.t("forge.gitlab.rejected") };
+    if (token === "too_broad") return { field: true, message: M.t("forge.gitlab.too_broad") };
+    if (token === "not_a_project_token") return { field: true, message: M.t("forge.gitlab.not_a_project_token") };
+    const reason = err.details && err.details.reason;
+    if (err.code === "conflict" && reason === "repository_changed") {
+      return { message: err.details.url ? M.t("forge.gitlab.repository_changed", { url: String(err.details.url) }) : M.t("forge.gitlab.repository_gone") };
+    }
+    if (err.code === "probe_not_configured" && reason === "host_not_listed") return { message: M.t("forge.gitlab.host_not_listed") };
+    if (err.code === "probe_not_configured" && reason === "forge_not_gitlab") return { message: M.t("forge.gitlab.forge_not_gitlab") };
+    if (err.code === "probe_not_configured" && reason === "repository_moved") return { message: M.t("forge.gitlab.repository_moved") };
+    if (err.code === "secret_key_missing") return { message: M.t("forge.token.no_key") };
+    if (err.code === "forge_unavailable") return { message: M.t("forge.gitlab.unavailable") };
+    return err;
+  }
+  // GitLab's expiry date (a day, YYYY-MM-DD) in the reader's words, read as the UTC day it names.
+  const expiryDay = (day) => M.fmt.when(day + "T00:00:00Z", { year: "numeric", month: "short", day: "numeric", timeZone: "UTC" });
+  // The warning from 14 days before the expiry date, and after it: the date is GitLab's, only shown;
+  // whether the token has expired is GitLab's answer at the next read (§17.4.1).
+  function expiryWarning(day) {
+    const at = Date.parse(day + "T00:00:00Z");
+    if (Number.isNaN(at)) return null;
+    const left = Math.ceil((at - Date.now()) / DAY_MS);
+    if (left > WARN_DAYS) return null;
+    return h("p", { class: "flag gitlab-token-expiry", role: "status" }, left > 0
+      ? M.t("forge.gitlab.expires_soon", { date: expiryDay(day), count: left })
+      : M.t("forge.gitlab.expiry_passed", { date: expiryDay(day) }));
+  }
+
+  function gitlabTokenPart(ctx, namespaceOwner, ofOrg) {
+    const repo = ctx.project.repository;
+    const path = ctx.base + "/forge/token";
+    const ask = h("div", { class: "step-up-slot" });
+    ask.hidden = true;
+    const status = M.statusLine();
+    const body = h("div");
+    const box = h("section", { class: "gitlab-token", "aria-labelledby": "gitlab-token-title" },
+      h("h3", { id: "gitlab-token-title" }, M.t("forge.gitlab.title")),
+      h("p", { class: "hint" }, M.t("forge.gitlab.intro")),
+      h("p", { class: "hint" }, M.t("forge.gitlab.project_tokens_only")),
+      h("p", { class: "muted gitlab-not-built" }, M.t("forge.gitlab.not_built")),
+      body, ask, status.el);
+    let note = null;
+    async function load() {
+      let t;
+      try {
+        t = await M.api.get(path);
+      } catch (err) {
+        status.fail(M.t("forge.gitlab.unread"), err);
+        return;
+      }
+      status.done();
+      const tokenId = "gitlab-token";
+      // new-password: a browser's password manager would otherwise offer to keep the token as this site's password.
+      const token = h("input", { id: tokenId, type: "password", autocomplete: "new-password", spellcheck: "false", "aria-describedby": tokenId + "-hint " + tokenId + "-error" });
+      const tokenError = h("p", { class: "field-error", id: tokenId + "-error", role: "alert" });
+      const submit = h("button", { type: "submit" }, t.configured ? M.t("forge.token.replace_button") : M.t("forge.token.save"));
+      const form = !namespaceOwner ? null : h("form", {
+        class: "inline-form gitlab-token-form",
+        onsubmit: async (e) => {
+          e.preventDefault();
+          tokenError.textContent = "";
+          token.removeAttribute("aria-invalid");
+          const value = token.value.trim();
+          if (!value) { token.focus(); return; }
+          submit.disabled = true;
+          status.busy(M.t("forge.token.busy") + "…");
+          try {
+            // The repository URL shown on this page: the hub checks the token for it alone (§17.4.1).
+            await M.stepUp.run(() => M.api.put(path, { token: value, url: repo.url }), ask, M.t("forge.gitlab.what"));
+          } catch (err) {
+            submit.disabled = false;
+            if (err.code === "cancelled") { status.done(); return; }
+            const said = gitlabSaid(err);
+            if (said.field) {
+              status.done();
+              tokenError.textContent = said.message;
+              token.setAttribute("aria-invalid", "true");
+              token.focus();
+              return;
+            }
+            status.fail((reason) => M.t("forge.failed", { what: M.t("forge.token.busy"), reason }), said);
+            return;
+          }
+          token.value = "";
+          note = M.t("forge.token.done");
+          await load();
+        },
+      }, h("label", { for: tokenId }, t.configured ? M.t("forge.gitlab.replace") : M.t("forge.gitlab.label")), token, submit,
+      h("p", { class: "hint", id: tokenId + "-hint" }, M.t("forge.gitlab.hint", { url: repo.url })), tokenError);
+      const remove = t.configured ? h("button", { type: "button", onclick: async (e) => {
+        e.target.disabled = true;
+        status.busy(M.t("forge.token.remove.busy") + "…");
+        try {
+          await M.api.del(path);
+        } catch (err) {
+          e.target.disabled = false;
+          status.fail((reason) => M.t("forge.failed", { what: M.t("forge.token.remove.busy"), reason }), err);
+          return;
+        }
+        note = M.t("forge.token.remove.done");
+        await load();
+      } }, M.t("forge.token.remove")) : null;
+      const by = t.set_by && t.set_by.handle ? "@" + t.set_by.handle : "";
+      append(clear(body),
+        note ? h("p", { class: "ok", role: "status" }, note) : null,
+        t.configured
+          ? [h("dl", { class: "facts gitlab-token-state" },
+            h("dt", null, M.t("forge.gitlab.state")), h("dd", null, M.t("forge.gitlab.set", { handle: by, when: formatTime(t.set_at) })),
+            h("dt", null, M.t("forge.gitlab.checked_for")), h("dd", { class: "mono" }, String(t.url || "")),
+            h("dt", null, M.t("forge.gitlab.scopes")), h("dd", { class: "mono" }, (t.scopes || []).join(", ")),
+            h("dt", null, M.t("forge.gitlab.expires")), h("dd", null, t.expires_at ? expiryDay(t.expires_at) : M.t("forge.gitlab.no_expiry")),
+            h("dt", null, M.t("forge.gitlab.last_result")), h("dd", null, t.last_result === "rejected" ? M.t("forge.gitlab.last.rejected")
+              : t.last_result === "ok" ? M.t("forge.gitlab.last.ok") : M.t("forge.gitlab.last.none"))),
+          t.expires_at ? expiryWarning(t.expires_at) : null,
+          remove]
+          : h("p", { class: "muted" }, M.t("forge.gitlab.none")),
+        form || h("p", { class: "muted" }, ofOrg ? M.t("forge.gitlab.org_owner_only") : M.t("forge.gitlab.owner_only")));
+      note = null;
+    }
+    load();
+    return box;
+  }
+
   // A project's repository as the hub reads it (§6.1, §11.4): with which
   // grant, and whether the namespace owner confirmed it for their grants.
   const VIA = {
@@ -256,14 +399,20 @@ window.Maity = window.Maity || {};
           },
         }, M.t("forge.public_offer.button")))
       : null;
+    // A GitLab repository (§17.4.1): its grant is the project token here, not the account's
+    // Forge access; the token's GET is a human's, so an admin agent sees the line alone.
+    const gitlab = repo.forge === "gitlab";
     return h("div", { class: "forge-repository" },
-      h("p", null, repo.probe_via && Object.hasOwn(VIA, repo.probe_via) ? VIA[repo.probe_via]() : M.t("forge.via.none")),
+      h("p", null, repo.probe_via && Object.hasOwn(VIA, repo.probe_via) ? VIA[repo.probe_via]()
+        : gitlab ? M.t("forge.gitlab.via.none") : M.t("forge.via.none")),
       h("p", { class: repo.owner_confirmed ? "muted" : "hint" }, repo.owner_confirmed
         ? M.t("forge.confirmed", { handle: by && by.handle ? "@" + by.handle : "" })
         : M.t("forge.unconfirmed")),
       confirm, ask, status.el, offer,
-      h("p", { class: "hint" }, M.tn("forge.settings_hint", { link: h("a", { href: "/account/security/forge" }, M.t("forge.settings_link")) })));
+      gitlab
+        ? (ctx.me.kind === "human" ? gitlabTokenPart(ctx, namespaceOwner, ofOrg) : null)
+        : h("p", { class: "hint" }, M.tn("forge.settings_hint", { link: h("a", { href: "/account/security/forge" }, M.t("forge.settings_link")) })));
   }
 
-  M.forge = { section, repositoryPart };
+  M.forge = { section, repositoryPart, expiryWarning };
 })(window.Maity);

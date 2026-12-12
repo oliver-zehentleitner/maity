@@ -27,9 +27,8 @@ from maity_hub.access import Membership, membership
 from maity_hub.auth import sessions
 from maity_hub.auth.caller import Caller, account_status_of
 from maity_hub.deps import AnyCaller, engine_of
-from maity_hub.errors import ApiError, invalid, rate_limited
+from maity_hub.errors import ApiError, invalid, rate_limited, require_open
 from maity_hub.namespace import ProjectRoute
-from maity_hub.policy import CLOSED_STATES
 from maity_hub.routes.tasks import _locked, _project_card
 from maity_hub.views import deleted, ts
 
@@ -329,8 +328,7 @@ def put_restricted(slug: str, card_id: str, request: Request, caller: AnyCaller)
         row = _row(conn, card.id)
         if row is not None and row.text == text:
             return idempotency.Outcome(200, RESOURCE, card.id, _state(conn, card.id, row))
-        if mine.project.state in CLOSED_STATES:
-            raise ApiError(409, "project_closed", f"the project is {mine.project.state}")
+        require_open(mine.project.state)
         now = clock.now()
         _caps(conn, mine, card.id, put=True, now=now)
         if base_version != (row.version if row is not None else 0):

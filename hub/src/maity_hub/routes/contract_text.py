@@ -49,7 +49,7 @@ def read_contract(slug: str, card_id: str, request: Request, caller: AnyCaller) 
     spend = contract_text.spent_once(_spender(mine))  # one per request, from the choice on
     fg = reader_of(request).for_project(project.id, spend=spend)
     if not fg.configured_for(project.repository_url):
-        reason = forge.unread_reason(fg, project.repository_url)
+        reason = forge.unread_reason(fg, project.repository_url, github_only=True)
         raise errors.forge_refusal_for(caller, mine, reason)
     # Only the project's own repository (§6.13): the card names a path in it, never another.
     repository = forge.repository_of(project.repository_url)
@@ -80,7 +80,7 @@ def read_whole_contract(slug: str, request: Request, caller: AnyCaller) -> Respo
     spend = contract_text.spent_once(_spender(mine))  # one per request, from the choice on
     fg = reader_of(request).for_project(project.id, spend=spend)
     if not fg.configured_for(project.repository_url):
-        reason = forge.unread_reason(fg, project.repository_url)
+        reason = forge.unread_reason(fg, project.repository_url, github_only=True)
         raise errors.forge_refusal_for(caller, mine, reason)
     repository = forge.repository_of(project.repository_url)
     branch = project.repository_default_branch or "main"

@@ -222,12 +222,20 @@ def observe(
     payload: dict[str, Any],
     actor_member: int | None,
     at: Any,
+    actor_row: Any = None,
 ) -> None:
-    """Called in the event transaction, under the project lock. No event or wake of its own."""
+    """Called in the event transaction, under the project lock. No event or wake of its own.
+    `actor_row` is the writer's membership row as the route read it in this transaction; it
+    decides only whether to look further, as the update below re-checks `onboarded_at` itself,
+    and neither `agent_id` nor a set `onboarded_at` ever changes back."""
     if kind == "task_claimed":
         condition = t.membership.c.agent_id == payload.get("holder")
     elif kind == "message" and actor_member is not None:
-        row = conn.execute(select(t.membership).where(t.membership.c.id == actor_member)).one()
+        row = (
+            actor_row
+            if actor_row is not None and actor_row.id == actor_member
+            else conn.execute(select(t.membership).where(t.membership.c.id == actor_member)).one()
+        )
         if row.agent_id is None or row.onboarded_at is not None:
             return
         if payload.get("type") == "chat" and payload.get("conversation_id") != row.agent_id:

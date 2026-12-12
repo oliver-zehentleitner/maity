@@ -20,6 +20,7 @@ from sqlalchemy.exc import TimeoutError as PoolTimeout
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from maity_hub import clock
+from maity_hub.policy import CLOSED_STATES
 
 ERROR_HEADER = "Maity-Error"
 
@@ -126,6 +127,24 @@ def action_needs_owner() -> ApiError:
 
 def not_found() -> ApiError:
     return ApiError(404, "not_found", "no such resource")
+
+
+def project_closed_message(state: str) -> str:
+    """The message of `project_closed`, for a site that raises its own `ApiError` subclass
+    (`jourfixe.rounds.Refused`, whose code a scheduled round records as its skip reason)."""
+    return f"the project is {state}"
+
+
+def project_closed(state: str) -> ApiError:
+    """A closed project refuses what adds to it (§1.3, §6.1): 409 `project_closed`, the
+    project's state in the message."""
+    return ApiError(409, "project_closed", project_closed_message(state))
+
+
+def require_open(state: str) -> None:
+    """`project_closed` when `state` is one of `policy.CLOSED_STATES`, else nothing."""
+    if state in CLOSED_STATES:
+        raise project_closed(state)
 
 
 def probe_not_configured(reason: str | None) -> ApiError:

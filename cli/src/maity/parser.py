@@ -9,6 +9,7 @@ from typing import Any
 from maity import (
     __version__,
     ghpr,
+    gitpush,
     sign,
     versioninfo,
 )
@@ -69,6 +70,7 @@ from maity.commands.report import (
     cmd_ack,
     cmd_dormant,
     cmd_gh,
+    cmd_git_push,
     cmd_report,
 )
 from maity.commands.restricted import (
@@ -354,6 +356,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(handler=cmd_wait)
 
     ghpr.parser(sub).set_defaults(handler=cmd_gh)
+    gitpush.parser(sub).set_defaults(handler=cmd_git_push)
 
     p = add(
         "report",

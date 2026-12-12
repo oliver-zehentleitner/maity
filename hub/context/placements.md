@@ -1546,3 +1546,47 @@ have hidden a field added to the error.
 - Giving `revoke_unused_joins` no `now` and letting the pickup's revocation
   carry the helper's clock: the two times differ only by the time between
   two reads, but the rows of one transaction stay on one time.
+
+## One builder for the 409 `project_closed`; the jour fixe's rounds keep their own refusal
+
+**Id:** d39414c1-d989-4988-a6d4-e04482c5c7e4
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-p3a14j8p1rg9 (the clean-up audit's finding on the `project_closed` part, 13 sites) and the previous holder's handover notes on it
+**See:** placements.md#one-rule-for-when-a-placement-may-start-one-close-for-what-ends-it-from-outside — 2b1fd437-a82e-48a2-a1a2-31ea6ad6c39e — as of 2026-12-11
+**Revisit when:** a caller catches `placements.Refusal` or an `ApiError` by type to tell `project_closed` apart, or the scheduler stops recording a refusal's code as a slot's skip reason
+
+No behaviour changed: every site answers the 409 `project_closed` with the
+message "the project is <state>" as before.
+
+- `errors.project_closed(state)` builds the error and `errors.require_open(state)`
+  raises it for a state in `policy.CLOSED_STATES`. Both take the project's state, not
+  the project, so a site passes `project.state` or `mine.project.state` and `errors`
+  does not depend on the project's type. `errors` imports `CLOSED_STATES` from
+  `policy`, which imports nothing from the hub, so there is no cycle.
+- `placements.require_open(project)` now raises the plain `ApiError` and no longer a
+  `Refusal`: nothing catches a `Refusal` by type, and the app answers a subclass and
+  its parent alike. The other `Refusal`s stay.
+- `jourfixe.rounds.prepare` keeps raising `Refused` and takes only the text from
+  `errors.project_closed_message`: the scheduler catches `Refused` and records its
+  code as the slot's skip reason (§20.1), so a plain `ApiError` would not be caught there
+  and would not be recorded as a skip.
+- `routes/invitations._accept` keeps returning the error, `project_closed(state)`
+  instead of raising it: the accept route returns every refusal out of its transaction
+  and raises it after the commit, because a refusal that changes the invitation (used up,
+  voided) must be committed before it is answered (§3.4).
+- `routes/tasks._require_open_project` stays, because it also asks for a reason in
+  plan and review; it calls `require_open` for the closed case.
+- `jourfixe/triage.py` is not a site: it uses `project_closed` as a reason string in a payload.
+
+**Reason:** the same check and the same error were written by hand at 13 places, so
+the code or the message could drift at one of them.
+
+**Rejected alternatives:**
+- Taking the project instead of its state: the sites hold a project, a membership or
+  only a state, and the state is all the rule reads.
+- Making `jourfixe.rounds` raise the plain error too: it would lose the code the
+  scheduler records; the message builder is shared instead.
+- Making `routes/invitations._accept` raise: a raise inside the transaction rolls back
+  what the other refusals of that route commit, so the route would have two ways to refuse.

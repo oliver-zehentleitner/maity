@@ -201,7 +201,7 @@ STEWARD = (
 
 def reviews(project: Any, role: str, base: str | None = None) -> bool:
     """Whether `role` gets the review line: `reviewer`, a security team that counts as it
-    (`purple-team`), or a project role built on either (§2.3, §6.9)."""
+    (`purple-team`), or a project role built on `reviewer` (§2.3, §6.9)."""
     return rule_role(project, role, base) == "reviewer"
 
 

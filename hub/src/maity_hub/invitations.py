@@ -29,7 +29,7 @@ from maity_hub import clock, proposals, worker_runs
 from maity_hub import tables as t
 from maity_hub.auth import sessions
 from maity_hub.auth.caller import account_status_of
-from maity_hub.errors import ApiError, invalid, not_found, rate_limited
+from maity_hub.errors import ApiError, invalid, not_found, rate_limited, require_open
 from maity_hub.events import Actor, emit, lock_project, newest_seq
 from maity_hub.plain_text import plain_line
 from maity_hub.policy import CLOSED_STATES
@@ -605,8 +605,7 @@ def settle(conn: Connection, s: proposals.Settlement) -> None:
             announce(conn, "invitation_declined", after, Actor(None, human_id=human_id))
         return
     project = conn.execute(select(t.project).where(t.project.c.id == row.project_id)).one()
-    if project.state in CLOSED_STATES:  # the request stays open with the invitation
-        raise ApiError(409, "project_closed", f"the project is {project.state}")
+    require_open(project.state)  # the request stays open with the invitation
     if member is not None:
         raise _stale(
             s.request.id,

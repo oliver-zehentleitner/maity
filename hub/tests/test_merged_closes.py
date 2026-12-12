@@ -34,6 +34,9 @@ def settings(settings: Settings) -> Settings:
 def github(monkeypatch: pytest.MonkeyPatch) -> FakeGitHub:
     fake = FakeGitHub()
     monkeypatch.setattr(forge.Forge, "_get", lambda _self, path: fake(path))
+    # The token sees the repository as public: the 404 question of a branch asks the one kept
+    # answer on the repository (`_require_public`), which `_get` above does not cover.
+    monkeypatch.setattr(forge.Forge, "_require_public", lambda _self, _repository, **_: None)
     monkeypatch.setattr(probe.Worker, "start", lambda self: None)
     return fake
 

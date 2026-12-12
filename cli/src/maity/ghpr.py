@@ -360,14 +360,7 @@ def lead_granted(root: Path, dot_git: int | None = None) -> None:
     where = clonecheck.runner_dir(root)
     if where is None:
         raise Refused("the lead commands need the runner's own record, which this placement lacks")
-    placement = clonecheck.placement_id()
-    if (placement is None or where.name != "git" or where.parent.name != placement
-            or where.parent.parent.name != "agents"):  # fmt: skip
-        raise Refused(
-            f"{clonecheck.GIT_PRIVATE_ENV} is not this placement's directory of the runner's"
-            " (agents/<placement id>/git)"
-        )
-    owned_layout(where)
+    placement_layout(where)
     try:
         content = clonecheck.runner_record(root, dot_git, LEAD, 64)
     except FileNotFoundError:
@@ -383,6 +376,20 @@ def lead_granted(root: Path, dot_git: int | None = None) -> None:
     # file, so its line end is this system's: `\r\n` on Windows, lotse#ajwe's run of #2054).
     if content != LEAD_RECORD:
         raise Refused(f"the runner's record {LEAD} is not one it writes")
+
+
+def placement_layout(where: Path) -> None:
+    """Refused unless `where`, the runner's directory for the agent (GIT_PRIVATE_ENV), is this
+    placement's own in the runner's layout, `…/agents/<placement id>/git`, reached as
+    `owned_layout` takes it: for the lead record and for `maity git push`'s push record."""
+    placement = clonecheck.placement_id()
+    if (placement is None or where.name != "git" or where.parent.name != placement
+            or where.parent.parent.name != "agents"):  # fmt: skip
+        raise Refused(
+            f"{clonecheck.GIT_PRIVATE_ENV} is not this placement's directory of the runner's"
+            " (agents/<placement id>/git)"
+        )
+    owned_layout(where)
 
 
 def owned_layout(where: Path) -> None:

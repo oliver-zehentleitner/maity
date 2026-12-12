@@ -175,11 +175,20 @@ run per answer, the broadcast the ticker exists to avoid.
 **Type:** decision
 **Status:** active
 **Evidence:** inferred
-**Source:** contract owner's rulings on the review of the ticker pull request, 2026-10-22
-**Revisit when:** a project needs merge items without a configured probe
+**Source:** contract owner's rulings on the review of the ticker pull request, 2026-10-22; re-confirmed by maintainer decision via inbox requests req-1kx309pnzhp7 and req-z5b2qett03g7, 2026-12-10/11 (card tsk-44qnhjh9nsdm, point G13)
+**Revisit when:** a project needs merge items without a configured probe and no forge read is planned that would give it them
 **See:** ticker.md#a-change-ticker-announces-merges-contract-changes-decisions-deploys-and-releases-the-hub-computes-who-it-concerns-and-only-they-are-woken — adf83367-00aa-4fb1-bac1-1531dd0d3f88 — as of 2026-10-22
+**See:** integrations.md#gitlab-deliveries-share-the-webhook-route-and-only-trigger-reads-gitlabs-own-notation-and-pipeline-verdict-apply — 85c08129-b8a4-4de5-a76a-32b8926d4e0b — as of 2026-12-11
 
 `POST …/ticker` with `type: merge` is `invalid` (`not_for_type`).
+
+Re-checked 2026-12-11. The old "Revisit when" was met: a project on a
+self-managed GitLab needed merge items before the GitLab reads exist,
+and asked for a manual merge post as a stopgap. The owner kept the
+refusal (G13 A), for the reason below: the GitLab reads of
+`docs/api.md` §17.4.1 give such a project its merge items from observed
+state. The stopgap, a manual merge post while `probe_configured` is
+false, is the rejected alternative.
 
 The decision is the contract owner's ruling (confirmed); the reasons are the review findings it answered, and why each alternative lost is inferred from them.
 

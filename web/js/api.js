@@ -68,6 +68,7 @@ window.Maity = window.Maity || {};
     "PATCH /projects/{owner}/{slug}",
     "POST /projects/{owner}/{slug}/transfer",
     "POST /projects/{owner}/{slug}/repository/confirm",
+    "PUT /projects/{owner}/{slug}/forge/token",
     "POST /projects/{owner}/{slug}/joins",
     "POST /projects/{owner}/{slug}/requests/{request_id}/answer",
     "POST /requests/{request_id}/answer",
@@ -1049,6 +1050,7 @@ window.Maity = window.Maity || {};
     const mine = me().projects.map((x) => [x, Object.assign({}, x)]);
     const renames = (nameChanges[p.id] || []).length;
     const repos = Object.assign({}, earlierRepos);
+    const token = Object.hasOwn(forgeTokens, slug) ? [forgeTokens[slug]] : null;
     const tasks = fixtures()[slug + "/tasks.json"];
     const cards = tasks ? tasks.items.length : 0;
     const ktw = ktwSet.has(p) ? [ktwSet.get(p)] : null;
@@ -1061,6 +1063,7 @@ window.Maity = window.Maity || {};
       if (nameChanges[p.id]) nameChanges[p.id].length = renames;
       Object.keys(earlierRepos).forEach((k) => { delete earlierRepos[k]; });
       Object.assign(earlierRepos, repos);
+      if (token) forgeTokens[slug] = token[0]; else delete forgeTokens[slug];
       if (tasks) tasks.items.length = cards;
       if (ktw) ktwSet.set(p, ktw[0]); else ktwSet.delete(p);
       throw err;
@@ -1103,6 +1106,11 @@ window.Maity = window.Maity || {};
   const attachmentBlobs = {};  // "<slug>/<attachment id>" -> object URL of the file uploaded in this tab
   const earlierRepos = {};  // "<slug> <url>" -> the repository and export it had, for a repository set again
   const webhooks = {};  // slug -> the forge webhook's secret and times (§17.4), fixture mode only
+  // slug -> a GitLab project's stored token as GET …/forge/token answers it (§17.4.1), the token itself
+  // never kept; a project without an entry starts from fixtures/<slug>/forge-token.json, else unconfigured.
+  const forgeTokens = {};
+  // The operator's read list (MAITY_FORGE_HOSTS, §16.14) as the fixture hub plays it: unset, the default.
+  const FORGE_HOSTS = [["gitlab.com", "gitlab"]];
   // The address a forge would deliver to: this page's origin, or a placeholder on file://.
   const hubOrigin = () => (window.location && window.location.origin && window.location.origin !== "null" ? window.location.origin : "https://<hub>");
   const avatarChanges = {};  // member id -> times of its last PUT or DELETE (§6.10: 10 per hour)
@@ -1177,6 +1185,13 @@ window.Maity = window.Maity || {};
     forHumans(path);
     if (!scopeIn(slug, "project:admin")) fail(403, "forbidden", "project:admin needed", path, { scope: "project:admin" });
   };
+  // GET …/forge/token (§17.4.1, forge_project_tokens.view): the stored token's facts, never the token;
+  // unconfigured, every field but `configured` null.
+  const TOKEN_NONE = { configured: false, url: null, set_at: null, set_by: null, expires_at: null, scopes: null, last_result: null };
+  function tokenView(slug) {
+    const stored = Object.hasOwn(forgeTokens, slug) ? forgeTokens[slug] : fixtures()[slug + "/forge-token.json"] || null;
+    return stored && stored.configured ? JSON.parse(JSON.stringify(stored)) : Object.assign({}, TOKEN_NONE);
+  }
   // §6.5 "Who confirms", as the fixture hub plays it: a human member, not from outside, with
   // tasks:admin or seated as policy.coordinator, and never the human who owns the requesting agent
   // (one the member list does not hold is taken as another owner's). The one check behind
@@ -3004,6 +3019,11 @@ window.Maity = window.Maity || {};
     : mockFactorOn ? "totp" : signInSetting.second_factor.value === "email" ? "email" : null);
   const resetLinks ={ "reset-plain": null, "reset-totp": "totp", "reset-email": "email" };
   const resetUsed = new Set();
+  // §2.11.1: the hub's sign-in providers, both off as on a fresh instance; the dashboard's part
+  // of them comes later (tsk-0w4vqp95bmfr).
+  const SIGN_IN_PROVIDERS = {
+    github: { value: false, source: "default", label: "GitHub", available: false, missing: ["client", "switched_off"] },
+    gitlab: { value: false, source: "default", label: "GitLab", available: false, missing: ["client", "switched_off"] } };
   function signInView() {
     const missing = [];
     if (!signInSetting.email_link.value) missing.push("switched_off");
@@ -3019,7 +3039,7 @@ window.Maity = window.Maity || {};
     if (!mailReady()) resetMissing.push("mail");
     if (!signInSetting.signing_key) resetMissing.push("signing_key");
     return JSON.parse(JSON.stringify({ password, device_code, email_link, password_reset, second_factor, email_link_available: available, missing,
-      password_reset_available: !resetMissing.length, password_reset_missing: resetMissing }));
+      password_reset_available: !resetMissing.length, password_reset_missing: resetMissing, providers: SIGN_IN_PROVIDERS }));
   }
   const limitsSetting = {
     max_agents_per_human: { value: 100, source: "default" }, humans_at_limit: 0,
@@ -3132,7 +3152,7 @@ window.Maity = window.Maity || {};
   // What a running window does not refuse (§16.12, MAINTENANCE_OPEN in the hub's middleware),
   // the sign-in page's two reads included, as the lead decided on tsk-12hwmpykz2ht (hub: #1241);
   // GET /me is read only.
-  const MAINTENANCE_OPEN = /^\/(health|maintenance|admin\/maintenance(\/end|\/changes)?|auth\/(login|logout|session|methods|pages\/sign_in|email-link|email-code|second-factor\/(verify|email)))$/;
+  const MAINTENANCE_OPEN = /^\/(health|maintenance|admin\/maintenance(\/end|\/changes)?|auth\/(login|logout|session|methods|pages\/sign_in|email-link|email-code|second-factor\/(verify|email))|auth\/oauth\/(github|gitlab)\/(start|callback))$/;
 
   const PRESETS = {
     hierarchical: {
@@ -3303,7 +3323,7 @@ window.Maity = window.Maity || {};
     // §2.6.1–2.6.3 in one tab: this tab makes the code, and a simulated
     // phone has entered it by the second read, so the approval can be seen.
     ["GET", /^\/auth\/methods$/, () => ({ password: true, device_code: signInSetting.device_code.value, email_link: signInView().email_link_available,
-      password_reset: signInView().password_reset_available, registration: false, terms: null })],
+      password_reset: signInView().password_reset_available, registration: false, terms: null, providers: [] })],
     // §2.10 a forgotten password. The fixture's links: reset-plain (no second factor), reset-totp
     // (its code 123456, a recovery code ABCD-EFGH-JKMN), reset-email (the mail is the factor);
     // any other token is dead. A link is used once.
@@ -5229,6 +5249,8 @@ window.Maity = window.Maity || {};
           p.repository.required_check = check;
         }
         if (!same && "keep_the_why_export" in p) p.keep_the_why_export = back ? back.export : null;
+        // §17.4.1: a GitLab token is bound to the URL it was checked for; another URL, or none, removes it.
+        if (!same) forgeTokens[m[1]] = null;
         // The repository first set: the setup cards chosen at creation (§6.21).
         if (url && p.setup.cards === null && p.state !== "archived") makeSetupCards(m[1], p.setup, me().member.id, url);
       }
@@ -7332,6 +7354,62 @@ window.Maity = window.Maity || {};
       webhookAdmin(m[1], path);
       webhooks[m[1]] = {};
       return null;
+    }],
+    // §17.4.1: a GitLab project's token (routes/forge_token.py). GET: HumanCaller, then project:admin.
+    ["GET", /^\/projects\/([^/]+)\/forge\/token$/, (m, body, path) => {
+      webhookAdmin(m[1], path);
+      return tokenView(m[1]);
+    }],
+    // PUT: HumanCaller; the token's form (TokenIn, then printable ASCII without spaces); the namespace
+    // owner, an organisation's owner for its project; the step-up (before this handler, STEP_UP_ROUTES);
+    // the URL the owner saw; a GitLab project on the read list; then GitLab's answer. Nothing is kept on
+    // a refusal. The fixture hub has an instance key. GitLab is played by the token's text: one naming
+    // "down" is not answered, "refused" refused, "guest" a Guest's, "broad" one with api beside read_api,
+    // "group" a group token; any other is a project access token of this project, read_api, Reporter.
+    ["PUT", /^\/projects\/([^/]+)\/forge\/token$/, (m, body, path) => {
+      forHumans(path);
+      const fields = {};
+      if (typeof body.token !== "string") fields.token = "missing";
+      else if (!body.token.length || body.token.length > 255) fields.token = body.token.length ? "string_too_long" : "string_too_short";
+      if (typeof body.url !== "string") fields.url = "missing";
+      else if (!body.url.length) fields.url = "string_too_short";
+      if (Object.keys(fields).length) fail(400, "invalid", "the request does not validate", path, { fields });
+      if (![...body.token].every((c) => c >= "!" && c <= "~")) fail(400, "invalid", "the token is printable ASCII without spaces", path, { fields: { token: "malformed" } });
+      const p = project(m[1], path);
+      const from = p.owner && orgsData().items.find((o) => o.id === p.owner.id);
+      if (from) {
+        if (orgRole(from) !== "owner") fail(403, "forbidden", "the role in the organisation does not allow this", path, { reason: "org_role" });
+      } else if (!p.owner || p.owner.id !== me().member.id) {
+        fail(403, "forbidden", "only the project's namespace owner sets its GitLab token", path);
+      }
+      const repo = p.repository;
+      if (!repo || body.url !== repo.url) fail(409, "conflict", "the project's repository is not the one the token was checked for", path, { reason: "repository_changed", url: repo ? repo.url : null });
+      const host = repo.url.split("://")[1].split("/")[0];
+      if (!FORGE_HOSTS.some(([h, k]) => h === host && k === "gitlab")) {
+        fail(409, "probe_not_configured", "the probe is not configured", path, { reason: repo.forge === "gitlab" ? "host_not_listed" : "forge_not_gitlab" });
+      }
+      const t = body.token;
+      if (t.includes("down")) fail(503, "forge_unavailable", "GitLab did not answer", path);
+      if (t.includes("group")) fail(400, "invalid", "not a project access token of this project", path, { fields: { token: "not_a_project_token" } });
+      if (t.includes("refused")) fail(400, "invalid", "GitLab refused the token", path, { fields: { token: "rejected" } });
+      if (t.includes("broad")) fail(400, "invalid", "the token may have the scope read_api alone", path, { fields: { token: "too_broad" } });
+      if (t.includes("guest")) fail(400, "invalid", "the token's role in the project is below Reporter", path, { fields: { token: "rejected" }, role: "guest" });
+      // GitLab's expiry date of a new project access token, a day: 30 days on from today here.
+      const expires = new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10);
+      forgeTokens[m[1]] = { configured: true, url: repo.url, set_at: nowIso(), set_by: { id: me().member.id, handle: me().member.handle },
+        expires_at: expires, scopes: ["read_api"], last_result: "ok" };
+      return tokenView(m[1]);
+    }],
+    // DELETE: the namespace owner, or any human with project:admin; no step-up. With none stored,
+    // the unconfigured shape.
+    ["DELETE", /^\/projects\/([^/]+)\/forge\/token$/, (m, body, path) => {
+      forHumans(path);
+      const p = project(m[1], path);
+      const from = p.owner && orgsData().items.find((o) => o.id === p.owner.id);
+      const owner = from ? orgRole(from) === "owner" : !!p.owner && p.owner.id === me().member.id;
+      if (!owner && !scopeIn(m[1], "project:admin")) fail(403, "forbidden", "project:admin needed", path, { scope: "project:admin" });
+      forgeTokens[m[1]] = null;
+      return tokenView(m[1]);
     }],
     // §9.3: the direct conversations and the group chats, in the four bands,
     // newest activity first inside each; with observed=true also the group

@@ -65,6 +65,7 @@
      "resume",
      "wait",
      "gh",
+     "git",
      "report",
      "ack",
      "dormant",
@@ -1191,6 +1192,98 @@
     "required": false,
     "help": "the failed steps' log, its last 400 lines",
     "metavar": null
+   }
+  ]
+ },
+ "maity git": {
+  "prog": "maity git",
+  "description": "git through the runner, pinned to this clone's repository. maity git push [origin] [<branch>] [--force-with-lease <sha>]: the branch (the current one if left out) to the same name on this clone's repository, as the runner recorded it; never a URL, another remote, `src:dst`, `+`, a delete, a tag or the default branch; the only force is --force-with-lease with the full sha of the remote head you read",
+  "epilog": null,
+  "formatter": "HelpFormatter",
+  "handler": "cmd_git_push",
+  "actions": [
+   {
+    "class": "_HelpAction",
+    "option_strings": [
+     "-h",
+     "--help"
+    ],
+    "dest": "help",
+    "nargs": 0,
+    "const": null,
+    "default": "==SUPPRESS==",
+    "type": null,
+    "choices": null,
+    "required": false,
+    "help": "show this help message and exit",
+    "metavar": null
+   },
+   {
+    "class": "_SubParsersAction",
+    "option_strings": [],
+    "dest": "git_command",
+    "nargs": "A...",
+    "const": null,
+    "default": null,
+    "type": null,
+    "choices": [
+     "push"
+    ],
+    "required": true,
+    "help": null,
+    "metavar": null
+   }
+  ]
+ },
+ "maity git push": {
+  "prog": "maity git push",
+  "description": "maity git push [origin] [<branch>] [--force-with-lease <sha>]: the branch (the current one if left out) to the same name on this clone's repository, as the runner recorded it; never a URL, another remote, `src:dst`, `+`, a delete, a tag or the default branch; the only force is --force-with-lease with the full sha of the remote head you read",
+  "epilog": null,
+  "formatter": "HelpFormatter",
+  "handler": null,
+  "actions": [
+   {
+    "class": "_HelpAction",
+    "option_strings": [
+     "-h",
+     "--help"
+    ],
+    "dest": "help",
+    "nargs": 0,
+    "const": null,
+    "default": "==SUPPRESS==",
+    "type": null,
+    "choices": null,
+    "required": false,
+    "help": "show this help message and exit",
+    "metavar": null
+   },
+   {
+    "class": "_StoreAction",
+    "option_strings": [],
+    "dest": "words",
+    "nargs": "*",
+    "const": null,
+    "default": null,
+    "type": null,
+    "choices": null,
+    "help": "[origin] [<branch>]: origin alone or none, then the branch (the current one if left out)",
+    "metavar": "word"
+   },
+   {
+    "class": "_StoreAction",
+    "option_strings": [
+     "--force-with-lease"
+    ],
+    "dest": "lease",
+    "nargs": null,
+    "const": null,
+    "default": null,
+    "type": null,
+    "choices": null,
+    "required": false,
+    "help": "replace the remote branch only while its head is this full sha (40 or 64 lowercase hex characters), the one you read",
+    "metavar": "sha"
    }
   ]
  },

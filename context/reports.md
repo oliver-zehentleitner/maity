@@ -92,6 +92,10 @@ never stands in for the project's own approval (`docs/api.md` §2.3
 "Own approvals", §6.1 `merged_closes`, §6.6; members.md, dab6ae4a).
 Since 2026-11-20 `auto` closes only when the pull request is the
 card's own, and one pull request closes at most one card (d068e91d).
+Since 2026-12-12 a reviewing authority is woken through its target: of
+the reviewing agents only the card's reviewer or the review lead, when
+the hub can rely on one, and the existing rules otherwise; testers, the
+holder and the admins as before (hub/context/events.md, 3695060a).
 
 **Reason:** on 2026-10-28, 17 of 36 cards in `review` had a pull request
 that was long merged. Reviews ran through messages and the forge, and

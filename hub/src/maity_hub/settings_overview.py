@@ -16,6 +16,7 @@ from maity_hub import limits, registration
 from maity_hub.config import (
     DEFAULT_BIND,
     DEFAULT_CLI_INSTALL,
+    DEFAULT_FORGE_HOSTS,
     EMPTY_IS_SET,
     KTW_SKILL_COMMIT,
     KTW_SKILL_GUIDE,
@@ -131,6 +132,13 @@ ENTRIES: tuple[Entry, ...] = (
     Entry("MAITY_SIGN_IN_EMAIL_LINK", "sign_in", "1", admin=SIGN_IN),
     Entry("MAITY_SIGN_IN_PASSWORD_RESET", "sign_in", "1", admin=SIGN_IN),
     Entry("MAITY_SIGN_IN_SECOND_FACTOR", "sign_in", "optional", admin=SIGN_IN),
+    # The sign-in providers (§2.11.1): the switch is the admin's too, the clients are not.
+    Entry("MAITY_SIGN_IN_GITHUB", "sign_in", "0", admin=SIGN_IN),
+    Entry("MAITY_SIGN_IN_GITHUB_CLIENT_ID", "sign_in", secret=True),
+    Entry("MAITY_SIGN_IN_GITHUB_CLIENT_SECRET", "sign_in", secret=True),
+    Entry("MAITY_SIGN_IN_GITLAB", "sign_in", "0", admin=SIGN_IN),
+    Entry("MAITY_SIGN_IN_GITLAB_CLIENT_ID", "sign_in", secret=True),
+    Entry("MAITY_SIGN_IN_GITLAB_CLIENT_SECRET", "sign_in", secret=True),
     # registration
     Entry("MAITY_REGISTRATION", "registration", "closed", admin=REGISTRATION),
     Entry("MAITY_REGISTRATION_DOMAINS", "registration", admin=REGISTRATION),
@@ -248,7 +256,7 @@ ENTRIES: tuple[Entry, ...] = (
     # forge: the token, the App's client id and secret and its private key are secret
     Entry("MAITY_FORGE_GITHUB_TOKEN", "forge", secret=True, as_written=True),
     Entry("MAITY_FORGE_INSTANCE_NAMESPACES", "forge"),
-    Entry("MAITY_FORGE_HOSTS", "forge"),
+    Entry("MAITY_FORGE_HOSTS", "forge", DEFAULT_FORGE_HOSTS),
     Entry("MAITY_FORGE_GITHUB_APP_ID", "forge"),
     Entry("MAITY_FORGE_GITHUB_APP_SLUG", "forge"),
     Entry("MAITY_FORGE_GITHUB_APP_CLIENT_ID", "forge", secret=True),

@@ -21,6 +21,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import http.client
+import itertools
 import json
 import math
 import re
@@ -30,7 +31,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
@@ -94,6 +95,9 @@ _SSH_SCHEMES = ("ssh://", "git+ssh://", "ssh+git://")
 TWO_SEGMENTS = frozenset({"github.com", "bitbucket.org"})
 # The kinds a host may be given, by the project's setting or the operator's read list.
 SET_KINDS = ("gitlab", "gitea", "bitbucket")
+# `details.reason` of a host that is GitLab by its name or the project's setting, but that the
+# operator's read list does not name with kind `gitlab` (§17.4.1).
+HOST_NOT_LISTED = "host_not_listed"
 
 
 def dns_host(host: str) -> bool:
@@ -239,6 +243,52 @@ def kind_of(url: str | None) -> str | None:
     return _kind(host.lower())
 
 
+def _host(url: str) -> str:
+    """The lower-case host of a stored repository URL (§6.1), "" when it names none."""
+    host = url.split("://", 1)[-1].split("/", 1)[0].split("@")[-1]
+    return "" if ":" in host else host.lower()
+
+
+def listed_kind(url: str | None, hosts: Iterable[tuple[str, str]]) -> str | None:
+    """The kind the operator's read list `MAITY_FORGE_HOSTS` gives the URL's host (§16.14),
+    None when the list does not name it. Only the operator's list: a project's own setting
+    never makes the hub read a host (§6.1)."""
+    if not url:
+        return None
+    host = _host(url)
+    return next((kind for listed, kind in hosts if listed == host), None) if host else None
+
+
+def gitlab_project(url: str | None, hosts: Iterable[tuple[str, str]]) -> bool:
+    """Whether the project of this repository URL is read as GitLab (§17.4.1): its host is on
+    the operator's read list with kind `gitlab`. No lookup and no connection."""
+    return listed_kind(url, hosts) == "gitlab"
+
+
+def gate_reason(url: str | None, hosts: Iterable[tuple[str, str]], setting: Any) -> str | None:
+    """Why the hub does not read the repository at `url` at all, before any grant is asked
+    (§17.4.1, "Which projects are read as GitLab"): None for github.com, for a GitLab project
+    and for no URL; `host_not_listed` for a host that is `gitlab` only by its name or by the
+    project's `settings.repository_forge` (§6.1); `forge_not_github` for every other host,
+    `gitea`, `bitbucket` and `other`, and for a host the list gives another kind."""
+    hosts = tuple(hosts)
+    if url is None or kind_of(url) == "github" or gitlab_project(url, hosts):
+        return None
+    if listed_kind(url, hosts) is None and link_kind(url, setting) == "gitlab":
+        return HOST_NOT_LISTED
+    return "forge_not_github"
+
+
+def github_only_reason(url: str | None, hosts: Iterable[tuple[str, str]], setting: Any) -> str:
+    """The reason a read that stays GitHub's (the contract text, the import, the Keep the Why
+    reads) gives a project off github.com (§17.4.1, "What stays GitHub's"):
+    `host_not_listed` for a GitLab host the operator does not list, else `forge_not_github`,
+    a GitLab project included."""
+    if gate_reason(url, hosts, setting) == HOST_NOT_LISTED:
+        return HOST_NOT_LISTED
+    return "forge_not_github"
+
+
 def link_kind(url: str | None, setting: Any) -> str | None:
     """`repository.forge` (§6.1): the project's `settings.repository_forge` when it names the
     URL's own host, else `kind_of`. `github.com` is never remapped. Only the dashboard's links
@@ -280,12 +330,18 @@ class NotCoveredError(ForgeUnavailableError):
         self.reason = reason
 
 
-def unread_reason(reader: Forge, url: str | None) -> str:
-    """Why `reader` does not read the repository at `url` (§11.4 `details.reason`): off
-    github.com always `forge_not_github` (§11), whatever reader asks, else the grant's own
-    refusal or `no_grant`."""
+def unread_reason(reader: Forge, url: str | None, *, github_only: bool = False) -> str:
+    """Why `reader` does not read the repository at `url` (§11.4 `details.reason`). On
+    github.com the grant's own refusal or `no_grant`. Off it the refusal the project's choice
+    gave (`ForgeAccess`, §17.4.1): `host_not_listed` for a GitLab host the operator does not
+    list, for a GitLab project its grant's refusal (`no_grant`), else `forge_not_github`.
+    A read that stays GitHub's (`github_only`) answers a GitLab project `forge_not_github`."""
     if url is not None and kind_of(url) != "github":
-        return "forge_not_github"
+        if reader.refused == HOST_NOT_LISTED:
+            return HOST_NOT_LISTED
+        if github_only:
+            return "forge_not_github"
+        return reader.refused or "forge_not_github"
     return reader.refused or "no_grant"
 
 
@@ -321,12 +377,16 @@ def repository_checked(path: str, query: dict[str, Any] | None = None) -> None:
         raise InvalidRepositoryError("the project's repository URL names no valid repository")
 
 
-def repository_of(url: str) -> str:
-    """`owner/name` of a repository URL on github.com. Any other host has no name the hub
-    reads by: whatever reaches here with one is refused as not covered, so no read and no
-    token go out for it by a path that missed its own check (§11). A stored URL with fewer
-    segments gives them empty (`acme/`): no valid repository, which a request refuses
-    (`repository_checked`) instead of the caller failing here."""
+def repository_of(url: str, hosts: Iterable[tuple[str, str]] = ()) -> str:
+    """`owner/name` of a repository URL on github.com; with the operator's read list
+    `hosts`, the full path of a GitLab project's repository (§17.4.1, 2 to 22 segments as
+    §6.1 stores it). Any other host has no name the hub reads by: whatever reaches here with
+    one is refused as not covered, so no read and no token go out for it by a path that missed
+    its own check (§11). A stored URL with fewer segments gives them empty (`acme/`): no
+    valid repository, which a request refuses (`repository_checked`) instead of the caller
+    failing here."""
+    if gitlab_project(url, hosts):
+        return url.split("://", 1)[-1].partition("/")[2].strip("/")
     if kind_of(url) != "github":
         raise NotCoveredError("forge_not_github")
     path = url.split("://", 1)[-1].partition("/")[2]
@@ -823,6 +883,39 @@ def source_retry_at(source: str) -> datetime | None:
     return _moment_of(until, now) if until > now else None
 
 
+def budget_take(source: str) -> datetime | None:
+    """For a forge read sent by another transport (gitlab.py): count one read against
+    `source` before it is sent, as `request` does; when the source may be read again, or None
+    with the read counted."""
+    return _take(source)
+
+
+def budget_note(
+    source: str,
+    *,
+    limit: str | None,
+    remaining: str | None,
+    reset: str | None,
+    retry_after: str | None,
+    spent: bool,
+) -> None:
+    """What an answer of another forge said about `source`'s budget, in the header values
+    GitHub names `X-RateLimit-*` and `Retry-After`; judged by the same rules as GitHub's
+    (`_note_here`), shared with the other replicas the same way."""
+    named = {
+        "X-RateLimit-Limit": limit,
+        "X-RateLimit-Remaining": remaining,
+        "X-RateLimit-Reset": reset,
+        "Retry-After": retry_after,
+    }
+    _note(source, {k: v for k, v in named.items() if v is not None}, spent)
+
+
+def budget_settled(source: str) -> None:
+    """A read of another transport that got no answer with headers: no longer in flight."""
+    _settled(source)
+
+
 # --- the one transport (§11.1, §11.4) --------------------------------------------------------
 
 
@@ -837,6 +930,7 @@ def request(
     host: str = API_HOST,
     method: str | None = None,
     raw_cap: int | None = None,
+    status: int | None = None,
 ) -> Any | None:
     """Every request the hub sends to GitHub: the probe's reads (`Forge._send`), the App's
     calls and the OAuth code exchange (`github_app`). JSON, or with `raw_cap` a file's raw
@@ -847,7 +941,11 @@ def request(
     `source` is the budget the request counts against (§11.4, `source_of`): while it is
     spent nothing is sent. None counts against no budget, for the one request that is no
     read of the API (the OAuth code exchange on `github.com`, which carries no rate limit
-    headers of the API's)."""
+    headers of the API's).
+
+    `status`, when given, is the one success status the caller takes: any other 2xx is
+    `ForgeUnavailableError` too, its body unread (the sign-in's code exchange, which §2.11.2
+    holds to exactly `200`). Unset, every 2xx is an answer, as for every other caller."""
     if source is not None:
         held = _take(source)
         if held is not None:
@@ -871,6 +969,9 @@ def request(
             if source is not None:
                 _note(source, getattr(response, "headers", None), spent=False)
             noted = True
+            answered = getattr(response, "status", None)
+            if status is not None and answered != status:
+                raise ForgeUnavailableError(f"the forge answered {answered}", answered)
             if raw_cap is not None:
                 return read_bounded(response, raw_cap + 1)
             return json_answer(response)
@@ -918,36 +1019,123 @@ PENDING = {"pending", "stale"}  # stale: GitHub marked it outdated; it decides n
 PAGE = 100
 MAX_PAGES = 10  # 1000 check runs; past that the sum is `unknown`
 
+# One answer of the forge to `GET /repos/{r}`, kept per token and repository, read at two
+# ages: the visibility check before a read with the operator's token (`_require_public`)
+# trusts it PUBLIC_SECONDS, the question whether a ref's 404 is an answer (`_missing`)
+# VISIBILITY_SECONDS. Two ages of one answer, so a repository that turned private is seen
+# by both from the same read (hub/context/probe.md, 9b7a590b).
 VISIBILITY_SECONDS = 300
-# (token digest, repository) -> when that token last saw it; the digest, not the token
-_visible: dict[tuple[str, str], float] = {}
-
 PUBLIC_SECONDS = 600  # §11.4: the visibility is read again at most every 10 minutes
-# (token digest, repository) -> (when it was read, None when public or the reason not)
-_public: dict[tuple[str, str], tuple[float, str | None]] = {}
+PUBLIC = "public"
+PRIVATE = "private"
+NOT_FOUND = "not_found"
+MOVED = "moved"
+# (token digest, lower-case repository) -> (when it was read, monotonic; PUBLIC | PRIVATE |
+# NOT_FOUND | MOVED); the digest, never the token
+_seen: dict[tuple[str, str], tuple[float, str]] = {}
+# (token digest, lower-case repository) -> (when, ticket) of the latest refusal recorded or
+# kept answer dropped on it. A request for the repository takes a ticket before it is sent;
+# an answer "public" of a request whose ticket is older than the entry here is obsolete: the
+# refusal or the invalidation came after it was asked, and it may not supersede them.
+_marks: dict[tuple[str, str], tuple[float, int]] = {}
+_tickets = itertools.count(1)
+# The highest ticket of a mark that was dropped from `_marks` for its bound or its age. A
+# "public" whose ticket is at or below it may have lost its mark, so it is obsolete.
+_marks_floor = 0
 
-# Both maps are keyed by a token's digest, and installation tokens are minted anew every
-# hour: an entry past its time is dropped when one is written, and the oldest go beyond
-# CACHE_KEPT. A dropped entry costs one more read of the repository, nothing else.
+# Keyed by a token's digest, and installation tokens are minted anew every hour: an entry
+# past PUBLIC_SECONDS is dropped when one is written, and the oldest go beyond CACHE_KEPT. A
+# dropped entry costs one more read of the repository, nothing else.
 CACHE_KEPT = 4096
 _caches_lock = threading.Lock()
 
 
-def _keep(cache: dict[Any, Any], key: Any, value: Any, at: float, seconds: float) -> None:
-    """`cache[key] = value`, read at `at` (monotonic); the entries older than `seconds`
-    go first, and beyond `CACHE_KEPT` the oldest written."""
+def token_digest(token: str | None) -> str:
+    """The digest a token is kept under in the hub's caches (none of them holds the token):
+    SHA-256 of the token, of the empty text for none."""
+    return hashlib.sha256((token or "").encode()).hexdigest()
+
+
+def _cache_key(token: str | None, repository: str) -> tuple[str, str]:
+    """The key of a repository's kept answer: the token's digest and the repository in lower
+    case, so one repository never sits under two keys however its name was written, and a
+    refusal drops what any spelling kept."""
+    return token_digest(token), repository.lower()
+
+
+def _keep(cache: dict[Any, Any], key: Any, value: tuple[float, Any], seconds: float) -> None:
+    """`cache[key] = value`, read at `value[0]` (monotonic); the entries older than
+    `seconds` go first, and beyond `CACHE_KEPT` the oldest written."""
     with _caches_lock:
-        cache.pop(key, None)  # written again: it moves to the end, the newest
-        if len(cache) >= CACHE_KEPT:
-            for old in [k for k, v in cache.items() if at - _read_at(v) >= seconds]:
-                del cache[old]
-            while len(cache) >= CACHE_KEPT:
-                del cache[next(iter(cache))]
-        cache[key] = value
+        _put(cache, key, value, seconds)
 
 
-def _read_at(value: float | tuple[float, str | None]) -> float:
-    return value[0] if isinstance(value, tuple) else value
+def _put(cache: dict[Any, Any], key: Any, value: tuple[float, Any], seconds: float) -> None:
+    """`_keep` with `_caches_lock` already held. A mark dropped from `_marks` raises
+    `_marks_floor` to its ticket."""
+    global _marks_floor
+    at = value[0]
+    cache.pop(key, None)  # written again: it moves to the end, the newest
+    if len(cache) >= CACHE_KEPT:
+        gone = [k for k, v in cache.items() if at - v[0] >= seconds]
+        while len(cache) - len(gone) >= CACHE_KEPT:
+            oldest = next(k for k in cache if k not in gone)
+            gone.append(oldest)
+        for old in gone:
+            dropped = cache.pop(old)
+            if cache is _marks:
+                _marks_floor = max(_marks_floor, dropped[1])
+    cache[key] = value
+
+
+def _ticket() -> int:
+    """The ticket a request for a repository's visibility takes before it is sent."""
+    with _caches_lock:
+        return next(_tickets)
+
+
+def _observed(key: tuple[str, str], state: str, ticket: int) -> bool:
+    """Keep what a request taken at `ticket` found; False when it is obsolete and kept
+    nothing. A refusal (private, not found, moved) is always kept and marks the key, so an
+    answer "public" of a request asked before it, still in flight, is dropped; the same for
+    a kept answer dropped (`Forge.forget_visibility`) after the request was asked."""
+    now = time.monotonic()
+    with _caches_lock:
+        if state == PUBLIC:
+            mark = _marks.get(key)
+            if ticket <= _marks_floor or (mark is not None and mark[1] > ticket):
+                return False
+        else:
+            _put(_marks, key, (now, next(_tickets)), PUBLIC_SECONDS)
+        _put(_seen, key, (now, state), PUBLIC_SECONDS)
+    return True
+
+
+def _fresh(key: tuple[str, str], seconds: float) -> str | None:
+    """The kept state of `key` when it was read less than `seconds` ago, else None."""
+    with _caches_lock:
+        known = _seen.get(key)
+    if known is None or time.monotonic() - known[0] >= seconds:
+        return None
+    return known[1]
+
+
+def _state_of(found: Any) -> str | None:
+    """What an answer to `GET /repos/{r}` says, as kept; None for one that does not say
+    whether the repository is public (not kept)."""
+    if isinstance(found, NotCoveredError):
+        return MOVED if found.reason == "repository_moved" else None
+    if found is None:
+        return NOT_FOUND
+    if isinstance(found, dict) and found.get("private") is False:
+        return PUBLIC
+    if isinstance(found, dict) and found.get("private") is True:
+        return PRIVATE
+    return None
+
+
+# Why the operator's token may not read a repository, by its kept state (§11.4).
+_REFUSED = {PRIVATE: "private_without_grant", NOT_FOUND: "no_grant", MOVED: "repository_moved"}
 
 
 def _graphql_refused(found: Any) -> bool:
@@ -1015,10 +1203,17 @@ class Forge:
     # what such a link read may sit in a cache, so a reader that does not rest on it answers
     # nothing from there (§11.3; review A2573 F2).
     org_grants: bool = False
+    # A GitLab project with a usable project token (§17.4.1): its reads (`gitlab_probe.Reader`).
+    # Such a reader refuses every GitHub read (`refused` is `forge_not_github`) and holds no
+    # token: GitLab's is asked for again before each of its requests.
+    gitlab: Any = field(default=None, repr=False, compare=False)
 
     @property
     def via(self) -> str | None:
-        """Which source reads (§11.4): `app`, `owner_token`, `instance`, or None."""
+        """Which source reads (§11.4): `app`, `owner_token`, `instance`, or None. A GitLab
+        project's own token is `owner_token` (§17.4.1)."""
+        if self.gitlab is not None:
+            return "owner_token"
         if self.refused is not None or self.token is None:
             return None
         return self.granted or "instance"
@@ -1039,8 +1234,17 @@ class Forge:
         return reader
 
     def configured_for(self, url: str | None) -> bool:
-        """Whether the hub can observe this repository: a known forge and a source for it."""
+        """Whether the hub can observe this repository on GitHub: a source for it. The reads
+        that stay GitHub's ask this (§17.4.1, "What stays GitHub's")."""
         return kind_of(url) == "github" and self.token is not None and self.refused is None
+
+    def probes(self, url: str | None) -> bool:
+        """Whether the probe's own reads (§11: a pull or merge request, a branch, a tag, a
+        commit) run for this repository: on GitHub as `configured_for`, a GitLab project
+        with its token (§17.4.1) too."""
+        if self.gitlab is not None:
+            return url is not None and url == self.gitlab.url
+        return self.configured_for(url)
 
     def _get(self, path: str, *, uncached: bool = False, raw_cap: int | None = None) -> Any | None:
         """GET on the forge API; `None` for 404, `ForgeUnavailableError` for anything else.
@@ -1081,14 +1285,7 @@ class Forge:
             repository = _repository_in(path, query)
             if repository is None:
                 raise ForgeUnavailableError("a read with the forge token names no repository")
-            try:
-                self._require_public(repository)
-            except NotCoveredError as error:
-                if self.access is not None and self.project_id is not None:
-                    self.access.not_covered(self.project_id)
-                if self.owner_reason is not None and error.reason != "repository_moved":
-                    raise NotCoveredError(self.owner_reason) from None
-                raise
+            self._check_public(repository)
             try:
                 found = self._send(path, query, **_raw(raw_cap))
             except ForgeUnavailableError as error:
@@ -1130,12 +1327,17 @@ class Forge:
             self.access.refused(self, error)
 
     def forget_visibility(self, repository: str) -> None:
-        """Drop the kept verdict on whether the repository is public (`_require_public`, kept
-        `PUBLIC_SECONDS`), so the next read asks again: after a refused read (§11.4), and before
+        """Drop the kept answer on the repository (`_seen`, which the visibility check and
+        `_missing` read), so the next read asks again: after a refused read (§11.4), and before
         each Keep the Why family read from outside (`ktw_reads._before_outside_read`)."""
-        key = (hashlib.sha256((self.token or "").encode()).hexdigest(), repository.lower())
+        key = _cache_key(self.token, repository)
         with _caches_lock:
-            _public.pop(key, None)
+            _seen.pop(key, None)
+            if self.token is not None:
+                # A reader without a token keeps no answer and has no request in flight that
+                # could write one, so it leaves no mark: the tokenless sweep and
+                # `repository_public` would otherwise fill `_marks` with marks of no use.
+                _put(_marks, key, (time.monotonic(), next(_tickets)), PUBLIC_SECONDS)
 
     def require_covered(self, repository: str) -> None:
         """What `_call` checks before a read with the operator's token, for a caller that
@@ -1147,8 +1349,15 @@ class Forge:
             raise NotCoveredError(self.refused)
         if self.granted is not None or self.token is None:
             return
+        self._check_public(repository)
+
+    def _check_public(self, repository: str, *, seconds: float = PUBLIC_SECONDS) -> None:
+        """The check before a read with the operator's token (`_call`, `require_covered`):
+        `_require_public`, and when it refuses, the project told that the token does not
+        cover it and the owner's reason given where the owner's grants say more (a move is
+        said as it is)."""
         try:
-            self._require_public(repository)
+            self._require_public(repository, seconds=seconds)
         except NotCoveredError as error:
             if self.access is not None and self.project_id is not None:
                 self.access.not_covered(self.project_id)
@@ -1156,34 +1365,31 @@ class Forge:
                 raise NotCoveredError(self.owner_reason) from None
             raise
 
-    def _require_public(self, repository: str) -> None:
+    def _require_public(self, repository: str, *, seconds: float = PUBLIC_SECONDS) -> None:
         """Raises `NotCoveredError` unless the forge reported the repository public within
-        PUBLIC_SECONDS; a visibility the forge does not answer is `ForgeUnavailableError`
+        `seconds`; a visibility the forge does not answer is `ForgeUnavailableError`
         and is asked again on the next read."""
-        # lower case, as `forget_visibility` keys it: a refusal must drop the verdict however the
-        # repository's name was written
-        key = (hashlib.sha256((self.token or "").encode()).hexdigest(), repository.lower())
-        known = _public.get(key)
-        if known is None or time.monotonic() - known[0] >= PUBLIC_SECONDS:
+        key = _cache_key(self.token, repository)
+        state = _fresh(key, seconds)
+        if state is None:
+            ticket = _ticket()
             try:
                 found = self._send(f"/repos/{repository}")
             except NotCoveredError as error:  # moved: kept like the other refusals
+                if error.reason != "repository_moved":
+                    raise
                 found = error
-            reason: str | None
-            if isinstance(found, NotCoveredError):
-                reason = found.reason
-            elif found is None:
-                reason = "no_grant"
-            elif isinstance(found, dict) and found.get("private") is False:
-                reason = None
-            elif isinstance(found, dict) and found.get("private") is True:
-                reason = "private_without_grant"
-            else:
+            state = _state_of(found)
+            if state is None:
                 raise ForgeUnavailableError("the forge did not say whether it is public")
-            known = (time.monotonic(), reason)
-            _keep(_public, key, known, known[0], PUBLIC_SECONDS)
-        if known[1] is not None:
-            raise NotCoveredError(known[1])
+            if not _observed(key, state, ticket):
+                # Asked before a refusal or a dropped answer, answered after: it says nothing
+                # about now, and no read goes out on it. What the next check does depends on
+                # what is kept: a retained refusal serves it from the cache, and a forgotten
+                # answer needs a fresh check.
+                raise ForgeUnavailableError("the visibility changed while it was asked")
+        if state != PUBLIC:
+            raise NotCoveredError(_REFUSED[state])
 
     def _send(
         self, path: str, query: dict[str, Any] | None = None, *, raw_cap: int | None = None
@@ -1205,15 +1411,23 @@ class Forge:
 
     def _missing(self, repository: str) -> None:
         """A 404 for a ref is an answer only when the token can see the repository: GitHub
-        answers 404 for a private repository the token has no access to, too."""
-        key = (hashlib.sha256((self.token or "").encode()).hexdigest(), repository)
-        seen = _visible.get(key)
-        if seen is not None and time.monotonic() - seen < VISIBILITY_SECONDS:
+        answers 404 for a private repository the token has no access to, too. Asked of the
+        answer kept for this token (`_seen`) when it is younger than VISIBILITY_SECONDS. With
+        the operator's token that is its visibility check itself (a repository it may not read
+        is refused as any read of it); with a grant any answer that names the repository."""
+        key = _cache_key(self.token, repository)
+        if self.token is not None and self.granted is None and self.refused is None:
+            self._check_public(repository, seconds=VISIBILITY_SECONDS)
             return
-        if self._get(f"/repos/{repository}") is None:
+        if _fresh(key, VISIBILITY_SECONDS) in (PUBLIC, PRIVATE):
+            return
+        ticket = _ticket()
+        found = self._get(f"/repos/{repository}")
+        if found is None:
             raise ForgeUnavailableError("the repository is not visible to the forge token")
-        now = time.monotonic()
-        _keep(_visible, key, now, now, VISIBILITY_SECONDS)
+        state = _state_of(found)
+        if state is not None:
+            _observed(key, state, ticket)  # obsolete: this 404 is an answer, but none is kept
 
     def _check_runs(self, repository: str, sha: str) -> list[dict[str, str]] | None:
         """Every check run on the commit; None when there are more than MAX_PAGES pages."""

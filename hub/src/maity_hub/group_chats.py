@@ -30,11 +30,10 @@ from maity_hub import (
     clock,
 )
 from maity_hub import tables as t
-from maity_hub.errors import ApiError, invalid
+from maity_hub.errors import ApiError, invalid, require_open
 from maity_hub.events import Actor, emit, lock_project, newest_seq
 from maity_hub.ids import new_id
 from maity_hub.mentions import global_name
-from maity_hub.policy import CLOSED_STATES
 from maity_hub.scopes import OUTSIDE
 from maity_hub.views import principal_ids, ts
 
@@ -413,8 +412,7 @@ def _members(conn: Connection, project_id: str, member_ids: Iterable[str]) -> di
 
 def refuse_closed_project(project: Any) -> None:
     """A closed project refuses what adds to a room (§9.2)."""
-    if project.state in CLOSED_STATES:
-        raise ApiError(409, "project_closed", f"the project is {project.state}")
+    require_open(project.state)
 
 
 def round_thread() -> ApiError:

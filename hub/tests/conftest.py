@@ -500,8 +500,9 @@ def _fresh_process_state(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     # before in this worker, so each test starts it at zero and no test's statements hold
     # that delete by chance (review A3228 of #2409); none claims that many itself.
     nonces._claims[0] = 0
-    forge._visible.clear()
-    forge._public.clear()
+    forge._seen.clear()
+    forge._marks.clear()
+    forge._marks_floor = 0
     forge._budgets.clear()
     images.reset()
     ktw.CACHE.clear()

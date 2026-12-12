@@ -229,10 +229,10 @@ def test_the_hub_s_own_token_asks_once_and_a_private_answer_drops_the_cache(
     assert reader.repository_public("acme/maity") is True
     assert asked == ["/repos/acme/maity"]  # one request, not the check and the read
     reader._call("/repos/acme/maity")  # a read of the other kind fills the visibility cache
-    key = next(k for k in forge._public if k[1] == "acme/maity")
+    key = next(k for k in forge._seen if k[1] == "acme/maity")
     answer["private"] = True
     assert reader.repository_public("acme/maity") is False
-    assert key not in forge._public  # the stale "public" is gone
+    assert key not in forge._seen  # the stale "public" is gone
     answer["private"] = False
     assert reader.repository_public("acme/maity") is True  # fresh, not the ten-minute cache
 

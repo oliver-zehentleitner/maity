@@ -55,6 +55,7 @@ PREFIXES = {
     "maintenance_window": "mnt",
     "maintenance_change": "mnc",
     "claim_request": "clr",  # an outsider's claim request (§6.5; the lead's ruling Q18)
+    "sign_in_identity": "idn",  # a sign-in provider's identity linked to an account (§2.11.5)
 }
 
 

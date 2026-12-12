@@ -604,7 +604,9 @@ _RECORD_REFERENCES = ("project", "project_id", "request_id", "task_id", "seq")
 _DEVICE = ("ip", "browser", "os")
 _PERSONAL_REQUEST = ("request_id", "project_id", "org_id", "status")
 _RECORD_FIELDS: dict[str, tuple[str, ...]] = {
-    "session_created": ("session_id", "method", *_DEVICE, "approved_by", "second_factor"),
+    "session_created": (
+        "session_id", "method", "provider", *_DEVICE, "approved_by", "second_factor",
+    ),  # fmt: skip
     "session_ended": ("session_id", "ended_by"),
     # `recovery_codes_left` after a recovery code was used, `rotation` the key id a rotation's
     # warning names (auth/second_factor.py `changed`).

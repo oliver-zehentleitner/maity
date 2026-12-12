@@ -1,5 +1,5 @@
 """The report commands: `report` with the git facts and pull request checks behind it, `gh`,
-`ack` and `dormant`; split out of cli.py."""
+`git push`, `ack` and `dormant`; split out of cli.py."""
 
 from __future__ import annotations
 
@@ -15,6 +15,7 @@ from maity import (
     clonecheck,
     ghpr,
     gitfacts,
+    gitpush,
     hub,
     sign,
     state,
@@ -284,6 +285,14 @@ def cmd_gh(args: argparse.Namespace) -> int:
     try:
         return ghpr.run(args, lambda root, opened: _hub_role(root, opened, args.options))
     except ghpr.Refused as exc:
+        raise LocalRefusal(str(exc)) from None
+
+
+def cmd_git_push(args: argparse.Namespace) -> int:
+    """`maity git push` (gitpush): git's own exit code, a refusal before it runs."""
+    try:
+        return gitpush.run(args)
+    except gitpush.Refused as exc:
         raise LocalRefusal(str(exc)) from None
 
 
