@@ -13728,6 +13728,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       [409, "conflict", { reason: "repository_changed", url: null }, () => "Storing the token failed: the project's repository was removed, so the new token was not stored", false],
       [409, "probe_not_configured", { reason: "host_not_listed" }, "MAITY_FORGE_HOSTS", false],
       [409, "probe_not_configured", { reason: "forge_not_gitlab" }, "is not on GitLab", false],
+      [409, "probe_not_configured", { reason: "repository_moved" }, "renamed or moved, so nothing was stored. Change the URL under Repository", false],
       [409, "secret_key_missing", {}, "no secret key to store a token with", false],
       [503, "forge_unavailable", {}, "could not check this token with GitLab, so nothing was stored", false],
     ];

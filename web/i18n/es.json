@@ -1461,6 +1461,7 @@
   "forge.gitlab.replace": "Sustitúyelo por un token de acceso de proyecto nuevo",
   "forge.gitlab.repository_changed": "el repositorio del proyecto cambió mientras tanto a {url}; vuelve a leer la página antes de definir el token",
   "forge.gitlab.repository_gone": "el repositorio del proyecto se eliminó, así que el token nuevo no se guardó",
+  "forge.gitlab.repository_moved": "GitLab muestra este proyecto bajo otra ruta: se renombró o se movió, así que no se guardó nada. Cambia la URL en Repositorio a la nueva ruta y vuelve a definir el token.",
   "forge.gitlab.role.guest": "Guest",
   "forge.gitlab.role.minimal_access": "Minimal access",
   "forge.gitlab.role.no_access": "No access",
