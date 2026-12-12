@@ -94,8 +94,29 @@ class ScanLab(Lab):
         """The merged list, one page."""
         self.answers[f"{P}/merge_requests"] = list(requests)
 
-    def diffs(self, iid: int, files: list[dict[str, Any]]) -> None:
+    def diffs(self, iid: int, files: Any, count: Any = ...) -> None:
+        """The merge request's diffs in one page (or a bare status), and its `changes_count`:
+        by default the number of entries (a list GitLab gave whole), else `count`; None
+        leaves it out."""
         self.answers[f"{P}/merge_requests/{iid}/diffs"] = files
+        if isinstance(files, list):
+            self.count(iid, str(len(files)) if count is ... else count)
+
+    def count(self, iid: int, count: str | None) -> None:
+        mr = {k: v for k, v in self.mr_of(iid).items() if k != "changes_count"}
+        self.answers[f"{P}/merge_requests/{iid}"] = (
+            mr if count is None else {**mr, "changes_count": count}
+        )
+
+    def base(self, iid: int, sha: str) -> None:
+        self.answers[f"{P}/merge_requests/{iid}"] = {
+            **self.mr_of(iid),
+            "diff_refs": {"base_sha": sha},
+        }
+
+    def mr_of(self, iid: int) -> dict[str, Any]:
+        found = self.answers.get(f"{P}/merge_requests/{iid}")
+        return dict(found) if isinstance(found, dict) else {"iid": iid}
 
     def raw(self, path: str, sha: str, data: bytes) -> None:
         quoted = urllib.parse.quote(path, safe="")
@@ -254,22 +275,53 @@ def test_the_contracts_sections_are_read_at_the_merge_and_at_the_diffs_base(
 ) -> None:
     lab.merged(merged_mr(8))
     lab.diffs(8, [diff("docs/api.md", PATCH)])
-    lab.answers[f"{P}/merge_requests/8"] = {"iid": 8, "diff_refs": {"base_sha": BASE_SHA}}
+    lab.base(8, BASE_SHA)
     lab.raw("docs/api.md", MERGE_SHA, CONTRACT_AFTER.encode())
     lab.raw("docs/api.md", BASE_SHA, CONTRACT_BEFORE.encode())
     assert scan(migrated) == 1
     payload = items(owner)[0]["payload"]
     assert payload["contract"] == {"sections": ["6.5", "13"], "sections_unknown": False}
     assert payload["text"].endswith(f"docs/api.md ({SECTION}6.5, {SECTION}13)")
+    # The merge request is read once: for its count, its diff base kept from that read.
+    assert lab.paths().count(f"{P}/merge_requests/8") == 1
 
 
-def test_a_merge_without_the_contract_reads_no_base_and_no_file(
+def test_a_merge_without_the_contract_reads_no_file(
     owner: flow.Human, lab: ScanLab, migrated: Engine
 ) -> None:
+    """The diffs, and the merge request for its count of changed files: nothing else."""
     lab.merged(merged_mr(8))
     lab.diffs(8, [diff("hub/a.py")])
     assert scan(migrated) == 1
-    assert sent_after_the_list(lab) == [f"{P}/merge_requests/8/diffs"]
+    assert sent_after_the_list(lab) == [f"{P}/merge_requests/8/diffs", f"{P}/merge_requests/8"]
+
+
+def test_a_base_file_gitlab_does_not_have_leaves_deleted_lines_unknown(
+    owner: flow.Human, lab: ScanLab, migrated: Engine
+) -> None:
+    """GitLab names the diff's base, but the contract file is not there (a 404): its deleted
+    lines have no file to be read in, so the sections are unknown, not the added ones alone."""
+    lab.merged(merged_mr(8))
+    lab.diffs(8, [diff("docs/api.md", PATCH)])
+    lab.base(8, BASE_SHA)
+    lab.raw("docs/api.md", MERGE_SHA, CONTRACT_AFTER.encode())
+    assert scan(migrated) == 1
+    contract = items(owner)[0]["payload"]["contract"]
+    assert contract == {"sections": [], "sections_unknown": True}
+
+
+def test_a_contract_file_the_merge_adds_names_its_sections_without_a_base(
+    owner: flow.Human, lab: ScanLab, migrated: Engine
+) -> None:
+    """A new file: additions only, nothing at the base. Every changed line is in the file at
+    the merge, so the sections are known."""
+    lab.merged(merged_mr(8))
+    lab.diffs(8, [diff("docs/api.md", "@@ -0,0 +1,3 @@\n+## 6. Projects\n+\n+text\n")])
+    lab.base(8, BASE_SHA)
+    lab.raw("docs/api.md", MERGE_SHA, b"## 6. Projects\n\ntext\n")
+    assert scan(migrated) == 1
+    contract = items(owner)[0]["payload"]["contract"]
+    assert contract == {"sections": ["6"], "sections_unknown": False}
 
 
 @pytest.mark.parametrize(
@@ -283,7 +335,7 @@ def test_sections_the_hub_cannot_tell_are_unknown(
     extra = {"collapsed": True} if case == "diff collapsed" else extra
     lab.diffs(8, [diff("docs/api.md", "" if case == "empty diff" else PATCH, **extra)])
     if case != "no base":
-        lab.answers[f"{P}/merge_requests/8"] = {"iid": 8, "diff_refs": {"base_sha": BASE_SHA}}
+        lab.base(8, BASE_SHA)
     after = b"## 6. x\n" * (ticker.CONTRACT_CAP // 8 + 1) if case == "over 1 MiB" else b"## 6. x\n"
     lab.raw("docs/api.md", MERGE_SHA, after)
     lab.raw("docs/api.md", BASE_SHA, CONTRACT_BEFORE.encode())
@@ -306,13 +358,21 @@ def test_the_diff_base_is_asked_at_most_once_per_merge_request(
 
 
 def test_no_diff_base_is_asked_without_a_merge_sha(
-    owner: flow.Human, lab: ScanLab, migrated: Engine
+    owner: flow.Human, lab: ScanLab, migrated: Engine, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     lab.merged({**merged_mr(8), "merge_commit_sha": None, "squash_commit_sha": None, "sha": None})
     lab.diffs(8, [diff("docs/api.md", PATCH)])
-    lab.answers[f"{P}/merge_requests/8"] = {"iid": 8, "diff_refs": {"base_sha": BASE_SHA}}
+    lab.base(8, BASE_SHA)
+    asked: list[int] = []
+    real = gitlab_probe.Reader.merge_base
+
+    def counted(self: gitlab_probe.Reader, number: int) -> str | None:
+        asked.append(number)
+        return real(self, number)
+
+    monkeypatch.setattr(gitlab_probe.Reader, "merge_base", counted)
     assert scan(migrated) == 1
-    assert f"{P}/merge_requests/8" not in lab.paths()
+    assert asked == []
     contract = items(owner)[0]["payload"]["contract"]
     assert contract == {"sections": [], "sections_unknown": True}
 
@@ -322,7 +382,7 @@ def test_a_contract_file_of_exactly_one_mib_is_read(
 ) -> None:
     lab.merged(merged_mr(8))
     lab.diffs(8, [diff("docs/api.md", PATCH)])
-    lab.answers[f"{P}/merge_requests/8"] = {"iid": 8, "diff_refs": {"base_sha": BASE_SHA}}
+    lab.base(8, BASE_SHA)
     after = CONTRACT_AFTER.encode()
     lab.raw("docs/api.md", MERGE_SHA, after + b"\n" * (ticker.CONTRACT_CAP - len(after)))
     lab.raw("docs/api.md", BASE_SHA, CONTRACT_BEFORE.encode())
@@ -340,6 +400,7 @@ def _paged(lab: ScanLab, iid: int, count: int) -> None:
     for number, names in enumerate(pages, start=1):
         following = str(number + 1) if number < len(pages) else ""
         lab.pages[(diffs, number)] = ([diff(f"hub/f{n}.py") for n in names], following)
+    lab.count(iid, str(count))
 
 
 @pytest.mark.parametrize(
@@ -465,10 +526,47 @@ def test_a_proxys_shorter_pages_are_read_up_to_the_page_bound(
     for number, names in enumerate(pages, start=1):
         following = str(number + 1) if number < len(pages) else ""
         lab.pages[(diffs, number)] = ([diff(f"hub/f{n}.py") for n in names], following)
+    lab.count(8, "300")
     assert scan(migrated) == 1
     payload = items(owner)[0]["payload"]
     assert (payload["paths_total"], payload["paths_truncated"]) == (total, truncated)
     assert _diff_reads(lab) == reads
+
+
+@pytest.mark.parametrize(
+    ("count", "truncated"),
+    [
+        ("50", False),  # the list GitLab gave is the whole merge
+        ("75", True),  # GitLab's diff limits cut the list: its last page ends early
+        ("1000+", True),  # GitLab's own form for a count over its limit
+        (None, True),  # no count: completeness cannot be told
+        ("", True),
+        ("49", True),  # another number than the entries seen
+        ("5" + chr(0x663), True),  # a digit outside ASCII is no number the hub reads
+    ],
+    ids=["equal", "more", "over the limit", "missing", "empty", "fewer", "non-ascii digit"],
+)
+def test_a_list_below_the_cap_is_complete_only_when_the_merge_request_counts_it(
+    owner: flow.Human, lab: ScanLab, migrated: Engine, count: str | None, truncated: bool
+) -> None:
+    """GitLab cuts a merge request's diffs short at the instance's diff limits and the pages
+    simply end; only the merge request's own `changes_count` says the list is whole."""
+    lab.merged(merged_mr(8))
+    lab.diffs(8, [diff(f"hub/f{n}.py") for n in range(50)], count=count)
+    assert scan(migrated) == 1
+    payload = items(owner)[0]["payload"]
+    assert (payload["paths_total"], payload["paths_truncated"]) == (50, truncated)
+    assert lab.paths().count(f"{P}/merge_requests/8") == 1
+
+
+def test_a_list_cut_at_the_cap_reads_no_count(
+    owner: flow.Human, lab: ScanLab, migrated: Engine
+) -> None:
+    """Past the cap the list is incomplete anyway: no read of the merge request for its count."""
+    lab.merged(merged_mr(8))
+    _paged(lab, 8, 400)
+    assert scan(migrated) == 1
+    assert f"{P}/merge_requests/8" not in lab.paths()
 
 
 # --- a fork's merge request ---------------------------------------------------------------------
@@ -570,11 +668,35 @@ def test_a_list_gitlab_does_not_answer_writes_nothing_and_keeps_the_cursor(
     assert cursor(migrated).scanned_until is not None
 
 
+def test_a_merged_list_gitlab_does_not_give_keeps_the_cursor(
+    owner: flow.Human, lab: ScanLab, migrated: Engine
+) -> None:
+    """A 404 on the list of merge requests is no empty list: the cursor stays where it was, so
+    the merges behind it are read once GitLab lists them again. A 200 with `[]` moves it."""
+    with pytest.raises(forge.ForgeUnavailableError) as failed:
+        scan(migrated)  # the project answers; its merged list is not there
+    assert not isinstance(failed.value, forge.NotCoveredError)
+    assert cursor(migrated).scanned_until is None
+    lab.merged()
+    assert scan(migrated) == 0
+    assert cursor(migrated).scanned_until is not None
+
+
+def test_an_entry_with_an_empty_path_makes_the_list_incomplete(
+    owner: flow.Human, lab: ScanLab, migrated: Engine
+) -> None:
+    lab.merged(merged_mr(8))
+    lab.diffs(8, [diff("hub/a.py"), {"old_path": "", "new_path": "", "diff": ""}])
+    assert scan(migrated) == 1
+    payload = items(owner)[0]["payload"]
+    assert (payload["paths"], payload["paths_truncated"]) == (["hub/a.py"], True)
+
+
 def test_a_file_list_gitlab_does_not_answer_keeps_the_cursor(
     owner: flow.Human, lab: ScanLab, migrated: Engine
 ) -> None:
     lab.merged(merged_mr(8))
-    lab.diffs(8, 502)  # type: ignore[arg-type]
+    lab.diffs(8, 502)
     with pytest.raises(forge.ForgeUnavailableError):
         scan(migrated)
     assert items(owner) == []

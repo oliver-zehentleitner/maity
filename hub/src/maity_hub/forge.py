@@ -1635,7 +1635,7 @@ class Forge:
                 raise ForgeUnavailableError("the forge answered a list with no list")
             for f in batch:
                 seen += 1
-                if isinstance(f, dict) and isinstance(f.get("filename"), str):
+                if isinstance(f, dict) and isinstance(f.get("filename"), str) and f["filename"]:
                     files.append(
                         {
                             "path": f["filename"],

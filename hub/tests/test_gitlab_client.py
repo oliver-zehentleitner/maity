@@ -595,6 +595,15 @@ def test_merged_requests_fail_closed_on_a_bad_next_page_too(lab: FakeGitLab) -> 
         client().merged_requests("main", datetime(2026, 12, 11, tzinfo=UTC))
 
 
+@pytest.mark.parametrize("page", [1, 2])
+def test_a_merged_list_gitlab_does_not_give_is_no_answer(lab: FakeGitLab, page: int) -> None:
+    """A 404 on the list, the first page included, is no empty list (the scan would move its
+    cursor past merges it never saw)."""
+    lab.answers += [project(), answer(404)]
+    with pytest.raises(forge.ForgeUnavailableError):
+        client().merged_requests("main", datetime(2026, 12, 11, tzinfo=UTC), page)
+
+
 def test_merged_requests_end_on_an_empty_next_page(lab: FakeGitLab) -> None:
     lab.answers += [project(), answer(body=[{"iid": 4}], headers={"X-Next-Page": ""})]
     assert client().merged_requests("main", datetime(2026, 12, 11, tzinfo=UTC)) == (

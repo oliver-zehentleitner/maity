@@ -376,3 +376,32 @@ and not at all for a merge without a merge sha or a file without a patch, whose 
 are unknown anyway. Rejected: `cap / 100 + 1` pages (a short page size would truncate a
 list that is complete), no ceiling beside the count (pages of nothing that each name a
 next one).
+
+**Added after the third review of PR #2619:**
+- **A GitLab list's completeness.** GitLab cuts a merge request's diffs at the instance's
+  diff limits, which an admin may set below 300, and the pages then simply end. So a list
+  that ends within the cap is whole only when the merge request's own `changes_count` is
+  ASCII digits alone, equal to the entries seen. Missing, `N+` (GitLab's form for a count
+  over its limit), another number or anything else leaves it incomplete.
+- **How the count is read.** It costs one read of the merge request, only for a list that
+  ended within the cap, since GitLab's list of merge requests does not carry the count.
+  That read's `diff_refs.base_sha` is kept for `merge_base`, so a merge that touches the
+  contract still reads the merge request once.
+- **GitHub needs no such count.** Its files list is exact up to 3000 files, and the hub
+  reads at most 300.
+- **Signals not used.** The diff versions' `state` and the deprecated `/changes`
+  `overflow` would each cost a read more, and say no more than `N+`.
+- **The source of this reading.** GitLab's documentation could not be fetched in the
+  session that wrote it. The reading rests on the API as the coder knows it.
+- **Deleted lines with no base file.** When the file at the base is not there (a 404, or no
+  base named), the sections of a patch that deletes lines are unknown, on GitHub as on
+  GitLab. Leaving those lines out named fewer sections than the merge touched (a section
+  replaced by another named only the new one). A patch that only adds lines (a new
+  contract file) reads every changed line in the file at the merge, and its sections stay
+  known.
+- **An empty path.** An empty `filename` (GitHub) or `new_path` (GitLab) names no file, as
+  a missing one does: it counts toward the cap and leaves the list incomplete.
+- **A 404 on the merged list.** A 404 on GitLab's list of merged merge requests, on any page,
+  is no answer (`ForgeUnavailableError`), never an empty list. The project read just before
+  it answered, so the list's absence says nothing about merges. Taken as empty, the scan
+  would move `scanned_until` past merges it never saw. A 200 with `[]` still moves it.

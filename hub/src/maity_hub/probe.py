@@ -1105,6 +1105,11 @@ def _contract_sections(
         return None
     if after is None:
         return None
+    if before is None and ticker.changed_lines(changed["patch"])[1]:
+        # Deleted lines belong to a section of the file at the base (§17.3); without that file
+        # their sections cannot be told, and leaving them out would name fewer sections than
+        # the merge touched. A file the merge adds has no deleted lines and reads as known.
+        return None
     try:
         return ticker.sections(
             after.decode("utf-8"), before.decode("utf-8") if before else None, changed["patch"]

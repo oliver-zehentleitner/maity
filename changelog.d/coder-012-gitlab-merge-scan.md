@@ -22,6 +22,14 @@
 - hub: a pull request's changed files are read for at most 3 pages on GitHub and 10 on
   GitLab, every returned entry counting toward the 300; an entry that names no file, an
   empty GitLab page that names a next one, and the page bound mark the paths truncated.
+- hub: a GitLab merge request's changed files count as complete only when its
+  `changes_count` equals the entries read, since GitLab cuts the list at its diff limits;
+  `N+`, a missing or another count marks the paths truncated. An empty file name, on
+  GitHub or GitLab, also marks them truncated.
+- hub: a contract file's sections are unknown when its patch deletes lines and the file at
+  the base is not there, on GitHub and GitLab.
+- hub: a 404 on GitLab's list of merged merge requests keeps the merge scan's cursor; only
+  an answered list, an empty one included, moves it.
 
 ### Security
 

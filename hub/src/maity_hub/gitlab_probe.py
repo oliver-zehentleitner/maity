@@ -26,6 +26,7 @@ refuses (401) is recorded `rejected` for the very token that was sent
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import datetime
@@ -47,6 +48,9 @@ STATES = {"opened": "open", "locked": "open", "merged": "merged", "closed": "clo
 FORK = "_fork"
 # The most pages of a merge request's diffs one read asks for (`Reader.pull_files`).
 DIFF_PAGES = gitlab.MAX_PAGES
+# A merge request's `changes_count` that is an exact number: ASCII digits alone, never GitLab's
+# `N+` for a count over its limit.
+_DIGITS = re.compile(r"[0-9]{1,9}")
 
 
 # --- the head's commit statuses ----------------------------------------------------------
@@ -209,6 +213,8 @@ class Reader:
         self.hosts = hosts
         found = forge_project_tokens.target(url)
         self.host, self.path = found if found is not None else ("", "")
+        # The diff base the last `pull_files` read with its count: (iid, base_sha).
+        self._base: tuple[int, str | None] | None = None
 
     def __repr__(self) -> str:  # never a token
         return f"gitlab_probe.Reader({self.project_id!r}, {self.url!r})"
@@ -476,7 +482,16 @@ class Reader:
         are asked for (`DIFF_PAGES`). Each of these ends it as incomplete. Ten pages read all
         300 paths at any page size of 30 or more (GitLab's own is the 100 asked for), so a proxy
         that cuts pages short is still read in full down to that size, and below it the merge
-        reaches more members, never fewer."""
+        reaches more members, never fewer.
+
+        A list that ends below the cap is complete only when the merge request says so: GitLab
+        cuts the list of diffs short at the instance's diff limits (which an admin may set below
+        300) and the pages then simply end. So the merge request itself is read (one request,
+        only for a list that ended within the cap), and its `changes_count`, the number of
+        changed files GitLab counted, must be digits alone equal to the entries seen. Missing,
+        not a number, `N+` (GitLab's form for a count over its limit) or another number is
+        incomplete. That read's diff base is kept for `merge_base`, so a merge that touches
+        the contract costs no second read of it."""
         del repository
 
         def read(client: gitlab.GitLab) -> tuple[list[dict[str, Any]], bool]:
@@ -497,7 +512,9 @@ class Reader:
                     else:
                         files.append(changed)
                 if following is None:
-                    return files[:cap], incomplete or seen > cap
+                    if incomplete or seen > cap:
+                        return files[:cap], True
+                    return files, not self._counted(client, number, seen)
                 if seen >= cap or not items:
                     return files[:cap], True  # more past the cap, or a page that says nothing
                 page = following
@@ -505,10 +522,27 @@ class Reader:
 
         return self._read(read)
 
+    def _counted(self, client: gitlab.GitLab, number: int, seen: int) -> bool:
+        """Whether the merge request's own count of changed files is `seen` (`pull_files`);
+        keeps that read's diff base for `merge_base`."""
+        mr = client.merge_request(number)
+        if not isinstance(mr, dict):
+            return False
+        refs = mr.get("diff_refs")
+        base = _text(refs.get("base_sha")) if isinstance(refs, dict) else None
+        self._base = (number, base)
+        count = mr.get("changes_count")
+        return (
+            isinstance(count, str) and _DIGITS.fullmatch(count) is not None and int(count) == seen
+        )
+
     def merge_base(self, number: int) -> str | None:
         """The commit the merge request's diff was taken against (`diff_refs.base_sha`), the
         base a contract file's deleted lines are read in (§17.3); None when GitLab does not
-        say."""
+        say. The one `pull_files` just read for its count is taken as it is, unread again."""
+        kept, self._base = self._base, None
+        if kept is not None and kept[0] == number:
+            return kept[1]
 
         def read(client: gitlab.GitLab) -> str | None:
             mr = client.merge_request(number)

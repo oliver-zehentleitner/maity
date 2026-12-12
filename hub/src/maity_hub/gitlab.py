@@ -415,7 +415,8 @@ class GitLab:
     ) -> tuple[list[dict[str, Any]], int | None]:
         """One page of the merge requests merged into `target` and updated since `since`,
         newest update first, and the next page's number. `since` must name its zone (sent in
-        UTC, so a GitLab in another zone reads the same moment); `page` counts from 1.
+        UTC, so a GitLab in another zone reads the same moment); `page` counts from 1. A 404
+        on any page is no answer (`forge.ForgeUnavailableError`), never an empty list.
 
         Newest first, as the GitHub scan reads (`forge.Forge.merged_pulls`): a merge request
         updated while a scan pages on moves to the front, so the pages behind it shift back
@@ -437,9 +438,11 @@ class GitLab:
             },
             page,
         )
-        if answer is None and page > 1:
-            raise forge.ForgeUnavailableError("the forge's list ended without a last page")
-        return answer if answer is not None else ([], None)
+        if answer is None:
+            # Not an empty list: the project answered, its list of merge requests did not. Taken
+            # as an empty last page, the scan's cursor would move past merges it never saw.
+            raise forge.ForgeUnavailableError("the forge gave no list of merge requests")
+        return answer
 
     def merge_request_diffs(
         self, iid: int, page: int = 1
