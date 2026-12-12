@@ -1066,7 +1066,57 @@ def test_the_keys_are_kept_an_hour_and_an_unknown_kid_reads_them_at_most_every_5
     assert providers._key_for("k1") is not None and len(gitlab.reads) == 6  # an hour: again
 
 
-SMALL_KEY = rsa.generate_private_key(public_exponent=65537, key_size=1024)
+def _probably_prime(n: int) -> bool:
+    """Miller-Rabin with the first 20 primes as bases."""
+    bases = (2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47, 53, 59, 61, 67, 71)
+    if n < 2 or any(n % b == 0 for b in bases if b != n):
+        return n in bases
+    d, s = n - 1, 0
+    while d % 2 == 0:
+        d, s = d // 2, s + 1
+    for base in bases:
+        x = pow(base, d, n)
+        if x in (1, n - 1):
+            continue
+        for _ in range(s - 1):
+            x = pow(x, 2, n)
+            if x == n - 1:
+                break
+        else:
+            return False
+    return True
+
+
+def _prime_from(start: int) -> int:
+    candidate = start | 1
+    while not _probably_prime(candidate):
+        candidate += 2
+    return candidate
+
+
+def _deliberately_weak_key() -> rsa.RSAPrivateKey:
+    """A 1024-bit RSA key, deliberately weak and for tests only: the one case that a key below
+    2048 bits is refused needs a valid signature from one, so that its counter-check (the size
+    check removed) signs in. Built from two primes found from fixed starting points, the same
+    key every run, never by `generate_private_key`; each prime is just under 2**512 times 3/4,
+    so their product has exactly 1024 bits."""
+    p = _prime_from(3 * 2**510)
+    q = _prime_from(3 * 2**510 + 2**400)
+    e = 65537
+    d = pow(e, -1, (p - 1) * (q - 1))
+    return rsa.RSAPrivateNumbers(
+        p=p,
+        q=q,
+        d=d,
+        dmp1=rsa.rsa_crt_dmp1(d, p),
+        dmq1=rsa.rsa_crt_dmq1(d, q),
+        iqmp=rsa.rsa_crt_iqmp(p, q),
+        public_numbers=rsa.RSAPublicNumbers(e, p * q),
+    ).private_key()
+
+
+SMALL_KEY = _deliberately_weak_key()
+assert SMALL_KEY.key_size == 1024
 
 
 def _without(jwk: dict[str, Any], *names: str) -> dict[str, Any]:
@@ -1080,6 +1130,7 @@ def _without(jwk: dict[str, Any], *names: str) -> dict[str, Any]:
         ([{**_jwk(KEY, "k1"), "alg": "RSA-OAEP"}], KEY, 503),
         ([_without(_jwk(KEY, "k1"), "use") | {"key_ops": ["encrypt"]}], KEY, 503),
         ([{**_jwk(KEY, "k1"), "key_ops": "verify"}], KEY, 503),
+        ([{**_jwk(KEY, "k1"), "key_ops": None}], KEY, 503),  # there, and no list
         ([{**_jwk(KEY, "k1"), "use": "enc"}], KEY, 503),
         ([_jwk(SMALL_KEY, "k1")], SMALL_KEY, 503),
         ([_jwk(OTHER_KEY, "k1"), _jwk(KEY, "k1")], KEY, 503),  # named twice, the signer last

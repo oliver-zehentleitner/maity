@@ -373,7 +373,8 @@ def _signing_keys(listed: list[Any]) -> dict[str, dict[str, Any]]:
             key.get("kty") == "RSA"
             and key.get("use", "sig") == "sig"
             and key.get("alg", "RS256") == "RS256"
-            and (ops is None or (isinstance(ops, list) and "verify" in ops))
+            # Absent, or there and a list with `verify`: a present `null` is no list.
+            and ("key_ops" not in key or (isinstance(ops, list) and "verify" in ops))
         ):
             keys[kid] = key
     return {kid: key for kid, key in keys.items() if kid not in shared}
