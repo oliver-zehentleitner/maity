@@ -454,6 +454,7 @@ def _fresh_process_state(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
         public_pages,
         shared_budget,
         shared_counts,
+        statistics,
     )
     from maity_hub.auth import caller, nonces, verifiers
     from maity_hub.auth.credentials import NonceWindow
@@ -507,6 +508,9 @@ def _fresh_process_state(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     images.reset()
     ktw.CACHE.clear()
     ktw.RAW.clear()
+    # `GET /admin/statistics` keeps its answer for an hour per window (§16.6): one test's read
+    # (every GET route of tests/test_list_rows.py) must not answer the next test's.
+    statistics.CACHE.clear()
     from maity_hub import ktw_reads
 
     ktw_reads.FOREIGN.clear()
