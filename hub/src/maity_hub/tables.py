@@ -2284,6 +2284,10 @@ event = Table(
     # request number its subject `#<n>` names, so a card finds the results that name it alone.
     Column("review_signer", Boolean),
     Column("review_pr", Integer),
+    # `task_reported` and `task_merged` only (§8.2): the agent id of the reviewer the event
+    # wakes in place of the reviewing role, decided at write (`review_wake.target`); null: no
+    # target, the existing rules wake. Internal, never served (no view reads it).
+    Column("wake_target", String(ID)),
     Index("ix_event_project_seq", "project_id", "seq"),
     # `review_pr` first: an index that begins with `project_id` was taken by PostgreSQL's
     # planner for reads filtered on the project alone (the chat sweep), and walked every event.
