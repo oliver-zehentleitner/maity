@@ -3251,9 +3251,15 @@ def test_request_tombstone_brings_an_earlier_redaction_to_every_event_of_its_req
         for values in rows:  # one at a time: the seqs follow the list
             conn.execute(insert(t.event).values(**values))
 
+    from sqlalchemy import inspect
+
+    # The columns this revision knows: a later one adds to `event` (`wake_target`).
+    present = {column["name"] for column in inspect(engine).get_columns("event")}
+    known = [c for c in t.event.c if c.name in present]
+
     def stored() -> list[Any]:
         with engine.connect() as conn:
-            return list(conn.execute(select(t.event).order_by(t.event.c.seq)))
+            return list(conn.execute(select(*known).order_by(t.event.c.seq)))
 
     before = stored()
     assert [r.kind for r in before] == [r["kind"] for r in rows]

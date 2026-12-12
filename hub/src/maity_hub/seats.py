@@ -69,6 +69,13 @@ def review_lead_of(conn: Connection, project: Any) -> str | None:
     """The review lead as a reader takes it: the policy's agent id, or None while the seat is
     unset or its holder is isolated or may not hold it now, which reads as unset, as the
     coordinator seat routes past an isolated agent (§6.1, §6.2 "Isolation")."""
+    held = review_lead_row(conn, project)
+    return None if held is None else str(held.agent_id)
+
+
+def review_lead_row(conn: Connection, project: Any) -> Any | None:
+    """`review_lead_of` as the holder's membership row, for a caller that reads it further
+    (`review_wake`): one read, none while the seat is unset."""
     seat: str | None = project.review_lead
     if seat is None:
         return None
@@ -80,7 +87,7 @@ def review_lead_of(conn: Connection, project: Any) -> str | None:
     ).first()
     if held is None or held.isolated_since is not None or not may_lead_review(held):
         return None
-    return seat
+    return held
 
 
 def rebased(conn: Connection, project_id: str, actor: Actor | None) -> None:

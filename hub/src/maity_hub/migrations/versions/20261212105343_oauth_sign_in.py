@@ -15,7 +15,7 @@ Empty, no backfill: no flow, identity or provider session existed before. The do
 both tables and the column; a provider session then reads as one of no provider.
 
 Revision ID: 20261212105343_oauth_sign_in
-Revises: 20261211130745_forge_project_tok
+Revises: 20261212054259_wake_target
 Create Date: 2026-12-12
 """
 
@@ -26,7 +26,7 @@ from alembic import op
 from sqlalchemy.dialects import mysql
 
 revision: str = "20261212105343_oauth_sign_in"
-down_revision: str | None = "20261211130745_forge_project_tok"
+down_revision: str | None = "20261212054259_wake_target"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
