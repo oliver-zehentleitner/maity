@@ -106,6 +106,7 @@ from maity_hub.routes import (
     device_codes,
     email_sign_in,
     forge_links,
+    forge_token,
     forge_webhook,
     joins,
     jour_fixe,
@@ -603,7 +604,11 @@ def create_app(
     app.state.schema_head = head_revision(engine)
     handles.hold_instance_names(settings.forge_instance_namespaces)
     app.state.forge_access = forge_access.ForgeAccess(
-        engine, settings.github_app, settings.secret_key, settings.forge_instance_namespaces
+        engine,
+        settings.github_app,
+        settings.secret_key,
+        settings.forge_instance_namespaces,
+        settings.forge_hosts,
     )
     app.state.probe = None  # the worker, from startup on when a forge token is set
     errors.install(app)
@@ -669,6 +674,7 @@ def create_app(
     app.include_router(preferences.router, prefix=prefix)
     app.include_router(jour_fixe.router, prefix=prefix)
     app.include_router(forge_webhook.router, prefix=prefix)
+    app.include_router(forge_token.router, prefix=prefix)
     app.include_router(joins.page_router)  # /join/{token}, before the app shell
     app.include_router(runners.page_router)  # /r/{token}, likewise
     app.include_router(email_sign_in.router, prefix=prefix)

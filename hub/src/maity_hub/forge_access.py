@@ -65,6 +65,9 @@ class _Facts:
     links: tuple[forge_links.Link, ...]  # with their status and owner checks
     token: tuple[str, Any, bytes] | None  # (status, set_at, sealed)
     namespace: str  # the project's namespace by its current handle, in lower case
+    # The project's `settings.repository_forge` as `(host, kind)`, or None (§6.1): it only
+    # tells a GitLab host the operator does not list (`host_not_listed`, §17.4.1).
+    forge_setting: tuple[str, str] | None = None
 
     def key(self, base: forge.Forge) -> tuple[Any, ...]:
         digest = forge.token_digest(base.token)
@@ -77,6 +80,7 @@ class _Facts:
             token,
             digest,
             self.namespace,
+            self.forge_setting,
         )
 
 
@@ -89,11 +93,14 @@ class ForgeAccess:
         app: GitHubApp | None,
         secret_key: bytes | None,
         instance_namespaces: frozenset[str] = frozenset(),
+        forge_hosts: tuple[tuple[str, str], ...] = (),
     ) -> None:
         self.engine = engine
         self.app = app
         self.secret_key = secret_key
         self.instance_namespaces = instance_namespaces
+        # MAITY_FORGE_HOSTS (§16.14): which hosts are read as GitLab (§17.4.1).
+        self.forge_hosts = forge_hosts
         self._lock = threading.Lock()
         # project id -> (when chosen, what it depended on, the reader, kept until): a choice
         # that rests on a link on a forge organisation is kept no longer than that link's
@@ -194,6 +201,7 @@ class ForgeAccess:
                     t.project.c.owner_org_id,
                     t.project.c.repository_owner_confirmed,
                     t.project.c.repository_confirmed_by,
+                    t.project.c.settings,
                 ).where(t.project.c.id == project_id)
             ).one()
             handle = namespace.current_handle(conn, project.owner_id) or ""
@@ -209,6 +217,7 @@ class ForgeAccess:
             links,
             None if token is None else (token.status, token.set_at, token.token_sealed),
             handle.lower(),
+            _forge_setting(project.settings),
         )
 
     def _choose(
@@ -222,9 +231,17 @@ class ForgeAccess:
         """The reader, and until when it may be kept at most (None: KEEP_SECONDS only)."""
         if facts.repository_url is None:
             return base, None
-        # Off GitHub the hub stores the URL and sends no token (§6.1, §11).
+        # Off GitHub the hub stores the URL and sends no token (§6.1, §11). A GitLab host the
+        # operator does not list is never read (`host_not_listed`); a GitLab project is read
+        # only with its own project token (§17.4.1), which no project holds yet: `no_grant`.
         if forge.kind_of(facts.repository_url) != "github":
-            return self._refusing(base, project_id, "forge_not_github"), None
+            setting = (
+                None
+                if facts.forge_setting is None
+                else dict(zip(("host", "kind"), facts.forge_setting, strict=True))
+            )
+            reason = forge.gate_reason(facts.repository_url, self.forge_hosts, setting)
+            return self._refusing(base, project_id, reason or "no_grant"), None
         repository = forge.repository_of(facts.repository_url).lower()
         owner_reason: str | None = None
         until: datetime | None = None
@@ -574,6 +591,16 @@ def instance_serves(conn: Connection, fg: forge.Forge, owner_id: str) -> bool:
     if fg.access is None:
         return True
     return serves(fg.access.instance_namespaces, namespace.current_handle(conn, owner_id))
+
+
+def _forge_setting(settings: Any) -> tuple[str, str] | None:
+    """The project's `settings.repository_forge` (§6.1) as `(host, kind)`, None unless it
+    names both as strings."""
+    value = settings.get("repository_forge") if isinstance(settings, dict) else None
+    if not isinstance(value, dict):
+        return None
+    host, kind = value.get("host"), value.get("kind")
+    return (host, kind) if isinstance(host, str) and isinstance(kind, str) else None
 
 
 def serves(namespaces: frozenset[str], handle: str | None) -> bool:
