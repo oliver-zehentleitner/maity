@@ -114,7 +114,7 @@ def github(monkeypatch: pytest.MonkeyPatch) -> FakeGitHub:
     monkeypatch.setattr(forge.Forge, "_get", lambda _self, path, **_: fake(path))
     # The token sees the repository as public: the probe route asks so on every call before a
     # cached observation (review A2574 P2-1), which `_get` above does not cover.
-    monkeypatch.setattr(forge.Forge, "_require_public", lambda _self, _repository: None)
+    monkeypatch.setattr(forge.Forge, "_require_public", lambda _self, _repository, **_: None)
     # The tests drive the probe themselves; the worker thread has its own test.
     monkeypatch.setattr(probe.Worker, "start", lambda self: None)
     return fake
@@ -419,7 +419,7 @@ def test_a_private_repository_is_not_configured_and_only_an_admin_sees_why(
     monkeypatch.setattr(forge.Forge, "_get", REAL_GET)
     monkeypatch.setattr(forge.Forge, "_require_public", REAL_REQUIRE_PUBLIC)
     monkeypatch.setattr(forge.Forge, "_send", send)
-    monkeypatch.setattr(forge, "_public", {})
+    monkeypatch.setattr(forge, "_seen", {})
     refused = owner.get("/projects/maintainer/maity/probe?pr=3")
     assert refused.status_code == 409
     assert refused.json()["error"]["code"] == "probe_not_configured"
@@ -700,9 +700,21 @@ def test_whoever_sees_the_merge_first_announces_it(
 
 
 def test_a_repository_the_token_cannot_see_leaves_the_report_unverified(
-    owner: flow.Human, make_client: ClientFactory, migrated: Engine, github: FakeGitHub
+    owner: flow.Human,
+    make_client: ClientFactory,
+    migrated: Engine,
+    github: FakeGitHub,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     github.answers["/repos/acme/maity"] = None  # private, and the token has no access
+
+    def require_public(_self: forge.Forge, _repository: str, *, seconds: float = 600) -> None:
+        # The check before a read still takes the "public" it kept (up to PUBLIC_SECONDS); the
+        # question whether a 404 is an answer asks again (VISIBILITY_SECONDS) and gets the 404.
+        if seconds < forge.PUBLIC_SECONDS:
+            raise forge.NotCoveredError("no_grant")
+
+    monkeypatch.setattr(forge.Forge, "_require_public", require_public)
     github.answers["/repos/acme/maity/pulls/7"] = None
     github.answers["/repos/acme/maity/branches/agent-b%2Fprobe"] = None
     _, card_id = _reported_card(owner, make_client)
@@ -711,7 +723,9 @@ def test_a_repository_the_token_cannot_see_leaves_the_report_unverified(
     report = owner.get(f"/projects/maintainer/maity/tasks/{card_id}").json()["report"]
     assert (report["observed"], report["mismatch"]) == (None, None)  # never a false mismatch
     answer = owner.get("/projects/maintainer/maity/probe?pr=7")
-    assert (answer.status_code, answer.headers["Maity-Error"]) == (503, "probe_unavailable")
+    # the 404 question is the visibility check itself: refused as the token does not cover it
+    assert (answer.status_code, answer.headers["Maity-Error"]) == (409, "probe_not_configured")
+    assert answer.json()["error"]["details"] == {"reason": "no_grant"}
 
 
 def test_an_answer_of_another_shape_is_unavailable_not_a_crash(

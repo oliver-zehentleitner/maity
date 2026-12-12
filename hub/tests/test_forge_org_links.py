@@ -209,7 +209,7 @@ def app(monkeypatch: pytest.MonkeyPatch) -> FakeApp:
     monkeypatch.setattr(github_app.GitHubApp, "installation_of", installation_of)
     monkeypatch.setattr(github_app.GitHubApp, "repositories", repositories)
     monkeypatch.setattr(github_app, "_tokens", {})
-    monkeypatch.setattr(forge, "_public", {})
+    monkeypatch.setattr(forge, "_seen", {})
     monkeypatch.setattr(forge_access, "_last_via", OrderedDict())
     monkeypatch.setattr(probe.Worker, "start", lambda self: None)  # the tests read themselves
     return fake
@@ -815,7 +815,7 @@ def test_a_link_that_serves_nothing_falls_through_to_the_instance_where_it_may_s
     assert (reader.via, reader.token) == ("instance", OPERATOR)
     assert reader.branch(REPO, "main")["found"] is True
     repo.private = True
-    forge._public.clear()  # the visibility kept for 10 minutes: asked again
+    forge._seen.clear()  # the visibility kept for 10 minutes: asked again
     with pytest.raises(forge.NotCoveredError) as raised:
         _reader(migrated, own=frozenset({"maintainer"})).branch(REPO, "main")
     assert raised.value.reason == errors.ORG_UNANSWERED  # the owner's reason says more

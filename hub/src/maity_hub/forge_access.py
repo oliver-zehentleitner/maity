@@ -70,7 +70,7 @@ class _Facts:
     forge_setting: tuple[str, str] | None = None
 
     def key(self, base: forge.Forge) -> tuple[Any, ...]:
-        digest = hashlib.sha256((base.token or "").encode()).hexdigest()
+        digest = forge.token_digest(base.token)
         token = None if self.token is None else self.token[:2]
         return (
             self.repository_url,
