@@ -23,7 +23,7 @@ Any other redirect is GitLab not answering. A ref or commit that cannot be one (
 `..`) is never sent. Known limits (§17.4.1): no path prefix
 (`https://host/gitlab/…`) and no CA of the operator's.
 
-The client reads; mapping GitLab's answers to the probe's fields is the probe's (card 4).
+The client reads; mapping GitLab's answers to the probe's fields is `gitlab_probe`'s.
 What it reads of a project's token before `PUT …/forge/token` stores it is `read_token`'s
 (`TokenRead`); judging that answer is the token store's (`forge_project_tokens.judge`).
 """
@@ -34,7 +34,7 @@ import hashlib
 import json
 import re
 import urllib.parse
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from typing import Any
@@ -110,12 +110,25 @@ def budget_source(host: str, token: str) -> str:
 class GitLab:
     """Reads of one GitLab project, `path` on `host`, with the project's `token`."""
 
-    def __init__(self, host: str, path: str, token: str, hosts: Iterable[tuple[str, str]]) -> None:
+    def __init__(
+        self,
+        host: str,
+        path: str,
+        token: str,
+        hosts: Iterable[tuple[str, str]],
+        *,
+        granted: Callable[[], str] | None = None,
+    ) -> None:
         """`hosts` is the operator's read list (`config.forge_hosts`). A host that is not on
         it as `gitlab` is refused before anything is sent (`host_not_listed`), and so is a
         path that names no project (`forge.InvalidRepositoryError`) and an empty token
         (`no_grant`). The host is ASCII before it is compared: `lower()` folds some other
-        characters into ASCII letters (the Kelvin sign into `k`)."""
+        characters into ASCII letters (the Kelvin sign into `k`).
+
+        `granted`, when given, is asked right before every request for the token to send: the
+        project's grant as it stands then (§17.4.1). It raises (`forge.NotCoveredError`) when
+        there is none any more, and nothing is sent; a token other than the one held replaces
+        it, with its own budget."""
         if not host.isascii():
             raise forge.NotCoveredError("host_not_listed")
         host = host.lower()
@@ -131,6 +144,7 @@ class GitLab:
         self.path = path
         self._token = token
         self._source = budget_source(host, token)
+        self._granted = granted
         self._project: dict[str, Any] | None = None
 
     def __repr__(self) -> str:  # never the token
@@ -154,6 +168,12 @@ class GitLab:
         url = f"https://{self.host}{API}{endpoint}"
         if query:
             url += "?" + urllib.parse.urlencode(query)
+        if self._granted is not None:
+            token = self._granted()  # the grant asked again, right before the request
+            if not token.strip():
+                raise forge.NotCoveredError("no_grant")
+            if token != self._token:
+                self._token, self._source = token, budget_source(self.host, token)
         held = forge.budget_take(self._source)
         if held is not None:
             raise forge.ForgeUnavailableError(
@@ -238,7 +258,7 @@ class GitLab:
         return found[0]
 
     def _page(
-        self, endpoint: str, query: dict[str, Any], page: int
+        self, endpoint: str, query: dict[str, Any], page: int, *, project_read: bool = True
     ) -> tuple[list[dict[str, Any]], int | None] | None:
         """One page of a list and the number of the next (None on the last page), or None for
         a 404. Only an `X-Next-Page` that is present and empty ends a list; one that is
@@ -247,7 +267,9 @@ class GitLab:
         never in the error."""
         if page < 1:
             raise ValueError("a page is numbered from 1")
-        found = self._send(endpoint, {**query, "per_page": PAGE, "page": page})
+        found = self._send(
+            endpoint, {**query, "per_page": PAGE, "page": page}, project_read=project_read
+        )
         if found is None:
             return None
         items, headers = found
@@ -321,24 +343,46 @@ class GitLab:
     def tag(self, name: str) -> dict[str, Any] | None:
         return self._ref_read("tags", name)
 
+    def source_project(self, project_id: int) -> dict[str, Any] | None:
+        """Another project on the same host by its numeric id: the project a fork's merge
+        request comes from (§17.4.1 `head_repo`). None when GitLab has none or the token cannot
+        see it: a 404, and a 403 that is no rate limit (GitLab refuses a project the token has
+        no access to either way). No read of the stored project's own path: a redirect here is
+        GitLab not answering, never a moved project."""
+        self.project()  # the moved check first, as every read below the project
+        try:
+            return self._object(f"/projects/{int(project_id)}", project_read=False)
+        except forge.NotCoveredError:
+            raise
+        except forge.ForgeUnavailableError as error:
+            if error.status == 403 and not error.rate_limited:
+                return None
+            raise
+
     def deployment(self, deployment_id: int) -> dict[str, Any] | None:
         return self._read(f"/deployments/{int(deployment_id)}")
 
-    def statuses(self, sha: str) -> tuple[list[dict[str, Any]], bool]:
+    def statuses(
+        self, sha: str, project_id: int | None = None
+    ) -> tuple[list[dict[str, Any]], bool]:
         """The latest commit status of `sha` for each job and each external status (GitLab's
         default without `all`: a retried job counts by its last run, not by the failed one
         before it), and whether they are all: past `MAX_PAGES` pages the rest is not read.
         A commit GitLab does not know has none, and so has a name that cannot be one (nothing
-        is sent); a 404 after the first page is no answer."""
+        is sent); a 404 after the first page is no answer. With `project_id`, the statuses in
+        that project of the same host (a fork's, where its merge request's head runs), read
+        by its id: a redirect there is GitLab not answering, never the project moved."""
         try:
-            endpoint = self._in_project(f"/repository/commits/{_quoted(sha)}/statuses")
+            rest = f"/repository/commits/{_quoted(sha)}/statuses"
         except NoSuchRef:
             return [], True
+        own = project_id is None
+        endpoint = self._in_project(rest) if own else f"/projects/{int(project_id or 0)}{rest}"
         self.project()
         found: list[dict[str, Any]] = []
         page: int | None = 1
         while page is not None and page <= MAX_PAGES:
-            answer = self._page(endpoint, {}, page)
+            answer = self._page(endpoint, {}, page, project_read=own)
             if answer is None:
                 if page > 1:
                     raise forge.ForgeUnavailableError("the forge's list ended without a last page")

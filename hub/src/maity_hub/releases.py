@@ -214,7 +214,11 @@ def probe_configured(conn: Connection, project_id: str, fg: forge.Forge) -> bool
         )
     ).one()
     via = forge_access.probe_via(
-        project_id, url, stored, forge_access.instance_serves(conn, fg, owner_id)
+        project_id,
+        url,
+        stored,
+        forge_access.instance_serves(conn, fg, owner_id),
+        forge_access.hosts_of(fg),
     )
     return via is not None
 
