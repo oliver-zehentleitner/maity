@@ -33369,7 +33369,9 @@ GitHub's.
   the role GitLab reports, such as `"guest"`); one with any scope beside
   `read_api` (`"too_broad"`); one that is not a project access token of
   this project, a group or personal token included
-  (`"not_a_project_token"`); GitLab not answering (`503
+  (`"not_a_project_token"`); a project GitLab answers under another path
+  than the checked one, renamed or moved (`409 probe_not_configured`,
+  `details.reason: repository_moved`); GitLab not answering (`503
   forge_unavailable`). Reporter and any higher role are accepted: the
   `read_api`-only scope already keeps the token read-only.
 - The save is conditional. The token is stored only if the project's
