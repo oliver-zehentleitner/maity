@@ -13724,7 +13724,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       [409, "probe_not_configured", { reason: "host_not_listed" }, "MAITY_FORGE_HOSTS", false],
       [409, "probe_not_configured", { reason: "forge_not_gitlab" }, "is not on GitLab", false],
       [409, "secret_key_missing", {}, "no secret key to store a token with", false],
-      [503, "forge_unavailable", {}, "GitLab did not answer, so nothing was stored", false],
+      [503, "forge_unavailable", {}, "could not check this token with GitLab, so nothing was stored", false],
     ];
     for (const [status, code, details, words, atField] of glRefusals) {
       win.Maity.api.put = (p) => Promise.reject(new win.Maity.api.ApiError("refused", status, p, code, details));

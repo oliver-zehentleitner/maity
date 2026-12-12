@@ -1438,7 +1438,7 @@
   "forge.gitlab.state": "토큰",
   "forge.gitlab.title": "GitLab 프로젝트 토큰",
   "forge.gitlab.too_broad": "이 토큰에는 read_api 외의 범위도 있습니다. read_api만 있는 토큰을 만드세요.",
-  "forge.gitlab.unavailable": "GitLab이 응답하지 않아 아무것도 저장하지 않았습니다. 잠시 후 다시 시도하세요.",
+  "forge.gitlab.unavailable": "허브가 이 토큰을 GitLab에서 확인하지 못해 아무것도 저장하지 않았습니다. 나중에 다시 시도하세요.",
   "forge.gitlab.unread": "GitLab 토큰을 읽지 못했어요: {reason}",
   "forge.gitlab.via.none": "저장소를 읽는 권한 부여가 없습니다. GitLab 저장소는 프로젝트 액세스 토큰으로만 읽으며, 여기에서 저장소가 확인되면 네임스페이스 소유자가 아래에서 그 토큰을 설정합니다.",
   "forge.gitlab.what": "GitLab 토큰 설정",

@@ -1438,7 +1438,7 @@
   "forge.gitlab.state": "令牌",
   "forge.gitlab.title": "GitLab 项目令牌",
   "forge.gitlab.too_broad": "此令牌的范围多于 read_api；请创建一个仅含 read_api 的令牌。",
-  "forge.gitlab.unavailable": "GitLab 没有响应，因此没有存储任何内容；请稍后再试。",
+  "forge.gitlab.unavailable": "此 hub 无法向 GitLab 核验此令牌，因此没有存储任何内容。请稍后再试。",
   "forge.gitlab.unread": "无法读取 GitLab 令牌：{reason}",
   "forge.gitlab.via.none": "没有任何授权可读取该仓库。GitLab 仓库只能用项目访问令牌读取；在这里确认该仓库后，命名空间所有者在下方设置该令牌。",
   "forge.gitlab.what": "设置 GitLab 令牌",

@@ -1472,7 +1472,7 @@
   "forge.gitlab.state": "Jeton",
   "forge.gitlab.title": "Jeton de projet GitLab",
   "forge.gitlab.too_broad": "Ce jeton a plus de portées que read_api ; créez-en un avec read_api seule.",
-  "forge.gitlab.unavailable": "GitLab n'a pas répondu, rien n'a donc été enregistré ; réessayez dans un instant.",
+  "forge.gitlab.unavailable": "Le hub n'a pas pu vérifier ce jeton auprès de GitLab, rien n'a donc été enregistré. Réessayez plus tard.",
   "forge.gitlab.unread": "Le jeton GitLab n'a pas pu être lu : {reason}",
   "forge.gitlab.via.none": "Aucun accès ne lit le dépôt. Un dépôt GitLab n'est lu qu'avec un jeton d'accès de projet, que le propriétaire de l'espace de noms définit ci-dessous une fois le dépôt confirmé ici.",
   "forge.gitlab.what": "Définition du jeton GitLab",

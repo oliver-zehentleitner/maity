@@ -1466,7 +1466,7 @@ window.MAITY_I18N["ja"] = {
   "forge.gitlab.state": "トークン",
   "forge.gitlab.title": "GitLab プロジェクトトークン",
   "forge.gitlab.too_broad": "このトークンには read_api 以外のスコープもあります。read_api だけで作成してください。",
-  "forge.gitlab.unavailable": "GitLab が応答しなかったため、何も保存されていません。しばらくしてからもう一度お試しください。",
+  "forge.gitlab.unavailable": "ハブがこのトークンを GitLab で確認できなかったため、何も保存されていません。後でもう一度お試しください。",
   "forge.gitlab.unread": "GitLab トークンを読み込めませんでした: {reason}",
   "forge.gitlab.via.none": "リポジトリを読み取れるアクセス権はありません。GitLab のリポジトリはプロジェクトアクセストークンでのみ読み取られます。ここでリポジトリが確認された後、名前空間のオーナーが下で設定します。",
   "forge.gitlab.what": "GitLab トークンの設定",

@@ -1500,7 +1500,7 @@ window.MAITY_I18N["de"] = {
   "forge.gitlab.state": "Token",
   "forge.gitlab.title": "GitLab-Projekttoken",
   "forge.gitlab.too_broad": "Dieser Token hat mehr Scopes als read_api; erstelle einen nur mit read_api.",
-  "forge.gitlab.unavailable": "GitLab hat nicht geantwortet, daher wurde nichts gespeichert; versuche es gleich noch einmal.",
+  "forge.gitlab.unavailable": "Der Hub konnte diesen Token nicht bei GitLab prüfen, daher wurde nichts gespeichert. Versuche es später noch einmal.",
   "forge.gitlab.unread": "Der GitLab-Token konnte nicht gelesen werden: {reason}",
   "forge.gitlab.via.none": "Keine Berechtigung liest das Repository. Ein GitLab-Repository wird nur mit einem Projekt-Zugriffstoken gelesen, den der Besitzer des Namensraums unten hinterlegt, sobald das Repository hier bestätigt ist.",
   "forge.gitlab.what": "Das Hinterlegen des GitLab-Tokens",

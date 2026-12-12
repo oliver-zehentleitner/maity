@@ -1472,7 +1472,7 @@
   "forge.gitlab.state": "Token",
   "forge.gitlab.title": "GitLab-projecttoken",
   "forge.gitlab.too_broad": "Dit token heeft meer scopes dan read_api; maak er een aan met alleen read_api.",
-  "forge.gitlab.unavailable": "GitLab antwoordde niet, dus er is niets opgeslagen; probeer het zo opnieuw.",
+  "forge.gitlab.unavailable": "De hub kon dit token niet bij GitLab controleren, dus er is niets opgeslagen. Probeer het later opnieuw.",
   "forge.gitlab.unread": "Het GitLab-token kon niet worden gelezen: {reason}",
   "forge.gitlab.via.none": "Geen machtiging leest de repository. Een GitLab-repository wordt alleen gelezen met een projecttoegangstoken, dat de eigenaar van de namespace hieronder instelt zodra de repository hier is bevestigd.",
   "forge.gitlab.what": "Het GitLab-token instellen",
