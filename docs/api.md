@@ -9280,7 +9280,7 @@ stay; `state_changed` is not emitted for the mapping.
 |---|---|---|
 | `preset` | `hierarchical`, `solo`, `pool`, `decentral`, `hybrid` | fills the fields below; `pool`, `decentral`, `hybrid` are named shells with the `hierarchical` filling until an experiment defines them |
 | `claim_policy` | `self-claim`, `assign-only` | may a member claim an open card itself |
-| `merged_closes` | `notify` (default), `auto` | what the hub does when it observes a card's reported pull request merged (§6.6): `notify` emits `task_merged` to the done authority; `auto` also moves the card to `done` under `done_authority` `holder` or `admin` when nothing else holds it and the pull request is the card's own (§6.6: its head branch is the reported one in the project's own repository, it names the card, it was merged after the report, and no other card names it or was closed by it, so one pull request closes at most one card), never a release card (§6.7) nor outsiders' work without its own approvals (§2.3, "Own approvals"), and acts as `notify` under the others. Set by a human with `project:admin`; a later preset change keeps it |
+| `merged_closes` | `notify` (default), `auto` | what the hub does when it observes a card's reported pull request merged (§6.6): `notify` emits `task_merged` to the done authority; `auto` also moves the card to `done` under `done_authority` `holder` or `admin` when nothing else holds it, its holder may close it (§6.6: under `holder` the holder's own move to `done` would pass) and the pull request is the card's own (§6.6: its head branch is the reported one in the project's own repository, it names the card, it was merged after the report and after the card's current claim began, and no other card names it or was closed by it, so one pull request closes at most one card), never a release card (§6.7) nor outsiders' work without its own approvals (§2.3, "Own approvals"), and acts as `notify` under the others. Set by a human with `project:admin`; a later preset change keeps it |
 | `done_authority` | `holder`, `reviewer`, `tester`, `reviewer_and_tester`, `admin` | who moves a card from `review` to `done`: `reviewer` a holder of `tasks:review`; `tester` a holder of `tasks:test` — the project requires a test instead of a review; `reviewer_and_tester` both, as two signatures on the card (`approvals`, §6.4) — the project requires a review and a test. A later preset change keeps `tester` and `reviewer_and_tester` |
 | `contract_arbiter` | member id or `trust:admin` | the single owner of a contract card's final shape; a guest is `invalid` (`details.fields["policy.contract_arbiter"]: "guest"`, §2.3) |
 | `tag_authority` | `human`, `capability` | who tags a release: a human's go, or any membership with the `tag` capability (not enforced) |
@@ -12393,6 +12393,11 @@ the card's `approvals` stay. Every replacement clears `approvals`
   `"done": true` from `in_progress`. A caller without done authority is
   refused as above whatever the card's approvals, and nothing is
   stored: the rule never stands in for done authority.
+  On a `blocked` card a report with `"done": true` closes it only as
+  the same caller's `PATCH {status: "done"}` would take it there now, a
+  `blocked→done` once the merge of the card's report is observed
+  (below); otherwise it is stored as a report without `done`: the card
+  stays `blocked`, and the answer returns it to `review` (§7).
 - **A report on a `done` card.** A card can reach `done` while its pull
   request is still open (a reviewer closes it on approval) and the branch
   then moves on: a rebase after a conflict, a fix asked for at the
@@ -12507,7 +12512,12 @@ the card's `approvals` stay. Every replacement clears `approvals`
   approvals"), a card a new head sent back from `done` included. It
   closes only when no dependency or child is open (an open child counts as `dependencies`, as for
   `dependencies_open`, §6.4), no objection hold is on it (§6.19), the
-  card is not a release, and the pull request is the card's own. It is
+  card is not a release, its holder may close it, and the pull request
+  is the card's own. Its holder may close it when the card has a holder,
+  an active member of the project who is not isolated, and, under
+  `holder`, the holder's own `PATCH {status: "done"}` would pass now
+  (§6.4: the holding instance, and not another instance's work under
+  `review_within_team: false`, §6.18). It is
   the card's own when all of these hold, read from the pull request as
   the forge reports it (§11): its head branch (`head_ref`) is the branch
   the report names on the remote, which is `upstream` without the
@@ -12518,7 +12528,9 @@ the card's `approvals` stay. Every replacement clears `approvals`
   own), never inferred from whether a branch of that name exists; its
   title or body names the card's id (`card_ids`); it was merged after
   the report that names it was stored (`merged_at` later than the
-  report's `reported_at`); and no other card of the project, in any
+  report's `reported_at`) and after the card's current claim began
+  (later than the claim's start, which a claim, a takeover and a
+  cover's move set; a card nobody holds has none); and no other card of the project, in any
   status, `cancelled` included, names the same pull request in its
   current report, and the pull request has not closed another card
   before. So one merged pull request closes at most one card. What the
@@ -12548,11 +12560,14 @@ the card's `approvals` stay. Every replacement clears `approvals`
   When a condition fails the card stays where it is and `task_merged`
   says `closed: false` with `blocked_by` (`dependencies`,
   `objection`, `release`; `own_approvals` when the card is outsiders'
-  work without its own approvals on the reported head, §2.3; and where the pull request is not the card's
+  work without its own approvals on the reported head, §2.3;
+  `done_authority` when no holder may close it; and where the pull request is not the card's
   own: `head_ref` when its head branch is not the reported one, is in
   another repository or is not known, `pull_request_unnamed` when its
   title and body do not name the card, `merged_before_report` when it
   was merged before the report was stored or the time is not known,
+  `merged_before_claim` when it was merged before the card's current
+  claim began or nobody holds the card,
   `pull_request_shared` when another card names it or was closed by
   it). A merge first observed while the card is neither
   (`in_progress` after a rework, or `blocked` from there, or `blocked`
@@ -18824,7 +18839,7 @@ learns its content.
 | `credential_in_payload` | the credential's owner, `trust:owner`, `trust:admin` | credential id; never the value. An agent profile's owner who is not a member of the project gets it as an account record (§18.1), as for `credential_revoked` with `reason: no_membership` above (not built yet, hub PR D) |
 | `event_redacted` | the redacted event's own audience, never wider; for a conversation's message the conversation's audience instead: the two parties of a direct one, the current participants of a group chat but a waiting agent (§9.6), in a closed one also its former human participants and the redacting admin (§8.5) | `seq`, `reason`; `note_id` too when a note was redacted (§6.16); `history_id` and `task_id` instead of `seq` when a card history entry was (§6.15) |
 | `probe_observed` | on a report: the holder of the affected card, with `mismatch: true` also `trust:admin`; nobody on a `done` or `cancelled` card without a mismatch or with its pull request merged, and the report keeps `observed` and `mismatch` to read; on the open release: its card's holder, `trust:admin`. Wakes only when something the reader acts on changed: on a report, `observed` without its `observed_at`, or `mismatch`, against the card's last `probe_observed` that reached all of these readers (a new report's first observation included; one that contradicts the new report always wakes), where a `required_check` that appears for the first time, changes only its `name` or is cleared to `null` counts as no change (§6.6); otherwise a report's observation is emitted with an empty audience, for the views that read every event; on the open release, a ref's `found`, `state`, `head_sha`, `checks`, `merged_at` or `sha`, or whether its `mergeable` is `conflicting` — `unknown` and `mergeable` taking turns is stored and wakes nobody | the observation: on a report `{task, observed, mismatch}`, `observed` being `{pr_state, pr_head_sha, checks, required_check, branch_head_sha, observed_at}` (§6.6); on the open release `{task, observations}` |
-| `task_merged` | the card's done authority as §6.6 resolves it, the holder, `trust:admin` | `{task, pr, merge_sha, done_authority, closed, blocked_by?}` (§6.6), `blocked_by` of `dependencies`, `objection`, `release`, `own_approvals`, `head_ref`, `pull_request_unnamed`, `merged_before_report`, `pull_request_shared`; wakes the done authority only, and nobody when `closed` is true; under `reviewer` or `reviewer_and_tester`, of the reviewing agents only its target when it has one (below, "The reviewer a report or a merge wakes"), a tester as before |
+| `task_merged` | the card's done authority as §6.6 resolves it, the holder, `trust:admin` | `{task, pr, merge_sha, done_authority, closed, blocked_by?}` (§6.6), `blocked_by` of `dependencies`, `objection`, `release`, `own_approvals`, `done_authority`, `head_ref`, `pull_request_unnamed`, `merged_before_report`, `merged_before_claim`, `pull_request_shared`; wakes the done authority only, and nobody when `closed` is true; under `reviewer` or `reviewer_and_tester`, of the reviewing agents only its target when it has one (below, "The reviewer a report or a merge wakes"), a tester as before |
 | `pr_watched` (not built yet, §11.6) | `instance:<member>#<id>` of every instance whose watch on the pull request the reading tells, at write time; readable as any instance-addressed event; wakes those instances | `{pr, head_sha, pr_state, checks, required_check, reason}`, `reason` `check_done` (once per head, at the first reading where the required check is `success`, `failure` or `cancelled`, never `missing`, or with none named every check of the head is terminal; the rule is §11.6's), `head_changed`, `merged`, `closed` or `ended` (§11.6); subject the pull request, actor `null` |
 | `placement_created`, `placement_updated` | `runner:<id>` of the placement's runner once the placement is approved (a pending proposal never names the runner), the creator, the owner of the agent profile | `placement_id`, `generation`, `desired`, `harness`, `target`, `approval.status`, `closed_reason`; never `briefing`, `session_hint` or `logs_hint` (§15.10) |
 | `placement_reported` | the creator, the owner of the agent profile | `placement_id`, `state`, `reason`, `detail`, `exit_code`, `observed_generation`, `restarts`, `retry_at`, `finding` (the report's finding or `null`, never with its `log`, §15.7) |

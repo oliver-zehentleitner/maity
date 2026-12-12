@@ -6,10 +6,12 @@ authority, and under `merged_closes: auto` with `done_authority` `holder` or `ad
 the hub moves the card to `done` itself, unless a dependency or child is open, a
 takeover of it is objected or escalated, or it is a release card (the releaser closes
 those after the checklist, §6.7), or it is outsiders' work without its own approvals
-(§2.3, `own_approvals`), or the pull request is not the card's own: its head
-branch as the forge names it is not the reported one or lives in another repository, its
-title and body do not name the card, it was merged before the report named it, or
-another card names it or was closed by it (`_not_its_own`). A card `blocked` from
+(§2.3, `own_approvals`), or nobody holds it who may close it (`_holder_may_close`: under
+`holder` the holder's own status change would not pass), or the pull request is not the
+card's own: its head branch as the forge names it is not the reported one or lives in
+another repository, its title and body do not name the card, it was merged before the report
+named it or before the card's current claim began, or another card names it or was closed by
+it (`_not_its_own`). A card `blocked` from
 `review` (a waiting request of its holder is open, §7) counts as in `review`, except
 under `reviewer_and_tester`: its report is what waits, so the merge is told at once and
 `auto` may close it, which ends the block. A merge observed while the card is elsewhere
@@ -27,6 +29,8 @@ from sqlalchemy import Connection, select, update
 
 from maity_hub import cards, clock, forge, own_approvals, review_wake, takeovers
 from maity_hub import tables as t
+from maity_hub.access import Membership
+from maity_hub.errors import ApiError
 from maity_hub.events import emit
 from maity_hub.instances import token
 from maity_hub.scopes import role_tokens
@@ -171,6 +175,11 @@ def _not_its_own(conn: Connection, card: Any, project: Any) -> list[str]:
     reported_at = forge.moment(report.get("reported_at"))
     if merged_at is None or reported_at is None or merged_at <= reported_at:
         reasons.append("merged_before_report")
+    # Merged within the card's current claim: a merge from before it (a takeover, a cover's
+    # move or a new claim since) is not the current holder's work. A card nobody holds has
+    # no claim to compare with. An unknown merge time is `merged_before_report` alone.
+    if merged_at is not None and (card.claim_since is None or merged_at <= card.claim_since):
+        reasons.append("merged_before_claim")
     if _shared(conn, card):
         reasons.append("pull_request_shared")
     return reasons
@@ -223,7 +232,38 @@ def _blocked_by(conn: Connection, card: Any, project: Any) -> list[str]:
         # §2.3 "Own approvals", §6.6: `auto` acts as `notify` on outsiders' work without its
         # own approvals on the reported head; its done authority closes it.
         reasons.append("own_approvals")
+    if not _holder_may_close(conn, card, project):
+        reasons.append("done_authority")
     return reasons + _not_its_own(conn, card, project)
+
+
+def _holder_may_close(conn: Connection, card: Any, project: Any) -> bool:
+    """Who may close (§6.4, §6.6): the card has a holder, an active member of the project who
+    is not isolated, and under `holder` the holder's own `PATCH {status: "done"}` would pass
+    now (`cards.check_transition`, the check of every status change: the holding instance,
+    and not another instance's work under `review_within_team: false`). Under `admin` the
+    policy makes the merge the admin's step (§6.6), so no admin's scope is asked for."""
+    if card.claim_holder is None:
+        return False
+    row = conn.execute(select(t.membership).where(t.membership.c.id == card.claim_holder)).first()
+    if row is None or not row.active or row.isolated_since is not None:
+        return False
+    if project.done_authority != "holder":
+        return True
+    kind = "agent" if row.agent_id is not None else "human"
+    holder = Membership(
+        project,
+        row,
+        kind,
+        card.claim_instance,
+        # An agent that holds without an instance holds through a bridge (`cards.holds`).
+        bridged=kind == "agent" and card.claim_instance is None,
+    )
+    try:
+        cards.check_transition(conn, holder, card, "done")
+    except ApiError:
+        return False
+    return True
 
 
 def outsiders_work(conn: Connection, card: Any, project: Any) -> bool:

@@ -2885,6 +2885,15 @@ def report(
             if not (mine.may("tasks:review") and mine.may("tasks:test")):
                 empty = SimpleNamespace(approvals=None)
                 signatures = cards.sign(conn, mine, empty, None, revision)
+        if closing and card.status == "blocked":
+            # §6.6: a blocked card closes only as the same caller's `blocked→done` would, on
+            # the card as it stands (the merge of its report observed, §6.4). Otherwise the
+            # report is stored as one without `done`: the card stays blocked, and the answer
+            # returns it to review.
+            try:
+                cards.check_transition(conn, mine, card, "done")
+            except ApiError:
+                closing = False
         found = mentions.resolve(conn, mine.project.id, body.summary, "summary", reader=mine)
         now = clock.now()
         # Accepted from here on: every refusal is above. A refresh and `code: false` count too
