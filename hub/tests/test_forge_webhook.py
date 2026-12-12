@@ -1034,6 +1034,48 @@ def test_a_stored_token_reads_only_while_the_store_grants_it(
     assert last_result(owner) == "ignored"
 
 
+def test_a_queued_card_read_asks_the_grant_again_before_every_gitlab_request(
+    owner: flow.Human,
+    lab: str,
+    granted: None,
+    migrated: Engine,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """§17.4.1 "The grant": the intake decided the grant when it queued the card's read; the
+    read itself does not rely on that. The token is removed while GitLab answers the read's
+    first request: no further request is sent, and the report stays unobserved."""
+    from maity_hub import outbound
+
+    card = card_naming(owner, migrated, 5)
+    with migrated.begin() as conn:
+        conn.execute(
+            update(t.card)
+            .where(t.card.c.id == card)
+            .values(report={"pr": {"number": 5, "head": "a" * 40}, "pr_status": "found"})
+        )
+    assert gitlab(owner.client, mr("close"), lab).status_code == 202
+    assert jobs(owner) == [card], "the intake queued the card's read with the grant it saw"
+    sent: list[str] = []
+
+    def gitlab_answers(url: str, **kwargs: Any) -> outbound.Answer:
+        assert kwargs["headers"]["PRIVATE-TOKEN"] == "glpat-the-lab-token"
+        sent.append(url.split("/api/v4", 1)[1])
+        with migrated.begin() as conn:  # removed while GitLab answers
+            conn.execute(t.forge_project_token.delete())
+        body = {"id": 1, "path_with_namespace": "Acme/Lab", "visibility": "private"}
+        return outbound.Answer(200, {}, json.dumps(body).encode())
+
+    monkeypatch.setattr(outbound, "read", gitlab_answers)
+    worker = owner.client.app.state.probe  # type: ignore[attr-defined]
+    with pytest.raises(forge.NotCoveredError) as refused:  # the queued job, as the worker runs it
+        probe.observe_report(migrated, worker.fg, card, 0)
+    assert refused.value.reason == "no_grant"
+    assert sent == ["/projects/Acme%2FLab"]
+    with migrated.connect() as conn:
+        report = conn.execute(select(t.card.c.report).where(t.card.c.id == card)).scalar_one()
+    assert report.get("observed") is None
+
+
 def test_a_merge_is_read_when_the_ticker_is_on_or_a_card_names_it(
     owner: flow.Human, lab: str, granted: None, migrated: Engine
 ) -> None:

@@ -2905,6 +2905,56 @@ def test_review_signer_adds_two_null_columns_and_drops_them_again(engine: Engine
     migrate(engine)
 
 
+def test_the_review_signer_downgrade_keeps_the_event_seq_autoincrement_and_its_high_mark_on_sqlite(
+    engine: Engine,
+) -> None:
+    """The downgrade rebuilds `event` on SQLite: AUTOINCREMENT stays, and the seq of a highest
+    event deleted before it is not handed out again, after the downgrade nor after the upgrade
+    back (0002, §8.1: a reader that read it would skip the next one)."""
+    if engine.dialect.name != "sqlite":
+        return
+    from datetime import UTC, datetime
+
+    from tests import factory
+
+    rev = "20261123170000_review_signer"
+    migrate(engine, rev)
+    project = factory.project(engine, "seqs")
+
+    def ddl() -> str:
+        with engine.connect() as conn:
+            sql: str = conn.exec_driver_sql(
+                "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'event'"
+            ).scalar_one()
+        return sql
+
+    def insert_one() -> int:
+        with engine.begin() as conn:
+            seq = conn.exec_driver_sql(
+                "INSERT INTO event (project_id, kind, at, audience, payload, redacted)"
+                " VALUES (?, 'message', ?, '[\"all\"]', '{}', 0)",
+                (project, datetime(2026, 11, 23, 17, 0, tzinfo=UTC)),
+            ).lastrowid
+        assert isinstance(seq, int)
+        return seq
+
+    first, second = insert_one(), insert_one()
+    assert second == first + 1
+    with engine.begin() as conn:
+        conn.exec_driver_sql("DELETE FROM event WHERE seq = ?", (second,))
+    downgrade(engine, _before(engine, rev))
+    assert "AUTOINCREMENT" in ddl()
+    after_downgrade = insert_one()
+    assert after_downgrade == second + 1  # not `second` again
+    with engine.begin() as conn:
+        conn.exec_driver_sql("DELETE FROM event WHERE seq = ?", (after_downgrade,))
+    freed = insert_one()
+    assert freed == after_downgrade + 1  # AUTOINCREMENT: a freed highest seq stays unused
+    migrate(engine, rev)
+    assert "AUTOINCREMENT" in ddl()
+    assert insert_one() == freed + 1
+
+
 def test_org_link_check_adds_two_null_columns_and_its_downgrade_drops_organisation_links(
     engine: Engine,
 ) -> None:

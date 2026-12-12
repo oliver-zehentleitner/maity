@@ -1461,6 +1461,7 @@
   "forge.gitlab.replace": "Le remplacer par un nouveau jeton d'accès de projet",
   "forge.gitlab.repository_changed": "le dépôt du projet a changé entre-temps pour {url} ; relisez la page avant de définir le jeton",
   "forge.gitlab.repository_gone": "le dépôt du projet a été retiré, le nouveau jeton n'a donc pas été enregistré",
+  "forge.gitlab.repository_moved": "GitLab indique ce projet sous un autre chemin : il a été renommé ou déplacé, rien n'a donc été enregistré. Remplacez l'URL sous Dépôt par le nouveau chemin, puis définissez à nouveau le jeton.",
   "forge.gitlab.role.guest": "Guest",
   "forge.gitlab.role.minimal_access": "Minimal access",
   "forge.gitlab.role.no_access": "No access",

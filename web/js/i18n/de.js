@@ -1489,6 +1489,7 @@ window.MAITY_I18N["de"] = {
   "forge.gitlab.replace": "Durch einen neuen Projekt-Zugriffstoken ersetzen",
   "forge.gitlab.repository_changed": "das Repository des Projekts hat sich inzwischen zu {url} geändert; lies die Seite noch einmal, bevor du den Token hinterlegst",
   "forge.gitlab.repository_gone": "das Repository des Projekts wurde entfernt, daher wurde der neue Token nicht gespeichert",
+  "forge.gitlab.repository_moved": "GitLab führt dieses Projekt unter einem anderen Pfad: Es wurde umbenannt oder verschoben, daher wurde nichts gespeichert. Ändere die URL unter Repository auf den neuen Pfad und hinterlege den Token dann noch einmal.",
   "forge.gitlab.role.guest": "Guest",
   "forge.gitlab.role.minimal_access": "Minimal access",
   "forge.gitlab.role.no_access": "No access",
