@@ -208,15 +208,10 @@ async def read_events(slug: str, request: Request, caller: EventsCaller) -> JSON
             mine = membership(conn, reader, slug)
             mine.require("project:read")
             # A runner supervises the bridge's session, not the agent it reads for (§15.11).
+            # The session's `supervisor` as authentication read it (`_present`): set when the
+            # session opens and never changed, so no statement of its own here.
             supervised = (
-                caller.kind == "agent"
-                and reader.bridge is None
-                and conn.execute(
-                    select(t.agent_session.c.supervisor).where(
-                        t.agent_session.c.id == caller.session_id
-                    )
-                ).scalar()
-                is not None
+                caller.kind == "agent" and reader.bridge is None and caller.supervisor is not None
             )
             if after_param == "latest":
                 after = events.highest_readable(
@@ -230,7 +225,7 @@ async def read_events(slug: str, request: Request, caller: EventsCaller) -> JSON
                 after = after_param
                 if reader.bridge is None:  # a bridge's read for an agent moves no cursor (§2.3)
                     _acknowledge(conn, caller, after)
-            not_listening.called(conn, caller.session_id)
+            not_listening.called(conn, caller.session_id, caller.events_at)
             return reader, mine, after, supervised
 
     reader, mine, after, supervised = await run_in_threadpool(start)
@@ -639,7 +634,7 @@ def head_body(conn: Connection, caller: Caller, slug: str) -> dict[str, Any]:
         mine.principal_id,
         carried=getattr(caller, "bridge", None) is not None,  # `Maity-For` (§2.3)
     )
-    not_listening.called(conn, caller.session_id)
+    not_listening.called(conn, caller.session_id, getattr(caller, "events_at", None))
     return answer_body([], after, superseded=False)
 
 

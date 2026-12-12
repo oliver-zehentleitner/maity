@@ -836,8 +836,8 @@ def sweep(engine: Engine, fg: forge.Forge, stop: worker_runs.Stopping | None = N
         ],
         "visibility",
     )
-    # A GitLab project with its token too (§17.4.1): its reports and its release. Its links
-    # stay GitHub's (`links.observe` reads none off GitHub); its merges are `merge_sweep`'s.
+    # A GitLab project with its token too (§17.4.1): its reports, its release and its card
+    # links (merge requests and commits of its own path). Its merges are `merge_sweep`'s.
     observable: set[str] = set()
     # A GitLab project's host: each is a forge of its own, and each project reads with its
     # own token and budget, so one that does not answer stops only itself (a spent budget)
@@ -1151,7 +1151,8 @@ def merge_sweep(engine: Engine, fg: forge.Forge, stop: worker_runs.Stopping | No
 
 
 def observe_links(engine: Engine, fg: forge.Forge, project_id: str) -> int:
-    """The project's card links (§6.13): its own repository's issues and pull requests."""
+    """The project's card links (§6.13): its own repository's issues, pull requests and
+    commits; a GitLab project's merge requests and commits (§17.4.1)."""
     from maity_hub.board import links  # board reads the views, which read the probe's rows
 
     return links.observe(engine, fg.for_project(project_id), project_id)

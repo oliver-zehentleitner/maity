@@ -8,6 +8,7 @@ import re
 from typing import Any
 
 from maity import (
+    forgeurl,
     onboarding,
     textsafe,
 )
@@ -74,9 +75,12 @@ _FORGE_KIND = (
 
 
 def link_kind(url: str) -> str:
-    """`issue` or `pr` for a GitHub issue or pull request URL (§6.13: GitHub is the one forge
-    of V1; anything else, another forge's issue included, is `url`). The hub decides whether
-    it belongs to the project's repository."""
+    """`issue` or `pr` for a GitHub issue or pull request URL, `pr` for a GitLab merge request
+    URL on any host (§6.13, §17.4.1); anything else, another forge's issue included (a GitLab
+    issue as `kind: issue` is `not_a_forge_url`), is `url`. The hub decides whether a GitLab
+    host is read and whether the URL belongs to the project's repository."""
+    if forgeurl.gitlab_merge_request(url) is not None:
+        return "pr"
     return next((kind for pattern, kind in _FORGE_KIND if pattern.fullmatch(url)), "url")
 
 

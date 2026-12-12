@@ -3,7 +3,9 @@
 A session is not listening when an event waits for its instance (wake-relevant for its
 member and pointed at the instance by the team's wake rule), created 10 minutes ago or
 longer and above the session's acknowledged cursor, and the session has made no call
-for events and no resume in those 10 minutes. The worker checks every minute.
+for events and no resume in those 10 minutes. The call for events is stored at most once a
+minute (`called`), so the 10 minutes count from a minute after the stored one, never early.
+The worker checks every minute.
 
 An episode lives on the session's row of one project (`agent_session_project`, beside its
 cursor): `not_listening_since` (when the 10 minutes ran out) and `not_listening_seq` (the
@@ -34,10 +36,12 @@ from maity_hub import (
     instances,
     listening,
     runner_revoke,
+    seen,
     worker_runs,
 )
 from maity_hub import tables as t
 from maity_hub.events import emit, lock_project, transaction
+from maity_hub.seen import SEEN_EVERY
 
 log = logging.getLogger(__name__)
 
@@ -45,14 +49,26 @@ WAIT = timedelta(minutes=10)
 INTERVAL = 60.0  # seconds between the worker's checks
 
 
-def called(conn: Connection, session_id: str | None) -> None:
-    """A call for events: the session listens, whatever it acknowledges (§5.3)."""
+def called(conn: Connection, session_id: str | None, stored: datetime | None) -> None:
+    """A call for events: the session listens, whatever it acknowledges (§5.3). Written at
+    most once every `SEEN_EVERY`, like `last_seen_at` (§2.4): sent only when `stored`, the
+    session's `events_at` as the call's authentication read it, is that old or was never
+    written, and the update tests the stored row again, so two calls racing in one minute
+    write once. The check reads it from `seen.latest_call` (`_check`)."""
     if session_id is None:
         return
+    now = clock.now()
+    due = now - SEEN_EVERY
+    if stored is not None and stored > due:
+        return
+    events_at = t.agent_session.c.events_at
     conn.execute(
         update(t.agent_session)
-        .where(t.agent_session.c.id == session_id)
-        .values(events_at=clock.now())
+        .where(
+            t.agent_session.c.id == session_id,
+            or_(events_at.is_(None), events_at <= due),
+        )
+        .values(events_at=now)
     )
 
 
@@ -292,7 +308,14 @@ def _check(engine: Engine, session_id: str, membership_id: int) -> None:
         if why is not None or listening.is_listening(session.id, conn):
             return
         now = clock.now()
-        called_at = session.events_at or session.started_at
+        # The stored call for events is written at most once a minute (`called`): the latest
+        # call it may stand for, a minute after it, so never early (§5.3). A resume writes it
+        # too; a session that never called is measured from its start.
+        called_at = (
+            seen.latest_call(session.events_at)
+            if session.events_at is not None
+            else session.started_at
+        )
         if called_at > now - WAIT:
             return
         oldest = oldest_waiting(conn, session, member, credential)

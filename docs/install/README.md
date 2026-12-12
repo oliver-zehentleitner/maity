@@ -816,10 +816,11 @@ The hub reads a GitLab project only on a host the operator lists, and only
 with a token the project's own namespace owner gives it
 ([`docs/api.md` §16.14](../api.md#1614-the-instances-settings),
 [§17.4.1](../api.md#1741-gitlab-the-webhook-the-merge-scan-and-the-probe)).
-A host that a project member names never makes the hub call out. Not built
-yet: today the hub keeps a project's token and takes its webhook deliveries,
-but reading merge requests, the merges in the ticker and the deploys come in
-later releases. Until then a GitLab project gets its links.
+A host that a project member names never makes the hub call out. With the
+project's token the hub reads its merge requests and their pipelines for the
+cards' reports, and the merge request and commit links on its cards; it
+announces the merges into the default branch in the ticker (a merge request
+as `!<n>`) and a successful deployment the webhook names.
 
 **Listing a host** (`MAITY_FORGE_HOSTS`, comma-separated `host=kind`, kind
 `gitlab` for GitLab):
@@ -868,10 +869,10 @@ one of its owners), under the project's **Settings → General**:
    not read it. GitLab tokens expire: the page shows GitLab's date and
    warns from 14 days before it. A new repository address removes the
    token, and the owner sets a new one.
-3. **The webhook** (optional). Today the hub verifies each delivery and
-   records its result, which the page shows; the merge request reads, the
-   merges in the ticker and the deploys a delivery will trigger come in a
-   later release, and until then a delivery changes nothing else. Under
+3. **The webhook** (optional). The hub verifies each delivery and records
+   its result, which the page shows; a delivery makes the hub look at once
+   for a merge to announce in the ticker, read a successful deployment, or
+   read again a card's merge request, instead of on its next round. Under
    **Forge webhook**, **Create a secret**; it is shown once with the payload
    URL. In GitLab, under the project's **Settings → Webhooks**, add that URL,
    the secret as the **Secret token** (GitLab sends it as `X-Gitlab-Token`),
