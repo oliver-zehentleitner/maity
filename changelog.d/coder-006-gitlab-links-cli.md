@@ -14,7 +14,8 @@
   through the probe's own `?pr=` read and its cache (`{found, title, state, observed_at}`),
   a commit as GitHub's commit links are; `link_observed` names `read_via: owner_token`.
   A read that started before the stored observation (to the microsecond) stores nothing
-  and emits nothing, so two overlapping rounds never turn a link back, GitHub's included.
+  and emits nothing, so two overlapping rounds never turn a link back, GitHub's included; a
+  newer read that shows the same is stored too, silently, so its start moves on.
   A forge URL with an empty `?`, `#` or port, or a non-ASCII host, is `not_a_forge_url`.
 - cli: `maity link add` and `maity report` recognise GitLab merge request URLs beside GitHub
   pull request URLs (docs/api.md §17.4.1): `https://<host>/<path>/-/merge_requests/<iid>`

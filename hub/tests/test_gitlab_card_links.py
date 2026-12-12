@@ -333,6 +333,70 @@ def test_an_older_read_that_ends_last_never_turns_the_link_back(
     assert [e.payload["new"]["state"] for e in observed] == ["merged"]
 
 
+def _second_start() -> Any:
+    """A moment at the start of a displayed second, so three reads a microsecond apart share it."""
+    return clock.now().replace(microsecond=0)
+
+
+@pytest.mark.parametrize("delivered", [["A", "C", "B"], ["C", "A", "B"]])
+def test_three_merge_request_reads_in_one_second_never_turn_the_link_back(
+    owner: flow.Human,
+    lab: Lab,
+    migrated: Engine,
+    monkeypatch: pytest.MonkeyPatch,
+    delivered: list[str],
+) -> None:
+    """Reads A, B and C start in that order within one displayed second; A and C read merged,
+    B open, and B is delivered last. C equals what is stored, yet it moves the read's start on,
+    so B is older than what is stored: the link stays merged and B emits nothing."""
+    card = task(owner)
+    link(owner, card, kind="pr", forge_url=MR)
+    start = _second_start()
+
+    def read(state: str, offset: int) -> probe.Observation:
+        data = {"number": 3, "found": True, "title": "MR 3", "state": state}
+        return probe.Observation(data, start + timedelta(microseconds=offset), fresh=True)
+
+    reads = {"A": read("merged", 1), "B": read("open", 2), "C": read("merged", 3)}
+    order = list(delivered)
+    monkeypatch.setattr(probe, "observe", lambda *a, **k: reads[order.pop(0)])
+    for _ in delivered:
+        links.observe(migrated, reader(migrated), _project_id(migrated))
+    assert dict(_observed(owner, card))[MR]["state"] == "merged"
+    with migrated.connect() as conn:
+        observed = conn.execute(select(t.event).where(t.event.c.kind == "link_observed")).all()
+    assert [e.payload["new"]["state"] for e in observed] == ["merged"]
+
+
+@pytest.mark.parametrize("delivered", [["A", "C", "B"], ["C", "A", "B"]])
+def test_three_commit_reads_in_one_second_never_turn_the_link_back(
+    owner: flow.Human,
+    lab: Lab,
+    migrated: Engine,
+    monkeypatch: pytest.MonkeyPatch,
+    delivered: list[str],
+) -> None:
+    """The same three reads of a commit link: A and C read its checks green, B red and late."""
+    card = task(owner)
+    link(owner, card, kind="commit", forge_url=COMMIT)
+    start = _second_start()
+
+    def read(checks: str, offset: int) -> probe.CommitObservation:
+        data = {"sha": SHA, "found": True, "checks": checks, "checks_detail": [],
+                "required_check": None, "branch_head_sha": SHA, "ahead": False}  # fmt: skip
+        return probe.CommitObservation(data, start + timedelta(microseconds=offset), fresh=True)
+
+    reads = {"A": read("success", 1), "B": read("failure", 2), "C": read("success", 3)}
+    order = list(delivered)
+    monkeypatch.setattr(probe, "observe_commit", lambda *a, **k: reads[order.pop(0)])
+    for _ in delivered:
+        links.observe(migrated, reader(migrated), _project_id(migrated))
+    assert dict(_observed(owner, card))[COMMIT]["checks"] == "success"
+    with migrated.connect() as conn:
+        observed = conn.execute(select(t.event).where(t.event.c.kind == "link_observed")).all()
+    assert [e.payload["new"]["checks"] for e in observed] == ["success"]
+
+
 def test_without_its_token_a_gitlab_project_reads_no_link(
     unset: flow.Human, lab: Lab, migrated: Engine
 ) -> None:

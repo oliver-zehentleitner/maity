@@ -581,8 +581,10 @@ def _observe_gitlab(engine: Engine, fg: forge.Forge, project: Any) -> int:
                 current = conn.execute(
                     select(t.card_link).where(t.card_link.c.id == row.id)
                 ).first()
-                if current is None or public_observed(current.observed) == new:
-                    continue  # removed meanwhile, or the same (cached) read
+                if current is None:  # removed meanwhile
+                    continue
+                # No shortcut for an equal payload: `_store` checks the read's age first and
+                # stores a newer one's start even when nothing shown changed (silently).
                 card = _card_now(conn, row.card_id)
                 if card is None:
                     continue
@@ -619,9 +621,11 @@ def _store(
     """Store one link's observation; `link_observed` when what it shows changed (§8.2),
     read by everyone and waking only `holder` (the card's current one, `None` on a closed
     card) when the change is one that wakes. `current` is the row read under the project's
-    lock: a read that started before the stored one (`read_at`, kept as `READ_AT`) is older and
-    stores nothing and emits nothing, so two overlapping rounds never turn an observation back
-    (`merged` to `open`), as the probe's own cache keeps the newer read (`probe._put`)."""
+    lock. The order: a read that started before the stored one (`read_at`, kept as `READ_AT`)
+    is older and stores nothing and emits nothing; a newer one is stored, its start with it,
+    and emits only when what it shows changed. So an equal newer read still moves `READ_AT`
+    on, and a slower read that started between two equal ones can never turn the observation
+    back (`merged` to `open`), as the probe's own cache keeps the newer read (`probe._put`)."""
     from maity_hub.events import emit
 
     if read_at is not None:
@@ -685,9 +689,8 @@ def _observe_commits(engine: Engine, fg: forge.Forge, project: Any, rows: list[A
                 new = read.link()
                 if new.get("ahead") is None and _ahead_known(current.observed) is not None:
                     new[AHEAD_KNOWN] = _ahead_known(current.observed)
-                kept = {k: v for k, v in (current.observed or {}).items() if k != READ_AT}
-                if current.observed is not None and kept == new:
-                    continue  # the same cached read: nothing to store
+                # No shortcut for an equal payload: `_store` checks the read's age first and
+                # stores a newer one's start even when nothing shown changed (silently).
                 # A commit link's events are not a merge the public page counts (§11.4).
                 _store(
                     conn, project.id, row, current, new, False, fg.via, card.claim_holder,
