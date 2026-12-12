@@ -15,6 +15,7 @@ import socket
 import ssl
 import threading
 import time
+import warnings
 from typing import Any
 
 import pytest
@@ -264,58 +265,91 @@ def test_tls_is_1_2_at_least_with_the_certificate_and_host_name_checked() -> Non
     assert context.check_hostname
 
 
+class StartingAt:
+    """A stand-in for the context `ssl.create_default_context` makes, starting at a given
+    minimum: the floor's arithmetic is tested without a real context ever set to an old
+    version."""
+
+    def __init__(self, minimum: ssl.TLSVersion) -> None:
+        self.minimum_version = minimum
+        self.options = 0
+
+
+def starting_at(monkeypatch: pytest.MonkeyPatch, minimum: ssl.TLSVersion) -> None:
+    monkeypatch.setattr(ssl, "create_default_context", lambda: StartingAt(minimum))
+
+
 @pytest.mark.parametrize(
     "system",
-    [ssl.TLSVersion.TLSv1_3, ssl.TLSVersion.MAXIMUM_SUPPORTED],
+    [ssl.TLSVersion.TLSv1_2, ssl.TLSVersion.TLSv1_3, ssl.TLSVersion.MAXIMUM_SUPPORTED],
     ids=lambda version: version.name,
 )
 def test_the_tls_floor_never_lowers_a_stricter_minimum(
     monkeypatch: pytest.MonkeyPatch, system: ssl.TLSVersion
 ) -> None:
-    """A system policy (or a Python) that already starts above TLS 1.2 keeps its minimum:
-    the floor only raises it."""
-    made = ssl.create_default_context
-
-    def strict(*args: Any, **kwargs: Any) -> ssl.SSLContext:
-        context = made(*args, **kwargs)
-        context.minimum_version = system
-        return context
-
-    monkeypatch.setattr(ssl, "create_default_context", strict)
-    assert outbound.tls_context().minimum_version == strict().minimum_version
+    """A system policy (or a Python) that already starts at or above TLS 1.2 keeps its
+    minimum, `MAXIMUM_SUPPORTED` (a sentinel below every real version) included: the floor
+    only raises it."""
+    starting_at(monkeypatch, system)
+    assert outbound.tls_context().minimum_version == system
 
 
-@pytest.mark.filterwarnings("ignore:ssl.TLSVersion.TLSv1:DeprecationWarning")
+# TLS 1.0 and 1.1 by their protocol numbers.
 @pytest.mark.parametrize(
     "system",
-    [ssl.TLSVersion.MINIMUM_SUPPORTED, ssl.TLSVersion.TLSv1, ssl.TLSVersion.TLSv1_1],
-    ids=lambda version: version.name,
+    [ssl.TLSVersion.MINIMUM_SUPPORTED, ssl.TLSVersion(0x0301), ssl.TLSVersion(0x0302)],
+    ids=["MINIMUM_SUPPORTED", "0x0301", "0x0302"],
 )
 def test_the_tls_floor_raises_a_lower_minimum_to_1_2(
     monkeypatch: pytest.MonkeyPatch, system: ssl.TLSVersion
 ) -> None:
-    made = ssl.create_default_context
-
-    def loose(*args: Any, **kwargs: Any) -> ssl.SSLContext:
-        context = made(*args, **kwargs)
-        with contextlib.suppress(ValueError):  # a build without the old versions
-            context.minimum_version = system
-        return context
-
-    monkeypatch.setattr(ssl, "create_default_context", loose)
+    starting_at(monkeypatch, system)
     assert outbound.tls_context().minimum_version == ssl.TLSVersion.TLSv1_2
+
+
+class Recording(StartingAt):
+    """Records every assignment of the minimum."""
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        if name == "minimum_version":
+            self.__dict__.setdefault("assigned", []).append(value)
+        super().__setattr__(name, value)
+
+
+@pytest.mark.parametrize(
+    "system",
+    [ssl.TLSVersion.MINIMUM_SUPPORTED, ssl.TLSVersion.TLSv1_3, ssl.TLSVersion.MAXIMUM_SUPPORTED],
+    ids=lambda version: version.name,
+)
+def test_the_minimum_is_assigned_on_every_path(
+    monkeypatch: pytest.MonkeyPatch, system: ssl.TLSVersion
+) -> None:
+    """Whether it raises the minimum or keeps it, `tls_context` assigns it: the static
+    analysis that checks the hub's TLS sees a set minimum on every path."""
+    made = Recording(system)
+    made.__dict__["assigned"] = []
+    monkeypatch.setattr(ssl, "create_default_context", lambda: made)
+    outbound.tls_context()
+    assert len(made.__dict__["assigned"]) == 1
+
+
+def test_the_tls_context_warns_of_nothing() -> None:
+    """No deprecated option is set: a read would warn every time."""
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        outbound.tls_context()
 
 
 def test_the_watch_shuts_a_tls_socket_without_dropping_its_tls_object() -> None:
     """`SSLSocket.shutdown` sets `_sslobj` to None under the reading thread, whose next
     recv then reads the raw TLS records as plain bytes. The watch shuts the plain socket
-    under it and leaves the TLS object in place."""
+    under it and leaves the TLS object in place. The socket is the reads' own TLS, never
+    shaken hands: nothing is verified, so nothing needs switching off."""
     ours, theirs = socket.socketpair()
     try:
-        context = ssl.create_default_context()
-        context.check_hostname = False
-        context.verify_mode = ssl.CERT_NONE
-        tls = context.wrap_socket(ours, do_handshake_on_connect=False)
+        tls = outbound.tls_context().wrap_socket(
+            ours, server_hostname="example.org", do_handshake_on_connect=False
+        )
         try:
             outbound._shut(tls)
             assert tls._sslobj is not None  # type: ignore[attr-defined]
@@ -459,6 +493,56 @@ def test_a_body_to_the_end_of_its_stream_cut_by_the_deadline_is_no_answer(
         return data
 
     monkeypatch.setattr(outbound, "_body", cut)
+    with pytest.raises(outbound.Refused) as refused:
+        outbound.read("https://example.org/x", cap=100)
+    assert refused.value.reason == "timeout"
+
+
+def cut_gzip() -> bytes:
+    whole = gzip.compress(b"x" * 1000)
+    return (
+        b"HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\nConnection: close\r\n\r\n"
+        + whole[: len(whole) // 2]
+    )
+
+
+def test_a_gzip_body_to_the_end_of_its_stream_cut_by_the_deadline_is_a_timeout(
+    net: Net, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A gzip answer with no declared length whose stream the watch shut ends without its
+    gzip end: the deadline cut it, so `timeout`, not `unavailable`."""
+    net.answers.append(cut_gzip())
+    real = outbound._body
+
+    def cut(*args: Any) -> bytes:
+        outbound._current.watch.expire()
+        return real(*args)
+
+    monkeypatch.setattr(outbound, "_body", cut)
+    with pytest.raises(outbound.Refused) as refused:
+        outbound.read("https://example.org/x", cap=10_000)
+    assert refused.value.reason == "timeout"
+    assert refused.value.answered is not None and refused.value.answered[0] == 200
+
+
+def test_a_gzip_body_cut_short_before_the_deadline_is_unavailable(net: Net) -> None:
+    net.answers.append(cut_gzip())
+    with pytest.raises(outbound.Refused) as refused:
+        outbound.read("https://example.org/x", cap=10_000)
+    assert refused.value.reason == "unavailable"
+
+
+def test_a_failure_after_the_watch_fired_is_a_timeout(
+    net: Net, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """What a shut socket raises is the deadline's doing, whether or not the clock has
+    passed the deadline by the time the reading thread looks."""
+
+    def connect(host: str, address: Any, timeout: float) -> FakeSocket:
+        outbound._current.watch.expire()
+        raise ConnectionResetError("shut")
+
+    monkeypatch.setattr(outbound, "connector", connect)
     with pytest.raises(outbound.Refused) as refused:
         outbound.read("https://example.org/x", cap=100)
     assert refused.value.reason == "timeout"

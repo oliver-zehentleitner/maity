@@ -230,16 +230,26 @@ def _released(sock: Any) -> Any:
 TLS_FLOOR = ssl.TLSVersion.TLSv1_2
 
 
+def _at_least_floor(current: ssl.TLSVersion) -> bool:
+    """Whether a context's minimum is TLS 1.2 or stricter. `MINIMUM_SUPPORTED` (-2) and
+    `MAXIMUM_SUPPORTED` (-1) are sentinels below every real version: the first is the
+    loosest minimum, the second the strictest, so neither is compared by number."""
+    if current == ssl.TLSVersion.MAXIMUM_SUPPORTED:
+        return True
+    return current != ssl.TLSVersion.MINIMUM_SUPPORTED and current >= TLS_FLOOR
+
+
 def tls_context() -> ssl.SSLContext:
     """The TLS of every read here: the system's trust store, the host name checked, and TLS
     1.2 at least. The floor only ever raises the minimum: a system policy or a Python that
-    already starts at TLS 1.3 keeps it."""
+    already starts at TLS 1.3 keeps it. The minimum is assigned on every path, from a
+    computed value, so a static analysis sees it set wherever the context is used. Not the
+    `OP_NO_TLSv1*` options: setting them warns as deprecated on every read, and the
+    warnings filter that could silence it is process-wide, not safe across reading
+    threads."""
     context = ssl.create_default_context()
     current = context.minimum_version
-    if current == ssl.TLSVersion.MINIMUM_SUPPORTED or (
-        current != ssl.TLSVersion.MAXIMUM_SUPPORTED and current < TLS_FLOOR
-    ):
-        context.minimum_version = TLS_FLOOR
+    context.minimum_version = current if _at_least_floor(current) else ssl.TLSVersion.TLSv1_2
     return context
 
 
@@ -336,15 +346,15 @@ def _body(response: http.client.HTTPResponse, cap: int, deadline: float, sock: A
             sock.settimeout(remaining)
         chunk = response.read1(CHUNK)
         if not chunk:
-            # The end of the stream before the declared length is no body. The watchdog
-            # closing the socket at the deadline ends a read this way too, so `read1`
+            # The end of the stream before the declared length is no body. The watch
+            # shutting the socket at the deadline ends a read this way too, so `read1`
             # returning nothing is not proof that the server finished.
             if response.length:
                 raise Refused("timeout" if time.monotonic() >= deadline else "unavailable")
             # A gzip answer must end where its stream ends: a truncated stream or a second
             # member after the first is not the body the server meant.
             if decoder is not None and (not decoder.eof or decoder.unused_data):
-                raise Refused("unavailable")
+                raise Refused("timeout" if time.monotonic() >= deadline else "unavailable")
             return bytes(out)
         if decoder is None:
             out += chunk
@@ -449,13 +459,17 @@ def _one(
             raise Refused("timeout")
         return Answer(response.status, found, data), None
     except Refused as refused:
+        if refused.reason == "unavailable" and watch.expired:
+            # The watch shut the socket: whatever the cut stream looked like (a body short
+            # of its length, a gzip stream without its end), the deadline ended it.
+            raise Refused("timeout", answered=refused.answered or answered) from None
         if refused.answered is None and answered is not None:
             refused.answered = answered
         raise
     except TimeoutError:
         raise Refused("timeout", answered=answered) from None
     except (OSError, ssl.SSLError, http.client.HTTPException, zlib.error, ValueError):
-        if time.monotonic() >= deadline:
+        if watch.expired or time.monotonic() >= deadline:
             raise Refused("timeout", answered=answered) from None
         raise Refused("unavailable", answered=answered) from None
     finally:

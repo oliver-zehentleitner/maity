@@ -167,14 +167,22 @@ socket under one lock; this follows it.
 **Source:** review round 3 of #2608, as relayed by the lead; CodeQL's finding on `ssl.create_default_context` (8138e1c5)
 **Revisit when:** §11.1 names a TLS version of its own
 
-`outbound.tls_context()` sets `minimum_version` to TLS 1.2 only when the
+`outbound.tls_context()` raises `minimum_version` to TLS 1.2 only when the
 default context starts below it (or at `MINIMUM_SUPPORTED`). A system
-policy or a Python that starts at TLS 1.3 keeps 1.3.
+policy or a Python that starts at TLS 1.3, or at `MAXIMUM_SUPPORTED`,
+keeps it. The minimum is assigned on every path, from a computed value,
+because the static analysis (CodeQL) needs to see it set wherever the
+context is used; a conditional assignment failed its check.
 
 **Reason:** the floor was named for CodeQL and to not depend on the
 defaults of the Python and OpenSSL the hub runs on. Setting it
 unconditionally would lower an operator's stricter system policy, which
 the hub has no reason to override.
 
-**Rejected alternatives:** always setting TLS 1.2, as first built: it
-lowered a stricter minimum.
+**Rejected alternatives:**
+- Always setting TLS 1.2, as first built: it lowered a stricter minimum.
+- `max(current, TLSv1_2)`: `MAXIMUM_SUPPORTED` is -1, so it would be
+  lowered to 1.2.
+- Setting `OP_NO_TLSv1 | OP_NO_TLSv1_1` as well: Python warns of them as
+  deprecated on every read, and the warnings filter that could silence
+  that is process-wide, not safe across the reading threads.
