@@ -263,6 +263,7 @@ def test_the_login_page_learns_whether_it_offers_registration(
         "password_reset",
         "registration",
         "terms",
+        "providers",  # §2.11.1
     }
 
 

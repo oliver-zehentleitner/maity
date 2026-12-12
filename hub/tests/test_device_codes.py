@@ -226,6 +226,7 @@ def test_switched_off_voids_and_refuses(
         "password_reset": False,
         "registration": False,
         "terms": None,
+        "providers": [],  # §2.11.1: none set up
     }
 
 
@@ -237,6 +238,7 @@ def test_the_methods_the_login_page_offers(make_client: ClientFactory, migrated:
         "password_reset": False,
         "registration": False,
         "terms": None,
+        "providers": [],  # §2.11.1: none set up
     }
 
 
