@@ -5,7 +5,8 @@ grant asked again right before every request to GitLab.
 
 GitLab is faked at `outbound.read`: every request the client sends is recorded with the token it
 carried, and answered by its path below `/api/v4`. The project's token is set through `PUT
-…/forge/token`, its check with GitLab the stand-in `gitlab_stub.read_token`."""
+…/forge/token`, its check with GitLab the real `gitlab.read_token` against the same fake: the
+token itself, its bot user and the project with a Reporter's access level."""
 
 from __future__ import annotations
 
@@ -24,17 +25,16 @@ from maity_hub import (
     forge_access,
     forge_project_tokens,
     gitlab_probe,
-    gitlab_stub,
     outbound,
     probe,
     secretbox,
 )
+from maity_hub import gitlab as gitlab_client
 from maity_hub import tables as t
 from maity_hub.config import Settings
 from tests import flow
 from tests.conftest import ClientFactory
 from tests.test_forge_project_token import HOST, KEY, TOKEN, URL
-from tests.test_forge_project_token import read as token_read
 from tests.test_probe import OTHER, SHA, _report
 
 OTHER_KIND = "gitlab.corp.example"  # GitLab by its name, listed by the operator as Gitea
@@ -65,7 +65,22 @@ class Lab:
 
     def __init__(self) -> None:
         self.answers: dict[str, Any] = {
-            P: {"id": OWN_ID, "path_with_namespace": "acme/widget", "visibility": "private"}
+            P: {
+                "id": OWN_ID,
+                "path_with_namespace": "acme/widget",
+                "visibility": "private",
+                "permissions": {"project_access": {"access_level": 20}},  # Reporter
+            },
+            # What `gitlab.read_token` reads when the token is set (§17.4.1): an active
+            # `read_api` token of this project's own bot.
+            "/personal_access_tokens/self": {
+                "scopes": ["read_api"],
+                "expires_at": "2027-06-30",
+                "active": True,
+                "revoked": False,
+                "user_id": 42,
+            },
+            "/user": {"id": 42, "bot": True, "username": f"project_{OWN_ID}_bot_0a1b2c"},
         }
         self.sent: list[tuple[str, str]] = []
         self.during: Callable[[str], None] | None = None
@@ -149,10 +164,17 @@ def _put_token(who: flow.Human, token: str = TOKEN) -> Any:
     )
 
 
+def _set_token(owner: flow.Human, lab: Lab) -> None:
+    """The token set through `PUT …/forge/token`, checked by the real `gitlab.read_token`
+    against the fake; what that check sent is cleared, so a test sees only its own reads."""
+    answer = _put_token(owner)
+    assert answer.status_code == 200, answer.text
+    assert [path for path, _ in lab.sent] == ["/personal_access_tokens/self", "/user", P]
+    lab.sent.clear()
+
+
 @pytest.fixture
-def owner(
-    make_client: ClientFactory, migrated: Engine, monkeypatch: pytest.MonkeyPatch
-) -> flow.Human:
+def owner(make_client: ClientFactory, migrated: Engine, lab: Lab) -> flow.Human:
     """The namespace owner of a GitLab project who confirmed its repository and set its token."""
     owner = flow.human(make_client, migrated)
     flow.project(owner, "maity", repository={"url": URL, "default_branch": "main"})
@@ -162,8 +184,7 @@ def owner(
                 repository_owner_confirmed=True, repository_confirmed_by=owner.id
             )
         )
-    monkeypatch.setattr(gitlab_stub, "read_token", lambda host, path, token: token_read())
-    assert _put_token(owner).status_code == 200
+    _set_token(owner, lab)
     return owner
 
 
@@ -567,7 +588,7 @@ def test_the_probe_gate_and_the_token_route_refuse_a_host_alike(
     …/forge/token` alike: `host_not_listed` only for a host the list does not name at all, by
     one code path (`forge.gate_reason`). Both refuse before any GitLab access."""
     asked: list[str] = []
-    monkeypatch.setattr(gitlab_stub, "read_token", lambda *args: asked.append("read_token"))
+    monkeypatch.setattr(gitlab_client, "read_token", lambda *args: asked.append("read_token"))
     owner = flow.human(make_client, migrated)
     flow.project(owner, "maity", repository={"url": url})
     if setting is not None:
@@ -940,7 +961,6 @@ def test_a_host_taken_off_the_list_takes_the_url_off_the_page(
     make_client: ClientFactory,
     migrated: Engine,
     lab: Lab,
-    monkeypatch: pytest.MonkeyPatch,
     by: str,
 ) -> None:
     """Review finding 5 (§16.9, fail closed): the page showed the repository while GitLab
@@ -955,8 +975,7 @@ def test_a_host_taken_off_the_list_takes_the_url_off_the_page(
                 repository_owner_confirmed=True, repository_confirmed_by=owner.id
             )
         )
-    monkeypatch.setattr(gitlab_stub, "read_token", lambda host, path, token: token_read())
-    assert _put_token(owner).status_code == 200
+    _set_token(owner, lab)
     assert owner.patch(BASE, {"public_page": "on"}).status_code == 200
     lab.answers[P]["visibility"] = "public"
     project_id = project_row(migrated).id

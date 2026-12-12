@@ -312,7 +312,7 @@ always encodes.
 | 409 | `project_closed` | claim or task creation while the project is `archived`, an import included; there also creating a group chat or adding a participant to one (§9.2), adding a card link and posting a note (§6.13, §6.16), an attachment upload and a message that names one (§8.7), and creating a milestone (§6.33; not built yet) |
 | 409 | `already_linked` | the same forge item or URL is linked on the card already (`details.link`), or the issue is imported on a card that is not closed (`details.task`) (§6.13, §6.14) |
 | 409 | `idempotency_mismatch` | same `Idempotency-Key`, a different call (method, route, project, path parameters or body) |
-| 409 | `probe_not_configured` | no grant covers the project's repository, or the repository is not on GitHub (§11, §11.4); `details.reason` (`no_grant`, `private_without_grant`, `installation_suspended`, `installation_removed`, `installation_not_admin` and `installation_link_invalid` (by reader, §11.4, "What a project sees"), `token_rejected`, `unconfirmed`, `repository_moved`, `forge_not_github`) for `project:admin` only; `forge_not_github` applies to every probe read off GitHub, not only `GET …/probe` (the contract text §6.8, an import §6.14, the views §11.5), except a GitLab project (§17.4.1: its host is listed with kind `gitlab`, `gitlab.com` by default), whose probe answers `no_grant` until it has a project token while those GitHub-only reads answer it `forge_not_github`, and `host_not_listed` for a GitLab host the operator does not list (§17.4.1). On the forge webhook, for whoever holds its secret (§17.4.1): `forge_not_gitlab` for a verified GitLab delivery to a project whose repository is not GitLab or that has none, a host the list names with another kind included, whatever its name, `host_not_listed` for one whose GitLab host the list does not name, and `forge_not_github` for a verified GitHub delivery to a GitLab project. `host_not_listed` and `forge_not_gitlab` answer `PUT …/forge/token` already (§17.4.1): `host_not_listed` on a project whose host is GitLab only by its name or `settings.repository_forge` and that the list does not name, `forge_not_gitlab` on one whose repository is not GitLab, a host the list names with another kind included, whatever its name (§17.4.1) (a project with no repository answers `PUT` `409 conflict`, `repository_changed`, first: the `url` sent cannot match none) |
+| 409 | `probe_not_configured` | no grant covers the project's repository, or the repository is not on GitHub (§11, §11.4); `details.reason` (`no_grant`, `private_without_grant`, `installation_suspended`, `installation_removed`, `installation_not_admin` and `installation_link_invalid` (by reader, §11.4, "What a project sees"), `token_rejected`, `unconfirmed`, `repository_moved`, `forge_not_github`) for `project:admin` only; `forge_not_github` applies to every probe read off GitHub, not only `GET …/probe` (the contract text §6.8, an import §6.14, the views §11.5), except a GitLab project (§17.4.1: its host is listed with kind `gitlab`, `gitlab.com` by default), whose probe answers `no_grant` until it has a project token while those GitHub-only reads answer it `forge_not_github`, and `host_not_listed` for a GitLab host the operator does not list (§17.4.1). On the forge webhook, for whoever holds its secret (§17.4.1): `forge_not_gitlab` for a verified GitLab delivery to a project whose repository is not GitLab or that has none, a host the list names with another kind included, whatever its name, `host_not_listed` for one whose GitLab host the list does not name, and `forge_not_github` for a verified GitHub delivery to a GitLab project. `host_not_listed`, `forge_not_gitlab` and `repository_moved` answer `PUT …/forge/token` already (§17.4.1): `host_not_listed` on a project whose host is GitLab only by its name or `settings.repository_forge` and that the list does not name, `forge_not_gitlab` on one whose repository is not GitLab, a host the list names with another kind included, whatever its name (§17.4.1), `repository_moved` on one GitLab answers under another path than the checked one (a project with no repository answers `PUT` `409 conflict`, `repository_changed`, first: the `url` sent cannot match none) |
 | 409 | `placement_exists` | a second active placement for (runner, clone) in a project, for one agent credential, or that creates the same new profile (§15.5); `details.placement` |
 | 409 | `runner_not_attached` | a placement names a runner that is not attached to the project (§15.4) |
 | 409 | `already_attached` | attaching a runner that is attached already, under a new idempotency key (§15.4); `details.attachment` |
@@ -33347,9 +33347,14 @@ as GitLab, below, with its `host_not_listed`; a GitLab project answers
 
 Built so far: the grant's token store and its routes (`…/forge/token`
 below, card tsk-wxesej2ns1x1), with the binding to the repository URL
-and the conditional save. Its check with GitLab waits for the GitLab
-client to be wired into it: until then every `PUT` answers `503
-forge_unavailable` and stores nothing.
+and the conditional save, and its check with GitLab (card
+tsk-013as347zs6k): the token itself (`GET /personal_access_tokens/self`:
+its scopes, expiry and whether it is active), whose it is (`GET /user`:
+a project access token's bot user, `project_{id}_bot…`, names its
+project; a group token's bot or a person is no project access token) and
+the project at the checked path (`GET /projects/{path}`: its id and the
+token's access level). A 401, a 403 that is no rate limit, or a 404 of
+any of them is the token GitLab does not accept (`rejected`).
 
 Built so far (card tsk-cwg5rt6v672y): the probe's reads with that token,
 "What the probe reads" below, with `?pr=`, `?branch=`, `?tag=` and
@@ -33450,7 +33455,9 @@ GitHub's.
   the role GitLab reports, such as `"guest"`); one with any scope beside
   `read_api` (`"too_broad"`); one that is not a project access token of
   this project, a group or personal token included
-  (`"not_a_project_token"`); GitLab not answering (`503
+  (`"not_a_project_token"`); a project GitLab answers under another path
+  than the checked one, renamed or moved (`409 probe_not_configured`,
+  `details.reason: repository_moved`); GitLab not answering (`503
   forge_unavailable`). Reporter and any higher role are accepted: the
   `read_api`-only scope already keeps the token read-only.
 - The save is conditional. The token is stored only if the project's
