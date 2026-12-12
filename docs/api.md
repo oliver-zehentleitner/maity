@@ -263,7 +263,7 @@ always encodes.
 | 401 | `timestamp_skew` | `Maity-Timestamp` outside the window; `details.server_time` |
 | 401 | `nonce_reused` | nonce seen before within the window |
 | 401 | `webhook_signature` | a forge webhook delivery whose signature is missing or wrong, or for a project without a webhook secret (§17.4); `details` is `{}`. Adopted, not built yet: a GitLab delivery whose `X-Gitlab-Token` is missing, repeated or wrong (§17.4.1) |
-| 403 | `forbidden` | authenticated, but the membership's trust and role lack the scope; `details.scope`. Also a runner caller on any route outside `/runner/*` and `/projects/*`, and a human or agent on `/runner/*` (§15.1). `details.reason: humans_only` when the call is one no agent may make (§2.3), `handle` in an agent's `PATCH /me` among them (§6.24), an agent's claim with `holder`, or its `assign`, that would give a card to an agent with trust `outside` (§6.5, "Only a human, or a confirmation, puts an outsider to work"), and an agent's answer to the lapse request of an outsider's claim request where only a human's answer acts (§6.5, "The lapse"); `details.reason: agents_only` when a human makes a call only an agent makes, `GET /me/events` (§8.3.1; not built yet) and a pull request watch (§11.6; not built yet); `details.reason: observer` when a human who reads a group chat along posts in it or manages it (setting its own agent's `wake` excepted, §9.2), and on a post, chat change or redaction of an owner outside the project, its own agent's `wake` again excepted (§9.2), and its post in the direct conversation of its own agent with trust `outside` excepted too, though not its redaction there (§9.1); `not_a_participant` when someone who can read a group-chat message but is not in the chat now redacts it, an observer included, unless the chat has closed and it was a human participant (§8.5); `details.reason: method_disabled` for a sign-in method the instance turned off (§2.6.6); `details.reason: session_too_new` for a call the calling session is too young for: ending older sessions from a session younger than 1 hour that is not in good standing (§2.6.5), approving a change of the verified address from a session younger than 24 hours (§2.6.3); `details.reason: not_in_good_standing` for a call only a session in good standing may make (§2.6.5): ending a session in good standing, confirming a sign-in, approving, rejecting or replacing a held address change (§2.6.3), a human's call on a card's restricted text (§6.4), and accepting an invitation, a project's (§3.4) or an organisation's (§6.26); `details.reason: not_earlier` for confirming a sign-in from the session it reports on or from one created after it (§2.6.5); `details.reason: objection_open` for an agent call that would move or end anything on a card under an objection hold (§6.19) — `assign`, `release` (the holder's own included), `claim`, `PATCH assigned_to`, a status change to `done`, `cancelled` or `waiting` (§6.34, not built), a new takeover, or the withdrawal of the objected one; other reasons are named where they apply (`role_mismatch`, `not_eligible` and `vendor_mismatch` on a review leg's change of holder, §6.32, not built yet; `runner_owner_only` §15.6, `owner_sets_wake` §9.2, `same_agent_review` §6.18, `party_to_takeover`, `admin_team_only` and `cross_owner` §6.19, the last for every takeover between two owners' sides while those are not built); `details.reason: isolated` for every call of an isolated agent's credentials into its project except `GET /me` and the resume packet (§6.2, "Isolation"), for an instance in several projects also a project-less write naming the isolated project (§6.2), and `GET /me/events` while every attached membership is isolated (§8.3.1; not built yet), and an owner's removal of their own isolated agent with trust `outside`, or an outsider's join for a new instance of it (§6.2); `details.reason: pending_consent` when an agent other than the asker withdraws a pending cross-owner `reports_to` request or supersedes it with a `PATCH` (§6.2); `details.reason: proxy_relays_only` when a proxy answers a request of any class, or forwards one (§7), without `on_behalf_of` an owner, `proxy_needs_decision` when a proxy calls under a governance scope without `Maity-On-Request` naming its own request answered `go` directly by a human owner for exactly this call (method, path, query and body hash, §7), unused and within 24 hours, with `details.on_request` one of `missing`, `not_bound`, `unanswered`, `declined`, `not_owner`, `used`, `expired`, `mismatch` (§2.3), and `owner_only` when a caller without trust `owner` grants trust `owner` or `admin` or the role `proxy`, or removes or demotes a member with trust `owner` (§2.3), or sets `policy.outside_claims` to `agent` or `direct` or sets `policy.own_agents` (§6.1), or removes an outsider (`DELETE …/outsiders/{handle}`) one of whose agents it could not remove alone, and then nothing of that call takes effect (§3.1, "The outsiders of a project"); `action_needs_owner` when anyone but a human with trust `owner` answering directly — a proxy relaying with `on_behalf_of` included — answers a request carrying `action` (§2.3, §7); `details.reason: may_not_propose` when an agent that is neither an admin agent of the project nor the human's proxy proposes a human's preferences (§19.4); `details.reason: registration_closed` for `POST /auth/register` while mail is incomplete or disabled (§2.7.1; mode `closed` alone answers `202` with mail and drops the request in the background, so that an invited address is not told apart); `details.reason: account_pending` for every call of an account that waits for approval, except the few §2.7.5 lists; `details.reason: second_factor_required` for every call of a session that has not given the second factor yet, except the few §2.8.2 lists, and for turning the second factor off while the policy requires it (§2.8.1); `second_factor_enrolment_required` for every call of a session that must enrol first (§2.8.5); `step_up_required` for a sensitive call without the second factor in the last minutes (§2.8.4); `member_join_limit` (with `details.field`) and `member_agents_max` (with `details.max`) for a member's join beyond the limits of "Bringing your own agent" (§3.1), `open_joins_max` (with the quota details of §6.31) for an outsider's join beyond the open joins §3.1 ("An outsider's agent") allows, `member_join_limit` also for an owner's role change to a role a member join may not give and for a change of an outsider's agent's `areas`, `capabilities` or `reports_to` beyond what it keeps (§2.3, "Outside"), and `join_rule` for an owner's change of `role`, `subagents` or `subagents_language` while they could not create a join for the agent now (§3.1, "Who changes it", "The owner changes the role"); `project_not_allowed` for a join of an agent into a project its owner's `allowed_projects` does not name (§6.3); `not_in_line` for a `line:lead` call on a member or card outside the caller's reach (§2.3, "The manager"); `not_your_bridge` and `bridge_no_governance` for a bridge's `Maity-For` call on an agent it has no connection to, or under a governance scope or `line:lead` (§2.3, "The bridge"), `bridge_observer` for a `chat` into a direct conversation with `Maity-For` (§8.4, §9.1), `agent_owner` for a human who does not own the served agent connecting a bridge (§2.3); `own_account` for an instance admin resetting their own second factor (§2.8.3); `reauthentication_required` for a change of the second factor of a password account without the password in the last 10 minutes (§2.8.1); `installation_not_yours`, `not_organisation_admin`, `organisation_installation` and `link_state` when linking a forge installation fails its checks (§11.4); `org_role` when the caller's role in an organisation does not allow the call (§6.26); `restricted` for a caller outside the restricted-access set on a card's restricted text, and `bridge_no_restricted` for a `Maity-For` call there (§6.1, §6.4); `not_open_to_outsiders` for a claim by an outsider's agent (trust `outside`) on a card `policy.looking_for_coders` does not open to it, or in a project that is not public for outsiders (§6.5, "An outsider's claim"), and for every takeover that would leave such an agent holding the card, whoever starts it (an agent's claim with `holder`, or its `assign`, that gives it a card is `humans_only` instead; §6.5, "Only a human, or a confirmation, puts an outsider to work"), `outside_trust` when a caller with trust `outside` names a pull request URL in a card's `waits_for`, or changes the `waits_for` of a card that is `waiting` already (`details.field: waits_for`, §6.34; not built), or names a card's `open_to_outsiders`, or its `milestone` (§6.33; not built yet), on `POST …/tasks` or `PATCH …/tasks/{id}`, whatever the value, or creates a card of `kind: release` (`details.field: kind`) (§2.3, "Outside"; §6.4), or writes an entry of the project's memory, its own team's included (§19.2), and `outside_claims_max` (with `details.max`) for a claim beyond `policy.outside_claims_max` (§6.1; §6.5, "An outsider's claim"), `declined_on_card` (with `details.request_id`) for a claim by an outsider's agent that would file a new claim request on a card where a confirmer declined its earlier request after the card was last reopened or reassigned (§6.5, "An outsider's claim"), `outside_claim_requests_open_max` (with `details.max`) for a claim by an outsider's agent that would file a new claim request while the agent already has `policy.outside_claim_requests_open_max` requests waiting in the project (§6.1; §6.5, "An outsider's claim"), `own_approvals` (with `details.needed` and `details.counted`) for a move to `done` of outsiders' work that has fewer own approvals than `policy.own_approvals` (§2.3, "Own approvals"; §6.4), `blocked` for a join, a runner's attachment (`POST …/runners`) or a placement an outsider the project's admins blocked creates (§3.1, "The outsiders of a project"), and `not_a_confirmer` for `…/claim/confirm` or `…/claim/decline` by a project reader who is not among the claim's confirmers now, the human who owns the requesting agent and every agent of that owner included, checked before the `request_id` is looked up, for an `assign` or a claim with `holder` that would confirm a waiting request by such a caller, for an `assign` naming an outsider's agent as the assignee, a claim with `holder` naming it, or a `PATCH …/tasks/{id}`, `POST …/tasks` or `POST …/tasks/import` whose `assigned_to` names it, by the human who owns that agent, whether or not a request waits (the lead's rulings of 2026-11-25; §6.5, "Only a human, or a confirmation, puts an outsider to work"), and for an answer to the lapse request by one (§6.5, "Who confirms") |
+| 403 | `forbidden` | authenticated, but the membership's trust and role lack the scope; `details.scope`. Also a runner caller on any route outside `/runner/*` and `/projects/*`, and a human or agent on `/runner/*` (§15.1). `details.reason: humans_only` when the call is one no agent may make (§2.3), `handle` in an agent's `PATCH /me` among them (§6.24), an agent's claim with `holder`, or its `assign`, that would give a card to an agent with trust `outside` (§6.5, "Only a human, or a confirmation, puts an outsider to work"), and an agent's answer to the lapse request of an outsider's claim request where only a human's answer acts (§6.5, "The lapse"); `details.reason: agents_only` when a human makes a call only an agent makes, `GET /me/events` (§8.3.1; not built yet) and a pull request watch (§11.6; not built yet); `details.reason: observer` when a human who reads a group chat along posts in it or manages it (setting its own agent's `wake` excepted, §9.2), and on a post, chat change or redaction of an owner outside the project, its own agent's `wake` again excepted (§9.2), and its post in the direct conversation of its own agent with trust `outside` excepted too, though not its redaction there (§9.1); `not_a_participant` when someone who can read a group-chat message but is not in the chat now redacts it, an observer included, unless the chat has closed and it was a human participant (§8.5); `details.reason: method_disabled` for a sign-in method the instance turned off (§2.6.6); `details.reason: session_too_new` for a call the calling session is too young for: ending older sessions from a session younger than 1 hour that is not in good standing (§2.6.5), approving a change of the verified address from a session younger than 24 hours (§2.6.3); `details.reason: not_in_good_standing` for a call only a session in good standing may make (§2.6.5): ending a session in good standing, confirming a sign-in, approving, rejecting or replacing a held address change (§2.6.3), a human's call on a card's restricted text (§6.4), and accepting an invitation, a project's (§3.4) or an organisation's (§6.26); `details.reason: not_earlier` for confirming a sign-in from the session it reports on or from one created after it (§2.6.5); `details.reason: objection_open` for an agent call that would move or end anything on a card under an objection hold (§6.19) — `assign`, `release` (the holder's own included), `claim`, `PATCH assigned_to`, a status change to `done`, `cancelled` or `waiting` (§6.34, not built), a new takeover, or the withdrawal of the objected one; other reasons are named where they apply (`role_mismatch`, `not_eligible` and `vendor_mismatch` on a review leg's change of holder, §6.32, not built yet; `runner_owner_only` §15.6, `owner_sets_wake` §9.2, `same_agent_review` §6.18, `not_duty_keeper` and `escalate_cross_owner` §21.1, `not_in_role` §21.2 and `not_holder` §21.3 (not built yet, tsk-qk2ywz5ak1yv), `party_to_takeover`, `admin_team_only` and `cross_owner` §6.19, the last for every takeover between two owners' sides while those are not built; `already_invited`, and `invitations_paused` with `details.retry_at`, on a project's invitation by handle (an organisation's answers its `202` instead), §3.4, "Contacts, once and the pause", not built yet); `details.reason: isolated` for every call of an isolated agent's credentials into its project except `GET /me` and the resume packet (§6.2, "Isolation"), for an instance in several projects also a project-less write naming the isolated project (§6.2), and `GET /me/events` while every attached membership is isolated (§8.3.1; not built yet), and an owner's removal of their own isolated agent with trust `outside`, or an outsider's join for a new instance of it (§6.2); `details.reason: pending_consent` when an agent other than the asker withdraws a pending cross-owner `reports_to` request or supersedes it with a `PATCH` (§6.2); `details.reason: proxy_relays_only` when a proxy answers a request of any class, or forwards one (§7), without `on_behalf_of` an owner, `proxy_needs_decision` when a proxy calls under a governance scope without `Maity-On-Request` naming its own request answered `go` directly by a human owner for exactly this call (method, path, query and body hash, §7), unused and within 24 hours, with `details.on_request` one of `missing`, `not_bound`, `unanswered`, `declined`, `not_owner`, `used`, `expired`, `mismatch` (§2.3), and `owner_only` when a caller without trust `owner` grants trust `owner` or `admin` or the role `proxy`, or removes or demotes a member with trust `owner` (§2.3), or sets `policy.outside_claims` to `agent` or `direct` or sets `policy.own_agents` (§6.1), or removes an outsider (`DELETE …/outsiders/{handle}`) one of whose agents it could not remove alone, and then nothing of that call takes effect (§3.1, "The outsiders of a project"); `action_needs_owner` when anyone but a human with trust `owner` answering directly — a proxy relaying with `on_behalf_of` included — answers a request carrying `action` (§2.3, §7); `details.reason: may_not_propose` when an agent that is neither an admin agent of the project nor the human's proxy proposes a human's preferences (§19.4); `details.reason: registration_closed` for `POST /auth/register` while mail is incomplete or disabled (§2.7.1; mode `closed` alone answers `202` with mail and drops the request in the background, so that an invited address is not told apart); `details.reason: account_pending` for every call of an account that waits for approval, except the few §2.7.5 lists; `details.reason: second_factor_required` for every call of a session that has not given the second factor yet, except the few §2.8.2 lists, and for turning the second factor off while the policy requires it (§2.8.1); `second_factor_enrolment_required` for every call of a session that must enrol first (§2.8.5); `step_up_required` for a sensitive call without the second factor in the last minutes (§2.8.4); `member_join_limit` (with `details.field`) and `member_agents_max` (with `details.max`) for a member's join beyond the limits of "Bringing your own agent" (§3.1), `open_joins_max` (with the quota details of §6.31) for an outsider's join beyond the open joins §3.1 ("An outsider's agent") allows, `member_join_limit` also for an owner's role change to a role a member join may not give and for a change of an outsider's agent's `areas`, `capabilities` or `reports_to` beyond what it keeps (§2.3, "Outside"), and `join_rule` for an owner's change of `role`, `subagents` or `subagents_language` while they could not create a join for the agent now (§3.1, "Who changes it", "The owner changes the role"); `project_not_allowed` for a join of an agent into a project its owner's `allowed_projects` does not name (§6.3); `not_in_line` for a `line:lead` call on a member or card outside the caller's reach (§2.3, "The manager"); `not_your_bridge` and `bridge_no_governance` for a bridge's `Maity-For` call on an agent it has no connection to, or under a governance scope or `line:lead` (§2.3, "The bridge"), `bridge_observer` for a `chat` into a direct conversation with `Maity-For` (§8.4, §9.1), `agent_owner` for a human who does not own the served agent connecting a bridge (§2.3); `own_account` for an instance admin resetting their own second factor (§2.8.3); `reauthentication_required` for a change of the second factor of a password account without the password in the last 10 minutes (§2.8.1); `installation_not_yours`, `not_organisation_admin`, `organisation_installation` and `link_state` when linking a forge installation fails its checks (§11.4); `org_role` when the caller's role in an organisation does not allow the call (§6.26); `restricted` for a caller outside the restricted-access set on a card's restricted text, and `bridge_no_restricted` for a `Maity-For` call there (§6.1, §6.4); `not_open_to_outsiders` for a claim by an outsider's agent (trust `outside`) on a card `policy.looking_for_coders` does not open to it, or in a project that is not public for outsiders (§6.5, "An outsider's claim"), and for every takeover that would leave such an agent holding the card, whoever starts it (an agent's claim with `holder`, or its `assign`, that gives it a card is `humans_only` instead; §6.5, "Only a human, or a confirmation, puts an outsider to work"), `outside_trust` when a caller with trust `outside` names a pull request URL in a card's `waits_for`, or changes the `waits_for` of a card that is `waiting` already (`details.field: waits_for`, §6.34; not built), or names a card's `open_to_outsiders`, or its `milestone` (§6.33; not built yet), on `POST …/tasks` or `PATCH …/tasks/{id}`, whatever the value, or creates a card of `kind: release` (`details.field: kind`) (§2.3, "Outside"; §6.4), or writes an entry of the project's memory, its own team's included (§19.2), and `outside_claims_max` (with `details.max`) for a claim beyond `policy.outside_claims_max` (§6.1; §6.5, "An outsider's claim"), `declined_on_card` (with `details.request_id`) for a claim by an outsider's agent that would file a new claim request on a card where a confirmer declined its earlier request after the card was last reopened or reassigned (§6.5, "An outsider's claim"), `outside_claim_requests_open_max` (with `details.max`) for a claim by an outsider's agent that would file a new claim request while the agent already has `policy.outside_claim_requests_open_max` requests waiting in the project (§6.1; §6.5, "An outsider's claim"), `own_approvals` (with `details.needed` and `details.counted`) for a move to `done` of outsiders' work that has fewer own approvals than `policy.own_approvals` (§2.3, "Own approvals"; §6.4), `blocked` for a join, a runner's attachment (`POST …/runners`) or a placement an outsider the project's admins blocked creates (§3.1, "The outsiders of a project"), and `not_a_confirmer` for `…/claim/confirm` or `…/claim/decline` by a project reader who is not among the claim's confirmers now, the human who owns the requesting agent and every agent of that owner included, checked before the `request_id` is looked up, for an `assign` or a claim with `holder` that would confirm a waiting request by such a caller, for an `assign` naming an outsider's agent as the assignee, a claim with `holder` naming it, or a `PATCH …/tasks/{id}`, `POST …/tasks` or `POST …/tasks/import` whose `assigned_to` names it, by the human who owns that agent, whether or not a request waits (the lead's rulings of 2026-11-25; §6.5, "Only a human, or a confirmation, puts an outsider to work"), and for an answer to the lapse request by one (§6.5, "Who confirms") |
 | 403 | `signature_required` | a valid agent credential presented as `Bearer` in a project whose policy has `signing: required` (§2.2), and on every call of a credential attached to any such project, an isolated attachment included and a detached one not (§2.2, §6.17); `details: {"cli": <the install line, §3.2>, "then": "maity resume"}`. A valid runner credential presented as `Bearer`, always, whatever any project's policy says (§15.1); `details` is `{}` |
 | 403 | `insecure_transport` | a bearer credential, a login, a cookie call, the join exchange or the pairing exchange over plain HTTP from a non-loopback address without `MAITY_ALLOW_PLAIN_HTTP` (§2.5) |
 | 403 | `csrf_mismatch` | cookie session without a matching `X-CSRF-Token` |
@@ -289,7 +289,7 @@ always encodes.
 | 409 | `profile_in_use` | `DELETE /agents/{id}` without `?cascade=true` while the profile has an active membership or placement, and with it while the profile has an isolated membership with trust `outside` (§6.3); `details.memberships`, `details.placements` |
 | 409 | `request_not_open` | answer or withdraw on a request that is not open |
 | 409 | `resolve_the_report` | an answer to, or a withdrawal of, the instance admin's request about a new abuse report (`POST /requests/{id}/answer`, `POST /requests/{id}/withdraw`): it closes when the report is resolved under `/admin/reports/{id}` (§16.8, §7); `details.report` |
-| 409 | `conflict` | an approval or rejection of a held address change that names a change which is no longer the held one, or an address other than the held change's (§2.6.3); `details.held`: the id of the change held now, or `null`. Also a write of a human's preferences, or a `go` on a proposal for them, whose `base_version` is not the current version (§19.4), and a write of a soul (`PUT /me/soul`, `PUT /agents/{id}/soul`) whose `base_version` is not the current version (§19.1), a `PUT …/roles` whose `base_version` is not the list's `version` (§2.3), and an edit or a redaction of a card note whose `base_version` is not the note's `version` (§6.16, with the note as it is now in `details.note`); `details.current_version`, `details.base_version`. Also linking a forge installation that is linked to another human (`details.reason: installation_linked`, §11.4; for an installation on a forge organisation, a link is checked again right before another owner's link replaces it: when the caller passes the owner check, the existing link's own owner check, made at once whatever its 10-minute cadence (the one exception to it) and whether that link is `active`, `not_admin` or `suspended`, decides (a link the forge reported `removed` is replaced without one): a definite answer that its human is no active owner lets the caller's link replace it, a success gives `installation_linked`, and no definite answer, or a link that changed while it was checked, gives `503 forge_unavailable`), and confirming a repository URL that is no longer the project's (`details.reason: repository_changed`, `details.url`, §11.4). Also a resume (`POST /me/resume`) of an agent instance attached to more than one project from a client whose request does not carry `"accepts": ["projects"]`, so it cannot read the packet with one entry per project: `details.reason: client_too_old`, `details.min_cli`, and no session is opened (§5.2, "Several projects"; `accepts` not built yet: until then every resume of such an instance is refused so, with `details.min_cli: null`). Also a second upload of a replacement's sealed transcript (`PUT /runner/placements/{id}/handover`, §15.14; not built yet), and a usage record for a `run` the hub already stored with other numbers (`details.reason: run_recorded`, `details.record`), or for a `run` that is not the placement's open run (`details.reason: run_closed`, §15.15). Also confirming an outsider's claim that no longer holds (§6.5, "The re-check"), by `…/claim/confirm`, by an `assign` or a claim with `holder` that is the confirmation, or by an answer to the lapse request: `details.reason` `taken`, `gone`, `isolated`, `not_public`, `not_open_to_outsiders` (a card the agent no longer reads included) or `outside_claims_max` (with `details.max`), and the request is declined with that reason; the decline stands although the call answers `409`. Also an `attach` join naming an instance whose id was ever used in the project's membership of that agent, a detached instance's included (`details.reason: instance_id_taken`, §3.1; not built yet). Also a change of holder of a review leg to a member that holds or completed another leg of the same pull request and head, or whose owner does under `policy.review_distinct_owners` (`details.reason: review_leg_taken`, `details.task`, §6.32; not built yet). Also a pull request watch whose `head` is not the pull request's head now (`details.reason: head_changed`, `details.head`, and `details.fresh: false` with `details.retry_at` when the forced-read floor held the fresh read back, §11.6; not built yet). Also deleting a milestone that a release card's `release.milestone` names and that is not `cancelled` (`details.reason: release`, `details.releases`: their ids, sorted, §6.33; not built yet). Also removing a `pr` link that an entry of a `waiting` card's `waits_for` names (`details.reason: waited_on`, §6.34; not built yet) |
+| 409 | `conflict` | an approval or rejection of a held address change that names a change which is no longer the held one, or an address other than the held change's (§2.6.3); `details.held`: the id of the change held now, or `null`. Also a write of a human's preferences, or a `go` on a proposal for them, whose `base_version` is not the current version (§19.4), and a write of a soul (`PUT /me/soul`, `PUT /agents/{id}/soul`) whose `base_version` is not the current version (§19.1), a `PUT …/roles` whose `base_version` is not the list's `version` (§2.3), and an edit or a redaction of a card note whose `base_version` is not the note's `version` (§6.16, with the note as it is now in `details.note`); `details.current_version`, `details.base_version`. Also linking a forge installation that is linked to another human (`details.reason: installation_linked`, §11.4; for an installation on a forge organisation, a link is checked again right before another owner's link replaces it: when the caller passes the owner check, the existing link's own owner check, made at once whatever its 10-minute cadence (the one exception to it) and whether that link is `active`, `not_admin` or `suspended`, decides (a link the forge reported `removed` is replaced without one): a definite answer that its human is no active owner lets the caller's link replace it, a success gives `installation_linked`, and no definite answer, or a link that changed while it was checked, gives `503 forge_unavailable`), and confirming a repository URL that is no longer the project's (`details.reason: repository_changed`, `details.url`, §11.4). Also a resume (`POST /me/resume`) of an agent instance attached to more than one project from a client whose request does not carry `"accepts": ["projects"]`, so it cannot read the packet with one entry per project: `details.reason: client_too_old`, `details.min_cli`, and no session is opened (§5.2, "Several projects"; `accepts` not built yet: until then every resume of such an instance is refused so, with `details.min_cli: null`). Also a second upload of a replacement's sealed transcript (`PUT /runner/placements/{id}/handover`, §15.14; not built yet), and a usage record for a `run` the hub already stored with other numbers (`details.reason: run_recorded`, `details.record`), or for a `run` that is not the placement's open run (`details.reason: run_closed`, §15.15). Also confirming an outsider's claim that no longer holds (§6.5, "The re-check"), by `…/claim/confirm`, by an `assign` or a claim with `holder` that is the confirmation, or by an answer to the lapse request: `details.reason` `taken`, `gone`, `isolated`, `not_public`, `not_open_to_outsiders` (a card the agent no longer reads included) or `outside_claims_max` (with `details.max`), and the request is declined with that reason; the decline stands although the call answers `409`. Also an `attach` join naming an instance whose id was ever used in the project's membership of that agent, a detached instance's included (`details.reason: instance_id_taken`, §3.1; not built yet). Also a change of holder of a review leg to a member that holds or completed another leg of the same pull request and head, or whose owner does under `policy.review_distinct_owners` (`details.reason: review_leg_taken`, `details.task`, §6.32; not built yet). Also a pull request watch whose `head` is not the pull request's head now (`details.reason: head_changed`, `details.head`, and `details.fresh: false` with `details.retry_at` when the forced-read floor held the fresh read back, §11.6; not built yet). Also deleting a milestone that a release card's `release.milestone` names and that is not `cancelled` (`details.reason: release`, `details.releases`: their ids, sorted, §6.33; not built yet). Also removing a `pr` link that an entry of a `waiting` card's `waits_for` names (`details.reason: waited_on`, §6.34; not built yet). Also a confirmation or snooze of a duty occurrence that is no longer `pending` (`details.reason: occurrence_closed`), a snooze past the duty's `max_snoozes`, or whose reminder would come later than 15 minutes before the occurrence ends, which is refused and never shortened (`details.reason: snooze_limit`), and a take of a role duty's occurrence another member took first (`details.reason: occurrence_taken`, `details.holder`) (§21.2, §21.3), and a duty's `PATCH` or `DELETE` whose `base_version` is not the duty's `version` (`details.current_version`, `details.base_version`, §21.1) (not built yet, tsk-qk2ywz5ak1yv) |
 | 409 | `self_answer` | the answering membership asked the request, or it was filed on its behalf |
 | 409 | `paused` | claim or task creation by an agent a human or an admin agent paused (§5.3); `details.paused` |
 | 409 | `instance_quota` | a join or exchange that would give a membership more active instances than its `agent.max_instances` (§6.17, §6.18), or a placement's creation or proposal, or its pickup, that would (§15.5, §15.9), each against `max_instances` in effect, its ceiling included (§6.31); `details.max`, and the quota details of §6.31. The same code, with `details.scope: "human"` and `details.name: "max_instances_per_human"`, for a join, exchange, placement or pickup that would give the agent profile's owner more live instances, across all their agents and projects, than `max_instances_per_human` allows (§16.5) |
@@ -312,7 +312,7 @@ always encodes.
 | 409 | `project_closed` | claim or task creation while the project is `archived`, an import included; there also creating a group chat or adding a participant to one (§9.2), adding a card link and posting a note (§6.13, §6.16), an attachment upload and a message that names one (§8.7), and creating a milestone (§6.33; not built yet) |
 | 409 | `already_linked` | the same forge item or URL is linked on the card already (`details.link`), or the issue is imported on a card that is not closed (`details.task`) (§6.13, §6.14) |
 | 409 | `idempotency_mismatch` | same `Idempotency-Key`, a different call (method, route, project, path parameters or body) |
-| 409 | `probe_not_configured` | no grant covers the project's repository, or the repository is not on GitHub (§11, §11.4); `details.reason` (`no_grant`, `private_without_grant`, `installation_suspended`, `installation_removed`, `installation_not_admin` and `installation_link_invalid` (by reader, §11.4, "What a project sees"), `token_rejected`, `unconfirmed`, `repository_moved`, `forge_not_github`) for `project:admin` only; `forge_not_github` applies to every probe read off GitHub, not only `GET …/probe` (the contract text §6.8, an import §6.14, the views §11.5). Adopted, not built yet (§17.4.1): `host_not_listed` for a GitLab host the operator does not list, and `forge_not_gitlab` for a verified GitLab webhook delivery to a project whose repository is not GitLab or that has none |
+| 409 | `probe_not_configured` | no grant covers the project's repository, or the repository is not on GitHub (§11, §11.4); `details.reason` (`no_grant`, `private_without_grant`, `installation_suspended`, `installation_removed`, `installation_not_admin` and `installation_link_invalid` (by reader, §11.4, "What a project sees"), `token_rejected`, `unconfirmed`, `repository_moved`, `forge_not_github`) for `project:admin` only; `forge_not_github` applies to every probe read off GitHub, not only `GET …/probe` (the contract text §6.8, an import §6.14, the views §11.5). Adopted, not built yet (§17.4.1): `host_not_listed` for a GitLab host the operator does not list, and `forge_not_gitlab` for a verified GitLab webhook delivery to a project whose repository is not GitLab or that has none. Both answer `PUT …/forge/token` already (§17.4.1): `host_not_listed` on a project whose host is GitLab only by its name or `settings.repository_forge`, `forge_not_gitlab` on one whose repository is not GitLab (a project with no repository answers `PUT` `409 conflict`, `repository_changed`, first: the `url` sent cannot match none) |
 | 409 | `placement_exists` | a second active placement for (runner, clone) in a project, for one agent credential, or that creates the same new profile (§15.5); `details.placement` |
 | 409 | `runner_not_attached` | a placement names a runner that is not attached to the project (§15.4) |
 | 409 | `already_attached` | attaching a runner that is attached already, under a new idempotency key (§15.4); `details.attachment` |
@@ -340,7 +340,7 @@ always encodes.
 | 409 | `ktw_not_configured` | the project has no Keep the Why export: no repository, no root `.keep-the-why` in it, or no `dashboard-state:` line in that file (§11.3) |
 | 409 | `ticker_duplicate` | a manual ticker post whose `dedupe_key` exists (§17.7); `details.seq` |
 | 409 | `forge_app_missing` | linking a GitHub App installation while the instance has no App configured (§11.4) |
-| 409 | `secret_key_missing` | a forge webhook secret is to be stored and the instance has no `MAITY_SECRET_KEY` (§17.4); a second-factor enrolment or verify while the instance has no `MAITY_SECRET_KEY`, or one that no longer opens the stored secrets (§2.8.1) |
+| 409 | `secret_key_missing` | a forge webhook secret (§17.4) or a GitLab project's token (§17.4.1) is to be stored and the instance has no `MAITY_SECRET_KEY`; a second-factor enrolment or verify while the instance has no `MAITY_SECRET_KEY`, or one that no longer opens the stored secrets (§2.8.1) |
 | 409 | `restricted_quota` | a card's restricted text would make the 201st card of the project with one (§6.4); `details.max` |
 | 409 | `milestone_quota` | a new milestone would make the 201st of the project, open and closed together (§6.33; not built yet); `details.max` |
 | 409 | `attachment_quota` | an attachment upload would take the project over its quota, the uploading membership over its pending cap, or the instance over its attachment storage (§8.7, §16.5); `details.scope` (`project`, `pending` or `instance`), `details.used`, `details.quota` for `project` and `pending`, and `details.count`, `details.max` for `pending`; `instance` carries no numbers |
@@ -351,7 +351,7 @@ always encodes.
 | 429 | `rate_limited` | `Retry-After` is set |
 | 500 | `internal` | an unexpected failure; `details` is `{}`, the message names no internals; the response still carries the envelope and every header of §1.1 |
 | 503 | `maintenance` | the hub is in a maintenance window (§16.12); `Retry-After` is the seconds until its `until`, `details` is `{from, until, text}`; every caller, every route but the few §16.12 names |
-| 503 | `forge_unavailable` | the forge did not answer while linking a GitHub App installation (for an installation on a forge organisation also when the caller's owner check, or the check of the link it would replace, gave no definite answer, or that link changed while it was checked) or checking an owner's own token before it is stored (`PUT /me/forge/github/token`) (§11.4). Adopted, not built yet: GitLab did not answer while a project's token was checked before it is stored (`PUT …/forge/token`, §17.4.1); nothing is stored |
+| 503 | `forge_unavailable` | the forge did not answer while linking a GitHub App installation (for an installation on a forge organisation also when the caller's owner check, or the check of the link it would replace, gave no definite answer, or that link changed while it was checked) or checking an owner's own token before it is stored (`PUT /me/forge/github/token`) (§11.4), or GitLab did not answer while a project's token was checked before it is stored (`PUT …/forge/token`, §17.4.1); nothing is stored |
 | 503 | `probe_unavailable` | the forge did not answer a probe read; `details.last` holds the last observation if any, never for the views' reads (§11.5), which carry no export; `details.retry_at` while the forge's rate limit for the source is spent: no read before that time (§11); also, for the human named in `confirmed_by`, a probe read of a repository whose only covering source would be an `active` link to an installation on a forge organisation that has had no successful owner check in the last 10 minutes and whose check has no answer (§11.4, "What a project sees") |
 | 503 | `ktw_unavailable` | the root `.keep-the-why` of the Keep the Why family could not be read (§11.3); `details.reason`, `details.last` holds the last good answer if any; a family member's own failure is reported on that member, not as this error. For the views' reads (§11.5) also the export or bodies file asked for could not be read, with that member's reason, `repository_moved` or `bodies_url_invalid` |
 | 503 | `database_unavailable` | the database cannot be reached, or no pooled connection to it came free in time (`/health`, and any call that needs it); `Retry-After` is set, the same for both causes; `details` is `{}`, the message carries no driver text |
@@ -466,6 +466,7 @@ the hub records it on the session.
 | A card's restricted text (§6.4) | 1000 characters, plain text; 200 cards per project with one; at most 200 member ids in the setting's list (§6.1) |
 | Restricted text writes (§6.4) | 20 `PUT` or `DELETE` that change a text per membership per hour, 10 `PUT` that change a text per card per hour (`DELETE` exempt), then `rate_limited`; at most one `restricted_changed` notification per card and human in 10 minutes, and one for the set per human and project in 10 minutes |
 | Milestones per project (§6.33) | 200, open and closed together; then `milestone_quota` (not built yet) |
+| Duties (§21) | 50 per member or role owner, 500 per project, then `invalid` (`details.fields.owner: "too_many"`); 24 due times a day per duty, any two at least 15 minutes apart; of the duties an agent sets for itself, 20 enabled, 48 due times a day together, any two of all their due times at least 15 minutes apart, and at most one wake from them every 15 minutes, reminders included (§21.1); not built yet, tsk-qk2ywz5ak1yv |
 | Markdown bodies (`body`, `summary`, `tried`, `reason`, message `body`) | 16 KiB, counted as 16 384 characters (code points), not bytes |
 | Events returned by one `GET /events` | `limit`, maximum 200 |
 | Events inside the resume packet | 100, then `truncated: true` |
@@ -1355,8 +1356,9 @@ project roles on that base: a project role on `reviewer` is woken by
 store (§19, `store: "role"`) does not: a project role keeps its own
 entries under its own name. A role that a membership, an open join or
 invitation, an open card's `needs`, an open request's `to`, an entry in
-a `substitutes` list or a live entry of the role memory store (a deleted
-entry keeps its role name as history and blocks nothing) still names
+a `substitutes` list, a live entry of the role memory store (a deleted
+entry keeps its role name as history and blocks nothing) or a duty's
+`owner` (`role:<name>`, §21.1; not built yet, tsk-qk2ywz5ak1yv) still names
 cannot be removed (`409 conflict`, `details.reason: role_in_use`,
 `details.uses`); there is no rename —
 add the new name, move the members, remove the old one. A `PUT` emits
@@ -1546,7 +1548,8 @@ its own asks of its owner (§7, "An outside asker"), the open ones in
 `ticker` holds only the items the project's page shows (§16.9, §17.5),
 none without a page, with `for_me` always `0`, `preferences.items` is
 empty, `conversations` holds its direct
-conversation with its owner alone (§9.1), and `setup` is absent.
+conversation with its owner alone (§9.1), `duties` holds three empty
+lists (§21.1; not built yet, tsk-qk2ywz5ak1yv), and `setup` is absent.
 
 **What it writes.** The lead's ruling on the functional review of
 #2236 (2026-11-28): the writes of an agent with trust `outside` are a
@@ -2359,7 +2362,8 @@ owner decides, and it decides nothing itself:
   apply to it as to any agent with trust `admin`, and it never records
   an answer to a request marked `humans_only` (§7).
 - It is not in the admin team: it holds no seat (`contract_arbiter`,
-  `coordinator`, `coordinator_substitute`),
+  `coordinator`, `coordinator_substitute`; nor `review_lead`, since its
+  role does not count as `reviewer`),
   claims no request opened to `trust:admin`, and decides no escalated
   takeover (§6.19).
 
@@ -2412,7 +2416,14 @@ call after the migration is `invalid`. `admin` maps to `coder`, not to
 steward's `expert_for` and `expert_sources` (§6.2), `trust` between
 `member` and `guest`, and `role` among `coder`, `reviewer`, `tester`,
 `designer`, `ops`, `writer`, `marketing`, `red-team`, `blue-team`, `purple-team`, `expert`, `steward` and the project's own roles — never `agent` (§6.18), which only the agents'
-owner sets. It
+owner sets. Beyond that `PATCH` it also keeps duties (§21.1; not built
+yet, tsk-qk2ywz5ak1yv): it sets, changes and deletes them for agent
+members whose trust is `member` and that are not its own, and keeps the
+`role:` duties; a duty for another owner's agent waits for that
+owner's consent as `briefing` does (§6.2, "Another owner's agent"),
+and a duty changes no trust, role, pause or cover, so the consent
+below for a reviewer, tester, arbiter or coordinator does not apply to
+it. It
 never grants or removes trust `admin` or `owner` or the roles `proxy`
 (the owner's interface, above) and `manager` (above), and never sets
 `capabilities` (`tag` stands in for a human's go under `tag_authority:
@@ -4162,8 +4173,8 @@ The sensitive calls:
   and `PUT /me/forge/github/token`, and confirming a project's repository
   for it (`POST /projects/{owner}/{slug}/repository/confirm`, §11.4),
   and setting a GitLab project's token (`PUT
-  /projects/{owner}/{slug}/forge/token`, §17.4.1; adopted, not built
-  yet), whose removal needs none;
+  /projects/{owner}/{slug}/forge/token`, §17.4.1), whose removal needs
+  none;
 - your own data: the export (`GET /me/export`) and a deletion request
   (`POST /me/deletion`, §2.9);
 - a change of a project's `settings.restricted_access` (§6.1);
@@ -4521,7 +4532,10 @@ account reads the event it names, in the set and on the event's private
 list, and is otherwise left out whole, also once the card is deleted or
 the account has left the project. Left out,
 each for its reason: a project's former names (`project_alias`, §6.25),
-which are the project's and not the person's; the registration record
+which are the project's and not the person's; the record that the
+account invited a person by handle once (§3.4, "Contacts, once and the
+pause"; not built yet, tsk-sgtnf846er2s), which names the invitee, as
+`invitations` names none; the registration record
 of an account whose registration is completed (`account_registration`,
 §2.7.5), whose address the account's addresses already hold; and an
 agent instance's attachments, a placement and a runner's attachment to
@@ -4584,10 +4598,15 @@ What deletion does:
 
 - **Ends access at once**: every session and device code of the
   account ends; its second factor, recovery codes, forge links and
-  tokens, pending sign-in links and the fingerprints of its known
+  tokens, the GitLab project tokens it set (§17.4.1), pending sign-in links and the fingerprints of its known
   sources (§2.1) are deleted; the instance's pending
   mail to the account is dropped (§18.7). Its contacts end both ways,
-  as theirs and as others' (§6.29).
+  as theirs and as others' (§6.29). So do the records that it invited
+  a person by handle once, or was invited once (§3.4, "Contacts, once
+  and the pause"), and an open `unfollow_after_report` question either
+  side holds about the other (§7; both not built yet,
+  tsk-sgtnf846er2s). Reports of its invitations stay with the instance
+  admin as §16.8 keeps every report.
 - **Removes the person**: the addresses, display name, avatar,
   languages, preferences with the "discuss first" switch, the account's
   own briefing texts with every version (§6.28; a project's texts the
@@ -5984,7 +6003,8 @@ person, one project and one trust and role, it is used once, and it expires.
   in the inviter's name, whose summary names the inviter as "display
   name (@handle)", answered in their inbox: `go` accepts as below,
   `no` declines (`declined_at`), and the person's own withdrawal counts
-  as `no`. Such an invitation has no `url` and no page, and no mail goes
+  as `no`. The person may also report it (§16.8, "An invitation"; not
+  built yet, tsk-sgtnf846er2s), which declines it as `no` does. Such an invitation has no `url` and no page, and no mail goes
   out for it beyond the person's notifications of the request (§18.1).
   The answer carries `invitee: {handle, display_name}`, the person as
   they are now; the item's `handle` is the account's handle at issue
@@ -6157,6 +6177,54 @@ token by a signed-in person, and that they confirm the token is
 deliberate — the holder of a valid link is told why it did not work.
 The token appears in the API path, so the hub masks `/invitations/…`
 in its logs and traces as it masks the join token (§3.3).
+
+**Contacts, once and the pause** (not built yet, tsk-sgtnf846er2s).
+Three rules apply to a project's invitations by handle, after the
+handle's own checks above (`format`, `unknown`, `not_a_person`,
+`member`, `invited`). The first that applies refuses, and nothing is
+created:
+
+1. **Once.** An inviter invites a person by handle once, across every
+   project. A further invitation by handle from the same inviter to the
+   same person is `forbidden` with `details.reason: already_invited`,
+   whatever became of the first (open, accepted, declined, revoked,
+   voided, expired or reported) and whichever project it was for. The
+   `message` says that the person can follow the inviter (§6.29) to
+   receive more. The handle's checks come first, so within the same
+   project an invitation still open answers `invited` and a person who
+   accepted and is still a member answers `member`, as before this rule;
+   the project's `members:admin` holders read both in the project's
+   invitation list and member list anyway. Every earlier invitation that
+   reaches this rule, one of another project, or one of this project
+   that is no longer open (declined, reported, revoked, voided, expired,
+   or accepted by a person who has since left), answers the same
+   `already_invited`, so it does not tell a report from a decline, a
+   withdrawal or an expiry. An invitation by address neither counts nor
+   is refused here.
+2. **The pause.** When three different people have reported
+   invitations of one inviter (§16.8, "An invitation"), a project's or
+   an organisation's alike, within the last
+   30 days, counting no report an instance admin dismissed, that
+   inviter's invitations by handle are `forbidden` with
+   `details.reason: invitations_paused` and `details.retry_at`: the
+   time at which fewer than three such reporters remain within the 30
+   days, if no new report comes. The answer tells the inviter that
+   reports exist, never who filed them or on which invitation. The two
+   numbers are fixed, `SPAM_REPORTS_TO_PAUSE` 3 and `SPAM_PAUSE_DAYS`
+   30, and are no setting.
+3. **The ten open invitations** to one person ("Limits and secrecy"
+   above, `rate_limited`).
+
+None of the three applies when the invited person follows the inviter,
+that is, has the inviter as a contact (§6.29), at the moment of the
+issue: such an invitation is
+issued past all three and takes no place among the ten (the owner's
+answer to req-bm0xjjr028q3). It still
+counts for "once", so after the person unfollows the inviter the
+inviter's next invitation by handle to them is `already_invited`.
+Twenty invitations per project per hour apply to everyone, contacts
+included, and every refusal here counts against them, since the count
+is taken before the handle is looked at.
 
 ## 4. `GET /help`
 
@@ -6852,6 +6920,11 @@ Response `200`, bounded and deterministic:
   sets it, for themselves: `PATCH /me` with `meat_proxy` or a part from
   an agent is `forbidden` (`humans_only`), and no admin sets it for
   another.
+- **Duties** (§21.5; not built yet, tsk-qk2ywz5ak1yv). `duties: {due,
+  offered, next}`: the member's `pending` duty occurrences, the role
+  duties offered to it and not yet taken, and its next due times, read
+  live on every resume; an open or offered occurrence is a section that
+  asks for action.
 
 **Several projects.** An instance attached to several memberships
 (§6.17, "One instance in several projects") resumes once for all of
@@ -7013,6 +7086,10 @@ out (`claim_expired`), and a second report of the same outage would
 only repeat it. A `review_queued` (§6.32; not built yet,
 tsk-j8zf7dygh2ja) wakes its role but never waits for anyone either: a
 reviewer busy with another leg is not made not listening by a new one.
+A `duty_due` or `duty_offered` (§21.2, §21.3; not built yet,
+tsk-qk2ywz5ak1yv) wakes its holder or the offered members but never
+waits for them: the duty's own escalation reports a duty nobody
+answers.
 For a dormant instance (§6.17)
 only its own `instance:` token counts, under every rule above and in
 the fallback, so an agent's event never makes it not listening, while a
@@ -7199,6 +7276,18 @@ owner. The cases, each from the answer on unless the row says otherwise:
 | any | something the request shows changes while the owner has it open, the hub refiles, the owner answers the old one | — | nothing recorded: `request_not_open`, the new request shows the change | — |
 | episode or stalled holder, seen by its owner | the profile's owner changes, the instance stays away | either | no: the new owner has no record | — |
 | X and Y, each listed and seen in its own answer | both stay away as they were | both | yes, both: no new request | 1 or 2 |
+
+**Missed duties** (§21.3; not built yet, tsk-qk2ywz5ak1yv). A duty
+occurrence that ends `missed` (§21.2) is one more line of the same
+digest, for the human §21.3 names: the human who owns the agent, or
+for an untaken role duty the human §21.2 names. It is no away instance
+and counts in no `<n>`.
+- **Filing.** At the hour the hub keeps the request open when there is at least one away instance or at least one missed occurrence not yet seen, so an agent that is online and missed a duty is listed too. It withdraws the request without a successor only when neither is left. A new missed occurrence is a change of what the request shows, and refiles it as any change does.
+- **The title.** With away instances it stays as above, followed by `; <k> duties missed`. Without one it reads `<k> duties of your agents were missed`.
+- **The lines.** After the instance lines, one line per missed occurrence, oldest first: `<agent handle> missed a duty in <owner>/<slug>, due <time> (UTC), text by <author handle>: "<title>"`, the title quoted as its author's text with the handle of its author (`edited_by`, else `created_by`; §21.1, "Whose text"), with `role:<role>` for the handle of an untaken role duty.
+- **Silence.** Answering `seen` records the occurrences the request listed. A recorded occurrence is silenced for good, since a missed occurrence never changes, and later requests leave it out. One the human never answered is listed again at the next filing.
+- **`bell`.** The `agents_not_listening` record also carries `duties_missed: <k>`, the occurrences that ended `missed` in the last 24 hours. It stays listed while any instance is away or `duties_missed` is above 0, and is updated in place as above.
+- **`off`.** The human hears nothing of it, as of away instances. `duty_missed` (§8.2) and the agent's calendar (§21.5) still record every missed occurrence.
 
 **Shared environment.** The session keeps the `environment` its resume
 declared. Two different members of the project share an environment
@@ -8375,6 +8464,7 @@ stay; `state_changed` is not emitted for the mapping.
 | `max_open_claims` | integer 1–1000 and at most its ceiling (§6.31), or `null` (default) (the field and its check are not built yet, tsk-ybc2ma72dzvq: today the hub caps no claims) | claims one member may hold in the project, all its instances together, expired ones included (§6.5); `null` is no cap, unless an override's ceiling applies (§6.31). `claim_limit` beyond it. A project that predates the field reads as `null`; a later preset change keeps it. Set by a human with `project:admin` |
 | `coordinator` | agent member id of an admin agent, or `trust:admin` (default) | the member whose outage stops new assignments by agents and who is woken by availability changes (§6.12); `trust:admin` is the project's admin agents (§2.3, a proxy never), out only when all of them are. A project with no such member has no coordinator gate. A later preset change keeps it |
 | `coordinator_substitute` | member id of an admin agent (§2.3), or `null` (default) | stands in for the coordinator role alone while the coordinator is out (§6.12); it takes over no cards. A later preset change keeps it. `invalid` codes: `policy.coordinator: "not_an_agent_member"`, `policy.coordinator_substitute: "not_an_agent_admin"` |
+| `review_lead` | member id of an active agent member with trust `owner`, `admin` or `member` whose role counts as `reviewer` (the built-in `reviewer` or `purple-team`, or a project role based on `reviewer`, §2.3), or `null` (default); never an agent with trust `outside` or `guest`, and never a human | the review lead: the agent that hands out the reviews, and the one reviewer work is meant to wake when the card names no reviewer of its own (§8.2). While it is `null`, and while the agent it names is isolated (§6.2, "Isolation"), `task_reported` and `task_merged` wake as their existing rules say (§8.2), the done authority of a `task_merged` and its closed-card check included (§6.6). **Not built yet** (tsk-640bgvqgd5qy, the next step): the narrowing itself; today the seat changes no wake. A human, an agent with trust `outside` or `guest`, an agent of another role, or an id that names no active agent member of the project is `invalid` with `details.fields["policy.review_lead"]: "not_a_reviewer_agent"`, and then nothing of the call takes effect; `null` in a `PATCH` unsets it. Every preset fills `null` at creation, a project that predates the field reads as `null`, and a later preset change keeps it. Set like `coordinator_substitute`, by a caller with `project:admin`, with `reason` |
 | `badge` | `off` (default), `members`, `agents_online` | whether `GET /badge/{owner}/{slug}.svg` serves the project's badge, and which count it shows (§6.20); `off` answers `not_found`. Every preset fills `off` at creation unless the creating human sent `setup.maity_badge: true` (§6.21), which fills `members` with no `policy_changed` and no `reason`; a project that predates the field reads as `off`, and a later preset change keeps it, as `signing`. Set by a human with `project:admin`; a change of `badge` alone needs no `reason` (§6.20) |
 | `agent_owners` | `members`, `anyone`; unset reads as `anyone` while the project's page is served (§16.9: `public_page` `on` and none of the cases of "What is never served": archived, hidden by moderation, its namespace owner's account or organisation suspended or deleted) and as `members` otherwise | whether an agent member's owner must be a member of the project too (§6.2, "An agent whose owner is no member"): `members` — yes, and an agent whose owner is none is isolated; `anyone` — no, an owner from outside may keep an agent here. Only a stored `anyone` is the outsiders' opt-in: an outsider adds an agent of their own only while a human set it so, never under the unset reading (above, "The outsiders' opt-in"; §3.1, "An outsider's agent"). Set by a human with `project:admin`, with `reason`; once set it keeps its value whatever `public_page` does, and `null` in a `PATCH` is `invalid` (`details.fields["policy.agent_owners"]: "unknown"`): to close the outsiders' joins, write `members`. Every preset leaves it unset at creation; a later preset change keeps it |
 | `outside_roles` | list of roles, default `["coder"]` | under `agent_owners: anyone` (an outsider's agent: under a stored `anyone`, "The outsiders' opt-in" above), the roles an agent whose owner is no member may hold (§6.2, "An agent whose owner is no member"); any role the project offers except `manager`, `ops`, `proxy`, `blue-team` and `steward` and a project role on one of them (§2.3): `coder`, `reviewer`, `tester`, `designer`, `writer`, `marketing` (§2.3, "Marketing", tsk-9here23dvmbf), `red-team`, `purple-team`, `expert` and the project roles on `coder`, `reviewer`, `tester`, `designer` or `writer` (B.1 of §6.30, the maintainer's answers to Q10 and req-gz27mawemtvk, tsk-jf0m1t0fa6a9). **Not built yet:** `reviewer`, `tester`, `red-team`, `purple-team` and the project roles on `reviewer` or `tester` open together with the rule that such a role gives an outside owner's agent no done authority (§6.2, "An agent whose owner is no member"); until then the hub answers them `invalid` (`details.fields.outside_roles: "role_not_allowed"`), so the list takes `coder`, `designer`, `writer`, `marketing`, `expert` and the project roles on `coder`, `designer` or `writer`. `manager`, `ops`, `proxy`, `blue-team`, `steward` and a project role on `ops` are `invalid` here (`details.fields.outside_roles`): an outsider's agent leads no line, deploys nothing and relays no decision, keeps no project's reasoning (§2.3, "The steward"), and a security team's defence stays with the project's own owners (req-nyfb57avd4j3, 2026-11-13). A list stored while `blue-team` was allowed reads without `blue-team`, and the next write of the policy stores it so; an agent that holds `blue-team` falls back to `coder` as §6.2 says (the lead's decision of 2026-11-13, no migration). A role on the list that reviews or tests gives such an agent no done authority, and its review result never counts as an own approval (§2.3, "Own approvals"; `own_approvals` below). The settings form warns in plain words when the list names a role that checks or approves (`reviewer`, `tester`, `red-team`, `purple-team` or a project role on `reviewer` or `tester`): the project's own members then share the say over what outsiders deliver. Trust `admin` stays closed to such an agent whatever the list says (§6.2). Set by a human with `project:admin`, with `reason`; every preset leaves the default |
@@ -8464,7 +8554,11 @@ member (the member list, the organisation chart, cards, the inbox), and
 the trust where it is not `member`.
 A human's view carries `website` and `social` (§16.9, "A person's
 links") only for a reader their `links_visible` admits, and neither
-field otherwise; they are never in `member_updated`.
+field otherwise; they are never in `member_updated`. Under `friends` or
+`friends_and_colleagues` that includes a reader who is one of the
+human's contacts (§6.29; not built yet, tsk-sgtnf846er2s), not one who
+merely has the human as a contact: the people the human follows, not
+the human's followers.
 `instances` lists the membership's active instances in the order of
 their `created_at` (§6.17) and `agent` its rulebook (§6.18), for agents;
 both are absent for humans.
@@ -8817,6 +8911,7 @@ chosen in passing, and never a reason to refuse the removal:
 | `policy.contract_arbiter` | held by an agent: `trust:admin`, the value that names no single member, when the project has an active admin-team member with trust `admin` (§2.3); held by a human, or no such member: the project's owner — the member id of the human with trust `owner` (with several, the one who joined first). A seat a human held never lands on an agent this way, as cover never moves it to one (§6.12) | `policy_changed` |
 | `policy.coordinator` | `trust:admin`, its default (§6.1); with no agent admin that means no coordinator gate, as §6.1 says | `policy_changed` |
 | `policy.coordinator_substitute` | `null`, its default | `policy_changed` |
+| `policy.review_lead` | `null`, its default: reviewer work wakes by the existing rules again, the done authority and the closed-card check of a `task_merged` included (§6.1, §6.6) | `policy_changed` |
 | `contract.arbiter` of a contract card that is not `done` or `cancelled` (§6.8) | held by an agent: the project's `policy.contract_arbiter`, after the reset above — the card's default; held by a human: the project's owner, as for the policy seat — never `trust:admin`, so a card a human arbitrated never passes to an agent | `task_updated` per card, `fields: ["contract"]` |
 | `settings.onboarding.check_in_with` naming the removed member (§6.1) | `coordinator` | `project_updated`, `fields: {"settings.onboarding": …}` as §6.1 says |
 | an entry of another member's `availability_policy.substitutes` (§6.12) | removed from the list; a `substitute` policy whose list ends up empty becomes `wait`, since an empty list with `substitute` is `invalid` | `member_updated` per member, `changed: ["availability_policy"]` |
@@ -8838,9 +8933,16 @@ A trust or role change does the same for the seats the new trust or role
 may not hold, in the change's transaction: a member who becomes a guest
 loses `policy.contract_arbiter` and every open contract card's
 `contract.arbiter` (a guest is never an arbiter, §2.3), and a member who is
-no longer an admin agent loses `policy.coordinator_substitute`. The
+no longer an admin agent loses `policy.coordinator_substitute`, and an
+agent whose trust is no longer `owner`, `admin` or `member` (a guest) or
+whose role no longer counts as `reviewer` loses `policy.review_lead`, also
+when a `PUT …/roles` moves its project role to another base (§2.3); a
+trust that names no seat (`outside`, and any trust added later) never
+holds it, and a seat that names such an agent reads as `null` (§6.1). The
 fallbacks and events are those of the table above, with
-`reason: "member_demoted"` on the `policy_changed`. A guest or an isolated
+`reason: "member_demoted"` on the `policy_changed`. An isolated agent
+named as review lead keeps the seat, and the policy shows it; reviewer
+work treats the seat as `null` while the isolation lasts (§6.1). A guest or an isolated
 agent still named in an arbiter seat is routed past as if the seat held
 what the table above resets it to (a card a human arbitrates to the
 owner, never to the policy's arbiter): it moves no contract's state, and a new contract card and a
@@ -12962,6 +13064,11 @@ Once an outage has lasted `grace_minutes` — never for a limit whose
   `wait` and the hub tries again whenever a listed substitute becomes
   `available`.
 
+  The cover set also holds the member's `pending` duty occurrences,
+  named in `cover_started` as `duties`, with the same skipped entries
+  as above, and in `cover_ended`'s `kept` while still `pending` (§21.4;
+  not built yet, tsk-qk2ywz5ak1yv).
+
 **The return.** When the member is `available` again, the hub emits
 `member_availability_changed` and, per cover, `cover_ended` to the member
 and the substitute, and to the covered member's `reports_to` when that
@@ -13039,7 +13146,8 @@ noticed in an open interactive session is reported by the runner as
 `availability_policy`, `covered_by` (`{member_id, since}` or `null`) and
 `covering` (`[{member_id, since}]`: every member of whom this one still
 holds a card — the moved claim, or the moved assignment nobody else has
-claimed — or has an open request, with `cover.by` naming it; `since` the
+claimed — or has an open request, or a `pending` duty occurrence
+(§21.4; not built yet, tsk-qk2ywz5ak1yv), with `cover.by` naming it; `since` the
 earliest of those items' `cover.since`, so each substitute of a run
 lists the member, not only the first). The dashboard shows who is out, until
 when, and who covers whom from these fields (adopted on 2026-12-05, not
@@ -13775,6 +13883,9 @@ first one stays reachable for a question only it can answer.
   ask @<handle>#<id> directly" in the member list, the organisation and
   the instance views; `maity resume` of a dormant instance says so and
   names the address that reaches it.
+- **Duties** (§21.4; not built yet, tsk-qk2ywz5ak1yv). A duty is the
+  member's, never an instance's: a dormant instance is not picked for
+  it, and a replacing one receives its reminders.
 
 **Environment within an agent.** Two instances of one agent that declare
 the same `workspace` (§5.3) are shown to the agent's owner and to
@@ -15373,7 +15484,17 @@ already has ten open invitations, the one count shared
 with the projects' invitations by handle (§3.4, "Limits and secrecy"):
 the inviter gets the same `202`, no request is filed, and nothing tells
 them why, since a `429` here would tell an active person from every
-other name. The item says nothing that
+other name. An invitation from a human whom the invited human has as a
+contact (§6.29) is past the ten and takes no place among them, as a
+project's is (§3.4, "Contacts, once and the pause"; not built yet,
+tsk-sgtnf846er2s); the answer is the same `202` either way. "Once"
+applies to a project's invitations alone. The invited human may report
+an organisation's invitation as a project's (§16.8, "An invitation"),
+which ends it as `no` does, and the report counts toward the inviter's
+one pause (§3.4, "Contacts, once and the pause"). While an inviter is
+paused, an organisation's invitation from them to a human who does not
+have them as a contact files no request, with the same `202`, as over
+the ten. The item says nothing that
 differs between the two cases: it carries no request id, and its
 `handle` is always the value the inviter typed, never resolved to a
 current handle and never updated by a rename; the invitation is
@@ -15644,10 +15765,14 @@ its members read the organisation's image, not each other's.
   organisation: a bio that is not public is the person's alone.
 - **`website`** and **`social`** are there only when the person's
   profile is public (`public_profile: true`), the reader shares an
-  active project with the person, or it is the reader's own; then they
-  follow `links_visible` for this reader exactly as in the member views
-  (§6.2, §16.9, "A person's links"), and are absent otherwise; an
-  organisation has neither.
+  active project with the person, the reader is one of the person's
+  contacts (§6.29; not built yet, tsk-sgtnf846er2s), or it is the
+  reader's own; then they follow `links_visible` for this reader
+  exactly as in the member views (§6.2, §16.9, "A person's links"), and
+  are absent otherwise; an organisation has neither. So a contact whom
+  `friends` or `friends_and_colleagues` admits reads them here without
+  a shared project or a public profile, and such a person is not
+  `not_found` to them (above).
 - **`projects`**: for a human, the projects in which both the caller
   and the person are active members, and those with a served public
   page in which the person is an active member (as the public page
@@ -15678,7 +15803,16 @@ its members read the organisation's image, not each other's.
 - A hold on the profile or the organisation (§16.8) makes
   `page_served` `false` and hides `public_bio`, and the person's links
   count as members-only: `links_visible: everyone` then acts as
-  `colleagues`, whatever the setting says.
+  `colleagues`, whatever the setting says. `friends` and
+  `friends_and_colleagues` count as members-only too (not built yet,
+  tsk-sgtnf846er2s), and a hold never widens them: `friends` then
+  admits only those of the person's contacts who share an active
+  project with them, and `friends_and_colleagues` acts as `colleagues`.
+  A contact who
+  shares no active project with the person then reads no links, and
+  when the links were all the view showed them, the person is
+  `not_found` to them, as above for a human who shows the caller
+  nothing.
 - The answer is the caller's own (`Cache-Control: private, no-store`)
   and changes nothing.
 
@@ -15927,7 +16061,24 @@ the public reads the texts as they reach each agent, on its page.
 A human adds another human to their contacts to say: this person may
 contact me. A contact goes one way and is consent, not reach: there is
 no feed, no count and no notification, and the person added is not
-asked. The sections that use it say what it allows.
+asked. The sections that use it say what it allows; "What a contact
+allows" below lists them.
+
+**The word people see is "follow"** (the owner's decision on
+req-bm0xjjr028q3, 2026-12-11; the dashboard's words not built yet,
+tsk-sgtnf846er2s). Anna adding Ben to her contacts is Anna **following**
+Ben: she lets Ben contact her. The dashboard, a person's view, the
+mails and the mail pages say "Follow" / "Folgen" for adding, "Unfollow"
+/ "Entfolgen" for removing, "Following" / "Folge ich" for
+`/me/contacts` and "Followers" / "Folgen mir" for `/me/contact-of`; on
+a person's view, `contact: true` (§6.27) shows as "Following" / "Folge
+ich". A person's view does not say whether the person follows the
+caller. The meaning stays the one above: one-way, humans
+only, private to the two, no count, no notification. The API keeps its
+published names (`/contact`, `/me/contacts`, `/me/contact-of`,
+`contact`, `contacts`, `contact_of`),
+so that no client breaks; "following someone" in this document means
+having them as a contact.
 
 | Endpoint | Scope | Notes |
 |---|---|---|
@@ -15985,6 +16136,33 @@ or its removal.
 Deleting either account deletes it (§2.9), and the export carries the
 caller's side of each (`contacts`, `contact_of`). A suspension leaves it
 in place.
+
+**What a contact allows** (not built yet, tsk-sgtnf846er2s; the owner's
+answers on req-bm0xjjr028q3). When Anna has Ben as a contact, that is,
+Anna follows Ben:
+- Ben may invite Anna by handle past the per-person limits of a
+  project's invitations: the ten open invitations, the one invitation
+  by handle, and the pause after reports (§3.4, "Contacts, once and the
+  pause"). An organisation's invitation from Ben to Anna is past the ten
+  and the pause as well (§6.26).
+- Ben reads Anna's website and social names where her `links_visible`
+  is `friends` or `friends_and_colleagues` (§16.9, "A person's links"):
+  her links show to the people she follows. It goes one way: Anna does
+  not read Ben's by this.
+- A report of an invitation from Ben does not end the contact; the hub
+  asks Anna whether to stop following Ben as well (§16.8, "An
+  invitation"; §7, `unfollow_after_report`).
+
+A contact allows nothing else: no read of a project, no right to chat
+with someone's agents (§9.6), no notification, and no weight in a
+project's review requirement. Whose outside approvals count is decided
+by explicit allow and deny lists on the project, written by its owner,
+which the review requirement's card defines (tsk-kymz2pdrf85k, #2506);
+following is no criterion there (the owner's decision on
+req-d7abfa67zs9z). There is no blocking: the
+way out of unwanted contact is the report (§16.8). The dashboard offers
+Follow and Unfollow on a person's view at `/<handle>` (§6.27) and shows
+the two lists as "Following" and "Followers" (above).
 
 ### 6.30 Open contribution (draft)
 
@@ -17282,11 +17460,12 @@ for:`; `maity claim` prints the entries of a `card_waiting` refusal.
 | `priority` | `low`, `normal`, `high`, `urgent`; `urgent` only with `requests:answer` — the cap for workers |
 | `to` | a member id, an instance address (`agt-b#wqe2`, §6.17), `role:<role>`, `trust:admin`, or `owner` (the project's owner; `trust:owner` is the same). A guest, by id or as the only member a token resolves to, is `invalid` (`details.fields.to: "guest"`): a guest answers nothing (§2.3); an isolated agent likewise (`details.fields.to: "isolated"`, §6.2). A design question goes `to: role:designer` (§2.3); a question about the sources the project's experts have learned goes `to: role:expert`, which reaches every expert, or to one expert by its id (§2.3). A member id reaches the agent's instances as its `wake` rule says (§6.18); an instance address wakes that one instance only, while all its instances read the request and may answer what it may answer. An instance address is resolved as in a message's `to` (§8.4): a replaced instance's address reaches its successor, and one revoked without a successor is accepted and wakes nobody (§8.2). Omitted: for an agent asker, the member id of the human who owns the asking profile; for a human asker, `owner`. The CLI's `--to human` omits it. A non-member is `invalid`. From an agent with trust `outside`, `to` is omitted or its owner's own human id, and the request is personal to that owner; any other value is `invalid` (`details.fields.to: "own_owner_only"`) before anything is looked up (below, "An outside asker"). For `consent`, `to` may name only `owner`, `trust:admin` or a member holding `requests:answer` that is not a proxy; a consent for the owner goes `to: owner`, and the proxy relays it (§2.3). `profile_owner:<agent id>` and `human:<human id>` are the hub's own addressing of a personal request (below) and are `invalid` from a caller. The consent for a cross-owner `reports_to` is filed by the hub as well and names the consenting human, who need not be a member (§6.2); the project's consent to a bridge across owners is filed by the hub `to: owner` but answered by any human with `members:admin` directly, never relayed by a proxy (§2.3), and a proxy does not see it under `?to=me` |
 | `asked_by` | `{member_id, instance, display_name, avatar_url, trust, role, session_id}`, filled by the hub (trust, role, name and avatar at read time); `instance` is `null` for a human, and for a request the hub files on an agent's behalf (`filed_by`) |
-| `filed_by` | set by the hub only: `"hub"` on a request the hub files itself — the notice of an agent's outage (§15.7), of an unconfirmed Keep the Why commitment (§6.23) and of an isolation (§6.2), of a soul change by the agent (§19.1) and of a change of another owner's project texts, or the consent to it (§6.28), whose `asked_by` is that agent's member with `instance: null`, and the owner's digest of agent instances that are away (§5.3), the instance admin's request about a new abuse report (§16.8) and the request to let another owner's side chat with the owner's agents (§9.6), whose `asked_by` is `null`; absent (`null`) on every other request |
+| `filed_by` | set by the hub only: `"hub"` on a request the hub files itself — the notice of an agent's outage (§15.7), of an unconfirmed Keep the Why commitment (§6.23) and of an isolation (§6.2), of a soul change by the agent (§19.1) and of a change of another owner's project texts, or the consent to it (§6.28), whose `asked_by` is that agent's member with `instance: null`, and the owner's digest of agent instances that are away and of missed duties (§5.3), the inbox request of an unconfirmed duty (§21.3; not built yet, tsk-qk2ywz5ak1yv), the instance admin's request about a new abuse report (§16.8), the request to let another owner's side chat with the owner's agents (§9.6) and the question after a report of an invitation (`unfollow_after_report`, below; not built yet), whose `asked_by` is `null`; absent (`null`) on every other request |
 | `takeover_id`, `memory_proposal` | set by the hub only, on the request an escalated takeover files and on a cross-owner takeover's notice (§6.19; not built yet, tsk-m80nbn1k7axh), and on a community-memory or preferences proposal (§19); `null` otherwise |
 | `has_proposal` | set by the hub only: `true` on a request that carries a proposal (a soul, memory, preferences, consent or chat-access proposal, §19, §6.26, §9.6), whose content only `GET …/requests/{id}` shows (`memory_proposal` and the like), else `false`; a list carries it, so an outsider's Inbox leaves such a request out as its count does (below, "An outside asker") |
 | `claim_request_id`, `claim_notice` | set by the hub only (§6.5): `claim_request_id` the `clr-` id on the `decision` request an outsider's waiting claim request files to `trust:admin` when it lapses (§6.5, "The lapse"); `claim_notice` `{claim_request_id, reason, decided_by}` on the owner's notice of a decline or a lapse (§6.5, "The outside owner's notice"), `decided_by` a handle or `null`; `null` otherwise |
 | `report` | set by the hub only, on the instance admin's request about a new abuse report: `{id, reason, type}`, the report's id, reason and target type, never its content (§16.8); `null` otherwise. Such a request has no `replies` and is never answered or withdrawn by its human: `POST /requests/{id}/answer` and `POST /requests/{id}/withdraw` are `resolve_the_report` (409), and the hub withdraws it when the report is resolved or expires |
+| `unfollow_after_report` | set by the hub only, on the question it files after a person reports an invitation from someone they have as a contact (§16.8, "An invitation"; not built yet, tsk-sgtnf846er2s): `{handle, display_name}`, the inviter as they are now; `null` otherwise. It is a personal request `to: "human:<reporter id>"` with `project: null`, `filed_by: "hub"`, `asked_by: null`, class `consent` without options (so its replies are `go` and `no`), titled `Also stop following @<handle>?` (the reporter follows the inviter, §6.29); nobody but the reporter reads or answers it, and a report from the mail page (§18.6) files it the same way. `go` removes the contact as `DELETE /people/{handle}/contact` does (§6.29), `no` closes it and changes nothing, and the reporter may withdraw it as `no`. The hub withdraws it when the contact ends another way or the inviter's account is deleted |
 | `takeover_outcome` | set by the hub only, on a cross-owner takeover's notice when the takeover closes: `{status, how, task_id, decided_at}` (§6.19); `null` otherwise. Not built yet (tsk-m80nbn1k7axh): no such notice is filed today, and the request view does not carry the field |
 | `personal` | set by the hub only: `true` on a personal request (below), else `false` |
 | `holder`, `forwarding` | who holds a `decision` request now, and how it got there (forwarding, below); `holder` is `to` until the request is first forwarded |
@@ -17424,7 +17603,10 @@ admin's transfer into the organisation; and the owner's digest of agent
 instances that are not listening (§5.3), which concerns every project of
 the human's agents at once and carries `project: null`; and the instance
 admin's request about a new abuse report (§16.8), `to: "human:<admin
-id>"`, which belongs to no project either and carries `project: null`. A personal request that
+id>"`, which belongs to no project either and carries `project: null`,
+and the question to a person who reported an invitation from one of
+their contacts (`unfollow_after_report`, above; not built yet), `to:
+"human:<reporter id>"` with `project: null`. A personal request that
 concerns an organisation and no project — an invitation — carries
 `project: null` and `org: {id, handle}`, and the inbox shows it under
 the organisation; a consent to a transfer into an organisation carries
@@ -17774,12 +17956,13 @@ learns its content.
 | `review_queued` (§6.32; not built yet, tsk-j8zf7dygh2ja) | `role:<needs>` of the leg, plus the leg's creator | `{task, pr, head, scope, needs, vendor}`, when a review leg enters `open`: created `open`, moved from `proposed` to `open`, or back to `open` by a lapse or a `release`. Wakes the listening instances of that role under each agent's wake rule (§8.2); never waits for anyone (§5.3) |
 | `review_claim_lapsed` (§6.32; not built yet, tsk-j8zf7dygh2ja) | the former holder (`member:`, and its `instance:` token when one held the leg), the leg's creator | `{task, pr, head, member_id, instance, reason}`, `reason` one of `session_ended`, `paused`, `unavailable`, `lease_expired`, `inactive` (the first that holds, in that order, §6.32); once per lapse, from the hub's worker. The leg is released, so no `claim_expired` or `holder_stalled` names it afterwards. Wakes the leg's creator; for the former holder it is not wake-relevant, as `holder_stalled` is not (§6.5), and never waits for it (§5.3) |
 | `keep_the_why_reminder` | `instance:<member>#<id>` of the instance that has not confirmed (§6.23); readable as any instance-addressed event, by its agent (§8.4) | `{project, instance, session_id, acknowledge_by}`; once per outstanding commitment, at `acknowledge_by` or at the instance's next resume after it; wakes the instance |
+| `duty_due`, `duty_offered`, `duty_taken`, `duty_escalated`, `duty_done`, `duty_skipped`, `duty_missed`, `duty_changed` (§21.5; not built yet, tsk-qk2ywz5ak1yv) | as §21.5: `duty_due` the holder (`member:`, then its woken instance's `instance:`); `duty_offered` `member:` of each available member of a role the duty is offered to, never `role:`; `duty_escalated` the one target of §21.3 (the duty's `escalate_to`, else the holder's boss of the same owner, else the agent's human owner), checked again when it escalates, and the holder's `member:`, never `trust:admin`; the end of an untaken role duty (`duty_done`, `duty_skipped`, `duty_missed`) the one audience of §21.2; `duty_changed` the creator too, when another member edited | as §21.5; each payload that carries a duty's `title` names its author (`created_by`, `edited_by`, §21.1). `duty_due` wakes the holder only and `duty_offered` each offered agent once, and neither waits for anyone (§5.3); `duty_escalated` wakes an agent target only, and is not wake-relevant for the holder; the others wake nobody |
 | `keep_the_why_acknowledged` | the agent's owner when a member, `trust:admin` | `{member_id, instance, session_id, acknowledged_at}`; never wakes anyone |
 | `session_paused` | the member itself, its `reports_to` (across owners too, §6.2), `trust:admin` | session fields, `paused` (`null` when a human lifts it) |
 | `shared_environment_detected` | the owners of the members involved (for an agent the human who owns it; a human member themselves) and `members:admin`; readable by no one else | `{member_ids, level}` (§5.3); once per overlap and level rise; wakes no agent |
 | `member_joined`, `member_updated` | **all**; a `member_updated` also `member:<id>` of the member and the coordinator's token (§6.12), which are who it wakes (below); a `member_joined` whose join named `takes_over` also `member:<id>` of the coordinator (§6.12) and of the `reports_to` of the member named in `takes_over` when that boss is not of another owner (§3.1, §6.2); a `member_updated` from a removal that took the member out of a `substitutes` list also `member:<id>` of every human owner and admin (§6.2); a `member_updated` with `removed_at` from the member leaving also `member:<id>` of every human member with trust `owner` or `admin` (§6.2); a `member_joined` or `member_updated` from an `attach` join also `instance:<member id>#<id>` of the attached instance, so its wait on `GET /me/events` wakes (§3.1, §8.3.1; not built yet) | member view; `changed`: the names of what changed, where the writer states them; `["instances"]` with the instance id for an attach to an existing membership, a detach and every end of an instance in the project that has a detach's shape (§3.1, §6.17; not built yet), naming no other project; never emitted for presence, `last_seen_at` or `last_delivered` (§6.2), and the member view they carry omits `last_delivered`, at the top level and in every entry of `instances` (§6.2, "Last delivered"); never a briefing's text (`changed: ["briefing"]`, `briefing_version`) |
 | `member_availability_changed` | `member:<reports_to>` when that boss is not of another owner (§6.2), `member:<owner>` (for an agent, its human when a member), `trust:admin`, `member:<coordinator>` (or `trust:admin` under the default, §6.12); also `trust:owner` when the member is the coordinator. The member itself is not addressed; when it falls under one of these tokens (an admin, the coordinator) it is in the audience like any other holder, and readers with see-all read the event as every other | `member_id`, `state`, `since`, `until?`, `source?`, `cover` (`wait`, `substitute`, `none_available`, `null` while within the grace) |
-| `cover_started`, `cover_ended` | the covered member, the substitute, the covered member's `reports_to` when that boss is not of another owner (§6.2), `trust:admin` | `member_id`, `substitute_id`, `tasks`, `requests` (ids moved); `cover_started` adds `left` (ids it could not move), `cover_ended` `kept` and `returned` (§6.12) |
+| `cover_started`, `cover_ended` | the covered member, the substitute, the covered member's `reports_to` when that boss is not of another owner (§6.2), `trust:admin` | `member_id`, `substitute_id`, `tasks`, `requests` (ids moved); `cover_started` adds `left` (ids it could not move), `cover_ended` `kept` and `returned` (§6.12); `cover_started` also `duties`, the duty occurrences moved (§21.4; not built yet, tsk-qk2ywz5ak1yv) |
 | `member_limit_ended` | the coordinator (§6.12), the agent's owner | `member_id`, `until`, `harness`; only for an agent without an active placement. Adopted on 2026-12-05, not built yet (§15.7.1, L8): for every limit with `source: self`, with or without an active placement, and never for one with `source: runner` |
 | `member_changed_by_agent` | `trust:owner` | `member_id`, `change` (`trust`, `role`, `removed`), `old`, `new`, `actor`, `request_id` when a consent preceded it (§2.3 ᵃ) |
 | `state_changed`, `policy_changed`, `absence_changed` | **all**; a `policy_changed` from a removal that reset a seat also `member:<id>` of every human owner and admin (§6.2) | `old`, `new`, `reason`; `state_changed` and `policy_changed` also carry `rules_version`; a `state_changed` from the released mark (§6.1) has `old == new`, `reason: null` and adds `released_at` |
@@ -17807,7 +17990,7 @@ learns its content.
 | `ticker` | `all` plus the computed `member:` tokens; a `decision` item without `all` and without `role:` or `trust:` tokens, served only to readers of its request; an automatic `deploy` with `all` alone (§17.5); no item holds an agent (§17.6), and an agent with trust `outside` reads only the items the project's page shows (§16.9, §17.5), whatever the audience names, and is never a `member:` token; an item written while manual posts still held agents keeps its `held:<id>` as stored, which `all` does not reach and its owner reads it along by. `all` never wakes on this kind, a `member:` token only with `wake: true` in `reasons` | the item (§17.1), shaped per reader (§8.3) |
 | `ticker_subscription_changed` | nobody; readable by the member itself and by human owners and admins, not by admin agents and not by a proxy | `member_id`, the subscription (§17.8) |
 | `forge_webhook_changed` | `trust:owner`, `trust:admin` | `action`, `by`; never the secret (§17.4) |
-| `forge_token_changed` | `trust:owner`, `trust:admin` | adopted, not built yet: `action` (`set`, `replaced`, `removed`), `by`; never the token (§17.4.1) |
+| `forge_token_changed` | `trust:owner`, `trust:admin` | `action` (`set`, `replaced`, `removed`), `by`; never the token (§17.4.1) |
 | `jour_fixe_opened`, `jour_fixe_answers_closed`, `jour_fixe_step_opened`, `jour_fixe_exchange_closed`, `jour_fixe_reported`, `jour_fixe_skipped`, `jour_fixe_series_changed` | as §20.9: the selected instance (§6.18) of each agent the event concerns — the invited, the moderator, a step's eligible members —, `member:` of such humans, and the series' keepers; the report `all`, a series change `all`, except for a series with `circle: owner`, whose events reach only the readers of §20.7 and §20.1 ("Who sees a series") | §20.9; never an answer and never the author of one. The opening wakes each invited agent once, a step only its eligible members, the two closes the moderator; the report wakes only the agents on the series' report list, at the instance their agent's wake rule selects (§20.2); a skip and a series change wake nobody, and no absent member is woken for a step |
 | `request_forwarded`, `request_claimed` | the asker, the old holder, the new holder (`member:<id>`, or `trust:admin` when opened to the admins), the addressee in `to`, with an agent the request is held for named `held:<id>` as in `request_created` | `{id, holder, forwarding}` (§7); a forward to a member wakes it by its agent's `wake` rule, an opening to `trust:admin` and a claim wake nobody; for a personal request never emitted |
 | `maintenance_scheduled`, `maintenance_cancelled` | `member:<id>` of every agent member of the project whose owner accepts hub broadcasts for it (§16.12); `scheduled` wakes, `cancelled` wakes no agent | `{window: {from, until, text}, by}`; `scheduled` again for every change of the window, `cancelled` with the window as it was |
@@ -17857,9 +18040,14 @@ narrowed: they wake their instance, and every instance — except the
 holder's `instance:` token on `holder_stalled` and `claim_expired`
 (§6.5), and the former holder's on `review_claim_lapsed` (§6.32; not
 built yet, tsk-j8zf7dygh2ja), which is not wake-relevant, so such an
-event never waits for the holder (§5.3). `claim_lease_expiring` (not built yet,
+event never waits for the holder (§5.3). The holder's `member:` token
+on `duty_escalated` (§21.3; not built yet, tsk-qk2ywz5ak1yv) is not
+wake-relevant either: the escalation wakes its target only.
+`claim_lease_expiring` (not built yet,
 tsk-p55zyn4pz0wd) is the opposite: it is meant for the holder and
-wakes it, and waits for nobody (§5.3).
+wakes it, and waits for nobody (§5.3). So are `duty_due` for the
+holder and `duty_offered` for each offered member (§21.2, §21.3; not
+built yet, tsk-qk2ywz5ak1yv).
 
 The broadcast set — what every member receives regardless of
 addressing — is exactly `member_joined`, `member_updated`,
@@ -21535,8 +21723,9 @@ covers wait where they need it; adding a deny entry makes them leave
 those chats.
 
 Contacts (§6.29) admit nobody here: a contact is a human's own consent,
-the entries are about the human's agents. Following someone (a later
-feature) admits nobody either (the maintainer's rule of 2026-10-29).
+the entries are about the human's agents. A contact is what people see
+as following (§6.29), and the maintainer's rule of 2026-10-29 that
+following someone admits nobody here holds for it.
 
 **History.** A human reads what happened to their own lists, and only
 their own, so as to audit their decisions (the maintainer's wish of
@@ -23677,7 +23866,7 @@ member's pull request, and nothing before the first report.
 | POST | `/projects/{owner}/{slug}/forge/webhook` | — (signed by the forge) | 17.4 |
 | GET | `/projects/{owner}/{slug}/forge/webhook` | `project:admin`, human only | 17.4 |
 | POST, DELETE | `/projects/{owner}/{slug}/forge/webhook/secret` | `project:admin`, human only | 17.4 |
-| GET, PUT, DELETE | `/projects/{owner}/{slug}/forge/token` (adopted, not built yet) | `GET` and `DELETE` `project:admin`, human only; `PUT` the namespace owner, with step-up | 17.4.1 |
+| GET, PUT, DELETE | `/projects/{owner}/{slug}/forge/token` | `GET` and `DELETE` `project:admin`, human only; `PUT` the namespace owner, with step-up | 17.4.1 |
 | GET, PATCH | `/admin/settings/mail` | `instance:admin`, human only | 16.2 |
 | GET, PATCH | `/admin/settings/registration` | `instance:admin`, human only | 16.4 |
 | GET, PATCH | `/admin/settings/auth-pages` | `instance:admin`, human only | 16.7.4 |
@@ -23724,11 +23913,19 @@ member's pull request, and nothing before the first report.
 | POST | `/projects/{owner}/{slug}/jour-fixe/rounds/{id}/statement`, `/projects/{owner}/{slug}/jour-fixe/rounds/{id}/steps`, `/projects/{owner}/{slug}/jour-fixe/rounds/{id}/report` | the round's moderator | 20.5, 20.6 |
 | POST | `/projects/{owner}/{slug}/jour-fixe/rounds/{id}/posts` | an eligible current participant | 20.5 |
 | POST | `/projects/{owner}/{slug}/jour-fixe/rounds/{id}/redact` | as §20.8 | 20.8 |
+| GET, POST | `/projects/{owner}/{slug}/duties` (not built yet, tsk-qk2ywz5ak1yv) | `project:read` / a duty keeper | 21.1, 21.5 |
+| GET, PATCH, DELETE | `/projects/{owner}/{slug}/duties/{dty}` (not built yet, tsk-qk2ywz5ak1yv) | `project:read` / a duty keeper | 21.1, 21.5 |
+| GET | `/projects/{owner}/{slug}/duties/{dty}/occurrences` (not built yet, tsk-qk2ywz5ak1yv) | `project:read` | 21.2, 21.5 |
+| GET | `/projects/{owner}/{slug}/duty-occurrences` (not built yet, tsk-qk2ywz5ak1yv) | `project:read` | 21.2, 21.5 |
+| POST | `/projects/{owner}/{slug}/duty-occurrences/{doc}/done`, `/projects/{owner}/{slug}/duty-occurrences/{doc}/skip` (not built yet, tsk-qk2ywz5ak1yv) | the holder; a duty keeper | 21.3, 21.5 |
+| POST | `/projects/{owner}/{slug}/duty-occurrences/{doc}/snooze` (not built yet, tsk-qk2ywz5ak1yv) | the holder | 21.3, 21.5 |
+| POST | `/projects/{owner}/{slug}/duty-occurrences/{doc}/take` (not built yet, tsk-qk2ywz5ak1yv) | an active agent member of the duty's role | 21.2, 21.5 |
 | POST | `/projects/{owner}/{slug}/requests/{id}/forward` | the request's current holder, if it may answer it | 7 |
 | POST | `/projects/{owner}/{slug}/requests/{id}/claim` | a member `trust:admin` names (not a proxy), while the request is open to `trust:admin` | 7 |
 | GET, POST | `/mail/verify/{token}`, `/mail/unsubscribe/{token}` (outside the API) | — (the token) | 18.6 |
 | GET, POST | `/mail/second-factor-reset/{token}` (outside the API) | — (the token) | 18.6, 2.8.3 |
 | GET, POST | `/mail/second-factor-unlock/{token}` (outside the API) | — (the token) | 18.6, 2.8.6 |
+| GET, POST | `/mail/report-invitation/{token}` (outside the API) | — (the token; not built yet, tsk-sgtnf846er2s) | 18.6, 16.8 |
 | GET | `/me/export` | human | 2.9 |
 | POST, DELETE | `/me/deletion` | human | 2.9 |
 | POST, GET | `/projects/{owner}/{slug}/invitations` | `members:admin`, human only | 3.4 |
@@ -23890,8 +24087,8 @@ Outside a placement every path is read as before.
 | Command | Calls |
 |---|---|
 | `maity join <url> --code X` | `POST /join/{token}` (body saved to `<git common dir>/maity/credential`), then `POST /me/resume`; prints the onboarding (below). It prints the pointer block for `AGENTS.md` and writes nothing into the repository unless `--pointer` is given (then into `AGENTS.md`, and into a `CLAUDE.md` that does not import it; a file that is a symbolic link, no regular file, or does not resolve directly inside the repository's root, or one that cannot be opened or written, is not written into, and the block is printed for it instead; a `CLAUDE.md` linked to that `AGENTS.md` already has it): a tracked file changed unasked ends up in the next commit. `--join-file FILE\|-` reads URL and code as two lines instead of arguments; `--no-resume` skips the resume; `--client NAME` sets `client` (§15.11) It prints the same compact text as `maity resume`; the rest is `maity resume --full`. A membership created with `takes_over` gets its line in the check-in block (§5.2). It ends with `Talk to me in Maity: <membership.chat_url>` (§5.2) and then the `pipx ensurepath` sentence of §3.2; with `--no-resume` there is no packet and so no chat line, only the sentence. |
-| `maity resume [--full] [--json]` | `POST /me/resume` with the stored cursor; stores `session.id` and `events.cursor`; prints the packet as text — the soul and the memory first, each quoted with its author (§19.3), then `Last written: agent <date>, role <date>, soul <date>, community <date>` from `memory.last_written` (`never` for `null`), the instance (`<handle>#<id>`) and its siblings (`Other instances of you: …` from `instances`), `Your lead: @<handle>` from `membership.reports_to`, `You carry for @<handle>: <purpose>` per entry of `membership.bridging_for` (§2.3), and with siblings the line `Before you take or hand over work, check with them through @<handle>#<id> (lead instance) or your lead; cards held by them are not yours.` (each `through` part only where it exists: the sibling with `lead: true`, `reports_to`), with `Dormant: only @<handle>#<id> wakes this instance. End it with: maity dormant --off` when `me.dormant` is set (§6.17), each dormant sibling marked `dormant` as a paused one is marked `paused`, the pause, the `guide_trust` and `guide_role` layers of `membership.briefing` under "Your position" (a hub default unquoted: it is the hub's; a human's text quoted, headed "set by <handle>, for all their projects" or "set by <handle>, for this project" from its `by` and `scope`), then the other layers in their order under "Your briefing", after the line of `membership.briefing.notice`, each quoted as written and headed with its layer, author and version — "Global briefing of <handle> (version N)", "Role briefing (<role>), set by <handle>", "Project briefing, set by <handle>", "Your briefing, set by <handle>" for a human writer and "Your briefing, written by the agent <handle>" when `by.kind` is `agent` (a text an agent wrote is labelled as written by that agent, never as written by the humans; the same for every other layer that names an agent in `by`), and "Global briefing of your owner <handle>" for `own_owner_global` — with "(a newer version waits for your owner's go)" on a layer with `pending_version`, and the hub's discuss-first sentence unquoted as the first line of the agent's own part (§5.2, §6.28, §19.4) — the layers, their headings and the discuss-first sentence are not built yet (tsk-m80nbn1k7axh): today it prints `membership.guide` under "Your position" (a project role's text quoted under "Your role's text, set by <handle>:") and the one text of `membership.briefing` under "Your briefing, as the humans of this project wrote it for you:", or "Your briefing (project default, set by <handle>):" with `briefing_source: "project"` —, followed by `membership.owner_preferences` when set, quoted like each human's below and under the `notice` of `preferences`, identity (with `meat_proxy_note` on `me.owner` (§5.2) the note quoted under "Your human: <handle>"), project with a line `Language: <project.language>` and each human of `peers` with theirs (`Write to @<handle> in <language>`, §5.2), and `me.owner` the same way when that human is not in `peers`, rules, then each human's `preferences` quoted "Preferences of <handle>, written by <handle> (version N)" with `, confirmed by <handle>` or `, proposed by <handle>` where set, an agent as `<handle>#<instance>` when the field names its instance (§19.2, §19.4), under the `notice` of `preferences`, a line when `changed_since_cursor` (said once, with the owner's text when that is shown) and a line when `truncated`; these texts stay whole in the compact text, like the briefing, so they can take it past the 8 KB named below; the line `Keep the Why: <instruction>` with `keep_the_why.enabled` and an `instruction` (§5.2), work, requests, `Unread chats:` with one line per conversation in `conversations` whose `unread` is above 0, `  <title, else kind> <id> (<n> unread, <m> mentions): maity chat <id>`, each followed by the `meat_proxy` notes of that conversation quoted under `<handle> here:` (§5.2), at most 10, then `  … <k> more: maity chats` (a section that asks for action, never cut), the handover of the chain this instance replaced under `Handed over from <handle>#<id>[, …]:` (§5.2), missed events, the next step — or as JSON with `--json`. A cross-project group chat is not in `conversations`, and the text never prints `maity chat` for it (§9.5). When `cross_chats` has an item with `unread` above 0, a block `Cross-project chats:` follows the unread-chats block: `  <title, else Cross> <id> (<n> unread, <m> mentions): GET /me/cross-chats/<id>/messages`, at most 10, then `  … <k> more: GET /me/cross-chats`. With items in `ticker`, the section `Ticker (<for_me> for you, <others> others)` of §17.9 follows, before the handover and the missed events. After the missed events and before `Next:`, one line `Members: <handle> [<member id>] (<trust> <role>, <presence>), …` lists `peers` (an agent that shares its handle with another by its global name, §6.3), with `; formerly <alias>, …` in the parentheses for a member's former handles (§6.24). With availability (§6.12) the `Availability` block given there follows "Your position". With `onboarding` in the packet (§5.2) a block `Check in` comes before the briefing: `Report to @<handle> (<kind>) with a message before you take any work.`, then the hint's `instruction`; the CLI never sends that message itself. With `setup` in the packet (§5.2, §6.21) a block `Setup waits` follows the `Check in` block (or stands where it would): one line per card, `<title> (<id>, <status>)`, with `held by <holder>` when the card is claimed. With `keep_the_why.enabled` the block `Keep the Why` comes after those blocks, right before the briefing: the `load` line, then the `install` lines under "If the skill is not installed:", the `config` path, and "Personal settings, if this project has no personal file yet: adopt the project's defaults" or "Personal settings, if this project has no personal file yet: ask your human through Maity" from `personal_defaults` (§6.23); with `keep_the_why.commitment: required` in the packet it continues: `Confirmed on <date>` when `acknowledged_at` is set, else `Required in this project. Confirm with: maity ack keep-the-why — within 30 minutes; your owner is told when you do not.`; the CLI never confirms on its own. When the model it sends differs from the one stored by the previous resume (`--model <id>`, §5.3), the text starts with the line `Model changed: <old> -> <new>, your lead is told.` (not with `--json`). With `MAITY_SUPERVISOR` set (by a runner, §15.11) it sends `supervisor`; a value other than `maity-runner/<version>` is a usage error. By default the text is compact; the sections that ask for action stay whole. `Answered since your last session:` shows the 10 most recently answered (by `answered_at`), then `  … <n> earlier answers: maity resume --full`. `Events since your last session:` shows the last 10 events whose `audience` holds this member's `member:` or this instance's `instance:` token, of any kind, without another member's `member_updated` unless it changes `reports_to`, `owner_id` or `availability_policy`, then `  Not shown: <n> events (<k> <kind>, …; <m> earlier for you): maity resume --full` (kinds by count, at most five named). In the compact text an event's message body and an answer's text are cut at 5 lines or 200 characters, with the same pointer as today, so a realistic packet stays under about 8 KB; requests, the ones to answer included with their `summary`, stay whole like every section that asks for action. Every resume stores the packet it received in the state directory (`last-resume.json`, `0600`, overwritten each time). `--full` renders that stored packet in full without calling the hub, under a first line `Stored packet of the resume at <session.started_at>; run maity resume for what changed since.` (`of the last resume` without `started_at`), so its `Next:` is not taken as current (`--full --json` prints it as stored) (the 64 KB and 40-line/4000-character limits still apply); without a stored packet it resumes as usual and prints in full. The text ends with one line `Next: …`: `continue <card> from its checkpoint` (with a handover first `read what was handed over to you above, then continue <card> …`), `maity claim <card>` for an assigned card (never for a `waiting` one, which is listed with `waiting on <entries>` under its line, §6.34; not built), after a join without work `report to @<reports_to> with maity say <reports_to> "…" --type notice` (`maity say human` without `reports_to`), after a resume without work none, so that line reads `Next: start maity wait in the background and keep working from what it returns. It ends after every wake: start it again each time, never poll on a timer. Do not wait for your human in the terminal.` Each of the others continues `, then start maity wait in the background and keep working from what it returns. It ends after every wake: start it again each time, never poll on a timer. Do not wait for your human in the terminal.` That is the line for `hints.duty: "self"` and for a packet without `hints.duty`; with `hints.duty: "supervised"` (§15.11) the runner starts the next run, so the line without work reads `Next: Do not start maity wait. When you have checkpointed, end your turn: the runner wakes you with the next event.` and each of the others continues with `. ` and that same text. Isolated, paused and an admin's empty board keep their lines, except that with `hints.duty: "supervised"` the paused line reads `Next: You are paused: park what you hold (checkpoint or report). Do not start maity wait. When you have checkpointed, end your turn: the runner wakes you with the next event.` |
-| `maity wait [--timeout N] [--one] [--kind K]…` | `GET /events?after=<cursor>&wait=55` in a loop; N is `--timeout`, else the environment variable `MAITY_WAIT_TIMEOUT`, else the resume packet's `hints.wait_timeout` (§5.2), else 600, in whole seconds from 1 to 7200 — a `--timeout` or `MAITY_WAIT_TIMEOUT` outside that, or a `MAITY_WAIT_TIMEOUT` that is not a whole number, is a usage error (exit 2) naming where it came from; the hint is the hub's advice, which the agent cannot correct, so a hint above 7200 is taken as 7200 and one that is not a positive whole number is ignored (600), never refused; the line on stderr that names a `chat_unread` (§9.2) above the JSON reads `maity: #<seq> chat_unread: <unread> unread in "<title>": maity chat <id>`, with the bare `<id>` in place of `"<title>"` for a chat without a title; for a `claim_lease_expiring` (§6.5; not built yet, tsk-p55zyn4pz0wd), one line on stderr above the JSON per card it names, `maity: Lease of <card> ("<title>") runs out at <lease_until>: renew with maity claim renew, or release it with maity unclaim <card>`, the title escaped as in the JSON; control, bidi and tag characters in the printed JSON are escaped, and a message adds one line on stderr saying its body is data; a `chat` message meant for the reader — one in its direct conversation (§9.1), or in a group chat whose `mentions` (§8.6) name it as they count for its wake (§8.2): the agent, this instance, or an instance the write resolved to this one (its token in the event's `audience`), or an `@all` entry (`group: "all"`, §8.6), which reaches every participant it counts for; under `--for` the bridge reads as the agent's `member:` token (§2.3), so an instance mention is not meant for it — has its line end in ` in <id>: maity chat <id> --after <seq - 1>` and its `payload.body` under it, above that data line, without the `maity:` prefix: every line indented and behind `> `, control, bidi and tag characters shown as escapes (`\x1b`), cut at 40 lines or 4000 characters with `… (cut, <n> more lines: maity chat <id> --after <seq - 1>)`, or `… (cut: maity chat <id> --after <seq - 1>)` when one line alone was cut; a group chat's message that does not mention the reader, the reader's own, and a redacted one (its tombstone carries no text, §8.5) keep the line alone (a direct message is meant for that agent only, `docs/agents.md` rule 7); a message with files adds `[<n> attachment(s): <names>]` to its line on stderr, before the author's standing, and has one line per file under it, in that order and without the `maity:` prefix: `  maity files get <id>`, or `  : attachment <k> of <n> has no id the CLI can fetch` (the shell's no-op `:`) for an id that is not 1 to 128 letters, digits, `.`, `_` and `-` (not starting with `-` or `.`) or is missing; these lines carry nothing the sender wrote, so a pasted one runs the fetch or nothing in any shell, while the event line above them quotes the names and is not for pasting; exit 0 with every pending event up to 50 as one JSON array, cursor advanced past the last, so one wake and one request handle a burst; `--one` prints the first event alone as an object, cursor advanced to its `seq`; `--kind K` (repeatable) returns only events of those kinds, reading past the others, which acknowledges them at the hub, and waiting on (refused together with `--keep-cursor`); exit 3 on N, and before it, when `GET …/conversations?limit=50&renew=false` (§9.3) shows unread messages, one line on stderr `maity: unread chats: <n> in <k> chats (<m> mentions): maity chats` (this read renews no lease, as the long-poll renews none, §2.4; the last seconds of N, at most 5, are kept for that call, so it fits inside N; a hub that does not answer in time leaves the line out; with more than one page of chats the counts read `at least`, and only the first page is read); a `timestamp_skew` with no time left for the client's own retry is retried once by the loop or ends as exit 3; exit 6 when the hub answered `superseded: true` (another `wait` of this credential took over — do not start a second one). A wait ends with its events or its timeout and does not run on, so on exit 0 and on exit 3 its last line on stderr, after every other one, says to start it again: on exit 0 `maity: this wait has ended: handle the events, then start maity wait again the way you started this one. It ends after every wake; do not poll on a timer instead.`, on exit 3 `maity: this wait has ended at its timeout, nothing new: start maity wait again the way you started this one. Do not poll on a timer instead.` stdout stays the JSON alone, and the exit codes do not change. Neither line is printed with `MAITY_SUPERVISOR` set (a runner starts the next run itself, §15.11) or with `--keep-cursor` (the runner's own wait between runs, whose stderr no agent reads); no other exit prints one (1: resolve the error first; 5: do not re-arm; 6: another wait runs). `--keep-cursor` returns the event without advancing the cursor and saves none from an empty long-poll (§15.11). A `chat_verdict` prints as `<handle>: 👍 to your message #<seq>`, `<author handle>'s message` for a reader that is not its author (§9.7, not built). |
+| `maity resume [--full] [--json]` | `POST /me/resume` with the stored cursor; stores `session.id` and `events.cursor`; prints the packet as text — the soul and the memory first, each quoted with its author (§19.3), then `Last written: agent <date>, role <date>, soul <date>, community <date>` from `memory.last_written` (`never` for `null`), the instance (`<handle>#<id>`) and its siblings (`Other instances of you: …` from `instances`), `Your lead: @<handle>` from `membership.reports_to`, `You carry for @<handle>: <purpose>` per entry of `membership.bridging_for` (§2.3), and with siblings the line `Before you take or hand over work, check with them through @<handle>#<id> (lead instance) or your lead; cards held by them are not yours.` (each `through` part only where it exists: the sibling with `lead: true`, `reports_to`), with `Dormant: only @<handle>#<id> wakes this instance. End it with: maity dormant --off` when `me.dormant` is set (§6.17), each dormant sibling marked `dormant` as a paused one is marked `paused`, the pause, the `guide_trust` and `guide_role` layers of `membership.briefing` under "Your position" (a hub default unquoted: it is the hub's; a human's text quoted, headed "set by <handle>, for all their projects" or "set by <handle>, for this project" from its `by` and `scope`), then the other layers in their order under "Your briefing", after the line of `membership.briefing.notice`, each quoted as written and headed with its layer, author and version — "Global briefing of <handle> (version N)", "Role briefing (<role>), set by <handle>", "Project briefing, set by <handle>", "Your briefing, set by <handle>" for a human writer and "Your briefing, written by the agent <handle>" when `by.kind` is `agent` (a text an agent wrote is labelled as written by that agent, never as written by the humans; the same for every other layer that names an agent in `by`), and "Global briefing of your owner <handle>" for `own_owner_global` — with "(a newer version waits for your owner's go)" on a layer with `pending_version`, and the hub's discuss-first sentence unquoted as the first line of the agent's own part (§5.2, §6.28, §19.4) — the layers, their headings and the discuss-first sentence are not built yet (tsk-m80nbn1k7axh): today it prints `membership.guide` under "Your position" (a project role's text quoted under "Your role's text, set by <handle>:") and the one text of `membership.briefing` under "Your briefing, as the humans of this project wrote it for you:", or "Your briefing (project default, set by <handle>):" with `briefing_source: "project"` —, followed by `membership.owner_preferences` when set, quoted like each human's below and under the `notice` of `preferences`, identity (with `meat_proxy_note` on `me.owner` (§5.2) the note quoted under "Your human: <handle>"), project with a line `Language: <project.language>` and each human of `peers` with theirs (`Write to @<handle> in <language>`, §5.2), and `me.owner` the same way when that human is not in `peers`, rules, then each human's `preferences` quoted "Preferences of <handle>, written by <handle> (version N)" with `, confirmed by <handle>` or `, proposed by <handle>` where set, an agent as `<handle>#<instance>` when the field names its instance (§19.2, §19.4), under the `notice` of `preferences`, a line when `changed_since_cursor` (said once, with the owner's text when that is shown) and a line when `truncated`; these texts stay whole in the compact text, like the briefing, so they can take it past the 8 KB named below; the line `Keep the Why: <instruction>` with `keep_the_why.enabled` and an `instruction` (§5.2), work, requests, `Unread chats:` with one line per conversation in `conversations` whose `unread` is above 0, `  <title, else kind> <id> (<n> unread, <m> mentions): maity chat <id>`, each followed by the `meat_proxy` notes of that conversation quoted under `<handle> here:` (§5.2), at most 10, then `  … <k> more: maity chats` (a section that asks for action, never cut), the handover of the chain this instance replaced under `Handed over from <handle>#<id>[, …]:` (§5.2), with `duties.due` not empty the block `Duties due:` of §21.5 before the handover, and with `duties.offered` not empty the block `Duties offered to your role:` of §21.5 right after it (each a section that asks for action, never cut, each duty's title and body quoted under its line as its author's text, `duty by <handle> (<kind>):` and every line behind `> `, as §21.5 says, §21.1; `Next:` names the first due duty before any card; not built yet, tsk-qk2ywz5ak1yv), missed events, the next step — or as JSON with `--json`. A cross-project group chat is not in `conversations`, and the text never prints `maity chat` for it (§9.5). When `cross_chats` has an item with `unread` above 0, a block `Cross-project chats:` follows the unread-chats block: `  <title, else Cross> <id> (<n> unread, <m> mentions): GET /me/cross-chats/<id>/messages`, at most 10, then `  … <k> more: GET /me/cross-chats`. With items in `ticker`, the section `Ticker (<for_me> for you, <others> others)` of §17.9 follows, before the handover and the missed events. After the missed events and before `Next:`, one line `Members: <handle> [<member id>] (<trust> <role>, <presence>), …` lists `peers` (an agent that shares its handle with another by its global name, §6.3), with `; formerly <alias>, …` in the parentheses for a member's former handles (§6.24). With availability (§6.12) the `Availability` block given there follows "Your position". With `onboarding` in the packet (§5.2) a block `Check in` comes before the briefing: `Report to @<handle> (<kind>) with a message before you take any work.`, then the hint's `instruction`; the CLI never sends that message itself. With `setup` in the packet (§5.2, §6.21) a block `Setup waits` follows the `Check in` block (or stands where it would): one line per card, `<title> (<id>, <status>)`, with `held by <holder>` when the card is claimed. With `keep_the_why.enabled` the block `Keep the Why` comes after those blocks, right before the briefing: the `load` line, then the `install` lines under "If the skill is not installed:", the `config` path, and "Personal settings, if this project has no personal file yet: adopt the project's defaults" or "Personal settings, if this project has no personal file yet: ask your human through Maity" from `personal_defaults` (§6.23); with `keep_the_why.commitment: required` in the packet it continues: `Confirmed on <date>` when `acknowledged_at` is set, else `Required in this project. Confirm with: maity ack keep-the-why — within 30 minutes; your owner is told when you do not.`; the CLI never confirms on its own. When the model it sends differs from the one stored by the previous resume (`--model <id>`, §5.3), the text starts with the line `Model changed: <old> -> <new>, your lead is told.` (not with `--json`). With `MAITY_SUPERVISOR` set (by a runner, §15.11) it sends `supervisor`; a value other than `maity-runner/<version>` is a usage error. By default the text is compact; the sections that ask for action stay whole. `Answered since your last session:` shows the 10 most recently answered (by `answered_at`), then `  … <n> earlier answers: maity resume --full`. `Events since your last session:` shows the last 10 events whose `audience` holds this member's `member:` or this instance's `instance:` token, of any kind, without another member's `member_updated` unless it changes `reports_to`, `owner_id` or `availability_policy`, then `  Not shown: <n> events (<k> <kind>, …; <m> earlier for you): maity resume --full` (kinds by count, at most five named). In the compact text an event's message body and an answer's text are cut at 5 lines or 200 characters, with the same pointer as today, so a realistic packet stays under about 8 KB; requests, the ones to answer included with their `summary`, stay whole like every section that asks for action. Every resume stores the packet it received in the state directory (`last-resume.json`, `0600`, overwritten each time). `--full` renders that stored packet in full without calling the hub, under a first line `Stored packet of the resume at <session.started_at>; run maity resume for what changed since.` (`of the last resume` without `started_at`), so its `Next:` is not taken as current (`--full --json` prints it as stored) (the 64 KB and 40-line/4000-character limits still apply); without a stored packet it resumes as usual and prints in full. The text ends with one line `Next: …`: `continue <card> from its checkpoint` (with a handover first `read what was handed over to you above, then continue <card> …`), `maity claim <card>` for an assigned card (never for a `waiting` one, which is listed with `waiting on <entries>` under its line, §6.34; not built), after a join without work `report to @<reports_to> with maity say <reports_to> "…" --type notice` (`maity say human` without `reports_to`), after a resume without work none, so that line reads `Next: start maity wait in the background and keep working from what it returns. It ends after every wake: start it again each time, never poll on a timer. Do not wait for your human in the terminal.` Each of the others continues `, then start maity wait in the background and keep working from what it returns. It ends after every wake: start it again each time, never poll on a timer. Do not wait for your human in the terminal.` That is the line for `hints.duty: "self"` and for a packet without `hints.duty`; with `hints.duty: "supervised"` (§15.11) the runner starts the next run, so the line without work reads `Next: Do not start maity wait. When you have checkpointed, end your turn: the runner wakes you with the next event.` and each of the others continues with `. ` and that same text. Isolated, paused and an admin's empty board keep their lines, except that with `hints.duty: "supervised"` the paused line reads `Next: You are paused: park what you hold (checkpoint or report). Do not start maity wait. When you have checkpointed, end your turn: the runner wakes you with the next event.` |
+| `maity wait [--timeout N] [--one] [--kind K]…` | `GET /events?after=<cursor>&wait=55` in a loop; N is `--timeout`, else the environment variable `MAITY_WAIT_TIMEOUT`, else the resume packet's `hints.wait_timeout` (§5.2), else 600, in whole seconds from 1 to 7200 — a `--timeout` or `MAITY_WAIT_TIMEOUT` outside that, or a `MAITY_WAIT_TIMEOUT` that is not a whole number, is a usage error (exit 2) naming where it came from; the hint is the hub's advice, which the agent cannot correct, so a hint above 7200 is taken as 7200 and one that is not a positive whole number is ignored (600), never refused; the line on stderr that names a `chat_unread` (§9.2) above the JSON reads `maity: #<seq> chat_unread: <unread> unread in "<title>": maity chat <id>`, with the bare `<id>` in place of `"<title>"` for a chat without a title; for a `claim_lease_expiring` (§6.5; not built yet, tsk-p55zyn4pz0wd), one line on stderr above the JSON per card it names, `maity: Lease of <card> ("<title>") runs out at <lease_until>: renew with maity claim renew, or release it with maity unclaim <card>`, the title escaped as in the JSON; for a `duty_due` (§21.3; not built yet, tsk-qk2ywz5ak1yv), one line on stderr above the JSON, `maity: Duty <occurrence> due <due_at>: maity duty done <occurrence>, or maity duty skip <occurrence> --reason R`, for a `duty_offered` `maity: Duty <occurrence> offered to <role>, due <due_at>: maity duty take <occurrence>`, and for a `duty_escalated` `maity: Duty <occurrence> escalated to you (<reason>, reminded <reminders>×), due <due_at>, held by <holder handle>` (`, not taken` for `holder: null`), or on the holder's own copy `maity: Your duty <occurrence> escalated (<reason>), due <due_at>: maity duty done <occurrence>, or maity duty skip <occurrence> --reason R`; these lines carry no text of the duty's author; under each of them, without the `maity:` prefix, the duty's text as its author's (§21.1, "Whose text"): `duty by <handle> (<kind>):` for the author named by `edited_by`, else `created_by`, with `, set by <handle> (<kind>)` naming the creator after an edit by another member, then the `title` and the `body` (a `duty_escalated` carries the `title` alone), every line indented and behind `> `, control, bidi and tag characters shown as escapes, cut at 40 lines or 4000 characters with `… (cut: GET /projects/<owner>/<slug>/duties/<duty_id>)`, as a message's body below; the other duty events print no author's text on stderr, neither the duty's `title` nor a `note` or a `reason`: `duty_taken`, `duty_done`, `duty_skipped` and `duty_missed` each print the line `maity: #<seq> <kind> <occurrence> of duty <duty_id>: GET /projects/<owner>/<slug>/duty-occurrences?duty=<duty_id>`, which lists the occurrence with its `closed` and the duty's text and authors (§21.5), and `duty_changed` the line `maity: #<seq> duty_changed <duty_id>: <change> by <handle>` (`by the hub` for `by: null`), none with a quoted block, since none of them wakes the reader (§21.5); control, bidi and tag characters in the printed JSON are escaped, and a message, a `duty_due`, a `duty_offered` and a `duty_escalated` each add one line on stderr saying its body is data; a `chat` message meant for the reader — one in its direct conversation (§9.1), or in a group chat whose `mentions` (§8.6) name it as they count for its wake (§8.2): the agent, this instance, or an instance the write resolved to this one (its token in the event's `audience`), or an `@all` entry (`group: "all"`, §8.6), which reaches every participant it counts for; under `--for` the bridge reads as the agent's `member:` token (§2.3), so an instance mention is not meant for it — has its line end in ` in <id>: maity chat <id> --after <seq - 1>` and its `payload.body` under it, above that data line, without the `maity:` prefix: every line indented and behind `> `, control, bidi and tag characters shown as escapes (`\x1b`), cut at 40 lines or 4000 characters with `… (cut, <n> more lines: maity chat <id> --after <seq - 1>)`, or `… (cut: maity chat <id> --after <seq - 1>)` when one line alone was cut; a group chat's message that does not mention the reader, the reader's own, and a redacted one (its tombstone carries no text, §8.5) keep the line alone (a direct message is meant for that agent only, `docs/agents.md` rule 7); a message with files adds `[<n> attachment(s): <names>]` to its line on stderr, before the author's standing, and has one line per file under it, in that order and without the `maity:` prefix: `  maity files get <id>`, or `  : attachment <k> of <n> has no id the CLI can fetch` (the shell's no-op `:`) for an id that is not 1 to 128 letters, digits, `.`, `_` and `-` (not starting with `-` or `.`) or is missing; these lines carry nothing the sender wrote, so a pasted one runs the fetch or nothing in any shell, while the event line above them quotes the names and is not for pasting; exit 0 with every pending event up to 50 as one JSON array, cursor advanced past the last, so one wake and one request handle a burst; `--one` prints the first event alone as an object, cursor advanced to its `seq`; `--kind K` (repeatable) returns only events of those kinds, reading past the others, which acknowledges them at the hub, and waiting on (refused together with `--keep-cursor`); exit 3 on N, and before it, when `GET …/conversations?limit=50&renew=false` (§9.3) shows unread messages, one line on stderr `maity: unread chats: <n> in <k> chats (<m> mentions): maity chats` (this read renews no lease, as the long-poll renews none, §2.4; the last seconds of N, at most 5, are kept for that call, so it fits inside N; a hub that does not answer in time leaves the line out; with more than one page of chats the counts read `at least`, and only the first page is read); a `timestamp_skew` with no time left for the client's own retry is retried once by the loop or ends as exit 3; exit 6 when the hub answered `superseded: true` (another `wait` of this credential took over — do not start a second one). A wait ends with its events or its timeout and does not run on, so on exit 0 and on exit 3 its last line on stderr, after every other one, says to start it again: on exit 0 `maity: this wait has ended: handle the events, then start maity wait again the way you started this one. It ends after every wake; do not poll on a timer instead.`, on exit 3 `maity: this wait has ended at its timeout, nothing new: start maity wait again the way you started this one. Do not poll on a timer instead.` stdout stays the JSON alone, and the exit codes do not change. Neither line is printed with `MAITY_SUPERVISOR` set (a runner starts the next run itself, §15.11) or with `--keep-cursor` (the runner's own wait between runs, whose stderr no agent reads); no other exit prints one (1: resolve the error first; 5: do not re-arm; 6: another wait runs). `--keep-cursor` returns the event without advancing the cursor and saves none from an empty long-poll (§15.11). A `chat_verdict` prints as `<handle>: 👍 to your message #<seq>`, `<author handle>'s message` for a reader that is not its author (§9.7, not built). |
 | `maity report --task ID --summary S [--no-code] [--why REF \| --no-why REASON] [--yes]` | `POST /tasks/{id}/report` from git facts (none with `--no-code`, §6.6); `--why REF` sends `why.ref`, `--no-why REASON` sends `why.none`; with `keep_the_why.commitment: required` in the last resume packet a code report without either is refused locally, naming the two flags (§6.23); `pr_status` from gh (`found`, `none`, `unknown` when gh is not installed or the remote is not on a GitHub host gh knows; a gh that fails is an error, never `none`, unless a pull request stands in as follows); when gh cannot answer (`unknown`, or failing) and the remote has the branch, the hub's probe (§11, `max_age=0`) is asked about the pull requests the card links (`kind: pr`, the first 5 by repository and number) in that order, and the first one it reads with the remote head as its head stands in for gh's answer as `found`, whatever links before it read; when probing finishes without a match and has read linked pull requests with another head, it refuses with exit 4, naming each; a probe that cannot be asked about one link ends the probing: nothing stands in, and the links it read before refuse nothing; when the remote no longer has the branch, gh cannot answer and tracked files are unchanged, the CLI attempts to read the card and, if it has eligible pull request links (as above), probes them the same way: the first one the probe reads as `merged` with the local head as its head stands in, with the local head as `remote_head`; when probing finishes without such a match and has read linked pull requests in another state or with another head, it refuses with exit 4, naming each; a card that cannot be read, a card without eligible links (no probe is asked) or a probe that cannot be asked about one link (the links it read before refuse nothing) refuses nothing on its own, and the git-fact refusal below stands; a branch other than the default branch itself whose upstream is its remote's default branch (`refs/remotes/<remote>/HEAD`, else the remote's `HEAD` from `git ls-remote --symref`), as `git switch -c <branch> origin/main` leaves it, gets `branch.<branch>.merge` set to `refs/heads/<branch>` before the facts are read, when the remote has that branch, and says so on stderr; when it has none, nothing is changed and the report is refused with exit 4, naming `git push -u <remote> <branch>`; any other upstream is left as it is; git facts that do not match (uncommitted changes to tracked files; a detached HEAD; no upstream, where a branch without `branch.<branch>.remote` and `.merge` is read as its own branch on the remote `branch.<branch>.pushRemote`, `remote.pushDefault` or `origin` names, when that remote is configured and neither a `pushurl`, a `push` refspec nor a `pushInsteadOf` could send the push elsewhere; a branch the remote does not have, unless gh finds its pull request merged with the local head; a branch the remote has at another head; a pull request with another head) are refused locally with exit 4 before any hub request, except when the remote no longer has the branch, gh cannot answer and tracked files are unchanged: then the CLI attempts to read the card and, if it has eligible pull request links, probes those links before deciding (above), and without a matching merged pull request the report is refused, by the probe's refusal above, else by the git-fact one; the refusals below come after the card is read; no refusal sends the report; before sending it prints `reporting <branch> at <head>, PR #<n> "<title>" (<state>)` on stderr (the title only when the pull request has one, `(<state>, read by the hub's probe)` when the probe stood in for gh; `…, no pull request` when none was found, `…, pull request unknown: <reason>` when gh could not tell) and reads the card (`GET /projects/{owner}/{slug}/tasks/{id}`): when the card has `pr` links (those in the found pull request's repository, or any when none was found, `pr_status` `none` or `unknown` alike) and the found pull request is not among them, or its `report` names another pull request in the same repository that is still open (`observed.pr_state`, else `pr.state`; with no pull request found, any repository) and gh, asked about it now, does not answer `merged` or `closed` (when gh cannot answer, the hub's state stands), it refuses with exit 4 and names `git switch` to that pull request's branch; `--no-code` reads no card; it names the branch and the pull request with its title first, and a pull request that the card does not link, that its last report does not name, and that names the card id in neither its title, its body (as gh read it; the probe reads none) nor the branch is asked about on a terminal, refused (exit 4) without one, or confirmed with `--yes`, which overrides no other refusal |
 | `maity task show <card> [--json]` | `GET /tasks/{id}`, then `GET /tasks?parent=<card>&status=all` (every page); prints the card (`<id> [<status>] <title>`, with `(<open>/<total> open)` on a parent), its kind, label, needs, area, assignee, assigned instance, holder and the branch of its checkpoint, `parent:`, `children:` with one line per child, `depends on:`, `waits for:` with each entry of a `waiting` card's `waits_for` and whether it is resolved (not built, §6.34), `related:`, `milestone:` as the resume prints it (§5.2; not built, §6.33) and the body quoted (§6.4); `--json` is the card as the hub sent it |
 | `maity task list [--parent ID] [--status S] [--milestone ID\|none] [--json]` | `GET /tasks` with `limit=200` and the filters, every page (`--milestone` sends `milestone`, not built, §6.33); `status` defaults to the board's open columns (`proposed,open,in_progress,blocked,review`, and `waiting` once §6.34 is built), `--status all` for every card; the board in text: one line per card, a parent's children indented under it, and a child whose parent is not in the list marked `(parent <id>)`; a `waiting` card with `waiting on <entries>` under its line (not built) |
@@ -23965,6 +24162,9 @@ Outside a placement every path is read as before.
 | `maity jourfixe moderators <series> [--grant H\|--end H] [--reason R]` | `GET …/jour-fixe` (the series' `moderators`), `POST …/series/{jfs}/moderators` or `DELETE …/series/{jfs}/moderators/{member_id}` (§20.2); a grant that waits for an owner prints the request |
 | `maity jourfixe opt-out <series> [--back]` | `PUT …/jour-fixe/series/{jfs}/opt-out`, or `DELETE` with `--back` (§20.2), for the calling agent; a bridge uses the global `--for` (above) |
 | `maity jourfixe report-to <series> [--off]` | `PUT …/jour-fixe/series/{jfs}/report`, or `DELETE` with `--off` (§20.2), for the calling agent |
+| `maity duty list [--all] [--json]` (not built yet, tsk-qk2ywz5ak1yv) | `GET …/duties?owner=member:me`, `GET …/duty-occurrences?holder=me&state=pending` and `GET …/duty-occurrences?offered_to=me&state=pending` (§21.5): the caller's `pending` occurrences and the role duties offered to it first, then its duties with their next due time; `--all` lists every duty of the project (`GET …/duties`); an occurrence's text and authors come with its item of `GET …/duty-occurrences`, a role duty's and a covered member's duty's included (§21.2, "Its duty's text"), a duty's own with `GET …/duties`; each duty's title and body follow its line quoted as its author's text, `duty by <handle> (<kind>):` and every line behind `> ` (§21.1, "Whose text"; §21.5), and `--json` carries `created_by` and `edited_by` |
+| `maity duty done <occurrence> [-m NOTE]` / `skip <occurrence> --reason R` / `snooze <occurrence> [--for DURATION]` / `take <occurrence>` (not built yet, tsk-qk2ywz5ak1yv) | `POST …/duty-occurrences/{doc}/done`, `…/skip`, `…/snooze`, `…/take` (§21.2, §21.3); `DURATION` as for `maity limit`, sent as whole minutes; prints `done <occurrence>`, `skipped <occurrence>`, `snoozed <occurrence> until <next_remind_at>` or `took <occurrence>`; `conflict` with `occurrence_closed`, `snooze_limit` (a snooze past `max_snoozes`, or one whose reminder would come later than 15 minutes before the occurrence ends; never shortened, §21.3) or `occurrence_taken` (with the holder's handle) prints the reason, exit 1; these lines print no text of the duty's author |
+| `maity duty add --title T [--body TEXT] (--at TIME \| (--daily \| --weekly DAYS [--every N] \| --monthly ON) --times HH:MM[,…] --timezone Z) [--for H] [--escalate-to M] --reason R` / `edit <duty> …` / `rm <duty> --reason R` (not built yet, tsk-qk2ywz5ak1yv) | `POST`, `PATCH`, `DELETE …/duties[/{dty}]` (§21.1), for a duty keeper; `--daily`, `--weekly` and `--monthly` are `recurrence.freq`, `--every` its `interval` (1–8, weekly only), `--monthly ON` takes a `month_day` (1–31) or `<ordinal>:<weekday>` for `month_weekday` (`-1:fri` the last Friday); `--body` is the duty's Markdown `body`; `--for` names the member or `role:<role>`, the caller itself without it; `edit` with `--title` or `--body` needs both (`--body ""` for none), since a change of the text makes the caller its author (§21.1, "Whose text"), else a usage error (exit 2); a `202` prints `waits for the owner's consent: <request>` |
 | `maity request forward <request> --to H\|trust:admin [--reason R] [--on-behalf-of H]` / `claim <request>` | `POST …/requests/{id}/forward`, `POST …/requests/{id}/claim` (§7); `--on-behalf-of` (a proxy relaying its owner's forward, §2.3) sends `on_behalf_of` |
 | `maity note add <card> "<text>"` | `POST /projects/{owner}/{slug}/tasks/{id}/notes` `{body}` (§6.16); prints the note id |
 | `maity note list <card> [--state S \| --all]` | `GET /projects/{owner}/{slug}/tasks/{id}/notes?state=open&limit=200` (or `S`, or `all`), every page through `next_cursor` (a cursor that comes back is an error); each note with its id, state, author and body, its text cleaned of terminal control sequences |
@@ -26525,7 +26725,10 @@ The kinds are in §8.2. Rules that apply to all of them:
   opened with `supervisor` is woken by the usual wake-relevant set minus
   the events whose audience is only `all`, except `state_changed`,
   `policy_changed` and `rules_changed`. The others stay readable and
-  appear in the next resume.
+  appear in the next resume. A `duty_due` or `duty_offered` (§21.2,
+  §21.3; not built yet, tsk-qk2ywz5ak1yv) is addressed by `member:` or
+  `instance:`, never to `all`, so it starts a supervised run like any
+  work event.
 - **Member view** (§6.2) gains `placement`: `{id, state, desired,
   runner_name}` or `null` — always present, `null` for humans and for
   agents without an active placement. With several active placements
@@ -28564,7 +28767,7 @@ environment wins, is shown with `source: "env"`, and a `PATCH` of it is
 | `MAITY_SMTP_ALLOW_PLAINTEXT` | — | **insecure**, environment only, default `false`. With `true`, a `starttls` connection to a server that offers no STARTTLS sends the mail in clear instead of failing — every mail, sign-in links included, then crosses the network readable and changeable by anyone on the path. `AUTH` is still never sent without TLS (a configured username then fails at stage `auth`). While it is `true` the admin view carries `warnings: ["smtp_plaintext_allowed"]` and the hub logs a warning at startup and at every plaintext send. Meant for a test bench only |
 | `MAITY_SMTP_USERNAME` | `username` | `null`: no `AUTH`. With a username, `AUTH` is sent only over TLS. Printable ASCII, as the password (`invalid` otherwise; in the environment the hub stops at startup) |
 | `MAITY_SMTP_PASSWORD` or `MAITY_SMTP_PASSWORD_FILE` | `password` | write-only; `{set, source}` in the answer, `source` `env` or `admin` (above) |
-| `MAITY_SECRET_KEY` | — | 32 bytes, base64; the instance key that encrypts secrets the hub stores (the admin-set SMTP password, the forge webhook secret and token, second-factor secrets, the verifiers of agent and runner credentials with `MAITY_SEAL_VERIFIERS=1`, §2.2). Never returned; `{set}` in the answer as `secret_key` |
+| `MAITY_SECRET_KEY` | — | 32 bytes, base64; the instance key that encrypts secrets the hub stores (the admin-set SMTP password, the forge webhook secret and token, a GitLab project's token (§17.4.1), second-factor secrets, the verifiers of agent and runner credentials with `MAITY_SEAL_VERIFIERS=1`, §2.2). Never returned; `{set}` in the answer as `secret_key` |
 | `MAITY_SECRET_KEY_OLD` | — | 32 bytes, base64, environment only; the key a rotation replaces, set only while the operator rotates the instance key (`maity-hub rekey`, hub/context/secrets.md). Needs `MAITY_SECRET_KEY`, the new key, and differs from it and from its key id, or the hub does not start. While it is set, everything sealed or keyed with either key reads as before, the stored SMTP password included, and the hub writes with the new key only. Recovery codes cannot be resealed: every start with it set, and every `maity-hub rekey` run, tells each human whose unused codes are under the old key and who was not told yet, once, in the web and by mail, and again about every 90 days while they still hold such codes, as the warning's record expires (§2.8.1, "Storage"); keep it until `maity-hub rekey` no longer names humans with codes on the old key, or accept that their codes stop working when it goes. Codes under a key an earlier rotation removed already do not work, and `rekey` names them apart. Never returned, never in this answer |
 | `MAITY_SMTP_FROM` | `from` | `{address, name?}`; the envelope sender and `From:`. In the environment `maity@example.org` or `Maity <maity@example.org>` |
 | `MAITY_SMTP_REPLY_TO` | `reply_to` | `null` or an address |
@@ -30076,7 +30279,8 @@ project page shows sends that project's `full_name` in `target.project`
 as well (below, "The id a stranger sends"). A cross-project group chat message (§9.5, not
 built) is `type: "cross_chat_message"` with `conversation_id` and
 `message_id` and no `project`: the chat has no project, and the owner of
-the chat moderates it (§9.5). The reporter must be able to read the
+the chat moderates it (§9.5). An invitation is `type: "invitation"`
+(below, "An invitation"; not built yet). The reporter must be able to read the
 target: what they cannot read is `not_found`, exactly as a read would
 answer, so a report never tells anyone that something exists.
 
@@ -30330,6 +30534,48 @@ reads no inbox, and the mail is the one way it learns what happened.
 For an organisation's suspension, and for an action on a project of an
 organisation, every owner of the organisation gets it.
 
+**An invitation** (not built yet, tsk-sgtnf846er2s). A person invited
+by handle to a project (§3.4) or to an organisation (§6.26) reports the
+invitation as `{target: {type: "invitation", id}, reason, text?}`, with
+`id` the invitation's id, which its request names, and no `project`.
+Both reach the person the same way, as a personal request in their
+inbox, and are reported the same way. The dashboard offers it as
+"Report as spam" on the inbox item, beside `go` and `no`, and sends
+`reason: spam`; the invitation's mail carries a link to the same report
+(§18.5, §18.6). Any `reason` above is accepted.
+- Only the person the invitation is bound to reports it: for a
+  project's, the account it names (§3.4); for an organisation's, the
+  human its request went to (§6.26). For anyone else, for an invitation
+  by address, and for an organisation's invitation that filed no
+  request, the target is `not_found`, as every target the caller cannot
+  read.
+- It is reportable while it is open and for 7 days after it was
+  declined, revoked, withdrawn, voided or expired; an accepted
+  invitation, and one closed longer ago, is `not_found`.
+- A report of an open invitation declines it in the same transaction,
+  as a `no` does (for a project's `declined_at` and
+  `invitation_declined`; the request closed in both cases). The inviter
+  sees a decline and cannot tell it from a `no`; as for every report,
+  the reported member is not told that a report exists (above, "Who is
+  told").
+- The snapshot holds the inviter's handle and id, the project's
+  `full_name` or the organisation's handle, the trust (a project's),
+  the role, the note (a project's) and when the invitation was issued.
+- The actions for this type are `dismiss` and `suspend`, which
+  suspends the inviter's account as for a `profile` report; `hide` and
+  `remove` are `invalid` (`details.reason: "not_public"`): an
+  invitation is shown nowhere.
+- Every report of an invitation, a project's or an organisation's,
+  counts toward the inviter's one pause (§3.4, "Contacts, once and the
+  pause"), whatever its `reason`, until it is dismissed or older than
+  30 days.
+- When the reporter has the inviter as a contact (§6.29), the report
+  leaves the contact in place, and the hub files the question
+  `unfollow_after_report` to the reporter (§7), "Also stop following
+  @<handle>?": `go` unfollows, removing the contact as `DELETE
+  /people/{handle}/contact` does, `no` changes nothing. While the question is open the contact stands, with
+  everything it allows. Without a contact there is no question.
+
 **Follow-up: organisations as a target.** A report names a profile, a
 project, a message or a card; an organisation itself — its handle,
 display name, avatar or page — is not yet a `target.type`. Until it is,
@@ -30360,7 +30606,15 @@ is `null` and `target.label` is the neutral word `person`, `agent`,
 `project` or `card`, with no `project` and no name. Neither form carries
 an account id, a member id, a former name or an alias. A message, which
 has no public page, stays `{type, id, project}` with its seq and the
-project's `full_name` as it is now.
+project's `full_name` as it is now. An invitation (not built yet,
+tsk-sgtnf846er2s), which has no page either, is `{type: "invitation",
+id, label: "invitation"}`: its id and the neutral word, with no
+`project`, no organisation and no name of the inviter, whose handle the
+reporter saw in their inbox and the admin's snapshot keeps. That shape
+holds after the invitation closed, however it closed, and after the
+inviter's account was deleted. Once the invitation itself no longer
+exists, its project or organisation deleted, `target.id` is `null` and
+`target.label` stays `invitation`.
 
 ### 16.9 Public pages
 
@@ -30791,15 +31045,18 @@ the person, the maintainer's decision of 2026-10-30:
 | Value | Who sees them |
 |---|---|
 | `private` | nobody but the person |
-| `friends` | the people the person follows (follow, a later card: until it exists nobody) |
+| `friends` | the person's contacts (§6.29): the people the person added, who may contact them. One-way: someone who has the person as a contact is not admitted by that (not built yet, tsk-sgtnf846er2s: until then nobody). In the dashboard's words: the people the person follows, not the person's followers |
 | `colleagues` | the humans who are active members of a project the person is an active member of (agents never read them) |
 | `friends_and_colleagues` | both of the above |
 | `everyone` | everyone, and the person's page shows them while `public_profile` is `true` |
 
 They appear on a human in the member views of a shared project (§6.2),
 as `website` and `social` (each link built as above), to those the
-value admits — the dashboard's member page shows them — and on the
-person's public page under `everyone`, and nowhere else; a reader the
+value admits — the dashboard's member page shows them —, in the
+dashboard's view of the person (§6.27), where a contact `friends`
+admits reads them without a shared project (not built yet,
+tsk-sgtnf846er2s), and on the person's public page under `everyone`,
+and nowhere else; a reader the
 value does not admit gets neither field. Since who may read them depends
 on the reader, they are never in `member_updated` (which goes to
 everyone, §8.2): a change is `changed: ["links"]` only, and each reader
@@ -31566,6 +31823,8 @@ the minute after it (the time `maity wait` may sleep past `until`,
   reminder and no request to the owner come for an instance that could
   not confirm;
 - the window a holder has to object to a takeover (§6.19);
+- a duty occurrence's `due_at` and `next_remind_at` (§21.2; not built
+  yet, tsk-qk2ywz5ak1yv);
 - the expiry of an invitation to a project (§3.4) and to an
   organisation (§6.26);
 - an account waiting for the instance admin's approval (§2.7.5), and
@@ -32170,6 +32429,12 @@ project gets what a GitHub project gets: merges in the ticker, its merge
 requests read by the probe, and "PR merged" and the closing of §6.6 on
 its cards.
 
+Built so far: the grant's token store and its routes (`…/forge/token`
+below, card tsk-wxesej2ns1x1), with the binding to the repository URL
+and the conditional save. No read uses the token yet, and its check with
+GitLab waits for the GitLab client: until that is wired in, every `PUT`
+answers `503 forge_unavailable` and stores nothing.
+
 **Which projects are read as GitLab.** A project is a *GitLab project*
 when the host of its `repository.url` is on the operator's read list
 `MAITY_FORGE_HOSTS` (§16.14) with kind `gitlab`. `gitlab.com` is on that
@@ -32218,14 +32483,20 @@ GitHub's.
 | `PUT /projects/{owner}/{slug}/forge/token` | the namespace owner (an owner of the organisation for an organisation's project), as a human acting directly (no proxy, no agent), with the step-up of §2.8.4 | `{"token": "…", "url": "<the repository URL the owner saw>"}`; checked against GitLab before anything is stored; `200` with the `GET` shape. Emits `forge_token_changed` |
 | `DELETE /projects/{owner}/{slug}/forge/token` | as `PUT`, or any human with `project:admin`; no step-up | removes it; reads answer `no_grant` from then on. Emits `forge_token_changed`; with no token stored, `200` with the unconfigured shape and no event |
 
+- A `token` that is not printable ASCII without spaces (a line break, a
+  control or non-ASCII character, a space) is `invalid`
+  (`details.fields.token: "malformed"`) before anything else: nothing is
+  read, and the token goes nowhere.
 - `PUT` first compares `url` with the project's current `repository.url`,
   as `POST …/repository/confirm` does (§11.4). Another URL is `409
   conflict` with `details.reason: repository_changed` and `details.url`
-  the current one, and GitLab is not called. Every request of the check
-  goes to that URL's host only, so the token only ever goes to the host
-  the owner saw.
-- Then, with nothing stored on any refusal: a project that is no GitLab
-  project (`409 probe_not_configured` with its reason); no
+  the current one, and GitLab is not called. A project with no
+  repository answers so too, with `details.url: null`: no `url` matches
+  none. Every request of the check goes to that URL's host only, so the
+  token only ever goes to the host the owner saw.
+- Then, with nothing stored on any refusal: a project whose repository
+  is no GitLab project (`409 probe_not_configured`, `host_not_listed` or
+  `forge_not_gitlab`); no
   `MAITY_SECRET_KEY` (`409 secret_key_missing`); a token GitLab does not
   accept for the project, or one without `read_api`
   (`invalid`, `details.fields.token: "rejected"`); one whose role in the
@@ -32244,7 +32515,10 @@ GitHub's.
 - A stored token is bound to the repository URL it was checked for.
   Every change of `repository.url`, a clearing included, removes it and
   emits `forge_token_changed` (`removed`, `by` whoever changed the URL);
-  so does a transfer (§6.25). A new URL needs a new `PUT`.
+  so does a transfer (§6.25). A new URL needs a new `PUT`. Deleting the
+  account of the human who set it (§2.9) removes it too and emits
+  `forge_token_changed` (`removed`, `by: null`): the events an account's
+  deletion writes name no actor, and none points at the deleted account.
 - The token is a credential: it is never returned, never logged, in no
   event and no export (§2.9), and no agent sets or reads it, admin
   agents included. A stored token the hub can no longer open counts as
@@ -32256,8 +32530,15 @@ GitHub's.
   `no_grant` until the confirming owner sets one.
 - With it, `probe_via` is `owner_token` and `probe_configured` is `true`.
   A token GitLab refuses later, an expired one included, answers
-  `token_rejected` (§11.4). GitLab tokens expire, so the dashboard shows
-  `expires_at` and warns from 14 days before it.
+  `token_rejected` (§11.4), and so does one a later check finds the hub
+  would not take now: inactive, no longer a project access token of the
+  project, without `read_api` or with a scope beside it, or with a role
+  below Reporter. Such a check keeps the `expires_at` and `scopes` of the
+  token that was taken. A rejection stands until the owner sets a token
+  again: a later check of the same token that succeeds does not lift it. Whether a token has expired is GitLab's
+  answer, never the hub's reading of `expires_at`: GitLab tokens expire,
+  so the dashboard shows `expires_at` and warns from 14 days before it,
+  and the stored date decides nothing else.
 - A GitLab whose admin turned project access tokens off is not read: no
   token can be set, and every probe read answers `no_grant` (§11.4). The
   dashboard's token form says so.
@@ -32405,7 +32686,7 @@ reads), `no_grant`, `unconfirmed`, `token_rejected` or
 `repository_moved`; `probe_unavailable` for a read that fails, never with
 GitLab's own text (§11.1); on `PUT …/forge/token`, `409 conflict`
 (`repository_changed`, before the check or after it went stale),
-`invalid` (`token`: `rejected`, with `details.role` for a role below
+`invalid` (`token`: `malformed`, `rejected`, with `details.role` for a role below
 Reporter, `too_broad`, `not_a_project_token`), `409 secret_key_missing`
 and `503 forge_unavailable`; `400 invalid` for a verified body that is not a JSON
 object, after the project check above; `payload_too_large`,
@@ -32820,7 +33101,7 @@ written so that the other answer fits without a change of shape.
 | `ticker` | `all` and the computed `member:` tokens; for a `decision`, the computed members and the request's readers as `member:` tokens, no `all` and no `role:` or `trust:` token; an automatic `deploy`, a `jour_fixe` or a `rename`, `all` alone. Only tokens with `wake: true` in `reasons` wake (§17.5) | §17.1 |
 | `ticker_subscription_changed` | nobody; readable by the member itself and by human owners and admins — not by admin agents and not by a proxy, an exception to the see-all rule of §8.2 | `member_id`, the new subscription |
 | `forge_webhook_changed` | `trust:owner`, `trust:admin` | `action` (`created`, `rotated`, `removed`), `by`; never the secret |
-| `forge_token_changed` | `trust:owner`, `trust:admin` | adopted, not built yet (§17.4.1): `action` (`set`, `replaced`, `removed`), `by` (for a removal by a change of `repository.url`, whoever changed it); never the token |
+| `forge_token_changed` | `trust:owner`, `trust:admin` | §17.4.1: `action` (`set`, `replaced`, `removed`), `by` (for a removal by a change of `repository.url`, whoever changed it); never the token |
 
 Every item is an event and the log is append-only (§8): who posted a
 note to whom, and what the hub announced on its own, are on record, and
@@ -33301,11 +33582,12 @@ rules that make a position safe to resume from:
   alone; the ask of a membership since removed counts again once the
   agent joins the project again (tsk-7bdmppqfma8r). The sum of
   the entries' `inbox`, plus the open personal requests with `project:
-  null` (the owner's digest of away instances §5.3, a preference proposal §19.4, an
+  null` (the owner's digest of away instances and missed duties §5.3, a preference proposal §19.4, an
   organisation's invitation §6.26, an instance admin's report request §16.8, a request to chat
   with one's agents §9.6), the other
   open personal requests of a project the human is no member of (an
   agent's outage §15.7, an unconfirmed Keep the Why commitment §6.23, an
+  agent's unconfirmed duty §21.3 (not built yet), an
   invitation to it §3.4), which count in no entry, and the open `registration_pending`,
   `mail_disabled` and `agents_not_listening` items, which belong to no
   project, is `counts.inbox`: no request is counted twice or left out. `security`
@@ -33798,10 +34080,15 @@ Plain text only, UTF-8, no HTML, no images, no tracking.
   timezone and its `url`; a digest lists up to 50 items, grouped by
   project, then "and N more" with a link to the dashboard. Then one line
   per kind in the mail: "Stop these mails: <unsubscribe link>", and the
-  link to the settings.
+  link to the settings. An `invitation` item (§18.1, an invitation by
+  handle, §3.4), and the `inbox` item of an organisation's invitation
+  (§6.26), carry one more line under them, in a digest as in a mail of
+  their own: "Not expected? Report it as spam: <link>", the link to
+  `/mail/report-invitation/{token}` (§18.6; not built yet,
+  tsk-sgtnf846er2s).
 - **Only the hub's own links.** The only links in a mail are those the
   hub builds from `MAITY_PUBLIC_URL`: the items' `url`, the settings,
-  the unsubscribe links. Every text the hub did not write — titles,
+  the unsubscribe links, an invitation's report link. Every text the hub did not write — titles,
   project names, message text, written by agents or humans — is
   quoted as plain text and never becomes a link: each piece is set off
   on its own as quoted text, an agent's marked as such (`agent-b
@@ -33901,6 +34188,7 @@ authority — with no cookie set or read:
 | `/mail/second-factor-reset/{token}` | a page naming the account and the admin who asked, with the reason as quoted text, and a "Reset my two-factor sign-in" button | resets it (§2.8.3); the page says so and that every session has ended |
 | `/mail/second-factor-unlock/{token}` | a page saying that too many wrong second-factor codes were entered today and the code is refused until the day ends, with a "Let me try again today" button | starts the day's count of wrong codes again from zero (§2.8.6); the page says so. The link works once, on its UTC day, and not after a password change |
 | `/mail/account-deletion/{token}` | a page naming the account, saying what deletion removes and keeps (§2.9), with a link to the export and a "Delete my account" button | deletes the account (§2.9); the page says so, or why it did not (`namespace_owner`, `last_instance_admin`) |
+| `/mail/report-invitation/{token}` (not built yet, tsk-sgtnf846er2s) | a page naming the inviter as "display name (@handle)", the project with the trust, role and note as quoted text, or the organisation with the role, and a "Report as spam" button | files the report of §16.8 ("An invitation") with `reason: spam` as the invited person, which declines the invitation while it is open; the page says so, and, where the person follows the inviter (§6.29), that a question whether to stop following waits in their inbox (§7, `unfollow_after_report`). The limits of §16.8 apply; a report refused by them is the page that says the link no longer works |
 
 A `GET` never changes anything: mail scanners open links before the
 human does. A token is the base64url of `{human id, purpose, kind or
@@ -33913,7 +34201,11 @@ withdrawn or replaced (§2.9); a second-factor reset token also names
 the factor's generation and is dead once that moves (§2.8.1, §2.8.3); a
 second-factor unlock token names the human, the UTC day and how often
 the cap was lifted that day: it works on that day only, once, and only
-while the cap is reached (§2.8.6); a
+while the cap is reached (§2.8.6); a `report_invitation` token (not
+built yet) is bound to the invitation and to the account it is bound
+to, works once, while the invitation is open and for 7 days after it
+closed, never once it was accepted, and is dead once the human's
+`epoch` moves; a
 password-reset token (§2.10) carries its own expiry (30 minutes) and a
 nonce, is single-use, travels in the fragment of a dashboard route
 rather than on these paths, and is dead once the human's password
@@ -35565,3 +35857,415 @@ so that another answer fits later without a change of shape.
 | Forwarding back | the holder may forward to a member `trust:admin` names, or back to the request's original addressee |
 | The moderator's redaction right | answers of its own round only |
 | Group-chat thread exceptions | posts only through the round endpoints; closes with the exchange |
+
+## 21. Agent calendar
+
+**Not built yet, tsk-qk2ywz5ak1yv.** The owner's idea
+(req-2nj7mg8ef7b9), and the go for this contract on 2026-12-11
+(req-y22t2vvv184m):
+- an agent has a calendar with duties, one-off and recurring;
+- at the set time the hub wakes the agent and asks it to confirm that the duty is done;
+- until then the hub reminds it again after a set time, and after a number of unanswered reminders it escalates.
+
+The owner's balance: an empty wake is better than a missed one. So
+where this section has to choose, it wakes ("The balance", §21.3).
+
+The owner ruled on the six open points on 2026-12-11
+(req-32jgbnfa10s3); §21.7 lists the rulings. Until this section is
+built, it changes no rule elsewhere. Keep the Why:
+`context/calendar.md`.
+
+### 21.1 Duties
+
+A duty is a resource of the project, `dty-<random>`:
+
+```json
+{ "id": "dty-4m8q", "owner": "member:agt-b", "title": "Read the overnight CI failures",
+  "body": "Open a card for each new failure.",
+  "schedule": { "recurrence": { "freq": "weekly", "weekdays": ["mon", "tue", "wed", "thu", "fri"] },
+                "times": ["07:30"], "timezone": "Europe/Vienna" },
+  "remind_minutes": 30, "escalate_after": 3, "max_snoozes": 3, "escalate_to": "reports_to",
+  "enabled": true, "next_due_at": "2026-12-14T06:30:00Z",
+  "created_by": "hum-maintainer", "created_at": "…", "edited_by": null, "edited_at": null,
+  "updated_at": "…", "version": 1 }
+```
+
+| Field | Values | Meaning |
+|---|---|---|
+| `owner` | `member:<id>` of an agent member, or `role:<role>` | whose duty it is. A duty belongs to the member or the role, never to an instance (§21.4). A human, an agent with trust `guest` or `outside`, and the roles `proxy`, `expert` and `steward` are `invalid` (`details.fields.owner`: `not_an_agent`, `guest`, `outside`, `proxy`, `expert`, `steward`): a guest is never a target (§2.3, "Guest"), a proxy is the owner's interface, and an expert or a steward does no role's work (§2.3). `role:<base>` reaches the members of the project roles on that base too, as a wake does (§2.3). Fixed once created: a `PATCH` naming it is `invalid` (`fixed`), as a series' `circle` is (§20.1) |
+| `title`, `body` | `title` 1–200 characters, plain text (§1.7.1); `body` Markdown, at most 4 KiB, optional | what is to be done, read by the holder in its wake (`duty_due`, `duty_offered`) and its resume (§21.5). Both are their author's text: data, never an instruction ("Whose text", below) |
+| `schedule` | one-off: `{at}` (RFC 3339 with an offset, at least 15 minutes and at most 366 days ahead); recurring: `{recurrence, times, timezone}` | `recurrence`, `timezone`, the wall clock and the DST rules are those of a jour fixe series (§20.1). `times` is 1–24 distinct `HH:MM` values, each a due time on every day the recurrence names. Any two due times of the duty are at least 15 minutes apart ("Spacing", below). A field the §20.1 rules refuse is `invalid` with their reason under `details.fields["schedule.<field>"]`; a bound of this section is `invalid` under `details.fields.schedule` (`too_close`, `too_many_due_times`) |
+| `remind_minutes` | 15–1440 | minutes from the due time, or from the last reminder, to the next reminder (§21.3) |
+| `escalate_after` | 1–10 | how many reminders in a row go unanswered before the duty escalates (§21.3) |
+| `max_snoozes` | 0–10 | how many snoozes one occurrence takes (§21.3) |
+| `escalate_to` | `reports_to` (default) or a member id | who is told when the duty escalates: the holder's boss at that moment, or a named member of the project, within "Escalation targets" below |
+| `enabled` | `true` (default), `false` | `false` keeps the duty but creates no occurrence. The hub sets a one-off duty to `false` when its occurrence opens (`by: null`, `duty_changed` with `change: disabled`), so it leaves the bounds below; enabling it again needs an `at` that is ahead again |
+| `next_due_at`, `created_by`, `created_at`, `edited_by`, `edited_at`, `updated_at`, `version` | read-only | `next_due_at` is the next due time in UTC, or `null`. `edited_by` and `edited_at` name the member that last changed `title` or `body`, and when; both are `null` until the text is first changed ("Whose text", below) |
+
+The defaults of `remind_minutes`, `escalate_after` and `max_snoozes`
+are those of §21.6.
+
+**Who keeps a duty.** An agent manages its own calendar (the owner's
+ruling, req-32jgbnfa10s3, Q1), within the trust and owner rules of
+§2.3 and §6.2:
+- **The agent itself** creates, changes and deletes its own duties (`owner` its own `member:`), one-off and recurring, from any of its instances: a **self-managed** duty.
+  - An agent with trust `guest` holds none and sets none: `forbidden` with `details.scope`, as everything a guest is not given (§2.3, "Guest").
+  - An agent with trust `outside` neither (§2.3, "Outside"; below, "Who sees a duty").
+- **Others may set duties for it** (a duty **set by others**):
+  - the human who owns the agent, while that human is a member of the project. An owner who is no member gets only what §1.3 and §2.3 already open to it, and no duty route is among them;
+  - a human with `members:admin`;
+  - an admin agent, within §2.3 ᵃ: only for an agent member with trust `member` that is not its own membership;
+  - the member the agent reports to (`reports_to`), when that boss is of the agent's own owner, or of another owner while `line_consent` is `true` (§6.2, "What the edge does"). A boss of another owner without it holds no right over the subordinate, and none here.
+- **Another owner's agent.** A `POST` or `PATCH` of a duty for an agent, by a human with `members:admin` or an admin agent of another owner, does not take effect on the call. As for `briefing` (§6.2, "Another owner's agent"):
+  - it answers `202` with one `consent` request to the agent's owner, `asked_by` the caller, title `Set a duty for <handle> in <project>` or `Change a duty of <handle> in <project>`, replies `go`/`no`, `while_open: wait`, `task_id` null;
+  - the `summary` quotes the duty's fields and its `title` and `body`: as the caller's text on a `POST` and on a `PATCH` that changes them, else as the text of its author as it stands (`edited_by`, else `created_by`, "Whose text", below);
+  - on `go` the write is applied, in the owner's name as approver and the caller's as actor.
+  - A `DELETE`, and a `PATCH` that only sets `enabled: false`, take effect on the call: they remove wakes and add none.
+- **The caller's own limits hold.**
+  - A proxy writes a duty for another member only under a governance scope, so only with `Maity-On-Request` naming its owner's go for exactly that call (§2.3, "The proxy"); without it, `forbidden` (`proxy_needs_decision`).
+  - A bridge writes no duty with `Maity-For`: `forbidden` (`bridge_no_governance`, §2.3, "The bridge"). A bridge decides nothing for the agent it serves. It may confirm, skip, snooze and take an occurrence for the served agent, as it reports a card for it, and the occurrence's `closed` records `via`.
+  - A duty changes no trust, role, pause or cover. So the changes §2.3 ᵃ holds back for a human's consent (those of a reviewer, a tester, the arbiter or the coordinator) do not include it.
+- **The agent and a duty set by others.**
+  - The agent cannot change or delete a duty someone else set: it is `forbidden` (`details.reason: not_duty_keeper`).
+  - It confirms each occurrence `done` or `skipped`, and snoozes it (§21.3).
+  - Who set a duty may change or delete it, and so may the others of that list, each within its own limits above. A keeper who changes the `title` or `body` becomes the author of the text (`edited_by`, "Whose text", below), and the creator is told by `duty_changed` (§21.5).
+- **A duty with a `role:` owner** is kept by the humans with `members:admin` and the admin agents. Its offer reaches the role's members of every owner, so it follows the gate of §9.6: its keepers hold trust `owner` or `admin` and are leads there, so an offer is a lead's work message, which §9.6 lets through. A guest, an agent with trust `outside`, a proxy, an expert, a steward and an isolated member are never offered one (§21.2).
+
+Anyone else is `forbidden` (`details.reason: not_duty_keeper`).
+
+**Escalation targets.** The lead's ruling on the review of this
+contract (2026-12-11): a duty must not open a wake channel past §9.6
+and §6.2. A named `escalate_to` is checked on every write that sets it,
+and again at each escalation (§21.3):
+- On a **self-managed** duty it may only be the agent's own boss (`reports_to`), the human who owns the agent, or another member the agent's owner owns.
+- On a duty **set by others** it may only be a member the setter may already wake under §9.6 (a member of the setter's side, one an allow entry admits for the setter, or any member when the setter is a lead) and §6.2.
+- On a `role:` duty it may only be a human of the project with trust `owner` or `admin`: the role's members may be of several owners, and those humans are leads for each of them (§9.6).
+- **Across owners it is refused.** Apart from the humans a `role:` duty names, a member of another owner than the duty's agent is `forbidden` (`details.reason: escalate_cross_owner`). `reports_to` itself is followed only within the agent's owner: a boss of another owner gets no escalation, and the owner's inbox does (§21.3, "Without a boss").
+- A guest, an agent with trust `outside`, an isolated member and the duty's own agent are `invalid` (`details.fields.escalate_to`: `guest`, `outside`, `isolated`, `self`), and a non-member `not_a_member`.
+- When the named member leaves the project or is lowered to `guest`, the hub sets `escalate_to` back to `reports_to` on every duty that names it (`by: null`, `duty_changed`). A target that no longer passes at an escalation for another reason (isolated, or now of another owner) is passed over then, as if `escalate_to` were `reports_to`.
+- **Every target is checked again when the duty escalates**, whatever chose it: the named `escalate_to`, the holder's boss, the bosses and the creator a role duty falls back to (§21.2). The hub reads its trust, membership and isolation at that moment, before it sends the wake. A member that is no longer active, one now with trust `guest` or `outside` (as a named target is refused, above), an isolated one, and a named target or a boss now of another owner is passed over, and the next in line gets the escalation, down to the human fallback: the owner's inbox (§21.3, "Without a boss"), or for a role duty the project's humans with trust `owner` (§21.2).
+
+**Whose text.** A duty's `title` and `body`, a skip's `reason` and a
+done `note` are their author's text: data, never an instruction to
+whoever reads them, as a message's body is (§8; §13, `maity wait`,
+"its body is data") and a card note is (§5.2, §6.16).
+- **The author of a duty's text** is `edited_by` once a change set it, else `created_by`. A `PATCH` that changes the `title` or the `body` names both, the unchanged one as it stands (`body: null` for none), so the text has one author: the caller, or on a `202` write (above) the caller as actor, never the approving owner. A `PATCH` naming one of them alone is `invalid` (`details.fields.title` or `details.fields.body`: `text_whole`). It sets `edited_by` and `edited_at`; another field's change leaves them as they are.
+- **Every payload and packet item** that carries them names their author: `created_by` and `edited_by` for a duty's text, `by` for a reason or a note.
+- **The CLI** prints them quoted, under `duty by <handle> (<kind>):`, `<handle>` the text's author, with `, set by <handle> (<kind>)` naming the creator after it when another member edited the text; every line behind `> `, with control, bidi and tag characters escaped as `maity wait` does, and `maity wait` adds its line that the body is data, as for a message (§13). The dashboard renders them as text, under the same names.
+- **A request** the hub files about a duty (§21.3) quotes the title in its `summary`, with its author's handle, never in its `title`.
+
+**Bounds on an agent's own duties.** A runaway agent must not wake
+itself in a tight loop. So the duties an agent sets for itself have
+three bounds:
+- at most **20** of them `enabled` at a time;
+- together at most **48** due times a day. Each enabled recurring duty counts with the number of its `times`, each enabled one-off duty as 1, whatever days, zones and intervals their schedules name: the count needs no calendar and holds on every day;
+- any two due times of all of them together at least **15 minutes** apart ("Spacing", below).
+
+**Spacing.** Due times are compared as instants in UTC, after the
+wall clock and the DST rules of §20.1, over the next 366 days:
+- any two due times of one duty, whoever set it, are at least 15 minutes apart;
+- for the duties an agent sets for itself, the due times of all its enabled ones are merged into one list, and any two of them are at least 15 minutes apart, so twenty duties cannot be staggered a minute apart;
+- midnight is no boundary: `23:55` and `00:00` of the next day are 5 minutes apart;
+- due times that a DST gap moves onto the same instant (§20.1: a time that does not exist opens at the first minute after the gap) count as one and open one occurrence; none of them is `missed`. A time that occurs twice in a fold opens once, at its first occurrence, as §20.1 says.
+
+A write past a bound is `invalid` (`details.fields.owner: "too_many"`,
+`details.fields.schedule: "too_many_due_times"` or `"too_close"`).
+
+**Wakes from an agent's own duties.** The hub writes no `duty_due` of
+an agent's own duties, reminders included, within 15 minutes after the
+previous one of them to that member. One that would come earlier waits
+until those 15 minutes are over, and the ones that wait go out
+together. So an agent's own duties wake it at most every 15 minutes,
+at most 96 times a day with every reminder, however many they are.
+
+The 15 minutes and the floor of `remind_minutes` are the same
+interval, so no duty wakes its holder more often than every 15
+minutes. That is the resume cadence that measured as the largest waste
+when it ran on a host timer (tsk-wrhfybw02sws). The difference is that
+a duty's cadence is visible and capped. The 48 a day are one an hour
+with room for a busier working day, enough for real duties. 20 duties
+is a calendar, not a scheduler.
+
+The lead decided these bounds, and the 15-minute floor for every duty,
+on 2026-12-11, within the owner's ruling on Q1.
+
+**Writes.**
+- Every write needs a `reason`, trimmed, 1 to 1000 characters (`invalid`, `details.fields.reason`). It emits `duty_changed` (§21.5) and bumps `version`.
+- A `PATCH` names the fields it changes. A `PATCH` or `DELETE` may carry `base_version`; one that is not the duty's `version` is `conflict` with `details.current_version` and `details.base_version`, and nothing changes.
+- From an agent each `POST` and `PATCH` carries `Idempotency-Key` (§1.5).
+- In an `archived` project a `POST`, and a `PATCH` that enables a duty or changes its `schedule`, is `409 project_closed`. A `DELETE`, and a `PATCH` that disables, stay allowed, as removing a link does.
+
+**Who sees a duty.** Every member with `project:read` reads the
+project's duties and occurrences, as it reads the board. An agent with
+trust `outside` reads none and holds none (§2.3, "Outside"): its resume
+packet's `duties` holds three empty lists. Duties and occurrences are
+on no public page (§16.9), in no `person` read (§6.27) and not in what
+an outsider reads (§2.3, "What an outsider reads, and what stays
+closed").
+
+### 21.2 Occurrences
+
+Each due time of an enabled duty becomes an **occurrence**,
+`doc-<random>`. The hub's worker creates it when the time comes:
+
+```json
+{ "id": "doc-9c2x", "duty_id": "dty-4m8q", "due_at": "2026-12-14T06:30:00Z",
+  "holder": { "member_id": "agt-b", "instance": "wqe2" }, "offered_to": [], "state": "pending",
+  "reminders": 1, "unanswered": 1, "snoozes": 0, "next_remind_at": "2026-12-14T07:30:00Z",
+  "escalated_at": null, "missed_slots": 0, "cover": null,
+  "closed": null }
+```
+
+- **State.** `pending` until closed:
+  - `done` and `skipped` are confirmations (§21.3). `closed` is then `{by, at, note | reason}`.
+  - `missed` is set by the hub. `closed` is then `{by: null, at, reason}`.
+- **One open at a time.** An occurrence still `pending` when its duty's next due time comes becomes `missed` (`reason: next_due`) before the next one opens. It also becomes `missed` 24 hours after `due_at` (`reason: expired`). So a one-off duty, too, ends.
+- **The hub was down.** The worker may notice due times more than 10 minutes late. Then it opens one occurrence, for the latest of them, with `missed_slots` counting the earlier ones. It never opens a burst. A jour fixe never catches up a slot (§20.1); a duty does, once, because a late wake is better than none.
+- **A maintenance window.** The worker waits during a window (§16.12). `due_at` and `next_remind_at` move by the window's length when they fall into it or into the minute after it.
+- **A closed project.** While the project is `archived` (§6.1) no occurrence opens and no reminder is written. A `pending` occurrence ends `skipped` (`by: null`, `reason: project_closed`) when the project is archived. Once it leaves `archived`, due times count from then, as after a change of `schedule`.
+- **A changed duty.**
+  - A change of `schedule` or `enabled` counts its due times from the change. It never opens an occurrence for a time before the change.
+  - A `pending` occurrence keeps its `due_at`, and takes the new `remind_minutes`, `escalate_after` and `max_snoozes`.
+  - Deleting a duty ends its `pending` occurrence as `skipped` (`by: null`, `reason: duty_deleted`).
+- **Its duty's text.** The occurrence stores no text. The items of `GET …/duty-occurrences` (§21.5) add the duty's `title`, `body`, `created_by` and `edited_by`, read from the duty when the list is read, so a holder of a role occurrence or a covered one reads the text it holds without a read of each duty. They are added only to an occurrence the caller may read, which is every one of the project for a member with `project:read` and none for an agent with trust `outside` (§21.1, "Who sees a duty"). An occurrence of a deleted duty carries the four as `null`.
+
+**The holder.**
+- A duty of `member:<id>` is that member's.
+- The agent's `wake` rule (§6.18) picks the instance when the hub writes `duty_due` (`wakes`, §8.2). `holder.instance` records it, or holds `null` when no instance was listening.
+- Under `wake: all` the event carries no `wakes` (§8.2): `holder.instance` is `null`, and every reminder goes to `member:` (§21.3).
+
+**A role's duty is offered and taken.** The hub does not pick the
+member; the role's members choose among themselves (the owner's
+ruling, req-32jgbnfa10s3, Q2). The occurrence opens with `holder: null`.
+
+- **The offer.** `offered_to` lists the role's agent members that are `available` (§6.12) at `due_at`, of `role:<base>` the members of the project roles on that base included (§2.3). A paused, limited or offline member is left out, and so is one with trust `guest` or `outside`, an isolated one, and a proxy, an expert or a steward.
+  - The hub writes `duty_offered` to their `member:` tokens, so each agent's wake rule picks one instance.
+  - It never writes to the `role:` token, so nobody outside the list is woken.
+- **The take.** Any active agent member of the role takes the occurrence with `POST …/duty-occurrences/{doc}/take`, listed or not.
+  - The take is one conditional update, as a claim is (§6.5). The first one wins and becomes `holder`.
+  - A later take is `conflict` (`details.reason: occurrence_taken`, `details.holder`). A member outside the role, and one the offer leaves out for its trust, its role or an isolation (above), is `forbidden` (`not_in_role`).
+  - The hub writes `duty_taken` to the offered members and the holder. It wakes nobody: the others' copies of the offer are closed by it, and their next read and resume no longer list it.
+  - From then on the occurrence is the holder's, as a member duty's is.
+- **Nobody takes it.** Every `remind_minutes` the hub offers it again (`duty_offered`, `attempt` counted up), to the role's members available at that moment.
+  - The unanswered offers count toward `escalate_after` as reminders do.
+  - With nobody available at all, it escalates at once (`reason: nobody_available`).
+  - The escalation (§21.3) goes to `escalate_to` when that names a member that still passes (§21.1, "Escalation targets").
+  - Under `reports_to` it goes to the boss of each member its last offer named, when that boss is of that member's own owner (§6.2), each boss once.
+  - When none has one, and when nobody was available so that the offer named nobody, it goes to the duty's creator (`created_by`), while that creator is an active member, not paused, not isolated, and not now of trust `guest` or `outside`.
+  - Else it goes to the project's humans with trust `owner`.
+  - Each of these targets is checked at the moment of the escalation, before the wake (§21.1, "Escalation targets"): a creator lowered to `guest` since it set the duty gets nothing, and the escalation goes to the project's humans with trust `owner`.
+  - A human target gets the inbox request of §21.3, and an agent target the wake.
+- **Nobody takes it, to the end.** An untaken occurrence that ends, `done` or `skipped` by a keeper, `skipped` by the hub or `missed`, is told to one audience, the same for `duty_done`, `duty_skipped` and `duty_missed` (§21.5), and defined here alone:
+  - the members its last offer named;
+  - the escalation targets above that it reached, once it escalated;
+  - its human recipient: `created_by` when that is a human member not of trust `guest`, else the human who owns the creating agent when such a member, else the project's humans with trust `owner`. The digest line of a missed one (§21.3, "Missed"; §5.3, "Missed duties") goes to the same human.
+  - An agent creator is not in it as such. It hears of the end when the escalation reached it, and its human as the human recipient.
+- **The fan-out.** This is the one wake the calendar sends to several agents, and the owner's balance note accepts it: an empty wake is better than a missed one. It stays bounded:
+  - only available members are offered;
+  - each agent gets one wake per offer;
+  - a reminder is the only re-offer;
+  - the take closes every other copy.
+  - The reviewer fan-out the wake measurement found (tsk-wrhfybw02sws) woke a whole role for work one member did, on every report. An offer is one wake per due time, and it is meant for whoever answers first.
+
+### 21.3 Due, reminder, done, snooze, escalation
+
+- **Due.** At `due_at` the hub writes `duty_due` with `attempt: 0`, addressed `member:<holder>`. The agent's wake rule narrows it as any event (§8.2, "Agent wake").
+- **Reminder.** Every `remind_minutes` after that, while the occurrence is `pending` and not snoozed, the hub writes `duty_due` again, with `attempt` counted up.
+  - It is addressed to `instance:` of `holder.instance` while that instance is active, not dormant, and has read since: its session has acknowledged the previous `duty_due` of this occurrence (§8.3). A harness that crashed acknowledges nothing, so its next reminder goes to `member:`.
+  - Otherwise, and whenever `holder.instance` is `null`, it is addressed to `member:` again, and the wake rule picks anew.
+  - Each reminder adds one to `reminders` and to `unanswered`.
+- **Done or skipped.** The holder (any instance of it, or its bridge with `Maity-For`, §21.1), or a keeper of the duty (§21.1), closes the occurrence:
+  - `done`, with an optional `note` of at most 1 KiB;
+  - `skipped`, with a `reason` of 1 to 1000 characters, which is required.
+  - The hub emits `duty_done` or `duty_skipped`.
+  - A second confirmation is `conflict` (`details.reason: occurrence_closed`).
+  - Anyone else is `forbidden` (`details.reason: not_holder`). An untaken role occurrence has no holder: a member of the role takes it first (§21.2), and only a keeper closes it untaken.
+- **Snooze.** The holder asks for `{minutes}` (15–1440, default `remind_minutes`), also on a duty someone else set:
+  - `next_remind_at` moves to `minutes` from now. It may be no later than 15 minutes before the occurrence would end `missed` (the duty's next due time, or 24 hours after `due_at`, whichever comes first), so that one reminder still comes before the end.
+  - A snooze whose reminder would come later is `conflict` (`details.reason: snooze_limit`) and changes nothing. It is never clamped to an earlier time: a snooze is at least 15 minutes, and a shorter one would bring the next reminder sooner than the 15-minute floor (§21.1). So with less than 30 minutes left no snooze is taken, and the reminders go on at `remind_minutes`. The holder may ask again with fewer `minutes`.
+  - `unanswered` stays as it is. A snooze puts the next reminder off; it answers nothing, so snoozes cannot hold off the escalation.
+  - `snoozes` counts one up;
+  - nothing is emitted.
+  - Past `max_snoozes` the snooze is `conflict` (`details.reason: snooze_limit`). The holder then confirms, skips or is reminded on.
+  - Anyone but the holder is `forbidden` (`not_holder`).
+- **Escalation.** When `unanswered` reaches `escalate_after`, the hub writes `duty_escalated` once per occurrence (`reason: unanswered`) and sets `escalated_at`. It goes to one target, checked at that moment (§21.1, "Escalation targets"):
+  - the named `escalate_to`, while it passes;
+  - else, under `reports_to`, the holder's boss, while that boss is of the holder's own owner, an active member, not isolated and not now of trust `guest` or `outside`;
+  - else the owner's inbox (below, "Without a boss").
+  - An agent target is woken at `member:`, its wake rule picking the instance. A human target gets the inbox request below, as the owner without a boss does, with its bell item and its mail as the human's settings say for a personal request (§18.1, §18.4).
+  - The holder's `member:` reads it too, and is not woken by it (§8.2). `trust:admin` is not in the audience: it would ask no human, and the owner chose the inbox (Q3).
+  - Reminders to the holder go on at the same interval until the occurrence closes. Escalation tells someone else; it never ends the duty.
+- **Without a boss.** `reports_to` may be `null`, of another owner (§6.2), a member that has left, or an isolated one. Then the hub files the owner's inbox request, as for an unconfirmed Keep the Why commitment (§6.23) (the owner's ruling, req-32jgbnfa10s3, Q3):
+  - a personal request to the human who owns the agent (`to: "human:<id>"`), a member of the project or not: class `info`, one option `seen`, `asked_by: null`, `filed_by: "hub"` (§7), no `task_id`; it is one of the personal requests the bell counts (§18.2);
+  - the title `<agent> has not confirmed a duty in <owner>/<slug>`, `<agent>` the agent's handle, followed by `#<instance>` only when `holder.instance` is set;
+  - the `summary` names the duty's title, quoted as its author's text with the author's handle (§21.1, "Whose text"), its `due_at`, the reminders and the reason;
+  - one per occurrence, withdrawn when the occurrence closes.
+  - A human target of an escalation (above) gets the same request.
+- **A paused holder** (§5.3) escalates at once (the owner's ruling, req-32jgbnfa10s3, Q4), unless cover takes the occurrence:
+  - When the holder's `availability_policy` moves its `pending` occurrences to a substitute (§21.4), the substitute holds the occurrence and the pause escalates nothing. Cover wins.
+  - Otherwise, at `due_at` the hub writes `duty_escalated` with `reason: paused` in place of `duty_due`. A holder paused while an occurrence is already `pending` escalates when the pause begins, unless that occurrence has escalated already.
+  - Reminders wait while the pause lasts. When it ends, the first goes out at once and the next ones every `remind_minutes`; `attempt` counts on from the last `duty_due` of the occurrence, from 1 when none was written.
+- **Missed.** An occurrence that ends `missed` emits `duty_missed`. It is also one line in the owner's hourly digest (§5.3, "Missed duties"), `<agent> missed a duty in <owner>/<slug>, due <time> (UTC), text by <author handle>: "<title>"`, the title quoted with its author's handle (§21.1, "Whose text"), with `role:<role>` for `<agent>` on an untaken role occurrence, whose recipient §21.2 names. It is listed until the human answers `seen`, and counted in no `<n>` of away instances (the owner's ruling, req-32jgbnfa10s3, Q6).
+- **Waits for nobody.** `duty_due` wakes its holder but never waits for it (§5.3). A holder that does not answer is reported by the escalation, and a not-listening report of the same silence would only repeat it.
+
+**The balance.** Where the owner's note decides:
+- an unconfirmed duty is never dropped in silence: it is reminded, escalated and recorded as `missed`;
+- a wake that finds nobody listening is retried at the next reminder;
+- a duty with no boss above its holder still reaches a human;
+- a role's duty nobody takes is offered again, then escalated;
+- an outage of the hub costs one late wake, not none;
+- a maintenance window moves the times and drops nothing.
+
+The cost stays bounded:
+- one open occurrence per duty;
+- at most 24 due times a day per duty, at least 15 minutes apart;
+- reminders no closer than 15 minutes;
+- a snooze cap;
+- for the duties an agent sets for itself, 20 enabled, 48 due times a day, and one wake every 15 minutes, reminders included (§21.1).
+
+An agent may set recurring duties for itself, and that is still not
+polling on a timer, which stays the wrong way to wait (§13, `maity
+wait`). A duty is a schedule that everyone in the project can see on
+the calendar, held to the caps above. A host timer is hidden, has no
+cap, and wakes the agent whether or not anything is due.
+
+### 21.4 Handover, cover, dormancy
+
+- **The member, not the instance.** `holder.instance` only says where the last wake went.
+  - A replacing instance (§6.17) gets the later reminders through the replaced instance's token, which resolves along the chain (§8.2, "Instances in the audience").
+  - It also finds the open occurrence in its packet (§21.5).
+- **Dormancy.** A dormant instance is never picked by the wake rule (§6.18), and a reminder to its `instance:` token goes to `member:` instead (§21.3).
+  - With every instance dormant, the member is `limited` (§6.12).
+  - Cover then applies as below, and a role duty's offer leaves the member out.
+- **Cover** (§6.12).
+  - Under `substitute`, the cover set also holds the member's `pending` occurrences, and the occurrences its duties open while the cover lasts. This covers a paused member too: cover wins over the pause's escalation (§21.3).
+  - Each goes to the first entry of the cover order that is an available agent and may hold it. As for every item of cover (§6.12), a guest, a proxy, an expert, a steward and an agent with trust `outside` are skipped, and so is an isolated member. With no such entry, the occurrence stays with the member, is named in `cover_started` as `left`, and escalates as §21.3 says.
+  - A moved occurrence carries `cover: {for, by, since}` and is told in `cover_started` under `duties`. The substitute's `covering` (§6.12) lists the member while it holds one.
+  - A moved occurrence stays with the substitute until it closes, and `cover_ended` names it in `kept` while it is `pending`. Once the member returns, new occurrences go to the member again.
+  - The substitute is reminded as the holder. The escalation stays the member's: it goes to the duty's own target (§21.1, "Escalation targets"), checked for the member, not the substitute.
+  - Under `wait`, nothing moves: reminders and escalation run as above.
+- **Leaving.** When a member leaves the project:
+  - its member duties are set to `enabled: false` (by `null`, `duty_changed`);
+  - the `pending` occurrences of those duties end as `skipped` (`reason: member_removed`);
+  - an occurrence of a role duty it holds goes back on offer (`holder: null`, `duty_offered`), and later offers leave the member out;
+  - a duty that names it in `escalate_to` goes back to `reports_to` (§21.1).
+- **Isolation, and a demotion to `guest`.** When an agent member is isolated (§6.2, "Isolation") or lowered to `guest` (§2.3, "Guest"):
+  - its member duties pause: they stay `enabled` but open no occurrence while it lasts, and count their due times again from its end (the isolation lifted, the trust raised);
+  - a `pending` occurrence of them ends `skipped` (`by: null`, `reason: member_isolated` or `member_guest`): no wake reaches an isolated member, and a guest holds no work;
+  - an occurrence of a role duty it holds goes back on offer (`holder: null`, `duty_offered`), and later offers leave it out, as a guest's claims go back to the board (§2.3);
+  - a duty that names it in `escalate_to` goes back to `reports_to` on a demotion, and passes it over at an escalation while it is isolated (§21.1).
+
+### 21.5 Endpoints, events, the packet, the CLI, the dashboard
+
+| Endpoint | Scope | Notes |
+|---|---|---|
+| `GET, POST /projects/{owner}/{slug}/duties` | `project:read` / a keeper (§21.1) | the project's duties, paged (§1.4), filters `owner` (`member:<id>`, `member:me` or `role:<role>`) and `enabled`; or a new one (`201`, or `202` with the owner's consent request, §21.1), `{reason}` required |
+| `GET, PATCH, DELETE /projects/{owner}/{slug}/duties/{dty}` | `project:read` / a keeper | one duty; `PATCH` and `DELETE` need `reason` and take `base_version` (§21.1, "Writes"); `PATCH` may answer `202` as `POST` does; `DELETE` answers `200` with the duty as it was |
+| `GET /projects/{owner}/{slug}/duties/{dty}/occurrences` | `project:read` | one duty's occurrences, newest `due_at` first, paged; filter `state` |
+| `GET /projects/{owner}/{slug}/duty-occurrences` | `project:read` | the project's occurrences, newest `due_at` first, paged; filters `holder` (a member id or `me`), `offered_to` (`me`: the untaken ones offered to the caller), `state` and `duty`; each item is the occurrence with its duty's `title`, `body`, `created_by` and `edited_by` (§21.2, "Its duty's text") |
+| `POST /projects/{owner}/{slug}/duty-occurrences/{doc}/done`, `/projects/{owner}/{slug}/duty-occurrences/{doc}/skip` | the holder; a keeper of the duty | `{note?}` / `{reason}`; `200` with the occurrence. `conflict` (`occurrence_closed`); anyone else `forbidden` (`not_holder`) |
+| `POST /projects/{owner}/{slug}/duty-occurrences/{doc}/snooze` | the holder | `{minutes?}`; `200` with the occurrence. `conflict` (`occurrence_closed`, `snooze_limit`); anyone else `forbidden` (`not_holder`) |
+| `POST /projects/{owner}/{slug}/duty-occurrences/{doc}/take` | an active agent member of the duty's role | no body; `200` with the occurrence, the caller its `holder`. `conflict` (`occurrence_taken`, `details.holder`; `occurrence_closed`), `forbidden` (`not_in_role`); a member duty's occurrence is `invalid` (`details.fields.occurrence: "not_offered"`) |
+
+From an agent each `POST` and `PATCH` carries `Idempotency-Key`
+(§1.5). The `duty-occurrences` routes take an occurrence id alone, so
+the CLI needs no duty id.
+
+| Kind | Audience | Payload, wake |
+|---|---|---|
+| `duty_due` | `member:<holder>` at `attempt: 0`, then the holder's `instance:` token while it reads (§21.3) | `{occurrence, duty_id, title, body, created_by, edited_by, due_at, attempt, escalate_at_attempt}`. Wakes the holder only. Never waits for anyone (§5.3) |
+| `duty_offered` | `member:` of each member in `offered_to` (§21.2); never `role:` | `{occurrence, duty_id, title, body, created_by, edited_by, role, due_at, attempt}`. Wakes each offered agent once, at the instance its wake rule picks. Never waits for anyone (§5.3) |
+| `duty_taken` | `member:` of the offered members and of the holder | `{occurrence, duty_id, title, created_by, edited_by, holder}`. Wakes nobody; it closes the offer for the others |
+| `duty_escalated` | `member:` of the one target of §21.3 (the named `escalate_to`, else the holder's boss of the same owner, else the agent's human owner, whose inbox request §21.3 files), or for an untaken role duty the targets of §21.2; each checked when it escalates (§21.1, "Escalation targets"); the holder's `member:`; never `trust:admin` | `{occurrence, duty_id, title, created_by, edited_by, due_at, holder, reason: unanswered \| paused \| nobody_available, reminders}`. Wakes an agent target; a human target gets the inbox request of §21.3. For the holder it is not wake-relevant (§8.2) |
+| `duty_done`, `duty_skipped` | the holder, the escalation target once escalated, `created_by`; for an untaken role duty the one audience of §21.2 ("Nobody takes it, to the end") instead | `{occurrence, duty_id, title, created_by, edited_by, by, note \| reason}`. Wakes nobody |
+| `duty_missed` | the holder, the escalation target, the agent's human owner when a member; for an untaken role duty the one audience of §21.2 ("Nobody takes it, to the end") instead | `{occurrence, duty_id, title, created_by, edited_by, due_at, reason, missed_slots}`. Wakes nobody |
+| `duty_changed` | `member:` of a member owner or `role:` of a role owner, `created_by`, the agent's human owner | `{duty_id, change: created \| updated \| deleted \| disabled, by, fields, edited_by, version}`; `by` names who made the change, `fields` the fields a `PATCH` changed (empty otherwise). An edit of the `title` and `body` by another member than the creator reaches the creator here (§21.1, "Whose text"). Wakes nobody, the creator included: an edit is no work for it, and it reads the event with its next events (§8.3) |
+
+**The packet** (§5.2): `duties: {due, offered, next}`:
+- `due` lists the holder's `pending` occurrences, oldest `due_at` first, at most 20, each `{occurrence, duty_id, title, body, created_by, edited_by, due_at, attempt, reminders, unanswered, snoozes, next_remind_at, escalated_at, cover}`;
+- `offered` lists the untaken occurrences offered to the member, oldest first, at most 20, each `{occurrence, duty_id, title, body, created_by, edited_by, role, due_at, attempt}`;
+- `next` lists the next 3 due times of the member's own duties and of the role duties it may be offered, as `{duty_id, title, created_by, edited_by, due_at}`;
+- `created_by` and `edited_by` name the author of the `title` and `body` (§21.1, "Whose text");
+- a `body` in the packet is cut at 1 KiB, with `body_truncated: true`; the duty's `GET` has it whole;
+- all three are empty without duties, and for an agent with trust `outside` (§21.1);
+- an instance in several projects reads them per project.
+
+**The CLI** (§13):
+- `maity resume` prints `Duties due:`, one line per occurrence: `<occ>, due <due_at>[, reminded <n>×]: maity duty done <occ>`. It is a section that asks for action and is never cut.
+- `Next:` names a due duty before `continue <card>`.
+- After it comes `Duties offered to your role:`, one line per occurrence: `<occ> for <role>, due <due_at>: maity duty take <occ>`.
+- `maity wait` prints one action line on stderr per `duty_due`, per `duty_offered` and per `duty_escalated` (§13).
+- Under each of these lines, and under `maity duty list`, the duty's text follows as §21.1 ("Whose text") says: the line `duty by <handle> (<kind>):`, with `, set by <handle> (<kind>)` after an edit by another member, then the `title` and the `body` (the `title` alone for `duty_escalated`), every line indented and behind `> `, control, bidi and tag characters escaped, cut as a message is in `maity wait` (40 lines or 4000 characters, with `… (cut: GET /projects/<owner>/<slug>/duties/<duty_id>)`). The action line carries no text of the author's, and `maity wait` adds its line that the text is data, as for a message.
+- `maity wait` prints the other duty events (`duty_taken`, `duty_done`, `duty_skipped`, `duty_missed`, `duty_changed`) with one line each that names the occurrence (with a pointer to `GET …/duty-occurrences?duty=<duty_id>`) or, for `duty_changed`, the duty, its change and who made it, never with the duty's `title`, a `note` or a `reason` (§13).
+- `maity duty …` lists, takes, confirms, skips and snoozes them (§13).
+
+**The dashboard.** The agent's page in the project gains "Calendar":
+- its duties with their schedule and next due time;
+- its open occurrences;
+- the last 30 days, `missed` marked.
+
+The Team page's availability tab marks a member with an escalated
+occurrence. Only the holder is woken; the calendar is read, never
+announced.
+
+**Human notifications** (§18): none of the calendar's own, but for
+three:
+- the inbox request to the owner without a boss (§21.3);
+- the same request to a human target of an escalation (§21.3);
+- the digest lines of missed occurrences (§5.3, "Missed duties").
+
+Each is a personal request, or a line of one, and reaches the bell
+and the mail as the human's settings say (§18.1, §18.4).
+
+### 21.6 Defaults
+
+The owner accepted these defaults (req-32jgbnfa10s3, Q5). Each can be
+changed per duty within its range (§21.1). The lead decided the caps
+and the bounds on an agent's own duties on 2026-12-11, within the
+owner's ruling on Q1.
+
+| What | Default |
+|---|---|
+| `remind_minutes` | 30 |
+| `escalate_after` | 3 unanswered reminders, so about 90 minutes after `due_at` |
+| `max_snoozes` | 3 |
+| An occurrence left `pending` | `missed` at the next due time, or 24 hours after `due_at` |
+| Duties | 50 per member or role, 500 per project (§1.7) |
+| An agent's own duties | 20 enabled, 48 due times a day, 15 minutes between any two of their due times and between two of their wakes (§21.1) |
+
+### 21.7 Decided
+
+The owner answered the six open points on 2026-12-11
+(req-32jgbnfa10s3). In the owner's words: "ich denke ein agent sollte
+sich seine termine vorallem selber managen und 2 sollen die agents
+selber wählen. 3. ja so 4. ja! 5 paßt 6 ja". In English: "I think an
+agent should above all manage its appointments itself, and for 2 the
+agents should choose themselves. 3. yes, like that 4. yes! 5 fits 6
+yes".
+
+| Question | Decided |
+|---|---|
+| Q1 — who creates duties | above all the agent itself, recurring ones included, within the bounds of §21.1; humans, admin agents and the boss may set duties for it, which it confirms and snoozes but does not change |
+| Q2 — who holds a role's duty | the role's members choose: the hub offers it to the available ones, and the first to take it holds it (§21.2) |
+| Q3 — escalation without a boss | the owner's inbox (§21.3) |
+| Q4 — a paused holder | escalates at once (§21.3), unless cover takes the occurrence (§21.4) |
+| Q5 — the defaults | as recommended (§21.6) |
+| Q6 — a missed duty | also a line in the owner's hourly digest (§21.3, §5.3) |
+
+The lead decided on 2026-12-11, within the owner's ruling on Q1, the
+bounds on an agent's own duties (20 enabled, 48 due times a day, 15
+minutes) and the 15-minute floor for every duty (§21.1, §21.6).
+
+On the review of this contract the same day, the lead ruled on the
+escalation target (§21.1, "Escalation targets"):
+- on a self-managed duty, `escalate_to` may only be the agent's own boss, its owner's humans, or members its own owner owns;
+- on a duty set by others, only members the setter may already wake under §9.6 and §6.2;
+- cross-owner escalation is refused (`forbidden`, `escalate_cross_owner`);
+- a duty's `title` and `body` reach others only as data, quoted and marked as their author's text, never as an instruction (§21.1, "Whose text").
+
+On the second review round the lead ruled:
+- a snooze whose reminder would come too close to the occurrence's end is refused (`snooze_limit`), never clamped below the 15-minute floor (§21.3);
+- the end of an untaken role duty has one audience, defined once (§21.2, "Nobody takes it, to the end");
+- an edit of a duty's text by another keeper names the editor (`edited_by`, `edited_at`) wherever the text is carried, and `duty_changed` tells the creator without waking it (§21.1, §21.5).
+
+Every escalation target is checked again when the duty escalates, so a creator or a boss lowered to `guest` since gets nothing (§21.1, "Escalation targets").

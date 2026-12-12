@@ -27,6 +27,7 @@ from maity_hub import (
     contract_text,
     forge,
     forge_access,
+    forge_project_tokens,
     handles,
     idempotency,
     images,
@@ -48,6 +49,7 @@ from maity_hub import (
     releases,
     restricted,
     rules,
+    seats,
     setup_cards,
     start_tabs,
     ticker,
@@ -102,6 +104,7 @@ class PolicyIn(Strict):
     max_placements: int | None = None
     coordinator: str | None = None
     coordinator_substitute: str | None = None
+    review_lead: str | None = None
     on_runner_revoke: str | None = None
     badge: str | None = None
     subtasks: str | None = None
@@ -816,6 +819,21 @@ def _apply_policy(
         if stand_in is not None and _agent_role(conn, project_id, stand_in) != "admin":
             errors["policy.coordinator_substitute"] = "not_an_agent_admin"
         proposed["coordinator_substitute"] = stand_in
+    if "review_lead" in change.model_fields_set:
+        # `seats.may_lead_review`, the one rule: an active reviewing agent with trust owner,
+        # admin or member, never outside or guest; `null` unsets it (§6.1).
+        lead = change.review_lead
+        if lead is not None and not seats.may_lead_review(
+            conn.execute(
+                select(t.membership).where(
+                    t.membership.c.project_id == project_id,
+                    t.membership.c.agent_id == lead,
+                    t.membership.c.active.is_(True),
+                )
+            ).first()
+        ):
+            errors["policy.review_lead"] = "not_a_reviewer_agent"
+        proposed["review_lead"] = lead
     if errors:
         if ceiling_hit:  # §6.31: the ceiling in effect beside the field
             raise ceilings.above_ceiling(errors, ceiling_hit[0])
@@ -1537,6 +1555,8 @@ def patch_project(
                 # repository's are read afresh.
                 images.forget_forge(conn, project.id)
                 wakeups.forget_repository_everywhere(conn, project.id)
+                # A GitLab token is bound to the URL it was checked for (§17.4.1).
+                forge_project_tokens.unbind(conn, project.id, actor, mine.principal_id)
             # whether the probe can observe it changed
             releases.recheck(conn, project.id, reader_of(request))
         if state_changes:

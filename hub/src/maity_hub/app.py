@@ -31,6 +31,7 @@ from maity_hub import (
     forge,
     forge_access,
     handles,
+    idempotency,
     images,
     invitations,  # also registers the proposal of an invitation by handle (§3.4)
     join_line,
@@ -105,6 +106,7 @@ from maity_hub.routes import (
     device_codes,
     email_sign_in,
     forge_links,
+    forge_token,
     forge_webhook,
     joins,
     jour_fixe,
@@ -502,6 +504,9 @@ def create_app(
         # A known source's fingerprint goes after 30 days, sign-ins or not (§2.1).
         sources_worker = known_sources.Worker(engine)
         sources_worker.start()
+        # An expired Idempotency-Key goes once an hour, not on every write (§1.5).
+        keys_worker = idempotency.Worker(engine)
+        keys_worker.start()
         # An organisation's invitation expires without anybody calling (docs/api.md §6.26).
         invitations_worker = org_invitations.Worker(engine)
         invitations_worker.start()
@@ -561,6 +566,7 @@ def create_app(
         jour_fixe_clock.stop()
         reports_worker.stop()
         sources_worker.stop()
+        keys_worker.stop()
         invitations_worker.stop()
         handle_invitations_worker.stop()
         registrations_worker.stop()
@@ -664,6 +670,7 @@ def create_app(
     app.include_router(preferences.router, prefix=prefix)
     app.include_router(jour_fixe.router, prefix=prefix)
     app.include_router(forge_webhook.router, prefix=prefix)
+    app.include_router(forge_token.router, prefix=prefix)
     app.include_router(joins.page_router)  # /join/{token}, before the app shell
     app.include_router(runners.page_router)  # /r/{token}, likewise
     app.include_router(email_sign_in.router, prefix=prefix)

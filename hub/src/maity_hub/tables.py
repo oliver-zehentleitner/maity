@@ -750,6 +750,8 @@ project = Table(
     # alone (§6.1, §6.12).
     Column("coordinator", String(ID + 8), nullable=False, server_default="trust:admin"),
     Column("coordinator_substitute", String(ID)),
+    # The agent reviewer work is meant to wake first (§6.1, §6.12); NULL: unset.
+    Column("review_lead", String(ID)),
     # What revoking a runner does to its agents here: keep, stop or inherit (§6.1, §15.3).
     Column("on_runner_revoke", String(16), nullable=False, server_default="inherit"),
     # What a human set for the Keep the Why commitment (NULL: nobody did) and whether a
@@ -3277,6 +3279,29 @@ forge_token = Table(
     Column("status", String(16), nullable=False),  # active, rejected
     Column("set_at", UtcDateTime, nullable=False),
     Column("checked_at", UtcDateTime, nullable=False),
+    **MYSQL_TABLE,
+)
+
+# A GitLab project's access token, set by its namespace owner (docs/api.md §17.4.1): one per
+# project, bound to the repository URL it was checked for (`url`), sealed with
+# MAITY_SECRET_KEY (`secretbox`), never in an answer, an event or the export. `expires_at` and
+# `scopes` as GitLab named them at the last check; `last_result` `ok` or `rejected`.
+forge_project_token = Table(
+    "forge_project_token",
+    metadata,
+    _ref("project_id", "project.id", primary_key=True),
+    Column("url", String(2048), nullable=False),
+    Column("token_sealed", LargeBinary, nullable=False),
+    _ref("set_by", "human.id", nullable=False),
+    Column("set_at", UtcDateTime, nullable=False),
+    # A random value written by every save: names the stored token apart from any other, so a
+    # later check's answer lands only on the token it asked about (rekey leaves it alone).
+    Column("generation", String(32), nullable=False),
+    Column("checked_at", UtcDateTime, nullable=False),
+    Column("expires_at", Date),
+    Column("scopes", JSON_VALUE, nullable=False),
+    Column("last_result", String(16), nullable=False),
+    Index("ix_forge_project_token_set_by", "set_by"),
     **MYSQL_TABLE,
 )
 
