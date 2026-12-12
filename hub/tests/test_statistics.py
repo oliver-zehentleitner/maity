@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator
 from datetime import UTC, datetime, time, timedelta
 from typing import Any
 
@@ -16,13 +15,6 @@ from tests.conftest import ClientFactory
 from tests.test_tasks import _report, task
 
 PATH = "/admin/statistics"
-
-
-@pytest.fixture(autouse=True)
-def _fresh_cache() -> Iterator[None]:
-    statistics.CACHE.clear()
-    yield
-    statistics.CACHE.clear()
 
 
 @pytest.fixture
