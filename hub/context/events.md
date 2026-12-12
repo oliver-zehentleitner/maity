@@ -241,6 +241,55 @@ under the contract of one instance in several projects (§5.3). The reason
 above holds for that row: an episode belongs to one session in one project and
 ends with it.
 
+**Updated 2026-12-11 (tsk-j8fccggzb6ev):** `events_at` is no longer written by every call for
+events but at most once every `SEEN_EVERY`, and the check counts the 10 minutes from
+`seen.latest_call` of it ("A session's call for events is written at most once a minute", below).
+The fallback to `started_at` and what a resume counts for hold as described above; the resume's
+own `events_at` is read the same way, a minute later.
+
+## A session's call for events is written at most once a minute, and the check counts from the latest call it may stand for
+
+**Id:** 100b68a5-fb54-49a9-befc-fcb5b2cef5ac
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** owner decision req-x9xagndv1a6m, 2026-12-11 (the §5.3 sentence adopted); card tsk-j8fccggzb6ev, part (b), from the analysis on tsk-xgtzhy14nz2b and the owner's decision req-460mg43h0j6r (2026-12-11), as relayed by the project's lead; implementation session, 2026-12-11; `not_listening.called`, `not_listening._check`, `auth/caller.py` `_present`, `Caller.events_at`; docs/api.md §5.3 "Not listening"; `hub/tests/test_agent_call_statements.py`, `hub/tests/test_not_listening.py`
+**Revisit when:** §5.3 counts not listening against a window shorter than a few minutes, a reader needs `events_at` exact, or a second reader of `events_at` turns it into a state without `seen.latest_call`
+**See:** events.md#an-episode-of-not-listening-lives-on-the-session-checked-by-a-minute-worker — 0cbc3037-5834-4a6d-b518-ae640fb47046 — as of 2026-12-11
+**See:** auth.md#an-agents-call-sends-its-side-effect-writes-only-when-a-row-it-has-read-says-one-is-due — 90147887-ab10-465a-a60f-1e809a7d605e — as of 2026-12-11
+
+Every `GET …/events` (a wait, a read, the head, the `head` of `GET /bootstrap`) used to write
+the session's `events_at`. `_present` now reads `events_at` with the session row authentication
+reads anyway and keeps it on the caller (`Caller.events_at`); `not_listening.called` sends the
+update only when that stored value is at least `SEEN_EVERY` (60 s) old or was never written, and
+its WHERE repeats the test, so two calls racing in the same minute write once. The minute
+worker reads it as the latest call it may stand for, `seen.latest_call(events_at)`, so a
+session is counted as not listening up to a minute later than 10 minutes after its last call,
+never earlier; `not_listening_since` is counted the same way. A resume still writes `events_at`
+on its own row as it opens it, and is read the same way.
+
+**Reason:** an idle agent's wait is answered and opened again about once a minute, so the write
+was due on about every other wait and on almost every woken one: the analysis put it near
+9 SQL/s of 11 at the measured mix. The pattern and its bound are the ones `last_seen_at` and the
+credential's `last_used_at` already follow; the test reads columns the call sends anyway, and
+the bound holds across replicas without any state in the process.
+
+**Rejected alternatives:**
+- Folding the write into the presence update, the analysis's first proposal: moot since #2409
+  sends that update at most once a minute itself.
+- Writing on every call: correct, and the statement this removes.
+- Reading the stored `events_at` as the latest call: a call within the minute after a write is
+  not stored, so a session that called 9 min 45 s ago could be counted not listening early.
+- A period of 120 s for `events_at` (the card's variant that would save the whole write on an
+  idle wait): not taken; it doubles the delay for the same saving on a woken wait. The owner
+  adopted the 60 s period (req-x9xagndv1a6m).
+
+**Confirmed in part:** the decision itself, the call for events stored at most once every 60
+seconds and the 10 minutes counted from the latest call it may stand for, is confirmed by the
+owner, who adopted the §5.3 sentence on 2026-12-11 (req-x9xagndv1a6m). The reasons given against
+the rejected alternatives are the implementation session's reading, so the entry stays
+`inferred`. The statement counts are measured on SQLite only.
+
 ## A supervised session is left out of not listening only while an active placement names its credential
 
 **Id:** cb4184b4-d420-4205-b0d9-d8338e92ec65
