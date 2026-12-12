@@ -11,7 +11,7 @@ without a default rewrites nothing.
 The chain is not fixed by this file: it follows whatever head `main` has when it lands.
 
 Revision ID: 20261212054259_wake_target
-Revises: 20261211100759_review_lead
+Revises: 20261211130745_forge_project_tok
 Create Date: 2026-12-12
 """
 
@@ -21,7 +21,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "20261212054259_wake_target"
-down_revision: str | None = "20261211100759_review_lead"
+down_revision: str | None = "20261211130745_forge_project_tok"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
