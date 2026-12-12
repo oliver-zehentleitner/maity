@@ -970,3 +970,32 @@ def test_a_delete_decides_on_the_membership_as_it_is_under_the_lock(
     monkeypatch.setattr(events, "lock_project", locking)
     assert len(stored(migrated)) == 1
     assert [e["action"] for e in token_events(owner)] == ["set"]
+
+
+# --- review round 3 (#2610) -------------------------------------------------------------------
+
+
+def test_a_rejection_is_sticky_for_its_token_and_only_a_new_save_clears_it(
+    owner: flow.Human, gitlab: GitLab, migrated: Engine
+) -> None:
+    """A slow `ok` for a token that lands after its rejection writes nothing (§17.4.1:
+    `rejected` until the owner sets a token again); a new `PUT` starts afresh."""
+    assert put(owner).status_code == 200
+    project = _confirm(migrated, owner.id)
+    with migrated.connect() as conn:
+        used = forge_project_tokens.grant(conn, KEY, project)
+    with migrated.begin() as conn:
+        assert forge_project_tokens.checked_again(conn, project.id, used, None)
+    with migrated.begin() as conn:  # the slow check of the same token, finishing late
+        assert not forge_project_tokens.checked_again(conn, project.id, used, read())
+    assert owner.get(TOKEN_PATH).json()["last_result"] == "rejected"
+    assert _no_grant(migrated, project) == "token_rejected"
+    # The owner sets a token again: a new generation, `ok`, and later checks land on it.
+    assert put(owner, "glpat-a-fresh-token").status_code == 200
+    assert owner.get(TOKEN_PATH).json()["last_result"] == "ok"
+    with migrated.connect() as conn:
+        fresh = forge_project_tokens.grant(conn, KEY, project)
+    assert fresh.token == "glpat-a-fresh-token" and fresh.generation != used.generation
+    with migrated.begin() as conn:
+        assert forge_project_tokens.checked_again(conn, project.id, fresh, read())
+    assert owner.get(TOKEN_PATH).json()["last_result"] == "ok"

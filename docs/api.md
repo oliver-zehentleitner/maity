@@ -32336,7 +32336,8 @@ GitHub's.
   would not take now: inactive, no longer a project access token of the
   project, without `read_api` or with a scope beside it, or with a role
   below Reporter. Such a check keeps the `expires_at` and `scopes` of the
-  token that was taken. Whether a token has expired is GitLab's
+  token that was taken. A rejection stands until the owner sets a token
+  again: a later check of the same token that succeeds does not lift it. Whether a token has expired is GitLab's
   answer, never the hub's reading of `expires_at`: GitLab tokens expire,
   so the dashboard shows `expires_at` and warns from 14 days before it,
   and the stored date decides nothing else.

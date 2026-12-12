@@ -344,7 +344,8 @@ def checked_again(
     `read_api`, a role below Reporter or unknown) is `rejected`, and so is a refusal. A
     rejected check leaves `expires_at` and `scopes` as they were: they describe the token the
     hub took, never one it refuses. `rejected` makes every read answer `token_rejected` until
-    the owner sets a token again. A reader that could not reach GitLab records nothing.
+    the owner sets a token again: a later `ok` for the same token writes nothing. A reader
+    that could not reach GitLab records nothing.
 
     Written only while the row still holds that token, by its `generation`, in one conditional
     update: a token replaced or removed while GitLab was asked keeps its own state, so a late
@@ -358,11 +359,12 @@ def checked_again(
         else:
             values.update(expires_at=read.expires_at, scopes=list(read.scopes), last_result="ok")
     c = t.forge_project_token.c
-    written = conn.execute(
-        update(t.forge_project_token)
-        .where(c.project_id == project_id, c.generation == used.generation)
-        .values(values)
-    ).rowcount
+    where = [c.project_id == project_id, c.generation == used.generation]
+    if values["last_result"] == "ok":
+        # A rejection is sticky for its generation: a slow `ok` for the same token that lands
+        # after it writes nothing; only a new save (a new generation) clears it.
+        where.append(c.last_result != "rejected")
+    written = conn.execute(update(t.forge_project_token).where(*where).values(values)).rowcount
     return bool(written)
 
 

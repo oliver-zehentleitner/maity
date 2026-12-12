@@ -1081,7 +1081,10 @@ about the old one keeps its own state: a late `rejected` for the old
 token never marks the new one. `maity-hub rekey` leaves the generation
 alone. The later answer is judged as at setup (`judge`): `ok` only for a
 token the hub would take now, `rejected` otherwise, and a rejected check
-keeps the expiry and scopes of the token that was taken.
+keeps the expiry and scopes of the token that was taken. A rejection is
+sticky for its generation (round 3): an `ok` is written only where the row
+is not `rejected`, in the same conditional update, so only a new save
+clears it.
 
 **Rejected alternatives for that marker:**
 - `set_at` (round 1): two saves at the same clock value (a coarse or
