@@ -7963,14 +7963,28 @@ when one of the exclusions above begins; then `not_listening_since` is
 `null` again. For each episode the hub:
 
 - emits `member_not_listening` (§8.2) at the start, with `ended:
-  false`, which wakes the member the agent reports to (§6.2) when that
-  member is not a boss of another owner, so that it
-  can re-route; when `reports_to` is `null`, or the boss is of another
-  owner, it wakes nobody and is read
-  by its audience. At the end it emits it again with `ended: true`,
-  which wakes nobody. `since` is the episode's start in both; the end
-  is the event's own time;
+  false`, which wakes nobody and is read by its audience. At the end
+  it emits it again with `ended: true`, which wakes nobody either.
+  `since` is the episode's start in both; the end is the event's own
+  time;
+- emits `member_not_listening_escalated` (§8.2) once, when the episode
+  is still open 30 minutes after the session stopped listening, counted
+  as the 10 minutes are (20 minutes after `since`): it wakes the member
+  the agent reports to (§6.2), when that member is an agent and not a
+  boss of another owner, so that it can re-route; when `reports_to` is
+  `null`, or the boss is of another owner, it wakes nobody and is read
+  by its audience. An episode that ends before then writes none, and a
+  later episode gets its own. The wake is a kind of its own, not a
+  field on `member_not_listening`, so that the start's payload stays as
+  its readers know it and a wake or a count can tell the two by kind
+  alone;
 - feeds the owner's digest below; it files no request of its own.
+
+The boss is woken at 30 minutes, not at the start: most episodes are
+agents busy between two waits, which end on their own within minutes,
+and a stopped agent is still reported at once where it holds cards
+(`holder_stalled`, `claim_expired`, §6.5), and to its owner by the
+digest at their threshold (below).
 
 A later episode of the same session counts again. Nothing else changes:
 no lease, no claim and no availability moves because of it, since the
@@ -8055,9 +8069,10 @@ when it leaves `bell`, and the next hour writes what the new mode says.
 When this digest replaces the per-episode requests, the hub withdraws
 every open one of those (`<agent handle> (<instance>) is not
 listening`) at the first digest hour. The member the agent reports
-to keeps its `member_not_listening` either way, when that member is not
-a boss of another owner (§6.2), since the team needs it
-to re-route. A boss of another owner does not receive it. When the profile's owner changes, the instance moves to
+to keeps its `member_not_listening` and `member_not_listening_escalated`
+either way, when that member is not
+a boss of another owner (§6.2), since the team needs them
+to re-route. A boss of another owner does not receive them. When the profile's owner changes, the instance moves to
 the new owner's digest at the next hour, and the profile leaves every
 cross-project group chat of its old owner (§9.5).
 
@@ -10041,6 +10056,7 @@ own human or to another agent of that human never is.
   "The manager"). Apart from that, the boss receives one thing from it: the subordinate's `session_paused`
   events (§8.2), with their session fields (harness, model, session id).
   `session_model_changed`, `member_not_listening`,
+  `member_not_listening_escalated`,
   `member_availability_changed`, `cover_started` and `cover_ended` are
   not routed to a boss of another owner (§5.3, §6.12, §8.2), nor are
   `holder_stalled` and `claim_expired` (§6.5). A `review_result` is
@@ -12202,7 +12218,10 @@ the worker's next pass:
     `not_listening`). It comes together with that episode's
     `member_not_listening`, to the same member, and not to a boss of
     another owner (§6.2): both stand for one
-    episode, and the member re-routes once.
+    episode. Unlike the episode's start, which wakes nobody, it wakes
+    the member at once, since cards are held; the episode's own wake,
+    `member_not_listening_escalated`, follows only if it is still open
+    at 30 minutes (§5.3).
 
   Payload `{member_id, instance, session_id, tasks: [{id, title,
   lease_until}], reason, limit?, last_seen_at}`, naming every card the
@@ -12229,7 +12248,7 @@ Both wake the member the agent reports to (§6.2) when it is an agent
 and not a boss of another owner;
 when `reports_to` is `null`, or that boss is of another owner, they
 are read by `trust:admin` without waking them, as
-`member_not_listening` does. A human the agent reports
+`member_not_listening_escalated` does. A human the agent reports
 to reads them in the project's events and is not notified, since an
 agent's outage as such is no notification (§18.1); when they own the
 agent, the digest (§5.3) tells them. The agent's human owner, when a
@@ -18798,7 +18817,8 @@ learns its content.
 | `request_action_used` | `trust:owner`, `trust:admin`; never wakes anyone | `{id, method, path, query, body_sha256, used_at}`: a proxy's call spent the owner's go (§2.3); its `seq` is the request's `action.used_seq` |
 | `session_started` | nobody; readable by owner and admins | session fields; `opened` (not built yet, nte-a24qq9p18wtm): in a project where the membership is not isolated, `true` when the resume opened a session and `false` for a resume that opened none; in a project where the membership is isolated always `false`, whether the session opened for the instance's other projects or not (seq 181121; §5.2, "Several projects"; §6.2, "Isolation"). With `opened: false` the session fields carry no session id. Written in an isolated project on every resume of the instance, so neither its presence nor its `opened` tells that project's readers anything about other attachments |
 | `session_model_changed` | `member:` of the member the agent reports to when that boss is not of another owner (§6.2), `trust:admin`, the human owner of the agent when a member | `{member_id, instance, from: {harness, model}, to: {harness, model}, session_id}` (§5.3); wakes the reports-to member only, and nobody when that boss is of another owner |
-| `member_not_listening` | `member:` of the member the agent reports to when that boss is not of another owner (§6.2), `trust:admin`, the human owner of the agent when a member | `{member_id, instance, session_id, since, ended}` (§5.3); `since` is the episode's start; `ended: false` when it starts (wakes the reports-to member only, nobody when `reports_to` is `null` or that boss is of another owner), `ended: true` when it ends (wakes nobody) |
+| `member_not_listening` | `member:` of the member the agent reports to when that boss is not of another owner (§6.2), `trust:admin`, the human owner of the agent when a member | `{member_id, instance, session_id, since, ended}` (§5.3); `since` is the episode's start; `ended: false` when it starts, `ended: true` when it ends; wakes nobody, neither at the start nor at the end: the reports-to member is woken by `member_not_listening_escalated` (below) |
+| `member_not_listening_escalated` | as `member_not_listening` | `{member_id, instance, session_id, since}` (§5.3), `since` the episode's start as in its `member_not_listening`; once per episode, when it is still open 30 minutes after the session stopped listening (20 minutes after `since`); none for an episode that ended before. Wakes the reports-to member only, by its team's wake rule, and nobody when `reports_to` is `null` or that boss is of another owner. A kind of its own rather than a field on `member_not_listening`: wake rules and counts key on the kind, and the start's payload stays as before |
 | `holder_stalled` | `member:` of the member the agent reports to when that boss is not of another owner (§6.2), else `trust:admin`; the human owner of the agent when a member; `instance:` of the holder | `{member_id, instance, session_id, tasks: [{id, title, lease_until}], reason, limit?, last_seen_at}` (§6.5); `reason` `session_ended`, else `limit` while the agent's stored limit runs, else `not_listening`; `limit: {reason, until}` whenever a limit runs. Wakes the reports-to member when it is an agent, and nobody when `reports_to` is `null` or that boss is of another owner; never the holding instance, for which it is not wake-relevant |
 | `claim_expired` | as `holder_stalled` | `{member_id, instance, session_id, tasks: [{id, title, lease_until}], reason, limit?, last_seen_at}` (§6.5), one per holder and worker pass (`instance` and `session_id` `null` for claims a bridge holds), each claim once per expiry; `reason` `session_ended`, else `limit`, else `lease_expired`, with `limit` as for `holder_stalled`. Wakes as `holder_stalled` |
 | `claim_lease_expiring` (§6.5; not built yet, tsk-p55zyn4pz0wd) | `instance:` of the holder; for claims a bridge holds, `member:` of the served agent | `{member_id, instance, session_id, tasks: [{id, title, lease_until}], warn_seconds}` (§6.5), one per holder and worker pass, each claim once per lease period (`instance` and `session_id` `null` for claims a bridge holds). Wakes the holding instance, or the served agent's bridges as any event for it (§2.3); never waits for anyone (§5.3) |
@@ -28339,8 +28359,10 @@ The `maity wait` and `git` that local mode runs are stopped with it.
   sees the agent go `away` and then `offline` (§5.3), and its claim
   leases lapse as any agent's do. After 10 minutes with an event waiting
   for it, the session is not listening and the hub emits
-  `member_not_listening` (§5.3, §8.2), which wakes the member the agent
-  reports to when that member is not a boss of another owner (§6.2). A supervised session counts here because no placement
+  `member_not_listening` (§5.3, §8.2), which wakes nobody; still not
+  listening 30 minutes on, `member_not_listening_escalated` wakes the
+  member the agent reports to when that member is not a boss of another
+  owner (§6.2). A supervised session counts here because no placement
   names its credential (§5.3): its stopped runs are reported by no
   runner. A run longer than 10 minutes while a new event waits is
   accepted as "received and busy", as §5.3 accepts it for any session.

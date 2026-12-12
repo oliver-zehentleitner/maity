@@ -1544,6 +1544,9 @@ NON_WAKING = frozenset(
         "jour_fixe_skipped",  # a skip and a series change wake nobody (§20.9)
         "jour_fixe_series_changed",
         "maintenance_cancelled",  # nothing to plan around any more (§16.12)
+        # A not-listening episode's start and end: its boss is woken only by
+        # `member_not_listening_escalated`, 30 minutes on (§5.3).
+        "member_not_listening",
     }
 )
 
@@ -1676,15 +1679,12 @@ def wakes(
         return chosen is None or instance is None or instance in chosen
     if row.kind == "task_merged":
         return _merge_wakes(row, membership, principal, instance, outside)
-    if row.kind == "member_not_listening":
-        # The start wakes the member the agent reports to, so it can re-route, and of a
-        # team only the instances its wake rule chose; the end and the copies to the
-        # admins and the owner wake nobody (§5.3, §8.2). Humans are told by the notice.
-        if (
-            (row.payload or {}).get("ended")
-            or membership.agent_id is None
-            or f"member:{principal}" not in (row.audience or [])
-        ):
+    if row.kind == "member_not_listening_escalated":
+        # An episode still open 30 minutes on wakes the member the agent reports to, so it
+        # can re-route, and of a team only the instances its wake rule chose; the copies to
+        # the admins and the owner wake nobody, nor does the episode's start or end
+        # (NON_WAKING) (§5.3, §8.2). Humans hear of it through the owner's digest.
+        if membership.agent_id is None or f"member:{principal}" not in (row.audience or []):
             return False
         chosen = (row.wakes or {}).get(principal)
         return chosen is None or instance is None or instance in chosen

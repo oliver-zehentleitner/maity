@@ -11,7 +11,10 @@ An episode lives on the session's row of one project (`agent_session_project`, b
 cursor): `not_listening_since` (when the 10 minutes ran out) and `not_listening_seq` (the
 oldest event that was waiting); an instance in several projects has one per project. It
 starts with
-`member_not_listening` (`ended: false`); it ends when the acknowledged cursor reaches that
+`member_not_listening` (`ended: false`), which wakes nobody; still open 30 minutes after the
+agent stopped listening (`ESCALATE`, 20 after the start), it writes
+`member_not_listening_escalated` once (`not_listening_escalated_at`), which wakes the member
+the agent reports to; it ends when the acknowledged cursor reaches that
 event, when the session ends, or when an exclusion begins, with `member_not_listening`
 (`ended: true`). It files no request of its own: the owner hears of it through the hourly
 digest (`not_listening_digest`). A session never not listening: one with
@@ -46,7 +49,10 @@ from maity_hub.seen import SEEN_EVERY
 log = logging.getLogger(__name__)
 
 WAIT = timedelta(minutes=10)
+# Not listening this long, counted as `WAIT` is: the open episode wakes the boss (§5.3).
+ESCALATE = timedelta(minutes=30)
 INTERVAL = 60.0  # seconds between the worker's checks
+ESCALATED = "member_not_listening_escalated"
 
 
 def called(conn: Connection, session_id: str | None, stored: datetime | None) -> None:
@@ -204,6 +210,15 @@ def audience_of(conn: Connection, member: Any, *, admins_always: bool = True) ->
     return audience
 
 
+def _payload(member: Any, credential: Any, session: Any, since: datetime) -> dict[str, Any]:
+    return {
+        "member_id": member.agent_id,
+        "instance": credential.instance,
+        "session_id": session.id,
+        "since": clock.rfc3339(since),
+    }
+
+
 def _announce(
     conn: Connection, member: Any, credential: Any, session: Any, since: datetime, ended: bool
 ) -> None:
@@ -212,14 +227,31 @@ def _announce(
         member.project_id,
         "member_not_listening",
         audience_of(conn, member),
-        {
-            "member_id": member.agent_id,
-            "instance": credential.instance,
-            "session_id": session.id,
-            "since": clock.rfc3339(since),
-            "ended": ended,
-        },
+        {**_payload(member, credential, session, since), "ended": ended},
         subject=("member", member.agent_id),
+    )
+
+
+def _escalate(conn: Connection, member: Any, credential: Any, session: Any) -> None:
+    """The open episode's second event, once, when it reaches `ESCALATE` (§5.3): it wakes the
+    member the agent reports to; the audience is the start's. Under the project's lock, the
+    episode's mark is read and written in one transaction, so a later pass, a restart or
+    another replica's worker writes none."""
+    since = session.not_listening_since
+    if session.not_listening_escalated_at is not None or clock.now() < since - WAIT + ESCALATE:
+        return
+    emit(
+        conn,
+        member.project_id,
+        ESCALATED,
+        audience_of(conn, member),
+        _payload(member, credential, session, since),
+        subject=("member", member.agent_id),
+    )
+    conn.execute(
+        update(t.agent_session_project)
+        .where(_position(session.id, session.membership_id))
+        .values(not_listening_escalated_at=clock.now())
     )
 
 
@@ -233,7 +265,12 @@ def _end(conn: Connection, member: Any, credential: Any, session: Any, reason: s
     conn.execute(
         update(t.agent_session_project)
         .where(_position(session.id, session.membership_id))
-        .values(not_listening_since=None, not_listening_seq=None, not_listening_request_id=None)
+        .values(
+            not_listening_since=None,
+            not_listening_seq=None,
+            not_listening_request_id=None,
+            not_listening_escalated_at=None,
+        )
     )
 
 
@@ -255,6 +292,7 @@ def _session_in(conn: Connection, session_id: str, membership_id: int) -> Any:
             p.c.not_listening_since,
             p.c.not_listening_seq,
             p.c.not_listening_request_id,
+            p.c.not_listening_escalated_at,
         )
         .join(p, p.c.session_id == t.agent_session.c.id)
         .where(t.agent_session.c.id == session_id, p.c.membership_id == membership_id)
@@ -304,6 +342,8 @@ def _check(engine: Engine, session_id: str, membership_id: int) -> None:
                 _end(conn, member, credential, session, why)
             elif session.acknowledged_seq >= session.not_listening_seq:
                 _end(conn, member, credential, session, "the agent read its events again")
+            else:
+                _escalate(conn, member, credential, session)
             return
         if why is not None or listening.is_listening(session.id, conn):
             return

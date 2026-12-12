@@ -1450,6 +1450,8 @@ agent_session_project = Table(
     Column("not_listening_since", UtcDateTime),
     Column("not_listening_seq", BIG_ID),
     Column("not_listening_request_id", String(ID)),
+    # When the episode woke the member the agent reports to, 30 minutes on (§5.3): once each.
+    Column("not_listening_escalated_at", UtcDateTime),
     PrimaryKeyConstraint("session_id", "membership_id"),
     Index("ix_agent_session_project_membership_id", "membership_id"),
     **MYSQL_TABLE,

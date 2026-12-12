@@ -211,9 +211,14 @@ instance (`events.wakes`, and, where the team's wake rule chose no
 instance, the lead or every instance) is 10 minutes old and the session
 made no call for events in that time, and it ends one when the
 acknowledged cursor reaches that event, the session ends or an exclusion
-begins. A session with an open long-poll is listening. The start of
-`member_not_listening` wakes only an agent the event names by
-`member:`, the reports-to; the end wakes nobody.
+begins. A session with an open long-poll is listening. Neither the start
+nor the end of `member_not_listening` wakes anybody (`NON_WAKING`); an
+episode still open 30 minutes after the session stopped listening writes
+`member_not_listening_escalated` once, which wakes only an agent the
+event names by `member:`, the reports-to. A fourth column on the episode,
+`not_listening_escalated_at`, keeps it to once: read and set under the
+project's lock in the pass that writes the event, cleared with the
+episode's other columns at its end.
 
 A resume counts as a call for events through the fallback `session.events_at or
 session.started_at` (`not_listening.py`): a resume sets `events_at` to its own moment, and a

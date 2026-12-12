@@ -2,7 +2,8 @@
 and the session neither called for events nor resumed; it ends when the cursor reaches
 the waiting event, with `member_not_listening` at both ends and one notice to the
 profile's owner, withdrawn at the end. Paused, unavailable and ended sessions are never
-not listening."""
+not listening. Neither end wakes anybody; an episode still open 30 minutes on writes
+`member_not_listening_escalated` once, which wakes the member the agent reports to."""
 
 from __future__ import annotations
 
@@ -55,14 +56,14 @@ class Setup:
             ).one()
 
     def events(self) -> list[Any]:
+        """The agent's `member_not_listening`, not those of a boss that stopped reading."""
         with self.engine.connect() as conn:
-            return list(
-                conn.execute(
-                    select(t.event)
-                    .where(t.event.c.kind == "member_not_listening")
-                    .order_by(t.event.c.seq)
-                )
+            rows = conn.execute(
+                select(t.event)
+                .where(t.event.c.kind == "member_not_listening")
+                .order_by(t.event.c.seq)
             )
+            return [r for r in rows if r.payload["member_id"] == self.agent.id]
 
     def notices(self, status: str = "all") -> list[dict[str, Any]]:
         items = self.owner.get("/requests", params={"status": status}).json()["items"]
@@ -276,7 +277,7 @@ def test_a_later_episode_of_the_same_session_counts_again(setup: Setup) -> None:
     assert len([e for e in s.events() if not e.payload["ended"]]) == 2
 
 
-def test_the_start_wakes_the_member_it_reports_to_and_the_end_nobody(setup: Setup) -> None:
+def test_the_start_names_the_member_it_reports_to_and_the_end_wakes_nobody(setup: Setup) -> None:
     from maity_hub import events
 
     s = setup
@@ -303,6 +304,152 @@ def test_the_start_wakes_the_member_it_reports_to_and_the_end_nobody(setup: Setu
         ).one()
     # The agent itself is not in the audience as reports-to: not woken by its own episode.
     assert not events.wakes(ended, reader, s.agent.id)
+
+
+ESCALATED = "member_not_listening_escalated"
+
+
+def _boss(s: Setup, make_client: ClientFactory) -> flow.Agent:
+    """An agent of the same owner the episode's agent reports to, with a session (§6.2)."""
+    boss = flow.agent(make_client, s.owner, role="member")
+    assert boss.resume().status_code == 200
+    with s.engine.begin() as conn:
+        row = conn.execute(select(t.membership.c.id).where(t.membership.c.agent_id == boss.id))
+        conn.execute(
+            update(t.membership)
+            .where(t.membership.c.agent_id == s.agent.id)
+            .values(reports_to=row.scalar_one())
+        )
+    return boss
+
+
+def _woken(s: Setup, boss: flow.Agent) -> list[str]:
+    """The kinds of the not-listening events the boss's `wait` returns: the wake-relevant
+    read its long-poll makes (`events.read_waking`, §8.2, §8.3)."""
+    with s.engine.connect() as conn:
+        member = conn.execute(select(t.membership).where(t.membership.c.agent_id == boss.id)).one()
+        rows, _ = events.read_waking(
+            conn,
+            member.project_id,
+            member,
+            boss.id,
+            0,
+            500,
+            instance=boss.instance,
+            credential_id=boss.credential_id,
+        )
+    return [r.kind for r in rows if r.kind.startswith("member_not_listening")]
+
+
+def _read(s: Setup, boss: flow.Agent) -> list[str]:
+    """The kinds of the not-listening events the boss reads (§8.2)."""
+    items = boss.get(f"{BASE}/events", params={"after": 0, "wait": 0}).json()["items"]
+    return [e["kind"] for e in items if e["kind"].startswith("member_not_listening")]
+
+
+def _escalations(s: Setup) -> list[Any]:
+    """The agent's escalations; the boss, which does not read here, may have its own."""
+    with s.engine.connect() as conn:
+        rows = conn.execute(
+            select(t.event).where(t.event.c.kind == ESCALATED).order_by(t.event.c.seq)
+        )
+        return [r for r in rows if r.payload["member_id"] == s.agent.id]
+
+
+def test_the_start_at_ten_minutes_wakes_nobody_not_even_the_boss(
+    setup: Setup, make_client: ClientFactory
+) -> None:
+    """The card's first RED test (tsk-e10jxtfgyrp2): on main the boss's `wait` returns the
+    start. The boss still reads it."""
+    s = setup
+    boss = _boss(s, make_client)
+    s.message()
+    s.at(11)
+    s.sweep()
+    [started] = s.events()
+    assert started.payload["ended"] is False
+    assert _woken(s, boss) == []
+    assert _read(s, boss) == ["member_not_listening"]
+
+
+def test_an_episode_still_open_at_thirty_minutes_wakes_the_boss_once(
+    setup: Setup, make_client: ClientFactory
+) -> None:
+    """30 minutes counted as the 10 are, from the latest call the stored one may stand for
+    (here the resume's minute, so the start is at 11 and the wake at 31): the hub writes
+    `member_not_listening_escalated` once, to the start's audience, and it wakes the boss."""
+    s = setup
+    boss = _boss(s, make_client)
+    s.message()
+    s.at(11)
+    s.sweep()
+    [started] = s.events()
+    s.at(30.5)
+    s.sweep()
+    assert _escalations(s) == []
+    s.at(31)
+    s.sweep()
+    [escalated] = _escalations(s)
+    assert escalated.audience == started.audience
+    assert escalated.payload == {
+        k: started.payload[k] for k in ("member_id", "instance", "session_id", "since")
+    }
+    assert _woken(s, boss) == [ESCALATED]
+    assert _read(s, boss) == ["member_not_listening", ESCALATED]
+    # Checked again while the episode stays open: still one.
+    s.at(45)
+    s.sweep()
+    assert len(_escalations(s)) == 1
+    # The end wakes nobody, as before.
+    s.agent.get(f"{BASE}/events", params={"after": _cursor(s), "wait": 0})
+    s.sweep()
+    assert [e.payload["ended"] for e in s.events()] == [False, True]
+    assert _woken(s, boss) == [ESCALATED]
+
+
+def test_an_episode_that_ends_at_twenty_minutes_wakes_nobody(
+    setup: Setup, make_client: ClientFactory
+) -> None:
+    s = setup
+    boss = _boss(s, make_client)
+    s.message()
+    s.at(11)
+    s.sweep()
+    s.at(20)
+    s.agent.get(f"{BASE}/events", params={"after": _cursor(s), "wait": 0})
+    s.sweep()
+    assert [e.payload["ended"] for e in s.events()] == [False, True]
+    s.at(45)
+    s.sweep()
+    assert _escalations(s) == []
+    assert _woken(s, boss) == []
+    assert _read(s, boss) == ["member_not_listening", "member_not_listening"]
+
+
+def test_a_later_episode_of_the_same_session_is_escalated_again(
+    setup: Setup, make_client: ClientFactory
+) -> None:
+    """The mark that keeps the second event to one per episode ends with the episode."""
+    s = setup
+    boss = _boss(s, make_client)
+    s.message()
+    s.at(11)
+    s.sweep()
+    s.at(31)
+    s.sweep()
+    s.agent.get(f"{BASE}/events", params={"after": _cursor(s), "wait": 0})
+    s.sweep()  # the first episode ends at 31
+    s.message()
+    s.at(42)
+    s.sweep()  # the second starts
+    s.at(61)
+    s.sweep()
+    assert len(_escalations(s)) == 1
+    s.at(62)
+    s.sweep()
+    first, second = _escalations(s)
+    assert first.payload["since"] != second.payload["since"]
+    assert _woken(s, boss) == [ESCALATED, ESCALATED]
 
 
 def _supervise(s: Setup) -> None:
@@ -433,9 +580,10 @@ def test_a_runner_revoke_under_stop_leaves_a_due_revocation_out(
     assert credential.revoked_at is None and credential.revoke_due_at is not None
 
 
-def test_the_start_wakes_only_the_instances_the_bosss_team_rule_chose() -> None:
-    """A reports-to agent whose team wakes its lead only: the start wakes the lead,
-    not a sibling; the end wakes neither (§5.3, §8.2 "Team wake")."""
+def test_the_escalation_wakes_only_the_instances_the_bosss_team_rule_chose() -> None:
+    """A reports-to agent whose team wakes its lead only: the escalation wakes the lead,
+    not a sibling, and a dormant boss not; the start and the end wake neither (§5.3, §8.2
+    "Team wake")."""
     from types import SimpleNamespace
 
     from maity_hub import events
@@ -443,23 +591,27 @@ def test_the_start_wakes_only_the_instances_the_bosss_team_rule_chose() -> None:
     boss = SimpleNamespace(
         id=7, agent_id="agt-boss", role="member", lead_instance="lead", isolated_since=None
     )
-    start = SimpleNamespace(
-        kind="member_not_listening",
-        payload={"ended": False},
+    escalated = SimpleNamespace(
+        kind=ESCALATED,
+        payload={},
         audience=["member:agt-boss", "trust:admin"],
         wakes={"agt-boss": ["lead"]},
         actor_membership=None,
         actor_credential_id=None,
         conversation_id=None,
     )
-    assert events.wakes(start, boss, "agt-boss", instance="lead")
-    assert not events.wakes(start, boss, "agt-boss", instance="other")
-    end = SimpleNamespace(**{**vars(start), "payload": {"ended": True}})
-    assert not events.wakes(end, boss, "agt-boss", instance="lead")
+    assert events.wakes(escalated, boss, "agt-boss", instance="lead")
+    assert not events.wakes(escalated, boss, "agt-boss", instance="other")
+    assert not events.wakes(escalated, boss, "agt-boss", instance="lead", dormant=True)
+    for ended in (False, True):
+        episode = SimpleNamespace(
+            **{**vars(escalated), "kind": "member_not_listening", "payload": {"ended": ended}}
+        )
+        assert not events.wakes(episode, boss, "agt-boss", instance="lead")
     admin = SimpleNamespace(
         id=8, agent_id="agt-admin", role="admin", lead_instance=None, isolated_since=None
     )
-    assert not events.wakes(start, admin, "agt-admin", instance="x")  # trust:admin only reads
+    assert not events.wakes(escalated, admin, "agt-admin", instance="x")  # trust:admin reads
 
 
 def test_the_membership_is_read_again_under_the_projects_lock(
