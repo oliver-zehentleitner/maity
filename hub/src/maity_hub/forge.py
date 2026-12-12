@@ -1195,10 +1195,17 @@ class Forge:
     # what such a link read may sit in a cache, so a reader that does not rest on it answers
     # nothing from there (§11.3; review A2573 F2).
     org_grants: bool = False
+    # A GitLab project with a usable project token (§17.4.1): its reads (`gitlab_probe.Reader`).
+    # Such a reader refuses every GitHub read (`refused` is `forge_not_github`) and holds no
+    # token: GitLab's is asked for again before each of its requests.
+    gitlab: Any = field(default=None, repr=False, compare=False)
 
     @property
     def via(self) -> str | None:
-        """Which source reads (§11.4): `app`, `owner_token`, `instance`, or None."""
+        """Which source reads (§11.4): `app`, `owner_token`, `instance`, or None. A GitLab
+        project's own token is `owner_token` (§17.4.1)."""
+        if self.gitlab is not None:
+            return "owner_token"
         if self.refused is not None or self.token is None:
             return None
         return self.granted or "instance"
@@ -1219,8 +1226,17 @@ class Forge:
         return reader
 
     def configured_for(self, url: str | None) -> bool:
-        """Whether the hub can observe this repository: a known forge and a source for it."""
+        """Whether the hub can observe this repository on GitHub: a source for it. The reads
+        that stay GitHub's ask this (§17.4.1, "What stays GitHub's")."""
         return kind_of(url) == "github" and self.token is not None and self.refused is None
+
+    def probes(self, url: str | None) -> bool:
+        """Whether the probe's own reads (§11: a pull or merge request, a branch, a tag, a
+        commit) run for this repository: on GitHub as `configured_for`, a GitLab project
+        with its token (§17.4.1) too."""
+        if self.gitlab is not None:
+            return url is not None and url == self.gitlab.url
+        return self.configured_for(url)
 
     def _get(self, path: str, *, uncached: bool = False, raw_cap: int | None = None) -> Any | None:
         """GET on the forge API; `None` for 404, `ForgeUnavailableError` for anything else.

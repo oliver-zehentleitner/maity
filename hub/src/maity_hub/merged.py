@@ -128,12 +128,21 @@ def _reported_branch(report: dict[str, Any]) -> str | None:
 
 
 def own_repository(project: Any) -> str | None:
-    """The project's repository as `owner/repo`, lowercased; None when the forge does not
-    cover its URL."""
-    try:
-        return forge.repository_of(project.repository_url or "").lower()
-    except forge.NotCoveredError:
+    """The project's repository as the forge names a pull request's `head_repo`, lowercased:
+    `owner/repo` on GitHub, the full path of the stored URL elsewhere (a GitLab project's,
+    §17.4.1; GitLab compares paths ignoring case too). None for no URL or one that names no
+    repository. Compared only with what the probe read, which it reads on GitHub and for a
+    GitLab project alone."""
+    url = project.repository_url
+    if url is None:
         return None
+    if forge.kind_of(url) == "github":
+        return forge.repository_of(url).lower()
+    try:
+        stored = forge.stored_repository_url(url)  # as `forge_project_tokens.target` reads it
+    except forge.RepositoryURLError:
+        return None
+    return stored.removeprefix("https://").partition("/")[2].lower()
 
 
 def _not_its_own(conn: Connection, card: Any, project: Any) -> list[str]:

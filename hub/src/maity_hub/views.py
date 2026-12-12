@@ -230,7 +230,9 @@ def repository(
     instance = settings.forge_github_token is not None and forge_access.serves(
         settings.forge_instance_namespaces, owner_handle
     )
-    via = forge_access.probe_via(project.id, project.repository_url, project.probe_via, instance)
+    via = forge_access.probe_via(
+        project.id, project.repository_url, project.probe_via, instance, settings.forge_hosts
+    )
     return {
         "url": project.repository_url,
         "default_branch": project.repository_default_branch,
