@@ -5,7 +5,7 @@ owners) gives the hub a project access token of the project's own repository, ro
 higher, scope `read_api` and nothing else. This module holds what the hub keeps of it:
 
 - the check before anything is stored (`judge`), on what GitLab says of the token
-  (`gitlab_stub.read_token`, until the GitLab client is wired in);
+  (`gitlab.read_token`);
 - the conditional save (`save`): stored only while the project's `repository.url` and its
   namespace owner are still what the check started from;
 - the binding to that URL: every change or clearing of `repository.url`, and a transfer,
@@ -30,7 +30,7 @@ from typing import Any
 
 from sqlalchemy import Connection, delete, insert, select, update
 
-from maity_hub import clock, events, forge, gitlab_stub, namespace, orgs, secretbox
+from maity_hub import clock, events, forge, gitlab, namespace, orgs, secretbox
 from maity_hub import tables as t
 from maity_hub.errors import ApiError, invalid, probe_not_configured
 from maity_hub.forge_access import grants_of
@@ -116,7 +116,7 @@ def repository_changed(url: str | None) -> ApiError:
 # --- the check --------------------------------------------------------------------------
 
 
-def judge(read: gitlab_stub.TokenRead) -> None:
+def judge(read: gitlab.TokenRead) -> None:
     """Refuse a token GitLab described but the hub does not take (§17.4.1), as
     `invalid` on `token`: not a project access token of this project (a group or personal
     token included) `not_a_project_token`; inactive or without `read_api` `rejected`; with any
@@ -144,18 +144,23 @@ def judge(read: gitlab_stub.TokenRead) -> None:
         )
 
 
-def check(url: str, token: str) -> gitlab_stub.TokenRead:
+def check(url: str, token: str, hosts: tuple[tuple[str, str], ...]) -> gitlab.TokenRead:
     """Ask GitLab about `token` for the repository at `url`, the URL the owner checked: every
-    request goes to that URL's host alone (§17.4.1). A refused or unacceptable token is
-    `invalid`; `forge.ForgeUnavailableError` when GitLab does not answer. Makes a GitLab read:
-    no connection is held."""
+    request goes to that URL's host alone, a host on the operator's list `hosts` (§17.4.1). A
+    refused or unacceptable token is `invalid`; a project GitLab answers under another path is
+    `409 probe_not_configured`, `repository_moved` (§11.4); `forge.ForgeUnavailableError`
+    when GitLab does not answer. Makes GitLab reads: no connection is held."""
     found = target(url)
     if found is None:  # `gitlab_refusal` refused it before; never sent anywhere
         raise probe_not_configured("forge_not_gitlab")
     try:
-        read = gitlab_stub.read_token(found[0], found[1], token)
-    except gitlab_stub.TokenRefusedError:
+        read = gitlab.read_token(found[0], found[1], token, hosts)
+    except gitlab.TokenRefusedError:
         raise invalid({"token": "rejected"}, "GitLab refused the token") from None
+    except forge.NotCoveredError as refused:
+        if refused.reason == "repository_moved":
+            raise probe_not_configured("repository_moved") from None
+        raise
     judge(read)
     return read
 
@@ -223,7 +228,7 @@ def save(
     key: bytes,
     checked: Checked,
     token: str,
-    read: gitlab_stub.TokenRead,
+    read: gitlab.TokenRead,
     actor: events.Actor,
 ) -> dict[str, Any]:
     """Store the checked token, compare-and-set: only while the project's `repository.url`
@@ -332,7 +337,7 @@ class NoGrant(Exception):
 
 
 def checked_again(
-    conn: Connection, project_id: str, used: Grant, read: gitlab_stub.TokenRead | None
+    conn: Connection, project_id: str, used: Grant, read: gitlab.TokenRead | None
 ) -> bool:
     """Record what a later check of the token `used` found (§17.4.1), for the reader that
     checks a stored token again (card 4).
