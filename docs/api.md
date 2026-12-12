@@ -8724,8 +8724,8 @@ does not use `repository.url`. `github.example.com` is
 (`git.corp.example`) is `other`, with the repository link, until the
 project admin sets its kind (above), again for the links only.
 Deriving the kind never requests the host. Reading a GitLab repository
-whose host the operator lists is §17.4.1 (its probe reads built, its
-webhook and merge scan not yet).
+whose host the operator lists is §17.4.1 (its probe reads, its webhook
+and its merge scan built).
 
 `required_check` names the one check that says a commit is good to
 merge or deploy (`ci-ok` in the example, as in Maity's own CI,
@@ -22985,8 +22985,9 @@ GitLab project in §11's shape, `forge: "gitlab"`.
 
 The first look, the logo and banner, the Keep the Why reads, card issue
 links (§6.13), the import (§6.14) and the webhook (§17.4) stay
-GitHub-only, and so does the probe but for a GitLab project's reads and
-its merge request and commit links (§17.4.1). A `forge` of `gitlab`, `gitea` or `bitbucket`,
+GitHub-only, and so does the probe but for a GitLab project's reads,
+its merge request and commit links, and its merge scan and deploy read
+(§17.4.1). A `forge` of `gitlab`, `gitea` or `bitbucket`,
 whether from the host's name or from the project's
 `settings.repository_forge` (§6.1), gives a project links and nothing
 read: `probe_configured: false`, `details.reason: forge_not_github`, as
@@ -33050,8 +33051,8 @@ at arbitrary or internal hosts.
   as written (`secret: false`, `admin: null`); it is set only in the
   environment.
 - **What reads a listed host.** A host listed with kind `gitlab` is
-  read by the probe for a GitLab project with its project token
-  (§17.4.1; its webhook and merge scan are not built yet). A host of
+  read by the probe, its merge scan included, for a GitLab project with
+  its project token (§17.4.1). A host of
   another kind is not read until that forge's own reads are built: for
   it the list changes no behaviour beyond being parsed, checked and
   listed here, and the reason a refused read gives. A host that is
@@ -33402,24 +33403,25 @@ repository's visibility for §16.9; `probe_via` and `probe_configured`.
 Built so far (card tsk-3bfcfxv2bbbx): the card links below, merge
 requests and commits of the project's own path, observed through those
 reads, and the CLI's GitLab merge request URLs in `maity report` and
-`maity link add`. Not built yet: the merge scan and `merge.public`, and
-the deploy read.
+`maity link add`.
+
+Built so far (card tsk-qqrdw7v42fzb): the merge scan, below, with
+`merge.public`, and the deploy read of a `Deployment Hook`.
 
 Built so far: the webhook's intake (card tsk-4zw3fqw1jn2r), below, from
 the headers to the event table, with the grant decided by that token
-store. Of the reads it queues, a card's report read again (a merge
-request's `merge`, `close` or `update` that a report names) is answered
-by the probe's GitLab reads, which ask the grant again before every
-request whatever the intake decided; the merge and deploy reads wait for
-the merge scan.
+store. Every read it queues (a card's report read again, the merge scan,
+the deploy read) is answered by the probe's GitLab reads, which ask the
+grant again before every request whatever the intake decided.
 
 Built so far: the dashboard's part (card tsk-vffy49mqysw6), below: the
 token form with `expires_at` and its warning, the webhook view's GitLab
 steps with the admin's step and `last_result: not_read`, and the
 operator guide with the known limits. The merge request reads (card
-tsk-cwg5rt6v672y) and the card links (card tsk-3bfcfxv2bbbx) are built;
-what the merge scan and the deploys would show is marked there as not
-built yet until they are.
+tsk-cwg5rt6v672y), the card links (card tsk-3bfcfxv2bbbx), and the merge
+scan and the deploy read (card tsk-qqrdw7v42fzb) are built in the hub;
+the dashboard's texts still mark the merges in the ticker and the deploys
+as not built yet until they are updated.
 
 **Which projects are read as GitLab.** A project is a *GitLab project*
 when the host of its `repository.url` is on the operator's read list
@@ -33631,8 +33633,8 @@ GitLab issue URL as `kind: issue` stays `invalid` (`not_a_forge_url`,
 
 **Visibility (§11.4, §16.9).** Only GitLab's `public` counts as public;
 `internal` and `private` do not, since `internal` still needs a sign-in
-on that GitLab. That answer sets `merge.public` (§17.2; with the merge
-scan, not built yet) and the repository visibility of §16.9, so a
+on that GitLab. That answer sets `merge.public` (§17.2) and the repository
+visibility of §16.9, so a
 private or internal project never reaches a page without sign-in. It
 is read with the project's token on the probe's rounds, for a project
 with a public page; a project without its token, a refusal (a token
@@ -34149,7 +34151,7 @@ written so that the other answer fits without a change of shape.
 | Others' `reasons` and subscriptions | visible to human owners and admins only; never to an agent, admin agents included |
 | A human's notification for a ticker item | none: decided 2026-10-26 (§17.10, §18.1) |
 | A cross-project ticker for humans (`GET /ticker`) | not specified |
-| Merges and deploys from GitLab | the same items from a GitLab host the operator lists, decided 2026-12-10 and 2026-12-11 (§17.4.1; not built yet) |
+| Merges and deploys from GitLab | the same items from a GitLab host the operator lists, decided 2026-12-10 and 2026-12-11 (§17.4.1) |
 
 ### 17.12 Events and audit
 

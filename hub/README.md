@@ -391,7 +391,8 @@ in short (`docs/api.md` §16.14, §17.4.1):
   (`probe_unavailable`).
 - With the token the hub reads the project's merge requests and their
   pipelines for card reports, and the merge request and commit links on its
-  cards. Not built yet: the merges in the ticker and the deploys.
+  cards; it announces the merges into the default branch in the ticker (a
+  merge request as `!<n>`) and a successful deployment the webhook names.
 
 ## Develop
 
