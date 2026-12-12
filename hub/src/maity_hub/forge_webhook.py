@@ -345,36 +345,47 @@ GITLAB_EVENTS = {"Merge Request Hook": "merge_request", "Deployment Hook": "depl
 def same_repository(given: Any, stored: str | None) -> bool:
     """Whether the body's project URL is the project's `repository.url`: both as §6.1 stores
     a URL (scheme and host in lower case, one trailing `/` and a lower-case `.git` dropped),
-    the path ignoring case. A missing or malformed URL matches nothing."""
+    the path ignoring case. The stored one is normalised too: a URL stored before §6.1's
+    normalisation keeps its trailing `/` or `.git` as written. A missing or malformed URL
+    matches nothing."""
     if not isinstance(given, str) or stored is None:
         return False
     try:
         candidate = forge.stored_repository_url(given)
+        own = forge.stored_repository_url(stored)
     except forge.RepositoryURLError:
         return False
-    return candidate.lower() == stored.lower()
+    return candidate.lower() == own.lower()
 
 
 def gitlab_log_url(value: Any, repository_url: str | None) -> str | None:
     """A GitLab deploy's `log_url` (the job page, §17.4.1): kept only when it is one `https`
     URL of at most 2048 characters (§17.1) on the project's own host, else None. The host is
     compared as the whole authority, so a user part or a port is another host. For the
-    deploy read that announces what it observes."""
+    deploy read that announces what it observes. Only ASCII is compared, before any case
+    folding (`str.lower` maps U+212A KELVIN SIGN to `k`, as §6.1's check guards), and a
+    repository URL that names no host matches nothing."""
     if not ticker.https_url(value) or not repository_url:
         return None
     authority = re.split(r"[/?#]", str(value)[len("https://") :], maxsplit=1)[0]
-    host = repository_url.split("://", 1)[-1].split("/", 1)[0].lower()
-    return str(value) if authority.lower() == host else None
+    host = repository_url.split("://", 1)[-1].split("/", 1)[0]
+    if not host or not authority.isascii() or not host.isascii():
+        return None
+    return str(value) if authority.lower() == host.lower() else None
 
 
 def _integer(value: Any) -> TypeGuard[int]:
-    """A JSON number without a fraction; `true` and `false` are no iid or id."""
-    return isinstance(value, int) and not isinstance(value, bool)
+    """A positive whole JSON number, as GitLab's iids and ids are; `true` and `false`, zero
+    and negative numbers are none."""
+    return isinstance(value, int) and not isinstance(value, bool) and value > 0
 
 
-def gitlab_reader(scope: Scope, engine: Engine, project: Any, key: bytes | None) -> Any | None:
-    """The worker that queues this GitLab project's reads, or None while the hub holds no
-    grant for it (§17.4.1: such a delivery is `202` and writes nothing). The grant is the
+def gitlab_reader(
+    scope: Scope, engine: Engine, project_id: str, key: bytes | None
+) -> tuple[Any, Any] | None:
+    """The worker that queues this GitLab project's reads and the project's row as read for
+    the grant, or None while the hub holds no grant for it (§17.4.1: such a delivery is
+    `202` and writes nothing, whatever its body). The grant is the
     project's token store's own decision (`forge_project_tokens.grant`): a token for the
     current URL, set by the human `confirmed_by` names while the repository is confirmed,
     that the instance key opens and GitLab has not refused. The token itself is not kept
@@ -383,24 +394,37 @@ def gitlab_reader(scope: Scope, engine: Engine, project: Any, key: bytes | None)
     if worker is None:
         return None
     with engine.connect() as conn:
+        # The project as it is now, not the row read before the body: a confirmation cleared
+        # meanwhile (an organisation owner's demotion, §6.26) grants nothing.
+        current = conn.execute(select(t.project).where(t.project.c.id == project_id)).first()
+        if current is None:
+            return None
         try:
-            forge_project_tokens.grant(conn, key, project)
+            forge_project_tokens.grant(conn, key, current)
         except forge_project_tokens.NoGrant:
             return None
-    return worker
+    # Admission only: the reads these jobs start (cards 4 and 6) must ask
+    # `forge_project_tokens.grant` again before any GitLab call.
+    return worker, current
 
 
 def _new_commits(attributes: dict[str, Any]) -> bool:
     """An `update` that pushed commits: GitLab names the previous head as `oldrev` then."""
     oldrev = attributes.get("oldrev")
-    return isinstance(oldrev, str) and bool(oldrev)
+    return isinstance(oldrev, str) and bool(oldrev.strip())
 
 
 def _dispatch_gitlab(
     scope: Scope, engine: Engine, key: bytes | None, project: Any, body: bytes
 ) -> str:
     """§17.4.1's event table: queue the reads a GitLab delivery asks for; `ok`, `ignored`,
-    or `invalid` for a body that is not a JSON object."""
+    or `invalid` for a body that is not a JSON object. Without a grant the delivery is
+    ignored before its body is parsed; with one, every later step reads the project as the
+    grant found it."""
+    granted = gitlab_reader(scope, engine, project.id, key)
+    if granted is None:
+        return "ignored"
+    worker, project = granted
     payload = _payload(body)
     if payload is None:
         return "invalid"
@@ -410,9 +434,6 @@ def _dispatch_gitlab(
         return "ignored"
     # Fail closed: a group webhook sharing the secret names its own projects.
     if not same_repository(_object(payload, "project").get("web_url"), project.repository_url):
-        return "ignored"
-    worker = gitlab_reader(scope, engine, project, key)
-    if worker is None:
         return "ignored"
     delivery = delivery_id(scope, b"x-gitlab-event-uuid")
     enabled = ticker.settings(project)["enabled"]

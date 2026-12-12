@@ -754,8 +754,16 @@ def confirm(migrated: Engine, by: str | None, confirmed: bool = True) -> None:
 
 @pytest.fixture
 def granted(owner: flow.Human, lab: str, migrated: Engine, monkeypatch: pytest.MonkeyPatch) -> None:
-    """The project's grant (§17.4.1): a project token stored through `PUT …/forge/token`, with
-    GitLab's check answered by a stand-in, and the repository confirmed by its setter."""
+    """The project's grant (§17.4.1), as `grant_token` stores it."""
+    grant_token(owner, migrated, monkeypatch)
+
+
+def grant_token(
+    owner: flow.Human, migrated: Engine, monkeypatch: pytest.MonkeyPatch, url: str = LAB
+) -> None:
+    """A project token stored through `PUT …/forge/token` for `url`, the URL the project
+    carries, with GitLab's check answered by a stand-in, and the repository confirmed by its
+    setter."""
     answer = gitlab_stub.TokenRead(
         scopes=("read_api",),
         expires_at=date(2027, 6, 30),
@@ -768,7 +776,7 @@ def granted(owner: flow.Human, lab: str, migrated: Engine, monkeypatch: pytest.M
     monkeypatch.setattr(gitlab_stub, "read_token", lambda _host, _path, _token: answer)
     response = owner.client.put(
         "/api/v1/projects/maintainer/lab/forge/token",
-        json={"token": "glpat-the-lab-token", "url": LAB},
+        json={"token": "glpat-the-lab-token", "url": url},
         headers={"X-CSRF-Token": owner.csrf},
     )
     assert response.status_code == 200, response.text
@@ -917,6 +925,95 @@ def test_without_a_grant_a_gitlab_delivery_reads_nothing(
     assert last_result(owner) == "ignored"
 
 
+def test_without_a_grant_a_body_that_is_not_an_object_is_ignored_not_invalid(
+    owner: flow.Human, lab: str, migrated: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for raw in (b"[1]", b"not json"):
+        response = gitlab(owner.client, raw, lab)
+        assert (response.status_code, response.json()) == (202, {})
+    assert jobs(owner) == []
+    assert last_result(owner) == "ignored"
+    grant_token(owner, migrated, monkeypatch)
+    response = gitlab(owner.client, b"[1]", lab)
+    assert (response.status_code, response.json()["error"]["code"]) == (400, "invalid")
+    assert jobs(owner) == []
+
+
+@pytest.mark.parametrize(
+    "legacy",
+    [
+        "https://gitlab.com/Acme/Lab/",
+        "https://gitlab.com/Acme/Lab.git",
+        "https://GitLab.com/Acme/Lab",
+    ],
+    ids=["trailing slash", "dot git", "upper-case host"],
+)
+def test_a_url_stored_before_normalisation_still_matches_the_body(
+    owner: flow.Human,
+    lab: str,
+    migrated: Engine,
+    monkeypatch: pytest.MonkeyPatch,
+    legacy: str,
+) -> None:
+    # A row from before §6.1's normalisation keeps its spelling; card 3's store grants it.
+    with migrated.begin() as conn:
+        conn.execute(
+            update(t.project).where(t.project.c.slug == "lab").values(repository_url=legacy)
+        )
+    grant_token(owner, migrated, monkeypatch, url=legacy)
+    ticker_on(owner)
+    for given in ("https://gitlab.com/acme/lab", legacy):
+        assert gitlab(owner.client, mr("merge", url=given), lab).status_code == 202
+        assert jobs(owner) == [("merges", pid_of(migrated, "lab"), UUID, 5)]
+    assert gitlab(owner.client, mr("merge", url="https://gitlab.com/acme/other"), lab)
+    assert jobs(owner) == []
+
+
+@pytest.mark.parametrize("number", [0, -3])
+def test_an_iid_or_deployment_id_below_one_reads_nothing(
+    owner: flow.Human, lab: str, granted: None, migrated: Engine, number: int
+) -> None:
+    ticker_on(owner)
+    card_naming(owner, migrated, number)
+    for body, event in (
+        (mr("merge", iid=number), "Merge Request Hook"),
+        (mr("close", iid=number), "Merge Request Hook"),
+        (deployment(deployment_id=number), "Deployment Hook"),
+    ):
+        response = gitlab(owner.client, body, lab, event)
+        assert (response.status_code, response.json()) == (202, {})
+    assert jobs(owner) == []
+    assert last_result(owner) == "ignored"
+
+
+def test_an_update_whose_oldrev_is_blank_pushed_nothing(
+    owner: flow.Human, lab: str, granted: None, migrated: Engine
+) -> None:
+    card_naming(owner, migrated, 5)
+    for oldrev in ("", "   ", "\t"):
+        assert gitlab(owner.client, mr("update", oldrev=oldrev), lab).status_code == 202
+    assert jobs(owner) == []
+
+
+def test_the_grant_is_decided_on_the_project_as_it_is_after_the_body(
+    owner: flow.Human, lab: str, granted: None, migrated: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ticker_on(owner)
+    card_naming(owner, migrated, 5)
+    looked_up = forge_webhook._lookup
+
+    def confirmation_cleared_after_the_lookup(*args: Any) -> Any:
+        found = looked_up(*args)
+        confirm(migrated, None, confirmed=False)  # as an owner's demotion clears it (§6.26)
+        return found
+
+    monkeypatch.setattr(forge_webhook, "_lookup", confirmation_cleared_after_the_lookup)
+    response = gitlab(owner.client, mr("merge"), lab)
+    assert (response.status_code, response.json()) == (202, {})
+    assert jobs(owner) == [], "the stale row's confirmation admits no read"
+    assert last_result(owner) == "ignored"
+
+
 def test_a_stored_token_reads_only_while_the_store_grants_it(
     owner: flow.Human, lab: str, granted: None, migrated: Engine, make_client: ClientFactory
 ) -> None:
@@ -1046,3 +1143,18 @@ def test_a_gitlab_log_url_is_kept_only_https_bounded_and_on_the_projects_host(
 ) -> None:
     assert forge_webhook.gitlab_log_url(value, LAB) == (value if kept else None)
     assert forge_webhook.gitlab_log_url("https://gitlab.com/" + "x" * 2029, LAB) is not None
+
+
+def test_a_log_url_host_is_compared_in_ascii_and_never_against_no_host() -> None:
+    kde = "https://gitlab.kde.org/acme/lab"
+    assert forge_webhook.gitlab_log_url("https://gitlab.kde.org/acme/lab/-/jobs/1", kde)
+    # U+212A KELVIN SIGN folds to "k" under str.lower: another host all the same.
+    kelvin = "https://gitlab.Kde.org/acme/lab/-/jobs/1"
+    assert forge_webhook.gitlab_log_url(kelvin, kde) is None
+    assert (
+        forge_webhook.gitlab_log_url("https://gitlab.kde.org/x", "https://gitlab.Kde.org/a/b")
+        is None
+    )
+    # A malformed stored URL that names no host matches no log URL, an empty authority neither.
+    assert forge_webhook.gitlab_log_url("https:///acme/lab/-/jobs/1", "https:///acme/lab") is None
+    assert forge_webhook.gitlab_log_url("https://gitlab.com/x", "https:///acme/lab") is None
