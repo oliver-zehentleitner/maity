@@ -467,6 +467,9 @@ human_session = Table(
     # Until when a dashboard tab of this session said the human is present (`POST
     # /me/presence`, §18.4): the mail hold's input only, never shown as presence (§18.5).
     Column("present_until", UtcDateTime),
+    # The sign-in provider of a session with `method: provider` (`github`, `gitlab`, §2.11.3);
+    # None for every other method.
+    Column("provider", String(16)),
     **MYSQL_TABLE,
 )
 
@@ -616,6 +619,48 @@ email_sign_in = Table(
     Column("created_at", UtcDateTime, nullable=False),
     Column("expires_at", UtcDateTime, nullable=False),
     Column("used_at", UtcDateTime),
+    **MYSQL_TABLE,
+)
+
+# A sign-in provider's flow (docs/api.md §2.11.2), one per browser: keyed by the `sha256` of the
+# flow cookie `maity_oauth`, with the `sha256` of its `state`, the PKCE verifier and, for GitLab,
+# the OIDC `nonce` (both random, sent to the provider and needed again at the callback), the
+# provider, the purpose (`sign_in`, or `link` with the session that started it), the checked
+# `next`, and its expiry. `used_at` is set once, by the conditional update that consumes it.
+oauth_flow = Table(
+    "oauth_flow",
+    metadata,
+    Column("cookie_hash", String(HEX_SHA256), primary_key=True),
+    Column("state_hash", String(HEX_SHA256), nullable=False),
+    Column("provider", String(16), nullable=False),
+    Column("purpose", String(16), nullable=False),
+    Column("verifier", String(64), nullable=False),
+    Column("nonce", String(64)),
+    Column("session_hash", String(HEX_SHA256)),
+    Column("next_path", String(512), nullable=False),
+    Column("created_at", UtcDateTime, nullable=False),
+    Column("expires_at", UtcDateTime, nullable=False),
+    Column("used_at", UtcDateTime),
+    Index("ix_oauth_flow_expires_at", "expires_at"),
+    **MYSQL_TABLE,
+)
+
+# A provider identity linked to an account (docs/api.md §2.11.6): the provider, its user id,
+# which never changes and alone matches the identity, and the login name, only shown. Nothing
+# else: no token, no address. One identity belongs to one account, and an account holds at most
+# one identity per provider.
+sign_in_identity = Table(
+    "sign_in_identity",
+    metadata,
+    _id(primary_key=True),
+    _ref("human_id", "human.id", nullable=False),
+    Column("provider", String(16), nullable=False),
+    Column("provider_user_id", String(255), nullable=False),
+    Column("login", String(255), nullable=False),
+    Column("linked_at", UtcDateTime, nullable=False),
+    Column("last_used_at", UtcDateTime),
+    UniqueConstraint("provider", "provider_user_id", name="uq_sign_in_identity_user"),
+    UniqueConstraint("human_id", "provider", name="uq_sign_in_identity_human_provider"),
     **MYSQL_TABLE,
 )
 

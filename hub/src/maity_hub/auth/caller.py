@@ -389,22 +389,32 @@ def require_secure_transport(origin: Origin, allow_plain_http: bool) -> None:
         raise ApiError(403, "insecure_transport", "credentials and cookies travel over TLS only")
 
 
-# The one call a cookie session may make from another site (§2.1): the forge sends the
-# browser back to the App's setup (§11.4), and there its single-use `state`, bound to the
-# session, stands in for the check. Read on the raw request path, as `ISOLATED_MAY` is, so
-# only the path the forge's redirect sends matches (hub/context/auth.md e3a7c1d5).
-CROSS_SITE_NAVIGATIONS = Calls(("GET", "/forge/github/setup"))
+# The calls a cookie may come with from another site (§2.1): the forge sends the browser back
+# to the App's setup (§11.4), and there its single-use `state`, bound to the session, stands in
+# for the check; a sign-in provider sends it back to the callback (§2.11.2), where the `state`
+# and the flow's own cookie do. Read on the raw request path, as `ISOLATED_MAY` is, so only the
+# path the redirect sends matches (hub/context/auth.md e3a7c1d5).
+CROSS_SITE_NAVIGATIONS = Calls(
+    ("GET", "/forge/github/setup"),
+    ("GET", "/auth/oauth/{provider}/callback"),  # a provider the hub has not is `not_found`
+)
+
+
+def cross_site_navigation(method: str, raw_path: str, headers: Any) -> bool:
+    """Whether a request is one of `CROSS_SITE_NAVIGATIONS` as the browser's top-level
+    navigation: never a `fetch`, a form's `POST`, a frame or a `HEAD`."""
+    return (
+        CROSS_SITE_NAVIGATIONS.admits_api(method, raw_path)
+        and headers.get("sec-fetch-mode") == "navigate"
+        and headers.get("sec-fetch-dest") == "document"
+    )
 
 
 def _cross_site_allowed(facts: RequestFacts) -> bool:
     """Whether a `cross-site` request may still use the cookie: a call of
     `CROSS_SITE_NAVIGATIONS` and the browser's top-level navigation, never a `fetch`, a
     form's `POST`, a frame or a `HEAD`."""
-    return (
-        CROSS_SITE_NAVIGATIONS.admits_api(facts.method, facts.raw_path.decode("latin-1"))
-        and facts.headers.get("sec-fetch-mode") == "navigate"
-        and facts.headers.get("sec-fetch-dest") == "document"
-    )
+    return cross_site_navigation(facts.method, facts.raw_path.decode("latin-1"), facts.headers)
 
 
 def _cookie_headers(facts: RequestFacts) -> None:

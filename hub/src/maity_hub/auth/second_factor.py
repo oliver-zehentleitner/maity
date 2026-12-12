@@ -294,10 +294,12 @@ def begin(
     user_agent: str | None,
     approved_by: str | None = None,
     next_route: str | None = None,
+    provider: str | None = None,
 ) -> tuple[str, str, str, str]:
     """The session a completed first factor gets: (cookie value, CSRF token, public id,
     state). An enrolled human's goes to the second step; one the policy wants enrolled
-    to enrolment; everyone else's is a full sign-in at once (§2.8.2, §2.8.5)."""
+    to enrolment; everyone else's is a full sign-in at once (§2.8.2, §2.8.5). `provider` names
+    the sign-in provider of `method: provider` (§2.11.3)."""
     if asks(conn, hub, human_id):
         chosen = "second_factor"
     elif must_enrol(conn, hub, human_id):
@@ -313,6 +315,7 @@ def begin(
         approved_by=approved_by,
         state=chosen,
         next_route=next_route if chosen != "full" else None,
+        provider=provider,
     )
     if chosen == "second_factor" and via(conn, hub, human_id) == mail_factor.VIA:
         _first_mail(conn, hub, public_id)
