@@ -980,16 +980,22 @@ def announce_merges(
             continue
         files, truncated = source.pull_files(repository, pr["number"])
         contract: dict[str, set[str] | None] = {}
+        base_asked = False  # GitLab's diff base, asked at most once per merge request
         for f in files:
             # A renamed contract file is still a change of the contract (§17.3).
             named = [n for n in (f["path"], f["previous"]) if n in conf["contract_files"]]
             if not named:
                 continue
-            if gitlab is not None and pr["base_sha"] is None and f["patch"] is not None:
+            if f["patch"] is None or not pr["merge_sha"]:
+                contract[named[0]] = None  # no file to read the sections in (§17.3)
+                continue
+            if gitlab is not None and pr["base_sha"] is None:
                 # GitLab's list names no base: the merge request's own diff base, read only
-                # for a merge that touches the contract. Without one, the deleted lines have
-                # no file to be read in, so the sections are unknown (§17.3), never fewer.
-                pr = {**pr, "base_sha": gitlab.merge_base(pr["number"])}
+                # for a merge that touches the contract, and once. Without one, the deleted
+                # lines have no file to be read in, so the sections are unknown (§17.3).
+                if not base_asked:
+                    base_asked = True
+                    pr = {**pr, "base_sha": gitlab.merge_base(pr["number"])}
                 if pr["base_sha"] is None:
                     contract[named[0]] = None
                     continue
@@ -1064,7 +1070,10 @@ def announce_deploy(
             "log_url": forge_webhook.gitlab_log_url(found["log_url"], project.repository_url),
         }
     with transaction(engine) as conn:
-        current = conn.execute(select(t.project).where(t.project.c.id == project_id)).one()
+        # The row as the lock returns it, held to the write: a PATCH that switches the ticker
+        # off or changes the repository commits before this, and is seen, or waits for it.
+        # `write_deploy` locks the same row again in this transaction, which it already holds.
+        current = lock_project(conn, project_id)
         if (
             not ticker.settings(current)["enabled"]
             or current.repository_url != project.repository_url

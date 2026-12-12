@@ -361,3 +361,18 @@ name would be linked to a stranger's merge and its holder woken. The merge commi
 parent as the base: no base for a squash or fast-forward merge. Deleted lines ignored
 without a base (GitHub's reading when it has none): a section touched only by deletions
 would name nobody.
+
+**Added after the first review of PR #2619:** the file reads are bounded whatever the forge
+answers. Every entry the forge returns counts toward the 300, one that names no path
+included. On GitLab an empty page that names a next one ends the read, and at most
+`gitlab.MAX_PAGES` (10) pages are asked for (`gitlab_probe.DIFF_PAGES`); each of these
+leaves the list incomplete. Ten pages, not `300 / 100 + 1`, so that a proxy or an
+instance setting that cuts GitLab's pages below the 100 asked for still reads all 300 paths
+down to 30 a page; below that the merge is truncated and reaches more members. The same
+ceiling bounds the head's statuses. GitHub's `forge.Forge.pull_files` counts every entry
+the same way, so it asks for at most `cap / 100` pages (3): before, full pages of entries
+that named no file kept it reading. The diff base is asked at most once per merge request,
+and not at all for a merge without a merge sha or a file without a patch, whose sections
+are unknown anyway. Rejected: `cap / 100 + 1` pages (a short page size would truncate a
+list that is complete), no ceiling beside the count (pages of nothing that each name a
+next one).

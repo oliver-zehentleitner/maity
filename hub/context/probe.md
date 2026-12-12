@@ -1530,3 +1530,10 @@ for one repository would be announced in a project that now names another.
   (89993a7e).
 - Ending the merge round on any GitLab failure, as before for GitHub: one self-managed
   GitLab down would stop every project's merges each round.
+
+**Added after the first review of PR #2619:** `announce_deploy` judges the ticker switch and
+the repository on the row `lock_project` returns, held to the write, as `announce_merges`
+does. Before, it read the row with a plain `SELECT` and only `write_deploy` took the lock,
+so a `PATCH` that committed in between was not seen. `write_deploy`'s own `lock_project` in
+the same transaction locks a row the transaction already holds. Rejected: checking again
+inside `write_deploy` (a second copy of the stale check, apart from the merge scan's).

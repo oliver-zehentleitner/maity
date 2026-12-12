@@ -367,6 +367,8 @@ def gitlab_log_url(value: Any, repository_url: str | None) -> str | None:
     repository URL that names no host matches nothing."""
     if not ticker.https_url(value) or not repository_url:
         return None
+    if not str(value)[: len("https://")].isascii():
+        return None  # the scheme sliced off below is ASCII `https://`, never a folded one
     authority = re.split(r"[/?#]", str(value)[len("https://") :], maxsplit=1)[0]
     host = repository_url.split("://", 1)[-1].split("/", 1)[0]
     if not host or not authority.isascii() or not host.isascii():

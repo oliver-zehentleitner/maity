@@ -1609,16 +1609,24 @@ class Forge:
     ) -> tuple[list[dict[str, Any]], bool]:
         """The changed files of a pull request in the forge's order, at most `cap`: each
         `{path, previous, patch}` (`patch` null when the forge sent none). The second value
-        is whether the list is incomplete (over the cap, or cut short by the forge)."""
+        is whether the list is incomplete (over the cap, cut short by the forge, or with an
+        entry that names no file).
+
+        Every entry the forge returns counts toward `cap`, a file or not, so the read asks for
+        at most `cap / 100` pages (rounded up) whatever the forge answers: pages of entries
+        that name no file can no longer keep it reading."""
         files: list[dict[str, Any]] = []
+        seen = 0  # every entry the forge returned
+        incomplete = False
         page = 1
-        while len(files) < cap:
+        while seen < cap:
             batch = self._get(f"/repos/{repository}/pulls/{number}/files?per_page=100&page={page}")
             if batch is None:
                 return files, True
             if not isinstance(batch, list):
                 raise ForgeUnavailableError("the forge answered a list with no list")
             for f in batch:
+                seen += 1
                 if isinstance(f, dict) and isinstance(f.get("filename"), str):
                     files.append(
                         {
@@ -1627,8 +1635,10 @@ class Forge:
                             "patch": f.get("patch") if isinstance(f.get("patch"), str) else None,
                         }
                     )
+                else:
+                    incomplete = True
             if len(batch) < 100:
-                return files[:cap], len(files) > cap
+                return files[:cap], incomplete or seen > cap
             page += 1
         return files[:cap], True
 

@@ -1135,7 +1135,9 @@ def write_merge(
 
 
 URL_MAX = 2048
-_HTTPS = re.compile(r"https://\S+", re.IGNORECASE)  # fullmatch; the scheme in any case
+# fullmatch; the scheme in any case of ASCII letters only: without `re.ASCII`, IGNORECASE folds
+# U+017F LATIN SMALL LETTER LONG S onto `s`, and `http\u017f://` would pass for `https://`.
+_HTTPS = re.compile(r"https://\S+", re.IGNORECASE | re.ASCII)
 
 
 def https_url(value: Any) -> bool:

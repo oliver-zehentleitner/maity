@@ -17,7 +17,17 @@ from typing import Any
 import pytest
 from sqlalchemy import Engine, delete, insert, select, update
 
-from maity_hub import clock, forge, forge_access, outbound, probe, ticker
+from maity_hub import (
+    clock,
+    events,
+    forge,
+    forge_access,
+    forge_webhook,
+    gitlab_probe,
+    outbound,
+    probe,
+    ticker,
+)
 from maity_hub import tables as t
 from maity_hub.config import Settings
 from tests import flow
@@ -281,6 +291,32 @@ def test_sections_the_hub_cannot_tell_are_unknown(
     assert items(owner)[0]["payload"]["contract"] == {"sections": [], "sections_unknown": True}
 
 
+def test_the_diff_base_is_asked_at_most_once_per_merge_request(
+    owner: flow.Human, lab: ScanLab, migrated: Engine
+) -> None:
+    """Two contract files and a merge request GitLab names no base for: one read of the merge
+    request, both files' sections unknown."""
+    enable(owner, contract_files=["docs/api.md", "docs/cli.md"])
+    lab.merged(merged_mr(8))
+    lab.diffs(8, [diff("docs/api.md", PATCH), diff("docs/cli.md", PATCH)])
+    assert scan(migrated) == 1
+    assert lab.paths().count(f"{P}/merge_requests/8") == 1
+    contract = items(owner)[0]["payload"]["contract"]
+    assert contract == {"sections": [], "sections_unknown": True}
+
+
+def test_no_diff_base_is_asked_without_a_merge_sha(
+    owner: flow.Human, lab: ScanLab, migrated: Engine
+) -> None:
+    lab.merged({**merged_mr(8), "merge_commit_sha": None, "squash_commit_sha": None, "sha": None})
+    lab.diffs(8, [diff("docs/api.md", PATCH)])
+    lab.answers[f"{P}/merge_requests/8"] = {"iid": 8, "diff_refs": {"base_sha": BASE_SHA}}
+    assert scan(migrated) == 1
+    assert f"{P}/merge_requests/8" not in lab.paths()
+    contract = items(owner)[0]["payload"]["contract"]
+    assert contract == {"sections": [], "sections_unknown": True}
+
+
 def test_a_contract_file_of_exactly_one_mib_is_read(
     owner: flow.Human, lab: ScanLab, migrated: Engine
 ) -> None:
@@ -358,6 +394,83 @@ def test_a_rename_touches_both_paths(owner: flow.Human, lab: ScanLab, migrated: 
     assert items(owner)[0]["payload"]["paths"] == ["hub/a.py", "cli/a.py"]
 
 
+def _diff_reads(lab: ScanLab, iid: int = 8) -> int:
+    return lab.paths().count(f"{P}/merge_requests/{iid}/diffs")
+
+
+def _endless(lab: ScanLab, entries: Any, pages: int = 50) -> None:
+    """Pages that each name the next one, far past any bound the read should keep; `entries`
+    is a page's list, or a function of the page's number that makes it."""
+    diffs = f"{P}/merge_requests/8/diffs"
+    for number in range(1, pages + 1):
+        listed = entries(number) if callable(entries) else entries
+        lab.pages[(diffs, number)] = (listed, str(number + 1))
+
+
+def test_an_empty_page_that_names_a_next_one_ends_the_read_truncated(
+    owner: flow.Human, lab: ScanLab, migrated: Engine
+) -> None:
+    lab.merged(merged_mr(8))
+    _endless(lab, [])
+    assert scan(migrated) == 1
+    payload = items(owner)[0]["payload"]
+    assert (payload["paths"], payload["paths_truncated"]) == ([], True)
+    assert _diff_reads(lab) == 1
+
+
+def test_entries_without_a_path_count_toward_the_cap(
+    owner: flow.Human, lab: ScanLab, migrated: Engine
+) -> None:
+    """Pages of 100 entries that name no path, each naming a next page: three pages reach the
+    300 the read takes, and it ends there, incomplete."""
+    lab.merged(merged_mr(8))
+    _endless(lab, [{"old_path": "x", "diff": ""}] * 100)
+    assert scan(migrated) == 1
+    payload = items(owner)[0]["payload"]
+    assert (payload["paths"], payload["paths_truncated"]) == ([], True)
+    assert _diff_reads(lab) == 3
+
+
+def test_the_diff_pages_are_bounded_whatever_gitlab_names(
+    owner: flow.Human, lab: ScanLab, migrated: Engine
+) -> None:
+    """One entry a page, each page naming the next: the read stops at its page bound."""
+    lab.merged(merged_mr(8))
+    _endless(lab, lambda number: [diff(f"hub/f{number}.py")])
+    assert scan(migrated) == 1
+    payload = items(owner)[0]["payload"]
+    assert (payload["paths_total"], payload["paths_truncated"]) == (10, True)
+    assert _diff_reads(lab) == gitlab_probe.DIFF_PAGES == 10
+
+
+@pytest.mark.parametrize(
+    ("size", "reads", "total", "truncated"),
+    [(50, 6, 300, False), (30, 10, 300, False), (20, 10, 200, True)],
+)
+def test_a_proxys_shorter_pages_are_read_up_to_the_page_bound(
+    owner: flow.Human,
+    lab: ScanLab,
+    migrated: Engine,
+    size: int,
+    reads: int,
+    total: int,
+    truncated: bool,
+) -> None:
+    """A proxy that cuts GitLab's pages to `size` entries: 300 paths are read in full down to
+    30 a page; below that the bound leaves the list incomplete."""
+    lab.merged(merged_mr(8))
+    diffs = f"{P}/merge_requests/8/diffs"
+    count = 300
+    pages = [list(range(start, min(start + size, count))) for start in range(0, count, size)]
+    for number, names in enumerate(pages, start=1):
+        following = str(number + 1) if number < len(pages) else ""
+        lab.pages[(diffs, number)] = ([diff(f"hub/f{n}.py") for n in names], following)
+    assert scan(migrated) == 1
+    payload = items(owner)[0]["payload"]
+    assert (payload["paths_total"], payload["paths_truncated"]) == (total, truncated)
+    assert _diff_reads(lab) == reads
+
+
 # --- a fork's merge request ---------------------------------------------------------------------
 
 
@@ -394,6 +507,26 @@ def test_a_forks_merge_request_linked_by_its_report_is_announced(
     lab.diffs(8, [diff("hub/a.py")])
     assert scan(migrated) == 1
     assert items(owner)[0]["payload"]["tasks"] == [card["id"]]
+
+
+def test_a_project_id_that_is_a_boolean_names_no_own_branch(
+    owner: flow.Human, make_client: ClientFactory, lab: ScanLab, migrated: Engine
+) -> None:
+    """`id: true` against `source_project_id: 1`: `True == 1` in Python, yet neither is the
+    other's project, so the checkpoint names no head of this merge."""
+    agent = flow.agent(make_client, owner)
+    card = agent.post(f"{BASE}/tasks", {"title": "x"}).json()
+    with migrated.begin() as conn:
+        conn.execute(
+            update(t.card)
+            .where(t.card.c.id == card["id"])
+            .values(checkpoint={"branch": "agent-b/x"})
+        )
+    lab.answers[P] = {**lab.answers[P], "id": True}
+    lab.merged(merged_mr(8, source=1))
+    lab.diffs(8, [diff("hub/a.py")])
+    assert scan(migrated) == 1
+    assert items(owner)[0]["payload"]["tasks"] == []
 
 
 # --- the one-hour rule and the cursor (17.4) ----------------------------------------------------
@@ -786,3 +919,65 @@ def test_a_repository_changed_during_the_deploy_read_writes_nothing(
     lab.during = move
     assert deploy(migrated) is False
     assert items(owner) == []
+
+
+class _Committed:
+    """The project row as a write that commits right before the deploy's lock leaves it."""
+
+    def __init__(self, row: Any, **changes: Any) -> None:
+        self._row, self._changes = row, changes
+
+    def __getattr__(self, name: str) -> Any:
+        return self._changes[name] if name in self._changes else getattr(self._row, name)
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"repository_url": f"https://{HOST}/acme/other"},
+        {"settings": {"ticker": {"enabled": False}}},
+    ],
+    ids=["repository changed", "ticker switched off"],
+)
+def test_the_deploy_is_judged_on_the_row_its_lock_returns(
+    owner: flow.Human,
+    lab: ScanLab,
+    migrated: Engine,
+    monkeypatch: pytest.MonkeyPatch,
+    changes: dict[str, Any],
+) -> None:
+    """A PATCH that commits between the deployment read and the write: the check reads the
+    row the project's lock returns, held to the write, and writes nothing. The lock is
+    stood in for by one that returns the row as such a PATCH leaves it, which SQLite, whose
+    writer takes the whole database at BEGIN, cannot race for real."""
+    lab.answers[f"{P}/deployments/11"] = gitlab_deployment()
+    locked: list[str] = []
+    real = events.lock_project  # what `probe` imports by that name
+
+    def lock_after_a_patch(conn: Any, project_id: str) -> Any:
+        locked.append(project_id)
+        return _Committed(real(conn, project_id), **changes)
+
+    monkeypatch.setattr(probe, "lock_project", lock_after_a_patch)
+    assert deploy(migrated) is False
+    assert locked == [project_id(migrated)]
+    assert items(owner) == []
+
+
+def test_an_https_scheme_folded_from_a_long_s_is_no_https_url() -> None:
+    """U+017F LATIN SMALL LETTER LONG S folds onto `s` under a Unicode IGNORECASE: neither the
+    item's URL check nor a GitLab deploy's log URL takes it for `https`."""
+    folded = "http" + chr(0x17F) + f"://{HOST}/acme/widget/-/jobs/42"
+    assert ticker.https_url(folded) is False
+    assert forge_webhook.gitlab_log_url(folded, URL) is None
+    assert ticker.https_url(f"HTTPS://{HOST}/acme/widget/-/jobs/42") is True
+
+
+def test_a_deploys_log_url_with_a_folded_scheme_is_null(
+    owner: flow.Human, lab: ScanLab, migrated: Engine
+) -> None:
+    folded = "http" + chr(0x17F) + f"://{HOST}/acme/widget/-/jobs/42"
+    lab.answers[f"{P}/deployments/11"] = gitlab_deployment(log_url=folded)
+    assert deploy(migrated) is True
+    payload = items(owner)[0]["payload"]
+    assert (payload["url"], payload["deploy"]["log_url"]) == (None, None)

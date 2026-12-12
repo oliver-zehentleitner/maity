@@ -45,6 +45,8 @@ STATES = {"opened": "open", "locked": "open", "merged": "merged", "closed": "clo
 # merge request comes from another project than the project's own, whether or not that
 # project's path could be read. `head_repo` alone cannot say so when it is null.
 FORK = "_fork"
+# The most pages of a merge request's diffs one read asks for (`Reader.pull_files`).
+DIFF_PAGES = gitlab.MAX_PAGES
 
 
 # --- the head's commit statuses ----------------------------------------------------------
@@ -143,6 +145,11 @@ def _sha(value: Any) -> str:
     if not isinstance(value, str) or not value:
         raise forge.ForgeUnavailableError("the forge's answer has an unexpected shape")
     return value
+
+
+def _integer(value: Any) -> bool:
+    """A JSON integer GitLab sent, never a boolean (`True` is an `int` in Python)."""
+    return isinstance(value, int) and not isinstance(value, bool)
 
 
 def _changed(item: dict[str, Any]) -> dict[str, Any] | None:
@@ -401,7 +408,8 @@ class Reader:
         if merged_at is None or moment is None or moment < floor:
             return None
         source = mr.get("source_project_id")
-        own = isinstance(source, int) and not isinstance(source, bool) and source == own_id
+        # Both JSON integers: `True == 1` in Python, so an `id: true` would pass for project 1.
+        own = _integer(source) and _integer(own_id) and source == own_id
         author = mr.get("author")
         return {
             "number": iid,
@@ -461,29 +469,39 @@ class Reader:
         each `{path, previous, patch}` as `forge.Forge.pull_files` answers them, and whether
         the list is incomplete: over the cap, a list GitLab does not give, or an entry without
         its path (§17.3: a merge the hub cannot see in full reaches more members). `patch` is
-        null when GitLab sends no diff for the file (too large, collapsed, or empty)."""
+        null when GitLab sends no diff for the file (too large, collapsed, or empty).
+
+        The read is bounded whatever GitLab answers: every entry counts toward `cap`, a path or
+        not; an empty page that names a next one ends it; and at most `gitlab.MAX_PAGES` pages
+        are asked for (`DIFF_PAGES`). Each of these ends it as incomplete. Ten pages read all
+        300 paths at any page size of 30 or more (GitLab's own is the 100 asked for), so a proxy
+        that cuts pages short is still read in full down to that size, and below it the merge
+        reaches more members, never fewer."""
         del repository
 
         def read(client: gitlab.GitLab) -> tuple[list[dict[str, Any]], bool]:
             files: list[dict[str, Any]] = []
+            seen = 0  # every entry GitLab returned, a path or not
             incomplete = False
             page = 1
-            while True:
+            for _ in range(DIFF_PAGES):
                 answer = client.merge_request_diffs(number, page)
                 if answer is None:
                     return files, True
                 items, following = answer
                 for item in items:
+                    seen += 1
                     changed = _changed(item)
                     if changed is None:
                         incomplete = True
                     else:
                         files.append(changed)
                 if following is None:
-                    return files[:cap], incomplete or len(files) > cap
-                if len(files) >= cap:
-                    return files[:cap], True
+                    return files[:cap], incomplete or seen > cap
+                if seen >= cap or not items:
+                    return files[:cap], True  # more past the cap, or a page that says nothing
                 page = following
+            return files[:cap], True  # the page bound: more named, not read
 
         return self._read(read)
 
