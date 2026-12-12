@@ -16,6 +16,7 @@ Create Date: 2026-12-12
 """
 
 from collections.abc import Sequence
+from typing import Any
 
 import sqlalchemy as sa
 from alembic import op
@@ -26,6 +27,9 @@ branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
 ID = 40
+# SQLite rebuilds `event` for the drop from what it reflects, which has no AUTOINCREMENT:
+# kept, or a deleted event's seq could be handed out again (0002, as in 0021).
+EVENT_TABLE: dict[str, Any] = {"sqlite_autoincrement": True}
 
 
 def upgrade() -> None:
@@ -35,5 +39,5 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    with op.batch_alter_table("event") as batch:
+    with op.batch_alter_table("event", table_kwargs=EVENT_TABLE) as batch:
         batch.drop_column("wake_target")
