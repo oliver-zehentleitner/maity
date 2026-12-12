@@ -10,6 +10,7 @@ from pathlib import Path
 
 import fakehub
 import pytest
+from maity_runner import adapters as _adapters
 from maity_runner import capabilities as _capabilities
 
 from maity import winacl
@@ -17,6 +18,7 @@ from maity import winacl
 GIT = shutil.which("git")
 REAL_SOCKET_PROBE = _capabilities.claude_socket_probe
 REAL_AGY_SANDBOX = _capabilities.agy_sandbox
+REAL_ANSWERS_ANONYMOUSLY = _adapters.answers_anonymously
 GITHUB_URL = "https://github.com/acme/widget"
 
 # The runner does not run on Windows (context/credentials.md).
@@ -205,6 +207,9 @@ def _isolate(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     # Nor the host's own unshare and AppArmor profiles from an agy start or check (the review
     # of #2119); the probe's own tests take the function from `REAL_AGY_SANDBOX`.
     monkeypatch.setattr(capabilities, "agy_sandbox", lambda *args: capabilities.AGY_STARTS)
+    # Nor a real forge from a Claude Code start (adapters.answers_anonymously): every repository
+    # reads as private; its own tests take the function from `REAL_ANSWERS_ANONYMOUSLY`.
+    monkeypatch.setattr(_adapters, "answers_anonymously", lambda *args: False)
 
 
 @pytest.fixture(autouse=True)
