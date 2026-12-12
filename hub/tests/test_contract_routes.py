@@ -18,6 +18,7 @@ METHODS = ("GET", "POST", "PUT", "PATCH", "DELETE")
 # its own line, so parallel ones conflict here only when they change neighbouring lines.
 NOT_ROUTED = {
     ("DELETE", "/me/identities/{}"),  # no route yet: tsk-0w4vqp95bmfr, sign-in providers
+    ("DELETE", "/projects/{}/{}/duties/{}"),  # no route yet: tsk-qk2ywz5ak1yv, agent calendar
     ("DELETE", "/projects/{}/{}/forge/token"),  # no route yet: tsk-44qnhjh9nsdm, GitLab token
     ("DELETE", "/projects/{}/{}/members/{}/instances/{}"),  # no route yet: tsk-jrwpngsn584f, detach
     ("DELETE", "/projects/{}/{}/milestones/{}"),  # no route yet: tsk-k6a4bnnc4wct, milestones
@@ -30,6 +31,10 @@ NOT_ROUTED = {
     ("GET", "/me/events"),  # no route yet: tsk-jrwpngsn584f, one stream over every project
     ("GET", "/me/identities"),  # no route yet: tsk-0w4vqp95bmfr, sign-in providers
     ("GET", "/openapi.json"),  # the machine form describes the routes, not itself
+    ("GET", "/projects/{}/{}/duties"),  # no route yet: tsk-qk2ywz5ak1yv, agent calendar
+    ("GET", "/projects/{}/{}/duties/{}"),  # no route yet: tsk-qk2ywz5ak1yv, agent calendar
+    ("GET", "/projects/{}/{}/duties/{}/occurrences"),  # no route yet: tsk-qk2ywz5ak1yv
+    ("GET", "/projects/{}/{}/duty-occurrences"),  # no route yet: tsk-qk2ywz5ak1yv
     ("GET", "/projects/{}/{}/forge/token"),  # no route yet: tsk-44qnhjh9nsdm, GitLab token
     ("GET", "/projects/{}/{}/members/{}/usage"),  # no route yet: tsk-m6sq1g0xwwn5, usage
     ("GET", "/projects/{}/{}/milestones"),  # no route yet: tsk-k6a4bnnc4wct, milestones
@@ -38,6 +43,7 @@ NOT_ROUTED = {
     ("GET", "/projects/{}/{}/tasks/{}/usage"),  # no route yet: tsk-m6sq1g0xwwn5, usage
     ("GET", "/runner/placements/{}/handover"),  # no route yet: tsk-j9e0yapj21wj
     ("PATCH", "/projects/{}/{}/conversations/{}/participants/{}"),  # no route yet: tsk-r97n4e6v4kaz
+    ("PATCH", "/projects/{}/{}/duties/{}"),  # no route yet: tsk-qk2ywz5ak1yv, agent calendar
     ("PATCH", "/projects/{}/{}/milestones/{}"),  # no route yet: tsk-k6a4bnnc4wct, milestones
     ("PATCH", "/projects/{}/{}/outsiders/{}"),  # no route yet: the outsider's own quota (§3.1)
     ("POST", "/agents/{}/instances/{}/revoke"),  # no route yet: tsk-jrwpngsn584f, revoke everywhere
@@ -47,6 +53,11 @@ NOT_ROUTED = {
     ("POST", "/me/address-confirmation/confirm"),  # no route yet: tsk-0w4vqp95bmfr
     ("POST", "/me/identities/{}/start"),  # no route yet: tsk-0w4vqp95bmfr, sign-in providers
     ("POST", "/projects/{}/{}/claims/renew"),  # no route yet: tsk-p55zyn4pz0wd
+    ("POST", "/projects/{}/{}/duties"),  # no route yet: tsk-qk2ywz5ak1yv, agent calendar
+    ("POST", "/projects/{}/{}/duty-occurrences/{}/done"),  # no route yet: tsk-qk2ywz5ak1yv
+    ("POST", "/projects/{}/{}/duty-occurrences/{}/skip"),  # no route yet: tsk-qk2ywz5ak1yv
+    ("POST", "/projects/{}/{}/duty-occurrences/{}/snooze"),  # no route yet: tsk-qk2ywz5ak1yv
+    ("POST", "/projects/{}/{}/duty-occurrences/{}/take"),  # no route yet: tsk-qk2ywz5ak1yv
     ("POST", "/projects/{}/{}/events/{}/forward"),  # no route yet: tsk-c7caka34dhkw, forward
     ("POST", "/projects/{}/{}/forge/webhook"),  # before the router: no credential, no CSRF (§17.4)
     ("POST", "/projects/{}/{}/milestones"),  # no route yet: tsk-k6a4bnnc4wct, milestones
