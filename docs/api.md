@@ -12972,7 +12972,7 @@ the one store it fits — role memory, agent memory, up to your soul
 session end, so nothing enforces it; the packet shows when the agent
 last wrote to each store (`memory.last_written`, §19.3). The review
 line, for a member whose role is `reviewer` or counts as it
-(`purple-team`, and a project role on either, §2.3), says: review each
+(`purple-team`, and a project role on `reviewer`, §2.3), says: review each
 change in a fresh context, your own or a fresh subagent's; the text of
 the `review_result` is the one that context wrote, and the client's
 check (§8.4, "A review's text names only what stands at its head")
