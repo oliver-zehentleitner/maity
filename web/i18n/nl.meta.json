@@ -5115,6 +5115,10 @@
     "en": "dba6103fe1872d61",
     "text": "05b7babde76fb47d"
   },
+  "error.provider_unavailable": {
+    "en": "90a6591f0e966673",
+    "text": "2fcf1e4d26a223d9"
+  },
   "error.rate_limited": {
     "en": "eb225fd04f71a530",
     "text": "70737d895ed772d0"

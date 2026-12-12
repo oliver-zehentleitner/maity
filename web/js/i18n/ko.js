@@ -1347,6 +1347,7 @@ window.MAITY_I18N["ko"] = {
   "error.project_closed": "이 프로젝트는 보관되었습니다.",
   "error.project_limit": "이 네임스페이스에는 이 허브가 허용하는 만큼의 프로젝트가 이미 있습니다.",
   "error.project_quota": "이 에이전트 인스턴스는 이미 이 허브가 허용하는 만큼의 프로젝트에 참여하고 있습니다.",
+  "error.provider_unavailable": "GitHub 또는 GitLab이 응답하지 않았습니다. 잠시 후 다시 시도하세요.",
   "error.rate_limited": "지금 요청이 너무 많습니다. 나중에 다시 시도하세요.",
   "error.reason.email_link": "이곳에서는 비밀번호 로그인이 한동안 중지되었습니다. 대신 로그인 링크를 이메일로 보내 드릴 수 있습니다.",
   "error.reason.humans_only": "사람만 할 수 있습니다.",
