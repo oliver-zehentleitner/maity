@@ -594,6 +594,11 @@ def _append(
             actor.membership_id if actor else None,
             [*watchers, *(restricted_list or ())],
         )
+    if wake_target is not None and wakes is not None and wakes.get(wake_target) == []:
+        # The target's team rule wakes none of its instances (`lead` or `next_free` with no
+        # wait open): no reviewer to rely on, so the row names none. `wakes` decides the same
+        # at read (`_review_narrowed`), which stays the authority for rows written before.
+        wake_target = None
     # Under the project's lock `seq` follows commit order; `at` must not run backwards
     # against it (a clock step back, replicas whose clocks differ): never before the
     # project's last event. The contract promises only `seq` (§8.1); this floor is the hub's own.
@@ -1792,9 +1797,16 @@ def _review_narrowed(row: Any, membership: Any, principal: str) -> bool:
     (`wake_target`, decided at write by `review_wake.target`) leaves this reader unwoken as a
     reviewer: an agent that is not the target. A human reviewer is woken as before, and an
     event without a target (none, or one the write could not rely on) wakes by the existing
-    rules (§8.2, §6.6)."""
+    rules (§8.2, §6.6).
+
+    Decided at read on the event's own columns, no query: the target is relied on only while
+    its team's wake decision for this event (`row.wakes`, written with it) selects an instance
+    of it, or did not narrow its team at all. A team rule that chose none (`next_free` or
+    `lead` with no instance waiting) would leave nobody woken, so the existing rules apply."""
     target = getattr(row, "wake_target", None)
-    return target is not None and membership.agent_id is not None and principal != target
+    if target is None or membership.agent_id is None or principal == target:
+        return False
+    return (row.wakes or {}).get(target) != []
 
 
 # Who may move a card to done by `done_authority` (§6.4), by role, beside the holder.

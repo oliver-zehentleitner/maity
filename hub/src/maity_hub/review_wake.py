@@ -16,7 +16,10 @@ note: an empty wake is better than a missed one):
   included (§6.12);
 - no instance of it is online: attached, not dormant, not paused, and with an open long-poll
   or a call within the last 120 seconds (§5.3);
-- one of its live sessions has an open not-listening episode in this project (§5.3).
+- one of its live sessions has an open not-listening episode in this project (§5.3);
+- its team's wake rule chooses none of its instances for the event (`lead` or `next_free`
+  with no wait open): `events._append` then stores no target, and `events.wakes` decides the
+  same at read on the row's own `wakes`, which stays the authority (§6.18).
 
 Only the reviewing role is narrowed: a `task_merged` names a target only while the done
 authority is `reviewer` or `reviewer_and_tester` and the hub did not close the card itself;
@@ -29,7 +32,7 @@ from typing import Any
 
 from sqlalchemy import Connection, select
 
-from maity_hub import availability, clock, instances, listening, seats
+from maity_hub import availability, clock, instances, listening, runner_revoke, seats
 from maity_hub import tables as t
 from maity_hub.scopes import counts_as
 
@@ -87,11 +90,17 @@ def _reachable(conn: Connection, project: Any, row: Any) -> bool:
     has no open not-listening episode in this project (§5.3, §6.12)."""
     if row.availability_state != "available":
         return False
-    credentials = conn.execute(
-        instances.credential_rows().where(
-            t.instance_attachment.c.membership_id == row.id, instances.attached_now()
+    credentials = [
+        c
+        for c in conn.execute(
+            instances.credential_rows().where(
+                t.instance_attachment.c.membership_id == row.id, instances.attached_now()
+            )
         )
-    ).all()
+        # A revocation after a runner's stop that fell due: gone at its next call, so it
+        # counts as no instance, as for the not-listening check (§5.3, `runner_revoke.due`).
+        if not runner_revoke.due(c)
+    ]
     if not credentials:
         return False
     sessions, episodes = instances.live_sessions_and_episodes(
