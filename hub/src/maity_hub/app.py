@@ -120,6 +120,7 @@ from maity_hub.routes import (
     memory,
     notification_settings,
     notifications,
+    oauth,
     overview,
     pages,
     password_reset,
@@ -293,6 +294,12 @@ def start_once(engine: Engine, settings: Settings) -> None:
             from maity_hub.auth import password_resets
 
             password_resets.void_open(conn)
+        from maity_hub.auth import oauth_flows
+
+        # A sign-in provider off, or without its client, voids its open flows (§2.11.1).
+        for provider, shown in sign_in.providers(conn, settings).items():
+            if not shown["available"]:
+                oauth_flows.void_open(conn, provider)
         # A second factor the environment switched off is told, once (§2.8.5).
         source = sign_in.resolve(conn, settings)["second_factor"][1]
         sign_in.note_second_factor(conn, settings, "environment" if source == "env" else "admin")
@@ -678,6 +685,7 @@ def create_app(
     app.include_router(joins.page_router)  # /join/{token}, before the app shell
     app.include_router(runners.page_router)  # /r/{token}, likewise
     app.include_router(email_sign_in.router, prefix=prefix)
+    app.include_router(oauth.router, prefix=prefix)  # sign-in with GitHub or GitLab (§2.11)
     app.include_router(password_reset.router, prefix=prefix)
     app.include_router(email_sign_in.page_router)
     app.include_router(mail_links.page_router)  # /mail/*, likewise

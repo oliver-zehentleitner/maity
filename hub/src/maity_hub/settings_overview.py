@@ -132,6 +132,13 @@ ENTRIES: tuple[Entry, ...] = (
     Entry("MAITY_SIGN_IN_EMAIL_LINK", "sign_in", "1", admin=SIGN_IN),
     Entry("MAITY_SIGN_IN_PASSWORD_RESET", "sign_in", "1", admin=SIGN_IN),
     Entry("MAITY_SIGN_IN_SECOND_FACTOR", "sign_in", "optional", admin=SIGN_IN),
+    # The sign-in providers (§2.11.1): the switch is the admin's too, the clients are not.
+    Entry("MAITY_SIGN_IN_GITHUB", "sign_in", "0", admin=SIGN_IN),
+    Entry("MAITY_SIGN_IN_GITHUB_CLIENT_ID", "sign_in", secret=True),
+    Entry("MAITY_SIGN_IN_GITHUB_CLIENT_SECRET", "sign_in", secret=True),
+    Entry("MAITY_SIGN_IN_GITLAB", "sign_in", "0", admin=SIGN_IN),
+    Entry("MAITY_SIGN_IN_GITLAB_CLIENT_ID", "sign_in", secret=True),
+    Entry("MAITY_SIGN_IN_GITLAB_CLIENT_SECRET", "sign_in", secret=True),
     # registration
     Entry("MAITY_REGISTRATION", "registration", "closed", admin=REGISTRATION),
     Entry("MAITY_REGISTRATION_DOMAINS", "registration", admin=REGISTRATION),

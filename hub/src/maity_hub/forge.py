@@ -930,6 +930,7 @@ def request(
     host: str = API_HOST,
     method: str | None = None,
     raw_cap: int | None = None,
+    status: int | None = None,
 ) -> Any | None:
     """Every request the hub sends to GitHub: the probe's reads (`Forge._send`), the App's
     calls and the OAuth code exchange (`github_app`). JSON, or with `raw_cap` a file's raw
@@ -940,7 +941,11 @@ def request(
     `source` is the budget the request counts against (§11.4, `source_of`): while it is
     spent nothing is sent. None counts against no budget, for the one request that is no
     read of the API (the OAuth code exchange on `github.com`, which carries no rate limit
-    headers of the API's)."""
+    headers of the API's).
+
+    `status`, when given, is the one success status the caller takes: any other 2xx is
+    `ForgeUnavailableError` too, its body unread (the sign-in's code exchange, which §2.11.2
+    holds to exactly `200`). Unset, every 2xx is an answer, as for every other caller."""
     if source is not None:
         held = _take(source)
         if held is not None:
@@ -964,6 +969,9 @@ def request(
             if source is not None:
                 _note(source, getattr(response, "headers", None), spent=False)
             noted = True
+            answered = getattr(response, "status", None)
+            if status is not None and answered != status:
+                raise ForgeUnavailableError(f"the forge answered {answered}", answered)
             if raw_cap is not None:
                 return read_bounded(response, raw_cap + 1)
             return json_answer(response)
