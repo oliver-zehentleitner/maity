@@ -312,7 +312,7 @@ always encodes.
 | 409 | `project_closed` | claim or task creation while the project is `archived`, an import included; there also creating a group chat or adding a participant to one (§9.2), adding a card link and posting a note (§6.13, §6.16), an attachment upload and a message that names one (§8.7), and creating a milestone (§6.33; not built yet) |
 | 409 | `already_linked` | the same forge item or URL is linked on the card already (`details.link`), or the issue is imported on a card that is not closed (`details.task`) (§6.13, §6.14) |
 | 409 | `idempotency_mismatch` | same `Idempotency-Key`, a different call (method, route, project, path parameters or body) |
-| 409 | `probe_not_configured` | no grant covers the project's repository, or the repository is not on GitHub (§11, §11.4); `details.reason` (`no_grant`, `private_without_grant`, `installation_suspended`, `installation_removed`, `installation_not_admin` and `installation_link_invalid` (by reader, §11.4, "What a project sees"), `token_rejected`, `unconfirmed`, `repository_moved`, `forge_not_github`) for `project:admin` only; `forge_not_github` applies to every probe read off GitHub, not only `GET …/probe` (the contract text §6.8, an import §6.14, the views §11.5). `host_not_listed` for a GitLab host the operator does not list (§17.4.1). Adopted, not built yet (§17.4.1): `forge_not_gitlab` for a verified GitLab webhook delivery to a project whose repository is not GitLab or that has none |
+| 409 | `probe_not_configured` | no grant covers the project's repository, or the repository is not on GitHub (§11, §11.4); `details.reason` (`no_grant`, `private_without_grant`, `installation_suspended`, `installation_removed`, `installation_not_admin` and `installation_link_invalid` (by reader, §11.4, "What a project sees"), `token_rejected`, `unconfirmed`, `repository_moved`, `forge_not_github`) for `project:admin` only; `forge_not_github` applies to every probe read off GitHub, not only `GET …/probe` (the contract text §6.8, an import §6.14, the views §11.5), except a GitLab project (§17.4.1: its host is listed with kind `gitlab`, `gitlab.com` by default), whose probe answers `no_grant` until it has a project token while those GitHub-only reads answer it `forge_not_github`, and `host_not_listed` for a GitLab host the operator does not list (§17.4.1). Adopted, not built yet (§17.4.1): `forge_not_gitlab` for a verified GitLab webhook delivery to a project whose repository is not GitLab or that has none |
 | 409 | `placement_exists` | a second active placement for (runner, clone) in a project, for one agent credential, or that creates the same new profile (§15.5); `details.placement` |
 | 409 | `runner_not_attached` | a placement names a runner that is not attached to the project (§15.4) |
 | 409 | `already_attached` | attaching a runner that is attached already, under a new idempotency key (§15.4); `details.attachment` |
@@ -11846,7 +11846,8 @@ it. A read resolves the default branch to one commit first and reads
 the file at that commit, so `ref`, `text` and `url` agree even while
 someone pushes: `probe_not_configured` without a probe (when `forge` is
 not `github`, `details.reason: forge_not_github` for `project:admin`,
-§11),
+§11, or `host_not_listed` for a GitLab host the operator does not list,
+§17.4.1),
 `probe_unavailable` when the forge does not answer, `not_found` with
 `details.fields.contract.path: "not_found_on_forge"` when the file is
 not there at that commit. The file is decoded as UTF-8 and read whole
@@ -11907,7 +11908,8 @@ keeps no copy:
   commit, the file read at that commit, only from the project's own
   repository, decoded as UTF-8, with the same errors —
   `probe_not_configured` (off GitHub, `details.reason: forge_not_github`
-  for `project:admin`, §11), `probe_unavailable`, `not_found` with
+  for `project:admin`, §11, or `host_not_listed` for a GitLab host the
+  operator does not list, §17.4.1), `probe_unavailable`, `not_found` with
   `details.fields["settings.contract_path"]: "not_found_on_forge"`,
   `invalid` with `"too_large"` or `"not_text"` under the same key — and
   nothing shown on any of them, never an older text. `path` is the
@@ -13273,7 +13275,8 @@ another repository, even of the same owner, is `invalid` with
 forge, and the hub reads only the project's repository (§6.13). The hub
 needs the probe: `probe_not_configured` without it. When `forge` is not
 `github`, a reader with `project:admin` gets `details.reason:
-forge_not_github` (§11); any other reader gets `details: {}`.
+forge_not_github` (§11), or `host_not_listed` for a GitLab host the
+operator does not list (§17.4.1); any other reader gets `details: {}`.
 
 Unlike every other write, the import reads the forge before it answers,
 because the card cannot exist without its title. The read runs before
@@ -21862,7 +21865,10 @@ the URL and does not read it: `probe_configured` is `false`, `probe_via`
 is `null`, and every probe read answers `probe_not_configured` — this
 call, the contract text (§6.8), an import (§6.14) and the views
 (§11.5), not only `GET …/probe`. A reader with
-`project:admin` gets `details.reason: forge_not_github`; any other
+`project:admin` gets `details.reason: forge_not_github`; a GitLab
+project (§17.4.1) gets `no_grant` on this call until it has a project
+token and `forge_not_github` on the GitHub-only reads; a GitLab host the
+operator does not list gets `host_not_listed` (§17.4.1); any other
 reader gets `details: {}`, as for the reasons in §11.4. The forge API
 host and the instance token come from the operator's environment only
 (`MAITY_FORGE_GITHUB_TOKEN`; the host is fixed, `api.github.com`):
@@ -21887,7 +21893,10 @@ whether from the host's name or from the project's
 `settings.repository_forge` (§6.1), gives a project links and nothing
 read: `probe_configured: false`, `details.reason: forge_not_github`, as
 for `other`; a GitLab host the operator does not list answers
-`host_not_listed` instead (§17.4.1). A host on the operator's read list `MAITY_FORGE_HOSTS`
+`host_not_listed` instead; a GitLab project (§17.4.1: its host is listed
+with kind `gitlab`, `gitlab.com` by default) answers its probe `no_grant`
+until it has a project token, and the reads that stay GitHub's
+`forge_not_github`. A host on the operator's read list `MAITY_FORGE_HOSTS`
 (§16.14) is not read either until that forge's reads are built; each
 forge's reads, grants and webhook are specified in their own section
 when they are.
@@ -22538,7 +22547,12 @@ owner has not confirmed this repository), `repository_moved`,
 reason is shown to `project:admin` only; other readers get
 `probe_not_configured` with `details: {}`. `forge_not_github` applies
 to every probe read off GitHub, not only `GET …/probe`: the contract
-text (§6.8), an import (§6.14) and the views (§11.5) use it too.
+text (§6.8), an import (§6.14) and the views (§11.5) use it too. A
+GitLab project (§17.4.1: its host is listed with kind `gitlab`,
+`gitlab.com` by default) answers `GET …/probe` `no_grant` until it has a
+project token, and those GitHub-only reads `forge_not_github`; a GitLab
+host the operator does not list answers every probe read `host_not_listed`
+(§17.4.1).
 
 **What a private repository's data may reach.** What the probe reads
 is project data: it reaches exactly the readers of the record it lands
@@ -31851,8 +31865,9 @@ at arbitrary or internal hosts.
   built (GitLab's in §17.4.1, adopted, not built yet), the list changes
   no behaviour beyond being parsed, checked and listed here, and the
   reason a refused read gives: a host that is `gitlab` by its name or
-  by `settings.repository_forge` and is not listed with kind `gitlab`
-  answers `host_not_listed`, and a GitLab project answers `no_grant`
+  by `settings.repository_forge` and is not on the list at all answers
+  `host_not_listed` (one the list gives another kind keeps
+  `forge_not_github`, §17.4.1), and a GitLab project answers `no_grant`
   until its project token is built (§17.4.1). It never
   chooses a link's kind: `repository.forge` comes from §6.1's table
   alone.
