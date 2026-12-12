@@ -56,6 +56,8 @@ def settings(settings: Settings) -> Settings:
         forge_github_token=TOKEN,
         secret_key=KEY,
         forge_instance_namespaces=frozenset({"maintainer"}),
+        # gitlab.com as by default; a GitLab-named host the operator lists as another kind.
+        forge_hosts=(("gitlab.com", "gitlab"), ("gitlab.corp.example", "gitea")),
     )
 
 
@@ -639,3 +641,356 @@ def test_a_bad_instance_key_stops_the_hub() -> None:
 
     with pytest.raises(ConfigError):
         Settings.from_env({"MAITY_SECRET_KEY": "dG9vIHNob3J0"})
+
+
+# --- GitLab deliveries (§17.4.1) ---------------------------------------------------------
+
+LAB = "https://gitlab.com/Acme/Lab"
+LAB_HOOK = "/api/v1/projects/maintainer/lab/forge/webhook"
+UUID = "0a1b2c3d-4e5f-6a7b-8c9d-0e1f2a3b4c5d"
+
+
+def hook_secret(owner: flow.Human, slug: str) -> str:
+    response = owner.post(f"/projects/maintainer/{slug}/forge/webhook/secret", {})
+    assert response.status_code == 201, response.text
+    value: str = response.json()["secret"]
+    return value
+
+
+def gitlab(
+    client: Any,
+    body: Any,
+    token: str | None,
+    event: str = "Merge Request Hook",
+    path: str = LAB_HOOK,
+    uuid: str = UUID,
+    extra: tuple[tuple[str, str], ...] = (),
+) -> Any:
+    raw = body if isinstance(body, bytes) else json.dumps(body).encode()
+    headers = [
+        ("X-Gitlab-Event", event),
+        ("X-Gitlab-Event-UUID", uuid),
+        ("Content-Type", "application/json"),
+    ]
+    if token is not None:
+        headers.append(("X-Gitlab-Token", token))
+    return client.post(path, content=raw, headers=[*headers, *extra])
+
+
+def mr(action: str, iid: Any = 5, url: Any = LAB, **attributes: Any) -> dict[str, Any]:
+    project = {} if url is None else {"web_url": url}
+    return {
+        "object_kind": "merge_request",
+        "project": project,
+        "object_attributes": {"iid": iid, "action": action, **attributes},
+    }
+
+
+def deployment(status: str = "success", deployment_id: Any = 11, url: str = LAB) -> dict[str, Any]:
+    return {
+        "object_kind": "deployment",
+        "status": status,
+        "deployment_id": deployment_id,
+        "project": {"web_url": url},
+    }
+
+
+def pid_of(migrated: Engine, slug: str) -> str:
+    with migrated.connect() as conn:
+        found: str = conn.execute(
+            select(t.project.c.id).where(t.project.c.slug == slug)
+        ).scalar_one()
+    return found
+
+
+def last_result(owner: flow.Human, slug: str = "lab") -> Any:
+    return owner.get(f"/projects/maintainer/{slug}/forge/webhook").json()["last_result"]
+
+
+def ticker_on(owner: flow.Human, slug: str = "lab") -> None:
+    response = owner.patch(
+        f"/projects/maintainer/{slug}", {"settings": {"ticker": {"enabled": True}}}
+    )
+    assert response.status_code == 200, response.text
+
+
+def card_naming(owner: flow.Human, migrated: Engine, number: int) -> str:
+    """A card of the GitLab project whose current report names merge request `number`."""
+    card = owner.post("/projects/maintainer/lab/tasks", {"title": "A merge request"}).json()
+    with migrated.begin() as conn:
+        conn.execute(
+            update(t.card)
+            .where(t.card.c.id == card["id"])
+            .values(report={"pr": {"number": number}})
+        )
+    card_id: str = card["id"]
+    return card_id
+
+
+@pytest.fixture
+def lab(owner: flow.Human) -> str:
+    """A GitLab project (gitlab.com is on the read list) with a webhook secret."""
+    flow.project(owner, "lab", repository={"url": LAB, "default_branch": "main"})
+    return hook_secret(owner, "lab")
+
+
+@pytest.fixture
+def granted(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The project's grant, which no GitLab project holds until its project token is built:
+    the worker answers for its reads."""
+    monkeypatch.setattr(
+        forge_webhook, "gitlab_reader", lambda scope, _project_id: scope["app"].state.probe
+    )
+
+
+def test_a_gitlab_token_missing_wrong_repeated_or_beside_a_signature_is_refused(
+    owner: flow.Human, lab: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    compared: list[tuple[bytes, bytes]] = []
+    real = hmac.compare_digest
+
+    def spy(a: Any, b: Any) -> bool:
+        compared.append((a, b))
+        return real(a, b)
+
+    monkeypatch.setattr(hmac, "compare_digest", spy)
+    body = mr("merge")
+    refused = [
+        gitlab(owner.client, body, None),
+        gitlab(owner.client, body, "not the secret"),
+        gitlab(owner.client, body, lab, extra=(("X-Gitlab-Token", lab),)),
+        gitlab(owner.client, body, lab, extra=(("X-Hub-Signature-256", signature(lab, b"{}")),)),
+        gitlab(owner.client, body, lab, path="/api/v1/projects/maintainer/nope/forge/webhook"),
+    ]
+    for response in refused:
+        assert response.status_code == 401
+        assert response.json()["error"]["code"] == "webhook_signature"
+        assert response.json()["error"]["details"] == {}
+    assert len({r.json()["error"]["message"] for r in refused}) == 1
+    assert (b"not the secret", lab.encode()) in compared, "compared in constant time"
+    view = owner.get("/projects/maintainer/lab/forge/webhook").json()
+    assert view["last_delivery_at"] is None, "an unverified request records nothing"
+
+
+@pytest.mark.parametrize(
+    ("repository", "reason"),
+    [
+        ("https://github.com/acme/other", "forge_not_gitlab"),
+        ("https://codeberg.org/acme/other", "forge_not_gitlab"),
+        ("https://gitlab.corp.example/acme/other", "forge_not_gitlab"),  # listed as gitea
+        ("https://gitlab.unlisted.example/acme/other", "host_not_listed"),
+        (None, "forge_not_gitlab"),
+    ],
+)
+def test_a_gitlab_delivery_to_a_project_not_read_as_gitlab_is_refused_before_its_body(
+    owner: flow.Human, repository: str | None, reason: str
+) -> None:
+    body = {} if repository is None else {"repository": {"url": repository}}
+    flow.project(owner, "other", **body)
+    key = hook_secret(owner, "other")
+    path = "/api/v1/projects/maintainer/other/forge/webhook"
+    for raw in (b"not json at all", json.dumps(mr("merge")).encode()):
+        response = gitlab(owner.client, raw, key, path=path)
+        assert response.status_code == 409, response.text
+        assert response.json()["error"]["code"] == "probe_not_configured"
+        assert response.json()["error"]["details"] == {"reason": reason}
+    assert last_result(owner, "other") == "not_read"
+
+
+def test_a_github_delivery_to_a_gitlab_project_is_forge_not_github(
+    owner: flow.Human, lab: str, granted: None
+) -> None:
+    for body in ({"zen": "hi"}, "not an object"):
+        response = deliver(owner.client, body, lab, path=LAB_HOOK)
+        assert response.status_code == 409
+        assert response.json()["error"]["details"] == {"reason": "forge_not_github"}
+    raw = b"not json"
+    headers = {"X-GitHub-Event": "ping", "X-Hub-Signature-256": signature(lab, raw)}
+    assert owner.client.post(LAB_HOOK, content=raw, headers=headers).status_code == 409
+    assert last_result(owner) == "not_read"
+    assert jobs(owner) == []
+
+
+def test_a_refused_gitlab_delivery_counts_against_the_projects_limit(
+    owner: flow.Human, lab: str
+) -> None:
+    for _ in range(60):
+        assert deliver(owner.client, {}, lab, path=LAB_HOOK).status_code == 409
+    assert deliver(owner.client, {}, lab, path=LAB_HOOK).status_code == 429
+
+
+def test_a_verified_gitlab_body_that_is_not_an_object_is_invalid(
+    owner: flow.Human, lab: str, granted: None
+) -> None:
+    for raw in (b"[1]", b"not json", b"[" * 100_000 + b"]" * 100_000):
+        response = gitlab(owner.client, raw, lab)
+        assert (response.status_code, response.json()["error"]["code"]) == (400, "invalid")
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        None,  # missing
+        7,
+        "gitlab.com/acme/lab",
+        "https://gitlab.com/acme",
+        "https://gitlab.com/acme/lab.GIT",  # §6.1 drops only a lower-case `.git`
+        "http://gitlab.com/acme/lab",
+        "https://gitlab.com/acme/other",
+        "https://gitlab.com/acme/lab/sub",
+        "https://gitlab.example.org/acme/lab",
+    ],
+)
+def test_a_body_naming_no_or_another_project_is_ignored(
+    owner: flow.Human, lab: str, granted: None, migrated: Engine, url: Any
+) -> None:
+    ticker_on(owner)
+    card_naming(owner, migrated, 5)
+    response = gitlab(owner.client, mr("merge", url=url), lab)
+    assert (response.status_code, response.json()) == (202, {})
+    assert jobs(owner) == [], "no read for a body that names another project"
+    assert last_result(owner) == "ignored"
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://gitlab.com/Acme/Lab",
+        "https://gitlab.com/acme/lab",
+        "https://GitLab.com/ACME/LAB",
+        "https://gitlab.com/Acme/Lab.git",
+        "https://gitlab.com/Acme/Lab/",
+        "https://gitlab.com/acme/lab.git/",
+        "HTTPS://GITLAB.COM/acme/Lab",
+    ],
+)
+def test_the_projects_url_matches_as_stored_its_path_ignoring_case(
+    owner: flow.Human, lab: str, granted: None, migrated: Engine, url: str
+) -> None:
+    ticker_on(owner)
+    response = gitlab(owner.client, mr("merge", url=url), lab)
+    assert response.status_code == 202
+    assert jobs(owner) == [("merges", pid_of(migrated, "lab"), UUID, 5)]
+    assert last_result(owner) == "ok"
+
+
+def test_without_a_grant_a_gitlab_delivery_reads_nothing(
+    owner: flow.Human, lab: str, migrated: Engine
+) -> None:
+    ticker_on(owner)
+    card_naming(owner, migrated, 5)
+    for body, event in ((mr("merge"), "Merge Request Hook"), (deployment(), "Deployment Hook")):
+        assert gitlab(owner.client, body, lab, event).status_code == 202
+    assert jobs(owner) == []
+    assert last_result(owner) == "ignored"
+
+
+def test_a_merge_is_read_when_the_ticker_is_on_or_a_card_names_it(
+    owner: flow.Human, lab: str, granted: None, migrated: Engine
+) -> None:
+    pid = pid_of(migrated, "lab")
+    assert gitlab(owner.client, mr("merge"), lab).status_code == 202
+    assert jobs(owner) == [], "the ticker is off and no card names it: nothing is read"
+    assert last_result(owner) == "ignored"
+    card = card_naming(owner, migrated, 5)
+    assert gitlab(owner.client, mr("merge"), lab).status_code == 202
+    assert jobs(owner) == [card], "the ticker is off: only the card is read again"
+    ticker_on(owner)
+    assert gitlab(owner.client, mr("merge"), lab).status_code == 202
+    assert jobs(owner) == [("merges", pid, UUID, 5), card]
+    assert gitlab(owner.client, mr("merge", iid=6), lab).status_code == 202
+    assert jobs(owner) == [("merges", pid, UUID, 6)], "no card names 6"
+    assert last_result(owner) == "ok"
+
+
+@pytest.mark.parametrize(
+    "body",
+    [mr("close"), mr("update", oldrev="a" * 40)],
+    ids=["close", "update with new commits"],
+)
+def test_a_close_or_a_push_is_read_only_for_a_card_that_names_it(
+    owner: flow.Human, lab: str, granted: None, migrated: Engine, body: dict[str, Any]
+) -> None:
+    ticker_on(owner)
+    assert gitlab(owner.client, body, lab).status_code == 202
+    assert jobs(owner) == [], "no card names it: nothing is read, ticker or not"
+    assert last_result(owner) == "ignored"
+    card = card_naming(owner, migrated, 5)
+    card_naming(owner, migrated, 9)
+    assert gitlab(owner.client, body, lab).status_code == 202
+    assert jobs(owner) == [card]
+    assert last_result(owner) == "ok"
+
+
+def test_other_merge_request_actions_and_events_are_ignored(
+    owner: flow.Human, lab: str, granted: None, migrated: Engine
+) -> None:
+    ticker_on(owner)
+    card_naming(owner, migrated, 5)
+    for body, event in (
+        (mr("update"), "Merge Request Hook"),  # no new commits: a title or a label
+        (mr("update", oldrev=""), "Merge Request Hook"),
+        (mr("open"), "Merge Request Hook"),
+        (mr("approved"), "Merge Request Hook"),
+        (mr("merge", iid="5"), "Merge Request Hook"),
+        (mr("merge", iid=True), "Merge Request Hook"),
+        ({**mr("merge"), "object_kind": "deployment"}, "Merge Request Hook"),
+        (mr("merge"), "Deployment Hook"),
+        (mr("merge"), "Pipeline Hook"),
+        ({**mr("merge"), "object_kind": "push"}, "Push Hook"),
+        (mr("merge"), "merge request hook"),
+    ):
+        response = gitlab(owner.client, body, lab, event)
+        assert (response.status_code, response.json()) == (202, {})
+    assert jobs(owner) == []
+    assert last_result(owner) == "ignored"
+
+
+def test_a_successful_gitlab_deployment_is_read_with_the_ticker_on(
+    owner: flow.Human, lab: str, granted: None, migrated: Engine
+) -> None:
+    assert gitlab(owner.client, deployment(), lab, "Deployment Hook").status_code == 202
+    assert jobs(owner) == [], "the deploy item needs the ticker"
+    ticker_on(owner)
+    for body in (deployment("failed"), deployment("running"), deployment(deployment_id="11")):
+        assert gitlab(owner.client, body, lab, "Deployment Hook").status_code == 202
+    assert jobs(owner) == []
+    assert gitlab(owner.client, deployment(), lab, "Deployment Hook").status_code == 202
+    assert jobs(owner) == [("deploy", pid_of(migrated, "lab"), 11, UUID)]
+    assert last_result(owner) == "ok"
+
+
+@pytest.mark.parametrize(
+    ("given", "kept"),
+    [(UUID, UUID), ("x" * 64, "x" * 64), ("x" * 65, None), ("a b", None)],
+)
+def test_the_event_uuid_is_kept_as_the_delivery_only_in_its_shape(
+    owner: flow.Human, lab: str, granted: None, given: str, kept: str | None
+) -> None:
+    ticker_on(owner)
+    assert gitlab(owner.client, mr("merge"), lab, uuid=given).status_code == 202
+    assert [job[2] for job in jobs(owner)] == [kept]
+
+
+@pytest.mark.parametrize(
+    ("value", "kept"),
+    [
+        ("https://gitlab.com/acme/lab/-/jobs/1", True),
+        ("https://GITLAB.com/acme/lab/-/jobs/1", True),
+        ("https://gitlab.com", True),
+        ("http://gitlab.com/acme/lab/-/jobs/1", False),
+        ("https://gitlab.com/" + "x" * 2030, False),  # 2049 characters
+        ("https://ci.example/acme/lab/-/jobs/1", False),
+        ("https://gitlab.com.evil.example/acme/lab/-/jobs/1", False),
+        ("https://user@gitlab.com/acme/lab/-/jobs/1", False),
+        ("https://gitlab.com:8443/acme/lab/-/jobs/1", False),
+        ("javascript:alert(1)", False),
+        (None, False),
+        (7, False),
+    ],
+)
+def test_a_gitlab_log_url_is_kept_only_https_bounded_and_on_the_projects_host(
+    value: Any, kept: bool
+) -> None:
+    assert forge_webhook.gitlab_log_url(value, LAB) == (value if kept else None)
+    assert forge_webhook.gitlab_log_url("https://gitlab.com/" + "x" * 2029, LAB) is not None

@@ -1,0 +1,17 @@
+### Added
+
+- hub: the forge webhook takes GitLab deliveries (docs/api.md §17.4.1). One
+  `X-Gitlab-Token` and no `X-Hub-Signature-256` is a GitLab delivery, verified when the
+  token is the project's webhook secret (compared in constant time); a missing, wrong or
+  repeated token, or a token beside a signature, is `401 webhook_signature` as for GitHub.
+  A verified delivery for a project the hub does not read as its forge is `409
+  probe_not_configured` before the body is parsed, with `host_not_listed` or
+  `forge_not_gitlab` for a GitLab delivery and `forge_not_github` for a GitHub delivery to a
+  GitLab project, and sets `last_result: not_read`. A body whose `project.web_url` is
+  missing, malformed or not the project's repository URL (compared as stored, the path
+  ignoring case) is `202` and ignored. `Merge Request Hook` `merge` queues the merge scan
+  with the ticker on and a read of every card whose report names the merge request;
+  `close` and `update` with new commits read only such cards; `Deployment Hook` `success`
+  queues the deployment read with the ticker on; anything else is ignored.
+  `X-Gitlab-Event-UUID` is the delivery id. Until the project token and the probe's
+  GitLab reads are built, a GitLab project has no grant and its deliveries read nothing.
