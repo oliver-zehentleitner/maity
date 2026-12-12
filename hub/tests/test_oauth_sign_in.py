@@ -120,6 +120,7 @@ class GitLab:
         self.nonce: str | None = None
         self.challenge: str | None = None
         self.reads: list[str] = []
+        self.token_status = 200  # the token endpoint's status
 
     def token(self) -> str:
         now = int(clock.now().timestamp())
@@ -153,6 +154,8 @@ class GitLab:
             ):
                 return outbound.Answer(400, {}, b'{"error": "invalid_grant"}')
             body = {"access_token": "gl-token", "id_token": self.token()}
+            # A refusal whose body still carries a valid ID token: only the status refuses it.
+            return outbound.Answer(self.token_status, {}, json.dumps(body).encode())
         else:
             raise AssertionError(url)
         return outbound.Answer(200, {}, json.dumps(body).encode())
@@ -321,6 +324,38 @@ def test_the_methods_and_the_admin_settings_name_the_providers(
         "details"
     ]["fields"] == {"providers.github": "set_by_environment"}
     assert [p["id"] for p in env.get("/auth/methods").json()["providers"]] == ["github", "gitlab"]
+
+
+def test_on_the_default_settings_no_provider_is_reachable(
+    make_client: ClientFactory, migrated: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Part 1 ships with every provider off (§2.11.1): without `MAITY_SIGN_IN_*` and without a
+    client, the login page offers none, `start` and the callback answer `method_disabled` for
+    either provider whatever the query, no flow is written and nobody outside is asked. So the
+    interim pages for an unknown identity cannot be reached (hub/context/auth.md d48bebe0).
+    Guard: the default `False` of the switches and the client check in `routes.oauth._client`."""
+    asked: list[str] = []
+    monkeypatch.setattr(forge, "request", lambda path, **kw: asked.append(path))
+    monkeypatch.setattr(outbound, "read", lambda url, **kw: asked.append(url))
+    admin = flow.human(make_client, migrated)  # the hub's default settings, nothing added
+    for provider in ("github", "gitlab"):
+        shown = admin.get("/admin/settings/sign-in").json()["providers"][provider]
+        assert (shown["value"], shown["source"], shown["available"]) == (False, "default", False)
+    browser = make_client()
+    assert browser.get("/api/v1/auth/methods").json()["providers"] == []
+    queries: list[dict[str, str]] = [
+        {},
+        {"code": CODE, "state": "made-up"},
+        {"error": "access_denied", "state": "made-up"},
+    ]
+    for provider in ("github", "gitlab"):
+        answers = [browser.post(f"/api/v1/auth/oauth/{provider}/start", json={})]
+        answers += [callback(browser, provider, None, **query) for query in queries]
+        for answer in answers:
+            assert answer.status_code == 403, answer.text
+            assert answer.json()["error"]["details"] == {"reason": "method_disabled"}
+    assert "maity_oauth" not in browser.cookies
+    assert flows(migrated) == [] and asked == []
 
 
 def test_a_provider_that_is_neither_github_nor_gitlab_is_not_found(browser: Any) -> None:
@@ -907,6 +942,19 @@ def test_a_gitlab_refusal_is_provider_unavailable(
     gitlab.challenge = "another"  # the exchange is refused (400 invalid_grant)
     answer = callback(browser, "gitlab", code=CODE, state=query["state"])
     assert answer.status_code == 503 and cleared(answer) and sessions_of(migrated, ada) == []
+
+
+@pytest.mark.parametrize("status", [400, 401, 500, 503])
+def test_a_gitlab_token_answer_that_is_not_200_is_refused_whatever_its_body(
+    browser: Any, migrated: Engine, gitlab: GitLab, ada: str, status: int
+) -> None:
+    """§2.11.2: a refused exchange is `provider_unavailable`, also when its body carries a valid
+    ID token for the linked identity. Guard: `answer.status != 200` in `_gitlab_json`."""
+    gitlab.token_status = status
+    answer = gitlab_answer(browser, gitlab)
+    assert answer.status_code == 503 and cleared(answer) and sessions_of(migrated, ada) == []
+    gitlab.token_status = 200  # the same body with a 200 signs in: only the status refused it
+    assert gitlab_answer(browser, gitlab).status_code == 303
 
 
 # --- hygiene ----------------------------------------------------------------------------------

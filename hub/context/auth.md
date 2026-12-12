@@ -1871,9 +1871,9 @@ one.
 
 **Id:** d48bebe0-0844-4c9a-8bb8-f75fc718ae41
 **Type:** decision
-**Status:** pending-confirmation
-**Evidence:** inferred
-**Source:** card tsk-0w4vqp95bmfr, part 1: the lead's cut (part 1 without sign-up, safe on its own) and the order to answer an unknown identity as §2.11 does when sign-up is not offered; docs/api.md §2.11.3; `routes/oauth.py` `_unknown`
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-0w4vqp95bmfr, part 1: the lead's cut (part 1 without sign-up, safe on its own), the order to answer an unknown identity as §2.11 does when sign-up is not offered, and the lead's decision on the card (2026-12-12) to keep this answer as built; docs/api.md §2.11.3; `routes/oauth.py` `_unknown`; `test_oauth_sign_in.py`, the test of the default settings
 **Revisit when:** part 2 (the sign-up and unconfirmed accounts) lands, which builds steps 2 to 4 as the contract has them
 
 Part 1 builds the sign-in of a linked identity and no sign-up. A callback whose identity no
@@ -1887,10 +1887,12 @@ flow yet, so no callback of one reaches this code.
 happen (no mail), and it discloses nothing; step 3's "this address already has an account" is a
 named exception made for the sign-up, which part 1 does not offer, so it is left out with it.
 The status `404` follows the dead flow's page: the contract names no status for steps 1 and 2.
+Every provider is off by default and part 1 ships with none configured, so no human can reach
+these pages before parts 2–4 are in.
 
 **Rejected alternatives:**
 - Step 3 already in part 1: it tells the holder of an identity that an address has an account,
   an exception the owner made for the sign-up's sake.
 - The dead flow's page: it would tell a human whose provider sign-in worked to start again.
 
-The choice is the coder's, sent to the lead with the part; nobody has confirmed it yet.
+The choice was the coder's; the lead decided on the card to keep it as built.
