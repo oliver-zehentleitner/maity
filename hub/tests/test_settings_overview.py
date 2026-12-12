@@ -290,7 +290,11 @@ def test_as_written_is_what_the_parsers_do() -> None:
             without = {k: v for k, v in base.items() if k != entry.name}
             if _loaded({**without, entry.name: "  "}) != _loaded(without):
                 taken.add(entry.name)
-    assert taken == {e.name for e in settings_overview.ENTRIES if e.as_written}
+    as_written = {e.name for e in settings_overview.ENTRIES if e.as_written}
+    # A setting whose empty value is a value and whose parser trims (MAITY_FORGE_HOSTS, §16.14):
+    # only spaces is set and empty, shown as set with the value null, not as written.
+    trimmed_empty = EMPTY_IS_SET - as_written
+    assert taken == as_written | trimmed_empty
 
 
 def test_empty_is_set_is_what_the_parsers_do() -> None:

@@ -35,7 +35,7 @@ from maity_hub.auth.leaks import revoke_leaked
 from maity_hub.board import history, importing, links, notes
 from maity_hub.cards import CLOSED
 from maity_hub.db import read_transaction
-from maity_hub.deps import AnyCaller, engine_of, reader_of
+from maity_hub.deps import AnyCaller, engine_of, reader_of, settings_of
 from maity_hub.errors import (
     ApiError,
     humans_only,
@@ -832,10 +832,16 @@ def import_issue(slug: str, body: ImportIn, request: Request, caller: AnyCaller)
         return replayed
     project = mine.project
     # Off GitHub the import is a probe read that does not run (§6.14, §11). Checked
-    # before the URL is parsed, so a non-GitHub repository is never fetched.
+    # before the URL is parsed, so a non-GitHub repository is never fetched. It stays GitHub's
+    # for a GitLab project too; a GitLab host the operator does not list says so (§17.4.1).
     admin = mine.may("project:admin")
     if project.repository_url is not None and forge.kind_of(project.repository_url) != "github":
-        raise probe_not_configured("forge_not_github" if admin else None)
+        reason = forge.github_only_reason(
+            project.repository_url,
+            settings_of(request).forge_hosts,
+            (project.settings or {}).get("repository_forge"),
+        )
+        raise probe_not_configured(reason if admin else None)
     # The project's own reader (§11.4): the owner's grant for its repository, or the
     # operator's token for a public one.
     fg = reader_of(request).for_project(project.id)

@@ -218,8 +218,8 @@ def test_the_hub_stores_a_non_github_url_and_never_fetches_it(
     # The pool emptied, so that on MariaDB the next database connection opens under the guard
     # every time, not only when the pool happens to need one (tsk-2mjkhqs0pxjh).
     migrated.dispose()
-    # The host on the operator's read list as well (§16.14 `MAITY_FORGE_HOSTS`): nothing reads
-    # a listed host until a forge's own read is built (tsk-sqpcbndm0tvd).
+    # The host on the operator's read list as well (§16.14 `MAITY_FORGE_HOSTS`): a GitLab
+    # project, but without its own project token nothing reads it (§17.4.1, `no_grant`).
     owner = flow.human(
         lambda **kw: make_client(
             forge_github_token=TOKEN,
@@ -260,7 +260,7 @@ def test_the_hub_stores_a_non_github_url_and_never_fetches_it(
     probe_read = owner.get("/projects/maintainer/lab/probe?pr=3")
     assert probe_read.status_code == 409
     assert probe_read.json()["error"]["code"] == "probe_not_configured"
-    assert probe_read.json()["error"]["details"] == {"reason": "forge_not_github"}
+    assert probe_read.json()["error"]["details"] == {"reason": "no_grant"}
     agent = flow.agent(make_client, owner, "lab")
     hidden = agent.get("/projects/maintainer/lab/probe?pr=3").json()["error"]
     assert (hidden["code"], hidden["details"]) == ("probe_not_configured", {})
@@ -294,7 +294,7 @@ def test_the_hub_stores_a_non_github_url_and_never_fetches_it(
     assert confirmed.status_code == 200, confirmed.text
     assert confirmed.json()["repository"]["owner_confirmed"] is True
     again = owner.get("/projects/maintainer/lab/probe?pr=3")
-    assert again.json()["error"]["details"] == {"reason": "forge_not_github"}
+    assert again.json()["error"]["details"] == {"reason": "no_grant"}
     # The worker's paths, asked directly, still do not connect. observe and
     # observe_commit are the reads the route refuses first; calling them here
     # is what makes a no-op of their GitHub guard fail.
