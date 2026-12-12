@@ -13713,6 +13713,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     expect(whText.includes("X-Gitlab-Token") && whText.includes("Merge request events") && whText.includes("Deployment events")
       && whText.includes("Admin → Settings → Network → Outbound requests") && whText.includes("Requests to the local network are not allowed")
       && whText.includes(win.Maity.t("webhook.gitlab.reads")) && whText.includes("reaches the ticker only through this webhook")
+      && whText.includes("read again when it is merged, closed or gets new commits")
       && !whText.includes("Not built yet") && !whText.includes("tells the hub of merges at once"),
       "webhook: on a GitLab repository the GitLab steps, the admin's step for a private address, and what a delivery does, nothing marked not built");
     // Each refusal of the PUT, as the hub answers it, in words: at the field, or on the status line. A text

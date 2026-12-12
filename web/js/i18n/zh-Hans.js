@@ -5960,7 +5960,7 @@ window.MAITY_I18N["zh-Hans"] = {
   "webhook.copy_failed": "复制失败：请选中它",
   "webhook.create": "创建密钥",
   "webhook.gitlab.admin_step": "在自管理的 GitLab 上，如果此 hub 使用本地或私有地址，GitLab 管理员要先允许发往它的 webhook：Admin → Settings → Network → Outbound requests，最好只把 hub 的主机加入允许列表。没有这一步，GitLab 会以“Requests to the local network are not allowed”拒绝创建 webhook。",
-  "webhook.gitlab.reads": "有了项目的令牌，投递会让 hub 立即行动，而不必等到下一次探测：进入默认分支的合并会出现在动态中，卡片报告中提到的合并请求会被重新读取。成功的上线只能通过此 webhook 进入动态。动态条目需要开启动态；其他投递不会改变任何内容。",
+  "webhook.gitlab.reads": "有了项目的令牌，投递会让 hub 立即行动，而不必等到下一次探测：进入默认分支的合并会出现在动态中，卡片报告中提到的合并请求在被合并、关闭或有新提交时会被重新读取。成功的上线只能通过此 webhook 进入动态。动态条目需要开启动态；其他投递不会改变任何内容。",
   "webhook.gitlab.shown_once": "只在此刻显示。请在 GitLab 中把它作为 webhook 的 Secret token 输入，并使用下方的 payload URL。",
   "webhook.gitlab.steps": "在 GitLab 中项目的 Settings → Webhooks 下，把 payload URL 填为 URL，把密钥填为其 Secret token（GitLab 会在 X-Gitlab-Token 请求头中发送它），开启触发器 Merge request events 和 Deployment events，并保持 SSL 验证开启。",
   "webhook.hint": "有了 webhook，代码托管平台会立即把合并告诉 hub；没有的话，hub 会在下一次探测时发现它们。",

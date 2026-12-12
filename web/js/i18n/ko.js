@@ -5960,7 +5960,7 @@ window.MAITY_I18N["ko"] = {
   "webhook.copy_failed": "복사하지 못했어요. 직접 선택하세요",
   "webhook.create": "시크릿 만들기",
   "webhook.gitlab.admin_step": "자체 관리형 GitLab에서 이 허브의 주소가 로컬 또는 사설 주소라면, 먼저 GitLab 관리자가 허브로 가는 웹훅을 허용해요. Admin → Settings → Network → Outbound requests에서, 가능하면 허브의 호스트만 허용 목록에 추가하세요. 이 단계가 없으면 GitLab은 “Requests to the local network are not allowed”라며 웹훅 생성을 거부해요.",
-  "webhook.gitlab.reads": "프로젝트 토큰이 있으면 전송이 왔을 때 허브가 다음 프로브를 기다리지 않고 바로 움직여요. 기본 브랜치로의 병합은 티커에 올라가고, 카드 보고서가 가리키는 머지 리퀘스트는 다시 읽어요. 성공한 배포는 이 웹훅을 통해서만 티커에 올라가요. 티커 항목은 티커가 켜져 있어야 하고, 그 밖의 전송은 아무것도 바꾸지 않아요.",
+  "webhook.gitlab.reads": "프로젝트 토큰이 있으면 전송이 왔을 때 허브가 다음 프로브를 기다리지 않고 바로 움직여요. 기본 브랜치로의 병합은 티커에 올라가고, 카드 보고서가 가리키는 머지 리퀘스트는 병합되거나 닫히거나 새 커밋이 추가되면 다시 읽어요. 성공한 배포는 이 웹훅을 통해서만 티커에 올라가요. 티커 항목은 티커가 켜져 있어야 하고, 그 밖의 전송은 아무것도 바꾸지 않아요.",
   "webhook.gitlab.shown_once": "지금만 표시돼요. 아래 payload URL과 함께 GitLab에 웹훅의 Secret token으로 입력하세요.",
   "webhook.gitlab.steps": "GitLab에서 프로젝트의 Settings → Webhooks로 가서 payload URL을 URL로, 시크릿을 Secret token으로 추가하고(GitLab은 이를 X-Gitlab-Token 헤더로 보내요), 트리거 Merge request events와 Deployment events를 켜고, SSL 확인은 켜 두세요.",
   "webhook.hint": "웹훅이 있으면 포지가 병합을 허브에 바로 알려요. 없으면 허브가 다음 프로브 때 찾아요.",

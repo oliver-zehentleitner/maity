@@ -9649,6 +9649,7 @@ def gitlab_token_step(run: Run, page: Page) -> None:
         hook = page.locator("section.webhook")
         expect(hook).to_contain_text("X-Gitlab-Token")
         expect(hook).to_contain_text("A successful deploy reaches the ticker only through this webhook")
+        expect(hook).to_contain_text("read again when it is merged, closed or gets new commits")
         expect(hook).not_to_contain_text("Not built yet")
         expect(hook).to_contain_text("Admin → Settings → Network → Outbound requests")
         expect(hook).to_contain_text("Requests to the local network are not allowed")

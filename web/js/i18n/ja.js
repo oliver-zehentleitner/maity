@@ -5960,7 +5960,7 @@ window.MAITY_I18N["ja"] = {
   "webhook.copy_failed": "コピーに失敗しました: 選択してください",
   "webhook.create": "シークレットを作成",
   "webhook.gitlab.admin_step": "セルフマネージドの GitLab で、このハブがローカルまたはプライベートなアドレスを持つ場合、まず GitLab の管理者がハブへの Webhook を許可します: Admin → Settings → Network → Outbound requests で、できればハブのホストだけを許可リストに追加します。この手順がないと、GitLab は「Requests to the local network are not allowed」として Webhook の作成を拒否します。",
-  "webhook.gitlab.reads": "プロジェクトのトークンがあれば、配信を受けたハブは次回のプローブを待たずにすぐ動きます。デフォルトブランチへのマージはティッカーに載り、カードのレポートが挙げるマージリクエストは読み直されます。成功したデプロイがティッカーに載るのは、この Webhook を通したときだけです。ティッカーの項目にはティッカーがオンである必要があります。それ以外の配信は何も変えません。",
+  "webhook.gitlab.reads": "プロジェクトのトークンがあれば、配信を受けたハブは次回のプローブを待たずにすぐ動きます。デフォルトブランチへのマージはティッカーに載り、カードのレポートが挙げるマージリクエストは、マージされたとき、クローズされたとき、新しいコミットが追加されたときに読み直されます。成功したデプロイがティッカーに載るのは、この Webhook を通したときだけです。ティッカーの項目にはティッカーがオンである必要があります。それ以外の配信は何も変えません。",
   "webhook.gitlab.shown_once": "表示されるのは今だけです。下のペイロード URL とともに、Webhook の Secret token として GitLab に入力してください。",
   "webhook.gitlab.steps": "GitLab でプロジェクトの Settings → Webhooks を開き、ペイロード URL を URL として、シークレットを Secret token として追加します (GitLab はそれを X-Gitlab-Token ヘッダーで送ります)。トリガーの Merge request events と Deployment events をオンにし、SSL 検証はオンのままにしてください。",
   "webhook.hint": "Webhook があると、フォージはマージをすぐにハブへ知らせます。ないと、ハブは次回のプローブでそれを見つけます。",
