@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import logging
+import threading
 from collections.abc import Callable, Iterator
 from datetime import timedelta
 from typing import Any
@@ -21,6 +22,7 @@ from sqlalchemy import Engine, insert, select, update
 
 from maity_hub import b64url, clock, forge, ids, maintenance, outbound
 from maity_hub import tables as t
+from maity_hub.auth import caller as caller_module
 from maity_hub.auth import oauth_flows
 from maity_hub.auth import oauth_providers as providers
 from maity_hub.config import ConfigError, ProviderClient, Settings
@@ -36,6 +38,7 @@ NAVIGATE = {
     "Sec-Fetch-Mode": "navigate",
     "Sec-Fetch-Dest": "document",
 }
+NAVIGATE_LOWER = {name.lower(): value for name, value in NAVIGATE.items()}
 KEY = rsa.generate_private_key(public_exponent=65537, key_size=2048)
 OTHER_KEY = rsa.generate_private_key(public_exponent=65537, key_size=2048)
 KEYS_URI = "https://gitlab.com/oauth/discovery/keys"
@@ -58,11 +61,52 @@ def _jwk(key: Any, kid: str) -> dict[str, Any]:
     }
 
 
-def jwt(claims: dict[str, Any], header: dict[str, Any] | None = None, key: Any = KEY) -> str:
+def jwt(
+    claims: dict[str, Any],
+    header: dict[str, Any] | None = None,
+    key: Any = KEY,
+    raw_claims: bytes | None = None,
+) -> str:
+    """A compact JWS of `claims` (or of the bytes `raw_claims`), signed RS256 with `key`."""
     head = {"alg": "RS256", "kid": "k1", "typ": "JWT", **(header or {})}
-    parts = [b64url.encode(json.dumps(part).encode()) for part in (head, claims)]
+    payload = raw_claims if raw_claims is not None else json.dumps(claims).encode()
+    parts = [b64url.encode(json.dumps(head).encode()), b64url.encode(payload)]
     signed = ".".join(parts).encode()
     return ".".join([*parts, b64url.encode(key.sign(signed, padding.PKCS1v15(), hashes.SHA256()))])
+
+
+# `forge.request` itself, before a test's fake stands in for it.
+REAL_FORGE_REQUEST = forge.request
+
+
+class _Answered:
+    """What `forge._opener.open` hands back: a status and a JSON body, read as urllib's."""
+
+    def __init__(self, status: int, body: bytes) -> None:
+        self.status, self._body, self.length = status, body, len(body)
+        self.headers: dict[str, str] = {}
+
+    def read1(self, size: int) -> bytes:
+        chunk, self._body = self._body[:size], self._body[size:]
+        self.length -= len(chunk)
+        return chunk
+
+    def __enter__(self) -> _Answered:
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        return None
+
+
+def through_the_transport(status: int, answer: Any, path: str, kw: dict[str, Any]) -> Any:
+    """The token exchange through the real `forge.request`, GitHub answering `status`."""
+    opener = forge._opener
+    saved = opener.open
+    opener.open = lambda *_a, **_k: _Answered(status, json.dumps(answer).encode())  # type: ignore[method-assign]
+    try:
+        return REAL_FORGE_REQUEST(path, **kw)
+    finally:
+        opener.open = saved  # type: ignore[method-assign]
 
 
 class GitHub:
@@ -76,6 +120,8 @@ class GitHub:
         self.challenge: str | None = None
         self.during_exchange: Callable[[], None] | None = None
         self.fail = False
+        # Set: the token exchange goes through the real `forge.request`, answered so.
+        self.token_status: int | None = None
 
     def __call__(self, path: str, **kw: Any) -> Any:
         self.calls.append({"path": path, **kw})
@@ -94,6 +140,8 @@ class GitHub:
                 self.challenge
             ):
                 return {"error": "bad_verification_code", "error_description": "GH-TEXT-x9q"}
+            if self.token_status is not None:
+                return through_the_transport(self.token_status, self.token_answer, path, kw)
             return self.token_answer
         assert kw["authorization"] == f"Bearer {TOKEN}" and kw["source"] is None
         return {"/user": self.user, "/user/emails": self.emails}[path]
@@ -121,6 +169,9 @@ class GitLab:
         self.challenge: str | None = None
         self.reads: list[str] = []
         self.token_status = 200  # the token endpoint's status
+        self.raw_claims: bytes | None = None  # set: the token's payload, as these bytes
+        self.discovery_status = 200  # the discovery document's status
+        self.twice: tuple[str, Any] | None = None  # set: this claim named twice, first so
 
     def token(self) -> str:
         now = int(clock.now().timestamp())
@@ -136,13 +187,20 @@ class GitLab:
             "exp": now + 120,
         }
         claims.update(self.claims)
-        return jwt({k: v for k, v in claims.items() if v is not None}, self.header, self.key)
+        kept = {k: v for k, v in claims.items() if v is not None}
+        raw = self.raw_claims
+        if self.twice is not None:  # a claim named twice, the valid value last
+            name, value = self.twice
+            raw = f"{{{json.dumps(name)}: {json.dumps(value)}, {json.dumps(kept)[1:]}".encode()
+        return jwt(kept, self.header, self.key, raw)
 
     def __call__(self, url: str, **kw: Any) -> outbound.Answer:
         assert kw["host"] == "gitlab.com" and kw["redirects"] == 0
         assert not kw.get("operator_host")
         self.reads.append(url)
         if url == providers.GITLAB_DISCOVERY:
+            if self.discovery_status != 200:
+                return outbound.Answer(self.discovery_status, {}, b"{}")
             body: Any = self.discovery
         elif url == KEYS_URI:
             body = self.keys
@@ -642,6 +700,46 @@ def test_a_cross_site_fetch_or_another_spelling_is_refused(
     assert github.calls == [] and flows(migrated)[0].used_at is None
 
 
+@pytest.mark.parametrize("segment", ["%67ithub", "githu%62", "%67itlab", "git%68ub"])
+@pytest.mark.parametrize("site", [NAVIGATE, {}])
+def test_a_percent_encoded_provider_segment_is_no_callback(
+    browser: Any, migrated: Engine, github: GitHub, ada: str, segment: str, site: dict[str, str]
+) -> None:
+    """§2.1, §2.11.2: the callback's path sent exactly so. A provider segment the router
+    decodes to `github` passes the template's `[^/]+`, so cross-site it is `csrf_mismatch`, and
+    from anywhere it is no callback (`not_found`): the flow and its cookie stay, the provider is
+    not asked. Guard: the `%` refusal in `caller.cross_site_navigation` and the exact raw path in
+    `routes.oauth._callback`."""
+    query = start(browser, "github", github)
+    answer = browser.get(
+        f"/api/v1/auth/oauth/{segment}/callback",
+        params={"code": CODE, "state": query["state"]},
+        headers=site,
+        follow_redirects=False,
+    )
+    assert answer.status_code == (403 if site else 404), answer.text
+    assert not cleared(answer) and answer.headers["referrer-policy"] == "no-referrer"
+    assert github.calls == [] and flows(migrated)[0].used_at is None
+    assert not caller_module.cross_site_navigation(
+        "GET", f"/api/v1/auth/oauth/{segment}/callback", NAVIGATE_LOWER
+    )
+    assert caller_module.cross_site_navigation(
+        "GET", "/api/v1/auth/oauth/github/callback", NAVIGATE_LOWER
+    )  # the control: the exact spelling is the navigation
+
+
+def test_a_provider_off_at_start_voids_its_open_flows(
+    browser: Any, make_client: ClientFactory, migrated: Engine, github: GitHub
+) -> None:
+    """§2.11.1: turning a provider off voids its open flows at once, also when the environment
+    does it and the hub starts again. Guard: the `void_open` pass at start in `app.py`."""
+    start(browser, "github", github)
+    start(make_client(**ON), "gitlab")
+    assert sorted(row.provider for row in flows(migrated)) == ["github", "gitlab"]
+    make_client(sign_in_gitlab=True, sign_in_gitlab_client=GITLAB_CLIENT)  # GitHub now off
+    assert [row.provider for row in flows(migrated)] == ["gitlab"]
+
+
 def test_a_credential_on_the_callback_is_humans_only(browser: Any, github: GitHub) -> None:
     query = start(browser, "github", github)
     for header in ({"Authorization": "Bearer x"}, {"Maity-For": "agt-x"}):
@@ -678,7 +776,25 @@ def test_a_github_token_answer_with_an_error_or_no_token_is_a_refusal(
     ]
 
 
-@pytest.mark.parametrize("user_id", ["4242", 4242.0, True, 0, -1, None, [4242]])
+@pytest.mark.parametrize("status", [201, 202, 203])
+def test_a_github_token_answer_that_is_not_exactly_200_is_a_refusal(
+    browser: Any, migrated: Engine, github: GitHub, ada: str, status: int
+) -> None:
+    """§2.11.2: a token answer that is not `200` with an `access_token` is a refusal, a 2xx
+    with a valid token body too. The exchange runs through the real `forge.request`, GitHub
+    answering `status`. Guard: `status=200` on the exchange in `oauth_providers._github`."""
+    github.token_status = status
+    query = start(browser, "github", github)
+    refused = callback(browser, "github", code=CODE, state=query["state"])
+    assert refused.status_code == 503 and cleared(refused)
+    assert flows(migrated)[0].used_at is not None and sessions_of(migrated, ada) == []
+    assert [c["path"] for c in github.calls] == ["/login/oauth/access_token"]
+    github.token_status = 200  # the same body with a 200, through the same transport, signs in
+    query = start(browser, "github", github)
+    assert callback(browser, "github", code=CODE, state=query["state"]).status_code == 303
+
+
+@pytest.mark.parametrize("user_id", ["4242", 4242.0, True, 0, -1, None, [4242], 2**63, 10**300])
 def test_a_github_id_that_is_no_positive_json_integer_is_refused(
     browser: Any, migrated: Engine, github: GitHub, ada: str, user_id: Any
 ) -> None:
@@ -689,6 +805,18 @@ def test_a_github_id_that_is_no_positive_json_integer_is_refused(
     answer = callback(browser, "github", code=CODE, state=query["state"])
     assert answer.status_code == 503 and "did not answer as expected" in answer.text
     assert sessions_of(migrated, ada) == []
+
+
+@pytest.mark.parametrize("login", ["ada\x00", "ada ", "\tada", "\ud800"])
+def test_a_github_login_no_column_takes_as_it_is_is_refused(
+    browser: Any, migrated: Engine, github: GitHub, ada: str, login: str
+) -> None:
+    """A login with a control character, a space around it or a lone surrogate is no name:
+    `503`, never a 500 at the write. Guard: `_name` in `oauth_providers`."""
+    github.user = {"id": 4242, "login": login}
+    query = start(browser, "github", github)
+    answer = callback(browser, "github", code=CODE, state=query["state"])
+    assert answer.status_code == 503 and cleared(answer) and sessions_of(migrated, ada) == []
 
 
 def test_github_true_is_not_the_id_1(
@@ -778,6 +906,8 @@ def gitlab_answer(browser: Any, gitlab: GitLab) -> Any:
         {"aud": ["other-client"]},
         {"aud": ["gl-client", "other-client"]},
         {"aud": ["gl-client", "other-client"], "azp": "other-client"},
+        {"azp": "other-client"},  # one audience, and an azp of another client
+        {"aud": ["gl-client"], "azp": "other-client"},
         {"aud": None},
         {"exp": -1},
         {"exp": None},
@@ -814,6 +944,7 @@ def test_a_gitlab_id_token_failing_a_claim_check_signs_nobody_in(
     [
         {"aud": ["gl-client"]},
         {"aud": ["gl-client", "other-client"], "azp": "gl-client"},
+        {"azp": "gl-client"},
         {"iat": "skew"},
         {"nbf": "skew"},
         {"email_verified": None, "email": None},
@@ -933,6 +1064,163 @@ def test_the_keys_are_kept_an_hour_and_an_unknown_kid_reads_them_at_most_every_5
     assert providers._key_for("k3") is None and len(gitlab.reads) == 4
     moment[0] += 3600
     assert providers._key_for("k1") is not None and len(gitlab.reads) == 6  # an hour: again
+
+
+SMALL_KEY = rsa.generate_private_key(public_exponent=65537, key_size=1024)
+
+
+def _without(jwk: dict[str, Any], *names: str) -> dict[str, Any]:
+    return {k: v for k, v in jwk.items() if k not in names}
+
+
+@pytest.mark.parametrize(
+    ("listed", "signer", "status"),
+    [
+        ([{**_jwk(KEY, "k1"), "alg": "RS512"}], KEY, 503),
+        ([{**_jwk(KEY, "k1"), "alg": "RSA-OAEP"}], KEY, 503),
+        ([_without(_jwk(KEY, "k1"), "use") | {"key_ops": ["encrypt"]}], KEY, 503),
+        ([{**_jwk(KEY, "k1"), "key_ops": "verify"}], KEY, 503),
+        ([{**_jwk(KEY, "k1"), "use": "enc"}], KEY, 503),
+        ([_jwk(SMALL_KEY, "k1")], SMALL_KEY, 503),
+        ([_jwk(KEY, "k1"), _jwk(OTHER_KEY, "k1")], KEY, 503),  # the kid named twice
+        ([{**_jwk(OTHER_KEY, "k1"), "kty": "EC"}, _jwk(KEY, "k1")], KEY, 503),
+        ([{**_jwk(KEY, "k1"), "alg": "RS256", "key_ops": ["verify"]}], KEY, 303),
+        ([_without(_jwk(KEY, "k1"), "use", "alg")], KEY, 303),
+    ],
+)  # fmt: skip
+def test_only_a_key_meant_for_rs256_signatures_verifies(
+    browser: Any, migrated: Engine, gitlab: GitLab, ada: str, listed: Any, signer: Any, status: int
+) -> None:
+    """The `kid` names an RSA key meant to verify RS256 (§2.11.2): `use` `sig` or absent, and
+    where the key says them, `alg` `RS256` and `key_ops` with `verify` (RFC 7517 §4.3, §4.4); a
+    size of 2048 bits at least (RFC 7518 §3.3); a `kid` that two entries share names none. The
+    last two cases are the controls. Guard: `_signing_keys` and the size check in `_rsa`."""
+    gitlab.keys = {"keys": listed}
+    gitlab.key = signer
+    assert gitlab_answer(browser, gitlab).status_code == status
+    assert len(sessions_of(migrated, ada)) == (1 if status == 303 else 0)
+
+
+def test_an_empty_kid_names_no_key() -> None:
+    assert providers._signing_keys([{**_jwk(KEY, ""), "kid": ""}, _jwk(KEY, "k1")]) == {
+        "k1": _jwk(KEY, "k1")
+    }
+
+
+def test_a_failed_key_read_counts_as_the_attempt_of_its_5_minutes(
+    browser: Any, migrated: Engine, gitlab: GitLab, ada: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """§2.11.2: a `kid` not kept reads the keys again at most once every 5 minutes, counted
+    from the attempt, a failed one included. Two unknown-`kid` callbacks within 5 minutes of a
+    failed read ask gitlab.com for no keys. Guard: `_attempted`, taken under the lock before the
+    read, in `oauth_providers._refresh`."""
+    moment = [1000.0]
+    monkeypatch.setattr(providers, "monotonic", lambda: moment[0])
+    assert gitlab_answer(browser, gitlab).status_code == 303  # the keys read at 1000
+    gitlab.header = {"kid": "k9"}  # a key the kept set does not list
+    gitlab.discovery_status = 500
+    moment[0] += 301
+    gitlab.reads.clear()
+    assert gitlab_answer(browser, gitlab).status_code == 503
+    assert gitlab.reads == [TOKEN_URI, providers.GITLAB_DISCOVERY]  # the one attempt, failed
+    for _ in range(2):  # 60 and 120 s after it
+        moment[0] += 60
+        gitlab.reads.clear()
+        assert gitlab_answer(browser, gitlab).status_code == 503
+        assert gitlab.reads == [TOKEN_URI]  # no read of the keys
+    moment[0] += 181  # 5 minutes after the failed attempt: read again, and now it works
+    gitlab.discovery_status = 200
+    gitlab.keys = {"keys": [_jwk(KEY, "k1"), _jwk(KEY, "k9")]}
+    gitlab.reads.clear()
+    assert gitlab_answer(browser, gitlab).status_code == 303
+    assert gitlab.reads == [TOKEN_URI, providers.GITLAB_DISCOVERY, KEYS_URI]
+    assert len(sessions_of(migrated, ada)) == 2  # the first sign-in and this one
+
+
+def test_concurrent_lookups_of_an_unknown_kid_read_the_keys_once(
+    gitlab: GitLab, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two lookups of a `kid` not kept, at once, make one read of gitlab.com; the second takes
+    what the first brought. The first read is held until a second read comes, or 2 s. Guard:
+    `_reading` and the attempt taken under `_lock` in `oauth_providers._refresh`."""
+    moment = [1000.0]
+    monkeypatch.setattr(providers, "monotonic", lambda: moment[0])
+    assert providers._key_for("k1") is not None
+    moment[0] += 301
+    gitlab.keys = {"keys": [_jwk(KEY, "k1"), _jwk(OTHER_KEY, "k9")]}
+    gitlab.reads.clear()
+    another = threading.Event()
+
+    def held(url: str, **kw: Any) -> outbound.Answer:
+        found = gitlab(url, **kw)
+        if url == providers.GITLAB_DISCOVERY:
+            if gitlab.reads.count(url) == 1:
+                another.wait(2.0)
+            else:
+                another.set()
+        return found
+
+    monkeypatch.setattr(outbound, "read", held)
+    together = threading.Barrier(2)
+    found: list[Any] = []
+
+    def look() -> None:
+        together.wait()
+        found.append(providers._key_for("k9"))
+
+    lookups = [threading.Thread(target=look) for _ in range(2)]
+    for lookup in lookups:
+        lookup.start()
+    for lookup in lookups:
+        lookup.join(10)
+    assert len(found) == 2 and all(key is not None for key in found)
+    assert gitlab.reads.count(providers.GITLAB_DISCOVERY) == 1
+
+
+DEEP = b'{"a": ' + b"[" * 100000 + b"]" * 100000 + b"}"
+
+
+@pytest.mark.parametrize(
+    "claims",
+    [
+        {"exp": 10**400},
+        {"exp": -(10**400)},
+        {"iat": 10**400},
+        {"nbf": 10**400},
+        {"nonce": "\ud800"},
+        {"nonce": 5},
+        {"nonce": ["x"]},
+        {"nonce": {"x": 1}},
+        {"sub": "\ud800"},
+        {"nickname": "\ud800"},
+        {"sub": "77\x00"},
+        {"sub": "77 "},
+        {"nickname": "ada\x00"},
+        {"nickname": " ada"},
+        {"nickname": "ada\nx"},
+        "deep",
+        "twice",
+    ],
+)
+def test_a_signed_token_with_malformed_claims_is_provider_unavailable(
+    browser: Any, migrated: Engine, gitlab: GitLab, ada: str, claims: Any
+) -> None:
+    """A correctly signed ID token whose claims no check can read (a number past a float's
+    range, a nonce or a name that is no UTF-8 string, JSON nested past the parser's depth) is
+    `503 provider_unavailable`, the used flow's cookie cleared and no session; never a 500. So
+    is a name with a control character or a space around it, and a claim named twice. Guard:
+    `_number`, the nonce's and `_name`'s checks, `_unique` and `_readable` in
+    `oauth_providers`."""
+    if claims == "deep":
+        gitlab.raw_claims = DEEP
+    elif claims == "twice":
+        gitlab.twice = ("sub", "999")  # `sub` named twice: no parser's choice decides who
+    else:
+        gitlab.claims = claims
+    answer = gitlab_answer(browser, gitlab)
+    assert answer.status_code == 503, answer.text
+    assert cleared(answer) and flows(migrated)[0].used_at is not None
+    assert sessions_of(migrated, ada) == []
 
 
 def test_a_gitlab_refusal_is_provider_unavailable(

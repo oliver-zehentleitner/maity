@@ -140,6 +140,10 @@ def _callback(provider: str, request: Request) -> Response:
     ):
         # Another site may only navigate here, top level, on the path sent exactly so (§2.1).
         raise ApiError(403, "csrf_mismatch", "cross-site request to the sign-in callback")
+    if raw.decode("latin-1") != f"/api/v1/auth/oauth/{provider}/callback":
+        # The callback is reached only on its path sent exactly so (§2.11.2): a percent-encoded
+        # or other spelling the router decodes to it is no callback, from any site.
+        raise not_found()
     wait = CALLBACK_BY_ADDRESS.hit(origin.limit_key)
     if wait:
         raise rate_limited(wait)

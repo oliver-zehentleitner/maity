@@ -22,12 +22,15 @@ from __future__ import annotations
 import binascii
 import hmac
 import json
+import logging
 import math
 import re
 import threading
 import time
+import unicodedata
 import urllib.parse
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Any
 
@@ -40,6 +43,8 @@ from maity_hub import b64url, clock, forge, outbound
 from maity_hub.auth import oauth_flows
 from maity_hub.config import ProviderClient
 from maity_hub.mail import address as addresses
+
+log = logging.getLogger(__name__)
 
 GITHUB_AUTHORIZE = "https://github.com/login/oauth/authorize"
 GITHUB_SCOPE = "user:email"
@@ -57,6 +62,8 @@ REREAD_SECONDS = 300.0  # a `kid` not kept reads them again at most once every 5
 SKEW = 60  # seconds an `iat` or `nbf` may be ahead of the hub's clock
 TOKEN_AGE = 600  # seconds an `iat` may be old
 NAME_MAX = 255  # a provider user id or login name the hub keeps
+RSA_BITS = (2048, 8192)  # the sizes of an RS256 key the hub verifies with
+GITHUB_ID_MAX = 2**63 - 1  # a GitHub user id past a signed 64-bit integer is no id
 # A domain no mail reaches: GitHub's private addresses (§2.11.2, "The address").
 GITHUB_NOREPLY = "users.noreply.github.com"
 _PART = re.compile(r"[A-Za-z0-9_-]*")
@@ -120,10 +127,33 @@ def usable_address(value: object) -> str | None:
 
 
 def _name(value: object) -> str | None:
-    """A non-empty JSON string of at most `NAME_MAX` characters, else None."""
-    if isinstance(value, str) and 0 < len(value) <= NAME_MAX:
-        return value
-    return None
+    """A non-empty JSON string of at most `NAME_MAX` characters that UTF-8 can hold, else
+    None: JSON may carry a lone surrogate (`"\\ud800"`), which no database column takes."""
+    if not isinstance(value, str) or not 0 < len(value) <= NAME_MAX:
+        return None
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError:
+        return None
+    # No control character (NUL fails on PostgreSQL) and no space around it (MariaDB's PAD
+    # SPACE compares `a ` equal to `a`): a provider's ids and login names have neither.
+    if value != value.strip() or any(unicodedata.category(c) == "Cc" for c in value):
+        return None
+    return value
+
+
+@contextmanager
+def _readable() -> Iterator[None]:
+    """Any error while the parts of a provider's token are read refuses the token as
+    `Unavailable` (§2.11.2), never a 500 past the callback's handling; the error's type alone
+    is logged, never the token or its text."""
+    try:
+        yield
+    except Unavailable:
+        raise
+    except Exception as error:  # noqa: BLE001 - whatever a malformed token raises
+        log.warning("a sign-in provider's token could not be read: %s", type(error).__name__)
+        raise Unavailable("the token could not be read") from None
 
 
 def identify(
@@ -164,8 +194,9 @@ def _github(client: ProviderClient, code: str, verifier: str, redirect: str) -> 
             "code_verifier": verifier,
         }
     ).encode("ascii")
-    # Any answer but a 2xx is refused by the transport; GitHub answers some refusals with 200
-    # and an `error` field, and those count too (§2.11.2).
+    # Only a `200` is an answer (`status=200`: any other status, a 2xx too, is refused by the
+    # transport with its body unread); GitHub answers some refusals with 200 and an `error`
+    # field, and those count too (§2.11.2).
     answer = _github_call(
         "/login/oauth/access_token",
         authorization=None,
@@ -174,6 +205,7 @@ def _github(client: ProviderClient, code: str, verifier: str, redirect: str) -> 
         accept="application/json",
         host="github.com",
         method="POST",
+        status=200,
     )
     if not isinstance(answer, dict):
         raise Unavailable("GitHub's token answer has no shape")
@@ -190,7 +222,8 @@ def _github(client: ProviderClient, code: str, verifier: str, redirect: str) -> 
         raise Unavailable("GitHub's user has no shape")
     user_id = user.get("id")
     # A JSON integer greater than 0: never a boolean (an `int` in Python), a string or a float.
-    if type(user_id) is not int or user_id <= 0:
+    # And no larger than a signed 64-bit integer: GitHub's ids are, and the column holds 255.
+    if type(user_id) is not int or not 0 < user_id <= GITHUB_ID_MAX:
         raise Unavailable("GitHub's user id is no positive integer")
     login = _name(user.get("login"))
     if login is None:
@@ -221,8 +254,10 @@ class _Keys:
     keys: dict[str, dict[str, Any]]
 
 
-_lock = threading.Lock()
+_lock = threading.Lock()  # guards `_kept` and `_attempted`; no I/O while held
+_reading = threading.Lock()  # one read of the keys at a time; a waiting caller takes its result
 _kept: _Keys | None = None
+_attempted: float | None = None  # `monotonic()` of the last read begun, failed ones included
 
 
 def monotonic() -> float:
@@ -231,10 +266,11 @@ def monotonic() -> float:
 
 
 def forget_keys() -> None:
-    """Drop the kept discovery and keys (in tests)."""
-    global _kept
+    """Drop the kept discovery and keys, and the last attempt (in tests)."""
+    global _kept, _attempted
     with _lock:
         _kept = None
+        _attempted = None
 
 
 def _gitlab_json(url: str, *, body: bytes | None = None) -> Any:
@@ -258,13 +294,22 @@ def _gitlab_json(url: str, *, body: bytes | None = None) -> Any:
     if answer.status != 200:
         raise Unavailable("gitlab.com refused")
     try:
-        return json.loads(answer.body, parse_constant=_no_constant)
-    except ValueError:
+        return json.loads(answer.body, parse_constant=_no_constant, object_pairs_hook=_unique)
+    except (ValueError, RecursionError):
         raise Unavailable("gitlab.com's answer is no JSON") from None
 
 
 def _no_constant(name: str) -> Any:
     raise ValueError(f"{name} is no JSON value")
+
+
+def _unique(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    """A JSON object whose names are unique (RFC 7515 §4, RFC 8259 §4): one that names a key
+    twice is no answer, since which value counts would be the parser's choice."""
+    found = dict(pairs)
+    if len(found) != len(pairs):
+        raise ValueError("a JSON object names a key twice")
+    return found
 
 
 def _on_gitlab(value: object) -> bool:
@@ -300,38 +345,79 @@ def _read_keys() -> _Keys:
     listed = key_set.get("keys") if isinstance(key_set, dict) else None
     if not isinstance(listed, list):
         raise Unavailable("gitlab.com's key set has no keys")
-    keys = {
-        key["kid"]: key
-        for key in listed
-        if isinstance(key, dict)
-        and isinstance(key.get("kid"), str)
-        and key.get("kty") == "RSA"
-        and key.get("use", "sig") == "sig"
-    }
-    read = _Keys(monotonic(), found["token_endpoint"], keys)
+    read = _Keys(monotonic(), found["token_endpoint"], _signing_keys(listed))
     with _lock:
         _kept = read
     return read
 
 
+def _signing_keys(listed: list[Any]) -> dict[str, dict[str, Any]]:
+    """The set's RSA keys that may verify an RS256 signature, by `kid` (§2.11.2): `kty` `RSA`,
+    `use` `sig` or absent, and, where the key names them, `alg` `RS256` and `key_ops` holding
+    `verify` (RFC 7517 §4.3, §4.4). A `kid` that is empty, or that two entries share, names no
+    key: which one it meant is not known."""
+    keys: dict[str, dict[str, Any]] = {}
+    seen: set[str] = set()
+    shared: set[str] = set()
+    for key in listed:
+        if not isinstance(key, dict):
+            continue
+        kid, ops = key.get("kid"), key.get("key_ops")
+        if not isinstance(kid, str) or not kid:
+            continue
+        if kid in seen:
+            shared.add(kid)
+            continue
+        seen.add(kid)
+        if (
+            key.get("kty") == "RSA"
+            and key.get("use", "sig") == "sig"
+            and key.get("alg", "RS256") == "RS256"
+            and (ops is None or (isinstance(ops, list) and "verify" in ops))
+        ):
+            keys[kid] = key
+    return {kid: key for kid, key in keys.items() if kid not in shared}
+
+
+def _fresh(kept: _Keys | None, now: float) -> bool:
+    return kept is not None and now - kept.read_at < KEYS_SECONDS
+
+
 def _keys() -> _Keys:
-    """The kept keys while they are younger than an hour, else read again."""
+    """The kept keys while they are younger than an hour, else read again (`_refresh`)."""
     with _lock:
         kept = _kept
-    if kept is not None and monotonic() - kept.read_at < KEYS_SECONDS:
+    if kept is not None and _fresh(kept, monotonic()):
         return kept
-    return _read_keys()
+    return _refresh(None)
 
 
 def _key_for(kid: str) -> dict[str, Any] | None:
     """The kept key `kid` names; one not kept reads the keys again, at most once every 5
-    minutes (§2.11.2)."""
+    minutes (§2.11.2, `_refresh`)."""
     kept = _keys()
     if kid in kept.keys:
         return kept.keys[kid]
-    if monotonic() - kept.read_at < REREAD_SECONDS:
-        return None
-    return _read_keys().keys.get(kid)
+    return _refresh(kid).keys.get(kid)
+
+
+def _refresh(kid: str | None) -> _Keys:
+    """Read the keys again, at most once every `REREAD_SECONDS` counted from the last read
+    begun, a failed one included. The attempt is taken under `_lock` before any request, and
+    `_reading` lets one read run at a time: a caller that waited for it takes what it brought.
+    Without a read, the kept keys while they are fresh, else `Unavailable`."""
+    global _attempted
+    with _reading:
+        with _lock:
+            kept, now = _kept, monotonic()
+            if _fresh(kept, now) and kept is not None and (kid is None or kid in kept.keys):
+                return kept  # another caller's read, while this one waited, brought it
+            if _attempted is not None and now - _attempted < REREAD_SECONDS:
+                if kept is not None and _fresh(kept, now):
+                    return kept
+                raise Unavailable("gitlab.com's keys were asked for moments ago")
+            _attempted = now
+        return _read_keys()
 
 
 def _gitlab(
@@ -355,12 +441,14 @@ def _gitlab(
     claims = verify_id_token(
         id_token, client_id=client.client_id, nonce=nonce, key_for=_key_for, now=clock.now()
     )
-    login = _name(claims.get("nickname"))
-    if login is None:
-        raise Unavailable("the ID token's nickname is no name")
-    # The address counts only with `email_verified` exactly the JSON value `true` (§2.11.2).
-    found = usable_address(claims.get("email")) if claims.get("email_verified") is True else None
-    return Identity("gitlab", claims["sub"], login, found)
+    with _readable():
+        login = _name(claims.get("nickname"))
+        if login is None:
+            raise Unavailable("the ID token's nickname is no name")
+        # The address counts only with `email_verified` exactly the JSON value `true` (§2.11.2).
+        verified = claims.get("email_verified") is True
+        found = usable_address(claims.get("email")) if verified else None
+        return Identity("gitlab", claims["sub"], login, found)
 
 
 # --- the ID token ----------------------------------------------------------------------------
@@ -379,8 +467,10 @@ def _part(text: str) -> bytes:
 
 def _object(raw: bytes) -> dict[str, Any]:
     try:
-        found = json.loads(raw.decode("utf-8"), parse_constant=_no_constant)
-    except (UnicodeDecodeError, ValueError):
+        found = json.loads(
+            raw.decode("utf-8"), parse_constant=_no_constant, object_pairs_hook=_unique
+        )
+    except (UnicodeDecodeError, ValueError, RecursionError):
         raise Unavailable("a part of the ID token is no JSON") from None
     if not isinstance(found, dict):
         raise Unavailable("a part of the ID token is no JSON object")
@@ -393,16 +483,24 @@ def _rsa(jwk: dict[str, Any]) -> RSAPublicKey:
         raise Unavailable("the key has no RSA numbers")
     try:
         numbers = RSAPublicNumbers(int.from_bytes(_part(e), "big"), int.from_bytes(_part(n), "big"))
-        return numbers.public_key()
+        public = numbers.public_key()
     except ValueError:
         raise Unavailable("the key is no RSA key") from None
+    # RS256 with a key of 2048 bits at least (RFC 7518 §3.3), and no key past 8192.
+    if not RSA_BITS[0] <= public.key_size <= RSA_BITS[1]:
+        raise Unavailable("the key's size is outside what RS256 takes")
+    return public
 
 
 def _number(value: object) -> float | None:
     """A JSON number that is finite, never a boolean, else None."""
     if isinstance(value, bool) or not isinstance(value, int | float):
         return None
-    return float(value) if math.isfinite(value) else None
+    try:
+        found = float(value)  # an integer past a float's range raises OverflowError
+    except OverflowError:
+        return None
+    return found if math.isfinite(found) else None
 
 
 def verify_id_token(
@@ -419,34 +517,36 @@ def verify_id_token(
     of `jku`, `jwk`, `x5u`, `x5c` and `crit`, so no key or URL in the token is followed. The
     signature is verified with exactly that key before the claims are decoded at all; only
     then are `iss`, `aud`, `azp`, `exp`, `nbf`, `iat`, `nonce` and `sub` checked."""
-    parts = token.split(".")
-    if len(parts) != 3 or not token.isascii():
-        raise Unavailable("the ID token is no compact JWS")
-    header = _object(_part(parts[0]))
-    if header.get("alg") != "RS256":
-        raise Unavailable("the ID token is not RS256")
-    if any(name in header for name in _REFUSED_HEADERS):
-        raise Unavailable("the ID token names a key or an extension")
-    kid = header.get("kid")
-    if not isinstance(kid, str) or not kid:
-        raise Unavailable("the ID token names no key")
-    jwk = key_for(kid)
+    with _readable():
+        parts = token.split(".")
+        if len(parts) != 3 or not token.isascii():
+            raise Unavailable("the ID token is no compact JWS")
+        header = _object(_part(parts[0]))
+        if header.get("alg") != "RS256":
+            raise Unavailable("the ID token is not RS256")
+        if any(name in header for name in _REFUSED_HEADERS):
+            raise Unavailable("the ID token names a key or an extension")
+        kid = header.get("kid")
+        if not isinstance(kid, str) or not kid:
+            raise Unavailable("the ID token names no key")
+    jwk = key_for(kid)  # outside: a read of gitlab.com, with refusals of its own
     if jwk is None:
         raise Unavailable("the ID token's key is not gitlab.com's")
-    public = _rsa(jwk)
-    signature = _part(parts[2])
-    try:
-        public.verify(
-            signature,
-            f"{parts[0]}.{parts[1]}".encode("ascii"),
-            padding.PKCS1v15(),
-            hashes.SHA256(),
-        )
-    except InvalidSignature:
-        raise Unavailable("the ID token's signature does not verify") from None
-    claims = decode_claims(parts[1])  # only now: nothing of an unverified token is read
-    _check_claims(claims, client_id=client_id, nonce=nonce, now=now.timestamp())
-    return claims
+    with _readable():
+        public = _rsa(jwk)
+        signature = _part(parts[2])
+        try:
+            public.verify(
+                signature,
+                f"{parts[0]}.{parts[1]}".encode("ascii"),
+                padding.PKCS1v15(),
+                hashes.SHA256(),
+            )
+        except InvalidSignature:
+            raise Unavailable("the ID token's signature does not verify") from None
+        claims = decode_claims(parts[1])  # only now: nothing of an unverified token is read
+        _check_claims(claims, client_id=client_id, nonce=nonce, now=now.timestamp())
+        return claims
 
 
 def decode_claims(text: str) -> dict[str, Any]:
@@ -468,6 +568,9 @@ def _check_claims(claims: dict[str, Any], *, client_id: str, nonce: str, now: fl
             raise Unavailable("the ID token's azp is another client")
     else:
         raise Unavailable("the ID token has no audience")
+    # An `azp` that is there is the client's, whatever the audience (OIDC Core §3.1.3.7, 5).
+    if "azp" in claims and claims["azp"] != client_id:
+        raise Unavailable("the ID token's azp is another client")
     expires = _number(claims.get("exp"))
     if expires is None or expires <= now:
         raise Unavailable("the ID token has expired")
@@ -479,8 +582,12 @@ def _check_claims(claims: dict[str, Any], *, client_id: str, nonce: str, now: fl
     if issued is None or issued > now + SKEW or issued < now - TOKEN_AGE:
         raise Unavailable("the ID token was issued too far from now")
     given = claims.get("nonce")
-    if not isinstance(given, str) or not hmac.compare_digest(
-        given.encode("utf-8"), nonce.encode("utf-8")
+    # The flow's nonce is ASCII (`secrets.token_urlsafe`); anything else, a lone surrogate
+    # included, is no match and is never encoded.
+    if (
+        not isinstance(given, str)
+        or not given.isascii()
+        or not hmac.compare_digest(given.encode("ascii"), nonce.encode("ascii"))
     ):
         raise Unavailable("the ID token's nonce is not the flow's")
     if _name(claims.get("sub")) is None:

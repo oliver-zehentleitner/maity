@@ -402,9 +402,12 @@ CROSS_SITE_NAVIGATIONS = Calls(
 
 def cross_site_navigation(method: str, raw_path: str, headers: Any) -> bool:
     """Whether a request is one of `CROSS_SITE_NAVIGATIONS` as the browser's top-level
-    navigation: never a `fetch`, a form's `POST`, a frame or a `HEAD`."""
+    navigation: never a `fetch`, a form's `POST`, a frame or a `HEAD`. A raw path with a `%` is
+    no such call: a template's parameter matches `[^/]+`, which a percent-encoded spelling
+    (`git%68ub`) passes, and no redirect of a forge or provider sends one (§2.1)."""
     return (
-        CROSS_SITE_NAVIGATIONS.admits_api(method, raw_path)
+        "%" not in raw_path
+        and CROSS_SITE_NAVIGATIONS.admits_api(method, raw_path)
         and headers.get("sec-fetch-mode") == "navigate"
         and headers.get("sec-fetch-dest") == "document"
     )

@@ -1803,8 +1803,10 @@ inserts its own. The callback's checks are one `UPDATE … SET used_at` whose `W
 cookie's hash, the `state`'s hash, the provider, the purpose, `used_at IS NULL` and
 `expires_at > now`, in a transaction of its own committed before any other query parameter is
 read and before the provider is asked; a row count of 1 is the only way past. The callback
-also takes `CROSS_SITE_NAVIGATIONS` (two more entries), checked by the route itself, since it
-authenticates nobody. `consume` passes only `sign_in` flows, so a `link` flow, which no route
+also takes `CROSS_SITE_NAVIGATIONS` (one more entry, `GET /auth/oauth/{provider}/callback`),
+checked by the route itself, since it authenticates nobody; a raw path with a `%` is no
+navigation of that list, and the route takes only its own path spelled exactly (the second
+review of #2616: `git%68ub` matched the template's `[^/]+`). `consume` passes only `sign_in` flows, so a `link` flow, which no route
 makes yet, could not be used here before linking checks its session. Expired flows are deleted
 by the next `start` or callback (one set-based `DELETE`), not by a sweep.
 
@@ -1829,7 +1831,7 @@ it would be a sweep loop for rows that are dead by their `WHERE` already.
 **Type:** decision
 **Status:** active
 **Evidence:** inferred
-**Source:** card tsk-0w4vqp95bmfr, part 1; docs/api.md §2.11.1, §2.11.2, §11.1; `auth/oauth_providers.py`
+**Source:** card tsk-0w4vqp95bmfr, part 1; docs/api.md §2.11.1, §2.11.2, §11.1; `auth/oauth_providers.py`; the first and second reviews of #2616 (2026-12-12)
 **Revisit when:** self-hosted GitLab sign-in is taken up, GitHub offers OpenID Connect for sign-in, or a JWT library joins the hub's dependencies for another reason
 **See:** probe.md#one-transport-to-github-and-every-call-of-the-api-counts-against-its-sources-budget — ca19bd24-dbe1-410e-a90b-84eb94afc4e2 — as of 2026-12-12
 
@@ -1839,7 +1841,10 @@ gitlab.com reads go through `outbound.read` with `host="gitlab.com"` and `redire
 authorization URL `start` hands out for GitLab is pinned (`https://gitlab.com/oauth/authorize`),
 not read from discovery; the discovery document and the key set are read together and kept in
 the process for at most an hour, a `kid` not kept reading them again at most every 5 minutes
-after the last read. The RS256 signature is verified with `cryptography` (RSA public numbers
+after the last read begun, a failed one included: the attempt is taken under a lock before any
+request, and one read runs at a time, a caller that waited taking what it brought (the first
+review of #2616 found failed and concurrent reads unbounded). The GitHub code exchange takes
+exactly `200` (`forge.request`'s opt-in `status`, which no other caller passes). The RS256 signature is verified with `cryptography` (RSA public numbers
 from the JWK, PKCS #1 v1.5, SHA-256); the token's parts are decoded strictly (only the
 base64url alphabet), the header only to choose the key, the claims only after the signature
 (`decode_claims`, which a test watches). GitLab's `nickname` must be a non-empty string, as
@@ -1852,9 +1857,12 @@ one.
   a token the contract says is never stored, for a budget no later call would read. ca19bd24
   names the code exchange as the one call without a source; the two reads with the user's token
   join it for that reason.
-- `forge.request` passes any 2xx: GitHub's token endpoint answers 200 or an error status, so
-  "not 200" and "not 2xx" refuse the same answers in practice; a second GitHub transport for
-  that difference would break ca19bd24.
+- Exactly `200`, as the contract says: the first draft let `forge.request` pass any 2xx,
+  calling the difference nil in practice; the first review of #2616 held it to the contract.
+  An opt-in parameter on the one transport keeps ca19bd24 and changes nothing for its other
+  callers; a second GitHub transport would have broken it.
+- Every error while a token's parts are read (a number past a float's range, a lone surrogate,
+  JSON nested past the parser) is `Unavailable`, never a 500 past the callback's handling.
 - The authorization endpoint pinned: `start` stays free of network calls, and only the two
   endpoints the hub itself calls need the discovery's check.
 - By hand rather than a JWT library: the checks are the contract's list, the library would be a
