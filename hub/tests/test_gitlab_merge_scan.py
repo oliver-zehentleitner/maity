@@ -973,6 +973,15 @@ def test_an_https_scheme_folded_from_a_long_s_is_no_https_url() -> None:
     assert ticker.https_url(f"HTTPS://{HOST}/acme/widget/-/jobs/42") is True
 
 
+@pytest.mark.parametrize("space", [0xA0, 0x2003, 0x3000], ids=["no-break", "em", "ideographic"])
+def test_a_url_with_a_unicode_space_is_no_https_url(space: int) -> None:
+    """Only the scheme is held to ASCII: a Unicode space anywhere after it still ends the one
+    URL an item takes, as before, for a manual post and a deploy's log URL alike."""
+    assert ticker.https_url(f"https://{HOST}/a" + chr(space) + "b") is False
+    assert ticker.https_url(f"https://{HOST}/a?q=1" + chr(space)) is False
+    assert ticker.https_url(f"https://{HOST}/a" + chr(0xE9) + "b") is True  # not a space
+
+
 def test_a_deploys_log_url_with_a_folded_scheme_is_null(
     owner: flow.Human, lab: ScanLab, migrated: Engine
 ) -> None:
