@@ -16,6 +16,7 @@ from collections import OrderedDict, namedtuple
 from collections.abc import (
     AsyncIterator,
     Callable,
+    Collection,
     Iterable,
     Iterator,
     MutableMapping,
@@ -427,11 +428,13 @@ def emit(
     moves_bell_counts: bool = False,
     actor_row: Any = None,
     wake_target: str | None = None,
+    wake_instances: Collection[str] = frozenset(),
 ) -> int:
     """Append one event inside the caller's transaction; returns its `seq` (`emit_row` for the
     row as written, which only a writer answering with the event's view pays for).
     `wake_target`: a `task_reported` or `task_merged`'s reviewer to wake in place of the
-    reviewing role (`review_wake.target`, §8.2), stored with the row and never served."""
+    reviewing role (`review_wake.target`, §8.2), stored with the row and never served;
+    `wake_instances` are its usable instances, one of which its team rule must choose."""
     seq, _ = _append(
         conn,
         project_id,
@@ -448,6 +451,7 @@ def emit(
         actor_row=actor_row,
         as_read=False,
         wake_target=wake_target,
+        wake_instances=wake_instances,
     )
     return seq
 
@@ -526,6 +530,7 @@ def _append(
     actor_row: Any,
     as_read: bool,
     wake_target: str | None = None,
+    wake_instances: Collection[str] = frozenset(),
 ) -> tuple[int, Any]:
     """Append one event; returns its `seq` and, with `as_read`, its row as written (`_as_read`),
     else None: the JSON round trip is paid only by the writer that answers with the event's
@@ -594,10 +599,13 @@ def _append(
             actor.membership_id if actor else None,
             [*watchers, *(restricted_list or ())],
         )
-    if wake_target is not None and wakes is not None and wakes.get(wake_target) == []:
-        # The target's team rule wakes none of its instances (`lead` or `next_free` with no
-        # wait open): no reviewer to rely on, so the row names none. `wakes` decides the same
-        # at read (`_review_narrowed`), which stays the authority for rows written before.
+    chosen = (wakes or {}).get(wake_target) if wake_target is not None else None
+    if chosen is not None and not set(chosen) & set(wake_instances):
+        # The target's team rule wakes none of its usable instances: none at all (`lead` or
+        # `next_free` with no wait open), or one that waits while paused or with a runner
+        # revocation due, which nothing would wake or wait for. No reviewer to rely on, so the
+        # row names none. A rule that narrowed nothing (`all`) wakes every instance: kept.
+        # For a rule that chose none, `wakes` decides the same at read (`_review_narrowed`).
         wake_target = None
     # Under the project's lock `seq` follows commit order; `at` must not run backwards
     # against it (a clock step back, replicas whose clocks differ): never before the

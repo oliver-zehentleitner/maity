@@ -18213,9 +18213,12 @@ these holds at that moment:
   long-poll or a call within the last 120 seconds (§5.3);
 - one of its sessions has an open not-listening episode in the project
   (§5.3);
-- its team's wake rule chooses none of its instances for the event
-  (`lead` or `next_free` with no wait open then, §6.18). This one is also
-  judged at every read, on the event's own record of the rule's choice.
+- its team's wake rule chooses none of its usable instances for the
+  event (§6.18): none at all (`lead` or `next_free` with no wait open
+  then), or only one that waits while paused or with its runner's
+  revocation due, which nothing would wake. A rule that chose none at all
+  is also judged at every read, on the event's own record of the rule's
+  choice.
 
 With a target, of the agents the event reaches through the reviewing
 role alone (`role:reviewer`, `role:purple-team`, the role of a project

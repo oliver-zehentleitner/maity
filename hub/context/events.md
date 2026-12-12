@@ -1140,9 +1140,13 @@ included), when none of its instances is online (attached, not dormant, not paus
 long-poll or a call within 120 s, no runner revocation due), and when one of its live sessions
 has an open not-listening episode in the project. One more is judged on the event's own row:
 the target's team wake rule (`lead`, `next_free`) may choose none of its instances, written in
-`event.wakes` with the event. `events._append` then stores no target, and `_review_narrowed`
-narrows only while `wakes` chooses an instance of the target or leaves its team unnarrowed,
-so the read stays the authority, also for a row written before. A merge names a target only
+`event.wakes` with the event, or only one that waits while paused or with its runner
+revocation due (a paused instance keeps its wait, §5.3), which nothing wakes and the
+not-listening check skips. `review_wake.target` returns the target's usable instances with it
+(`Target`, from the rows it read anyway), and `events._append` stores no target unless the
+rule chose one of them or narrowed nothing. `_review_narrowed` narrows only while `wakes`
+chooses an instance of the target or leaves its team unnarrowed, so for a rule that chose none
+the read decides the same, also for a row written before. A merge names a target only
 under `reviewer` or
 `reviewer_and_tester`, and never on a card the hub closed. `events.wakes` then leaves unwoken an
 agent the event reaches through the reviewing role tokens alone (`REVIEW_TOKENS`) that is not
@@ -1173,6 +1177,10 @@ cost of waking nobody a review that waits (the balance note).
   that chose no instance (the lead instance paused while a sibling called, or every instance
   between two long-polls) the target was woken nowhere and every other reviewer was narrowed
   away, nor did the not-listening check wait for anyone: zero wakes, found in review round 1 of
-  PR 2611. Repeating the team rule in `review_wake` instead was rejected: the rule's own stored
+  PR 2611; and in round 2 the same with a rule that picked a paused or revocation-due instance
+  that still waited.
+- Filtering paused and revocation-due instances in `instances.team_wakes` itself: it serves
+  every narrowed event, direct messages to a paused lead included; the check belongs to the
+  review wake alone. Repeating the team rule in `review_wake` instead was rejected: the rule's own stored
   choice is the one the read applies, so the narrowing follows that, no second copy to keep
   equal.

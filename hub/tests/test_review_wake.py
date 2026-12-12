@@ -633,11 +633,65 @@ def _every_other_reviewer_wakes_and_reads(team: Team, lead: flow.Agent, seq: int
         assert found is not None and found.seq == seq, agent.id
 
 
-def test_a_lead_rule_whose_lead_instance_is_paused_while_a_sibling_calls_wakes_every_reviewer(
+@pytest.mark.parametrize("unusable", ["paused", "revocation_due"])
+@pytest.mark.parametrize("rule", ["lead", "next_free"])
+def test_a_waiting_instance_that_cannot_be_woken_is_no_instance_of_the_target(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine, rule: str, unusable: str
+) -> None:
+    """(a) The instance the team rule picks holds an open long-poll but is paused (a paused
+    instance keeps its wait, §5.3), or its runner revocation is due, while an unpaused sibling
+    calls without a wait: `lead` picks it as the lead instance, `next_free` as the one waiting
+    (a paused one holds no claim). The rule's choice holds no usable instance of the target,
+    so no target is stored; every other reviewer wakes and is waited for."""
+    from maity_hub import listening
+
+    team, lead, sibling = _lead_team(make_client, owner, migrated)
+    row = member_row(migrated, lead.id)
+    with migrated.begin() as conn:
+        conn.execute(
+            update(t.membership)
+            .where(t.membership.c.id == row.id)
+            .values(wake=rule, lead_instance=lead.instance)
+        )
+        if unusable == "paused":
+            conn.execute(
+                update(t.instance_attachment)
+                .where(
+                    t.instance_attachment.c.credential_id == lead.credential_id,
+                    t.instance_attachment.c.membership_id == row.id,
+                )
+                .values(paused_since=clock.now())
+            )
+        else:
+            conn.execute(
+                update(t.credential)
+                .where(t.credential.c.id == lead.credential_id)
+                .values(revoke_due_at=clock.now() - timedelta(minutes=1))
+            )
+        session = conn.execute(
+            select(t.agent_session.c.id).where(
+                t.agent_session.c.credential_id == lead.credential_id,
+                t.agent_session.c.live.is_(True),
+            )
+        ).scalar_one()
+    team.lead = lead  # the seat's holder, for `reviewers`
+    listening.reset()
+    wait_id = listening.opened(session)  # the unusable instance waits
+    try:
+        seq = reported(team)
+    finally:
+        listening.closed(session, wait_id)
+    with migrated.connect() as conn:
+        written = conn.execute(select(t.event.c.wakes).where(t.event.c.seq == seq)).scalar()
+    assert written == {lead.id: [lead.instance]}  # the rule chose the unusable instance
+    _every_other_reviewer_wakes_and_reads(team, lead, seq)
+
+
+def test_a_lead_rule_whose_lead_instance_is_paused_and_not_waiting_wakes_every_reviewer(
     owner: flow.Human, make_client: ClientFactory, migrated: Engine
 ) -> None:
-    """(a) `lead` with the lead instance paused and a sibling online: the team rule chooses
-    none, so the target is no target; the other reviewers wake and are waited for."""
+    """(a') `lead` with the lead instance paused and no wait open, a sibling calling: the rule
+    chooses none; the other reviewers wake and are waited for."""
     team, lead, sibling = _lead_team(make_client, owner, migrated)
     row = member_row(migrated, lead.id)
     with migrated.begin() as conn:
@@ -654,12 +708,43 @@ def test_a_lead_rule_whose_lead_instance_is_paused_while_a_sibling_calls_wakes_e
             )
             .values(paused_since=clock.now())
         )
-    team.lead = lead  # the seat's holder, for `reviewers`
+    team.lead = lead
     seq = reported(team)
     with migrated.connect() as conn:
         written = conn.execute(select(t.event.c.wakes).where(t.event.c.seq == seq)).scalar()
     assert written == {lead.id: []}  # the rule chose none of the target's instances
     _every_other_reviewer_wakes_and_reads(team, lead, seq)
+
+
+def test_a_usable_waiting_instance_keeps_the_target(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine
+) -> None:
+    """The counter case: under `lead` with the lead instance waiting and usable, the target
+    stays, and the other reviewers are not woken."""
+    from maity_hub import listening
+
+    team, lead, sibling = _lead_team(make_client, owner, migrated)
+    with migrated.begin() as conn:
+        conn.execute(
+            update(t.membership)
+            .where(t.membership.c.agent_id == lead.id)
+            .values(wake="lead", lead_instance=lead.instance)
+        )
+        session = conn.execute(
+            select(t.agent_session.c.id).where(
+                t.agent_session.c.credential_id == lead.credential_id,
+                t.agent_session.c.live.is_(True),
+            )
+        ).scalar_one()
+    team.lead = lead
+    listening.reset()
+    wait_id = listening.opened(session)
+    try:
+        seq = reported(team)
+    finally:
+        listening.closed(session, wait_id)
+    assert stored_target(migrated, seq) == lead.id
+    assert not woken(migrated, team.first.id, seq) and not woken(migrated, team.second.id, seq)
 
 
 @pytest.mark.parametrize("rule", ["next_free", "lead"])

@@ -2984,7 +2984,7 @@ def report(
             subject=("task", card.id),
             # The card's reviewer or the review lead, woken in place of the reviewing role;
             # none: the existing rules (§8.2, `review_wake`).
-            wake_target=review_wake.target(conn, mine.project, card, mine.id),
+            **review_wake.emit_args(review_wake.target(conn, mine.project, card, mine.id)),
         )
         if card.status != status_before:
             status_moved(conn, card, mine.project.state, caller.actor(mine.id))

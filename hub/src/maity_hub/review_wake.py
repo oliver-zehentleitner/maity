@@ -17,9 +17,10 @@ note: an empty wake is better than a missed one):
 - no instance of it is online: attached, not dormant, not paused, and with an open long-poll
   or a call within the last 120 seconds (§5.3);
 - one of its live sessions has an open not-listening episode in this project (§5.3);
-- its team's wake rule chooses none of its instances for the event (`lead` or `next_free`
-  with no wait open): `events._append` then stores no target, and `events.wakes` decides the
-  same at read on the row's own `wakes`, which stays the authority (§6.18).
+- its team's wake rule chooses none of its usable instances for the event (`lead` or
+  `next_free` with no wait open, or one that waits while paused or with a runner revocation
+  due): `events._append` then stores no target (`Target.instances`), and `events.wakes`
+  decides the same at read for a rule that chose none, on the row's own `wakes` (§6.18).
 
 Only the reviewing role is narrowed: a `task_merged` names a target only while the done
 authority is `reviewer` or `reviewer_and_tester` and the hub did not close the card itself;
@@ -28,7 +29,7 @@ testers, the holder and the admins are woken as before."""
 from __future__ import annotations
 
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, NamedTuple
 
 from sqlalchemy import Connection, select
 
@@ -40,8 +41,27 @@ from maity_hub.scopes import counts_as
 NARROWED_AUTHORITIES = ("reviewer", "reviewer_and_tester")
 
 
-def target(conn: Connection, project: Any, card: Any, actor_membership: int | None) -> str | None:
-    """The agent id the event wakes in place of the reviewing role, or None: no target, or
+class Target(NamedTuple):
+    """The reviewer to wake, and its usable instances: attached, not dormant, not paused, no
+    runner revocation due. `events._append` keeps the target only while its team's wake rule
+    chooses one of these, or narrows nothing (a rule may choose a paused instance that waits,
+    which nothing would wake)."""
+
+    agent_id: str
+    instances: frozenset[str]
+
+
+def emit_args(found: Target | None) -> dict[str, Any]:
+    """`events.emit`'s `wake_target` and `wake_instances` for a decision of this module."""
+    if found is None:
+        return {"wake_target": None, "wake_instances": frozenset()}
+    return {"wake_target": found.agent_id, "wake_instances": found.instances}
+
+
+def target(
+    conn: Connection, project: Any, card: Any, actor_membership: int | None
+) -> Target | None:
+    """The reviewer the event wakes in place of the reviewing role, or None: no target, or
     one that cannot be relied on, and the event wakes by the existing rules."""
     row = _named_reviewer(conn, card)
     if row is False:
@@ -52,18 +72,19 @@ def target(conn: Connection, project: Any, card: Any, actor_membership: int | No
             return None  # unset, or a holder `review_lead_of` reads as unset
     if row.id == actor_membership:
         return None  # its own event never wakes it (§8.2)
-    if not _reachable(conn, project, row):
+    usable = _reachable(conn, project, row)
+    if not usable:
         return None
     from maity_hub import own_approvals  # own_approvals reaches events through cards
 
     if own_approvals.outside_agent(conn, SimpleNamespace(id=project.id), str(row.agent_id)):
         return None  # no done authority through a role (§2.3), and no reviewer to rely on
-    return str(row.agent_id)
+    return Target(str(row.agent_id), usable)
 
 
 def merge_target(
     conn: Connection, project: Any, card: Any, authority: str, closed: bool
-) -> str | None:
+) -> Target | None:
     """`target` for a `task_merged`: only under a reviewing done authority, and never for a
     card the hub closed itself, which wakes nobody (§6.6)."""
     if closed or authority not in NARROWED_AUTHORITIES:
@@ -85,11 +106,12 @@ def _named_reviewer(conn: Connection, card: Any) -> Any:
     return row
 
 
-def _reachable(conn: Connection, project: Any, row: Any) -> bool:
-    """Whether the target is `available`, stored and computed, has an online instance, and
-    has no open not-listening episode in this project (§5.3, §6.12)."""
+def _reachable(conn: Connection, project: Any, row: Any) -> frozenset[str]:
+    """The target's usable instances while it is `available`, stored and computed, has an
+    online instance, and has no open not-listening episode in this project (§5.3, §6.12);
+    empty when any of that fails."""
     if row.availability_state != "available":
-        return False
+        return frozenset()
     credentials = [
         c
         for c in conn.execute(
@@ -102,24 +124,25 @@ def _reachable(conn: Connection, project: Any, row: Any) -> bool:
         if not runner_revoke.due(c)
     ]
     if not credentials:
-        return False
+        return frozenset()
     sessions, episodes = instances.live_sessions_and_episodes(
         conn, [c.id for c in credentials], [row.id]
     )
     if any((s.id, row.id) in episodes for s in sessions.values()):
-        return False
+        return frozenset()
     heard = listening.which((s.id for s in sessions.values()), conn)
+    usable = [c for c in credentials if c.dormant_since is None and c.paused_since is None]
     online = any(
-        c.dormant_since is None
-        and c.paused_since is None
-        and instances.presence(
+        instances.presence(
             c.last_used_at, c.id in sessions, c.id in sessions and sessions[c.id].id in heard
         )
         == "online"
-        for c in credentials
+        for c in usable
     )
     dormant = all(c.dormant_since is not None for c in credentials)
     found = availability.computed(
         row, "online" if online else "offline", None, project, clock.now(), dormant=dormant
     )
-    return online and found["state"] == "available"
+    if not online or found["state"] != "available":
+        return frozenset()
+    return frozenset(str(c.instance) for c in usable)
