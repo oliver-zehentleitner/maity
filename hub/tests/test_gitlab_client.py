@@ -16,7 +16,7 @@ from typing import Any
 
 import pytest
 
-from maity_hub import forge, gitlab, outbound
+from maity_hub import config, forge, gitlab, outbound
 
 PUBLIC = ipaddress.ip_address("93.184.215.14")
 PRIVATE = ipaddress.ip_address("10.1.2.3")
@@ -116,9 +116,22 @@ def test_a_host_not_listed_as_gitlab_is_refused_before_anything_is_sent(
     assert lab.connected == []
 
 
-def test_an_empty_list_reads_no_gitlab_not_even_gitlab_com(lab: FakeGitLab) -> None:
+@pytest.mark.parametrize(
+    "hosts", [(), config.parse_forge_hosts(""), config.parse_forge_hosts("  ")]
+)
+def test_an_empty_list_reads_no_gitlab_not_even_gitlab_com(
+    lab: FakeGitLab, hosts: tuple[tuple[str, str], ...]
+) -> None:
+    """`MAITY_FORGE_HOSTS` set and empty is an empty list (§16.14): not even `gitlab.com`."""
     with pytest.raises(forge.NotCoveredError):
-        gitlab.GitLab("gitlab.com", PATH, TOKEN, ())
+        gitlab.GitLab("gitlab.com", PATH, TOKEN, hosts)
+
+
+def test_the_default_list_reads_gitlab_com_on_a_global_address(lab: FakeGitLab) -> None:
+    """Unset, `MAITY_FORGE_HOSTS` is `gitlab.com=gitlab` (§16.14): the client takes it."""
+    lab.answers.append(project())
+    assert gitlab.GitLab("gitlab.com", PATH, TOKEN, config.Settings.forge_hosts).project()
+    assert lab.connected
 
 
 @pytest.mark.parametrize(
@@ -370,7 +383,16 @@ def test_loopback_unspecified_link_local_and_multicast_stay_refused_for_a_listed
     assert lab.connected == []
 
 
-@pytest.mark.parametrize("hosts", [HOSTS, (("gitlab.com", "gitlab"),)])
+@pytest.mark.parametrize(
+    "hosts",
+    [
+        HOSTS,
+        config.parse_forge_hosts("gitlab.com=gitlab"),  # listed by name
+        config.Settings.forge_hosts,  # the default while MAITY_FORGE_HOSTS is unset
+        config.parse_forge_hosts(config.DEFAULT_FORGE_HOSTS),
+    ],
+    ids=["mixed", "by-name", "settings-default", "default-parsed"],
+)
 def test_gitlab_com_is_never_read_on_a_private_address_even_listed_by_name(
     lab: FakeGitLab, hosts: tuple[tuple[str, str], ...]
 ) -> None:
