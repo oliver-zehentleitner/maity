@@ -29,8 +29,13 @@ URL_MAX = 2048
 LABEL_MAX = 200
 KINDS = ("issue", "pr", "commit", "url")
 FORGE_KINDS = ("issue", "pr", "commit")
-# GitHub, the one forge of V1 (§11): the path segment that names each kind.
+# GitHub (`forge.HOSTS`): the path segment that names each kind.
 _PATHS = {"issues": "issue", "pull": "pr", "commit": "commit"}
+# A GitLab project (§17.4.1), on a host the operator's read list names `gitlab`: the segment
+# after the project's `/-/`. No issue: a GitLab issue is no forge link (`not_a_forge_url`).
+_GITLAB_PATHS = {"merge_requests": "pr", "commit": "commit"}
+GITLAB_SEGMENTS = (2, 22)  # a GitLab project's path, as §6.1 stores one
+REPOSITORY_MAX = 255  # `card_link.repository`: a longer GitLab path takes no forge link
 # A commit by its full sha: heads are compared whole, never as a prefix (§6.13).
 _SHA = re.compile(r"[0-9a-fA-F]{40}")
 _SEGMENT = re.compile(r"[A-Za-z0-9._-]{1,100}")
@@ -94,9 +99,13 @@ def _plain_https(url: str, field: str) -> urllib.parse.SplitResult:
     return parts
 
 
-def parse_forge(url: str, kind: str, repository_url: str | None) -> ForgeRef:
+def parse_forge(
+    url: str, kind: str, repository_url: str | None, hosts: Iterable[tuple[str, str]] = ()
+) -> ForgeRef:
     """A forge link's URL as §6.13 accepts it, checked against the project's repository:
-    `not_a_forge_url`, `kind_mismatch` or `foreign_repository` otherwise."""
+    `not_a_forge_url`, `kind_mismatch` or `foreign_repository` otherwise. `hosts` is the
+    operator's read list (`MAITY_FORGE_HOSTS`, §16.14): on a host it lists as `gitlab`, a
+    GitLab merge request or commit of the project's own path (§17.4.1)."""
     try:
         parts = _plain_https(url, "forge_url")
     except LinkError:
@@ -105,6 +114,8 @@ def parse_forge(url: str, kind: str, repository_url: str | None) -> ForgeRef:
         raise LinkError("forge_url", "not_a_forge_url")
     host = parts.hostname or ""
     forge_kind = forge.HOSTS.get(host)
+    if forge_kind is None and forge.listed_kind(f"https://{host}/", hosts) == "gitlab":
+        return _parse_gitlab(parts.path, host, kind, repository_url, hosts)
     segments = parts.path.removesuffix("/").split("/")
     if forge_kind is None or len(segments) != 5 or segments[0] != "":
         raise LinkError("forge_url", "not_a_forge_url")
@@ -135,6 +146,64 @@ def parse_forge(url: str, kind: str, repository_url: str | None) -> ForgeRef:
     )
 
 
+def gitlab_own(
+    repository_url: str | None, hosts: Iterable[tuple[str, str]]
+) -> tuple[str, str] | None:
+    """`(host, path)` of the project's repository when it is a GitLab project (§17.4.1: its host
+    on the operator's read list as `gitlab`), as §6.1 stores the URL; None otherwise."""
+    if repository_url is None or not forge.gitlab_project(repository_url, hosts):
+        return None
+    try:
+        stored = forge.stored_repository_url(repository_url)
+    except forge.RepositoryURLError:  # a row stored before the check names no project
+        return None
+    host, _, path = stored.removeprefix("https://").partition("/")
+    return host, path
+
+
+def _parse_gitlab(
+    path: str, host: str, kind: str, repository_url: str | None, hosts: Iterable[tuple[str, str]]
+) -> ForgeRef:
+    """`https://{host}/{path}/-/merge_requests/{iid}` or `…/-/commit/{sha}` (§17.4.1), `{path}`
+    2 to 22 segments as §6.1 takes them, one optional trailing `/`. Any other page, an issue
+    included, is `not_a_forge_url`; another project, the same group's included, or a project
+    that is no GitLab project on this host, `foreign_repository`. Stored with the project's own
+    path as stored, so the same merge request in another case is the same link."""
+    segments = path.removesuffix("/").split("/")
+    if segments[0] != "" or "-" not in segments:
+        raise LinkError("forge_url", "not_a_forge_url")
+    at = segments.index("-")
+    project, rest = segments[1:at], segments[at + 1 :]
+    low, high = GITLAB_SEGMENTS
+    if not low <= len(project) <= high or not all(forge.valid_segment(s) for s in project):
+        raise LinkError("forge_url", "not_a_forge_url")
+    if len(rest) != 2 or rest[0] not in _GITLAB_PATHS:
+        raise LinkError("forge_url", "not_a_forge_url")
+    what, ref = rest
+    if what == "commit":
+        good = bool(_SHA.fullmatch(ref))
+    else:
+        good = bool(_NUMBER.fullmatch(ref)) and int(ref) <= NUMBER_MAX
+    if not good:
+        raise LinkError("forge_url", "not_a_forge_url")
+    if _GITLAB_PATHS[what] != kind:
+        raise LinkError("forge_url", "kind_mismatch")
+    own = gitlab_own(repository_url, hosts)
+    if own is None or own[0] != host or own[1].lower() != "/".join(project).lower():
+        raise LinkError("forge_url", "foreign_repository")
+    if len(own[1]) > REPOSITORY_MAX:  # the column a link's repository is stored in
+        raise LinkError("forge_url", "not_a_forge_url")
+    sha = ref.lower() if what == "commit" else None
+    return ForgeRef(
+        forge="gitlab",
+        repository=own[1],
+        number=None if sha else int(ref),
+        kind=kind,
+        url=f"https://{own[0]}/{own[1]}/-/{what}/{sha or int(ref)}",
+        sha=sha,
+    )
+
+
 def sha_of(row: Any) -> str:
     """A stored commit link's sha: the last segment of its URL, stored in lower case."""
     return str(row.url).rsplit("/", 1)[-1]
@@ -154,8 +223,16 @@ def check_label(label: str | None) -> str | None:
     return label
 
 
-def is_own_repository(ref: ForgeRef, repository_url: str | None) -> bool:
-    """Only the project's repository is ever read (§6.13)."""
+def is_own_repository(
+    ref: ForgeRef, repository_url: str | None, hosts: Iterable[tuple[str, str]] = ()
+) -> bool:
+    """Only the project's repository is ever read (§6.13); a GitLab link names no other
+    (`_parse_gitlab`), while the project's repository is still the one it was made for."""
+    if ref.forge == "gitlab":
+        own = gitlab_own(repository_url, hosts)
+        return own is not None and ref.url.lower().startswith(
+            f"https://{own[0]}/{own[1]}/-/".lower()
+        )
     if repository_url is None or forge.kind_of(repository_url) != ref.forge:
         return False  # the same owner/name on another host is another repository
     return forge.repository_of(repository_url).lower() == ref.repository.lower()
@@ -204,15 +281,18 @@ def views_of(conn: Connection, card_ids: Iterable[str]) -> dict[str, list[dict[s
     return {card_id: [view(r, members) for r in found] for card_id, found in rows.items()}
 
 
-def checked(link: Any, repository_url: str | None) -> dict[str, Any]:
+def checked(
+    link: Any, repository_url: str | None, hosts: Iterable[tuple[str, str]] = ()
+) -> dict[str, Any]:
     """The columns of a link the request names, `LinkError` when the contract refuses it.
-    `link` has `kind`, `forge_url`, `url`, `label` (a request model)."""
+    `link` has `kind`, `forge_url`, `url`, `label` (a request model); `hosts` is the
+    operator's read list (`parse_forge`)."""
     if link.kind not in KINDS:
         raise LinkError("kind", "unknown")
     if link.kind in FORGE_KINDS:
         if link.url is not None or link.label is not None or link.forge_url is None:
             raise LinkError("forge_url" if link.forge_url is None else "url", "not_with_kind")
-        ref = parse_forge(link.forge_url, link.kind, repository_url)
+        ref = parse_forge(link.forge_url, link.kind, repository_url, hosts)
         return {
             "kind": ref.kind,
             "url": ref.url,
@@ -256,12 +336,18 @@ def link_view(conn: Connection, row: Any) -> dict[str, Any]:
 
 
 def add(
-    conn: Connection, card: Any, body: LinkIn, repository_url: str | None, by: int
+    conn: Connection,
+    card: Any,
+    body: LinkIn,
+    repository_url: str | None,
+    by: int,
+    hosts: Iterable[tuple[str, str]] = (),
 ) -> dict[str, Any]:
     """Check and store one link on `card`; the link's view. The caller records and
-    announces it (one `task_updated` per call, or the creation's one entry)."""
+    announces it (one `task_updated` per call, or the creation's one entry). `hosts` is the
+    operator's read list (`parse_forge`)."""
     try:
-        columns = checked(body, repository_url)
+        columns = checked(body, repository_url, hosts)
     except LinkError as error:
         raise invalid({error.field: error.code}) from None
     present = rows_of(conn, [card.id])[card.id]
@@ -373,10 +459,19 @@ def observe(engine: Engine, fg: forge.Forge, project_id: str) -> int:
 
     with engine.connect() as conn:
         project = conn.execute(select(t.project).where(t.project.c.id == project_id)).one()
-        if project.repository_url is None or forge.kind_of(project.repository_url) != "github":
-            return 0  # a forge link is read only on GitHub (§6.13, §11)
+    if project.repository_url is None:
+        return 0
+    if forge.kind_of(project.repository_url) != "github":
+        # A GitLab project with its token (§17.4.1) through the probe's reads; any other
+        # repository is not read (§6.13, §11).
+        return _observe_gitlab(engine, fg, project)
+    with engine.connect() as conn:
         own = forge.repository_of(project.repository_url).lower()
-        wanted = [r for r in due(conn, project_id) if (r.repository or "").lower() == own]
+        wanted = [
+            r
+            for r in due(conn, project_id)
+            if r.forge == "github" and (r.repository or "").lower() == own
+        ]
     fg = fg.for_project(project_id)  # the source that covers this project (§11.4)
     commits = [r for r in wanted if r.kind == "commit"]
     wanted = [r for r in wanted if r.kind != "commit"]
@@ -408,6 +503,64 @@ def observe(engine: Engine, fg: forge.Forge, project_id: str) -> int:
                 # The one read after the card closed is stored and shown, and wakes nobody.
                 holder = card.claim_holder if card.closed_at is None else None
                 _store(conn, project_id, row, current, new, public, fg.via, holder)
+    if refused is not None:
+        raise refused
+    return reads
+
+
+def _observe_gitlab(engine: Engine, fg: forge.Forge, project: Any) -> int:
+    """A GitLab project's due links (§17.4.1): only while its own token reads it, and only the
+    links of its own path. A merge request through the probe's `pr` read and its cache (the
+    read a report's observation shares), a commit as on GitHub (`_observe_commits`). A read
+    that fails keeps every observation as it was and goes to the caller. Returns the reads."""
+    from maity_hub import probe  # the probe reads this module for its links
+    from maity_hub.events import lock_project, transaction
+
+    reader = fg.for_project(project.id)  # the source that covers this project (§11.4)
+    gitlab = reader.gitlab
+    if gitlab is None or not reader.probes(project.repository_url):
+        return 0
+    own = f"https://{gitlab.host}/{gitlab.path}/-/".lower()
+    with engine.connect() as conn:
+        wanted = [
+            r
+            for r in due(conn, project.id)
+            if r.forge == "gitlab" and str(r.url).lower().startswith(own)
+        ]
+    commits = [r for r in wanted if r.kind == "commit"]
+    requests: dict[int, list[Any]] = {}
+    for row in wanted:
+        if row.kind == "pr":
+            requests.setdefault(row.number, []).append(row)
+    refused: forge.ForgeUnavailableError | None = None
+    try:
+        reads = _observe_commits(engine, reader, project, commits)
+    except forge.ForgeUnavailableError as error:
+        refused, reads = error, 0
+    for number, rows in sorted(requests.items()):
+        read = probe.observe(engine, reader, project, "pr", str(number))
+        reads += 1
+        at = clock.rfc3339(read.observed_at)
+        item = read.data
+        new: dict[str, Any] = {"found": False, "observed_at": at}
+        if item.get("found"):
+            given = item.get("title")
+            title = given[:TITLE_MAX] if isinstance(given, str) else ""
+            new = {"found": True, "title": title, "state": item.get("state"), "observed_at": at}
+        with transaction(engine) as conn:
+            lock_project(conn, project.id)
+            for row in rows:
+                current = conn.execute(
+                    select(t.card_link).where(t.card_link.c.id == row.id)
+                ).first()
+                if current is None or current.observed == new:  # removed, or the same read
+                    continue
+                card = _card_now(conn, row.card_id)
+                if card is None:
+                    continue
+                holder = card.claim_holder if card.closed_at is None else None
+                # Never counted public: the merge request's read does not say so (§11.4).
+                _store(conn, project.id, row, current, dict(new), False, reader.via, holder)
     if refused is not None:
         raise refused
     return reads

@@ -1,5 +1,18 @@
 ### Added
 
+- hub: a GitLab project's card links (docs/api.md §17.4.1, §6.13). On a host the operator's
+  read list `MAITY_FORGE_HOSTS` names `gitlab`, `kind: pr` takes
+  `https://{host}/{path}/-/merge_requests/{n}` and `kind: commit`
+  `https://{host}/{path}/-/commit/{sha}` of the project's own stored path (2 to 22 segments
+  as §6.1 takes them, host and path ignoring case, one optional trailing `/`), stored with
+  the project's own spelling, the sha in lower case. Another project, the same group's
+  included, is `foreign_repository`; a GitLab issue, any other page, a malformed iid or sha,
+  and any GitLab URL on a host the list does not name `gitlab` are `not_a_forge_url`; a merge
+  request sent as `commit` or `issue`, or a commit sent as `pr` or `issue`, is
+  `kind_mismatch`. A project whose stored path is longer than 255 characters takes no forge
+  link. With the project's token the probe's rounds observe these links: a merge request
+  through the probe's own `?pr=` read and its cache (`{found, title, state, observed_at}`),
+  a commit as GitHub's commit links are; `link_observed` names `read_via: owner_token`.
 - cli: `maity link add` and `maity report` recognise GitLab merge request URLs beside GitHub
   pull request URLs (docs/api.md §17.4.1): `https://<host>/<path>/-/merge_requests/<iid>`
   on any host, the path 2 to 22 segments of the characters §6.1 takes, none of them `.`,
@@ -9,3 +22,9 @@
   GitHub commit does. Where gh cannot answer, as on a GitLab remote, `maity report` asks the
   hub's probe about the card's merge request links as it does for GitHub's, keyed by the
   project's full path, and reports the one whose head is the pushed head.
+
+### Changed
+
+- web: the GitLab token form and the webhook view no longer say that the merge request reads
+  are not built: only the merges in the ticker and the deploys are still to come. The
+  operator guide and the hub's README say the same.

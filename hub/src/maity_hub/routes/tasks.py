@@ -53,7 +53,7 @@ from maity_hub.auth.caller import Caller
 from maity_hub.board import history
 from maity_hub.board import links as card_links
 from maity_hub.db import read_transaction
-from maity_hub.deps import AnyCaller, HumanCaller, engine_of, reader_of
+from maity_hub.deps import AnyCaller, HumanCaller, engine_of, reader_of, settings_of
 from maity_hub.errors import ApiError, forbidden, humans_only, invalid, not_found, require_open
 from maity_hub.events import Actor, emit, lock_project
 from maity_hub.forge import Forge
@@ -1153,9 +1153,10 @@ CREATED = (
 @router.post("/projects/{owner}/{slug}/tasks")
 def create_task(slug: str, body: TaskCreate, request: Request, caller: AnyCaller) -> JSONResponse:
     fg = reader_of(request)
+    hosts = settings_of(request).forge_hosts
 
     def action(conn: Connection) -> idempotency.Outcome:
-        return create_card(conn, caller, slug, body, fg)
+        return create_card(conn, caller, slug, body, fg, hosts=hosts)
 
     response = idempotency.run(engine_of(request), request, caller, action)
     if body.links:
@@ -1231,10 +1232,12 @@ def create_card(
     *,
     imported_from: dict[str, Any] | None = None,
     observed: dict[str, Any] | None = None,
+    hosts: tuple[tuple[str, str], ...] = (),
 ) -> idempotency.Outcome:
     """`POST …/tasks` and the import (§6.14): one card with its links, its creation's
     history entry and `task_created`. An import passes `imported_from` and the
-    observation of its one link, read before the transaction."""
+    observation of its one link, read before the transaction. `hosts`: the operator's read
+    list, for a GitLab project's links (§17.4.1)."""
     mine = membership(conn, caller, slug)
     mine.require("tasks:write")
     # Schema-invalid bodies keep their 400 `invalid` first; before every other check of a
@@ -1352,7 +1355,7 @@ def create_card(
     _touch_partners(conn, mine, caller, related, fg, "related")
     card = _card(conn, card_id)
     for link in body.links:
-        card_links.add(conn, card, link, mine.project.repository_url, mine.id)
+        card_links.add(conn, card, link, mine.project.repository_url, mine.id, hosts)
     if observed is not None:  # the import's one link, observed from the same read
         conn.execute(
             update(t.card_link).where(t.card_link.c.card_id == card_id).values(observed=observed)

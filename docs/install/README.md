@@ -816,10 +816,10 @@ The hub reads a GitLab project only on a host the operator lists, and only
 with a token the project's own namespace owner gives it
 ([`docs/api.md` §16.14](../api.md#1614-the-instances-settings),
 [§17.4.1](../api.md#1741-gitlab-the-webhook-the-merge-scan-and-the-probe)).
-A host that a project member names never makes the hub call out. Not built
-yet: today the hub keeps a project's token and takes its webhook deliveries,
-but reading merge requests, the merges in the ticker and the deploys come in
-later releases. Until then a GitLab project gets its links.
+A host that a project member names never makes the hub call out. With the
+project's token the hub reads its merge requests and their pipelines for the
+cards' reports, and the merge request and commit links on its cards. Not
+built yet: the merges in the ticker and the deploys come in later releases.
 
 **Listing a host** (`MAITY_FORGE_HOSTS`, comma-separated `host=kind`, kind
 `gitlab` for GitLab):
