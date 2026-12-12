@@ -507,7 +507,271 @@ def test_a_reviewer_not_woken_is_not_waited_for_and_the_target_is(
         assert (waiting is not None and waiting.seq == seq) == waits, agent.id
 
 
-# --- measuring ------------------------------------------------------------------------------
+# --- the target's team wake rule -----------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("rule", "waiting", "narrowed"),
+    [
+        ("all", False, True),  # the team is not narrowed: every instance of the target wakes
+        ("next_free", True, True),
+        ("next_free", False, False),  # online, but no wait open: the rule chooses none
+        ("lead", True, True),
+        ("lead", False, False),
+    ],
+)
+@pytest.mark.parametrize("kind", ["task_reported", "task_merged"])
+def test_the_target_is_relied_on_only_while_its_team_rule_chooses_an_instance(
+    owner: flow.Human,
+    make_client: ClientFactory,
+    migrated: Engine,
+    rule: str,
+    waiting: bool,
+    narrowed: bool,
+    kind: str,
+) -> None:
+    """A target its team's wake rule wakes at no instance would leave nobody woken: the
+    existing rules apply then (§8.2), and the not-listening check follows the same decision."""
+    from maity_hub import listening
+
+    team = Team(make_client, owner, migrated)
+    set_lead(owner, team.lead.id)
+    with migrated.begin() as conn:
+        conn.execute(update(t.project).values(team_wake=True))
+        conn.execute(
+            update(t.membership)
+            .where(t.membership.c.agent_id == team.lead.id)
+            .values(wake=rule, lead_instance=team.lead.instance)
+        )
+        session = conn.execute(
+            select(t.agent_session.c.id).where(
+                t.agent_session.c.credential_id == team.lead.credential_id,
+                t.agent_session.c.live.is_(True),
+            )
+        ).scalar_one()
+    listening.reset()
+    wait_id = listening.opened(session) if waiting else None
+    try:
+        if kind == "task_reported":
+            seq = reported(team)
+        else:
+            card = task(owner)
+            assert team.coder.post(f"{PROJECT}/tasks/{card['id']}/claim", {}).status_code == 200
+            done = team.coder.post(f"{PROJECT}/tasks/{card['id']}/report", _report())
+            assert done.status_code == 200
+            with events.transaction(migrated) as conn:
+                merged._tell(conn, card["id"], "d" * 40)
+            with migrated.connect() as conn:
+                seq = conn.execute(
+                    select(t.event.c.seq)
+                    .where(t.event.c.kind == "task_merged")
+                    .order_by(t.event.c.seq.desc())
+                    .limit(1)
+                ).scalar_one()
+    finally:
+        if wait_id is not None:
+            listening.closed(session, wait_id)
+    # A rule that chose none of the target's instances leaves the row without a target.
+    assert stored_target(migrated, seq) == (team.lead.id if narrowed else None)
+    others = not narrowed
+    assert woken(migrated, team.first.id, seq) == others, (rule, waiting, kind)
+    assert woken(migrated, team.second.id, seq) == others, (rule, waiting, kind)
+    # The lead's instance is woken exactly when its rule chose it, or under `all`.
+    lead_row = member_row(migrated, team.lead.id)
+    with migrated.connect() as conn:
+        rows, _ = events.read_waking(
+            conn,
+            lead_row.project_id,
+            lead_row,
+            team.lead.id,
+            seq - 1,
+            50,
+            instance=team.lead.instance,
+            credential_id=team.lead.credential_id,
+        )
+    assert any(r.seq == seq for r in rows) == narrowed, (rule, waiting, kind)
+    # Not listening (§5.3): the other reviewers are waited for exactly when they are woken.
+    row = member_row(migrated, team.first.id)
+    credential = SimpleNamespace(dormant_since=None, instance=team.first.instance, id=None)
+    with migrated.connect() as conn:
+        found = not_listening.oldest_waiting(
+            conn, SimpleNamespace(acknowledged_seq=seq - 1), row, credential
+        )
+    assert (found is not None and found.seq == seq) == others, (rule, waiting, kind)
+
+
+def _lead_team(
+    make_client: ClientFactory, owner: flow.Human, engine: Engine
+) -> tuple[Team, flow.Agent, flow.Agent]:
+    """The Team, with the lead seat on a reviewing team of two instances instead."""
+    from tests.test_team_rules import _pair
+
+    team = Team(make_client, owner, engine)
+    first, sibling = _pair(make_client, owner, role="reviewer")
+    for instance in (first, sibling):
+        ready(engine, instance)
+    set_lead(owner, first.id)
+    with engine.begin() as conn:
+        conn.execute(update(t.project).values(team_wake=True))
+    return team, first, sibling
+
+
+def _every_other_reviewer_wakes_and_reads(team: Team, lead: flow.Agent, seq: int) -> None:
+    """With no target, every reviewer but the lead's team wakes, `read_waking` returns the
+    event (the cursor does not pass it unwoken), and the not-listening check waits on it."""
+    assert stored_target(team.engine, seq) is None
+    for agent in team.reviewers:
+        if agent.id == lead.id:
+            continue
+        assert woken(team.engine, agent.id, seq), agent.id
+        row = member_row(team.engine, agent.id)
+        credential = SimpleNamespace(dormant_since=None, instance=agent.instance, id=None)
+        with team.engine.connect() as conn:
+            found = not_listening.oldest_waiting(
+                conn, SimpleNamespace(acknowledged_seq=seq - 1), row, credential
+            )
+        assert found is not None and found.seq == seq, agent.id
+
+
+def test_a_lead_rule_whose_lead_instance_is_paused_while_a_sibling_calls_wakes_every_reviewer(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine
+) -> None:
+    """(a) `lead` with the lead instance paused and a sibling online: the team rule chooses
+    none, so the target is no target; the other reviewers wake and are waited for."""
+    team, lead, sibling = _lead_team(make_client, owner, migrated)
+    row = member_row(migrated, lead.id)
+    with migrated.begin() as conn:
+        conn.execute(
+            update(t.membership)
+            .where(t.membership.c.id == row.id)
+            .values(wake="lead", lead_instance=lead.instance)
+        )
+        conn.execute(
+            update(t.instance_attachment)
+            .where(
+                t.instance_attachment.c.credential_id == lead.credential_id,
+                t.instance_attachment.c.membership_id == row.id,
+            )
+            .values(paused_since=clock.now())
+        )
+    team.lead = lead  # the seat's holder, for `reviewers`
+    seq = reported(team)
+    with migrated.connect() as conn:
+        written = conn.execute(select(t.event.c.wakes).where(t.event.c.seq == seq)).scalar()
+    assert written == {lead.id: []}  # the rule chose none of the target's instances
+    _every_other_reviewer_wakes_and_reads(team, lead, seq)
+
+
+@pytest.mark.parametrize("rule", ["next_free", "lead"])
+def test_an_instance_between_two_long_polls_is_no_target(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine, rule: str
+) -> None:
+    """(b) Every instance called within 120 s but none waits at the write: the rule chooses
+    none; the other reviewers wake, and their next wait returns the event."""
+    team, lead, sibling = _lead_team(make_client, owner, migrated)
+    with migrated.begin() as conn:
+        conn.execute(
+            update(t.membership)
+            .where(t.membership.c.agent_id == lead.id)
+            .values(wake=rule, lead_instance=lead.instance)
+        )
+    team.lead = lead
+    seq = reported(team)
+    _every_other_reviewer_wakes_and_reads(team, lead, seq)
+
+
+def test_the_read_decides_on_the_row_rule_choice_also_for_a_row_written_with_a_target() -> None:
+    """A row that names a target its team rule woke at no instance (written before the write
+    stored none) wakes by the existing rules at read: reports and reviewing merges alike."""
+
+    def row(kind: str, wakes: Any, **payload: Any) -> Any:
+        return SimpleNamespace(
+            seq=9,
+            kind=kind,
+            payload=payload,
+            audience=["role:reviewer", "role:purple-team", "trust:admin"],
+            actor_membership=None,
+            actor_credential_id=None,
+            conversation_id=None,
+            wakes=wakes,
+            wake_target="agt-t",
+        )
+
+    other = SimpleNamespace(
+        id=3, agent_id="agt-o", trust="member", role="reviewer", role_base="reviewer"
+    )
+    for kind, payload in (
+        ("task_reported", {}),
+        ("task_merged", {"done_authority": "reviewer", "closed": False}),
+        ("task_merged", {"done_authority": "reviewer_and_tester", "closed": False}),
+    ):
+        assert events.wakes(row(kind, {"agt-t": []}, **payload), other, "agt-o"), kind
+        assert not events.wakes(row(kind, {"agt-t": ["ab12"]}, **payload), other, "agt-o"), kind
+        assert not events.wakes(row(kind, None, **payload), other, "agt-o"), kind  # unnarrowed
+
+
+# --- the migration ---------------------------------------------------------------------------
+
+REVISION = "20261212054259_wake_target"
+
+
+def test_the_migration_keeps_the_event_seq_autoincrement_on_sqlite_both_ways(
+    engine: Engine,
+) -> None:
+    """The downgrade rebuilds `event` on SQLite: AUTOINCREMENT stays at every step, so a seq
+    freed by deleting the highest event is never handed out again (0002, §8.1)."""
+    if engine.dialect.name != "sqlite":
+        return
+    from alembic.script import ScriptDirectory
+
+    from maity_hub.db import alembic_config, downgrade, migrate
+    from tests import factory
+
+    before = ScriptDirectory.from_config(alembic_config(engine)).get_revision(REVISION)
+    assert isinstance(before.down_revision, str)
+
+    def ddl() -> str:
+        with engine.connect() as conn:
+            sql: str = conn.exec_driver_sql(
+                "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'event'"
+            ).scalar_one()
+        return sql
+
+    def seqs_after_deleting_the_highest(project: str) -> tuple[int, int]:
+        """Insert an event, delete it, insert another: the second must not reuse the seq."""
+        values = {
+            "project_id": project,
+            "kind": "message",
+            "at": clock.now(),
+            "audience": ["all"],
+            "payload": {},
+            "redacted": False,
+        }
+        with engine.begin() as conn:
+            first = conn.exec_driver_sql(
+                "INSERT INTO event (project_id, kind, at, audience, payload, redacted)"
+                " VALUES (?, ?, ?, ?, ?, ?)",
+                (project, "message", values["at"], '["all"]', "{}", False),
+            ).lastrowid
+            conn.exec_driver_sql("DELETE FROM event WHERE seq = ?", (first,))
+            second = conn.exec_driver_sql(
+                "INSERT INTO event (project_id, kind, at, audience, payload, redacted)"
+                " VALUES (?, ?, ?, ?, ?, ?)",
+                (project, "message", values["at"], '["all"]', "{}", False),
+            ).lastrowid
+        assert isinstance(first, int) and isinstance(second, int)
+        return first, second
+
+    migrate(engine, before.down_revision)
+    project = factory.project(engine, "seqs")
+    for step in (REVISION, before.down_revision, REVISION):
+        if step == REVISION:
+            migrate(engine, step)
+        else:
+            downgrade(engine, step)
+        assert "AUTOINCREMENT" in ddl(), step
+        first, second = seqs_after_deleting_the_highest(project)
+        assert second > first, step  # a freed highest seq is never handed out again
 
 
 def test_wakes_per_reviewer_before_and_after(

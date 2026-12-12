@@ -1127,7 +1127,7 @@ message on a card, one with attachments and a group chat message.
 **Evidence:** confirmed
 **Source:** card tsk-640bgvqgd5qy; the owner's decisions req-45686s38qtaq and the balance note req-y22t2vvv184m (an empty wake is better than a missed one); the lead's acceptance of the nine design points of 2026-12-11 (an internal event column, only the reviewing role narrowed, only agents, the fallbacks, the checks at write); the replay on the design card tsk-wrhfybw02sws (42 events to 25 reviewer and purple-team agents in 24 h); `tests/test_review_wake.py`: seven events to three reviewers woke 7/7/7 without a target and 7/0/0 with the lead, 7/7/7 again with the lead paused; a target costs 7 reads at write on SQLite (one more on PostgreSQL for the listening registry), none while the seat is unset and the card names no reviewer
 **See:** events.md — 3695060a-cf27-4091-9e2b-fdc7c8458787 — as of 2026-12-12
-**Revisit when:** another kind is to wake through a target, a reviewer is to be woken by its team's wake rule alone, the not-listening check comes to read the event's audience instead of `events.wakes`, or the replay after deploy shows a reviewer missing a report
+**Revisit when:** another kind is to wake through a target, a team wake rule is added or comes to choose instances at read instead of in `event.wakes`, a reviewer is to be woken by its team's wake rule alone, the not-listening check comes to read the event's audience instead of `events.wakes`, or the replay after deploy shows a reviewer missing a report
 
 `review_wake.target` runs in the report's and the merge's write and stores its answer in the
 internal column `event.wake_target`, which no view of an event serves. The target is the
@@ -1137,8 +1137,13 @@ when the named reviewer is a human, a guest, an outside agent (trust or owner) o
 when there is no named reviewer and no usable seat, when the target wrote the event itself,
 when its stored or computed availability is not `available` (a stored state not set yet
 included), when none of its instances is online (attached, not dormant, not paused, an open
-long-poll or a call within 120 s), and when one of its live sessions has an open not-listening
-episode in the project. A merge names a target only under `reviewer` or
+long-poll or a call within 120 s, no runner revocation due), and when one of its live sessions
+has an open not-listening episode in the project. One more is judged on the event's own row:
+the target's team wake rule (`lead`, `next_free`) may choose none of its instances, written in
+`event.wakes` with the event. `events._append` then stores no target, and `_review_narrowed`
+narrows only while `wakes` chooses an instance of the target or leaves its team unnarrowed,
+so the read stays the authority, also for a row written before. A merge names a target only
+under `reviewer` or
 `reviewer_and_tester`, and never on a card the hub closed. `events.wakes` then leaves unwoken an
 agent the event reaches through the reviewing role tokens alone (`REVIEW_TOKENS`) that is not
 the target; its own `member:` token, a watch, `trust:admin` or `role:tester` wake it as before,
@@ -1164,3 +1169,10 @@ cost of waking nobody a review that waits (the balance note).
   reviewing agents, and each narrowing is a wake that can be missed.
 - Falling through to the review lead when the named reviewer cannot be relied on: the card named
   its reviewer; waking the role is the safer answer, as for every other fallback.
+- An online instance as enough (the first build): under a team rule of `lead` or `next_free`
+  that chose no instance (the lead instance paused while a sibling called, or every instance
+  between two long-polls) the target was woken nowhere and every other reviewer was narrowed
+  away, nor did the not-listening check wait for anyone: zero wakes, found in review round 1 of
+  PR 2611. Repeating the team rule in `review_wake` instead was rejected: the rule's own stored
+  choice is the one the read applies, so the narrowing follows that, no second copy to keep
+  equal.
