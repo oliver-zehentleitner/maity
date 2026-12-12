@@ -485,8 +485,9 @@ def test_a_forged_or_missing_state_changes_nothing(
     provider nothing; the human's real callback still works. Guard: the `state_hash` condition
     of `oauth_flows.consume`."""
     query = start(browser, "github", github)
-    for forged in ({"state": "made-up"}, {}, {"state": query["state"] + "x"}):
-        answer = callback(browser, "github", code=CODE, **forged)
+    for forged in ("made-up", None, query["state"] + "x"):
+        given = {"code": CODE} if forged is None else {"code": CODE, "state": forged}
+        answer = callback(browser, "github", None, **given)
         assert answer.status_code == 404 and "can no longer be used" in answer.text
         assert not cleared(answer)
     assert github.calls == [] and flows(migrated)[0].used_at is None
@@ -826,7 +827,12 @@ def test_a_gitlab_id_token_with_a_bad_signature_is_refused_before_a_claim_is_rea
     token is read. Guard: `public.verify` before `decode_claims` in `verify_id_token`."""
     read: list[str] = []
     real = providers.decode_claims
-    monkeypatch.setattr(providers, "decode_claims", lambda text: read.append(text) or real(text))
+
+    def watched(text: str) -> dict[str, Any]:
+        read.append(text)
+        return real(text)
+
+    monkeypatch.setattr(providers, "decode_claims", watched)
     gitlab.key = OTHER_KEY  # valid claims, the header's `kid`, signed by another key
     answer = gitlab_answer(browser, gitlab)
     assert answer.status_code == 503 and sessions_of(migrated, ada) == []
