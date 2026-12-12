@@ -352,7 +352,7 @@ always encodes.
 | 500 | `internal` | an unexpected failure; `details` is `{}`, the message names no internals; the response still carries the envelope and every header of §1.1 |
 | 503 | `maintenance` | the hub is in a maintenance window (§16.12); `Retry-After` is the seconds until its `until`, `details` is `{from, until, text}`; every caller, every route but the few §16.12 names |
 | 503 | `forge_unavailable` | the forge did not answer while linking a GitHub App installation (for an installation on a forge organisation also when the caller's owner check, or the check of the link it would replace, gave no definite answer, or that link changed while it was checked) or checking an owner's own token before it is stored (`PUT /me/forge/github/token`) (§11.4), or GitLab did not answer while a project's token was checked before it is stored (`PUT …/forge/token`, §17.4.1); nothing is stored |
-| 503 | `provider_unavailable` | a sign-in provider did not answer the code exchange or the identity read, or answered one of no shape (§2.11.2; not built yet); shown on the callback's page, nothing created |
+| 503 | `provider_unavailable` | a sign-in provider did not answer the code exchange or the identity read, or answered one of no shape (§2.11.2); shown on the callback's page, nothing created |
 | 503 | `probe_unavailable` | the forge did not answer a probe read; `details.last` holds the last observation if any, never for the views' reads (§11.5), which carry no export; `details.retry_at` while the forge's rate limit for the source is spent: no read before that time (§11); also, for the human named in `confirmed_by`, a probe read of a repository whose only covering source would be an `active` link to an installation on a forge organisation that has had no successful owner check in the last 10 minutes and whose check has no answer (§11.4, "What a project sees") |
 | 503 | `ktw_unavailable` | the root `.keep-the-why` of the Keep the Why family could not be read (§11.3); `details.reason`, `details.last` holds the last good answer if any; a family member's own failure is reported on that member, not as this error. For the views' reads (§11.5) also the export or bodies file asked for could not be read, with that member's reason, `repository_moved` or `bodies_url_invalid` |
 | 503 | `database_unavailable` | the database cannot be reached, or no pooled connection to it came free in time (`/health`, and any call that needs it); `Retry-After` is set, the same for both causes; `details` is `{}`, the message carries no driver text |
@@ -625,7 +625,7 @@ the hub compares it with the token stored on the session, not with the
 cookie the request happens to carry, otherwise `csrf_mismatch`. The hub
 also refuses cookie requests whose `Sec-Fetch-Site` is `cross-site`
 (`csrf_mismatch`), with two exceptions: `GET /forge/github/setup` and
-`GET /auth/oauth/{provider}/callback` (§2.11; not built yet), each with
+`GET /auth/oauth/{provider}/callback` (§2.11), each with
 its path sent exactly so (no percent-encoded or other spelling), when the
 request is the browser's top-level navigation (`Sec-Fetch-Mode:
 navigate` and `Sec-Fetch-Dest: document`). The forge or the sign-in
@@ -2619,7 +2619,7 @@ limit the hub states, not one it closes. What it does instead:
   end it, except after a reset by mail alone has changed the password
   (§2.10).
 - **A provider sign-in is as strong as the browser that holds the
-  provider's session** (§2.11; not built yet). An agent that drives a
+  provider's session** (§2.11). An agent that drives a
   browser where its human is signed in at GitHub or GitLab can sign in
   to the hub with one click, and the hub cannot tell that from the
   human. Such a session is never in good standing without the second
@@ -2858,8 +2858,7 @@ may show; it says nothing about any account:
 ```
 
 `registration` and `terms` are §2.7. `providers`, the sign-in
-providers the login page offers, is §2.11 (not built yet; until then
-the field is absent).
+providers the login page offers, is §2.11.1.
 
 `password` is always `true`. `device_code` is the instance setting
 (§2.6.6). `email_link` is `true` only when the instance setting allows
@@ -3323,7 +3322,8 @@ every other session, since it needs the password.
 `id` is a public id, never the cookie's value. `method` is `password`,
 `device_code`, `email_link`, `email_code`, `register` (the session a
 completed registration starts, §2.7.1) or `provider` (a sign-in with
-GitHub or GitLab, §2.11, with `provider` naming which; not built yet);
+GitHub or GitLab, §2.11, with `provider` naming which; only such a
+session carries the key `provider`);
 `second_factor` says whether
 the sign-in included the second factor (§2.8.2). `approved_by` names the
 session that approved a device code. `ip` is the one of the latest
@@ -3352,7 +3352,7 @@ browser presents (below).
 
 **Telling the human.** Every new session, whichever the method, writes
 `session_created` `{session_id, method, browser, os, ip, approved_by}`
-(with `provider` beside `method: provider`, §2.11; not built yet)
+(with `provider` beside `method: provider`, §2.11)
 as an **account record**: an audit record of the human's account, not
 an event — it belongs to no project, so §8 does not carry it and no
 project member, owner, admin, instance admin or agent reads it.
@@ -3462,7 +3462,7 @@ the environment wins and a `PATCH` of a value it sets is `invalid` with
 | `MAITY_SIGN_IN_EMAIL_LINK` | `email_link` | `true` | sign-in links and codes by mail (§2.6.3); offered only while the mail settings are complete and enabled, and sent only to a verified address whose human has not switched it off |
 | `MAITY_SIGN_IN_PASSWORD_RESET` | `password_reset` | `true` | a forgotten password reset by mail (§2.10); offered only while the mail settings are complete and enabled, and sent only to a verified address whose human has not switched it off |
 | `MAITY_SIGN_IN_SECOND_FACTOR` | `second_factor` | `optional` | `off`, `optional`, `required_admins` or `email` (§2.8.5); TOTP is available only with `MAITY_SECRET_KEY` (`missing: ["secret_key"]`) |
-| `MAITY_SIGN_IN_GITHUB`, `MAITY_SIGN_IN_GITLAB` | `providers.github`, `providers.gitlab` | `false` | a sign-in provider (§2.11; not built yet): github.com or gitlab.com; offered only while its client settings are complete |
+| `MAITY_SIGN_IN_GITHUB`, `MAITY_SIGN_IN_GITLAB` | `providers.github`, `providers.gitlab` | `false` | a sign-in provider (§2.11): github.com or gitlab.com; offered only while its client settings are complete |
 
 ```json
 { "password": { "value": true, "source": "fixed" },
@@ -4937,8 +4937,16 @@ a reset is not the sign-in an admin needs to end the window, and
 
 ### 2.11 Human: sign-up and sign-in with GitHub or GitLab
 
-**Not built yet** (card tsk-0w4vqp95bmfr). The owner's decisions of
-2026-12-11 (`context/sign-in.md`, 045bff96).
+**Partly built** (card tsk-0w4vqp95bmfr). The owner's decisions of
+2026-12-11 (`context/sign-in.md`, 045bff96). Built: the settings
+(§2.11.1), the flow (§2.11.2) and the sign-in of an identity already
+linked to an account (§2.11.3, "A linked identity"), with the identities'
+table. Not built yet: the sign-up of an identity no account has (§2.11.3
+from "An identity no account has" on, `GET` and `POST
+/auth/oauth/signup`), unconfirmed accounts (§2.11.4), linking and
+unlinking (§2.11.5), and the identities in the export (§2.11.6). Until
+the sign-up is built, the callback for an identity no account has
+answers step 1's or step 2's page (§2.11.3) and stores nothing.
 
 A human may sign up and sign in with an account at a **sign-in
 provider**: github.com or gitlab.com. Self-hosted GitLab is deferred to
@@ -5212,7 +5220,10 @@ one click signs in whoever sits at it, or whatever drives it (§2.3).
 
 **An identity no account has** never signs in to an existing account,
 whatever address the provider reports. The callback decides in this
-order:
+order (steps 3 and 4 and the sign-up below are not built yet; until
+they are, the callback answers step 1's page without a verified primary
+address and step 2's page otherwise, whatever the mail settings, both
+`404`, and it stores nothing and looks up no account):
 
 1. **No verified primary address at the provider** (§2.11.2, "The
    address"): the page says "Your <provider> account has no verified
@@ -5333,7 +5344,7 @@ address tells nobody; the block itself is never named.
 
 #### 2.11.4 Unconfirmed accounts
 
-An account made under `open` by §2.11.3 is **unconfirmed** until its
+Not built yet. An account made under `open` by §2.11.3 is **unconfirmed** until its
 address is verified. The rules below are the lead's rulings of
 2026-12-11 on this contract's proposal, tightened after the first
 review: the confirm gives no good standing, and the list of what waits
@@ -5610,7 +5621,7 @@ is complete. The expiry is the owner's decision.
 
 #### 2.11.5 Linking and unlinking
 
-Account → Sign-in lists the human's identities and offers "Link GitHub"
+Not built yet. Account → Sign-in lists the human's identities and offers "Link GitHub"
 and the like for each available provider:
 
 | Endpoint | Caller | Effect |
@@ -5659,7 +5670,9 @@ Per identity: the provider id, the provider's user id, the login name,
 refresh token past the callback, no ID token, and no address beyond the
 account's own address. A flow lives 10 minutes, a sign-up draft 30
 minutes, and a pending registration from a provider 24 hours, as in
-§2.7.1. Each is deleted when it expires. The export (§2.9) carries
+§2.7.1. Each is deleted when it expires (a flow by the next `start` or
+callback of any browser, which delete every expired flow first). The
+export (§2.9; not built yet) carries
 `identities`: per identity `{provider, provider_user_id, login,
 linked_at, last_used_at}`, the human's own data. It also carries the
 account records `identity_linked`, `identity_unlinked`,
@@ -5669,6 +5682,9 @@ them: no other member, and no agent. Neither the profile page nor the
 instance admin's user list shows them.
 
 #### 2.11.7 Rate limits
+
+Built for `start` and the callback; the other rows come with what they
+limit.
 
 | What | Limit |
 |---|---|
@@ -24566,8 +24582,8 @@ member's pull request, and nothing before the first report.
 | POST | `/auth/email-link`, `/auth/email-code` | — (`email-code`: the pending cookie) | 2.6.3 |
 | POST | `/auth/password-reset`, `/auth/password-reset/check`, `/auth/password-reset/complete` | — (`check`, `complete`: the token) | 2.10 |
 | GET, POST | `/mail/sign-in/{token}` (outside the API) | — (the token) | 2.6.3 |
-| POST | `/auth/oauth/{provider}/start` (not built yet) | — | 2.11.2 |
-| GET | `/auth/oauth/{provider}/callback` (not built yet) | — (the flow cookie and `state`; a link flow also its session) | 2.11.2 |
+| POST | `/auth/oauth/{provider}/start` | — | 2.11.2 |
+| GET | `/auth/oauth/{provider}/callback` | — (the flow cookie and `state`; a link flow also its session, not built yet) | 2.11.2 |
 | GET, POST | `/auth/oauth/signup` (not built yet) | — (the sign-up draft's cookie) | 2.11.3 |
 | POST | `/me/address-confirmation`, `/me/address-confirmation/confirm` (not built yet) | human, an unconfirmed account's own session, an enrolment session included; `POST /me/address-confirmation` (with `address` and the password) also from a `via: email` second-factor session of an unconfirmed account without TOTP | 2.11.4 |
 | GET | `/me/identities` (not built yet) | human | 2.11.5 |
@@ -32691,7 +32707,7 @@ Not refused:
   sign-in page is drawn from, `GET /auth/methods` (§2.6.1) and
   `GET /auth/pages/sign_in` (§16.7.4), and the sign-in with a provider
   for an identity that is linked (`POST /auth/oauth/{provider}/start`
-  and its callback, §2.11.2; not built yet); every other call of such
+  and its callback, §2.11.2); every other call of such
   a session is refused like anyone's, and registration (§2.7), a
   password reset (§2.10), the provider sign-up and linking (`GET` and
   `POST /auth/oauth/signup`, the callback for an identity no account
@@ -32985,7 +33001,7 @@ Scope `instance:admin`, human only (§16.1).
 - Nothing else of the deployment is listed: what is not a `MAITY_*`
   variable (the chart's ingress, resources, the database server's own
   settings) the hub cannot see.
-- The sign-in providers' settings (§2.11.1; not built yet) are in group
+- The sign-in providers' settings (§2.11.1) are in group
   `sign_in`. `MAITY_SIGN_IN_GITHUB` and `MAITY_SIGN_IN_GITLAB` have
   `admin: "2.6.6"`. Their `…_CLIENT_ID` and `…_CLIENT_SECRET` are
   secret, with `admin: null`.

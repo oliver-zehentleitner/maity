@@ -359,6 +359,7 @@ def methods(request: Request) -> JSONResponse:
         offered = sign_in_settings.view(conn, hub)
         email_link = offered["email_link_available"]
         password_reset = offered["password_reset_available"]
+        providers = sign_in_settings.offered_providers(conn, hub)  # §2.11.1
         env = hub.registration or registration.RegistrationEnvironment()
         resolved = registration.resolve(
             conn, env, registration.mail_ready(conn, hub), hub.public_url
@@ -377,5 +378,7 @@ def methods(request: Request) -> JSONResponse:
             and "allowlist" not in resolved.missing
             and not maintenance.running_now(engine_of(request)),
             "terms": terms if isinstance(terms, dict) else None,
+            # The sign-in providers on offer, in the order of §2.11.1; nothing about any account.
+            "providers": providers,
         }
     )

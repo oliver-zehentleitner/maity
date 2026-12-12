@@ -102,6 +102,7 @@ KNOWN_GAPS: dict[str, set[str]] = {}
 
 # GET routes under /api/v1/ that answer no contract shape, each with its reason.
 OUTSIDE = {
+    "/auth/oauth/{}/callback",  # a page or a `303` for the browser, no JSON shape (§2.11.2)
     "/openapi.json",  # the machine form of the routes, not an answer the contract shapes (§12)
 }
 

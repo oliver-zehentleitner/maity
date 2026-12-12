@@ -60,6 +60,16 @@ class AttachmentS3:
     secret_access_key: str | None = field(default=None, repr=False)
 
 
+@dataclass(frozen=True)
+class ProviderClient:
+    """`MAITY_SIGN_IN_<PROVIDER>_CLIENT_ID` and `…_CLIENT_SECRET` (§2.11.1): a sign-in
+    provider's client, both set or the client is missing. Neither is ever in a repr, a log or
+    an answer."""
+
+    client_id: str = field(repr=False)
+    client_secret: str = field(repr=False)
+
+
 # The CLI as published on PyPI (§3.2); a fork points MAITY_CLI_INSTALL at its own.
 DEFAULT_CLI_INSTALL = "pipx install maity"
 
@@ -156,6 +166,14 @@ class Settings:
     sign_in_device_code: bool | None = None
     sign_in_email_link: bool | None = None
     sign_in_password_reset: bool | None = None
+    # MAITY_SIGN_IN_GITHUB, MAITY_SIGN_IN_GITLAB: a sign-in provider's switch when the
+    # environment sets it (§2.11.1, §2.6.6); None leaves it to the instance admin (default off).
+    sign_in_github: bool | None = None
+    sign_in_gitlab: bool | None = None
+    # MAITY_SIGN_IN_GITHUB_CLIENT_*, MAITY_SIGN_IN_GITLAB_CLIENT_*: the providers' clients,
+    # None while either half is unset (§2.11.1).
+    sign_in_github_client: ProviderClient | None = field(default=None, repr=False)
+    sign_in_gitlab_client: ProviderClient | None = field(default=None, repr=False)
     # MAITY_ON_RUNNER_REVOKE: what revoking a runner does to its agents where a project
     # says `inherit` (§15.3, §16): keep, stop, or stop_floor (stop, and a project's keep
     # is refused).
@@ -322,6 +340,10 @@ class Settings:
             sign_in_device_code=parse_switch(env, "MAITY_SIGN_IN_DEVICE_CODE"),
             sign_in_email_link=parse_switch(env, "MAITY_SIGN_IN_EMAIL_LINK"),
             sign_in_password_reset=parse_switch(env, "MAITY_SIGN_IN_PASSWORD_RESET"),
+            sign_in_github=parse_provider_switch(env, "github"),
+            sign_in_gitlab=parse_provider_switch(env, "gitlab"),
+            sign_in_github_client=parse_provider_client(env, "github"),
+            sign_in_gitlab_client=parse_provider_client(env, "gitlab"),
             on_runner_revoke=parse_choice(
                 env, "MAITY_ON_RUNNER_REVOKE", ("keep", "stop", "stop_floor"), "keep"
             ),
@@ -902,6 +924,42 @@ def parse_sealed_verifiers_only(env: dict[str, str]) -> bool:
             "MAITY_SEALED_VERIFIERS_ONLY=1 needs MAITY_SEAL_VERIFIERS=1 and MAITY_SECRET_KEY"
         )
     return only
+
+
+# Each sign-in provider's switch and the two names of its client (§2.11.1).
+SIGN_IN_PROVIDERS = {
+    "github": (
+        "MAITY_SIGN_IN_GITHUB",
+        "MAITY_SIGN_IN_GITHUB_CLIENT_ID",
+        "MAITY_SIGN_IN_GITHUB_CLIENT_SECRET",
+    ),
+    "gitlab": (
+        "MAITY_SIGN_IN_GITLAB",
+        "MAITY_SIGN_IN_GITLAB_CLIENT_ID",
+        "MAITY_SIGN_IN_GITLAB_CLIENT_SECRET",
+    ),
+}
+
+
+def parse_provider_client(env: dict[str, str], provider: str) -> ProviderClient | None:
+    """The provider's client id and secret, trimmed; None while either is unset or only
+    spaces (the client is then `missing`, §2.11.1)."""
+    _, id_name, secret_name = SIGN_IN_PROVIDERS[provider]
+    client_id = env.get(id_name, "").strip()
+    client_secret = env.get(secret_name, "").strip()
+    if not client_id or not client_secret:
+        return None
+    return ProviderClient(client_id, client_secret)
+
+
+def parse_provider_switch(env: dict[str, str], provider: str) -> bool | None:
+    """A provider's switch (§2.11.1): set to `1` while its client is incomplete, the hub does
+    not start, as for an invalid setting (§16.2)."""
+    name, id_name, secret_name = SIGN_IN_PROVIDERS[provider]
+    value = parse_switch(env, name)
+    if value and parse_provider_client(env, provider) is None:
+        raise ConfigError(f"{name}=1 needs {id_name} and {secret_name}")
+    return value
 
 
 def parse_switch(env: dict[str, str], name: str) -> bool | None:
