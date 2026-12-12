@@ -232,6 +232,7 @@ EXPORT_LEAVES_OUT = {
     "password_reset": _SECRET,
     "password_reset_wrong": _BOOKKEEPING,
     "forge_link_state": _SECRET,
+    "forge_project_token": _SECRET,  # a GitLab project's token, never in the export (§17.4.1)
     "handle_register": f"the handle is in the account; {_UNLISTED}",
     "human_device": _SECRET,
     "known_source": "not part of the export, by the maintainer's decision (§2.1)",

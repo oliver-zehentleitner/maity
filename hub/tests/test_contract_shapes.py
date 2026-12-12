@@ -73,6 +73,10 @@ SHAPES: dict[str, tuple[str, set[str]]] = {
         {"roles", "guides"},
     ),
     "/projects/{}/{}/claim-requests": PAGE,  # §6.5 "What waits for a confirmer"
+    "/projects/{}/{}/forge/token": (
+        "| `GET /projects/{owner}/{slug}/forge/token` |",
+        {"configured", "url", "set_at", "set_by", "expires_at", "scopes", "last_result"},
+    ),
     "/projects/{}/{}/contribution": (
         "What is built so far answers `{agent_owners, outside_roles,",
         {
