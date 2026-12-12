@@ -308,6 +308,29 @@ extraEnv:
   - {name: MAITY_AGENT_FIREWALL, value: "on"}
 ```
 
+## GitLab
+
+The chart has no value of its own for the operator's read list either.
+Unset, it is `gitlab.com=gitlab`; to read a self-managed GitLab as well, list
+every host in `extraEnv` (a list you set is the whole list, and set to `""`
+it reads no GitLab, `gitlab.com` included):
+
+```yaml
+extraEnv:
+  - {name: MAITY_FORGE_HOSTS, value: "gitlab.com=gitlab,git.corp.example=gitlab"}
+```
+
+A listed host is read on a private, shared or unique local address too, at
+`https://{host}/api/v4` on port 443: with `networkPolicy.egress.enabled`,
+keep `networkPolicy.egress.https` on. A project's token is stored with the
+instance key, so `secretKey.existingSecret` is needed. A GitLab that sends
+webhooks to a hub on a local or private address needs its admin's step
+first (Admin → Settings → Network → Outbound requests, preferably with only
+the hub's host on the allowlist), or GitLab refuses the webhook with
+"Requests to the local network are not allowed". The project's steps, and
+the known limits (no path prefix, no certificate from an internal CA), are
+in [`docs/install/README.md`, "Reading GitLab"](../../../docs/install/README.md#reading-gitlab).
+
 ## Client addresses
 
 The hub rate-limits logins and joins per client address, and it takes that
