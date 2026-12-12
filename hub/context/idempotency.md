@@ -160,3 +160,56 @@ runs, as no bare row exists for it.
 - The served membership and request id written out in `caller` instead of
   hashed: a credential id, a membership id and a request id together do
   not fit 40 characters.
+
+## Expired keys leave the write path; a key is stored in one statement where RETURNING holds
+
+**Id:** 5a8f13fe-f2d8-4c7b-a852-ba44ad8271a9
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** owner decision req-460mg43h0j6r (2026-12-11), analysis on tsk-xgtzhy14nz2b of the load test on 0.1.2; card tsk-vq4aph0fd6bs
+**Revisit when:** the hub runs a database whose RETURNING the hub relies on besides PostgreSQL and SQLite (MariaDB's), the retention of §1.5 changes, or the `idempotency_key` table gets an index or column the sweep or the insert depends on
+
+Every write with a key used to delete every expired key of every caller and
+then insert its own row inside a savepoint: four statements (DELETE,
+SAVEPOINT, INSERT, RELEASE) on each such call; the analysis counted a notice
+POST at 6.58 a second in the measured mix. Now:
+
+- `idempotency.Worker`, a `worker_runs.SweepWorker`, deletes the expired
+  keys once an hour, claimed by one pod. An expired key is never read
+  (`_held` filters on `created_at`), so how long one stays only bounds the
+  table; §1.5's 24 hours are unchanged.
+- On PostgreSQL and SQLite the key is one `INSERT … ON CONFLICT (caller,
+  idem_key) DO UPDATE … WHERE created_at <= now - 24 h RETURNING idem_key`.
+  No row back means a live key holds it: a concurrent call with the same
+  key committed first, and this one rolls back and replays it, as the
+  savepoint's IntegrityError did. On PostgreSQL the conflict waits for the
+  other writer and then sees its committed row (READ COMMITTED), as the
+  savepoint's INSERT waited. The `DO UPDATE … WHERE` takes over the key's
+  own expired row, which the sweep may not have deleted yet; a plain
+  `DO NOTHING` (`db.insert_ignoring_duplicates`) would leave the expired
+  row holding the primary key, and a key reused after a day would neither
+  run nor replay.
+- MariaDB and MySQL keep the savepoint: MySQL has no RETURNING and the hub
+  does not rely on MariaDB's (`db.insert_ignoring_duplicates`). Inside it,
+  the key's own expired row is deleted by its primary key before the
+  insert, for the same reason as the `WHERE` above. A SQLite older than
+  3.35, without RETURNING, takes this path too.
+- `idempotency.run` still takes an IntegrityError raised by `_store` on any
+  engine as the key lost, as the savepoint did before: the upsert has no
+  savepoint to catch one, and `db.retrying` never runs an IntegrityError
+  again, so without it the call would answer 500 instead of rolling back
+  (a spent go included) and running again or replaying.
+
+**Rejected alternatives:**
+- The delete every N writes, as `auth.nonces` sweeps its nonces: still a
+  statement on some write's path, run by every pod, and no sweep at all on
+  a hub that stops writing; the worker claim was already there.
+- `ON CONFLICT DO NOTHING` with the sweep gone: an expired row blocks its
+  key until the next sweep (see above).
+- `INSERT … ON DUPLICATE KEY UPDATE` on MariaDB and MySQL: without
+  RETURNING the answer cannot tell a taken-over expired row from a live
+  one reliably (the affected-rows count depends on the client flags), so
+  it would need a read after it, and the statements saved would be gone.
+- A per-key delete before the insert on every engine: two statements where
+  one does on PostgreSQL and SQLite.
