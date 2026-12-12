@@ -471,6 +471,17 @@ def test_sign_in_settings_defaults_and_who_reads_them(
         "missing": ["mail", "signing_key", "secret_key"],
         "password_reset_available": False,
         "password_reset_missing": ["mail", "signing_key"],
+        # §2.11.1: off by default, and no client set.
+        "providers": {
+            provider: {
+                "value": False,
+                "source": "default",
+                "label": label,
+                "available": False,
+                "missing": ["client", "switched_off"],
+            }
+            for provider, label in (("github", "GitHub"), ("gitlab", "GitLab"))
+        },
     }
     other = flow.human(make_client, migrated, "someone")
     assert other.get(SIGN_IN).json()["error"]["details"] == {"scope": "instance:admin"}

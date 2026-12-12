@@ -26,7 +26,6 @@ NOT_ROUTED = {
     ("DELETE", "/runner/placements/{}/handover"),  # no route yet: tsk-j9e0yapj21wj
     ("GET", "/agents/{}/usage"),  # no route yet: tsk-m6sq1g0xwwn5, usage
     ("GET", "/auth/oauth/signup"),  # no route yet: tsk-0w4vqp95bmfr, sign-in providers
-    ("GET", "/auth/oauth/{}/callback"),  # no route yet: tsk-0w4vqp95bmfr, sign-in providers
     ("GET", "/me/events"),  # no route yet: tsk-jrwpngsn584f, one stream over every project
     ("GET", "/me/identities"),  # no route yet: tsk-0w4vqp95bmfr, sign-in providers
     ("GET", "/openapi.json"),  # the machine form describes the routes, not itself
@@ -46,7 +45,6 @@ NOT_ROUTED = {
     ("PATCH", "/projects/{}/{}/outsiders/{}"),  # no route yet: the outsider's own quota (§3.1)
     ("POST", "/agents/{}/instances/{}/revoke"),  # no route yet: tsk-jrwpngsn584f, revoke everywhere
     ("POST", "/auth/oauth/signup"),  # no route yet: tsk-0w4vqp95bmfr, sign-in providers
-    ("POST", "/auth/oauth/{}/start"),  # no route yet: tsk-0w4vqp95bmfr, sign-in providers
     ("POST", "/me/address-confirmation"),  # no route yet: tsk-0w4vqp95bmfr, unconfirmed accounts
     ("POST", "/me/address-confirmation/confirm"),  # no route yet: tsk-0w4vqp95bmfr
     ("POST", "/me/identities/{}/start"),  # no route yet: tsk-0w4vqp95bmfr, sign-in providers
