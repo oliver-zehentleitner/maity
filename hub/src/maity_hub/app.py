@@ -31,6 +31,7 @@ from maity_hub import (
     forge,
     forge_access,
     handles,
+    idempotency,
     images,
     invitations,  # also registers the proposal of an invitation by handle (§3.4)
     join_line,
@@ -503,6 +504,9 @@ def create_app(
         # A known source's fingerprint goes after 30 days, sign-ins or not (§2.1).
         sources_worker = known_sources.Worker(engine)
         sources_worker.start()
+        # An expired Idempotency-Key goes once an hour, not on every write (§1.5).
+        keys_worker = idempotency.Worker(engine)
+        keys_worker.start()
         # An organisation's invitation expires without anybody calling (docs/api.md §6.26).
         invitations_worker = org_invitations.Worker(engine)
         invitations_worker.start()
@@ -562,6 +566,7 @@ def create_app(
         jour_fixe_clock.stop()
         reports_worker.stop()
         sources_worker.stop()
+        keys_worker.stop()
         invitations_worker.stop()
         handle_invitations_worker.stop()
         registrations_worker.stop()

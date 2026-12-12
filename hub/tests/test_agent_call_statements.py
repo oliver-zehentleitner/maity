@@ -13,7 +13,7 @@ from typing import Any
 import pytest
 from sqlalchemy import Engine, delete, insert, select, update
 
-from maity_hub import clock, instances, landing_stats, statistics
+from maity_hub import clock, idempotency, instances, landing_stats, statistics
 from maity_hub import tables as t
 from maity_hub.auth.caller import Caller, RequestFacts
 from maity_hub.errors import ApiError
@@ -22,6 +22,7 @@ from maity_hub.seen import ONLINE, SEEN_EVERY
 from tests import factory, statements
 from tests.conftest import ClientFactory
 from tests.test_auth_agent import bearer, signed
+from tests.test_idempotency import by_primary_key
 
 API = "/api/v1"
 PROJECT = f"{API}/projects/maintainer/maity"
@@ -263,6 +264,107 @@ def test_a_notice_resolves_its_project_once(
     assert _project_reads(everything) == 1, everything
     _, replayed = _sent(migrated, post, 201)  # the replay's fingerprint too
     assert _project_reads(replayed) == 1, replayed
+
+
+# A notice's statements on SQLite, everything counted (`statements.count_answer`: BEGIN,
+# SAVEPOINT and RELEASE too, a PRAGMA not): 26 before tsk-vq4aph0fd6bs, 21 after it. The bound
+# leaves no room for one of the five to come back. The key's savepoint path (MariaDB's and
+# MySQL's, `idempotency._store`), taken on SQLite, adds its SAVEPOINT, its DELETE of the key's
+# expired row and its RELEASE: 24.
+NOTICE_STATEMENTS_SQLITE = {"own": 21, "savepoint": 24}
+
+
+@pytest.fixture(params=["own", "savepoint"])
+def key_path(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> str:
+    """The engine's own path for the key's row, and the savepoint path forced on it by hiding
+    the one statement (`idempotency._UPSERTS`), so the branch MariaDB and MySQL take is run
+    on every engine, SQLite included."""
+    if request.param == "savepoint":
+        monkeypatch.setattr(idempotency, "_UPSERTS", frozenset())
+    return str(request.param)
+
+
+def _one_statement(engine: Engine) -> bool:
+    """Whether `idempotency._store` writes the key in one statement on `engine` (read at call
+    time, after `key_path` may have hidden it)."""
+    return engine.dialect.name in idempotency._UPSERTS and bool(engine.dialect.insert_returning)
+
+
+def test_a_notice_writes_its_key_in_one_statement_and_reads_nothing_it_wrote(
+    make_client: ClientFactory, agent: factory.Agent, migrated: Engine, key_path: str
+) -> None:
+    """A notice (tsk-vq4aph0fd6bs): no sweep of expired keys and no savepoint around its own key
+    (one INSERT that skips a live key), the writer's membership read once (the route's row goes
+    on to the onboarding check), and the new event not read back after its INSERT. On MariaDB
+    and MySQL the key keeps its savepoint, and the only DELETE of a key is its own expired row,
+    by its primary key, never a sweep of the table."""
+    client = make_client()
+    client.get(f"{API}/me", headers=signed(agent, "GET", f"{API}/me"))  # the minute's presence
+    notice = {"kind": "message", "type": "notice", "to": agent.owner_id, "body": "seen"}
+    body = json.dumps(notice).encode()
+
+    def post() -> Any:
+        headers = signed(agent, "POST", EVENTS, body=body)
+        headers |= {"Content-Type": "application/json", "Idempotency-Key": "n" * 24}
+        return client.post(EVENTS, content=body, headers=headers)
+
+    every: list[str] = []  # transaction control included, which `_sent` leaves out
+
+    def heard(_conn: Any, _cursor: Any, statement: str, *_: Any) -> None:
+        every.append(" ".join(statement.split()))
+
+    with statements.listening(migrated, heard):
+        answer = post()
+    assert answer.status_code == 201, answer.text
+    sent = [s for s in every if s.upper().startswith(("SELECT", "INSERT", "UPDATE", "DELETE"))]
+    if _one_statement(migrated):
+        assert not [s for s in every if s.upper().startswith(("SAVEPOINT", "RELEASE"))], every
+        assert "DELETE FROM idempotency_key" not in _writes(sent), sent
+    else:
+        assert key_path == "savepoint" or migrated.dialect.name not in ("postgresql", "sqlite")
+        assert any(s.upper().startswith("SAVEPOINT") for s in every), every
+        swept = [s for s in sent if s.startswith("DELETE FROM idempotency_key")]
+        assert len(swept) <= 1, swept
+        assert all(by_primary_key(s) for s in swept), swept
+    assert _writes(sent).count("INSERT INTO idempotency_key") == 1, sent
+    # The writer's own row, read whole by its id: by the route (`access.membership`), and
+    # before, once more by the onboarding check in `emit`.
+    own_row = [
+        s
+        for s in sent
+        if s.startswith("SELECT membership.id, membership.project_id, membership.human_id")
+        and " FROM membership WHERE " in s
+        and "membership.id = " in s
+    ]
+    assert len(own_row) == 1, own_row
+    inserted = _kinds(sent).index("INSERT INTO event")
+    assert "SELECT event" not in _kinds(sent)[inserted:], _kinds(sent)
+
+
+def test_a_notice_costs_at_most_its_bound_on_sqlite(
+    make_client: ClientFactory, agent: factory.Agent, migrated: Engine, key_path: str
+) -> None:
+    """The whole notice, its authentication included, once the minute's presence is written
+    and the agent has checked in (its first message to its owner): the steady state. Counted
+    on SQLite only, for each path of the key's row; MariaDB's own path is the savepoint one."""
+    if migrated.dialect.name != "sqlite":
+        pytest.skip("the bound is SQLite's; another engine sends its own transaction control")
+    client = make_client()
+
+    def notice(text: str, key: str) -> Any:
+        body = json.dumps(
+            {"kind": "message", "type": "notice", "to": agent.owner_id, "body": text}
+        ).encode()
+        headers = signed(agent, "POST", EVENTS, body=body)
+        headers |= {"Content-Type": "application/json", "Idempotency-Key": key * 24}
+        return client.post(EVENTS, content=body, headers=headers)
+
+    assert notice("checked in", "a").status_code == 201
+    counted, answer = statements.count_answer(migrated, lambda: notice("seen", "b"))
+    assert answer.status_code == 201, answer.text
+    path = "own" if _one_statement(migrated) else "savepoint"
+    print(f"a notice on SQLite, the key's {path} path: {counted} statements")  # `pytest -s`
+    assert counted <= NOTICE_STATEMENTS_SQLITE[path], counted
 
 
 def test_the_project_s_id_is_known_for_the_very_name_the_route_was_called_with() -> None:

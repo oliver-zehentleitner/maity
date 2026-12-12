@@ -981,7 +981,8 @@ def post_message(
         # recipients' gate, the review was written (§6.2, "Last delivered"). `mine` is the
         # membership `_locked` read above; a bridge's counts on the served member alone.
         delivered.record(conn, mine, caller.credential_id, delivered.REVIEW_RESULT, clock.now())
-    seq = events.emit(
+    as_member = isinstance(mine, Membership)  # else an owner outside, who writes as no member
+    written = events.emit_row(
         conn,
         mine.project.id,
         "message",
@@ -992,7 +993,9 @@ def post_message(
         conversation_id=body.conversation_id,
         card_watchers=watching,
         review_record=record,
+        actor_row=mine.row if as_member else None,
     )
+    seq = written.seq
     attachments.attach(conn, named, seq)
     if held:  # the owner of each agent it was held for is asked (§9.6, "The request")
         chat_request.note_held_by(conn, mine, seq, body.type, held)
@@ -1001,9 +1004,12 @@ def post_message(
     if agent is not None and me == agent.agent_id:
         # An owner who is no member hears of it by an account record (§9.1, §18.1).
         outside_chat.notify(conn, mine.project.id, agent, human, seq)
-    if not isinstance(mine, Membership):  # an owner outside reads the message, no event
-        return load_event(conn, str(seq))
-    return load_event(conn, str(seq), mine)
+    # The view from the row as written, not read back (tsk-vq4aph0fd6bs): what `load_event`
+    # gives, which `tests/test_event_view_as_written.py` holds for every kind of message.
+    views = event_views(conn, [written], mine if as_member else None)  # an owner outside: none
+    if not views:
+        raise not_found()
+    return views[0]
 
 
 def _watching_agents(conn: Connection, watching: list[int]) -> dict[str, int]:
