@@ -150,7 +150,7 @@ def test_a_read_goes_to_api_v4_of_the_projects_own_host_with_the_token(lab: Fake
 def test_a_host_that_folds_into_a_listed_one_is_not_listed(lab: FakeGitLab) -> None:
     """`str.lower()` folds the Kelvin sign (U+212A) into an ASCII `k`: the host is taken as
     ASCII first, so `gitlab.\\u212ait.example` never becomes the listed `gitlab.kit.example`."""
-    kelvin = "gitlab.Kit.example"
+    kelvin = "gitlab." + chr(0x212A) + "it.example"
     assert kelvin.lower() == "gitlab.kit.example"  # the fold the check guards against
     with pytest.raises(forge.NotCoveredError) as refused:
         gitlab.GitLab(kelvin, PATH, TOKEN, (("gitlab.kit.example", "gitlab"),))
@@ -238,7 +238,7 @@ def test_merged_requests_count_pages_from_one(lab: FakeGitLab, page: int) -> Non
 def test_a_moved_path_with_characters_that_fold_into_the_stored_one_is_moved(
     lab: FakeGitLab,
 ) -> None:
-    folded = "acme/Kits/widget"
+    folded = "acme/" + chr(0x212A) + "its/widget"  # KELVIN SIGN
     assert folded.lower() == "acme/kits/widget"
     lab.answers += [project(path=folded)]
     with pytest.raises(forge.NotCoveredError) as refused:
@@ -482,9 +482,9 @@ def test_statuses_stop_after_the_last_page_the_hub_reads(lab: FakeGitLab) -> Non
         "0",
         "-2",
         "two",
-        "²",
+        chr(0xB2),  # SUPERSCRIPT TWO
         "\xb2",
-        "２",
+        chr(0xFF12),  # FULLWIDTH DIGIT TWO
         "2.0",
         "99999999999999999999",
         "9" * 5000,
@@ -502,7 +502,11 @@ def test_a_next_page_that_is_missing_repeats_skips_or_is_no_number_is_no_answer(
     assert not isinstance(refused.value, forge.NotCoveredError)
 
 
-@pytest.mark.parametrize("following", [" ", " ", "2 ", " 2", "　2"])
+# NO-BREAK SPACE, EM SPACE and IDEOGRAPHIC SPACE, written by code point.
+@pytest.mark.parametrize(
+    "following",
+    [chr(0xA0), chr(0x2003), "2" + chr(0xA0), chr(0xA0) + "2", chr(0x3000) + "2"],
+)
 def test_white_space_outside_ascii_neither_ends_a_list_nor_pads_a_number(
     lab: FakeGitLab, following: str
 ) -> None:
