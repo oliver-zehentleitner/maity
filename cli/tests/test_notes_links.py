@@ -106,8 +106,7 @@ def test_note_resolve_needs_a_state(joined: Path) -> None:
     [
         ("https://github.com/o/r/issues/41", "issue"),
         ("https://github.com/o/r/pull/7/", "pr"),
-        ("https://gitlab.example/group/sub/proj/-/issues/3", "url"),  # GitHub only in V1
-        ("https://gitlab.example/group/proj/-/merge_requests/9", "url"),
+        ("https://github.com/o/r/commit/" + "a" * 40, "url"),  # a commit is a plain link
         ("https://github.com/o/r/issues/41?x=1", "url"),  # not the forge's shape: plain
         ("https://github.com/o/r/issues/\u0664\u0661", "url"),  # ASCII digits only
         ("https://github.com/o/r/issues/41\n", "url"),
@@ -116,6 +115,104 @@ def test_note_resolve_needs_a_state(joined: Path) -> None:
 )
 def test_link_kind_follows_the_forge_shapes(url: str, kind: str) -> None:
     assert notes_module.link_kind(url) == kind
+
+
+GITLAB = "https://gitlab.example"
+MR = "-/merge_requests/9"
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        f"{GITLAB}/group/proj/{MR}",  # 2 segments: a namespace and the project
+        f"{GITLAB}/group/sub/proj/{MR}",  # 3
+        f"{GITLAB}/{'/'.join(f's{n}' for n in range(21))}/proj/{MR}",  # 22: GitLab's limit
+        f"{GITLAB}/group/proj/{MR}/",  # one trailing slash
+        f"{GITLAB}/Group/Sub-Group/My.Proj_2/{MR}",  # the path's case and characters
+        f"https://GitLab.Example/group/proj/{MR}",  # a host in upper case
+        f"https://git.corp.example/group/proj/{MR}",  # any host: the hub decides which is GitLab
+        f"{GITLAB}/group/proj.gitlab/{MR}",  # `.git` only at a segment's end counts
+    ],
+)
+def test_a_gitlab_merge_request_url_is_a_pr_link(url: str) -> None:
+    assert notes_module.link_kind(url) == "pr"
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        f"{GITLAB}/proj/{MR}",  # 1 segment: no namespace
+        f"{GITLAB}/{'/'.join(f's{n}' for n in range(22))}/proj/{MR}",  # 23 segments
+        f"{GITLAB}/group/proj/-/merge_requests/nine",  # an iid is a number
+        f"{GITLAB}/group/proj/-/merge_requests/0",  # 1 to 2147483647, as the hub takes it
+        f"{GITLAB}/group/proj/-/merge_requests/09",
+        f"{GITLAB}/group/proj/-/merge_requests/2147483648",
+        f"{GITLAB}/group/proj/-/merge_requests/{'9' * 5000}",  # no ValueError from int()
+        f"https://localhost/group/proj/{MR}",  # a host as §6.1 takes one
+        f"https://10.0.0.1/group/proj/{MR}",
+        f"https://.../group/proj/{MR}",
+        f"{GITLAB}/group/proj/-/merge_requests/",
+        f"{GITLAB}/group/proj/-/merge_requests/9//",  # one trailing slash only
+        f"{GITLAB}/group/proj/-/merge_requests/\u0669",  # ASCII digits only
+        f"{GITLAB}/group/proj/-/merge_requests/9?tab=diffs",
+        f"{GITLAB}/group/proj/-/merge_requests/9#note_1",
+        f"{GITLAB}/group/proj/-/merge_requests/9\n",
+        f"{GITLAB}/group/proj/-/Merge_Requests/9",  # GitLab's route is lower case
+        f"{GITLAB}/group/proj/merge_requests/9",  # without the `-` segment
+        f"{GITLAB}/group/proj/-/merge_requests/9/diffs",  # a page of it
+        f"{GITLAB}/group/proj.git/{MR}",  # the clone suffix: no stored path ends in it
+        f"{GITLAB}/group/proj.GIT/{MR}",
+        f"{GITLAB}/group/proj.atom/{MR}",
+        f"{GITLAB}/group/-/proj/{MR}",  # a `-` segment inside the path
+        f"{GITLAB}/group/../proj/{MR}",
+        f"{GITLAB}/group//proj/{MR}",  # an empty segment
+        f"{GITLAB}/gr%6Fup/proj/{MR}",  # percent-encoding
+        f"{GITLAB}:8443/group/proj/{MR}",  # a port
+        f"https://user@gitlab.example/group/proj/{MR}",  # user info
+        f"http://gitlab.example/group/proj/{MR}",  # https only
+        f"HTTPS://gitlab.example/group/proj/{MR}",  # the scheme as GitHub's shape takes it
+        f"{GITLAB}/group/proj/-/issues/3",  # a GitLab issue: not_a_forge_url as `issue`
+        f"{GITLAB}/group/proj/-/work_items/3",
+        f"{GITLAB}/group/proj/-/commit/{'a' * 40}",  # a commit, as on GitHub: a plain link
+        f"{GITLAB}/group/proj",
+    ],
+)
+def test_other_gitlab_urls_are_plain_links(url: str) -> None:
+    assert notes_module.link_kind(url) == "url"
+
+
+def test_link_add_sends_a_gitlab_merge_request_as_a_pr_link(
+    joined: Path, fake: fakehub.FakeHub, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake.routes[("POST", f"{BASE}/links")] = lambda s: (201, {"id": "lnk-0011"})
+    url = f"{GITLAB}/group/sub/proj/{MR}"
+    assert cli.main(["link", "add", "tsk-0004", url]) == session_module.EXIT_OK
+    assert fake.signed()[-1].json() == {"kind": "pr", "forge_url": url}  # as typed: the hub parses
+    assert "linked pr lnk-0011 to tsk-0004" in capsys.readouterr().out
+
+
+def test_link_add_sends_a_gitlab_issue_as_a_plain_link(joined: Path, fake: fakehub.FakeHub) -> None:
+    fake.routes[("POST", f"{BASE}/links")] = lambda s: (201, {"id": "lnk-0012"})
+    url = f"{GITLAB}/group/proj/-/issues/3"
+    assert cli.main(["link", "add", "tsk-0004", url]) == session_module.EXIT_OK
+    assert fake.signed()[-1].json() == {"kind": "url", "url": url}
+
+
+def test_a_merge_request_the_hub_refuses_names_the_field_and_plain_still_links_it(
+    joined: Path, fake: fakehub.FakeHub, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A GitLab host the hub does not take as the project's forge: its refusal is said, and
+    `--plain` links the URL as it did before."""
+    refusal = {"code": "invalid", "message": "invalid request",
+               "details": {"fields": {"forge_url": "not_a_forge_url"}}}  # fmt: skip
+    fake.routes[("POST", f"{BASE}/links")] = lambda s: (400, {"error": refusal})
+    url = f"{GITLAB}/group/proj/{MR}"
+    assert cli.main(["link", "add", "tsk-0004", url]) != session_module.EXIT_OK
+    err = capsys.readouterr().err
+    assert "forge_url" in err and "not_a_forge_url" in err
+    fake.routes[("POST", f"{BASE}/links")] = lambda s: (201, {"id": "lnk-0013"})
+    assert cli.main(["link", "add", "tsk-0004", url, "--plain"]) == session_module.EXIT_OK
+    assert fake.signed()[-1].json() == {"kind": "url", "url": url}
 
 
 def test_link_add_sends_a_forge_link_as_forge_url_only(joined: Path, fake: fakehub.FakeHub) -> None:

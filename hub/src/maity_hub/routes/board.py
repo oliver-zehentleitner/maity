@@ -146,12 +146,14 @@ def changed(
 def post_link(
     slug: str, card_id: str, body: links.LinkIn, request: Request, caller: AnyCaller
 ) -> JSONResponse:
+    hosts = settings_of(request).forge_hosts  # a GitLab project's links (§17.4.1)
+
     def action(conn: Connection) -> idempotency.Outcome:
         mine = _locked(conn, membership(conn, caller, slug))
         mine.require("tasks:write")  # on the row read under the project lock
         card = _card(conn, mine, card_id)
         _refuse_closed(mine)
-        shown = links.add(conn, card, body, mine.project.repository_url, mine.id)
+        shown = links.add(conn, card, body, mine.project.repository_url, mine.id, hosts)
         entry = history.record(
             conn, card, {}, caller.actor(mine.id), extra=[("links", None, shown)]
         )

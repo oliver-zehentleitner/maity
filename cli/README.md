@@ -873,8 +873,11 @@ unless told otherwise. A note's text is printed with terminal control
 sequences removed.
 
 `link add` sends a GitHub issue or pull request URL as a forge link,
-which the hub observes (§6.13), and any other https URL, another forge's
-issue included, as a plain link it never fetches. `--plain` keeps a forge URL plain, for
+which the hub observes (§6.13), and so a GitLab merge request URL
+(`https://<host>/<group>[/<subgroup>…]/<project>/-/merge_requests/<n>`,
+a path of 2 to 22 segments, on any host: whether the hub reads that host
+is its call, §17.4.1). Any other https URL, another forge's issue
+included (a GitLab issue too), goes as a plain link it never fetches. `--plain` keeps a forge URL plain, for
 an issue of another repository. Whether a forge URL belongs to the
 project's repository is the hub's call. `link list` shows each link
 with the state and title the hub last observed.
