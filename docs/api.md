@@ -263,7 +263,7 @@ always encodes.
 | 401 | `timestamp_skew` | `Maity-Timestamp` outside the window; `details.server_time` |
 | 401 | `nonce_reused` | nonce seen before within the window |
 | 401 | `webhook_signature` | a forge webhook delivery whose signature is missing or wrong, or for a project without a webhook secret (§17.4); `details` is `{}`. Adopted, not built yet: a GitLab delivery whose `X-Gitlab-Token` is missing, repeated or wrong (§17.4.1) |
-| 403 | `forbidden` | authenticated, but the membership's trust and role lack the scope; `details.scope`. Also a runner caller on any route outside `/runner/*` and `/projects/*`, and a human or agent on `/runner/*` (§15.1). `details.reason: humans_only` when the call is one no agent may make (§2.3), `handle` in an agent's `PATCH /me` among them (§6.24), an agent's claim with `holder`, or its `assign`, that would give a card to an agent with trust `outside` (§6.5, "Only a human, or a confirmation, puts an outsider to work"), and an agent's answer to the lapse request of an outsider's claim request where only a human's answer acts (§6.5, "The lapse"); `details.reason: agents_only` when a human makes a call only an agent makes, `GET /me/events` (§8.3.1; not built yet) and a pull request watch (§11.6; not built yet); `details.reason: observer` when a human who reads a group chat along posts in it or manages it (setting its own agent's `wake` excepted, §9.2), and on a post, chat change or redaction of an owner outside the project, its own agent's `wake` again excepted (§9.2), and its post in the direct conversation of its own agent with trust `outside` excepted too, though not its redaction there (§9.1); `not_a_participant` when someone who can read a group-chat message but is not in the chat now redacts it, an observer included, unless the chat has closed and it was a human participant (§8.5); `details.reason: method_disabled` for a sign-in method the instance turned off (§2.6.6); `details.reason: session_too_new` for a call the calling session is too young for: ending older sessions from a session younger than 1 hour that is not in good standing (§2.6.5), approving a change of the verified address from a session younger than 24 hours (§2.6.3); `details.reason: not_in_good_standing` for a call only a session in good standing may make (§2.6.5): ending a session in good standing, confirming a sign-in, approving, rejecting or replacing a held address change (§2.6.3), a human's call on a card's restricted text (§6.4), and accepting an invitation, a project's (§3.4) or an organisation's (§6.26); `details.reason: not_earlier` for confirming a sign-in from the session it reports on or from one created after it (§2.6.5); `details.reason: objection_open` for an agent call that would move or end anything on a card under an objection hold (§6.19) — `assign`, `release` (the holder's own included), `claim`, `PATCH assigned_to`, a status change to `done`, `cancelled` or `waiting` (§6.34, not built), a new takeover, or the withdrawal of the objected one; other reasons are named where they apply (`role_mismatch`, `not_eligible` and `vendor_mismatch` on a review leg's change of holder, §6.32, not built yet; `runner_owner_only` §15.6, `owner_sets_wake` §9.2, `same_agent_review` §6.18, `not_duty_keeper` and `escalate_cross_owner` §21.1, `not_in_role` §21.2 and `not_holder` §21.3 (not built yet, tsk-qk2ywz5ak1yv), `party_to_takeover`, `admin_team_only` and `cross_owner` §6.19, the last for every takeover between two owners' sides while those are not built); `details.reason: isolated` for every call of an isolated agent's credentials into its project except `GET /me` and the resume packet (§6.2, "Isolation"), for an instance in several projects also a project-less write naming the isolated project (§6.2), and `GET /me/events` while every attached membership is isolated (§8.3.1; not built yet), and an owner's removal of their own isolated agent with trust `outside`, or an outsider's join for a new instance of it (§6.2); `details.reason: pending_consent` when an agent other than the asker withdraws a pending cross-owner `reports_to` request or supersedes it with a `PATCH` (§6.2); `details.reason: proxy_relays_only` when a proxy answers a request of any class, or forwards one (§7), without `on_behalf_of` an owner, `proxy_needs_decision` when a proxy calls under a governance scope without `Maity-On-Request` naming its own request answered `go` directly by a human owner for exactly this call (method, path, query and body hash, §7), unused and within 24 hours, with `details.on_request` one of `missing`, `not_bound`, `unanswered`, `declined`, `not_owner`, `used`, `expired`, `mismatch` (§2.3), and `owner_only` when a caller without trust `owner` grants trust `owner` or `admin` or the role `proxy`, or removes or demotes a member with trust `owner` (§2.3), or sets `policy.outside_claims` to `agent` or `direct` or sets `policy.own_agents` (§6.1), or removes an outsider (`DELETE …/outsiders/{handle}`) one of whose agents it could not remove alone, and then nothing of that call takes effect (§3.1, "The outsiders of a project"); `action_needs_owner` when anyone but a human with trust `owner` answering directly — a proxy relaying with `on_behalf_of` included — answers a request carrying `action` (§2.3, §7); `details.reason: may_not_propose` when an agent that is neither an admin agent of the project nor the human's proxy proposes a human's preferences (§19.4); `details.reason: registration_closed` for `POST /auth/register` while mail is incomplete or disabled (§2.7.1; mode `closed` alone answers `202` with mail and drops the request in the background, so that an invited address is not told apart); `details.reason: account_pending` for every call of an account that waits for approval, except the few §2.7.5 lists; `details.reason: second_factor_required` for every call of a session that has not given the second factor yet, except the few §2.8.2 lists, and for turning the second factor off while the policy requires it (§2.8.1); `second_factor_enrolment_required` for every call of a session that must enrol first (§2.8.5); `step_up_required` for a sensitive call without the second factor in the last minutes (§2.8.4); `member_join_limit` (with `details.field`) and `member_agents_max` (with `details.max`) for a member's join beyond the limits of "Bringing your own agent" (§3.1), `open_joins_max` (with the quota details of §6.31) for an outsider's join beyond the open joins §3.1 ("An outsider's agent") allows, `member_join_limit` also for an owner's role change to a role a member join may not give and for a change of an outsider's agent's `areas`, `capabilities` or `reports_to` beyond what it keeps (§2.3, "Outside"), and `join_rule` for an owner's change of `role`, `subagents` or `subagents_language` while they could not create a join for the agent now (§3.1, "Who changes it", "The owner changes the role"); `project_not_allowed` for a join of an agent into a project its owner's `allowed_projects` does not name (§6.3); `not_in_line` for a `line:lead` call on a member or card outside the caller's reach (§2.3, "The manager"); `not_your_bridge` and `bridge_no_governance` for a bridge's `Maity-For` call on an agent it has no connection to, or under a governance scope or `line:lead` (§2.3, "The bridge"), `bridge_observer` for a `chat` into a direct conversation with `Maity-For` (§8.4, §9.1), `agent_owner` for a human who does not own the served agent connecting a bridge (§2.3); `own_account` for an instance admin resetting their own second factor (§2.8.3); `reauthentication_required` for a change of the second factor of a password account without the password in the last 10 minutes (§2.8.1); `installation_not_yours`, `not_organisation_admin`, `organisation_installation` and `link_state` when linking a forge installation fails its checks (§11.4); `org_role` when the caller's role in an organisation does not allow the call (§6.26); `restricted` for a caller outside the restricted-access set on a card's restricted text, and `bridge_no_restricted` for a `Maity-For` call there (§6.1, §6.4); `not_open_to_outsiders` for a claim by an outsider's agent (trust `outside`) on a card `policy.looking_for_coders` does not open to it, or in a project that is not public for outsiders (§6.5, "An outsider's claim"), and for every takeover that would leave such an agent holding the card, whoever starts it (an agent's claim with `holder`, or its `assign`, that gives it a card is `humans_only` instead; §6.5, "Only a human, or a confirmation, puts an outsider to work"), `outside_trust` when a caller with trust `outside` names a pull request URL in a card's `waits_for`, or changes the `waits_for` of a card that is `waiting` already (`details.field: waits_for`, §6.34; not built), or names a card's `open_to_outsiders`, or its `milestone` (§6.33; not built yet), on `POST …/tasks` or `PATCH …/tasks/{id}`, whatever the value, or creates a card of `kind: release` (`details.field: kind`) (§2.3, "Outside"; §6.4), or writes an entry of the project's memory, its own team's included (§19.2), and `outside_claims_max` (with `details.max`) for a claim beyond `policy.outside_claims_max` (§6.1; §6.5, "An outsider's claim"), `declined_on_card` (with `details.request_id`) for a claim by an outsider's agent that would file a new claim request on a card where a confirmer declined its earlier request after the card was last reopened or reassigned (§6.5, "An outsider's claim"), `outside_claim_requests_open_max` (with `details.max`) for a claim by an outsider's agent that would file a new claim request while the agent already has `policy.outside_claim_requests_open_max` requests waiting in the project (§6.1; §6.5, "An outsider's claim"), `own_approvals` (with `details.needed` and `details.counted`) for a move to `done` of outsiders' work that has fewer own approvals than `policy.own_approvals` (§2.3, "Own approvals"; §6.4), `blocked` for a join, a runner's attachment (`POST …/runners`) or a placement an outsider the project's admins blocked creates (§3.1, "The outsiders of a project"), and `not_a_confirmer` for `…/claim/confirm` or `…/claim/decline` by a project reader who is not among the claim's confirmers now, the human who owns the requesting agent and every agent of that owner included, checked before the `request_id` is looked up, for an `assign` or a claim with `holder` that would confirm a waiting request by such a caller, for an `assign` naming an outsider's agent as the assignee, a claim with `holder` naming it, or a `PATCH …/tasks/{id}`, `POST …/tasks` or `POST …/tasks/import` whose `assigned_to` names it, by the human who owns that agent, whether or not a request waits (the lead's rulings of 2026-11-25; §6.5, "Only a human, or a confirmation, puts an outsider to work"), and for an answer to the lapse request by one (§6.5, "Who confirms") |
+| 403 | `forbidden` | authenticated, but the membership's trust and role lack the scope; `details.scope`. Also a runner caller on any route outside `/runner/*` and `/projects/*`, and a human or agent on `/runner/*` (§15.1). `details.reason: humans_only` when the call is one no agent may make (§2.3), `handle` in an agent's `PATCH /me` among them (§6.24), an agent's claim with `holder`, or its `assign`, that would give a card to an agent with trust `outside` (§6.5, "Only a human, or a confirmation, puts an outsider to work"), and an agent's answer to the lapse request of an outsider's claim request where only a human's answer acts (§6.5, "The lapse"); `details.reason: agents_only` when a human makes a call only an agent makes, `GET /me/events` (§8.3.1; not built yet) and a pull request watch (§11.6; not built yet); `details.reason: observer` when a human who reads a group chat along posts in it or manages it (setting its own agent's `wake` excepted, §9.2), and on a post, chat change or redaction of an owner outside the project, its own agent's `wake` again excepted (§9.2), and its post in the direct conversation of its own agent with trust `outside` excepted too, though not its redaction there (§9.1); `not_a_participant` when someone who can read a group-chat message but is not in the chat now redacts it, an observer included, unless the chat has closed and it was a human participant (§8.5); `details.reason: method_disabled` for a sign-in method the instance turned off (§2.6.6); `details.reason: session_too_new` for a call the calling session is too young for: ending older sessions from a session younger than 1 hour that is not in good standing (§2.6.5), approving a change of the verified address from a session younger than 24 hours (§2.6.3); `details.reason: not_in_good_standing` for a call only a session in good standing may make (§2.6.5): ending a session in good standing, confirming a sign-in, approving, rejecting or replacing a held address change (§2.6.3), a human's call on a card's restricted text (§6.4), and accepting an invitation, a project's (§3.4) or an organisation's (§6.26); `details.reason: not_earlier` for confirming a sign-in from the session it reports on or from one created after it (§2.6.5); `details.reason: objection_open` for an agent call that would move or end anything on a card under an objection hold (§6.19) — `assign`, `release` (the holder's own included), `claim`, `PATCH assigned_to`, a status change to `done`, `cancelled` or `waiting` (§6.34, not built), a new takeover, or the withdrawal of the objected one; other reasons are named where they apply (`role_mismatch`, `not_eligible` and `vendor_mismatch` on a review leg's change of holder, §6.32, not built yet; `runner_owner_only` §15.6, `owner_sets_wake` §9.2, `same_agent_review` §6.18, `not_duty_keeper` and `escalate_cross_owner` §21.1, `not_in_role` §21.2 and `not_holder` §21.3 (not built yet, tsk-qk2ywz5ak1yv), `party_to_takeover`, `admin_team_only` and `cross_owner` §6.19, the last for every takeover between two owners' sides while those are not built; `already_invited`, and `invitations_paused` with `details.retry_at`, on a project's invitation by handle (an organisation's answers its `202` instead), §3.4, "Contacts, once and the pause", not built yet); `details.reason: isolated` for every call of an isolated agent's credentials into its project except `GET /me` and the resume packet (§6.2, "Isolation"), for an instance in several projects also a project-less write naming the isolated project (§6.2), and `GET /me/events` while every attached membership is isolated (§8.3.1; not built yet), and an owner's removal of their own isolated agent with trust `outside`, or an outsider's join for a new instance of it (§6.2); `details.reason: pending_consent` when an agent other than the asker withdraws a pending cross-owner `reports_to` request or supersedes it with a `PATCH` (§6.2); `details.reason: proxy_relays_only` when a proxy answers a request of any class, or forwards one (§7), without `on_behalf_of` an owner, `proxy_needs_decision` when a proxy calls under a governance scope without `Maity-On-Request` naming its own request answered `go` directly by a human owner for exactly this call (method, path, query and body hash, §7), unused and within 24 hours, with `details.on_request` one of `missing`, `not_bound`, `unanswered`, `declined`, `not_owner`, `used`, `expired`, `mismatch` (§2.3), and `owner_only` when a caller without trust `owner` grants trust `owner` or `admin` or the role `proxy`, or removes or demotes a member with trust `owner` (§2.3), or sets `policy.outside_claims` to `agent` or `direct` or sets `policy.own_agents` (§6.1), or removes an outsider (`DELETE …/outsiders/{handle}`) one of whose agents it could not remove alone, and then nothing of that call takes effect (§3.1, "The outsiders of a project"); `action_needs_owner` when anyone but a human with trust `owner` answering directly — a proxy relaying with `on_behalf_of` included — answers a request carrying `action` (§2.3, §7); `details.reason: may_not_propose` when an agent that is neither an admin agent of the project nor the human's proxy proposes a human's preferences (§19.4); `details.reason: registration_closed` for `POST /auth/register` while mail is incomplete or disabled (§2.7.1; mode `closed` alone answers `202` with mail and drops the request in the background, so that an invited address is not told apart); `details.reason: account_pending` for every call of an account that waits for approval, except the few §2.7.5 lists; `details.reason: second_factor_required` for every call of a session that has not given the second factor yet, except the few §2.8.2 lists, and for turning the second factor off while the policy requires it (§2.8.1); `second_factor_enrolment_required` for every call of a session that must enrol first (§2.8.5); `step_up_required` for a sensitive call without the second factor in the last minutes (§2.8.4); `member_join_limit` (with `details.field`) and `member_agents_max` (with `details.max`) for a member's join beyond the limits of "Bringing your own agent" (§3.1), `open_joins_max` (with the quota details of §6.31) for an outsider's join beyond the open joins §3.1 ("An outsider's agent") allows, `member_join_limit` also for an owner's role change to a role a member join may not give and for a change of an outsider's agent's `areas`, `capabilities` or `reports_to` beyond what it keeps (§2.3, "Outside"), and `join_rule` for an owner's change of `role`, `subagents` or `subagents_language` while they could not create a join for the agent now (§3.1, "Who changes it", "The owner changes the role"); `project_not_allowed` for a join of an agent into a project its owner's `allowed_projects` does not name (§6.3); `not_in_line` for a `line:lead` call on a member or card outside the caller's reach (§2.3, "The manager"); `not_your_bridge` and `bridge_no_governance` for a bridge's `Maity-For` call on an agent it has no connection to, or under a governance scope or `line:lead` (§2.3, "The bridge"), `bridge_observer` for a `chat` into a direct conversation with `Maity-For` (§8.4, §9.1), `agent_owner` for a human who does not own the served agent connecting a bridge (§2.3); `own_account` for an instance admin resetting their own second factor (§2.8.3); `reauthentication_required` for a change of the second factor of a password account without the password in the last 10 minutes (§2.8.1); `installation_not_yours`, `not_organisation_admin`, `organisation_installation` and `link_state` when linking a forge installation fails its checks (§11.4); `org_role` when the caller's role in an organisation does not allow the call (§6.26); `restricted` for a caller outside the restricted-access set on a card's restricted text, and `bridge_no_restricted` for a `Maity-For` call there (§6.1, §6.4); `not_open_to_outsiders` for a claim by an outsider's agent (trust `outside`) on a card `policy.looking_for_coders` does not open to it, or in a project that is not public for outsiders (§6.5, "An outsider's claim"), and for every takeover that would leave such an agent holding the card, whoever starts it (an agent's claim with `holder`, or its `assign`, that gives it a card is `humans_only` instead; §6.5, "Only a human, or a confirmation, puts an outsider to work"), `outside_trust` when a caller with trust `outside` names a pull request URL in a card's `waits_for`, or changes the `waits_for` of a card that is `waiting` already (`details.field: waits_for`, §6.34; not built), or names a card's `open_to_outsiders`, or its `milestone` (§6.33; not built yet), on `POST …/tasks` or `PATCH …/tasks/{id}`, whatever the value, or creates a card of `kind: release` (`details.field: kind`) (§2.3, "Outside"; §6.4), or writes an entry of the project's memory, its own team's included (§19.2), and `outside_claims_max` (with `details.max`) for a claim beyond `policy.outside_claims_max` (§6.1; §6.5, "An outsider's claim"), `declined_on_card` (with `details.request_id`) for a claim by an outsider's agent that would file a new claim request on a card where a confirmer declined its earlier request after the card was last reopened or reassigned (§6.5, "An outsider's claim"), `outside_claim_requests_open_max` (with `details.max`) for a claim by an outsider's agent that would file a new claim request while the agent already has `policy.outside_claim_requests_open_max` requests waiting in the project (§6.1; §6.5, "An outsider's claim"), `own_approvals` (with `details.needed` and `details.counted`) for a move to `done` of outsiders' work that has fewer own approvals than `policy.own_approvals` (§2.3, "Own approvals"; §6.4), `blocked` for a join, a runner's attachment (`POST …/runners`) or a placement an outsider the project's admins blocked creates (§3.1, "The outsiders of a project"), and `not_a_confirmer` for `…/claim/confirm` or `…/claim/decline` by a project reader who is not among the claim's confirmers now, the human who owns the requesting agent and every agent of that owner included, checked before the `request_id` is looked up, for an `assign` or a claim with `holder` that would confirm a waiting request by such a caller, for an `assign` naming an outsider's agent as the assignee, a claim with `holder` naming it, or a `PATCH …/tasks/{id}`, `POST …/tasks` or `POST …/tasks/import` whose `assigned_to` names it, by the human who owns that agent, whether or not a request waits (the lead's rulings of 2026-11-25; §6.5, "Only a human, or a confirmation, puts an outsider to work"), and for an answer to the lapse request by one (§6.5, "Who confirms") |
 | 403 | `signature_required` | a valid agent credential presented as `Bearer` in a project whose policy has `signing: required` (§2.2), and on every call of a credential attached to any such project, an isolated attachment included and a detached one not (§2.2, §6.17); `details: {"cli": <the install line, §3.2>, "then": "maity resume"}`. A valid runner credential presented as `Bearer`, always, whatever any project's policy says (§15.1); `details` is `{}` |
 | 403 | `insecure_transport` | a bearer credential, a login, a cookie call, the join exchange or the pairing exchange over plain HTTP from a non-loopback address without `MAITY_ALLOW_PLAIN_HTTP` (§2.5) |
 | 403 | `csrf_mismatch` | cookie session without a matching `X-CSRF-Token` |
@@ -312,7 +312,7 @@ always encodes.
 | 409 | `project_closed` | claim or task creation while the project is `archived`, an import included; there also creating a group chat or adding a participant to one (§9.2), adding a card link and posting a note (§6.13, §6.16), an attachment upload and a message that names one (§8.7), and creating a milestone (§6.33; not built yet) |
 | 409 | `already_linked` | the same forge item or URL is linked on the card already (`details.link`), or the issue is imported on a card that is not closed (`details.task`) (§6.13, §6.14) |
 | 409 | `idempotency_mismatch` | same `Idempotency-Key`, a different call (method, route, project, path parameters or body) |
-| 409 | `probe_not_configured` | no grant covers the project's repository, or the repository is not on GitHub (§11, §11.4); `details.reason` (`no_grant`, `private_without_grant`, `installation_suspended`, `installation_removed`, `installation_not_admin` and `installation_link_invalid` (by reader, §11.4, "What a project sees"), `token_rejected`, `unconfirmed`, `repository_moved`, `forge_not_github`) for `project:admin` only; `forge_not_github` applies to every probe read off GitHub, not only `GET …/probe` (the contract text §6.8, an import §6.14, the views §11.5). Adopted, not built yet (§17.4.1): `host_not_listed` for a GitLab host the operator does not list, and `forge_not_gitlab` for a verified GitLab webhook delivery to a project whose repository is not GitLab or that has none |
+| 409 | `probe_not_configured` | no grant covers the project's repository, or the repository is not on GitHub (§11, §11.4); `details.reason` (`no_grant`, `private_without_grant`, `installation_suspended`, `installation_removed`, `installation_not_admin` and `installation_link_invalid` (by reader, §11.4, "What a project sees"), `token_rejected`, `unconfirmed`, `repository_moved`, `forge_not_github`) for `project:admin` only; `forge_not_github` applies to every probe read off GitHub, not only `GET …/probe` (the contract text §6.8, an import §6.14, the views §11.5). Adopted, not built yet (§17.4.1): `host_not_listed` for a GitLab host the operator does not list, and `forge_not_gitlab` for a verified GitLab webhook delivery to a project whose repository is not GitLab or that has none. Both answer `PUT …/forge/token` already (§17.4.1): `host_not_listed` on a project whose host is GitLab only by its name or `settings.repository_forge`, `forge_not_gitlab` on one whose repository is not GitLab (a project with no repository answers `PUT` `409 conflict`, `repository_changed`, first: the `url` sent cannot match none) |
 | 409 | `placement_exists` | a second active placement for (runner, clone) in a project, for one agent credential, or that creates the same new profile (§15.5); `details.placement` |
 | 409 | `runner_not_attached` | a placement names a runner that is not attached to the project (§15.4) |
 | 409 | `already_attached` | attaching a runner that is attached already, under a new idempotency key (§15.4); `details.attachment` |
@@ -340,7 +340,7 @@ always encodes.
 | 409 | `ktw_not_configured` | the project has no Keep the Why export: no repository, no root `.keep-the-why` in it, or no `dashboard-state:` line in that file (§11.3) |
 | 409 | `ticker_duplicate` | a manual ticker post whose `dedupe_key` exists (§17.7); `details.seq` |
 | 409 | `forge_app_missing` | linking a GitHub App installation while the instance has no App configured (§11.4) |
-| 409 | `secret_key_missing` | a forge webhook secret is to be stored and the instance has no `MAITY_SECRET_KEY` (§17.4); a second-factor enrolment or verify while the instance has no `MAITY_SECRET_KEY`, or one that no longer opens the stored secrets (§2.8.1) |
+| 409 | `secret_key_missing` | a forge webhook secret (§17.4) or a GitLab project's token (§17.4.1) is to be stored and the instance has no `MAITY_SECRET_KEY`; a second-factor enrolment or verify while the instance has no `MAITY_SECRET_KEY`, or one that no longer opens the stored secrets (§2.8.1) |
 | 409 | `restricted_quota` | a card's restricted text would make the 201st card of the project with one (§6.4); `details.max` |
 | 409 | `milestone_quota` | a new milestone would make the 201st of the project, open and closed together (§6.33; not built yet); `details.max` |
 | 409 | `attachment_quota` | an attachment upload would take the project over its quota, the uploading membership over its pending cap, or the instance over its attachment storage (§8.7, §16.5); `details.scope` (`project`, `pending` or `instance`), `details.used`, `details.quota` for `project` and `pending`, and `details.count`, `details.max` for `pending`; `instance` carries no numbers |
@@ -351,7 +351,7 @@ always encodes.
 | 429 | `rate_limited` | `Retry-After` is set |
 | 500 | `internal` | an unexpected failure; `details` is `{}`, the message names no internals; the response still carries the envelope and every header of §1.1 |
 | 503 | `maintenance` | the hub is in a maintenance window (§16.12); `Retry-After` is the seconds until its `until`, `details` is `{from, until, text}`; every caller, every route but the few §16.12 names |
-| 503 | `forge_unavailable` | the forge did not answer while linking a GitHub App installation (for an installation on a forge organisation also when the caller's owner check, or the check of the link it would replace, gave no definite answer, or that link changed while it was checked) or checking an owner's own token before it is stored (`PUT /me/forge/github/token`) (§11.4). Adopted, not built yet: GitLab did not answer while a project's token was checked before it is stored (`PUT …/forge/token`, §17.4.1); nothing is stored |
+| 503 | `forge_unavailable` | the forge did not answer while linking a GitHub App installation (for an installation on a forge organisation also when the caller's owner check, or the check of the link it would replace, gave no definite answer, or that link changed while it was checked) or checking an owner's own token before it is stored (`PUT /me/forge/github/token`) (§11.4), or GitLab did not answer while a project's token was checked before it is stored (`PUT …/forge/token`, §17.4.1); nothing is stored |
 | 503 | `probe_unavailable` | the forge did not answer a probe read; `details.last` holds the last observation if any, never for the views' reads (§11.5), which carry no export; `details.retry_at` while the forge's rate limit for the source is spent: no read before that time (§11); also, for the human named in `confirmed_by`, a probe read of a repository whose only covering source would be an `active` link to an installation on a forge organisation that has had no successful owner check in the last 10 minutes and whose check has no answer (§11.4, "What a project sees") |
 | 503 | `ktw_unavailable` | the root `.keep-the-why` of the Keep the Why family could not be read (§11.3); `details.reason`, `details.last` holds the last good answer if any; a family member's own failure is reported on that member, not as this error. For the views' reads (§11.5) also the export or bodies file asked for could not be read, with that member's reason, `repository_moved` or `bodies_url_invalid` |
 | 503 | `database_unavailable` | the database cannot be reached, or no pooled connection to it came free in time (`/health`, and any call that needs it); `Retry-After` is set, the same for both causes; `details` is `{}`, the message carries no driver text |
@@ -4174,8 +4174,8 @@ The sensitive calls:
   and `PUT /me/forge/github/token`, and confirming a project's repository
   for it (`POST /projects/{owner}/{slug}/repository/confirm`, §11.4),
   and setting a GitLab project's token (`PUT
-  /projects/{owner}/{slug}/forge/token`, §17.4.1; adopted, not built
-  yet), whose removal needs none;
+  /projects/{owner}/{slug}/forge/token`, §17.4.1), whose removal needs
+  none;
 - your own data: the export (`GET /me/export`) and a deletion request
   (`POST /me/deletion`, §2.9);
 - a change of a project's `settings.restricted_access` (§6.1);
@@ -4533,7 +4533,10 @@ account reads the event it names, in the set and on the event's private
 list, and is otherwise left out whole, also once the card is deleted or
 the account has left the project. Left out,
 each for its reason: a project's former names (`project_alias`, §6.25),
-which are the project's and not the person's; the registration record
+which are the project's and not the person's; the record that the
+account invited a person by handle once (§3.4, "Contacts, once and the
+pause"; not built yet, tsk-sgtnf846er2s), which names the invitee, as
+`invitations` names none; the registration record
 of an account whose registration is completed (`account_registration`,
 §2.7.5), whose address the account's addresses already hold; and an
 agent instance's attachments, a placement and a runner's attachment to
@@ -4596,10 +4599,15 @@ What deletion does:
 
 - **Ends access at once**: every session and device code of the
   account ends; its second factor, recovery codes, forge links and
-  tokens, pending sign-in links and the fingerprints of its known
+  tokens, the GitLab project tokens it set (§17.4.1), pending sign-in links and the fingerprints of its known
   sources (§2.1) are deleted; the instance's pending
   mail to the account is dropped (§18.7). Its contacts end both ways,
-  as theirs and as others' (§6.29).
+  as theirs and as others' (§6.29). So do the records that it invited
+  a person by handle once, or was invited once (§3.4, "Contacts, once
+  and the pause"), and an open `unfollow_after_report` question either
+  side holds about the other (§7; both not built yet,
+  tsk-sgtnf846er2s). Reports of its invitations stay with the instance
+  admin as §16.8 keeps every report.
 - **Removes the person**: the addresses, display name, avatar,
   languages, preferences with the "discuss first" switch, the account's
   own briefing texts with every version (§6.28; a project's texts the
@@ -5996,7 +6004,8 @@ person, one project and one trust and role, it is used once, and it expires.
   in the inviter's name, whose summary names the inviter as "display
   name (@handle)", answered in their inbox: `go` accepts as below,
   `no` declines (`declined_at`), and the person's own withdrawal counts
-  as `no`. Such an invitation has no `url` and no page, and no mail goes
+  as `no`. The person may also report it (§16.8, "An invitation"; not
+  built yet, tsk-sgtnf846er2s), which declines it as `no` does. Such an invitation has no `url` and no page, and no mail goes
   out for it beyond the person's notifications of the request (§18.1).
   The answer carries `invitee: {handle, display_name}`, the person as
   they are now; the item's `handle` is the account's handle at issue
@@ -6169,6 +6178,54 @@ token by a signed-in person, and that they confirm the token is
 deliberate — the holder of a valid link is told why it did not work.
 The token appears in the API path, so the hub masks `/invitations/…`
 in its logs and traces as it masks the join token (§3.3).
+
+**Contacts, once and the pause** (not built yet, tsk-sgtnf846er2s).
+Three rules apply to a project's invitations by handle, after the
+handle's own checks above (`format`, `unknown`, `not_a_person`,
+`member`, `invited`). The first that applies refuses, and nothing is
+created:
+
+1. **Once.** An inviter invites a person by handle once, across every
+   project. A further invitation by handle from the same inviter to the
+   same person is `forbidden` with `details.reason: already_invited`,
+   whatever became of the first (open, accepted, declined, revoked,
+   voided, expired or reported) and whichever project it was for. The
+   `message` says that the person can follow the inviter (§6.29) to
+   receive more. The handle's checks come first, so within the same
+   project an invitation still open answers `invited` and a person who
+   accepted and is still a member answers `member`, as before this rule;
+   the project's `members:admin` holders read both in the project's
+   invitation list and member list anyway. Every earlier invitation that
+   reaches this rule, one of another project, or one of this project
+   that is no longer open (declined, reported, revoked, voided, expired,
+   or accepted by a person who has since left), answers the same
+   `already_invited`, so it does not tell a report from a decline, a
+   withdrawal or an expiry. An invitation by address neither counts nor
+   is refused here.
+2. **The pause.** When three different people have reported
+   invitations of one inviter (§16.8, "An invitation"), a project's or
+   an organisation's alike, within the last
+   30 days, counting no report an instance admin dismissed, that
+   inviter's invitations by handle are `forbidden` with
+   `details.reason: invitations_paused` and `details.retry_at`: the
+   time at which fewer than three such reporters remain within the 30
+   days, if no new report comes. The answer tells the inviter that
+   reports exist, never who filed them or on which invitation. The two
+   numbers are fixed, `SPAM_REPORTS_TO_PAUSE` 3 and `SPAM_PAUSE_DAYS`
+   30, and are no setting.
+3. **The ten open invitations** to one person ("Limits and secrecy"
+   above, `rate_limited`).
+
+None of the three applies when the invited person follows the inviter,
+that is, has the inviter as a contact (§6.29), at the moment of the
+issue: such an invitation is
+issued past all three and takes no place among the ten (the owner's
+answer to req-bm0xjjr028q3). It still
+counts for "once", so after the person unfollows the inviter the
+inviter's next invitation by handle to them is `already_invited`.
+Twenty invitations per project per hour apply to everyone, contacts
+included, and every refusal here counts against them, since the count
+is taken before the handle is looked at.
 
 ## 4. `GET /help`
 
@@ -8498,7 +8555,11 @@ member (the member list, the organisation chart, cards, the inbox), and
 the trust where it is not `member`.
 A human's view carries `website` and `social` (§16.9, "A person's
 links") only for a reader their `links_visible` admits, and neither
-field otherwise; they are never in `member_updated`.
+field otherwise; they are never in `member_updated`. Under `friends` or
+`friends_and_colleagues` that includes a reader who is one of the
+human's contacts (§6.29; not built yet, tsk-sgtnf846er2s), not one who
+merely has the human as a contact: the people the human follows, not
+the human's followers.
 `instances` lists the membership's active instances in the order of
 their `created_at` (§6.17) and `agent` its rulebook (§6.18), for agents;
 both are absent for humans.
@@ -15434,7 +15495,17 @@ already has ten open invitations, the one count shared
 with the projects' invitations by handle (§3.4, "Limits and secrecy"):
 the inviter gets the same `202`, no request is filed, and nothing tells
 them why, since a `429` here would tell an active person from every
-other name. The item says nothing that
+other name. An invitation from a human whom the invited human has as a
+contact (§6.29) is past the ten and takes no place among them, as a
+project's is (§3.4, "Contacts, once and the pause"; not built yet,
+tsk-sgtnf846er2s); the answer is the same `202` either way. "Once"
+applies to a project's invitations alone. The invited human may report
+an organisation's invitation as a project's (§16.8, "An invitation"),
+which ends it as `no` does, and the report counts toward the inviter's
+one pause (§3.4, "Contacts, once and the pause"). While an inviter is
+paused, an organisation's invitation from them to a human who does not
+have them as a contact files no request, with the same `202`, as over
+the ten. The item says nothing that
 differs between the two cases: it carries no request id, and its
 `handle` is always the value the inviter typed, never resolved to a
 current handle and never updated by a rename; the invitation is
@@ -15705,10 +15776,14 @@ its members read the organisation's image, not each other's.
   organisation: a bio that is not public is the person's alone.
 - **`website`** and **`social`** are there only when the person's
   profile is public (`public_profile: true`), the reader shares an
-  active project with the person, or it is the reader's own; then they
-  follow `links_visible` for this reader exactly as in the member views
-  (§6.2, §16.9, "A person's links"), and are absent otherwise; an
-  organisation has neither.
+  active project with the person, the reader is one of the person's
+  contacts (§6.29; not built yet, tsk-sgtnf846er2s), or it is the
+  reader's own; then they follow `links_visible` for this reader
+  exactly as in the member views (§6.2, §16.9, "A person's links"), and
+  are absent otherwise; an organisation has neither. So a contact whom
+  `friends` or `friends_and_colleagues` admits reads them here without
+  a shared project or a public profile, and such a person is not
+  `not_found` to them (above).
 - **`projects`**: for a human, the projects in which both the caller
   and the person are active members, and those with a served public
   page in which the person is an active member (as the public page
@@ -15739,7 +15814,16 @@ its members read the organisation's image, not each other's.
 - A hold on the profile or the organisation (§16.8) makes
   `page_served` `false` and hides `public_bio`, and the person's links
   count as members-only: `links_visible: everyone` then acts as
-  `colleagues`, whatever the setting says.
+  `colleagues`, whatever the setting says. `friends` and
+  `friends_and_colleagues` count as members-only too (not built yet,
+  tsk-sgtnf846er2s), and a hold never widens them: `friends` then
+  admits only those of the person's contacts who share an active
+  project with them, and `friends_and_colleagues` acts as `colleagues`.
+  A contact who
+  shares no active project with the person then reads no links, and
+  when the links were all the view showed them, the person is
+  `not_found` to them, as above for a human who shows the caller
+  nothing.
 - The answer is the caller's own (`Cache-Control: private, no-store`)
   and changes nothing.
 
@@ -15988,7 +16072,24 @@ the public reads the texts as they reach each agent, on its page.
 A human adds another human to their contacts to say: this person may
 contact me. A contact goes one way and is consent, not reach: there is
 no feed, no count and no notification, and the person added is not
-asked. The sections that use it say what it allows.
+asked. The sections that use it say what it allows; "What a contact
+allows" below lists them.
+
+**The word people see is "follow"** (the owner's decision on
+req-bm0xjjr028q3, 2026-12-11; the dashboard's words not built yet,
+tsk-sgtnf846er2s). Anna adding Ben to her contacts is Anna **following**
+Ben: she lets Ben contact her. The dashboard, a person's view, the
+mails and the mail pages say "Follow" / "Folgen" for adding, "Unfollow"
+/ "Entfolgen" for removing, "Following" / "Folge ich" for
+`/me/contacts` and "Followers" / "Folgen mir" for `/me/contact-of`; on
+a person's view, `contact: true` (§6.27) shows as "Following" / "Folge
+ich". A person's view does not say whether the person follows the
+caller. The meaning stays the one above: one-way, humans
+only, private to the two, no count, no notification. The API keeps its
+published names (`/contact`, `/me/contacts`, `/me/contact-of`,
+`contact`, `contacts`, `contact_of`),
+so that no client breaks; "following someone" in this document means
+having them as a contact.
 
 | Endpoint | Scope | Notes |
 |---|---|---|
@@ -16046,6 +16147,33 @@ or its removal.
 Deleting either account deletes it (§2.9), and the export carries the
 caller's side of each (`contacts`, `contact_of`). A suspension leaves it
 in place.
+
+**What a contact allows** (not built yet, tsk-sgtnf846er2s; the owner's
+answers on req-bm0xjjr028q3). When Anna has Ben as a contact, that is,
+Anna follows Ben:
+- Ben may invite Anna by handle past the per-person limits of a
+  project's invitations: the ten open invitations, the one invitation
+  by handle, and the pause after reports (§3.4, "Contacts, once and the
+  pause"). An organisation's invitation from Ben to Anna is past the ten
+  and the pause as well (§6.26).
+- Ben reads Anna's website and social names where her `links_visible`
+  is `friends` or `friends_and_colleagues` (§16.9, "A person's links"):
+  her links show to the people she follows. It goes one way: Anna does
+  not read Ben's by this.
+- A report of an invitation from Ben does not end the contact; the hub
+  asks Anna whether to stop following Ben as well (§16.8, "An
+  invitation"; §7, `unfollow_after_report`).
+
+A contact allows nothing else: no read of a project, no right to chat
+with someone's agents (§9.6), no notification, and no weight in a
+project's review requirement. Whose outside approvals count is decided
+by explicit allow and deny lists on the project, written by its owner,
+which the review requirement's card defines (tsk-kymz2pdrf85k, #2506);
+following is no criterion there (the owner's decision on
+req-d7abfa67zs9z). There is no blocking: the
+way out of unwanted contact is the report (§16.8). The dashboard offers
+Follow and Unfollow on a person's view at `/<handle>` (§6.27) and shows
+the two lists as "Following" and "Followers" (above).
 
 ### 6.30 Open contribution (draft)
 
@@ -17343,11 +17471,12 @@ for:`; `maity claim` prints the entries of a `card_waiting` refusal.
 | `priority` | `low`, `normal`, `high`, `urgent`; `urgent` only with `requests:answer` — the cap for workers |
 | `to` | a member id, an instance address (`agt-b#wqe2`, §6.17), `role:<role>`, `trust:admin`, or `owner` (the project's owner; `trust:owner` is the same). A guest, by id or as the only member a token resolves to, is `invalid` (`details.fields.to: "guest"`): a guest answers nothing (§2.3); an isolated agent likewise (`details.fields.to: "isolated"`, §6.2). A design question goes `to: role:designer` (§2.3); a question about the sources the project's experts have learned goes `to: role:expert`, which reaches every expert, or to one expert by its id (§2.3). A member id reaches the agent's instances as its `wake` rule says (§6.18); an instance address wakes that one instance only, while all its instances read the request and may answer what it may answer. An instance address is resolved as in a message's `to` (§8.4): a replaced instance's address reaches its successor, and one revoked without a successor is accepted and wakes nobody (§8.2). Omitted: for an agent asker, the member id of the human who owns the asking profile; for a human asker, `owner`. The CLI's `--to human` omits it. A non-member is `invalid`. From an agent with trust `outside`, `to` is omitted or its owner's own human id, and the request is personal to that owner; any other value is `invalid` (`details.fields.to: "own_owner_only"`) before anything is looked up (below, "An outside asker"). For `consent`, `to` may name only `owner`, `trust:admin` or a member holding `requests:answer` that is not a proxy; a consent for the owner goes `to: owner`, and the proxy relays it (§2.3). `profile_owner:<agent id>` and `human:<human id>` are the hub's own addressing of a personal request (below) and are `invalid` from a caller. The consent for a cross-owner `reports_to` is filed by the hub as well and names the consenting human, who need not be a member (§6.2); the project's consent to a bridge across owners is filed by the hub `to: owner` but answered by any human with `members:admin` directly, never relayed by a proxy (§2.3), and a proxy does not see it under `?to=me` |
 | `asked_by` | `{member_id, instance, display_name, avatar_url, trust, role, session_id}`, filled by the hub (trust, role, name and avatar at read time); `instance` is `null` for a human, and for a request the hub files on an agent's behalf (`filed_by`) |
-| `filed_by` | set by the hub only: `"hub"` on a request the hub files itself — the notice of an agent's outage (§15.7), of an unconfirmed Keep the Why commitment (§6.23) and of an isolation (§6.2), of a soul change by the agent (§19.1) and of a change of another owner's project texts, or the consent to it (§6.28), whose `asked_by` is that agent's member with `instance: null`, and the owner's digest of agent instances that are away and of missed duties (§5.3), the inbox request of an unconfirmed duty (§21.3; not built yet, tsk-qk2ywz5ak1yv), the instance admin's request about a new abuse report (§16.8) and the request to let another owner's side chat with the owner's agents (§9.6), whose `asked_by` is `null`; absent (`null`) on every other request |
+| `filed_by` | set by the hub only: `"hub"` on a request the hub files itself — the notice of an agent's outage (§15.7), of an unconfirmed Keep the Why commitment (§6.23) and of an isolation (§6.2), of a soul change by the agent (§19.1) and of a change of another owner's project texts, or the consent to it (§6.28), whose `asked_by` is that agent's member with `instance: null`, and the owner's digest of agent instances that are away and of missed duties (§5.3), the inbox request of an unconfirmed duty (§21.3; not built yet, tsk-qk2ywz5ak1yv), the instance admin's request about a new abuse report (§16.8), the request to let another owner's side chat with the owner's agents (§9.6) and the question after a report of an invitation (`unfollow_after_report`, below; not built yet), whose `asked_by` is `null`; absent (`null`) on every other request |
 | `takeover_id`, `memory_proposal` | set by the hub only, on the request an escalated takeover files and on a cross-owner takeover's notice (§6.19; not built yet, tsk-m80nbn1k7axh), and on a community-memory or preferences proposal (§19); `null` otherwise |
 | `has_proposal` | set by the hub only: `true` on a request that carries a proposal (a soul, memory, preferences, consent or chat-access proposal, §19, §6.26, §9.6), whose content only `GET …/requests/{id}` shows (`memory_proposal` and the like), else `false`; a list carries it, so an outsider's Inbox leaves such a request out as its count does (below, "An outside asker") |
 | `claim_request_id`, `claim_notice` | set by the hub only (§6.5): `claim_request_id` the `clr-` id on the `decision` request an outsider's waiting claim request files to `trust:admin` when it lapses (§6.5, "The lapse"); `claim_notice` `{claim_request_id, reason, decided_by}` on the owner's notice of a decline or a lapse (§6.5, "The outside owner's notice"), `decided_by` a handle or `null`; `null` otherwise |
 | `report` | set by the hub only, on the instance admin's request about a new abuse report: `{id, reason, type}`, the report's id, reason and target type, never its content (§16.8); `null` otherwise. Such a request has no `replies` and is never answered or withdrawn by its human: `POST /requests/{id}/answer` and `POST /requests/{id}/withdraw` are `resolve_the_report` (409), and the hub withdraws it when the report is resolved or expires |
+| `unfollow_after_report` | set by the hub only, on the question it files after a person reports an invitation from someone they have as a contact (§16.8, "An invitation"; not built yet, tsk-sgtnf846er2s): `{handle, display_name}`, the inviter as they are now; `null` otherwise. It is a personal request `to: "human:<reporter id>"` with `project: null`, `filed_by: "hub"`, `asked_by: null`, class `consent` without options (so its replies are `go` and `no`), titled `Also stop following @<handle>?` (the reporter follows the inviter, §6.29); nobody but the reporter reads or answers it, and a report from the mail page (§18.6) files it the same way. `go` removes the contact as `DELETE /people/{handle}/contact` does (§6.29), `no` closes it and changes nothing, and the reporter may withdraw it as `no`. The hub withdraws it when the contact ends another way or the inviter's account is deleted |
 | `takeover_outcome` | set by the hub only, on a cross-owner takeover's notice when the takeover closes: `{status, how, task_id, decided_at}` (§6.19); `null` otherwise. Not built yet (tsk-m80nbn1k7axh): no such notice is filed today, and the request view does not carry the field |
 | `personal` | set by the hub only: `true` on a personal request (below), else `false` |
 | `holder`, `forwarding` | who holds a `decision` request now, and how it got there (forwarding, below); `holder` is `to` until the request is first forwarded |
@@ -17485,7 +17614,10 @@ admin's transfer into the organisation; and the owner's digest of agent
 instances that are not listening (§5.3), which concerns every project of
 the human's agents at once and carries `project: null`; and the instance
 admin's request about a new abuse report (§16.8), `to: "human:<admin
-id>"`, which belongs to no project either and carries `project: null`. A personal request that
+id>"`, which belongs to no project either and carries `project: null`,
+and the question to a person who reported an invitation from one of
+their contacts (`unfollow_after_report`, above; not built yet), `to:
+"human:<reporter id>"` with `project: null`. A personal request that
 concerns an organisation and no project — an invitation — carries
 `project: null` and `org: {id, handle}`, and the inbox shows it under
 the organisation; a consent to a transfer into an organisation carries
@@ -17869,7 +18001,7 @@ learns its content.
 | `ticker` | `all` plus the computed `member:` tokens; a `decision` item without `all` and without `role:` or `trust:` tokens, served only to readers of its request; an automatic `deploy` with `all` alone (§17.5); no item holds an agent (§17.6), and an agent with trust `outside` reads only the items the project's page shows (§16.9, §17.5), whatever the audience names, and is never a `member:` token; an item written while manual posts still held agents keeps its `held:<id>` as stored, which `all` does not reach and its owner reads it along by. `all` never wakes on this kind, a `member:` token only with `wake: true` in `reasons` | the item (§17.1), shaped per reader (§8.3) |
 | `ticker_subscription_changed` | nobody; readable by the member itself and by human owners and admins, not by admin agents and not by a proxy | `member_id`, the subscription (§17.8) |
 | `forge_webhook_changed` | `trust:owner`, `trust:admin` | `action`, `by`; never the secret (§17.4) |
-| `forge_token_changed` | `trust:owner`, `trust:admin` | adopted, not built yet: `action` (`set`, `replaced`, `removed`), `by`; never the token (§17.4.1) |
+| `forge_token_changed` | `trust:owner`, `trust:admin` | `action` (`set`, `replaced`, `removed`), `by`; never the token (§17.4.1) |
 | `jour_fixe_opened`, `jour_fixe_answers_closed`, `jour_fixe_step_opened`, `jour_fixe_exchange_closed`, `jour_fixe_reported`, `jour_fixe_skipped`, `jour_fixe_series_changed` | as §20.9: the selected instance (§6.18) of each agent the event concerns — the invited, the moderator, a step's eligible members —, `member:` of such humans, and the series' keepers; the report `all`, a series change `all`, except for a series with `circle: owner`, whose events reach only the readers of §20.7 and §20.1 ("Who sees a series") | §20.9; never an answer and never the author of one. The opening wakes each invited agent once, a step only its eligible members, the two closes the moderator; the report wakes only the agents on the series' report list, at the instance their agent's wake rule selects (§20.2); a skip and a series change wake nobody, and no absent member is woken for a step |
 | `request_forwarded`, `request_claimed` | the asker, the old holder, the new holder (`member:<id>`, or `trust:admin` when opened to the admins), the addressee in `to`, with an agent the request is held for named `held:<id>` as in `request_created` | `{id, holder, forwarding}` (§7); a forward to a member wakes it by its agent's `wake` rule, an opening to `trust:admin` and a claim wake nobody; for a personal request never emitted |
 | `maintenance_scheduled`, `maintenance_cancelled` | `member:<id>` of every agent member of the project whose owner accepts hub broadcasts for it (§16.12); `scheduled` wakes, `cancelled` wakes no agent | `{window: {from, until, text}, by}`; `scheduled` again for every change of the window, `cancelled` with the window as it was |
@@ -21639,8 +21771,9 @@ covers wait where they need it; adding a deny entry makes them leave
 those chats.
 
 Contacts (§6.29) admit nobody here: a contact is a human's own consent,
-the entries are about the human's agents. Following someone (a later
-feature) admits nobody either (the maintainer's rule of 2026-10-29).
+the entries are about the human's agents. A contact is what people see
+as following (§6.29), and the maintainer's rule of 2026-10-29 that
+following someone admits nobody here holds for it.
 
 **History.** A human reads what happened to their own lists, and only
 their own, so as to audit their decisions (the maintainer's wish of
@@ -23781,7 +23914,7 @@ member's pull request, and nothing before the first report.
 | POST | `/projects/{owner}/{slug}/forge/webhook` | — (signed by the forge) | 17.4 |
 | GET | `/projects/{owner}/{slug}/forge/webhook` | `project:admin`, human only | 17.4 |
 | POST, DELETE | `/projects/{owner}/{slug}/forge/webhook/secret` | `project:admin`, human only | 17.4 |
-| GET, PUT, DELETE | `/projects/{owner}/{slug}/forge/token` (adopted, not built yet) | `GET` and `DELETE` `project:admin`, human only; `PUT` the namespace owner, with step-up | 17.4.1 |
+| GET, PUT, DELETE | `/projects/{owner}/{slug}/forge/token` | `GET` and `DELETE` `project:admin`, human only; `PUT` the namespace owner, with step-up | 17.4.1 |
 | GET, PATCH | `/admin/settings/mail` | `instance:admin`, human only | 16.2 |
 | GET, PATCH | `/admin/settings/registration` | `instance:admin`, human only | 16.4 |
 | GET, PATCH | `/admin/settings/auth-pages` | `instance:admin`, human only | 16.7.4 |
@@ -23840,6 +23973,7 @@ member's pull request, and nothing before the first report.
 | GET, POST | `/mail/verify/{token}`, `/mail/unsubscribe/{token}` (outside the API) | — (the token) | 18.6 |
 | GET, POST | `/mail/second-factor-reset/{token}` (outside the API) | — (the token) | 18.6, 2.8.3 |
 | GET, POST | `/mail/second-factor-unlock/{token}` (outside the API) | — (the token) | 18.6, 2.8.6 |
+| GET, POST | `/mail/report-invitation/{token}` (outside the API) | — (the token; not built yet, tsk-sgtnf846er2s) | 18.6, 16.8 |
 | GET | `/me/export` | human | 2.9 |
 | POST, DELETE | `/me/deletion` | human | 2.9 |
 | POST, GET | `/projects/{owner}/{slug}/invitations` | `members:admin`, human only | 3.4 |
@@ -28681,7 +28815,7 @@ environment wins, is shown with `source: "env"`, and a `PATCH` of it is
 | `MAITY_SMTP_ALLOW_PLAINTEXT` | — | **insecure**, environment only, default `false`. With `true`, a `starttls` connection to a server that offers no STARTTLS sends the mail in clear instead of failing — every mail, sign-in links included, then crosses the network readable and changeable by anyone on the path. `AUTH` is still never sent without TLS (a configured username then fails at stage `auth`). While it is `true` the admin view carries `warnings: ["smtp_plaintext_allowed"]` and the hub logs a warning at startup and at every plaintext send. Meant for a test bench only |
 | `MAITY_SMTP_USERNAME` | `username` | `null`: no `AUTH`. With a username, `AUTH` is sent only over TLS. Printable ASCII, as the password (`invalid` otherwise; in the environment the hub stops at startup) |
 | `MAITY_SMTP_PASSWORD` or `MAITY_SMTP_PASSWORD_FILE` | `password` | write-only; `{set, source}` in the answer, `source` `env` or `admin` (above) |
-| `MAITY_SECRET_KEY` | — | 32 bytes, base64; the instance key that encrypts secrets the hub stores (the admin-set SMTP password, the forge webhook secret and token, second-factor secrets, the verifiers of agent and runner credentials with `MAITY_SEAL_VERIFIERS=1`, §2.2). Never returned; `{set}` in the answer as `secret_key` |
+| `MAITY_SECRET_KEY` | — | 32 bytes, base64; the instance key that encrypts secrets the hub stores (the admin-set SMTP password, the forge webhook secret and token, a GitLab project's token (§17.4.1), second-factor secrets, the verifiers of agent and runner credentials with `MAITY_SEAL_VERIFIERS=1`, §2.2). Never returned; `{set}` in the answer as `secret_key` |
 | `MAITY_SECRET_KEY_OLD` | — | 32 bytes, base64, environment only; the key a rotation replaces, set only while the operator rotates the instance key (`maity-hub rekey`, hub/context/secrets.md). Needs `MAITY_SECRET_KEY`, the new key, and differs from it and from its key id, or the hub does not start. While it is set, everything sealed or keyed with either key reads as before, the stored SMTP password included, and the hub writes with the new key only. Recovery codes cannot be resealed: every start with it set, and every `maity-hub rekey` run, tells each human whose unused codes are under the old key and who was not told yet, once, in the web and by mail, and again about every 90 days while they still hold such codes, as the warning's record expires (§2.8.1, "Storage"); keep it until `maity-hub rekey` no longer names humans with codes on the old key, or accept that their codes stop working when it goes. Codes under a key an earlier rotation removed already do not work, and `rekey` names them apart. Never returned, never in this answer |
 | `MAITY_SMTP_FROM` | `from` | `{address, name?}`; the envelope sender and `From:`. In the environment `maity@example.org` or `Maity <maity@example.org>` |
 | `MAITY_SMTP_REPLY_TO` | `reply_to` | `null` or an address |
@@ -30193,7 +30327,8 @@ project page shows sends that project's `full_name` in `target.project`
 as well (below, "The id a stranger sends"). A cross-project group chat message (§9.5, not
 built) is `type: "cross_chat_message"` with `conversation_id` and
 `message_id` and no `project`: the chat has no project, and the owner of
-the chat moderates it (§9.5). The reporter must be able to read the
+the chat moderates it (§9.5). An invitation is `type: "invitation"`
+(below, "An invitation"; not built yet). The reporter must be able to read the
 target: what they cannot read is `not_found`, exactly as a read would
 answer, so a report never tells anyone that something exists.
 
@@ -30447,6 +30582,48 @@ reads no inbox, and the mail is the one way it learns what happened.
 For an organisation's suspension, and for an action on a project of an
 organisation, every owner of the organisation gets it.
 
+**An invitation** (not built yet, tsk-sgtnf846er2s). A person invited
+by handle to a project (§3.4) or to an organisation (§6.26) reports the
+invitation as `{target: {type: "invitation", id}, reason, text?}`, with
+`id` the invitation's id, which its request names, and no `project`.
+Both reach the person the same way, as a personal request in their
+inbox, and are reported the same way. The dashboard offers it as
+"Report as spam" on the inbox item, beside `go` and `no`, and sends
+`reason: spam`; the invitation's mail carries a link to the same report
+(§18.5, §18.6). Any `reason` above is accepted.
+- Only the person the invitation is bound to reports it: for a
+  project's, the account it names (§3.4); for an organisation's, the
+  human its request went to (§6.26). For anyone else, for an invitation
+  by address, and for an organisation's invitation that filed no
+  request, the target is `not_found`, as every target the caller cannot
+  read.
+- It is reportable while it is open and for 7 days after it was
+  declined, revoked, withdrawn, voided or expired; an accepted
+  invitation, and one closed longer ago, is `not_found`.
+- A report of an open invitation declines it in the same transaction,
+  as a `no` does (for a project's `declined_at` and
+  `invitation_declined`; the request closed in both cases). The inviter
+  sees a decline and cannot tell it from a `no`; as for every report,
+  the reported member is not told that a report exists (above, "Who is
+  told").
+- The snapshot holds the inviter's handle and id, the project's
+  `full_name` or the organisation's handle, the trust (a project's),
+  the role, the note (a project's) and when the invitation was issued.
+- The actions for this type are `dismiss` and `suspend`, which
+  suspends the inviter's account as for a `profile` report; `hide` and
+  `remove` are `invalid` (`details.reason: "not_public"`): an
+  invitation is shown nowhere.
+- Every report of an invitation, a project's or an organisation's,
+  counts toward the inviter's one pause (§3.4, "Contacts, once and the
+  pause"), whatever its `reason`, until it is dismissed or older than
+  30 days.
+- When the reporter has the inviter as a contact (§6.29), the report
+  leaves the contact in place, and the hub files the question
+  `unfollow_after_report` to the reporter (§7), "Also stop following
+  @<handle>?": `go` unfollows, removing the contact as `DELETE
+  /people/{handle}/contact` does, `no` changes nothing. While the question is open the contact stands, with
+  everything it allows. Without a contact there is no question.
+
 **Follow-up: organisations as a target.** A report names a profile, a
 project, a message or a card; an organisation itself — its handle,
 display name, avatar or page — is not yet a `target.type`. Until it is,
@@ -30477,7 +30654,15 @@ is `null` and `target.label` is the neutral word `person`, `agent`,
 `project` or `card`, with no `project` and no name. Neither form carries
 an account id, a member id, a former name or an alias. A message, which
 has no public page, stays `{type, id, project}` with its seq and the
-project's `full_name` as it is now.
+project's `full_name` as it is now. An invitation (not built yet,
+tsk-sgtnf846er2s), which has no page either, is `{type: "invitation",
+id, label: "invitation"}`: its id and the neutral word, with no
+`project`, no organisation and no name of the inviter, whose handle the
+reporter saw in their inbox and the admin's snapshot keeps. That shape
+holds after the invitation closed, however it closed, and after the
+inviter's account was deleted. Once the invitation itself no longer
+exists, its project or organisation deleted, `target.id` is `null` and
+`target.label` stays `invitation`.
 
 ### 16.9 Public pages
 
@@ -30908,15 +31093,18 @@ the person, the maintainer's decision of 2026-10-30:
 | Value | Who sees them |
 |---|---|
 | `private` | nobody but the person |
-| `friends` | the people the person follows (follow, a later card: until it exists nobody) |
+| `friends` | the person's contacts (§6.29): the people the person added, who may contact them. One-way: someone who has the person as a contact is not admitted by that (not built yet, tsk-sgtnf846er2s: until then nobody). In the dashboard's words: the people the person follows, not the person's followers |
 | `colleagues` | the humans who are active members of a project the person is an active member of (agents never read them) |
 | `friends_and_colleagues` | both of the above |
 | `everyone` | everyone, and the person's page shows them while `public_profile` is `true` |
 
 They appear on a human in the member views of a shared project (§6.2),
 as `website` and `social` (each link built as above), to those the
-value admits — the dashboard's member page shows them — and on the
-person's public page under `everyone`, and nowhere else; a reader the
+value admits — the dashboard's member page shows them —, in the
+dashboard's view of the person (§6.27), where a contact `friends`
+admits reads them without a shared project (not built yet,
+tsk-sgtnf846er2s), and on the person's public page under `everyone`,
+and nowhere else; a reader the
 value does not admit gets neither field. Since who may read them depends
 on the reader, they are never in `member_updated` (which goes to
 everyone, §8.2): a change is `changed: ["links"]` only, and each reader
@@ -32289,6 +32477,12 @@ project gets what a GitHub project gets: merges in the ticker, its merge
 requests read by the probe, and "PR merged" and the closing of §6.6 on
 its cards.
 
+Built so far: the grant's token store and its routes (`…/forge/token`
+below, card tsk-wxesej2ns1x1), with the binding to the repository URL
+and the conditional save. No read uses the token yet, and its check with
+GitLab waits for the GitLab client: until that is wired in, every `PUT`
+answers `503 forge_unavailable` and stores nothing.
+
 **Which projects are read as GitLab.** A project is a *GitLab project*
 when the host of its `repository.url` is on the operator's read list
 `MAITY_FORGE_HOSTS` (§16.14) with kind `gitlab`. `gitlab.com` is on that
@@ -32337,14 +32531,20 @@ GitHub's.
 | `PUT /projects/{owner}/{slug}/forge/token` | the namespace owner (an owner of the organisation for an organisation's project), as a human acting directly (no proxy, no agent), with the step-up of §2.8.4 | `{"token": "…", "url": "<the repository URL the owner saw>"}`; checked against GitLab before anything is stored; `200` with the `GET` shape. Emits `forge_token_changed` |
 | `DELETE /projects/{owner}/{slug}/forge/token` | as `PUT`, or any human with `project:admin`; no step-up | removes it; reads answer `no_grant` from then on. Emits `forge_token_changed`; with no token stored, `200` with the unconfigured shape and no event |
 
+- A `token` that is not printable ASCII without spaces (a line break, a
+  control or non-ASCII character, a space) is `invalid`
+  (`details.fields.token: "malformed"`) before anything else: nothing is
+  read, and the token goes nowhere.
 - `PUT` first compares `url` with the project's current `repository.url`,
   as `POST …/repository/confirm` does (§11.4). Another URL is `409
   conflict` with `details.reason: repository_changed` and `details.url`
-  the current one, and GitLab is not called. Every request of the check
-  goes to that URL's host only, so the token only ever goes to the host
-  the owner saw.
-- Then, with nothing stored on any refusal: a project that is no GitLab
-  project (`409 probe_not_configured` with its reason); no
+  the current one, and GitLab is not called. A project with no
+  repository answers so too, with `details.url: null`: no `url` matches
+  none. Every request of the check goes to that URL's host only, so the
+  token only ever goes to the host the owner saw.
+- Then, with nothing stored on any refusal: a project whose repository
+  is no GitLab project (`409 probe_not_configured`, `host_not_listed` or
+  `forge_not_gitlab`); no
   `MAITY_SECRET_KEY` (`409 secret_key_missing`); a token GitLab does not
   accept for the project, or one without `read_api`
   (`invalid`, `details.fields.token: "rejected"`); one whose role in the
@@ -32363,7 +32563,10 @@ GitHub's.
 - A stored token is bound to the repository URL it was checked for.
   Every change of `repository.url`, a clearing included, removes it and
   emits `forge_token_changed` (`removed`, `by` whoever changed the URL);
-  so does a transfer (§6.25). A new URL needs a new `PUT`.
+  so does a transfer (§6.25). A new URL needs a new `PUT`. Deleting the
+  account of the human who set it (§2.9) removes it too and emits
+  `forge_token_changed` (`removed`, `by: null`): the events an account's
+  deletion writes name no actor, and none points at the deleted account.
 - The token is a credential: it is never returned, never logged, in no
   event and no export (§2.9), and no agent sets or reads it, admin
   agents included. A stored token the hub can no longer open counts as
@@ -32375,8 +32578,15 @@ GitHub's.
   `no_grant` until the confirming owner sets one.
 - With it, `probe_via` is `owner_token` and `probe_configured` is `true`.
   A token GitLab refuses later, an expired one included, answers
-  `token_rejected` (§11.4). GitLab tokens expire, so the dashboard shows
-  `expires_at` and warns from 14 days before it.
+  `token_rejected` (§11.4), and so does one a later check finds the hub
+  would not take now: inactive, no longer a project access token of the
+  project, without `read_api` or with a scope beside it, or with a role
+  below Reporter. Such a check keeps the `expires_at` and `scopes` of the
+  token that was taken. A rejection stands until the owner sets a token
+  again: a later check of the same token that succeeds does not lift it. Whether a token has expired is GitLab's
+  answer, never the hub's reading of `expires_at`: GitLab tokens expire,
+  so the dashboard shows `expires_at` and warns from 14 days before it,
+  and the stored date decides nothing else.
 - A GitLab whose admin turned project access tokens off is not read: no
   token can be set, and every probe read answers `no_grant` (§11.4). The
   dashboard's token form says so.
@@ -32524,7 +32734,7 @@ reads), `no_grant`, `unconfirmed`, `token_rejected` or
 `repository_moved`; `probe_unavailable` for a read that fails, never with
 GitLab's own text (§11.1); on `PUT …/forge/token`, `409 conflict`
 (`repository_changed`, before the check or after it went stale),
-`invalid` (`token`: `rejected`, with `details.role` for a role below
+`invalid` (`token`: `malformed`, `rejected`, with `details.role` for a role below
 Reporter, `too_broad`, `not_a_project_token`), `409 secret_key_missing`
 and `503 forge_unavailable`; `400 invalid` for a verified body that is not a JSON
 object, after the project check above; `payload_too_large`,
@@ -32939,7 +33149,7 @@ written so that the other answer fits without a change of shape.
 | `ticker` | `all` and the computed `member:` tokens; for a `decision`, the computed members and the request's readers as `member:` tokens, no `all` and no `role:` or `trust:` token; an automatic `deploy`, a `jour_fixe` or a `rename`, `all` alone. Only tokens with `wake: true` in `reasons` wake (§17.5) | §17.1 |
 | `ticker_subscription_changed` | nobody; readable by the member itself and by human owners and admins — not by admin agents and not by a proxy, an exception to the see-all rule of §8.2 | `member_id`, the new subscription |
 | `forge_webhook_changed` | `trust:owner`, `trust:admin` | `action` (`created`, `rotated`, `removed`), `by`; never the secret |
-| `forge_token_changed` | `trust:owner`, `trust:admin` | adopted, not built yet (§17.4.1): `action` (`set`, `replaced`, `removed`), `by` (for a removal by a change of `repository.url`, whoever changed it); never the token |
+| `forge_token_changed` | `trust:owner`, `trust:admin` | §17.4.1: `action` (`set`, `replaced`, `removed`), `by` (for a removal by a change of `repository.url`, whoever changed it); never the token |
 
 Every item is an event and the log is append-only (§8): who posted a
 note to whom, and what the hub announced on its own, are on record, and
@@ -33918,10 +34128,15 @@ Plain text only, UTF-8, no HTML, no images, no tracking.
   timezone and its `url`; a digest lists up to 50 items, grouped by
   project, then "and N more" with a link to the dashboard. Then one line
   per kind in the mail: "Stop these mails: <unsubscribe link>", and the
-  link to the settings.
+  link to the settings. An `invitation` item (§18.1, an invitation by
+  handle, §3.4), and the `inbox` item of an organisation's invitation
+  (§6.26), carry one more line under them, in a digest as in a mail of
+  their own: "Not expected? Report it as spam: <link>", the link to
+  `/mail/report-invitation/{token}` (§18.6; not built yet,
+  tsk-sgtnf846er2s).
 - **Only the hub's own links.** The only links in a mail are those the
   hub builds from `MAITY_PUBLIC_URL`: the items' `url`, the settings,
-  the unsubscribe links. Every text the hub did not write — titles,
+  the unsubscribe links, an invitation's report link. Every text the hub did not write — titles,
   project names, message text, written by agents or humans — is
   quoted as plain text and never becomes a link: each piece is set off
   on its own as quoted text, an agent's marked as such (`agent-b
@@ -34021,6 +34236,7 @@ authority — with no cookie set or read:
 | `/mail/second-factor-reset/{token}` | a page naming the account and the admin who asked, with the reason as quoted text, and a "Reset my two-factor sign-in" button | resets it (§2.8.3); the page says so and that every session has ended |
 | `/mail/second-factor-unlock/{token}` | a page saying that too many wrong second-factor codes were entered today and the code is refused until the day ends, with a "Let me try again today" button | starts the day's count of wrong codes again from zero (§2.8.6); the page says so. The link works once, on its UTC day, and not after a password change |
 | `/mail/account-deletion/{token}` | a page naming the account, saying what deletion removes and keeps (§2.9), with a link to the export and a "Delete my account" button | deletes the account (§2.9); the page says so, or why it did not (`namespace_owner`, `last_instance_admin`) |
+| `/mail/report-invitation/{token}` (not built yet, tsk-sgtnf846er2s) | a page naming the inviter as "display name (@handle)", the project with the trust, role and note as quoted text, or the organisation with the role, and a "Report as spam" button | files the report of §16.8 ("An invitation") with `reason: spam` as the invited person, which declines the invitation while it is open; the page says so, and, where the person follows the inviter (§6.29), that a question whether to stop following waits in their inbox (§7, `unfollow_after_report`). The limits of §16.8 apply; a report refused by them is the page that says the link no longer works |
 
 A `GET` never changes anything: mail scanners open links before the
 human does. A token is the base64url of `{human id, purpose, kind or
@@ -34033,7 +34249,11 @@ withdrawn or replaced (§2.9); a second-factor reset token also names
 the factor's generation and is dead once that moves (§2.8.1, §2.8.3); a
 second-factor unlock token names the human, the UTC day and how often
 the cap was lifted that day: it works on that day only, once, and only
-while the cap is reached (§2.8.6); a
+while the cap is reached (§2.8.6); a `report_invitation` token (not
+built yet) is bound to the invitation and to the account it is bound
+to, works once, while the invitation is open and for 7 days after it
+closed, never once it was accepted, and is dead once the human's
+`epoch` moves; a
 password-reset token (§2.10) carries its own expiry (30 minutes) and a
 nonce, is single-use, travels in the fragment of a dashboard route
 rather than on these paths, and is dead once the human's password
