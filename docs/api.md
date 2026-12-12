@@ -4948,6 +4948,13 @@ unlinking (§2.11.5), and the identities in the export (§2.11.6). Until
 the sign-up is built, the callback for an identity no account has
 answers step 1's or step 2's page (§2.11.3) and stores nothing.
 
+Part 2 (card tsk-wycwxdrk1y0q) is built in two steps, as the lead split
+it: **2a**, steps 2 to 4 of §2.11.3, the sign-up draft and the
+`allowlist` and `closed` path; **2b**, the `open` path and unconfirmed
+accounts (§2.11.4). The `open` path stays unreachable until 2b is in.
+Seven points the sections leave open are proposed in §2.11.9 and wait
+for the owner's decision.
+
 A human may sign up and sign in with an account at a **sign-in
 provider**: github.com or gitlab.com. Self-hosted GitLab is deferred to
 a later change. A provider is an extra way in beside the password, the
@@ -5706,6 +5713,105 @@ or a session, and an agent's credential is never linked to an identity.
 What the hub cannot do is tell an agent that drives a browser signed in
 at the provider from the human; §2.3 states that limit, and good
 standing (§2.11.3) is the hub's answer to it.
+
+#### 2.11.9 Part 2: the open points, proposed
+
+**Proposed, not decided, not built** (card tsk-wycwxdrk1y0q). Each rule
+below waits for the owner's decision. Until then the sections it names
+read as they stand. Each rule names the existing rule it follows.
+
+1. **The callback's status for steps 1 to 3** (§2.11.3). Steps 1 and 2
+   answer `404 not_found`, as part 1 builds them. Step 3 answers `409
+   conflict` with `details.reason: address_has_account`, and §1.3's row
+   for that reason names the callback too. *Follows:* the `POST` that
+   loses the race under `open` shows step 3's text with that status
+   (§2.11.3); one page keeps one status wherever it appears.
+2. **`POST /auth/oauth/signup` under `allowlist` and `closed`, and for a
+   blocked address under any mode** (§2.11.3). `202 {"expires_in":
+   86400}`, the same in every case; the draft is used and `maity_signup`
+   is cleared. Field errors (`invalid`) and the per-source limit (`429`)
+   answer before it, as they do now. *Follows:* `POST /auth/register`
+   (§2.7.1, step 2), whose background step 3 this path runs; the page
+   shows the text §2.11.3 gives.
+3. **A limit for `GET /auth/oauth/signup`** (§2.11.7). 10 per minute per
+   source address, in a bucket of its own. *Follows:* the callback's row,
+   the other unauthenticated read of this section. Not the login bucket:
+   loading the page again is no sign-in attempt. The other option, no
+   limit of its own, as `GET /auth/session` names none, is not
+   recommended: this read has
+   no session and answers on a cookie alone.
+4. **Drafts, a provider turned off, and a new `start`** (§2.11.1,
+   §2.11.2).
+   - Turning a provider off voids its sign-up drafts at once, as it
+     voids its flows. `GET` and `POST /auth/oauth/signup` then answer
+     `not_found`, as for any dead draft. *Follows:* §2.11.1, "Turning a
+     provider off voids its open flows at once".
+   - A pending registration made from that provider (§2.11.3) stays. Its
+     completion makes the account without the link; the human links the
+     identity under §2.11.5 once the provider is on again. *Follows:*
+     turning a provider off stops new ways in and keeps what exists
+     (§2.11.1), and a completion would add one. The other option, voiding
+     the pending registration, is not recommended: its address and
+     password are proved by the hub's own mail, not by the provider.
+   - A new `start` voids this browser's draft and clears `maity_signup`.
+     *Follows:* "one flow per browser, and a new `start` replaces it"
+     (§2.11.2).
+5. **The handle suggestion** (§2.11.3). `handle_suggestion` is the login
+   name in lower case when that fits the syntax of §2.7.4 and none of its
+   fixed reservations (§16.11's first segments and product words, five
+   characters or fewer, the operator's instance-token names of §11.4);
+   otherwise `null`, and the field starts empty. The suggestion looks at
+   no account, organisation or alias. A taken handle is the `POST`'s
+   field error, as at §2.7.4's completion; nothing is numbered or
+   appended. Lower case only in the suggestion: both providers compare
+   login names without case, and what the human types is never changed
+   (§2.7.1). *Follows:* §2.7.4, where whether a handle is taken is the
+   completion's answer. The other option, a free variant such as
+   `ada-2`, is not recommended: it needs a lookup at every page view and
+   offers a name the human did not choose.
+6. **The reminder mail, and the pages' words** (§2.11.4). The contract
+   gives the English words, and each catalog translates them, as for
+   every mail and page of this chapter (§2.6.3, §2.7.1, §2.10); it names
+   no catalog keys. Step 3's page and the `allowlist` page have their
+   words in §2.11.3 already. The reminder follows the confirmation mail
+   of §2.11.4: its language, §18.5's headers without the unsubscribe
+   part, and the registration budget. Subject `[Maity] Confirm your
+   address within 24 hours`. Body:
+   - a new link and code, as the confirmation mail carries them; the
+     earlier ones are void, as a resend voids them. The reminder does not
+     count against the account's 3 a day;
+   - the deadline, in the account's time zone (§18.4), else in UTC;
+   - "If the address is not confirmed by then, the account and
+     everything in it is deleted";
+   - "If you did not create a Maity account, ignore this mail".
+
+   Nothing else: no handle, display name or project, as §18.4's
+   verification mail carries none, since it goes to an address nobody
+   has confirmed yet. *Follows:* §2.7.1 step 4 and §2.10 for the form;
+   §2.11.4 already counts the reminder among the mails that make a link
+   and a code.
+7. **What voids an unconfirmed address, and the hourly count** (§2.11.4,
+   §16.4).
+   - Every write that makes the address verified on another account
+     voids it, in that write's transaction, under the per-address lock of
+     §2.7.1. Today these are: a registration's completion (§2.7.1), a
+     provider's pending registration included (§2.11.3); the address
+     verification of §18.4 (the link of §18.6 and `POST
+     /me/notification-settings/email/verify`); another unconfirmed
+     account's confirm, by `POST /me/address-confirmation/confirm` or by
+     the mail factor's verify that confirms (§2.11.3); and `maity-hub
+     owner create` with `--email` (§2.1). A later path that writes a
+     verified address joins the list. The mail factor's verify for a
+     confirmed account (§2.8.8), a sign-in link (§2.6.3) and a password
+     reset (§2.10) verify no address and void nothing. *Follows:* §18.4,
+     "One account per address", which names the writers that take the
+     lock.
+   - `max_new_accounts_per_hour` counts the accounts made in the hour.
+     An account deleted later (expiry, its own deletion, a rejection)
+     gives no place back. *Follows:* §16.4 ("accounts completed per
+     hour") and §2.7.3's row, which count what was made, not what
+     exists. An expiry falls 7 days after the account was made, outside
+     its hour in any case.
 
 ## 3. Join
 
