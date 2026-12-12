@@ -4952,7 +4952,7 @@ Part 2 (card tsk-wycwxdrk1y0q) is built in two steps, as the lead split
 it: **2a**, steps 2 to 4 of §2.11.3, the sign-up draft and the
 `allowlist` and `closed` path; **2b**, the `open` path and unconfirmed
 accounts (§2.11.4). The `open` path stays unreachable until 2b is in.
-Seven points the sections leave open are proposed in §2.11.9 and wait
+Nine points the sections leave open are proposed in §2.11.9 and wait
 for the owner's decision.
 
 A human may sign up and sign in with an account at a **sign-in
@@ -5812,6 +5812,29 @@ read as they stand. Each rule names the existing rule it follows.
      hour") and §2.7.3's row, which count what was made, not what
      exists. An expiry falls 7 days after the account was made, outside
      its hour in any case.
+8. **The handle under `allowlist` and `closed`** (§2.11.3). There
+   `POST /auth/oauth/signup` checks only the handle's syntax and the
+   fixed reservations of §2.7.4. Whether the handle is taken is decided
+   at completion, where §2.11.3 already asks for it again if it was taken
+   meanwhile. Under `open` the account is made at once, so the `POST`
+   checks a taken handle there as now. *Follows:* §2.7.4 and §2.7.1,
+   where a taken handle is the completion page's error.
+9. **How long a draft lives** (§2.11.3, §2.11.6). An option for the
+   owner, in two parts that may be taken together:
+   - the draft and `maity_signup` live 10 minutes instead of 30, the
+     same as a flow (§2.11.2);
+   - when the browser's session ends by `POST /auth/logout` (§2.1), its
+     answer also clears `maity_signup` (with that cookie's path), so the
+     draft can no longer be used and is deleted at its expiry.
+
+   *Recommended:* both. A draft should not outlive the visit that made
+   it; 10 minutes leave room to fill in four fields, and a human who
+   runs out starts again from the login page.
+
+**An accepted limit.** An unconfirmed account (§2.11.4) whose provider
+is turned off cannot sign in once its sessions have ended, since its
+password signs in only after the address is verified, and it expires
+at its deadline.
 
 ## 3. Join
 
