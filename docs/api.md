@@ -33402,11 +33402,11 @@ grant again before every request whatever the intake decided.
 Built so far: the dashboard's part (card tsk-vffy49mqysw6), below: the
 token form with `expires_at` and its warning, the webhook view's GitLab
 steps with the admin's step and `last_result: not_read`, and the
-operator guide with the known limits. The merge request reads (card
+operator guide with the known limits. Its texts (card tsk-4gdvkw9pksyn)
+say what the hub reads with the token, the merge request reads (card
 tsk-cwg5rt6v672y), the card links (card tsk-3bfcfxv2bbbx), and the merge
-scan and the deploy read (card tsk-qqrdw7v42fzb) are built in the hub;
-the dashboard's texts still mark the merges in the ticker and the deploys
-as not built yet until they are updated.
+scan and the deploy read (card tsk-qqrdw7v42fzb), and what a delivery has
+it do, as the event table below says.
 
 **Which projects are read as GitLab.** A project is a *GitLab project*
 when the host of its `repository.url` is on the operator's read list

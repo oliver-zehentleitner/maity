@@ -111,13 +111,13 @@ window.Maity = window.Maity || {};
   const resultOf = (r) => (Object.hasOwn(LAST_RESULT, r) ? LAST_RESULT[r]() : String(r));
 
   // The steps at GitLab (§17.4.1, "Registering the webhook"): the secret as the Secret token, the
-  // two triggers, and the admin's step for a hub on a local or private address. What the
-  // deliveries would trigger is not built yet, and the panel says so rather than promise it.
+  // two triggers, and the admin's step for a hub on a local or private address; then what a
+  // delivery has the hub do (the event table), deploys reaching the ticker through it alone.
   function gitlabHelp() {
     return h("div", { class: "webhook-gitlab" },
       h("p", { class: "hint" }, M.t("webhook.gitlab.steps")),
       h("p", { class: "hint" }, M.t("webhook.gitlab.admin_step")),
-      h("p", { class: "muted" }, M.t("webhook.gitlab.not_built")));
+      h("p", { class: "hint" }, M.t("webhook.gitlab.reads")));
   }
 
   // The forge's webhook (§17.4): set or not, its last delivery; a secret

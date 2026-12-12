@@ -871,8 +871,9 @@ one of its owners), under the project's **Settings → General**:
    token, and the owner sets a new one.
 3. **The webhook** (optional). The hub verifies each delivery and records
    its result, which the page shows; a delivery makes the hub look at once
-   for a merge to announce in the ticker, read a successful deployment, or
-   read again a card's merge request, instead of on its next round. Under
+   for a merge to announce in the ticker, or read again a card's merge
+   request, instead of on its next round. A successful deployment reaches
+   the ticker only through a delivery, which the hub then reads. Under
    **Forge webhook**, **Create a secret**; it is shown once with the payload
    URL. In GitLab, under the project's **Settings → Webhooks**, add that URL,
    the secret as the **Secret token** (GitLab sends it as `X-Gitlab-Token`),

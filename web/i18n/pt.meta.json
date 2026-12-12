@@ -5499,10 +5499,6 @@
     "en": "38968fa2d8a61334",
     "text": "6a6fac3e498fdaa2"
   },
-  "forge.gitlab.not_built": {
-    "en": "619d58e223a724cd",
-    "text": "a14e2a3fae4f8c2b"
-  },
   "forge.gitlab.org_owner_only": {
     "en": "91844e8eafc32f7c",
     "text": "ccfd8e7cf15a1997"
@@ -5514,6 +5510,10 @@
   "forge.gitlab.project_tokens_only": {
     "en": "32ac558abdc3c314",
     "text": "d21adb3f374348bf"
+  },
+  "forge.gitlab.reads": {
+    "en": "8b660073ef15af8f",
+    "text": "2d57f73bc032097f"
   },
   "forge.gitlab.rejected": {
     "en": "1c5193dd9c28660b",
@@ -22575,9 +22575,9 @@
     "en": "fc27f4e59e2f3b74",
     "text": "cf99d631b8b1566d"
   },
-  "webhook.gitlab.not_built": {
-    "en": "40dbd0a659e6419b",
-    "text": "c36ab0b12f7ab9f9"
+  "webhook.gitlab.reads": {
+    "en": "90687d92237b984e",
+    "text": "38f5886b09c956c9"
   },
   "webhook.gitlab.shown_once": {
     "en": "1feeba2d8e6d3443",

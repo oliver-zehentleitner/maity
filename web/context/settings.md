@@ -468,3 +468,27 @@ sent is what the page shows (review A963).
   and cost a call on every save.
 - Merging the draft into the list read again (keeping roles others added): it would hide a
   conflict on the same role; refusing and reloading says it.
+
+## The GitLab token and webhook panels say what is built, under keys named for it, not `not_built`
+
+**Id:** 57e6536e-8548-4ef9-8d18-f985e5d9fe97
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-4gdvkw9pksyn; docs/api.md §17.4.1 (the "Built so far" paragraphs and the event table); `web/js/forge.js`, `web/js/ticker-settings.js`
+**Revisit when:** a GitLab read the panels name is taken out again, or one is added that is not built yet
+
+Once the merges in the ticker and the deploy read were built, the two sentences that marked them
+as not built yet were rewritten to say what the token reads and what a delivery has the hub do,
+and their keys were renamed from `forge.gitlab.not_built` and `webhook.gitlab.not_built` to
+`forge.gitlab.reads` and `webhook.gitlab.reads`, in every language, with the paragraph's class
+(`gitlab-reads`) and its muted look (now a hint) following. Nothing in either panel is marked as
+not built any more: §17.4.1 names every GitLab part these panels describe as built, the CLI's
+merge request URLs included, and the CLI is not what either panel speaks of.
+
+**Rejected alternatives:**
+- Rewording in place under the old keys: the smallest diff, but a key named `not_built` holding
+  a sentence about what is built misleads whoever greps for what is still missing.
+- Removing the sentences: the token panel would no longer say what the token is for, and the
+  webhook panel would not say that a deploy reaches the ticker only through a delivery, which an
+  operator needs to decide whether the optional webhook is worth setting up.
