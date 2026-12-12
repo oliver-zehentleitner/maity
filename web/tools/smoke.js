@@ -13690,7 +13690,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   // A GitLab project's token and the webhook's GitLab steps (§17.4.1, tsk-vffy49mqysw6): on a gitlab.com
   // repository the namespace owner sets a project access token after the second factor, sending the
   // repository URL shown; every refusal is said; the date GitLab gave is shown and warned of from 14 days
-  // before it; it is removed without a factor. What its reads would bring is marked as not built yet.
+  // before it; it is removed without a factor. What its reads bring is said, and nothing as not built yet.
   {
     win.confirm = () => true;
     await repoRealPatch("/projects/maintainer/maity", { repository: { url: "https://gitlab.com/acme/api" } });
@@ -13703,15 +13703,19 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     const glForm = () => main.querySelector("form.gitlab-token-form");
     const glSave = async (value) => { byId("gitlab-token").value = value; glForm().dispatch("submit"); for (let k = 0; k < 8; k++) await tick(); };
     expect(glBox() && text(glBox()).includes("GitLab project token") && text(glBox()).includes("Only a project access token is taken")
-      && text(glBox()).includes("turned project access tokens off") && text(glBox()).includes("Not built yet")
+      && text(glBox()).includes("turned project access tokens off")
+      && text(glBox().querySelector(".gitlab-reads")) === win.Maity.t("forge.gitlab.reads")
+      && text(glBox()).includes("the merges it announces in the ticker") && !text(glBox()).includes("Not built yet")
       && text(glBox()).includes("No token is set") && glForm() && text(byId("gitlab-token-hint")) === win.Maity.t("forge.gitlab.hint", { url: "https://gitlab.com/acme/api" })
       && !text(main.querySelector(".forge-repository")).includes("Your grants are set in"),
-      "gitlab token: on a GitLab repository the token's panel, the project-token-only note and the not-built mark; no token yet");
+      "gitlab token: on a GitLab repository the token's panel, the project-token-only note and what the token reads, nothing marked not built; no token yet");
     const whText = text(main.querySelector("section.webhook"));
     expect(whText.includes("X-Gitlab-Token") && whText.includes("Merge request events") && whText.includes("Deployment events")
       && whText.includes("Admin → Settings → Network → Outbound requests") && whText.includes("Requests to the local network are not allowed")
-      && whText.includes("Not built yet") && !whText.includes("tells the hub of merges at once"),
-      "webhook: on a GitLab repository the GitLab steps, the admin's step for a private address, and the not-built mark");
+      && whText.includes(win.Maity.t("webhook.gitlab.reads")) && whText.includes("reaches the ticker only through this webhook")
+      && whText.includes("read again when it is merged, closed or gets new commits")
+      && !whText.includes("Not built yet") && !whText.includes("tells the hub of merges at once"),
+      "webhook: on a GitLab repository the GitLab steps, the admin's step for a private address, and what a delivery does, nothing marked not built");
     // Each refusal of the PUT, as the hub answers it, in words: at the field, or on the status line. A text
     // that names a URL is compared whole, never by a substring.
     const glMoved = () => win.Maity.t("forge.failed", { what: win.Maity.t("forge.token.busy"),

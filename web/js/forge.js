@@ -254,7 +254,7 @@ window.Maity = window.Maity || {};
       h("h3", { id: "gitlab-token-title" }, M.t("forge.gitlab.title")),
       h("p", { class: "hint" }, M.t("forge.gitlab.intro")),
       h("p", { class: "hint" }, M.t("forge.gitlab.project_tokens_only")),
-      h("p", { class: "muted gitlab-not-built" }, M.t("forge.gitlab.not_built")),
+      h("p", { class: "hint gitlab-reads" }, M.t("forge.gitlab.reads")),
       body, ask, status.el);
     let note = null;
     async function load() {
