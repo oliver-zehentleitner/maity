@@ -774,6 +774,45 @@ def test_the_migration_keeps_the_event_seq_autoincrement_on_sqlite_both_ways(
         assert second > first, step  # a freed highest seq is never handed out again
 
 
+def test_a_highest_event_deleted_before_the_downgrade_keeps_its_seq_unused_on_sqlite(
+    engine: Engine,
+) -> None:
+    """The rebuild copies the rows, and SQLite starts the new sequence from them: the seq of a
+    highest event deleted before it is not handed out again, after the downgrade nor after the
+    upgrade back (§8.1: a reader that read it would skip the next one)."""
+    if engine.dialect.name != "sqlite":
+        return
+    from alembic.script import ScriptDirectory
+
+    from maity_hub.db import alembic_config, downgrade, migrate
+    from tests import factory
+
+    before = ScriptDirectory.from_config(alembic_config(engine)).get_revision(REVISION)
+    assert isinstance(before.down_revision, str)
+    migrate(engine, REVISION)
+    project = factory.project(engine, "seqs")
+
+    def insert_one() -> int:
+        with engine.begin() as conn:
+            seq = conn.exec_driver_sql(
+                "INSERT INTO event (project_id, kind, at, audience, payload, redacted)"
+                " VALUES (?, 'message', ?, '[\"all\"]', '{}', 0)",
+                (project, clock.now()),
+            ).lastrowid
+        assert isinstance(seq, int)
+        return seq
+
+    first, second = insert_one(), insert_one()
+    assert second == first + 1
+    with engine.begin() as conn:
+        conn.exec_driver_sql("DELETE FROM event WHERE seq = ?", (second,))
+    downgrade(engine, before.down_revision)
+    after_downgrade = insert_one()
+    assert after_downgrade == second + 1  # not `second` again
+    migrate(engine, REVISION)
+    assert insert_one() == after_downgrade + 1
+
+
 def test_wakes_per_reviewer_before_and_after(
     owner: flow.Human, make_client: ClientFactory, migrated: Engine
 ) -> None:

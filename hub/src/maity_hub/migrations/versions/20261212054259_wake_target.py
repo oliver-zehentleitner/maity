@@ -39,5 +39,28 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    bind = op.get_bind()
+    # SQLite's rebuild starts the new table's sequence from the rows it copies: a deleted highest
+    # event's seq would be handed out again, and a reader that read it would skip the next one
+    # (§8.1). Its high-water mark is read before and restored after. No other engine rebuilds.
+    high = _sequence(bind) if bind.dialect.name == "sqlite" else None
     with op.batch_alter_table("event", table_kwargs=EVENT_TABLE) as batch:
         batch.drop_column("wake_target")
+    if high is not None:
+        _restore_sequence(bind, high)
+
+
+def _sequence(bind: Any) -> int | None:
+    """The `event` row of SQLite's `sqlite_sequence`: the highest seq ever handed out."""
+    found = bind.exec_driver_sql("SELECT seq FROM sqlite_sequence WHERE name = 'event'").scalar()
+    return None if found is None else int(found)
+
+
+def _restore_sequence(bind: Any, high: int) -> None:
+    """Never lower than before the rebuild; the row is made when the rebuild left none."""
+    if bind.exec_driver_sql("SELECT 1 FROM sqlite_sequence WHERE name = 'event'").first():
+        bind.exec_driver_sql(
+            "UPDATE sqlite_sequence SET seq = MAX(seq, ?) WHERE name = 'event'", (high,)
+        )
+    else:
+        bind.exec_driver_sql("INSERT INTO sqlite_sequence (name, seq) VALUES ('event', ?)", (high,))
