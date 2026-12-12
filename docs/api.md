@@ -33282,9 +33282,15 @@ as GitLab, below, with its `host_not_listed`; a GitLab project answers
 
 Built so far: the grant's token store and its routes (`…/forge/token`
 below, card tsk-wxesej2ns1x1), with the binding to the repository URL
-and the conditional save. No read uses the token yet, and its check with
-GitLab waits for the GitLab client: until that is wired in, every `PUT`
-answers `503 forge_unavailable` and stores nothing.
+and the conditional save, and its check with GitLab (card
+tsk-013as347zs6k): the token itself (`GET /personal_access_tokens/self`:
+its scopes, expiry and whether it is active), whose it is (`GET /user`:
+a project access token's bot user, `project_{id}_bot…`, names its
+project; a group token's bot or a person is no project access token) and
+the project at the checked path (`GET /projects/{path}`: its id and the
+token's access level). A 401, a 403 that is no rate limit, or a 404 of
+any of them is the token GitLab does not accept (`rejected`). No read
+uses the token yet.
 
 Built so far: the webhook's intake (card tsk-4zw3fqw1jn2r), below, from
 the headers to the event table, with the grant decided by that token

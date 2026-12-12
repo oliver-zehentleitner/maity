@@ -91,7 +91,8 @@ def put_token(slug: str, body: TokenIn, request: Request, caller: HumanCaller) -
         )
         actor = caller.actor(mine.id)
     try:
-        read = forge_project_tokens.check(checked.url, body.token)  # no connection held
+        # No connection held while GitLab is asked.
+        read = forge_project_tokens.check(checked.url, body.token, settings.forge_hosts)
     except forge.ForgeUnavailableError:
         raise ApiError(503, "forge_unavailable", "GitLab did not answer") from None
     with events.transaction(engine) as conn:

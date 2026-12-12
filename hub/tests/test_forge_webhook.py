@@ -23,12 +23,12 @@ from maity_hub import body as body_reader
 from maity_hub import (
     forge,
     forge_webhook,
-    gitlab_stub,
     probe,
     ratelimit,
     secretbox,
     shared_counts,
 )
+from maity_hub import gitlab as gitlab_client
 from maity_hub import tables as t
 from maity_hub.config import Settings
 from maity_hub.net import Origin
@@ -764,7 +764,7 @@ def grant_token(
     """A project token stored through `PUT …/forge/token` for `url`, the URL the project
     carries, with GitLab's check answered by a stand-in, and the repository confirmed by its
     setter."""
-    answer = gitlab_stub.TokenRead(
+    answer = gitlab_client.TokenRead(
         scopes=("read_api",),
         expires_at=date(2027, 6, 30),
         active=True,
@@ -773,7 +773,7 @@ def grant_token(
         project_id=4711,
         access_level=20,
     )
-    monkeypatch.setattr(gitlab_stub, "read_token", lambda _host, _path, _token: answer)
+    monkeypatch.setattr(gitlab_client, "read_token", lambda _host, _path, _token, _hosts: answer)
     response = owner.client.put(
         "/api/v1/projects/maintainer/lab/forge/token",
         json={"token": "glpat-the-lab-token", "url": url},
