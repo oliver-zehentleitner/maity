@@ -33291,6 +33291,13 @@ the headers to the event table, with the grant decided by that token
 store. The reads it queues are answered once the probe's GitLab reads are
 built.
 
+Built so far: the dashboard's part (card tsk-vffy49mqysw6), below: the
+token form with `expires_at` and its warning, the webhook view's GitLab
+steps with the admin's step and `last_result: not_read`, and the
+operator guide with the known limits. What the merge request reads, the
+merge scan and the deploys would show is marked there as not built yet
+until they are.
+
 **Which projects are read as GitLab.** A project is a *GitLab project*
 when the host of its `repository.url` is on the operator's read list
 `MAITY_FORGE_HOSTS` (§16.14) with kind `gitlab`. `gitlab.com` is on that

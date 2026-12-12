@@ -7965,6 +7965,20 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     await probe("the forge webhook", "adminAgent", hook, "forbidden");
     await probe("the forge webhook", "owner", hook, "ok");
     await probe("removing the forge webhook secret", "proxy", () => A.del(P + "/forge/webhook/secret"), "forbidden:project:admin");
+    // A GitLab project's token (routes/forge_token.py): every route HumanCaller; GET then project:admin;
+    // PUT the namespace owner, then the URL shown, then a GitLab project; DELETE the namespace owner or
+    // project:admin. The caller here is the project's namespace owner whatever trust it is given.
+    const glTok = () => A.get(P + "/forge/token");
+    const glSet = (url, token) => () => A.put(P + "/forge/token", { token: token || "glpat-x", url });
+    await probe("the GitLab token", "proxy", glTok, "forbidden:project:admin");
+    await probe("the GitLab token", "adminAgent", glTok, "forbidden");
+    await probe("the GitLab token", "owner", glTok, "ok");
+    await probe("setting the GitLab token", "adminAgent", glSet(prj.repository.url), "forbidden");
+    await probe("setting the GitLab token (another URL)", "owner", glSet("https://gitlab.com/acme/other"), "conflict:repository_changed");
+    await probe("setting the GitLab token (a GitHub repository)", "owner", glSet(prj.repository.url), "probe_not_configured:forge_not_gitlab");
+    await probe("setting the GitLab token (a space in it)", "owner", glSet(prj.repository.url, "glpat x"), "invalid");
+    await probe("removing the GitLab token", "adminAgent", () => A.del(P + "/forge/token"), "forbidden");
+    await probe("removing the GitLab token", "owner", () => A.del(P + "/forge/token"), "ok");
     // project:admin on the project's PATCH (projects._authorise_patch), a human's.
     await probe("PATCH links", "proxy", () => A.patch(P, { links: 5 }), "forbidden:project:admin");
     await probe("PATCH links", "adminAgent", () => A.patch(P, { links: 5 }), "forbidden:project:admin");
@@ -13671,6 +13685,116 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     await go("#/maintainer/sample/inbox"); await go("#/maintainer/maity/inbox"); await projectSettings();
     expect(!fkForm(), "forge kind: an agent is offered no form");
     win.Maity.api.get = fkMe;
+    await go("#/maintainer/sample/inbox"); await go("#/maintainer/maity/inbox");
+  }
+  // A GitLab project's token and the webhook's GitLab steps (§17.4.1, tsk-vffy49mqysw6): on a gitlab.com
+  // repository the namespace owner sets a project access token after the second factor, sending the
+  // repository URL shown; every refusal is said; the date GitLab gave is shown and warned of from 14 days
+  // before it; it is removed without a factor. What its reads would bring is marked as not built yet.
+  {
+    win.confirm = () => true;
+    await repoRealPatch("/projects/maintainer/maity", { repository: { url: "https://gitlab.com/acme/api" } });
+    const glPuts = [];
+    const glPut = win.Maity.api.put;
+    const glGet = win.Maity.api.get;
+    win.Maity.api.put = (p, b) => { if (p.endsWith("/forge/token")) glPuts.push([p, JSON.parse(JSON.stringify(b))]); return glPut(p, b); };
+    await go("#/maintainer/sample/inbox"); await go("#/maintainer/maity/inbox"); await projectSettings();
+    const glBox = () => main.querySelector("section.gitlab-token");
+    const glForm = () => main.querySelector("form.gitlab-token-form");
+    const glSave = async (value) => { byId("gitlab-token").value = value; glForm().dispatch("submit"); for (let k = 0; k < 8; k++) await tick(); };
+    expect(glBox() && text(glBox()).includes("GitLab project token") && text(glBox()).includes("Only a project access token is taken")
+      && text(glBox()).includes("turned project access tokens off") && text(glBox()).includes("Not built yet")
+      && text(glBox()).includes("No token is set") && glForm() && text(glForm()).includes("https://gitlab.com/acme/api")
+      && !text(main.querySelector(".forge-repository")).includes("Your grants are set in"),
+      "gitlab token: on a GitLab repository the token's panel, the project-token-only note and the not-built mark; no token yet");
+    const whText = text(main.querySelector("section.webhook"));
+    expect(whText.includes("X-Gitlab-Token") && whText.includes("Merge request events") && whText.includes("Deployment events")
+      && whText.includes("Admin → Settings → Network → Outbound requests") && whText.includes("Requests to the local network are not allowed")
+      && whText.includes("Not built yet") && !whText.includes("tells the hub of merges at once"),
+      "webhook: on a GitLab repository the GitLab steps, the admin's step for a private address, and the not-built mark");
+    // Each refusal of the PUT, as the hub answers it, in words: at the field, or on the status line.
+    const glRefusals = [
+      [400, "invalid", { fields: { token: "malformed" } }, "no spaces, line breaks", true],
+      [400, "invalid", { fields: { token: "rejected" } }, "GitLab does not accept this token", true],
+      [400, "invalid", { fields: { token: "rejected" }, role: "guest" }, "role in the project is Guest; the hub takes Reporter or higher", true],
+      [400, "invalid", { fields: { token: "too_broad" } }, "more scopes than read_api", true],
+      [400, "invalid", { fields: { token: "not_a_project_token" } }, "not a project access token of this project", true],
+      [409, "conflict", { reason: "repository_changed", url: "https://gitlab.com/acme/moved" }, "changed meanwhile to https://gitlab.com/acme/moved", false],
+      [409, "conflict", { reason: "repository_changed", url: null }, "no longer has a repository", false],
+      [409, "probe_not_configured", { reason: "host_not_listed" }, "MAITY_FORGE_HOSTS", false],
+      [409, "probe_not_configured", { reason: "forge_not_gitlab" }, "is not on GitLab", false],
+      [409, "secret_key_missing", {}, "no secret key to store a token with", false],
+      [503, "forge_unavailable", {}, "GitLab did not answer, so nothing was stored", false],
+    ];
+    for (const [status, code, details, words, atField] of glRefusals) {
+      win.Maity.api.put = (p) => Promise.reject(new win.Maity.api.ApiError("refused", status, p, code, details));
+      await glSave("glpat-refused-here");
+      const said = atField ? text(byId("gitlab-token-error")) : text(glBox().querySelector(".send-status"));
+      expect(said.includes(words) && (!atField || byId("gitlab-token").getAttribute("aria-invalid") === "true"),
+        "gitlab token: " + code + " " + JSON.stringify(details) + " is said " + (atField ? "at the field" : "on the status line") + ": " + said);
+    }
+    win.Maity.api.put = (p, b) => { if (p.endsWith("/forge/token")) glPuts.push([p, JSON.parse(JSON.stringify(b))]); return glPut(p, b); };
+    // The fixture hub's own refusals: a token with a space, before anything is read.
+    await glSave("glpat x");
+    expect(text(byId("gitlab-token-error")).includes("no spaces"), "gitlab token: the fixture hub refuses a token with a space as malformed");
+    // Set after the second factor: the URL shown is what is sent, and the stored state is drawn.
+    win.MAITY_FIXTURE_STEP_UP = Date.now();
+    await glSave("glpat-e2e-reporter");
+    expect(byId("step-up-step_up_required") && text(main).includes("Setting the GitLab token needs your second factor"), "gitlab token: setting it asks for the second factor");
+    byId("step-up-step_up_required").value = "123456"; main.querySelector("form.step-up").dispatch("submit");
+    for (let k = 0; k < 10; k++) await tick();
+    win.MAITY_FIXTURE_STEP_UP = false;
+    const glLast = glPuts[glPuts.length - 1];
+    expect(glLast && glLast[0] === "/projects/maintainer/maity/forge/token"
+      && JSON.stringify(glLast[1]) === JSON.stringify({ token: "glpat-e2e-reporter", url: "https://gitlab.com/acme/api" })
+      && text(glBox()).includes("The token is stored.") && text(glBox()).includes("read_api") && text(glBox()).includes("set by @maintainer")
+      && text(glBox()).includes("GitLab accepted it") && btn(glBox(), "Remove the token") && btn(glBox(), "Replace the token")
+      && !glBox().querySelector(".gitlab-token-expiry"),
+      "gitlab token: set after the code, the repository URL shown sent with it, its facts drawn, no warning 30 days ahead " + JSON.stringify(glLast));
+    // GitLab's date, warned of from 14 days before it and after it; a later refusal said.
+    const glDay = (days) => new Date(Date.now() + days * 86400000).toISOString().slice(0, 10);
+    const glStored = (over) => Object.assign({ configured: true, url: "https://gitlab.com/acme/api", set_at: "2026-12-01T09:00:00Z",
+      set_by: { id: "hum-maintainer", handle: "maintainer" }, expires_at: glDay(30), scopes: ["read_api"], last_result: "ok" }, over);
+    for (const [over, want, what] of [
+      [{ expires_at: glDay(5) }, "in 5 days", "5 days ahead: warned"],
+      [{ expires_at: glDay(15) }, null, "15 days ahead: no warning"],
+      [{ expires_at: glDay(-2) }, "has passed", "2 days past: said"],
+      [{ expires_at: null }, null, "no expiry: none"],
+      [{ last_result: "rejected" }, null, "refused at a later check"],
+    ]) {
+      win.Maity.api.get = (p, o) => (p === "/projects/maintainer/maity/forge/token" ? Promise.resolve(glStored(over)) : glGet(p, o));
+      await go("#/maintainer/maity/inbox"); await projectSettings();
+      const warn = glBox().querySelector(".gitlab-token-expiry");
+      expect(want ? !!warn && text(warn).includes(want) : !warn, "gitlab token: the expiry date, " + what);
+      if (over.expires_at === null) expect(text(glBox()).includes("does not expire"), "gitlab token: no expiry date is said");
+      if (over.last_result === "rejected") expect(text(glBox()).includes("token_rejected"), "gitlab token: a later refusal is said");
+    }
+    win.Maity.api.get = glGet;
+    // Removed without a factor, back to none.
+    win.MAITY_FIXTURE_STEP_UP = Date.now();
+    await go("#/maintainer/maity/inbox"); await projectSettings();
+    btn(glBox(), "Remove the token").click(); for (let k = 0; k < 8; k++) await tick();
+    win.MAITY_FIXTURE_STEP_UP = false;
+    expect(!byId("step-up-step_up_required") && text(glBox()).includes("The token is removed.") && text(glBox()).includes("No token is set"),
+      "gitlab token: removed without the second factor");
+    // The webhook's last delivery not read (§17.4.1) is said in words.
+    win.Maity.api.get = (p, o) => (p === "/projects/maintainer/maity/forge/webhook"
+      ? Promise.resolve({ configured: true, url: "https://<hub>/api/v1/projects/maintainer/maity/forge/webhook", created_at: "2026-12-01T09:00:00Z",
+        rotated_at: null, last_delivery_at: "2026-12-02T09:00:00Z", last_result: "not_read" }) : glGet(p, o));
+    await go("#/maintainer/maity/inbox"); await projectSettings();
+    expect(text(main.querySelector("section.webhook")).includes("not read: the hub does not read this project from that forge"), "webhook: not_read is said in words");
+    win.Maity.api.get = glGet;
+    // Only the namespace owner is offered the form; an admin agent no token panel at all.
+    win.Maity.api.get = (p, o) => (p === "/me" ? glGet(p, o).then((x) => ({ ...x, member: { ...x.member, kind: "agent" } })) : glGet(p, o));
+    await go("#/maintainer/sample/inbox"); await go("#/maintainer/maity/inbox"); await projectSettings();
+    expect(!glBox(), "gitlab token: an agent is offered no token panel");
+    win.Maity.api.get = glGet;
+    // A GitHub repository has no token panel and keeps the account's Forge access hint.
+    await repoRealPatch("/projects/maintainer/maity", { repository: { url: "https://github.com/acme/widget" } });
+    await go("#/maintainer/sample/inbox"); await go("#/maintainer/maity/inbox"); await projectSettings();
+    expect(!glBox() && text(main.querySelector(".forge-repository")).includes("Your grants are set in")
+      && !text(main.querySelector("section.webhook")).includes("X-Gitlab-Token"), "gitlab token: none on a GitHub repository, nor the GitLab webhook steps");
+    win.Maity.api.put = glPut;
     await go("#/maintainer/sample/inbox"); await go("#/maintainer/maity/inbox");
   }
   win.confirm = () => true;
