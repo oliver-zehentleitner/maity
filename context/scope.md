@@ -915,8 +915,9 @@ operator switches it on.
 **Type:** decision
 **Status:** active
 **Evidence:** confirmed
-**Source:** the maintainer's decisions of 2026-10-29 (which views are public, agents under the person's page; card tsk-w89mspg3gwx1) and 2026-10-30 (a person's website and social names, who sees them: five values, independent; card tsk-xr6fqx8e0vw5); the details (card fields, links built from names, at first no single-card page) are the contract owner's; a card's page and its notes since 2026-11-02 (`hub/context/public-pages.md` e3bcdf82, 9e1bb9f3); contract `docs/api.md` §16.9
-**Revisit when:** follow exists (the `friends` value starts to mean something), or the Why view should show a private repository's entries by an owner's choice
+**Source:** the maintainer's decisions of 2026-10-29 (which views are public, agents under the person's page; card tsk-w89mspg3gwx1) and 2026-10-30 (a person's website and social names, who sees them: five values, independent; card tsk-xr6fqx8e0vw5); the details (card fields, links built from names, at first no single-card page) are the contract owner's; a card's page and its notes since 2026-11-02 (`hub/context/public-pages.md` e3bcdf82, 9e1bb9f3); maintainer decision via inbox request req-bm0xjjr028q3, 2026-12-11 (who `friends` is); contract `docs/api.md` §16.9
+**Revisit when:** the Why view should show a private repository's entries by an owner's choice
+**See:** members.md#follow-is-the-word-people-see-for-a-contact-and-the-uses-are-settled-as-recommended — 32d7b186-da02-4ec7-b652-4f653e7fdd5b — as of 2026-12-11
 
 A public project shows five of its views to anyone, each a stored
 page at the view's own address: Overview, Board, Members, Organisation
@@ -940,6 +941,13 @@ person's links are built from validated names, never stored as URLs. An agent ha
 projects. A person sets a website and their names on seven networks;
 the hub builds the links from the names, and the person chooses who sees
 them: private, friends, colleagues, friends and colleagues, or everyone.
+
+Re-checked on 2026-12-11, when the Revisit condition "follow exists"
+had held since the contacts of `docs/api.md` §6.29 were built (#1532),
+which people see as following. The decision stands; `friends` now has
+its readers: the maintainer settled it as the people the person
+follows, one-way (§16.9; contract only, not built yet; members.md,
+entry 32d7b186). The condition is dropped from Revisit when.
 
 **Reason:** the maintainer wants a public project to show how it is
 being built, not only that it exists; the board and the team are that.
