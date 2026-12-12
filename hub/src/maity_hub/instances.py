@@ -446,7 +446,7 @@ def views(
         .where(t.instance_attachment.c.membership_id.in_(list(rows)), attached_now())
         .order_by(t.credential.c.created_at, t.credential.c.id)
     ).all()
-    sessions, episodes = _live_sessions_and_episodes(conn, [c.id for c in credentials], list(rows))
+    sessions, episodes = live_sessions_and_episodes(conn, [c.id for c in credentials], list(rows))
     latest = latest_sessions(conn, [c.id for c in credentials if c.id not in sessions])
     claims = _claim_counts(conn, list(rows))
     heard = listening.which((s.id for s in sessions.values()), conn)  # one read for all
@@ -582,7 +582,7 @@ def _live_sessions(conn: Connection, credential_ids: list[str]) -> dict[str, Any
     }
 
 
-def _live_sessions_and_episodes(
+def live_sessions_and_episodes(
     conn: Connection, credential_ids: list[str], membership_ids: list[int]
 ) -> tuple[dict[str, Any], dict[tuple[str, int], datetime]]:
     """`_live_sessions`, and per (session, membership) of `membership_ids` the start of its

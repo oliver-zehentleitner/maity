@@ -36,7 +36,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 from maity_hub import clock, restricted, ticker_read
 from maity_hub import tables as t
 from maity_hub.ids import PREFIXES
-from maity_hub.scopes import OUTSIDE, counts_as, in_admin_team, tokens_of
+from maity_hub.scopes import OUTSIDE, counts_as, in_admin_team, role_tokens, tokens_of
 
 _PENDING = "maity_pending_events"
 _UNDO = "maity_undo_on_rollback"
@@ -426,9 +426,12 @@ def emit(
     review_record: tuple[bool, int | None] | None = None,
     moves_bell_counts: bool = False,
     actor_row: Any = None,
+    wake_target: str | None = None,
 ) -> int:
     """Append one event inside the caller's transaction; returns its `seq` (`emit_row` for the
-    row as written, which only a writer answering with the event's view pays for)."""
+    row as written, which only a writer answering with the event's view pays for).
+    `wake_target`: a `task_reported` or `task_merged`'s reviewer to wake in place of the
+    reviewing role (`review_wake.target`, §8.2), stored with the row and never served."""
     seq, _ = _append(
         conn,
         project_id,
@@ -444,6 +447,7 @@ def emit(
         moves_bell_counts=moves_bell_counts,
         actor_row=actor_row,
         as_read=False,
+        wake_target=wake_target,
     )
     return seq
 
@@ -521,6 +525,7 @@ def _append(
     moves_bell_counts: bool,
     actor_row: Any,
     as_read: bool,
+    wake_target: str | None = None,
 ) -> tuple[int, Any]:
     """Append one event; returns its `seq` and, with `as_read`, its row as written (`_as_read`),
     else None: the JSON round trip is paid only by the writer that answers with the event's
@@ -625,6 +630,7 @@ def _append(
         "wakes": wakes,
         "review_signer": review_record[0] if review_record is not None else None,
         "review_pr": review_record[1] if review_record is not None else None,
+        "wake_target": wake_target,
     }
     result = conn.execute(insert(t.event).values(**values))
     key = result.inserted_primary_key
@@ -1615,7 +1621,11 @@ def wakes(
 
     `outside`: the reader is an agent `own_approvals.outside_agent` counts as outside, which a
     `task_merged` never wakes as the done authority through a role (§2.3); the caller asks,
-    since this filter reads no database."""
+    since this filter reads no database.
+
+    A `task_reported` or `task_merged` with a `wake_target` (`review_wake.target`) wakes, of
+    the agents it reaches through the reviewing role alone, only that one; every other way it
+    reaches a reader is as before (§8.2, `_review_narrowed`)."""
     if row.kind in NON_WAKING or _isolated(membership) or held_for(row, principal):
         return False
     if row.kind == "member_updated" and (row.payload or {}).get("changed") == ["language"]:
@@ -1757,14 +1767,34 @@ def wakes(
         and (not supervised or row.kind in SUPERVISED_ALL_WAKES)
     ):
         return True
-    if (
-        f"member:{principal}" not in audience
-        and row.seq not in watched
-        and not (tokens_of(membership.trust, membership.role, membership.role_base) & set(audience))
-    ):
-        return False
+    reached = tokens_of(membership.trust, membership.role, membership.role_base) & set(audience)
+    if f"member:{principal}" not in audience and row.seq not in watched:
+        if not reached:
+            return False
+        if (
+            row.kind == "task_reported"
+            and reached <= REVIEW_TOKENS
+            and _review_narrowed(row, membership, principal)
+        ):
+            # Reached through the reviewing role alone: the target wakes, no other agent
+            # (§8.2). A `trust:admin` or `role:tester` it also holds wakes as before.
+            return False
     chosen = (row.wakes or {}).get(principal)
     return chosen is None or instance is None or instance in chosen
+
+
+# The `role:` tokens of the reviewing role a report or a merge names (§8.2, `role_tokens`).
+REVIEW_TOKENS = frozenset(role_tokens("reviewer"))
+
+
+def _review_narrowed(row: Any, membership: Any, principal: str) -> bool:
+    """Whether a `task_reported` or `task_merged` that names a reviewer to wake
+    (`wake_target`, decided at write by `review_wake.target`) leaves this reader unwoken as a
+    reviewer: an agent that is not the target. A human reviewer is woken as before, and an
+    event without a target (none, or one the write could not rely on) wakes by the existing
+    rules (§8.2, §6.6)."""
+    target = getattr(row, "wake_target", None)
+    return target is not None and membership.agent_id is not None and principal != target
 
 
 # Who may move a card to done by `done_authority` (§6.4), by role, beside the holder.
@@ -1794,11 +1824,16 @@ def _merge_wakes(
     elif authority == "admin":
         allowed = in_admin_team(membership.trust, membership.role)
     else:  # a guest holds none of its role's scopes (§2.3); a security team counts as its base
+        base = counts_as(membership.role_base)
         allowed = (
             not outside
             and membership.trust != "guest"
-            and counts_as(membership.role_base) in _DONE_ROLES.get(str(authority), ())
+            and base in _DONE_ROLES.get(str(authority), ())
         )
+        if allowed and base == "reviewer" and _review_narrowed(row, membership, principal):
+            # A reviewing authority names its reviewer to wake: the others are not (§6.6,
+            # §8.2); a tester of `reviewer_and_tester` is woken as before.
+            return False
     if not allowed:
         return False
     chosen = (row.wakes or {}).get(principal)

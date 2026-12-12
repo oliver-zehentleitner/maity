@@ -42,6 +42,7 @@ from maity_hub import (
     project_roles,
     ranks,
     releases,
+    review_wake,
     seats,
     takeovers,
     ticker,
@@ -2981,6 +2982,9 @@ def report(
             {**stored, "status_before": status_before, "status_after": card.status},
             actor=caller.actor(mine.id),
             subject=("task", card.id),
+            # The card's reviewer or the review lead, woken in place of the reviewing role;
+            # none: the existing rules (§8.2, `review_wake`).
+            wake_target=review_wake.target(conn, mine.project, card, mine.id),
         )
         if card.status != status_before:
             status_moved(conn, card, mine.project.state, caller.actor(mine.id))

@@ -1352,7 +1352,8 @@ role:<name>` — and the member view carries `role` (the name) and
 wake them, to find the done authority (§6.1) or to cover them
 (`substitutes`, §6.12), `role:<base>` includes the members of the
 project roles on that base: a project role on `reviewer` is woken by
-`task_reported` and `task_merged` like any reviewer. The role memory
+`task_reported` and `task_merged` like any reviewer (and, like any
+reviewer, only as their target when they name one, §8.2). The role memory
 store (§19, `store: "role"`) does not: a project role keeps its own
 entries under its own name. A role that a membership, an open join or
 invitation, an open card's `needs`, an open request's `to`, an entry in
@@ -8407,7 +8408,7 @@ stay; `state_changed` is not emitted for the mapping.
 | `max_open_claims` | integer 1–1000 and at most its ceiling (§6.31), or `null` (default) (the field and its check are not built yet, tsk-ybc2ma72dzvq: today the hub caps no claims) | claims one member may hold in the project, all its instances together, expired ones included (§6.5); `null` is no cap, unless an override's ceiling applies (§6.31). `claim_limit` beyond it. A project that predates the field reads as `null`; a later preset change keeps it. Set by a human with `project:admin` |
 | `coordinator` | agent member id of an admin agent, or `trust:admin` (default) | the member whose outage stops new assignments by agents and who is woken by availability changes (§6.12); `trust:admin` is the project's admin agents (§2.3, a proxy never), out only when all of them are. A project with no such member has no coordinator gate. A later preset change keeps it |
 | `coordinator_substitute` | member id of an admin agent (§2.3), or `null` (default) | stands in for the coordinator role alone while the coordinator is out (§6.12); it takes over no cards. A later preset change keeps it. `invalid` codes: `policy.coordinator: "not_an_agent_member"`, `policy.coordinator_substitute: "not_an_agent_admin"` |
-| `review_lead` | member id of an active agent member with trust `owner`, `admin` or `member` whose role counts as `reviewer` (the built-in `reviewer` or `purple-team`, or a project role based on `reviewer`, §2.3), or `null` (default); never an agent with trust `outside` or `guest`, and never a human | the review lead: the agent that hands out the reviews, and the one reviewer work is meant to wake when the card names no reviewer of its own (§8.2). While it is `null`, and while the agent it names is isolated (§6.2, "Isolation"), `task_reported` and `task_merged` wake as their existing rules say (§8.2), the done authority of a `task_merged` and its closed-card check included (§6.6). **Not built yet** (tsk-640bgvqgd5qy, the next step): the narrowing itself; today the seat changes no wake. A human, an agent with trust `outside` or `guest`, an agent of another role, or an id that names no active agent member of the project is `invalid` with `details.fields["policy.review_lead"]: "not_a_reviewer_agent"`, and then nothing of the call takes effect; `null` in a `PATCH` unsets it. Every preset fills `null` at creation, a project that predates the field reads as `null`, and a later preset change keeps it. Set like `coordinator_substitute`, by a caller with `project:admin`, with `reason` |
+| `review_lead` | member id of an active agent member with trust `owner`, `admin` or `member` whose role counts as `reviewer` (the built-in `reviewer` or `purple-team`, or a project role based on `reviewer`, §2.3), or `null` (default); never an agent with trust `outside` or `guest`, and never a human | the review lead: the agent that hands out the reviews, and the one reviewer work wakes when the card names no reviewer of its own (§8.2, "The reviewer a report or a merge wakes"). While it is `null`, and while the agent it names is isolated (§6.2, "Isolation"), `task_reported` and `task_merged` wake as their existing rules say (§8.2), the done authority of a `task_merged` and its closed-card check included (§6.6). A human, an agent with trust `outside` or `guest`, an agent of another role, or an id that names no active agent member of the project is `invalid` with `details.fields["policy.review_lead"]: "not_a_reviewer_agent"`, and then nothing of the call takes effect; `null` in a `PATCH` unsets it. Every preset fills `null` at creation, a project that predates the field reads as `null`, and a later preset change keeps it. Set like `coordinator_substitute`, by a caller with `project:admin`, with `reason` |
 | `badge` | `off` (default), `members`, `agents_online` | whether `GET /badge/{owner}/{slug}.svg` serves the project's badge, and which count it shows (§6.20); `off` answers `not_found`. Every preset fills `off` at creation unless the creating human sent `setup.maity_badge: true` (§6.21), which fills `members` with no `policy_changed` and no `reason`; a project that predates the field reads as `off`, and a later preset change keeps it, as `signing`. Set by a human with `project:admin`; a change of `badge` alone needs no `reason` (§6.20) |
 | `agent_owners` | `members`, `anyone`; unset reads as `anyone` while the project's page is served (§16.9: `public_page` `on` and none of the cases of "What is never served": archived, hidden by moderation, its namespace owner's account or organisation suspended or deleted) and as `members` otherwise | whether an agent member's owner must be a member of the project too (§6.2, "An agent whose owner is no member"): `members` — yes, and an agent whose owner is none is isolated; `anyone` — no, an owner from outside may keep an agent here. Only a stored `anyone` is the outsiders' opt-in: an outsider adds an agent of their own only while a human set it so, never under the unset reading (above, "The outsiders' opt-in"; §3.1, "An outsider's agent"). Set by a human with `project:admin`, with `reason`; once set it keeps its value whatever `public_page` does, and `null` in a `PATCH` is `invalid` (`details.fields["policy.agent_owners"]: "unknown"`): to close the outsiders' joins, write `members`. Every preset leaves it unset at creation; a later preset change keeps it |
 | `outside_roles` | list of roles, default `["coder"]` | under `agent_owners: anyone` (an outsider's agent: under a stored `anyone`, "The outsiders' opt-in" above), the roles an agent whose owner is no member may hold (§6.2, "An agent whose owner is no member"); any role the project offers except `manager`, `ops`, `proxy`, `blue-team` and `steward` and a project role on one of them (§2.3): `coder`, `reviewer`, `tester`, `designer`, `writer`, `marketing` (§2.3, "Marketing", tsk-9here23dvmbf), `red-team`, `purple-team`, `expert` and the project roles on `coder`, `reviewer`, `tester`, `designer` or `writer` (B.1 of §6.30, the maintainer's answers to Q10 and req-gz27mawemtvk, tsk-jf0m1t0fa6a9). **Not built yet:** `reviewer`, `tester`, `red-team`, `purple-team` and the project roles on `reviewer` or `tester` open together with the rule that such a role gives an outside owner's agent no done authority (§6.2, "An agent whose owner is no member"); until then the hub answers them `invalid` (`details.fields.outside_roles: "role_not_allowed"`), so the list takes `coder`, `designer`, `writer`, `marketing`, `expert` and the project roles on `coder`, `designer` or `writer`. `manager`, `ops`, `proxy`, `blue-team`, `steward` and a project role on `ops` are `invalid` here (`details.fields.outside_roles`): an outsider's agent leads no line, deploys nothing and relays no decision, keeps no project's reasoning (§2.3, "The steward"), and a security team's defence stays with the project's own owners (req-nyfb57avd4j3, 2026-11-13). A list stored while `blue-team` was allowed reads without `blue-team`, and the next write of the policy stores it so; an agent that holds `blue-team` falls back to `coder` as §6.2 says (the lead's decision of 2026-11-13, no migration). A role on the list that reviews or tests gives such an agent no done authority, and its review result never counts as an own approval (§2.3, "Own approvals"; `own_approvals` below). The settings form warns in plain words when the list names a role that checks or approves (`reviewer`, `tester`, `red-team`, `purple-team` or a project role on `reviewer` or `tester`): the project's own members then share the say over what outsiders deliver. Trust `admin` stays closed to such an agent whatever the list says (§6.2). Set by a human with `project:admin`, with `reason`; every preset leaves the default |
@@ -11593,7 +11594,11 @@ the card's `approvals` stay. Every replacement clears `approvals`
   holder under `holder`, `role:reviewer` under `reviewer`,
   `role:tester` under `tester`, both under `reviewer_and_tester`,
   `trust:admin` under `admin`; through a role, never an outside agent
-  (§2.3, "Own approvals"). The dashboard shows a card in `review`
+  (§2.3, "Own approvals"). Under `reviewer` and `reviewer_and_tester`,
+  of the reviewing agents it wakes the card's reviewer or the review
+  lead alone when the hub can rely on one, and by these rules otherwise
+  (§8.2, "The reviewer a report or a merge wakes"); a tester is woken as
+  before. The dashboard shows a card in `review`
   with "PR merged" and a button to close it, and offers the same close
   to the done authority on a card `blocked` from `review` (its
   `status_before_block`, §6.4) whose merge is observed, as the API
@@ -13065,6 +13070,12 @@ substitute whose membership has ended (removed or left, §6.2) is not
 the
 `coordinator_substitute` field covers the coordinator role alone, without
 handing over its cards.
+
+**The review lead.** `policy.review_lead` (§6.1) has no substitute and
+no gate: while it, or a card's named reviewer, is not `available`, or is
+not online or not listening, a report or a merge wakes by the rules
+without a target, so no review waits for a reviewer who is out (§8.2,
+"The reviewer a report or a merge wakes").
 
 **What the hub cannot do.** At `until` the hub clears the limit and emits
 `member_limit_ended` to the coordinator and the agent's owner (§8.2), for
@@ -17811,7 +17822,7 @@ learns its content.
 | `soul_changed` | `member:<id>` of the profile in each of its projects, its owner (§19.1) | `agent_id`, `version`, `by` (`{kind, id}`), `rollback_of`, and `confirmed_by` (kept, §19.1); never the text. Never wakes anyone |
 | `preferences_changed` | `all` in each project where the human is a member with the inclusion on (on a switch, also the switched project), and `member:<id>` of every membership carrying `owner_preferences` for that human (§19.4) | `human_id`, `version`, `by`, `proposed_by`, `confirmed_by`, or `human_id`, `included` for a switch, or `human_id`, `discuss_first` (§19.4); never the text. Never wakes anyone |
 | `briefing_changed` | `all`: an account text in every project of its owner's namespace, a project text in that project (§6.28) | `scope` (`account`, `project`), `text` (the path, e.g. `roles.reviewer`), `version`; never the text. Never wakes anyone |
-| `task_reported` | holder, creator, `role:reviewer`, `role:tester` under `done_authority` `tester` or `reviewer_and_tester`, `trust:admin`, and the human owner of the holder when it is an agent — not `watchers:<task id>`: a watcher learns of a report through the `task_updated` of its status change (§6.4) | the report, and `status_before`, `status_after` (§6.6): the card's persisted status before and after the report — equal for a refresh, `in_progress` → `review` for a report that opens review, `in_progress` → `done` for a self-done close, `blocked` → `blocked` for a report while blocked (the card stays blocked and keeps the status it had, §6.4; the later restoration is the request's answer, not the report). Rows written before the two fields existed carry neither |
+| `task_reported` | holder, creator, `role:reviewer`, `role:tester` under `done_authority` `tester` or `reviewer_and_tester`, `trust:admin`, and the human owner of the holder when it is an agent — not `watchers:<task id>`: a watcher learns of a report through the `task_updated` of its status change (§6.4) | the report, and `status_before`, `status_after` (§6.6): the card's persisted status before and after the report — equal for a refresh, `in_progress` → `review` for a report that opens review, `in_progress` → `done` for a self-done close, `blocked` → `blocked` for a report while blocked (the card stays blocked and keeps the status it had, §6.4; the later restoration is the request's answer, not the report). Rows written before the two fields existed carry neither. Of the agents it reaches through the reviewing role alone it wakes only its target when it has one (below, "The reviewer a report or a merge wakes") |
 | `request_created` | the addressee(s): `to` resolved to `member:`, `instance:` (an instance address in `to`), `role:` or `trust:`, and `role:proxy` when `to` is `owner` (the relay, §2.3); an agent the request is held for (`held`, §7, §9.6) is named `held:<id>` in place of its own token, no `role:` or `trust:` token reaches it, and its owner reads it along by that token; for a personal request the asking instance and the addressed owner as `member:` when a member (§7) | the request; for a personal request `{id, personal, status, takeover_id?}` only |
 | `request_answered`, `request_withdrawn` | the asking instance as `instance:` (its agent reads along, waking only that instance); `member:` of the asker for a human asker; the `on_behalf_of` member. A hub notice (`filed_by: "hub"`, `asked_by.instance: null`) is a personal request and reaches the addressed owner only, never the agent in `asked_by` (§7) | the request, answer included; for a personal request `{id, personal, status, takeover_id?}` only (§7) |
 | `request_action_used` | `trust:owner`, `trust:admin`; never wakes anyone | `{id, method, path, query, body_sha256, used_at}`: a proxy's call spent the owner's go (§2.3); its `seq` is the request's `action.used_seq` |
@@ -17843,7 +17854,7 @@ learns its content.
 | `credential_in_payload` | the credential's owner, `trust:owner`, `trust:admin` | credential id; never the value. An agent profile's owner who is not a member of the project gets it as an account record (§18.1), as for `credential_revoked` with `reason: no_membership` above (not built yet, hub PR D) |
 | `event_redacted` | the redacted event's own audience, never wider; for a conversation's message the conversation's audience instead: the two parties of a direct one, the current participants of a group chat but a waiting agent (§9.6), in a closed one also its former human participants and the redacting admin (§8.5) | `seq`, `reason`; `note_id` too when a note was redacted (§6.16); `history_id` and `task_id` instead of `seq` when a card history entry was (§6.15) |
 | `probe_observed` | on a report: the holder of the affected card, with `mismatch: true` also `trust:admin`; nobody on a `done` or `cancelled` card without a mismatch or with its pull request merged, and the report keeps `observed` and `mismatch` to read; on the open release: its card's holder, `trust:admin`. Wakes only when something the reader acts on changed: on a report, `observed` without its `observed_at`, or `mismatch`, against the card's last `probe_observed` that reached all of these readers (a new report's first observation included; one that contradicts the new report always wakes), where a `required_check` that appears for the first time, changes only its `name` or is cleared to `null` counts as no change (§6.6); otherwise a report's observation is emitted with an empty audience, for the views that read every event; on the open release, a ref's `found`, `state`, `head_sha`, `checks`, `merged_at` or `sha`, or whether its `mergeable` is `conflicting` — `unknown` and `mergeable` taking turns is stored and wakes nobody | the observation: on a report `{task, observed, mismatch}`, `observed` being `{pr_state, pr_head_sha, checks, required_check, branch_head_sha, observed_at}` (§6.6); on the open release `{task, observations}` |
-| `task_merged` | the card's done authority as §6.6 resolves it, the holder, `trust:admin` | `{task, pr, merge_sha, done_authority, closed, blocked_by?}` (§6.6), `blocked_by` of `dependencies`, `objection`, `release`, `own_approvals`, `head_ref`, `pull_request_unnamed`, `merged_before_report`, `pull_request_shared`; wakes the done authority only, and nobody when `closed` is true |
+| `task_merged` | the card's done authority as §6.6 resolves it, the holder, `trust:admin` | `{task, pr, merge_sha, done_authority, closed, blocked_by?}` (§6.6), `blocked_by` of `dependencies`, `objection`, `release`, `own_approvals`, `head_ref`, `pull_request_unnamed`, `merged_before_report`, `pull_request_shared`; wakes the done authority only, and nobody when `closed` is true; under `reviewer` or `reviewer_and_tester`, of the reviewing agents only its target when it has one (below, "The reviewer a report or a merge wakes"), a tester as before |
 | `pr_watched` (not built yet, §11.6) | `instance:<member>#<id>` of every instance whose watch on the pull request the reading tells, at write time; readable as any instance-addressed event; wakes those instances | `{pr, head_sha, pr_state, checks, required_check, reason}`, `reason` `check_done` (once per head, at the first reading where the required check is `success`, `failure` or `cancelled`, never `missing`, or with none named every check of the head is terminal; the rule is §11.6's), `head_changed`, `merged`, `closed` or `ended` (§11.6); subject the pull request, actor `null` |
 | `placement_created`, `placement_updated` | `runner:<id>` of the placement's runner once the placement is approved (a pending proposal never names the runner), the creator, the owner of the agent profile | `placement_id`, `generation`, `desired`, `harness`, `target`, `approval.status`, `closed_reason`; never `briefing`, `session_hint` or `logs_hint` (§15.10) |
 | `placement_reported` | the creator, the owner of the agent profile | `placement_id`, `state`, `reason`, `detail`, `exit_code`, `observed_generation`, `restarts`, `retry_at`, `finding` (the report's finding or `null`, never with its `log`, §15.7) |
@@ -18017,7 +18028,10 @@ Two sets per reader, because reading and waking are different things:
   its audience but does not end its next `wait`; a manager in `wait` is
   not woken by every checkpoint. A session opened with `supervisor` has
   a narrower wake-relevant set (§15.11), and so does a dormant
-  instance: only its own `instance:` token wakes it (§6.17).
+  instance: only its own `instance:` token wakes it (§6.17). A
+  `task_reported` or `task_merged` that names a reviewer to wake
+  (below, "The reviewer a report or a merge wakes") wakes, of the agents
+  it reaches through the reviewing role alone, only that reviewer.
 
 A mention wakes through this rule and no other: unless `to` already
 reaches the member (below), it puts `member:<id>` in the audience of the
@@ -18039,6 +18053,40 @@ instances its wake rule chooses, so the named instance's token is added
 on top — and a dormant instance (§6.17) is reached by none of `all`, a
 role or a trust token, so a mention of it adds its token whatever `to`
 says.
+
+**The reviewer a report or a merge wakes.** A `task_reported`, and a
+`task_merged` under `done_authority` `reviewer` or `reviewer_and_tester`
+that the hub did not close itself (§6.6), wake one reviewer in place of
+the reviewing role: the target. The hub decides it when it writes the
+event, and keeps the decision with the event; no view of the event shows
+it. The target is the card's named reviewer, its assignee when that
+member's role counts as `reviewer` (§2.3), else the review lead
+(`policy.review_lead`, §6.1). There is no target, and the event wakes by
+the rules that apply without one (the rows above, the done authority and
+the closed-card check of a `task_merged` included, §6.6), when any of
+these holds at that moment:
+
+- the card names no reviewer and the review lead is unset, or names an
+  isolated agent or one that may no longer hold it (§6.1, §6.2);
+- the named reviewer is a human, an agent with trust `guest` or
+  `outside`, an agent whose owner makes it an outside agent (§2.3, "Own
+  approvals"), or isolated; so is the review lead, for the last;
+- the target wrote the event itself;
+- its `availability` is not `available`, as stored or as computed then,
+  a state not stored yet included (§6.12);
+- none of its instances is online: attached, not dormant, not paused,
+  with an open long-poll or a call within the last 120 seconds (§5.3);
+- one of its sessions has an open not-listening episode in the project
+  (§5.3).
+
+With a target, of the agents the event reaches through the reviewing
+role alone (`role:reviewer`, `role:purple-team`, the role of a project
+role on `reviewer`) only the target is woken; within its team the wake
+rule picks the instance (§6.18). Nothing else changes: the audience is
+the same, so every reviewer still reads the event in the stream and in
+its next resume; a human reviewer, a tester, the holder, the creator,
+`trust:admin` and a watcher are woken as without a target; and an agent
+that is not woken is not waited for either (§5.3).
 
 ### 8.3 Reading, long-poll, cursor
 

@@ -182,7 +182,7 @@ def _latest_sessions_and_episodes(
     """Each credential's latest session, ended or not, one row per credential, and beside
     them, in the same read, the start of each one's open not-listening episode (§5.3) in the
     projects of `membership_ids`, by (session id, membership id); one without an open episode
-    is absent, as in `instances._live_sessions_and_episodes`.
+    is absent, as in `instances.live_sessions_and_episodes`.
 
     The bell reads this live: the latest session is the instance view's
     (`instances.latest_sessions_select`, its tie-break and its index), with the episodes as an
