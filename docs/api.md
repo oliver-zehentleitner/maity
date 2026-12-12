@@ -33307,7 +33307,7 @@ POST /api/v1/projects/{owner}/{slug}/forge/webhook
 
 | Endpoint | Scope | Notes |
 |---|---|---|
-| `GET /projects/{owner}/{slug}/forge/webhook` | `project:admin`, human only | `{configured, url, created_at, rotated_at, last_delivery_at, last_result}`, both of the last verified delivery only; `last_result` is `ok`, `ignored`, `rate_limited` or `null`; never the secret. A stored secret the instance key cannot open (the key unset, changed or lost) counts as not set, as §16.2 has it for the SMTP password: `configured: false`, and deliveries are refused until the secret is rotated. A forge whose deliveries stop verifying (a secret rotated on one side only, a body over the cap) shows as a `last_delivery_at` that stops moving; the forge's own delivery log shows the `401` or `413` |
+| `GET /projects/{owner}/{slug}/forge/webhook` | `project:admin`, human only | `{configured, url, created_at, rotated_at, last_delivery_at, last_result}`, both of the last verified delivery only; `last_result` is `ok`, `ignored`, `rate_limited`, `not_read` (a verified delivery the project check refused before reading the body, `409 probe_not_configured`, §17.4.1) or `null`; never the secret. A stored secret the instance key cannot open (the key unset, changed or lost) counts as not set, as §16.2 has it for the SMTP password: `configured: false`, and deliveries are refused until the secret is rotated. A forge whose deliveries stop verifying (a secret rotated on one side only, a body over the cap) shows as a `last_delivery_at` that stops moving; the forge's own delivery log shows the `401` or `413` |
 | `POST /projects/{owner}/{slug}/forge/webhook/secret` | `project:admin`, human only | creates or rotates the secret and answers it once, as `{secret, url}`; the previous secret stops working at once. Emits `forge_webhook_changed` |
 | `DELETE /projects/{owner}/{slug}/forge/webhook/secret` | `project:admin`, human only | removes it; deliveries answer `webhook_signature` from then on. Emits `forge_webhook_changed` |
 
@@ -33353,6 +33353,13 @@ Built so far: the webhook's intake (card tsk-4zw3fqw1jn2r), below, from
 the headers to the event table, with the grant decided by that token
 store. The reads it queues are answered once the probe's GitLab reads are
 built.
+
+Built so far: the dashboard's part (card tsk-vffy49mqysw6), below: the
+token form with `expires_at` and its warning, the webhook view's GitLab
+steps with the admin's step and `last_result: not_read`, and the
+operator guide with the known limits. What the merge request reads, the
+merge scan and the deploys would show is marked there as not built yet
+until they are.
 
 **Which projects are read as GitLab.** A project is a *GitLab project*
 when the host of its `repository.url` is on the operator's read list
