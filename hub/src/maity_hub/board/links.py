@@ -10,6 +10,7 @@ import re
 import urllib.parse
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import Any
 
 from pydantic import Field, field_validator
@@ -111,6 +112,10 @@ def parse_forge(
     except LinkError:
         raise LinkError("forge_url", "not_a_forge_url") from None
     if parts.query or parts.fragment or parts.port is not None:
+        raise LinkError("forge_url", "not_a_forge_url")
+    # An empty `?`, `#` or port leaves no part behind, and `hostname` lower-cases before any
+    # check (the Kelvin sign U+212A turns into `k`): refused as §6.1 refuses them in a URL.
+    if "?" in url or "#" in url or ":" in parts.netloc or not parts.netloc.isascii():
         raise LinkError("forge_url", "not_a_forge_url")
     host = parts.hostname or ""
     forge_kind = forge.HOSTS.get(host)
@@ -395,6 +400,28 @@ COMMIT_SHOWN = ("found", "sha", "checks", "required_check", "branch_head_sha", "
 AHEAD_KNOWN = "_ahead_known"
 
 
+# Kept with a stored observation, never shown: when the read behind it started, to the
+# microsecond, so a slower read that started earlier never replaces it (`_store`).
+# `observed_at` alone is to the second, too coarse for two reads of one round.
+READ_AT = "_read_at"
+
+
+def _read_mark(moment: datetime) -> str:
+    """A read's start as a fixed-width UTC text that sorts as it compares."""
+    return moment.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%S.%f")
+
+
+def _older(new: dict[str, Any], stored: dict[str, Any] | None) -> bool:
+    """Whether `new` comes from a read that started before the one `stored` holds: by
+    `READ_AT` where both have it, else by `observed_at` (a row stored before `READ_AT`)."""
+    if not stored:
+        return False
+    if isinstance(stored.get(READ_AT), str) and isinstance(new.get(READ_AT), str):
+        return bool(stored[READ_AT] > new[READ_AT])
+    before, now = stored.get("observed_at"), new.get("observed_at")
+    return isinstance(before, str) and isinstance(now, str) and before > now
+
+
 def public_observed(observation: dict[str, Any] | None) -> dict[str, Any] | None:
     """A stored observation as §6.13 shows it: without the hub's own bookkeeping keys."""
     if observation is None:
@@ -483,7 +510,8 @@ def observe(engine: Engine, fg: forge.Forge, project_id: str) -> int:
     except forge.ForgeUnavailableError as error:
         refused, reads = error, 0
     for batch in slices(wanted, BATCH):
-        at = clock.rfc3339(clock.now())  # when the read started
+        started = clock.now()
+        at = clock.rfc3339(started)  # when the read started
         answer, public = fg.items(
             forge.repository_of(project.repository_url), sorted({r.number for r in batch})
         )
@@ -502,7 +530,7 @@ def observe(engine: Engine, fg: forge.Forge, project_id: str) -> int:
                 new = observed(row.kind, answer.get(row.number), at)
                 # The one read after the card closed is stored and shown, and wakes nobody.
                 holder = card.claim_holder if card.closed_at is None else None
-                _store(conn, project_id, row, current, new, public, fg.via, holder)
+                _store(conn, project_id, row, current, new, public, fg.via, holder, started)
     if refused is not None:
         raise refused
     return reads
@@ -553,14 +581,17 @@ def _observe_gitlab(engine: Engine, fg: forge.Forge, project: Any) -> int:
                 current = conn.execute(
                     select(t.card_link).where(t.card_link.c.id == row.id)
                 ).first()
-                if current is None or current.observed == new:  # removed, or the same read
-                    continue
+                if current is None or public_observed(current.observed) == new:
+                    continue  # removed meanwhile, or the same (cached) read
                 card = _card_now(conn, row.card_id)
                 if card is None:
                     continue
                 holder = card.claim_holder if card.closed_at is None else None
                 # Never counted public: the merge request's read does not say so (§11.4).
-                _store(conn, project.id, row, current, dict(new), False, reader.via, holder)
+                _store(
+                    conn, project.id, row, current, dict(new), False, reader.via, holder,
+                    read.observed_at,
+                )  # fmt: skip
     if refused is not None:
         raise refused
     return reads
@@ -583,12 +614,20 @@ def _store(
     public: bool,
     via: str | None,
     holder: int | None,
+    read_at: datetime | None = None,
 ) -> None:
     """Store one link's observation; `link_observed` when what it shows changed (§8.2),
     read by everyone and waking only `holder` (the card's current one, `None` on a closed
-    card) when the change is one that wakes."""
+    card) when the change is one that wakes. `current` is the row read under the project's
+    lock: a read that started before the stored one (`read_at`, kept as `READ_AT`) is older and
+    stores nothing and emits nothing, so two overlapping rounds never turn an observation back
+    (`merged` to `open`), as the probe's own cache keeps the newer read (`probe._put`)."""
     from maity_hub.events import emit
 
+    if read_at is not None:
+        new = {**new, READ_AT: _read_mark(read_at)}
+        if _older(new, current.observed):
+            return
     conn.execute(update(t.card_link).where(t.card_link.c.id == row.id).values(observed=new))
     old_shown, new_shown = _shown(current.observed, row.kind), _shown(new, row.kind) or {}
     if old_shown == new_shown:
@@ -646,8 +685,12 @@ def _observe_commits(engine: Engine, fg: forge.Forge, project: Any, rows: list[A
                 new = read.link()
                 if new.get("ahead") is None and _ahead_known(current.observed) is not None:
                     new[AHEAD_KNOWN] = _ahead_known(current.observed)
-                if current.observed == new:  # the same cached read: nothing to store
-                    continue
+                kept = {k: v for k, v in (current.observed or {}).items() if k != READ_AT}
+                if current.observed is not None and kept == new:
+                    continue  # the same cached read: nothing to store
                 # A commit link's events are not a merge the public page counts (§11.4).
-                _store(conn, project.id, row, current, new, False, fg.via, card.claim_holder)
+                _store(
+                    conn, project.id, row, current, new, False, fg.via, card.claim_holder,
+                    read.observed_at,
+                )  # fmt: skip
     return len(by_sha)

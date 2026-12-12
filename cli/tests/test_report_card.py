@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import io
 import json
 import subprocess
@@ -511,18 +512,31 @@ def _gitlab_probe(fake: fakehub.FakeHub, heads: dict[int, str], state: str = "op
 @pytest.mark.parametrize(
     "url, key",
     [
-        (f"{REPO}/pull/12", ("acme/widget", 12)),  # GitHub as before
-        (f"{REPO}/pull/12/", ("acme/widget", 12)),
-        (_mr_url(12), ("group/sub/widget", 12)),
-        (_mr_url(12) + "/", ("group/sub/widget", 12)),
-        ("https://gitlab.example/g/p/-/merge_requests/3", ("g/p", 3)),
+        (f"{REPO}/pull/12", ("github", "github.com", "acme/widget", 12)),  # with forge and host
+        (f"{REPO}/pull/12/", ("github", "github.com", "acme/widget", 12)),
+        ("https://GitHub.com/Acme/Widget/pull/12", ("github", "github.com", "acme/widget", 12)),
+        ("https://ghe.example:8443/acme/widget/pull/2147483647",
+         ("github", "ghe.example:8443", "acme/widget", 2147483647)),  # fmt: skip
+        (_mr_url(12), ("gitlab", "gitlab.example", "group/sub/widget", 12)),
+        (_mr_url(12) + "/", ("gitlab", "gitlab.example", "group/sub/widget", 12)),
+        ("https://GitLab.Example/g/p/-/merge_requests/3", ("gitlab", "gitlab.example", "g/p", 3)),
         (f"https://h.example/{'/'.join(['s'] * 21)}/p/-/merge_requests/3",
-         ("/".join(["s"] * 21) + "/p", 3)),  # fmt: skip
+         ("gitlab", "h.example", "/".join(["s"] * 21) + "/p", 3)),  # fmt: skip
     ],
 )
-def test_the_pr_key_of_a_pull_or_merge_request(url: str, key: tuple[str, int]) -> None:
+def test_the_pr_key_of_a_pull_or_merge_request(url: str, key: tuple[str, str, str, int]) -> None:
     assert report_module._pr_key(url) == key
-    assert report_module._pr_key(url, 99) == (key[0], 99)  # the link's own number wins
+    assert report_module._pr_key(url, 99) == (*key[:3], 99)  # the link's own number wins
+    assert report_module._pr_key(url, True) == key  # a bool is no number
+
+
+def test_the_same_path_and_number_on_another_host_or_forge_is_another_pull_request() -> None:
+    moved = "https://gitlab.other.example/Group/Sub/widget/-/merge_requests/12"
+    assert report_module._pr_key(moved) != report_module._pr_key(_mr_url(12))
+    ghe = "https://ghe.example/acme/widget/pull/12"  # a GitHub Enterprise host gh may read
+    assert report_module._pr_key(ghe) != report_module._pr_key(f"{REPO}/pull/12")
+    on_gitlab = "https://github.com/acme/widget/-/merge_requests/12"  # GitLab's shape
+    assert report_module._pr_key(on_gitlab) != report_module._pr_key(f"{REPO}/pull/12")
 
 
 @pytest.mark.parametrize(
@@ -531,16 +545,67 @@ def test_the_pr_key_of_a_pull_or_merge_request(url: str, key: tuple[str, int]) -
         "https://gitlab.example/p/-/merge_requests/3",  # 1 segment
         f"https://h.example/{'/'.join(['s'] * 22)}/p/-/merge_requests/3",  # 23 segments
         f"{GITLAB_REPO}/-/merge_requests/x3",
+        f"{GITLAB_REPO}/-/merge_requests/0",
+        f"{GITLAB_REPO}/-/merge_requests/03",
+        f"{GITLAB_REPO}/-/merge_requests/2147483648",
+        f"{GITLAB_REPO}/-/merge_requests/{'9' * 5000}",  # never a ValueError from int()
         f"{GITLAB_REPO}/-/issues/3",
         f"{GITLAB_REPO}/-/commit/{'a' * 40}",
         f"{GITLAB_REPO}.git/-/merge_requests/3",
+        "https://localhost/g/p/-/merge_requests/3",
+        "https://127.0.0.1/g/p/-/merge_requests/3",
+        "https://--/g/p/-/merge_requests/3",
         f"{REPO}/issues/12",
+        f"{REPO}/pull/0",
+        f"{REPO}/pull/012",
+        f"{REPO}/pull/2147483648",
+        f"{REPO}/pull/{'9' * 5000}",
+        f"{REPO}/pull/١٢",  # non-ASCII digits
+        f"{REPO}/pull/12\n",  # a trailing newline
+        "https://127.0.0.1/acme/widget/pull/12",
         None,
         12,
     ],
 )
 def test_no_pr_key_for_anything_else(url: Any) -> None:
     assert report_module._pr_key(url) is None
+
+
+def test_a_merge_request_on_another_host_does_not_pass_for_the_cards_link(
+    joined: Path, fake: fakehub.FakeHub
+) -> None:
+    """`_belongs` and `_card_pr_mismatch` (8c58cebb): the found request's host and forge count,
+    so a same-path link elsewhere neither confirms it (the --yes guard) nor hides a mismatch."""
+
+    def facts_for(url: str) -> gitfacts.Facts:
+        found = gitfacts.PullRequest(
+            number=12, head="a" * 40, state="OPEN", url=url, title="no card id here"
+        )
+        return dataclasses.replace(gitfacts.collect(Path.cwd()), pr=found, branch="work")
+
+    def pr_link(url: str) -> dict[str, Any]:
+        return {"id": "lnk-1", "kind": "pr", "forge_url": url, "number": 12}
+
+    cases = [
+        (_mr_url(12), _mr_url(12, "https://gitlab.old.example/Group/Sub/widget")),  # moved host
+        ("https://gitlab.example/g/p/-/merge_requests/12", "https://gitlab.example/g/p/pull/12"),
+        (f"{REPO}/pull/12", "https://ghe.example/acme/widget/pull/12"),
+    ]
+    for found_url, other_url in cases:
+        facts = facts_for(found_url)
+        card = {"links": [pr_link(other_url)], "report": None}
+        assert not report_module._belongs(card, facts, "tsk-0004"), (found_url, other_url)
+        before = {"pr": {"number": 12, "url": other_url, "state": "closed"}}
+        assert not report_module._belongs({"links": [], "report": before}, facts, "tsk-0004")
+        assert report_module._belongs({"links": [pr_link(found_url)]}, facts, "tsk-0004")
+    facts = facts_for(_mr_url(12))
+    # A link to the same path and iid on the old host does not count against the found one,
+    # and the same-host link of another iid does.
+    old = {"links": [_mr_link(12, "https://gitlab.old.example/Group/Sub/widget")], "report": None}
+    assert report_module._card_pr_mismatch(old, facts, "tsk-0004") is None
+    other = {"links": [_mr_link(13)], "report": None}
+    refused = report_module._card_pr_mismatch(other, facts, "tsk-0004")
+    assert "links pull request #13" in str(refused)
 
 
 def test_on_gitlab_the_linked_merge_request_with_the_pushed_head_is_reported(
@@ -582,6 +647,20 @@ def test_on_gitlab_a_merge_request_of_another_project_is_not_taken(
     _gitlab_remote(tmp_path)
     _gitlab_probe(fake, {12: _head(joined)})
     _card(fake, links=[_mr_link(12, "https://gitlab.example/Group/Other")])
+    assert _report() == session_module.EXIT_REFUSED
+    err = capsys.readouterr().err
+    assert "tsk-0004 links pull request #12, this checkout has an unknown pull request" in err
+    assert not _sent(fake)
+
+
+def test_on_gitlab_a_merge_request_of_the_same_path_on_another_host_is_not_taken(
+    joined: Path, fake: fakehub.FakeHub, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The project moved to another GitLab host and the card kept its old link: the new host's
+    merge request with the same path and iid, and the pushed head, is not the card's."""
+    _gitlab_remote(tmp_path)
+    _gitlab_probe(fake, {12: _head(joined)})  # answers for gitlab.example
+    _card(fake, links=[_mr_link(12, "https://gitlab.old.example/Group/Sub/widget")])
     assert _report() == session_module.EXIT_REFUSED
     err = capsys.readouterr().err
     assert "tsk-0004 links pull request #12, this checkout has an unknown pull request" in err

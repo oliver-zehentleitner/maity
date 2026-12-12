@@ -144,6 +144,13 @@ def test_a_gitlab_merge_request_url_is_a_pr_link(url: str) -> None:
         f"{GITLAB}/proj/{MR}",  # 1 segment: no namespace
         f"{GITLAB}/{'/'.join(f's{n}' for n in range(22))}/proj/{MR}",  # 23 segments
         f"{GITLAB}/group/proj/-/merge_requests/nine",  # an iid is a number
+        f"{GITLAB}/group/proj/-/merge_requests/0",  # 1 to 2147483647, as the hub takes it
+        f"{GITLAB}/group/proj/-/merge_requests/09",
+        f"{GITLAB}/group/proj/-/merge_requests/2147483648",
+        f"{GITLAB}/group/proj/-/merge_requests/{'9' * 5000}",  # no ValueError from int()
+        f"https://localhost/group/proj/{MR}",  # a host as §6.1 takes one
+        f"https://10.0.0.1/group/proj/{MR}",
+        f"https://.../group/proj/{MR}",
         f"{GITLAB}/group/proj/-/merge_requests/",
         f"{GITLAB}/group/proj/-/merge_requests/9//",  # one trailing slash only
         f"{GITLAB}/group/proj/-/merge_requests/\u0669",  # ASCII digits only

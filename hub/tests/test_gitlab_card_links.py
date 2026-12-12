@@ -4,11 +4,13 @@ probe's GitLab reads. GitLab is the fake of test_gitlab_probe (`Lab`, at `outbou
 
 from __future__ import annotations
 
+from datetime import timedelta
 from typing import Any
 
 import pytest
 from sqlalchemy import Engine, select
 
+from maity_hub import clock, probe
 from maity_hub import tables as t
 from maity_hub.board import links
 from tests import flow
@@ -84,6 +86,9 @@ def test_a_path_of_22_segments_is_a_project() -> None:
         f"{URL}/-/merge_requests/3//",
         f"{URL}/-/merge_requests/3?tab=diffs",
         f"{URL}/-/merge_requests/3#note_1",
+        f"{URL}/-/merge_requests/3?",  # an empty query, fragment or port is still one
+        f"{URL}/-/merge_requests/3#",
+        f"https://{HOST}:/acme/widget/-/merge_requests/3",
         f"{URL}/merge_requests/3",  # no `-` segment
         f"{URL}/pull/3",  # GitHub's shape on a GitLab host
         f"https://{HOST}:443/acme/widget/-/merge_requests/3",
@@ -148,6 +153,17 @@ def test_a_host_the_read_list_does_not_name_as_gitlab_takes_no_forge_link() -> N
     other = f"https://{OTHER_KIND}/acme/widget"
     assert _refused(f"{other}/-/merge_requests/3", repository=other) == "not_a_forge_url"
     assert _refused(f"{other}/-/commit/{SHA}", "commit", repository=other) == "not_a_forge_url"
+
+
+def test_a_host_that_folds_to_the_listed_one_is_not_it() -> None:
+    """`hostname` lower-cases first: the Kelvin sign (U+212A) would read as `k`."""
+    listed = "https://gitlab.work.example/acme/widget"
+    hosts = (("gitlab.work.example", "gitlab"),)
+    assert _parse(f"{listed}/-/merge_requests/1", repository=listed, hosts=hosts).number == 1
+    folded = "https://gitlab.worK.example/acme/widget/-/merge_requests/1"
+    assert _refused(folded, repository=listed, hosts=hosts) == "not_a_forge_url"
+    github = "https://github.com/acme/widget"
+    assert _refused(f"{github}/pull/7?", repository=github) == "not_a_forge_url"
 
 
 def test_a_path_longer_than_the_stored_column_takes_no_forge_link() -> None:
@@ -262,6 +278,7 @@ def test_links_are_observed_through_the_projects_own_reads(
         observed = conn.execute(select(t.event).where(t.event.c.kind == "link_observed")).all()
     assert {e.payload["forge_url"] for e in observed} == {MR, f"{URL}/-/merge_requests/9", COMMIT}
     assert {e.payload["read_via"] for e in observed} == {"owner_token"}
+    assert {e.payload["public"] for e in observed} == {False}  # §17.4.1
 
 
 def test_a_merge_request_that_merges_is_observed_again(
@@ -276,6 +293,44 @@ def test_a_merge_request_that_merges_is_observed_again(
         conn.execute(t.forge_observation.delete())
     links.observe(migrated, reader(migrated), _project_id(migrated))
     assert dict(_observed(owner, card))[MR]["state"] == "merged"
+
+
+@pytest.mark.parametrize("apart", [timedelta(seconds=5), timedelta(microseconds=1)])
+def test_an_older_read_that_ends_last_never_turns_the_link_back(
+    owner: flow.Human,
+    lab: Lab,
+    migrated: Engine,
+    monkeypatch: pytest.MonkeyPatch,
+    apart: timedelta,
+) -> None:
+    """Two rounds overlap: the first reads the merge request open, the second, started later,
+    reads it merged and stores first; then the first stores. The link stays merged and the
+    stale write emits nothing, also when both reads started within the same second."""
+    card = task(owner)
+    link(owner, card, kind="pr", forge_url=MR)
+    first = clock.now()
+    reads = {
+        "open": probe.Observation(
+            {"number": 3, "found": True, "title": "MR 3", "state": "open"}, first, fresh=True
+        ),
+        "merged": probe.Observation(
+            {"number": 3, "found": True, "title": "MR 3", "state": "merged"},
+            first + apart,
+            fresh=True,
+        ),
+    }
+    order = ["merged", "open"]  # the later read stores first
+
+    def answered(*args: Any, **kwargs: Any) -> probe.Observation:
+        return reads[order.pop(0)]
+
+    monkeypatch.setattr(probe, "observe", answered)
+    links.observe(migrated, reader(migrated), _project_id(migrated))
+    links.observe(migrated, reader(migrated), _project_id(migrated))
+    assert dict(_observed(owner, card))[MR]["state"] == "merged"
+    with migrated.connect() as conn:
+        observed = conn.execute(select(t.event).where(t.event.c.kind == "link_observed")).all()
+    assert [e.payload["new"]["state"] for e in observed] == ["merged"]
 
 
 def test_without_its_token_a_gitlab_project_reads_no_link(
