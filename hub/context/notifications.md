@@ -2044,3 +2044,88 @@ listed only while the request is addressed to the human, who reads that status i
   mechanism for what the read rule already gives the old items.
 - Marking read from the web's inbox page after an answer: only that client and only answers; a
   withdrawal or a close by the hub would still leave the item unread.
+
+## The security events of a project are account records for the responsible humans, mailed by the security mode as notification mail
+
+**Id:** f37012c4-7cb6-4c8b-af18-e4086c51d2a2
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the owner's decision of 2026-12-05 (req-9nefnrjmvmcf, step 1 of unattended anomaly monitoring) and the lead's go on the contract wording with its seven points, 2026-12-09, card tsk-zc7nv7c3faa9; contract `docs/api.md` §18.1 ("Security events of a project"), §16.2, §18.4, §18.5
+**See:** https://github.com/oliver-zehentleitner/maity — 0f0fb324-e995-42b3-88d3-33063e32918c — as of 2026-12-09
+**Revisit when:** a second step of anomaly monitoring adds kinds, a runner's owner and its agents' owner differ in practice, or project owners ask to hear of leaks of agents they do not own
+
+Four things that mostly happen with no human at hand become `security` items
+(`notifications/security_events.py`), each an account record written in the transaction of the
+change, one per human, never to the human who made it, never to an agent:
+
+- `credential_leaked`: a real credential found in a request and revoked (`auth/leaks.py`); the
+  agent profile's owner, once per credential whatever its attachments, and for a runner's
+  credential the runner's owner. Project owners and admins keep the `credential_in_payload`
+  event and get no record.
+- `trust_raised`: a trust moved up to `admin` or `owner`, or a membership starting with one (the
+  members PATCH, a join, an invitation by a project, an organisation's owner made an owner of its
+  projects by someone, its invitation's sender included); every human with trust `owner` in the
+  project and, for an agent, its profile's owner, never the one who made or approved it, nor the
+  human whose trust it is. The owners an organisation gives a project at its creation or by the
+  hub's own step are not told: nobody raised them.
+- `policy_changed_by_agent`: a `policy_changed` whose actor is an agent, read where every policy
+  change passes (`rules.bump`); the project's owners. The record names the fields, not values.
+- `sandbox_unavailable`: a current `running` report with that detail (`placements.report`); the
+  agent profile's owner, once per placement and generation, found among the owner's own records.
+  The runner's owner is not told: it is normally the same human as the agent's owner, and the
+  runner's configuration that allows running without the sandbox is theirs.
+
+An item is listed only while its human still is what made them a recipient
+(`security_events.still_for`), so it fails closed as an event item does. A read answers that for
+its whole batch of records at once (`security_events.Recipients`, and the names in
+`items._SecurityNames`): asked per record, one bell read of 60 records ran 394 statements
+(review round 2 of #2582). A notification mail that waited in the outbox asks it again before it
+is sent (`outbox._records_ended`); a record that no longer passes sends its items back to the
+mailer, as a changed quote does. So does a record that is gone, of any kind: retention may delete
+it while the mail waits for its budget, and a check of the survivors only would send a title whose
+entitlement can no longer be shown (review round 3 of #2582).
+
+An organisation's new owner is raised in all its projects in one transaction
+(`org_projects.keep_in_all`): every project is locked up front and the `trust_raised` records,
+each of which locks its recipient's human row, are written after the last project, sorted by
+human (`org_projects.Raises`, `security_events.write_raises`). Written project by project, as first
+built, the transaction locked a human between two projects, against the hub's order of projects
+before humans, and the owners out of id order across projects: a deadlock with any write taking
+them the other way (review round 2 of #2582). The human locks are all taken up front, after the
+projects and in ascending id order (`org_projects.lock_people`): the incoming owners, whose start
+tabs `start_tabs.membership_made` locks while their membership is made, and every human member,
+since sorting the records alone left that earlier lock out of the order (review round 3). The org
+role PATCH also runs again on a deadlock (`db.retrying`). A project moved into an organisation tells the raises
+of the owners it gains only once all are owners, so each hears of the others whatever the order of
+their ids.
+
+The mail follows the human's `security` mode but is notification mail: batched, held by quiet
+hours and presence, counted against `max_per_hour`, never against `security_max_per_hour`. The
+security budget is separate so that churn others can cause does not crowd out the mails that
+protect the account (0f0fb324); these events are caused by members, agents and runners, so in
+that budget they would be exactly that churn.
+
+The pinned block reads its records in chunks until 50 items pass `still_for` or none are left
+(`items.pinned` through `_chunked`): taken in SQL before that rule, as first built, records that no
+longer reach the human held the places, and older alerts, account takeovers among them, dropped
+out of the block for up to 90 days while `counts.security` still counted them (review of #2582).
+The export applies the same rule, and names no `member_id`: whose trust was raised is another
+person's id (§2.9).
+
+A leak writes its records only for a revocation the call made itself (`revoke` returns True), so
+two concurrent leaks of one credential tell its owner once, and in the order of the owners' ids,
+since each record locks its human's row.
+
+**Reason:** security events landed only in the project's feed, where nobody looks unattended.
+Account records, not event items, because the agent's owner may be no member of the project
+(the leak contract already promised them a record) and because a security item comes from records
+alone (pinned, `counts.security`).
+
+**Rejected alternatives:**
+- Mailing them as security mail under `security_max_per_hour`: the budget that protects the
+  account would carry what others cause (0f0fb324).
+- Telling project owners of every leak: they have the event; the owner of the agent acts.
+- Telling the human who raised a trust: §18.1, a human's own action never notifies them.
+- A placement column for the sandbox alert's generation: a migration for what the owner's few
+  records answer.

@@ -54,6 +54,7 @@ from maity_hub.errors import ApiError, forbidden, humans_only, invalid, not_foun
 from maity_hub.events import Actor, emit, lock_project
 from maity_hub.models import Strict, markdown
 from maity_hub.namespace import ProjectRoute
+from maity_hub.notifications import security_events
 from maity_hub.scopes import (
     EXPERT_FIELD_ROLES,
     MEMBER_RULE_ROLES,
@@ -1029,6 +1030,12 @@ def apply_patch(
                     else "hub"
                 ),
                 change.actor,
+            )
+        if "trust" in changed:
+            # A trust raised to admin or owner is told to the project's owners and the
+            # agent's owner, never to who made or approved it (§18.1).
+            security_events.trust_raised(
+                conn, change.project.id, row, target.trust, [change.by, change.approver]
             )
         if "reports_to" in changed:
             line.edge_ended(conn, change, target)

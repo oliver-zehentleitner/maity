@@ -340,6 +340,11 @@ def admit(
     restricted.entered(
         conn, row.project_id, in_set_before, "joined", restricted.person(conn, membership_id), actor
     )
+    # An invitation with trust admin or owner is told to the project's other owners, never to
+    # the inviter or the person who accepted it (§18.1).
+    from maity_hub.notifications import security_events
+
+    security_events.trust_raised(conn, row.project_id, new, None, [row.created_by])
     return found
 
 

@@ -78,6 +78,7 @@ from maity_hub.ids import new_id
 from maity_hub.member_agents import agents_held, open_joins
 from maity_hub.models import HANDLE_PATTERN, GitIdentity, Name, Strict, markdown, title
 from maity_hub.namespace import ProjectRoute
+from maity_hub.notifications import security_events
 from maity_hub.plain_text import plain_line
 from maity_hub.ratelimit import Limiter
 from maity_hub.routes.agents import create_profile
@@ -1848,6 +1849,9 @@ def _consume(
             actor=Actor(membership_id=membership_id, credential_id=credential_id),
             subject=("member", agent_id),
         )
+        # A join with trust admin or owner is told to the project's owners and the agent's
+        # owner, never to the human who made the join (§18.1).
+        security_events.trust_raised(conn, row.project_id, new, None, [row.created_by])
         # The join is the call of whoever made it (§6.1 "Every way into the set").
         restricted.entered(
             conn,

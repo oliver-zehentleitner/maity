@@ -28550,7 +28550,9 @@ can use up another:
   the old-address notice: mail that a human's own account activity
   triggers. Over it, a mail is **queued** for the next
   hour, in order, and `security_queued` counts it; a security mail is
-  never dropped for budget reasons.
+  never dropped for budget reasons. The security events of a project
+  (§18.1) are no such mail: others cause them, so they
+  count as notification mail.
 - `verification_max_per_hour` — address verification mails (§18.4),
   which any account can ask for, with the limits of §18.4. Over it, a
   verification mail is queued for the next hour as security mail is,
@@ -32968,7 +32970,10 @@ the owner of an agent with trust `outside` who is no member of its
 project, for each message the agent writes in their direct
 conversation (§9.1), never with its body; and `agents_not_listening` `{instances, holding}`
 (§5.3), written in place of the digest request under
-`not_listening.mode: bell`.
+`not_listening.mode: bell`; and the alerts of "Security events of a
+project" (below, since 2026-12-09):
+`credential_leaked`, `trust_raised`, `policy_changed_by_agent` and
+`sandbox_unavailable`.
 
 **Personal requests** (#162, §7) are requests the hub files to the
 human who owns an agent profile (`to: "profile_owner:<agent id>"`),
@@ -33003,7 +33008,7 @@ stopped while holding cards), with `project: null`, or, under `not_listening.mod
 | `invitation` | the account record `personal_request_created` of the consent request an invitation by handle files (§3.4, its proposal kind `invitation`), member of that project or not | the invited person | `<inviter> asks you: <request title>`, linking to the request, as for every personal request |
 | `chat` | `message` of type `chat` from the other party of a direct conversation (§9), or from another participant of a group chat (§9.2); the account record `outside_chat` of an agent with trust `outside` whose owner is no member of its project (§9.1) | the human party or participant; never an observer, never the writer | `<writer> in <conversation title or agent handle>` |
 | `mention` | a `message` (types other than `chat`) whose audience names the human by mention; a `mentioned` event; a mention in a group chat (§9.2), an `@all` there included (§8.6) | the mentioned human, for an `@all` every human participant other than the writer, never for a self-mention | `<writer> mentioned you in <card title / conversation>` |
-| `security` | the account record `email_address_changed` (§18.4); `mail_path_enabled` (§18.4); `password_reset` (§2.10); `password_changed` (§2.1); `second_factor_changed` and `second_factor_failed` (§2.8); `forge_access_changed` with `change` `linked` or `token_set`, and `not_admin` (§11.4) | the human | `Sign-in address changed`; `Sign-in link by mail turned back on: <browser> on <os>, <ip>` / `Password reset by mail turned back on: <browser> on <os>, <ip>`; `Password reset by mail: <browser> on <os>, <ip>`; `Password changed: <browser> on <os>, <ip>`; `Two-factor sign-in turned on` / `turned off` / `New recovery codes` / `Recovery code used` / `Two-factor sign-in reset by <admin>` / `Two-factor sign-in turned off for this instance` / `Your recovery codes stop working soon: make new ones`; `Wrong second-factor codes after a sign-in: <browser> on <os>, <ip>` (`Wrong second-factor codes at a password reset: …` for `method: password_reset`, `Second-factor codes refused for today after too many wrong ones: …` for `method: daily_limit`); `Forge access added: <account login> (<source>)`; `Forge access stopped: no longer an owner of <account login>` |
+| `security` | the account record `email_address_changed` (§18.4); `mail_path_enabled` (§18.4); `password_reset` (§2.10); `password_changed` (§2.1); `second_factor_changed` and `second_factor_failed` (§2.8); `forge_access_changed` with `change` `linked` or `token_set`, and `not_admin` (§11.4); the account records `credential_leaked`, `trust_raised`, `policy_changed_by_agent` and `sandbox_unavailable` (below, "Security events of a project") | the human; for the four security events of a project the humans that section names | `Sign-in address changed`; `Sign-in link by mail turned back on: <browser> on <os>, <ip>` / `Password reset by mail turned back on: <browser> on <os>, <ip>`; `Password reset by mail: <browser> on <os>, <ip>`; `Password changed: <browser> on <os>, <ip>`; `Two-factor sign-in turned on` / `turned off` / `New recovery codes` / `Recovery code used` / `Two-factor sign-in reset by <admin>` / `Two-factor sign-in turned off for this instance` / `Your recovery codes stop working soon: make new ones`; `Wrong second-factor codes after a sign-in: <browser> on <os>, <ip>` (`Wrong second-factor codes at a password reset: …` for `method: password_reset`, `Second-factor codes refused for today after too many wrong ones: …` for `method: daily_limit`); `Forge access added: <account login> (<source>)`; `Forge access stopped: no longer an owner of <account login>`; for the security events of a project the titles of that section |
 
 The two jour fixe items are ordinary items: read by their read flag,
 mailed as the `inbox` mail mode says (§18.4), listed for 30 days, and
@@ -33075,6 +33080,58 @@ item from an event (§18.2):
   (§8.2). The lapse request to `trust:admin` (§6.5, "The lapse") is a
   request of §7 and reaches the human admins as every such request
   does.
+
+**Security events of a project** (the owner's decision of 2026-12-05,
+req-9nefnrjmvmcf, step 1 of unattended anomaly monitoring;
+tsk-zc7nv7c3faa9). Four things that happen in a project, mostly
+without a human at hand, reach the humans responsible for them as a
+`security` item, in the bell and by mail, instead of only in the
+project's feed. Each is an account record (above) that the hub writes
+in the transaction of the change, one per human it reaches:
+
+| Record | Written when | For | Data (ids only) | Title |
+|---|---|---|---|---|
+| `credential_leaked` | a real credential is found in a request and revoked (§2.2, `credential_revoked` with `reason: leaked_in_payload`); for a runner credential, `runner_credential_revoked` with that reason (§15.10) | the agent profile's owner; for a runner credential the runner's owner | `{credential_id, agent_id, projects}` (`projects`: every project the instance was attached to, as the owner's own views name them, §6.3), or `{credential_id, runner_id}` | `Credential of <agent> revoked: it was sent in a request`, linking to the agent at `/agents/<id>`; `Runner credential of <runner> revoked: it was sent in a request`, linking to `/runners` |
+| `trust_raised` | a membership's trust becomes `admin` or `owner` from a lower one (the members `PATCH`, §6.2), or a membership starts with one of them (a join, §3.1; an accepted invitation, §3.4), or a human becomes an owner of a project because someone made them an owner of its organisation, by a change of role or by an invitation that names `owner` (then its sender made the change), or moved the project into it (§6.26), whoever made the change; not the owners an organisation gives a project at its creation | every human with trust `owner` in the project, and, for an agent's membership, the agent profile's owner; never the human whose trust it is | `{project_id, member_id, old, new, by}` (`old` is `null` for a new membership; `by` the member who made the change) | `<member> is now <trust> in <project>`, linking to the member in the project's Team |
+| `policy_changed_by_agent` | a `policy_changed` (§6.1, §2.3) whose actor is an agent, whatever the path: a seat reset after a member change an agent made (§6.2), a call a proxy was opened for (§2.3) | every human with trust `owner` in the project | `{project_id, seq, actor, fields}` (`seq` of the `policy_changed`; `fields` the names of the policy fields that changed, never their values) | `<agent> changed the policy of <project>: <fields>`, linking to the project's settings |
+| `sandbox_unavailable` | a placement's current report is `running` with `detail: sandbox_unavailable` (§15.7), once per placement and generation | the agent profile's owner | `{project_id, placement_id, generation, agent_id, runner_id}` | `<agent> runs without its sandbox on <runner>`, linking to the agent at `/agents/<id>` |
+
+- **Who.** One record per human, also when they qualify twice (an
+  owner of the project who also owns the agent). A human's own action
+  never notifies them (below): the human who raised a trust gets no
+  `trust_raised`. An agent never gets one; it reads the events.
+- **No secret.** A record carries ids, never a credential's value or
+  secret, a briefing, or a policy field's value. The names in the
+  title (agent, member, runner, project) are read when the item is
+  shown or mailed, as for every item.
+- **Fails closed.** The item is listed and mailed only while the human
+  still is what made them a recipient: the agent profile's or the
+  runner's owner, or a member with trust `owner` of the project.
+  Otherwise it drops out, as an item whose event the human can no
+  longer read does: from the list, the counts, the pinned block, where
+  it takes no place of the 50, and the export (§2.9), which shows a
+  `trust_raised` record without the `member_id` of whose trust it was.
+  A notification mail that still waits to be sent is checked again
+  before it goes: if one of its items no longer reaches the human, or
+  the record of any of its items is gone (deleted after 90 days while
+  the mail waited), it is not sent, and its other items are mailed
+  again without it (§18.5).
+- **Reading.** As every `security` item: pinned (§18.2), counted in
+  `counts.security` and never in `total`, marked read through `ids` or
+  `up_to` with `include_security: true` (§18.3), from any session of
+  the human. Reading confirms nothing, and none of them has a "This was
+  me": there is no session of the human's to confirm.
+- **Mail.** By the human's `security` mode (§18.4): `immediate` by
+  default, a digest or `off` as the human set it. Each is notification
+  mail: batched per human, held by quiet hours and while present
+  (§18.5), and counted against `max_per_hour`, never against
+  `security_max_per_hour` (§16.2), since a member, an agent or a runner
+  can cause them, not the human's own account. The mail carries the
+  title and a link back, as every notification mail.
+- **The events stay.** `credential_in_payload`, `credential_revoked`,
+  `member_updated`, `member_joined`, `policy_changed` and
+  `placement_reported` are written as before; the records come in
+  addition.
 
 **No longer notifications (2026-10-26).** The kinds `card`, `ticker`,
 `jour_fixe`, `keep_the_why`, `agent`, `system` and `registration` are
@@ -33704,7 +33761,9 @@ device; the browser's own permission is per browser and is not stored.
   mode governs is the mail of a new sign-in (`session_created`, §2.6.5,
   which since 2026-11-04 is no item in the dashboard): an `immediate`
   one is not held by quiet hours, one the human put in a digest goes
-  out with that digest, `off` sends none. The other `security` items are dashboard-only (`forge_access_changed`,
+  out with that digest, `off` sends none. It governs the mail of the
+  security events of a project too (§18.1), which go
+  out as notification mail. The other `security` items are dashboard-only (`forge_access_changed`,
   `email_address_changed`, `mail_path_enabled`) or go out at once (below).
 - **At once, whatever the mode.** These mails warn of a takeover under
   way or answer something the human did, so no mode, digest, quiet
@@ -33897,7 +33956,9 @@ Plain text only, UTF-8, no HTML, no images, no tracking.
   (§16.2) is reached, what waits is merged into each human's next mail,
   one per human. An `immediate` security mail has its own budget and is
   never batched (§16.2); `security` items the human put in a digest
-  travel in that digest and count as notification mail.
+  travel in that digest and count as notification mail. The security
+  events of a project (§18.1) are notification mail in
+  every mode, `immediate` included.
 - **Never mailed:** a `registration_pending` or `mail_disabled` item,
   whatever the `inbox` mode (§18.1); the dashboard shows them. The
   instance admin's report request is mailed by the `inbox` mode like
