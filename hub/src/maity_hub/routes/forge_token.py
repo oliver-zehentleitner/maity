@@ -13,7 +13,7 @@ from maity_hub import events, forge, forge_project_tokens, forge_tokens, orgs
 from maity_hub.access import Membership, membership
 from maity_hub.auth import second_factor
 from maity_hub.deps import HumanCaller, engine_of, settings_of
-from maity_hub.errors import ApiError, forbidden, probe_not_configured
+from maity_hub.errors import ApiError, forbidden, invalid, probe_not_configured
 from maity_hub.models import Strict
 from maity_hub.namespace import ProjectRoute
 from maity_hub.routes.projects import _same_repository
@@ -25,8 +25,17 @@ PATH = "/projects/{owner}/{slug}/forge/token"
 
 class TokenIn(Strict):
     token: str = Field(min_length=1, max_length=255, repr=False)
-    # The repository URL the owner saw; its length is the stored URL's bound.
-    url: str = Field(min_length=1, max_length=2048)
+    # The repository URL the owner saw, as long as creation takes one (§6.1).
+    url: str = Field(min_length=1, max_length=forge.INPUT_URL_MAX)
+
+
+def _well_formed(token: str) -> None:
+    """A token is printable ASCII without spaces (`!` to `~`), as GitLab issues one: anything
+    else (a line break, a control or non-ASCII character, a space) is `invalid`,
+    `token: malformed`, before the hub reads anything or sends the token anywhere (§17.4.1).
+    It would only ever be refused by GitLab, and a line break in a header value is not sent."""
+    if not all("!" <= char <= "~" for char in token):
+        raise invalid({"token": "malformed"}, "the token is printable ASCII without spaces")
 
 
 def _namespace_owner(mine: Membership) -> bool:
@@ -54,6 +63,7 @@ def get_token(slug: str, request: Request, caller: HumanCaller) -> JSONResponse:
 def put_token(slug: str, body: TokenIn, request: Request, caller: HumanCaller) -> JSONResponse:
     """Check the token with GitLab, then store it only while what the check started from
     holds (§17.4.1). Nothing is stored on any refusal, and the token is never answered."""
+    _well_formed(body.token)
     settings = settings_of(request)
     engine = engine_of(request)
     with engine.begin() as conn:  # before the token goes to GitLab

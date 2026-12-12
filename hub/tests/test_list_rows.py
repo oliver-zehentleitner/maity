@@ -130,6 +130,7 @@ LIST_KEYS: dict[str, set[str]] = {
     "/projects/{}/{}": {"aliases"},
     "/projects/{}/{}/contribution": {"outside_roles"},
     "/projects/{}/{}/conversations/{}": {"participants"},
+    "/projects/{}/{}/forge/token": {"scopes"},
     "/projects/{}/{}/members/{}": {
         "aliases",
         "areas",

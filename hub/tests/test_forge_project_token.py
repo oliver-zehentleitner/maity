@@ -579,9 +579,8 @@ def test_a_read_uses_it_only_while_its_setter_confirmed_the_repository(
     assert _no_grant(migrated, _confirm(migrated, None, confirmed=False)) == "no_grant"
     project = _confirm(migrated, owner.id)
     with migrated.connect() as conn:
-        assert forge_project_tokens.grant(conn, KEY, project) == forge_project_tokens.Grant(
-            TOKEN, URL
-        )
+        granted = forge_project_tokens.grant(conn, KEY, project)
+    assert (granted.token, granted.url) == (TOKEN, URL) and granted.set_at is not None
     # A stored token the instance key cannot open counts as none.
     assert _no_grant(migrated, project, OTHER_KEY) == "no_grant"
     assert _no_grant(migrated, project, None) == "no_grant"
@@ -618,14 +617,16 @@ def test_only_gitlabs_refusal_makes_a_token_rejected_never_its_stored_expiry(
     assert put(owner).status_code == 200
     project = _confirm(migrated, owner.id)
     with migrated.connect() as conn:
-        assert forge_project_tokens.grant(conn, KEY, project).token == TOKEN
+        used = forge_project_tokens.grant(conn, KEY, project)
+    assert used.token == TOKEN
     assert owner.get(TOKEN_PATH).json()["expires_at"] == "2000-01-01"  # shown, nothing more
     # A later check reads expiry and scopes again; a refusal there is `rejected`.
     with migrated.begin() as conn:
-        forge_project_tokens.checked_again(conn, project.id, read(expires_at=date(2028, 1, 1)))
+        later = read(expires_at=date(2028, 1, 1))
+        assert forge_project_tokens.checked_again(conn, project.id, used, later)
     assert owner.get(TOKEN_PATH).json()["expires_at"] == "2028-01-01"
     with migrated.begin() as conn:
-        forge_project_tokens.checked_again(conn, project.id, None)
+        assert forge_project_tokens.checked_again(conn, project.id, used, None)
     assert owner.get(TOKEN_PATH).json()["last_result"] == "rejected"
     assert _no_grant(migrated, project) == "token_rejected"
 
@@ -671,3 +672,201 @@ def test_the_pre_checks_come_in_the_contracts_order_before_any_outbound_call(
         {"reason": "forge_not_gitlab"},
     )
     assert gitlab.asked == []
+
+
+# --- review round 1 (#2610) -------------------------------------------------------------------
+
+
+def test_a_grants_repr_never_shows_the_token() -> None:
+    grant = forge_project_tokens.Grant(TOKEN, URL, None)
+    assert TOKEN not in repr(grant) and TOKEN not in str(grant)
+    assert URL in repr(grant)
+
+
+@pytest.mark.parametrize(
+    "token",
+    ["glpat-ab\r\nX-Evil: 1", "glpat-ab\ncd", "glpat ab", "glpat-\x00ab", "glpat-\x7fab",
+     "glpat-äb", "glpat-​ab", "\tglpat-ab"],
+    ids=["crlf", "lf", "space", "nul", "del", "non-ascii", "zero-width", "tab"],
+)  # fmt: skip
+def test_a_token_that_is_not_printable_ascii_is_malformed_before_anything_is_read(
+    owner: flow.Human, gitlab: GitLab, migrated: Engine, token: str
+) -> None:
+    refused = put(owner, token=token)
+    assert refusal(refused) == (400, "invalid", {"fields": {"token": "malformed"}})
+    assert gitlab.asked == []
+    _nothing_stored(owner, migrated)
+
+
+def test_a_late_check_of_a_replaced_token_does_not_touch_the_new_one(
+    owner: flow.Human, gitlab: GitLab, migrated: Engine
+) -> None:
+    """A read took the first token; a `PUT` replaced it while GitLab was asked about the first;
+    the late `rejected` for the first is not written onto the second."""
+    assert put(owner).status_code == 200
+    project = _confirm(migrated, owner.id)
+    with migrated.connect() as conn:
+        first = forge_project_tokens.grant(conn, KEY, project)
+    assert put(owner, "glpat-the-second-token").status_code == 200
+    with migrated.begin() as conn:
+        assert not forge_project_tokens.checked_again(conn, project.id, first, None)
+    assert owner.get(TOKEN_PATH).json()["last_result"] == "ok"
+    with migrated.connect() as conn:
+        second = forge_project_tokens.grant(conn, KEY, project)
+    assert second.token == "glpat-the-second-token" and second.set_at != first.set_at
+    # A late check after a removal writes nothing either.
+    assert owner.delete(TOKEN_PATH).status_code == 200
+    with migrated.begin() as conn:
+        assert not forge_project_tokens.checked_again(conn, project.id, second, None)
+    assert stored(migrated) == []
+
+
+def _store_url(engine: Engine, url: str) -> None:
+    with engine.begin() as conn:
+        conn.execute(update(t.project).values(repository_url=url))
+
+
+@pytest.mark.parametrize(
+    "legacy",
+    [
+        "https://GitLab.Example/acme/widget",
+        "https://gitlab.example/acme/widget.git",
+        "https://gitlab.example/acme/widget/",
+    ],
+    ids=["upper-case host", "dot git", "trailing slash"],
+)
+def test_a_url_stored_before_normalisation_is_asked_at_its_normalised_host_and_path(
+    owner: flow.Human, gitlab: GitLab, migrated: Engine, legacy: str
+) -> None:
+    """A row stored before URLs were normalised (20261114130000_repo_url_2048) keeps its
+    spelling: GitLab is asked at the host and path creation would store, and the token stays
+    bound to the URL as the project carries it, so a read can use it."""
+    _store_url(migrated, legacy)
+    answer = put(owner, url=legacy)
+    assert answer.status_code == 200, answer.text
+    assert gitlab.asked == [(HOST, "acme/widget", TOKEN)]
+    assert answer.json()["url"] == legacy
+    project = _confirm(migrated, owner.id)
+    with migrated.connect() as conn:
+        assert forge_project_tokens.grant(conn, KEY, project).url == legacy
+
+
+@pytest.mark.parametrize(
+    "malformed",
+    ["gitlab.example/acme/widget", "https://gitlab.example", "https://gitlab.example/acme"],
+    ids=["no scheme", "no path", "one segment"],
+)
+def test_a_stored_url_that_names_no_repository_is_forge_not_gitlab_never_a_500(
+    owner: flow.Human, gitlab: GitLab, migrated: Engine, malformed: str
+) -> None:
+    _store_url(migrated, malformed)
+    assert refusal(put(owner, url=malformed)) == (
+        409,
+        "probe_not_configured",
+        {"reason": "forge_not_gitlab"},
+    )
+    assert gitlab.asked == []
+    assert stored(migrated) == []
+
+
+def test_a_bridge_calling_for_an_agent_neither_reads_sets_nor_removes_it(
+    owner: flow.Human, gitlab: GitLab, make_client: ClientFactory, migrated: Engine
+) -> None:
+    from tests.test_bridge_calls import Calls, _pair
+
+    assert put(owner).status_code == 200
+    served, bridge, _ = _pair(migrated, owner, trust="admin")
+    calls = Calls(make_client(), bridge)
+    assert calls.get(TOKEN_PATH, served.agent_id).status_code == 403
+    body = {"token": "glpat-from-a-bridge", "url": URL}
+    assert calls.send("PUT", TOKEN_PATH, body, served.agent_id).status_code == 403
+    assert calls.send("DELETE", TOKEN_PATH, None, served.agent_id).status_code == 403
+    assert all(token != "glpat-from-a-bridge" for _, _, token in gitlab.asked)
+    assert len(stored(migrated)) == 1
+
+
+def _unopenable(engine: Engine) -> None:
+    """A stored token sealed under another key: the hub cannot open it."""
+    with engine.begin() as conn:
+        project_id = conn.execute(select(t.project.c.id)).scalar_one()
+        conn.execute(
+            update(t.forge_project_token).values(
+                token_sealed=secretbox.seal(
+                    OTHER_KEY, forge_project_tokens.field(project_id), b"glpat-old"
+                )
+            )
+        )
+
+
+def test_a_token_over_an_unopenable_row_is_set_not_replaced(
+    owner: flow.Human, gitlab: GitLab, migrated: Engine
+) -> None:
+    assert put(owner).status_code == 200
+    _unopenable(migrated)
+    assert owner.get(TOKEN_PATH).json() == UNCONFIGURED
+    assert put(owner, "glpat-a-fresh-token").status_code == 200
+    assert [e["action"] for e in token_events(owner)] == ["set", "set"]
+    with migrated.connect() as conn:
+        project = conn.execute(select(t.project)).one()
+        row = conn.execute(select(t.forge_project_token)).one()
+    assert KEY is not None
+    opened = secretbox.open_sealed(KEY, forge_project_tokens.field(project.id), row.token_sealed)
+    assert opened == b"glpat-a-fresh-token"
+
+
+def test_an_unopenable_row_is_removed_by_delete(
+    owner: flow.Human, gitlab: GitLab, migrated: Engine
+) -> None:
+    assert put(owner).status_code == 200
+    _unopenable(migrated)
+    removed = owner.delete(TOKEN_PATH)
+    assert (removed.status_code, removed.json()) == (200, UNCONFIGURED)
+    assert stored(migrated) == []
+    assert token_events(owner)[-1] == {"action": "removed", "by": owner.id}
+
+
+def _org_shop(make_client: ClientFactory, migrated: Engine) -> dict[str, flow.Human]:
+    owner = flow.human(make_client, migrated)
+    _, people = team(make_client, migrated, owner)
+    made = owner.post(
+        "/projects",
+        {"slug": "shop", "name": "Shop", "owner": "oz-team", "repository": {"url": URL}},
+    )
+    assert made.status_code in (200, 201), made.text
+    return people
+
+
+SHOP = "/projects/oz-team/shop"
+
+
+def test_on_an_organisations_project_an_owner_or_an_admin_removes_it_a_member_not(
+    make_client: ClientFactory, migrated: Engine, gitlab: GitLab
+) -> None:
+    people = _org_shop(make_client, migrated)
+    path = f"{SHOP}/forge/token"
+    assert put(people["owner2"], path=path).status_code == 200
+    shop = project_row(migrated, "shop").id
+    factory.membership(migrated, shop, "member", human_id=people["member"].id)
+    assert people["member"].delete(path).status_code == 403
+    assert len(stored(migrated)) == 1
+    removed = people["owner"].delete(path)  # another owner of the organisation, no step-up
+    assert (removed.status_code, removed.json()) == (200, UNCONFIGURED)
+    assert token_events(people["owner"], SHOP)[-1] == {
+        "action": "removed",
+        "by": people["owner"].id,
+    }
+    assert put(people["owner2"], path=path).status_code == 200
+    factory.membership(migrated, shop, "admin", human_id=people["admin"].id)
+    assert people["admin"].delete(path).status_code == 200  # project:admin, not an org owner
+    assert stored(migrated) == []
+
+
+def test_deleting_the_account_that_set_an_organisations_token_removes_it(
+    make_client: ClientFactory, migrated: Engine, gitlab: GitLab, settings: Settings
+) -> None:
+    people = _org_shop(make_client, migrated)
+    assert put(people["owner2"], path=f"{SHOP}/forge/token").status_code == 200
+    with events.transaction(migrated) as conn:
+        account_deletion.delete_account(conn, settings, people["owner2"].id)
+    assert stored(migrated) == []
+    assert token_events(people["owner"], SHOP)[-1] == {"action": "removed", "by": None}

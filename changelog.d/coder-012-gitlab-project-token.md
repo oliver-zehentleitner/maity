@@ -8,7 +8,8 @@
   URL and namespace owner are still what the check started from. A token is taken
   only as a project access token of the project itself, role Reporter or higher, scope
   `read_api` and nothing else (`rejected`, `details.role`, `too_broad`,
-  `not_a_project_token`); `503 forge_unavailable` when GitLab does not answer. It is
+  `not_a_project_token`), a token that is not printable ASCII without spaces is
+  `malformed` before anything is read; `503 forge_unavailable` when GitLab does not answer. It is
   sealed with `MAITY_SECRET_KEY`, resealed by `maity-hub rekey`, never answered,
   logged or exported, and no agent sets or reads it. A change or clearing of
   `repository.url`, a transfer and the deletion of the account that set it remove

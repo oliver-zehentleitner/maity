@@ -32285,6 +32285,10 @@ GitHub's.
 | `PUT /projects/{owner}/{slug}/forge/token` | the namespace owner (an owner of the organisation for an organisation's project), as a human acting directly (no proxy, no agent), with the step-up of §2.8.4 | `{"token": "…", "url": "<the repository URL the owner saw>"}`; checked against GitLab before anything is stored; `200` with the `GET` shape. Emits `forge_token_changed` |
 | `DELETE /projects/{owner}/{slug}/forge/token` | as `PUT`, or any human with `project:admin`; no step-up | removes it; reads answer `no_grant` from then on. Emits `forge_token_changed`; with no token stored, `200` with the unconfigured shape and no event |
 
+- A `token` that is not printable ASCII without spaces (a line break, a
+  control or non-ASCII character, a space) is `invalid`
+  (`details.fields.token: "malformed"`) before anything else: nothing is
+  read, and the token goes nowhere.
 - `PUT` first compares `url` with the project's current `repository.url`,
   as `POST …/repository/confirm` does (§11.4). Another URL is `409
   conflict` with `details.reason: repository_changed` and `details.url`
@@ -32477,7 +32481,7 @@ reads), `no_grant`, `unconfirmed`, `token_rejected` or
 `repository_moved`; `probe_unavailable` for a read that fails, never with
 GitLab's own text (§11.1); on `PUT …/forge/token`, `409 conflict`
 (`repository_changed`, before the check or after it went stale),
-`invalid` (`token`: `rejected`, with `details.role` for a role below
+`invalid` (`token`: `malformed`, `rejected`, with `details.role` for a role below
 Reporter, `too_broad`, `not_a_project_token`), `409 secret_key_missing`
 and `503 forge_unavailable`; `400 invalid` for a verified body that is not a JSON
 object, after the project check above; `payload_too_large`,

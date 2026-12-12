@@ -1072,6 +1072,23 @@ argued with anyone):
   refuse only the changed-and-back case, which stores a correctly
   checked token anyway.
 
+**A later check is written the same way** (review of #2610, round 1). A
+read's grant carries the stored row's `set_at`, and `checked_again`
+writes GitLab's later answer (`ok` with expiry and scopes, or
+`rejected`) only while the row still has that `set_at`, in one
+conditional update. A token replaced or removed while GitLab was asked
+about the old one keeps its own state: a late `rejected` for the old
+token never marks the new one. Every `PUT` writes a new `set_at`, and
+`maity-hub rekey` leaves it alone.
+
+**Rejected alternatives for that marker:**
+- A digest of `token_sealed`, as `forge_access` marks an owner's GitHub
+  token: a rekey reseals the value, so a check in flight during a
+  rotation would find another digest and drop a true answer. `set_at`
+  moves only when the token does.
+- An update by project alone (before): the late answer about a replaced
+  token landed on its replacement.
+
 ## An access level the hub does not list refuses the token, and only fixed names reach `details.role`
 
 **Id:** efd91850-7695-43e4-a759-40eb573f3f8c

@@ -24,13 +24,15 @@ agent sets or reads it.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from dataclasses import field as dataclass_field
+from datetime import datetime
 from typing import Any
 
 from sqlalchemy import Connection, delete, insert, select, update
 
 from maity_hub import clock, events, forge, gitlab_stub, namespace, orgs, secretbox
 from maity_hub import tables as t
-from maity_hub.errors import ApiError, invalid
+from maity_hub.errors import ApiError, invalid, probe_not_configured
 from maity_hub.forge_access import grants_of
 
 FIELD = "forge_project_token"
@@ -70,24 +72,34 @@ def gitlab_refusal(hosts: tuple[tuple[str, str], ...], project: Any) -> str | No
     """None for a GitLab project: the host of its `repository.url` is on the operator's read
     list with kind `gitlab` (§17.4.1, §16.14). Otherwise the reason of its `409
     probe_not_configured`: `host_not_listed` for a host that is GitLab only by its name or by
-    `settings.repository_forge`, `forge_not_gitlab` for any other repository."""
-    url = project.repository_url
-    if url is not None and (host_of(url), "gitlab") in hosts:
+    `settings.repository_forge`, `forge_not_gitlab` for any other repository, a URL that names
+    none included. The URL is read as creation stores one (`target`), so a row stored before
+    URLs were normalised is judged by its host, not by its spelling."""
+    found = target(project.repository_url)
+    if found is None:
+        return "forge_not_gitlab"
+    host, _ = found
+    if (host, "gitlab") in hosts:
         return None
     setting = (project.settings or {}).get("repository_forge")
-    if url is not None and forge.link_kind(url, setting) == "gitlab":
+    if forge.link_kind(f"https://{host}/{found[1]}", setting) == "gitlab":
         return "host_not_listed"
     return "forge_not_gitlab"
 
 
-def host_of(url: str) -> str:
-    """The host of a stored repository URL (`https://{host}/{path}`, §6.1)."""
-    return url.split("://", 1)[1].split("/", 1)[0]
-
-
-def path_of(url: str) -> str:
-    """The project's full path of a stored repository URL."""
-    return url.split("://", 1)[1].split("/", 1)[1]
+def target(url: str | None) -> tuple[str, str] | None:
+    """The host and the project's full path that GitLab is asked at for a repository URL, the
+    URL first written as creation stores one (§6.1: the host in lower case, one trailing slash
+    and a `.git` dropped); None for a URL that names no repository (a row stored before the
+    check, or none at all)."""
+    if url is None:
+        return None
+    try:
+        stored = forge.stored_repository_url(url)
+    except forge.RepositoryURLError:
+        return None
+    host, _, path = stored.removeprefix("https://").partition("/")
+    return host, path
 
 
 def repository_changed(url: str | None) -> ApiError:
@@ -137,8 +149,11 @@ def check(url: str, token: str) -> gitlab_stub.TokenRead:
     request goes to that URL's host alone (§17.4.1). A refused or unacceptable token is
     `invalid`; `forge.ForgeUnavailableError` when GitLab does not answer. Makes a GitLab read:
     no connection is held."""
+    found = target(url)
+    if found is None:  # `gitlab_refusal` refused it before; never sent anywhere
+        raise probe_not_configured("forge_not_gitlab")
     try:
-        read = gitlab_stub.read_token(host_of(url), path_of(url), token)
+        read = gitlab_stub.read_token(found[0], found[1], token)
     except gitlab_stub.TokenRefusedError:
         raise invalid({"token": "rejected"}, "GitLab refused the token") from None
     judge(read)
@@ -279,10 +294,14 @@ def changed(
 
 @dataclass(frozen=True)
 class Grant:
-    """The token a GitLab read of the project uses, for the URL it was checked for."""
+    """The token a GitLab read of the project uses, for the URL it was checked for. `set_at`
+    names the stored row it came from: `checked_again` writes a later check's result only
+    while the row still holds that token (a `PUT` meanwhile sets a new `set_at`). The token
+    is left out of `repr`, so no log or traceback that prints a grant shows it."""
 
-    token: str
-    url: str
+    token: str = dataclass_field(repr=False)
+    url: str = ""
+    set_at: datetime | None = None
 
 
 def grant(conn: Connection, key: bytes | None, project: Any) -> Grant:
@@ -302,7 +321,7 @@ def grant(conn: Connection, key: bytes | None, project: Any) -> Grant:
         raise NoGrant("no_grant")
     if row.last_result == "rejected":
         raise NoGrant("token_rejected")
-    return Grant(opened.decode(), row.url)
+    return Grant(opened.decode(), row.url, row.set_at)
 
 
 class NoGrant(Exception):
@@ -311,19 +330,27 @@ class NoGrant(Exception):
         self.reason = reason
 
 
-def checked_again(conn: Connection, project_id: str, read: gitlab_stub.TokenRead | None) -> None:
-    """What a later check found: `expires_at` and `scopes` as GitLab names them now, `ok`; or,
-    with no `read`, GitLab refused the token, `rejected` (§17.4.1)."""
+def checked_again(
+    conn: Connection, project_id: str, used: Grant, read: gitlab_stub.TokenRead | None
+) -> bool:
+    """What a later check of the token `used` found: `expires_at` and `scopes` as GitLab names
+    them now, `ok`; or, with no `read`, GitLab refused the token, `rejected` (§17.4.1).
+
+    Written only while the row still holds that token, by its `set_at`, in one conditional
+    update: a token replaced or removed while GitLab was asked keeps its own state, so a late
+    `rejected` for the old token never marks the new one. False when nothing was written."""
     values: dict[str, Any] = {"checked_at": clock.now()}
     if read is None:
         values["last_result"] = "rejected"
     else:
         values.update(expires_at=read.expires_at, scopes=list(read.scopes), last_result="ok")
-    conn.execute(
+    c = t.forge_project_token.c
+    written = conn.execute(
         update(t.forge_project_token)
-        .where(t.forge_project_token.c.project_id == project_id)
+        .where(c.project_id == project_id, c.set_at == used.set_at)
         .values(values)
-    )
+    ).rowcount
+    return bool(written)
 
 
 def set_by_human(conn: Connection, human_id: str) -> list[str]:

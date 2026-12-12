@@ -708,15 +708,16 @@ def _forget_confirmations(conn: Connection, human_id: str) -> None:
     # no read may use any more, as a token counts only for the human named in `confirmed_by`.
     for project_id in forge_project_tokens.set_by_human(conn, human_id):
         lock_project(conn, project_id)
-        conn.execute(
+        gone = conn.execute(
             delete(t.forge_project_token).where(
                 t.forge_project_token.c.project_id == project_id,
                 t.forge_project_token.c.set_by == human_id,
             )
-        )
-        # `by: null`, as every event the deletion writes names no actor (`HUB`): the hub's own
-        # change, never a pointer at the deleted account.
-        forge_project_tokens.changed(conn, project_id, "removed", HUB, None)
+        ).rowcount
+        if gone:  # as `remove`: an event only for a row this deletion removed
+            # `by: null`, as every event the deletion writes names no actor (`HUB`): the hub's
+            # own change, never a pointer at the deleted account.
+            forge_project_tokens.changed(conn, project_id, "removed", HUB, None)
 
 
 def _end_access(conn: Connection, hub: Settings, human_id: str) -> None:
