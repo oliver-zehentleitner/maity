@@ -161,6 +161,47 @@ def test_the_longest_key_wins_and_star_takes_the_rest() -> None:
     assert ticker.implementers(mapping, "13") == ["trust:admin"]
 
 
+def test_a_pull_requests_file_pages_are_bounded_by_every_entry(github: FakeGitHub) -> None:
+    """Full pages of entries that name no file, each page full: every entry counts toward the
+    300 the read takes, so it asks for three pages and ends, incomplete."""
+    for page in range(1, 20):
+        github.answers[f"/repos/acme/maity/pulls/8/files?per_page=100&page={page}"] = [7] * 100
+    assert READER.pull_files("acme/maity", 8) == ([], True)
+    assert sum(1 for call in github.calls if "/pulls/8/files" in call) == 3
+
+
+def test_an_entry_that_names_no_file_makes_the_list_incomplete(github: FakeGitHub) -> None:
+    github.answers["/repos/acme/maity/pulls/8/files?per_page=100&page=1"] = [
+        {"filename": "hub/a.py", "patch": ""},
+        {"previous_filename": "x"},
+    ]
+    files, truncated = READER.pull_files("acme/maity", 8)
+    assert ([f["path"] for f in files], truncated) == (["hub/a.py"], True)
+
+
+def test_deleted_lines_without_the_file_at_the_base_leave_the_sections_unknown(
+    owner: flow.Human, github: FakeGitHub, migrated: Engine
+) -> None:
+    """The contract file is not there at the base (a 404): its deleted lines cannot be placed,
+    so the sections are unknown, not the added lines' alone."""
+    enable(owner)
+    merged(github, 9, [{"filename": "docs/api.md", "patch": PATCH}])
+    content(github, "docs/api.md", MERGE_SHA, CONTRACT_AFTER)
+    assert probe.announce_merges(migrated, READER, project_id(migrated)) == 1
+    assert items(owner)[0]["payload"]["contract"] == {"sections": [], "sections_unknown": True}
+
+
+def test_an_empty_filename_makes_the_list_incomplete(github: FakeGitHub) -> None:
+    """An empty filename names no file, as a missing one does: counted, and the short last page
+    no longer passes for a complete list."""
+    github.answers["/repos/acme/maity/pulls/8/files?per_page=100&page=1"] = [
+        {"filename": "hub/a.py", "patch": ""},
+        {"filename": "", "patch": ""},
+    ]
+    files, truncated = READER.pull_files("acme/maity", 8)
+    assert ([f["path"] for f in files], truncated) == (["hub/a.py"], True)
+
+
 # --- announcing --------------------------------------------------------------------------
 
 

@@ -16,8 +16,8 @@ GitLab (§17.4.1) delivers on the same route, told apart by its headers alone: o
 delivery for a project the hub does not read as that delivery's forge is `409
 probe_not_configured` before its body is parsed; a GitLab delivery whose body names
 another project is ignored. What a GitLab delivery queues goes through the same worker
-jobs as GitHub's (`merges_now`, `deploy_now`, `report_stored`): the probe's GitLab reads
-answer them once they are built.
+jobs as GitHub's (`merges_now`, `deploy_now`, `report_stored`), which the probe answers with
+the project's GitLab reads (`gitlab_probe.Reader`), the grant asked again before every request.
 """
 
 from __future__ import annotations
@@ -367,6 +367,8 @@ def gitlab_log_url(value: Any, repository_url: str | None) -> str | None:
     repository URL that names no host matches nothing."""
     if not ticker.https_url(value) or not repository_url:
         return None
+    if not str(value)[: len("https://")].isascii():
+        return None  # the scheme sliced off below is ASCII `https://`, never a folded one
     authority = re.split(r"[/?#]", str(value)[len("https://") :], maxsplit=1)[0]
     host = repository_url.split("://", 1)[-1].split("/", 1)[0]
     if not host or not authority.isascii() or not host.isascii():
@@ -403,8 +405,8 @@ def gitlab_reader(
             forge_project_tokens.grant(conn, key, current)
         except forge_project_tokens.NoGrant:
             return None
-    # Admission only: the reads these jobs start (cards 4 and 6) must ask
-    # `forge_project_tokens.grant` again before any GitLab call.
+    # Admission only: the reads these jobs start (`probe.observe_report`, `announce_merges`,
+    # `announce_deploy`) ask `forge_project_tokens.grant` again before every GitLab call.
     return worker, current
 
 
