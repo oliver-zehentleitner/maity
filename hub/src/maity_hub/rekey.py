@@ -7,9 +7,9 @@ the rollout and this run need no downtime. What each kind of value gets:
 
 - Sealed with the instance key, resealed with the new one: the verifiers of agent and
   runner credentials (`s1:` rows; plain ones are left as they are), second-factor secrets
-  and pending ones, human forge tokens, forge webhook secrets, the SMTP password stored in
-  the database. A value the new key opens already is skipped, so a second run reseals
-  nothing.
+  and pending ones, human forge tokens, GitLab project tokens, forge webhook secrets, the SMTP
+  password stored in the database. A value the new key opens already is skipped, so a second
+  run reseals nothing.
 - Keyed with it, not recomputable because the input is not stored:
   - known sources' fingerprints: deleted where not under the new key (`key_id`); a sign-in
     during the rotation rewrites a known one under the new key, the rest count as new
@@ -52,7 +52,7 @@ from typing import Any
 
 from sqlalchemy import Connection, Engine, and_, delete, func, or_, select, update
 
-from maity_hub import forge_tokens, forge_webhook, secretbox
+from maity_hub import forge_project_tokens, forge_tokens, forge_webhook, secretbox
 from maity_hub import tables as t
 from maity_hub.auth import second_factor, verifiers
 from maity_hub.mail import address as addresses
@@ -142,6 +142,13 @@ SEALED_KINDS: tuple[_Sealed, ...] = (
         "token_sealed",
         ("human_id",),
         lambda row: forge_tokens._field(row.human_id),
+    ),
+    _Sealed(
+        "GitLab project tokens",
+        t.forge_project_token,
+        "token_sealed",
+        ("project_id",),
+        lambda row: forge_project_tokens.field(row.project_id),
     ),
     _Sealed(
         "forge webhook secrets",
