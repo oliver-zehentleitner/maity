@@ -707,8 +707,15 @@ macOS the list does not cover the Keychain, where Claude Code and, by
 default, `gh` keep their logins: a sandboxed command may reach it
 (`docs/runners.md`, macOS). In the
 `single` layout the agents' home is the operator's. The forge login
-(`gh`, a credential helper) stays readable on purpose, because pushing
-needs it.
+(`gh`) is used by `maity gh` and `maity git push`, which run outside the
+sandbox and are pinned to the project repository. For a sandboxed Claude
+Code placement push goes through the runner (`maity git push`, gh login
+only) and `git push` is denied; where the repository answers without a
+login, the sandbox hides gh's login directory (`~/.config/gh`) from that
+placement, verified on Linux; a gh login in the macOS Keychain is not
+covered. The runner's log names the state per placement
+(`forge login: public, login directory hidden` or `private, unchanged`).
+Other placements: unchanged.
 
 | Layout | What an agent can read or act as | What you must not do |
 |---|---|---|

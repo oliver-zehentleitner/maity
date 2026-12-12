@@ -23,6 +23,8 @@ from maity.runner import loop, scratchop
 PLACEMENT = {"id": "plc-0003", "mode": "interactive", "model": "opus"}
 # Under the sandbox: the git commands that fail, and `maity` alone.
 SANDBOXED = adapters.GIT_PROMPT + adapters.CLAUDE_MAITY_PROMPT + adapters.CLAUDE_COMMAND_PROMPT
+# The same with a repository, where push goes through `maity git push` (adapters.push_record).
+PUSHING_SANDBOXED = SANDBOXED.replace(adapters.GIT_PROMPT, adapters.GIT_PUSH_PROMPT)
 
 
 def context(tmp_path: Path, harness_id: str = "claude-code", **overrides: Any) -> adapters.Context:
@@ -2100,7 +2102,8 @@ def test_launch_records_the_repository_and_the_runners_path_for_a_grant_with_pul
         f"github.com/oliver-zehentleitner/maity\n{Path(gh).parent}{os.pathsep}/usr/bin\n"
     )
     assert not (ctx.clone / ".git" / "maity" / "pull_requests").exists()
-    assert launch.argv[-1] == adapters.START_PROMPT + SANDBOXED + adapters.PULL_REQUEST_PROMPT
+    assert launch.argv[-1] == (adapters.START_PROMPT + PUSHING_SANDBOXED
+                               + adapters.PULL_REQUEST_PROMPT)  # fmt: skip
     assert "maity gh pr create" in adapters.PULL_REQUEST_PROMPT
     # tsk-m7vpf3b3zfss: the open pull requests are listed through maity too, never gh.
     assert "`maity gh pr list`" in launch.argv[-1]
@@ -2118,7 +2121,7 @@ def test_without_pull_requests_the_record_is_empty_and_the_prompt_silent(
     (ctx.agent_dir / "git" / "pull_requests").write_text("github.com/o/other\n/bin/gh\n")
     launch = adapters.launch(ctx)
     assert (ctx.agent_dir / "git" / "pull_requests").read_text() == ""
-    assert launch.argv[-1] == adapters.START_PROMPT + SANDBOXED
+    assert launch.argv[-1] == adapters.START_PROMPT + PUSHING_SANDBOXED
 
 
 def test_codex_gets_no_pull_requests_record_and_no_word_of_maity_gh(
