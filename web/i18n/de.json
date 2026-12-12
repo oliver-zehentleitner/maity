@@ -1460,7 +1460,7 @@
   "forge.gitlab.rejected": "GitLab nimmt diesen Token für das Projekt nicht an, oder ihm fehlt der Scope read_api; prüfe, ob er gültig und nicht abgelaufen ist.",
   "forge.gitlab.replace": "Durch einen neuen Projekt-Zugriffstoken ersetzen",
   "forge.gitlab.repository_changed": "das Repository des Projekts hat sich inzwischen zu {url} geändert; lies die Seite noch einmal, bevor du den Token hinterlegst",
-  "forge.gitlab.repository_gone": "das Projekt hat kein Repository mehr; an GitLab wurde nichts gesendet",
+  "forge.gitlab.repository_gone": "das Repository des Projekts wurde entfernt, daher wurde der neue Token nicht gespeichert",
   "forge.gitlab.role.guest": "Guest",
   "forge.gitlab.role.minimal_access": "Minimal access",
   "forge.gitlab.role.no_access": "No access",

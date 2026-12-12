@@ -1426,7 +1426,7 @@
   "forge.gitlab.rejected": "GitLab 不接受此令牌用于该项目，或者它缺少 read_api 范围；请检查它是否有效且未过期。",
   "forge.gitlab.replace": "用新的项目访问令牌替换",
   "forge.gitlab.repository_changed": "项目的仓库在此期间已变为 {url}；请先重新读取页面再设置令牌",
-  "forge.gitlab.repository_gone": "该项目已没有仓库；没有向 GitLab 发送任何内容",
+  "forge.gitlab.repository_gone": "该项目的仓库已被移除，因此新令牌没有被存储",
   "forge.gitlab.role.guest": "Guest",
   "forge.gitlab.role.minimal_access": "Minimal access",
   "forge.gitlab.role.no_access": "No access",

@@ -9651,7 +9651,9 @@ def gitlab_token_step(run: Run, page: Page) -> None:
         expect(hook).to_contain_text("Requests to the local network are not allowed")
         page.locator("#gitlab-token").fill("glpat-e2e-not-a-real-token")
         box.get_by_role("button", name="Store the token", exact=True).click()
-        expect(box.locator(".send-status")).to_contain_text("the project no longer has a repository")
+        expect(box.locator(".send-status")).to_have_text(
+            "Storing the token failed: the project's repository was removed, so the new token was not stored"
+        )
         # That refusal is the hub's answer to a project without a repository, the expected one here.
         refused = "PUT /api/v1/projects/owner/e2e-alpha/forge/token answered 409"
         run.problems = [p for p in run.problems if p != refused]

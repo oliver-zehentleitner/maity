@@ -1426,7 +1426,7 @@
   "forge.gitlab.rejected": "GitLab이 이 프로젝트에 대해 이 토큰을 받지 않거나, 토큰에 read_api 범위가 없습니다. 토큰이 유효하고 만료되지 않았는지 확인하세요.",
   "forge.gitlab.replace": "새 프로젝트 액세스 토큰으로 교체",
   "forge.gitlab.repository_changed": "그사이 프로젝트의 저장소가 바뀌었습니다 ({url}). 토큰을 설정하기 전에 페이지를 다시 읽으세요",
-  "forge.gitlab.repository_gone": "프로젝트에 더 이상 저장소가 없습니다. GitLab에는 아무것도 보내지 않았습니다",
+  "forge.gitlab.repository_gone": "프로젝트의 저장소가 제거되어 새 토큰을 저장하지 않았습니다",
   "forge.gitlab.role.guest": "Guest",
   "forge.gitlab.role.minimal_access": "Minimal access",
   "forge.gitlab.role.no_access": "No access",

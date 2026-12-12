@@ -1460,7 +1460,7 @@
   "forge.gitlab.rejected": "GitLab no acepta este token para el proyecto, o le falta el alcance read_api; comprueba que es válido y no ha caducado.",
   "forge.gitlab.replace": "Sustitúyelo por un token de acceso de proyecto nuevo",
   "forge.gitlab.repository_changed": "el repositorio del proyecto cambió mientras tanto a {url}; vuelve a leer la página antes de definir el token",
-  "forge.gitlab.repository_gone": "el proyecto ya no tiene repositorio; no se envió nada a GitLab",
+  "forge.gitlab.repository_gone": "el repositorio del proyecto se eliminó, así que el token nuevo no se guardó",
   "forge.gitlab.role.guest": "Guest",
   "forge.gitlab.role.minimal_access": "Minimal access",
   "forge.gitlab.role.no_access": "No access",

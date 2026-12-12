@@ -1460,7 +1460,7 @@
   "forge.gitlab.rejected": "GitLab n'accepte pas ce jeton pour le projet, ou il lui manque la portée read_api ; vérifiez qu'il est valide et non expiré.",
   "forge.gitlab.replace": "Le remplacer par un nouveau jeton d'accès de projet",
   "forge.gitlab.repository_changed": "le dépôt du projet a changé entre-temps pour {url} ; relisez la page avant de définir le jeton",
-  "forge.gitlab.repository_gone": "le projet n'a plus de dépôt ; rien n'a été envoyé à GitLab",
+  "forge.gitlab.repository_gone": "le dépôt du projet a été retiré, le nouveau jeton n'a donc pas été enregistré",
   "forge.gitlab.role.guest": "Guest",
   "forge.gitlab.role.minimal_access": "Minimal access",
   "forge.gitlab.role.no_access": "No access",

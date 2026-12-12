@@ -868,7 +868,10 @@ one of its owners), under the project's **Settings → General**:
    not read it. GitLab tokens expire: the page shows GitLab's date and
    warns from 14 days before it. A new repository address removes the
    token, and the owner sets a new one.
-3. **The webhook** (optional; it only makes the hub look sooner). Under
+3. **The webhook** (optional). Today the hub verifies each delivery and
+   records its result, which the page shows; the merge request reads, the
+   merges in the ticker and the deploys a delivery will trigger come in a
+   later release, and until then a delivery changes nothing else. Under
    **Forge webhook**, **Create a secret**; it is shown once with the payload
    URL. In GitLab, under the project's **Settings → Webhooks**, add that URL,
    the secret as the **Secret token** (GitLab sends it as `X-Gitlab-Token`),

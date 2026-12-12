@@ -13704,7 +13704,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     const glSave = async (value) => { byId("gitlab-token").value = value; glForm().dispatch("submit"); for (let k = 0; k < 8; k++) await tick(); };
     expect(glBox() && text(glBox()).includes("GitLab project token") && text(glBox()).includes("Only a project access token is taken")
       && text(glBox()).includes("turned project access tokens off") && text(glBox()).includes("Not built yet")
-      && text(glBox()).includes("No token is set") && glForm() && text(glForm()).includes("https://gitlab.com/acme/api")
+      && text(glBox()).includes("No token is set") && glForm() && text(byId("gitlab-token-hint")) === win.Maity.t("forge.gitlab.hint", { url: "https://gitlab.com/acme/api" })
       && !text(main.querySelector(".forge-repository")).includes("Your grants are set in"),
       "gitlab token: on a GitLab repository the token's panel, the project-token-only note and the not-built mark; no token yet");
     const whText = text(main.querySelector("section.webhook"));
@@ -13712,15 +13712,20 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       && whText.includes("Admin → Settings → Network → Outbound requests") && whText.includes("Requests to the local network are not allowed")
       && whText.includes("Not built yet") && !whText.includes("tells the hub of merges at once"),
       "webhook: on a GitLab repository the GitLab steps, the admin's step for a private address, and the not-built mark");
-    // Each refusal of the PUT, as the hub answers it, in words: at the field, or on the status line.
+    // Each refusal of the PUT, as the hub answers it, in words: at the field, or on the status line. A text
+    // that names a URL is compared whole, never by a substring.
+    const glMoved = () => win.Maity.t("forge.failed", { what: win.Maity.t("forge.token.busy"),
+      reason: win.Maity.t("forge.gitlab.repository_changed", { url: "https://gitlab.com/acme/moved" }) });
     const glRefusals = [
       [400, "invalid", { fields: { token: "malformed" } }, "no spaces, line breaks", true],
       [400, "invalid", { fields: { token: "rejected" } }, "GitLab does not accept this token", true],
       [400, "invalid", { fields: { token: "rejected" }, role: "guest" }, "role in the project is Guest; the hub takes Reporter or higher", true],
       [400, "invalid", { fields: { token: "too_broad" } }, "more scopes than read_api", true],
       [400, "invalid", { fields: { token: "not_a_project_token" } }, "not a project access token of this project", true],
-      [409, "conflict", { reason: "repository_changed", url: "https://gitlab.com/acme/moved" }, "changed meanwhile to https://gitlab.com/acme/moved", false],
-      [409, "conflict", { reason: "repository_changed", url: null }, "no longer has a repository", false],
+      [409, "conflict", { reason: "repository_changed", url: "https://gitlab.com/acme/moved" }, glMoved, false],
+      // No current URL: the repository was removed, possibly after GitLab checked the token, so the words
+      // say it was not stored and never that nothing reached GitLab.
+      [409, "conflict", { reason: "repository_changed", url: null }, () => "Storing the token failed: the project's repository was removed, so the new token was not stored", false],
       [409, "probe_not_configured", { reason: "host_not_listed" }, "MAITY_FORGE_HOSTS", false],
       [409, "probe_not_configured", { reason: "forge_not_gitlab" }, "is not on GitLab", false],
       [409, "secret_key_missing", {}, "no secret key to store a token with", false],
@@ -13730,7 +13735,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       win.Maity.api.put = (p) => Promise.reject(new win.Maity.api.ApiError("refused", status, p, code, details));
       await glSave("glpat-refused-here");
       const said = atField ? text(byId("gitlab-token-error")) : text(glBox().querySelector(".send-status"));
-      expect(said.includes(words) && (!atField || byId("gitlab-token").getAttribute("aria-invalid") === "true"),
+      expect((typeof words === "function" ? said === words() : said.includes(words)) && (!atField || byId("gitlab-token").getAttribute("aria-invalid") === "true"),
         "gitlab token: " + code + " " + JSON.stringify(details) + " is said " + (atField ? "at the field" : "on the status line") + ": " + said);
     }
     win.Maity.api.put = (p, b) => { if (p.endsWith("/forge/token")) glPuts.push([p, JSON.parse(JSON.stringify(b))]); return glPut(p, b); };

@@ -1488,7 +1488,7 @@ window.MAITY_I18N["en"] = {
   "forge.gitlab.rejected": "GitLab does not accept this token for the project, or it lacks the scope read_api; check that it is valid and not expired.",
   "forge.gitlab.replace": "Replace it with a new project access token",
   "forge.gitlab.repository_changed": "the project's repository changed meanwhile to {url}; read the page again before setting the token",
-  "forge.gitlab.repository_gone": "the project no longer has a repository; nothing was sent to GitLab",
+  "forge.gitlab.repository_gone": "the project's repository was removed, so the new token was not stored",
   "forge.gitlab.role.guest": "Guest",
   "forge.gitlab.role.minimal_access": "Minimal access",
   "forge.gitlab.role.no_access": "No access",

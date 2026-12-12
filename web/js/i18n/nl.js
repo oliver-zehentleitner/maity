@@ -1488,7 +1488,7 @@ window.MAITY_I18N["nl"] = {
   "forge.gitlab.rejected": "GitLab accepteert dit token niet voor het project, of het mist de scope read_api; controleer of het geldig is en niet verlopen.",
   "forge.gitlab.replace": "Vervang het door een nieuw projecttoegangstoken",
   "forge.gitlab.repository_changed": "de repository van het project is intussen gewijzigd naar {url}; lees de pagina opnieuw voordat je het token instelt",
-  "forge.gitlab.repository_gone": "het project heeft geen repository meer; er is niets naar GitLab gestuurd",
+  "forge.gitlab.repository_gone": "de repository van het project is verwijderd, dus het nieuwe token is niet opgeslagen",
   "forge.gitlab.role.guest": "Guest",
   "forge.gitlab.role.minimal_access": "Minimal access",
   "forge.gitlab.role.no_access": "No access",

@@ -1426,7 +1426,7 @@
   "forge.gitlab.rejected": "GitLab がこのプロジェクトに対してこのトークンを受け付けないか、スコープ read_api がありません。有効で、期限切れでないか確認してください。",
   "forge.gitlab.replace": "新しいプロジェクトアクセストークンに置き換える",
   "forge.gitlab.repository_changed": "その間にプロジェクトのリポジトリが {url} に変更されました。トークンを設定する前に、ページをもう一度読み込んでください",
-  "forge.gitlab.repository_gone": "プロジェクトにリポジトリがなくなりました。GitLab には何も送信されていません",
+  "forge.gitlab.repository_gone": "プロジェクトのリポジトリが削除されたため、新しいトークンは保存されていません",
   "forge.gitlab.role.guest": "Guest",
   "forge.gitlab.role.minimal_access": "Minimal access",
   "forge.gitlab.role.no_access": "No access",
