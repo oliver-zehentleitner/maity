@@ -750,6 +750,8 @@ project = Table(
     # alone (§6.1, §6.12).
     Column("coordinator", String(ID + 8), nullable=False, server_default="trust:admin"),
     Column("coordinator_substitute", String(ID)),
+    # The agent reviewer work is meant to wake first (§6.1, §6.12); NULL: unset.
+    Column("review_lead", String(ID)),
     # What revoking a runner does to its agents here: keep, stop or inherit (§6.1, §15.3).
     Column("on_runner_revoke", String(16), nullable=False, server_default="inherit"),
     # What a human set for the Keep the Why commitment (NULL: nobody did) and whether a

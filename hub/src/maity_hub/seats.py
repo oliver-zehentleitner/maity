@@ -17,7 +17,8 @@ from sqlalchemy import Connection, or_, select, update
 from maity_hub import availability, cards, clock, policy, rules
 from maity_hub import tables as t
 from maity_hub.events import Actor, emit
-from maity_hub.scopes import in_admin_team
+from maity_hub.restricted import SEATED_TRUSTS
+from maity_hub.scopes import counts_as, in_admin_team
 
 REASON = "member_removed"
 DEMOTED = "member_demoted"
@@ -33,8 +34,9 @@ def reset(conn: Connection, project_id: str, removed: Any, actor: Actor | None) 
 
 def demoted(conn: Connection, project_id: str, member: Any, actor: Actor | None) -> None:
     """After a trust or role change of `member` (its row as it is now): a guest holds no
-    arbiter seat, and only an admin agent stands in for the coordinator (§2.3, §6.1). A
-    seat it may no longer hold goes to the fallback a removal gives it (§6.2)."""
+    arbiter seat, only an admin agent stands in for the coordinator, and only a reviewing
+    agent with trust `owner`, `admin` or `member` leads the review (§2.3, §6.1). A seat it
+    may no longer hold goes to the fallback a removal gives it (§6.2)."""
     _reset(
         conn,
         project_id,
@@ -44,7 +46,70 @@ def demoted(conn: Connection, project_id: str, member: Any, actor: Actor | None)
         arbiter=member.trust == "guest",
         coordinator=False,
         substitute=not (member.agent_id is not None and in_admin_team(member.trust, member.role)),
+        review_lead=not may_lead_review(member),
     )
+
+
+def may_lead_review(member: Any | None) -> bool:
+    """Whether a membership row may hold `policy.review_lead` (§6.1): an active agent with
+    trust `owner`, `admin` or `member` (`restricted.SEATED_TRUSTS`, named, so that `guest`,
+    `outside` and any trust added later stay out) whose role counts as reviewer (the built-in
+    `reviewer` or `purple-team`, or a project role based on `reviewer`: `purple-team` is no
+    project role's base, `scopes.BASES`). A human never holds it."""
+    return bool(
+        member is not None
+        and member.active is True
+        and member.agent_id is not None
+        and member.trust in SEATED_TRUSTS
+        and counts_as(member.role_base) == "reviewer"
+    )
+
+
+def review_lead_of(conn: Connection, project: Any) -> str | None:
+    """The review lead as a reader takes it: the policy's agent id, or None while the seat is
+    unset or its holder is isolated or may not hold it now, which reads as unset, as the
+    coordinator seat routes past an isolated agent (§6.1, §6.2 "Isolation")."""
+    seat: str | None = project.review_lead
+    if seat is None:
+        return None
+    m = t.membership.c
+    held = conn.execute(
+        select(t.membership).where(
+            m.project_id == project.id, m.agent_id == seat, m.active.is_(True)
+        )
+    ).first()
+    if held is None or held.isolated_since is not None or not may_lead_review(held):
+        return None
+    return seat
+
+
+def rebased(conn: Connection, project_id: str, actor: Actor | None) -> None:
+    """After a `PUT …/roles` moved project roles to another base (§2.3): a review lead whose
+    role no longer counts as reviewer loses the seat, as at a role change (§6.2)."""
+    principal = conn.execute(
+        select(t.project.c.review_lead).where(t.project.c.id == project_id)
+    ).scalar()
+    if principal is None:
+        return
+    held = conn.execute(
+        select(t.membership).where(
+            t.membership.c.project_id == project_id,
+            t.membership.c.agent_id == principal,
+            t.membership.c.active.is_(True),
+        )
+    ).first()
+    if held is not None and not may_lead_review(held):
+        _reset(
+            conn,
+            project_id,
+            held,
+            actor,
+            DEMOTED,
+            arbiter=False,
+            coordinator=False,
+            substitute=False,
+            review_lead=True,
+        )
 
 
 def _reset(
@@ -57,6 +122,7 @@ def _reset(
     arbiter: bool,
     coordinator: bool,
     substitute: bool = True,
+    review_lead: bool = True,
 ) -> None:
     principal = member.agent_id or member.human_id
     project = conn.execute(select(t.project).where(t.project.c.id == project_id)).one()
@@ -68,6 +134,8 @@ def _reset(
         new["coordinator"] = "trust:admin"  # its default (§6.1)
     if substitute and project.coordinator_substitute == principal:
         new["coordinator_substitute"] = None
+    if review_lead and project.review_lead == principal:
+        new["review_lead"] = None  # unset, its default (§6.1)
     # One `policy_changed` carries every policy field the change reset (§6.2).
     if new != policy.of(project):
         conn.execute(

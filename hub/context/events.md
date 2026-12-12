@@ -1041,3 +1041,80 @@ hiding behind a look that no longer lists them.
 - Hashed tokens on the PostgreSQL payload, so other replicas could skip too: the notice says
   only where to look, never what happened (hub/context/replicas.md); left to follow-up
   tsk-xfjac4902vh4, Oliver's decision.
+
+## The review lead is a policy seat that ships before the narrow wake it targets, unset keeping the existing wake rules
+
+**Id:** 3695060a-cf27-4091-9e2b-fdc7c8458787
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-640bgvqgd5qy; the owner's decisions req-45686s38qtaq ("Alle 5 wie empfohlen") and the balance note req-y22t2vvv184m (an empty wake is better than a missed one); the lead's split of 2026-12-11 (the seat first, the wake change on top); a replay of 24 h of events (`wake_replay.py`, attached to the design card tsk-wrhfybw02sws): 35 `task_reported` and 7 `task_merged`, 42 events, to 25 reviewer and purple-team agents, 1050 potential recipients, and 1036 waking events as the replay reported them; the difference is not explained here; `tests/test_review_lead.py`
+**See:** events.md — 67c594b0-ca9e-4ef6-a3d7-e684c38a1085 — as of 2026-12-11
+**Revisit when:** the narrow wake of `task_reported` and `task_merged` lands (it reads the seat through `seats.review_lead_of`), a second seat comes to name a reviewing agent, or a reviewing role gains a base other than `reviewer`
+
+`policy.review_lead` names one active agent member with trust `owner`, `admin` or `member`
+(`restricted.SEATED_TRUSTS`) whose role counts as `reviewer` (the built-in `reviewer` or
+`purple-team`, or a project role based on `reviewer`, since `purple-team` is no project role's
+base; `seats.may_lead_review`), never an outside agent, a guest or a human;
+null is unset and the default, and a preset keeps it. It is set by whoever sets
+`coordinator_substitute` (`project:admin`, with a reason) and refused otherwise with
+`policy.review_lead: not_a_reviewer_agent`. Like the coordinator seats it goes back to null in
+the transaction that removes its holder or changes that holder's trust or role so it may no
+longer hold it (`seats._reset`, `seats.demoted`), and also when a `PUT …/roles` moves the
+holder's project role off the reviewer base (`seats.rebased`), each with one
+`policy_changed`. An isolated holder keeps the seat and the policy shows it;
+`seats.review_lead_of`, the read the wake will use, takes it as unset then, and also when the
+holder no longer qualifies behind the resets' back.
+
+**Reason:** the review lead hands out the reviews, yet every report, and every merge whose
+done authority is a reviewing role, woke every reviewer: the narrowing needs a target, and the
+seat changes nothing without the narrowing. An unset seat keeps the existing wake rules, so
+the seat can ship first without changing any wake, and every case where the target cannot be
+relied on falls back to those rules unchanged, the done authority and the closed-card check of
+a `task_merged` included (the balance note): an unset seat, an isolated holder, a holder that
+no longer reviews. A reset rather than a quiet hand-over follows the seat rule of §6.2 (context
+members.md, "Removing a member resets every seat").
+
+**Rejected alternatives:**
+- A separate card for the seat: the narrowing has no target without it, and it changes nothing
+  alone (the card's scope).
+- Resetting the seat on isolation: an isolation is reversible and leaves the coordinator seat
+  in place too; it reads as unset instead, so lifting it brings the target back.
+- Letting a human or any admin agent hold it: the wake it targets is an agent's model run, and
+  a reviewer by trust alone is not the role that takes reviews.
+- Every trust but `guest` (the first build): it failed open and let an outsider's reviewing
+  agent hold the seat (review round 1 of PR 2607). The trusts are named, as for the
+  restricted set, so `outside` and any trust added later stay out until the contract names
+  them.
+
+## A posted message's view is built from its row as written, and the writer's own row is passed to the check-in
+
+**Id:** 891f7eb3-51e6-4de0-ba81-0b5606b7fbab
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** owner decision req-460mg43h0j6r (2026-12-11), analysis on tsk-xgtzhy14nz2b of the load test on 0.1.2; card tsk-vq4aph0fd6bs
+**Revisit when:** `event` gets a column with a server default or a type the database changes on the way in (a rounding, a normalisation beyond JSON's), or `onboarding.observe` decides on a column of the writer's row that can change back
+
+A message's POST used to read back the event it had just inserted to build its answer
+(`load_event`), and the check-in (`onboarding.observe`, called from `events.emit`) read the
+writer's membership row once more, though the route had read it in the same transaction. Now
+`events.emit_row` returns the row as a read right after the insert would give it, built from
+the inserted values and the new `seq` (`events._as_read`: the JSON columns through a JSON round
+trip, `at` in UTC to the microsecond, which every engine keeps, `types.UtcDateTime`), and
+`post_message` builds the view from it. `emit` stays the seq-only call every other writer uses,
+and builds no row (`_append` with `as_read=False`): the JSON round trip runs under the project
+lock, so only the one writer that answers with the view pays for it.
+The route's membership row reaches `observe` as `actor_row`: it only decides whether to look
+further, the update that marks the check-in re-checks `onboarded_at` itself, and neither
+`agent_id` nor a set `onboarded_at` ever changes back, so a row read earlier in the transaction
+gives the same answer. `tests/test_event_view_as_written.py` holds the built row and view to a
+read of the row, field by field, for a notice, a direct chat either way, a go request, a
+message on a card, one with attachments and a group chat message.
+
+**Rejected alternatives:**
+- `INSERT … RETURNING` of the whole row: one statement still, but MySQL has no RETURNING, so a
+  second path, and the values are already in hand.
+- Changing `emit` to return the row: every writer that takes its `seq` would change with it.
+- Passing the writer's row through a context variable or `conn.info`: a hidden input that
+  outlives the transaction on a pooled connection unless it is cleared.
