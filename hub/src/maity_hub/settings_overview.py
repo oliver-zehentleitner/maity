@@ -16,6 +16,7 @@ from maity_hub import limits, registration
 from maity_hub.config import (
     DEFAULT_BIND,
     DEFAULT_CLI_INSTALL,
+    DEFAULT_FORGE_HOSTS,
     EMPTY_IS_SET,
     KTW_SKILL_COMMIT,
     KTW_SKILL_GUIDE,
@@ -248,7 +249,7 @@ ENTRIES: tuple[Entry, ...] = (
     # forge: the token, the App's client id and secret and its private key are secret
     Entry("MAITY_FORGE_GITHUB_TOKEN", "forge", secret=True, as_written=True),
     Entry("MAITY_FORGE_INSTANCE_NAMESPACES", "forge"),
-    Entry("MAITY_FORGE_HOSTS", "forge"),
+    Entry("MAITY_FORGE_HOSTS", "forge", DEFAULT_FORGE_HOSTS),
     Entry("MAITY_FORGE_GITHUB_APP_ID", "forge"),
     Entry("MAITY_FORGE_GITHUB_APP_SLUG", "forge"),
     Entry("MAITY_FORGE_GITHUB_APP_CLIENT_ID", "forge", secret=True),

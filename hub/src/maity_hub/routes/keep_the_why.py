@@ -221,7 +221,8 @@ def _views_read(
     fg = base.for_project(project.id)
     try:
         if not fg.configured_for(project.repository_url):
-            raise forge.NotCoveredError(forge.unread_reason(fg, project.repository_url))
+            reason = forge.unread_reason(fg, project.repository_url, github_only=True)
+            raise forge.NotCoveredError(reason)
         spent = fg.retry_at()  # read once: on PostgreSQL each read is a query
         if spent is not None:
             raise forge.ForgeUnavailableError(
