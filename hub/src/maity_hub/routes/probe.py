@@ -59,7 +59,9 @@ def read_probe(
     # On GitHub a source for the repository; a GitLab project with its token (§17.4.1), whose
     # every read asks that grant again before it goes out.
     if not fg.probes(project.repository_url):
-        reason = forge.unread_reason(fg, project.repository_url)
+        # A GitLab reader chosen for another URL (changed meanwhile) has no grant for this one.
+        stale = fg.gitlab is not None
+        reason = "no_grant" if stale else forge.unread_reason(fg, project.repository_url)
         raise refusal(reason, first_kind, first_ref or "")
     if fg.granted is None:
         # The operator's token covers only a repository the forge reports public, asked before

@@ -23,22 +23,19 @@ refuses (401) is recorded `rejected` for the very token that was sent
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable
+from dataclasses import dataclass
 from typing import Any, TypeVar
 
 from sqlalchemy import Engine, select
 
-from maity_hub import forge, forge_project_tokens, gitlab
+from maity_hub import forge, forge_access, forge_project_tokens, gitlab, write_guard
 from maity_hub import tables as t
-from maity_hub.events import transaction
+from maity_hub.events import lock_project, transaction
 
 T = TypeVar("T")
 
 # A merge request's `state` (§17.4.1); anything else is an answer of an unexpected shape.
 STATES = {"opened": "open", "locked": "open", "merged": "merged", "closed": "closed"}
-# The statuses of a job (or an external status) that has still to run or finish.
-WAITING = frozenset(
-    {"created", "waiting_for_resource", "preparing", "pending", "running", "scheduled"}
-)
 # Kept only in the stored observation, never in an answer (`probe.Observation.shown`): the
 # merge request comes from another project than the project's own, whether or not that
 # project's path could be read. `head_repo` alone cannot say so when it is null.
@@ -143,6 +140,17 @@ def _sha(value: Any) -> str:
     return value
 
 
+@dataclass(frozen=True)
+class _Head:
+    """A merge request's head: `head_repo`, whether it is a fork, the project its statuses
+    are read in (None: the project's own), and whether the token sees that project."""
+
+    path: str | None
+    fork: bool
+    project_id: int | None
+    seen: bool
+
+
 class _Use:
     """The grant one read sent: the token a 401 marks `rejected` is that one, no later one."""
 
@@ -222,15 +230,27 @@ class Reader:
 
     def _rejected(self, used: forge_project_tokens.Grant) -> None:
         """GitLab refused the token that was sent: `rejected` until the owner sets one again,
-        only while that very token is stored (its `generation`)."""
+        only while that very token is stored (its `generation`). The project has no source from
+        that write on: `probe_via` and `probe_configured` say so at once, stored and in this
+        process, not only after the next choice."""
         with transaction(self.engine) as conn:
-            forge_project_tokens.checked_again(conn, self.project_id, used, None)
+            # The hub's own record of GitLab's answer, not the caller's write: it commits
+            # whatever happened to the calling account or bridge meanwhile (as
+            # `ForgeAccess._note_via` and `_gone` do), so the rejection is never lost.
+            write_guard.exempt(conn)
+            lock_project(conn, self.project_id)  # `note_via` writes the project's row
+            if forge_project_tokens.checked_again(conn, self.project_id, used, None):
+                forge_access.note_via(conn, self.project_id, None)
 
     # --- what the probe reads (the names and arguments of `forge.Forge`'s reads) ----------
 
-    def _checks(self, client: gitlab.GitLab, sha: str) -> tuple[str, list[dict[str, str]]]:
+    def _checks(
+        self, client: gitlab.GitLab, sha: str, project_id: int | None = None
+    ) -> tuple[str, list[dict[str, str]]]:
+        """The head's statuses where the head is: the project's own, or with `project_id` a
+        fork's (§17.4.1, "the head's commit statuses")."""
         try:
-            statuses, complete = client.statuses(sha)
+            statuses, complete = client.statuses(sha, project_id)
         except forge.NotCoveredError:
             raise
         except forge.ForgeUnavailableError as error:
@@ -239,18 +259,21 @@ class Reader:
             raise
         return checks(statuses, complete)
 
-    def _head_repo(self, client: gitlab.GitLab, mr: dict[str, Any]) -> tuple[str | None, bool]:
-        """`head_repo` and whether the merge request comes from a fork. The project's own full
-        path when the source project is the project itself; a fork's own path read by its id
-        (None when the token cannot see it); None when GitLab does not name a source project."""
+    def _head(self, client: gitlab.GitLab, mr: dict[str, Any]) -> _Head:
+        """Where the merge request's head is. The project itself when the source project is
+        the project (or GitLab names none: the head is then read where the merge request is);
+        a fork's own path read by its id, its statuses read there; a fork the token cannot see
+        (a 404 or a 403) has `head_repo` null and its statuses unread (`unknown`)."""
         source = mr.get("source_project_id")
         if not isinstance(source, int) or isinstance(source, bool):
-            return None, False
+            return _Head(None, False, None, True)
         own = client.project()
         if source == own.get("id"):
-            return _text(own.get("path_with_namespace")), False
+            return _Head(_text(own.get("path_with_namespace")), False, None, True)
         found = client.source_project(source)
-        return (_text(found.get("path_with_namespace")) if found else None), True
+        if found is None:
+            return _Head(None, True, source, False)
+        return _Head(_text(found.get("path_with_namespace")), True, source, True)
 
     def pull_request(self, repository: str, number: int) -> dict[str, Any]:
         """The merge request with the iid `number`, as §11's `pr`; `{number, found: false}` when
@@ -266,15 +289,21 @@ class Reader:
                 raise forge.ForgeUnavailableError("the forge's answer has an unexpected shape")
             merged = state == "merged"
             head_sha = _sha(mr.get("sha"))
-            summed, detail = self._checks(client, head_sha)
-            head_repo, fork = self._head_repo(client, mr)
+            head = self._head(client, mr)
+            # A fork's pipeline runs in the fork: its statuses are read there, by its id. One
+            # the token cannot see says nothing of its checks: `unknown`, never `none`.
+            summed, detail = (
+                self._checks(client, head_sha, head.project_id) if head.seen else ("unknown", [])
+            )
+            head_repo, fork = head.path, head.fork
             title = _text(mr.get("title"))
             return {
                 "number": number,
                 "found": True,
-                # Built from the stored URL, as the ticker's `url` is (§17.4.1): no link of
+                # Built from the stored URL as creation stores one (a row stored before URLs
+                # were normalised included), as the ticker's `url` is (§17.4.1): no link of
                 # GitLab's own reaches an answer.
-                "url": f"{self.url}/-/merge_requests/{number}",
+                "url": f"https://{self.host}/{self.path}/-/merge_requests/{number}",
                 "title": title,
                 "state": state,
                 "draft": mr.get("draft") is True,
@@ -335,5 +364,5 @@ class Reader:
         spent budget count as private."""
         try:
             return self._read(lambda client: client.visibility()) == "public"
-        except forge.ForgeUnavailableError:
+        except forge.ForgeUnavailableError:  # `NotCoveredError` and the rest: not public
             return False

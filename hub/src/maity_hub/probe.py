@@ -135,7 +135,11 @@ def _gitlab_of(fg: forge.Forge, project: Any) -> Reader | None:
     if forge.kind_of(project.repository_url) == "github":
         return None
     reader = fg.for_project(project.id)
-    if reader.gitlab is None or not reader.probes(project.repository_url):
+    if reader.gitlab is not None and not reader.probes(project.repository_url):
+        # A reader chosen for another URL (the repository changed meanwhile): its grant was
+        # bound to that one, so this one has none yet.
+        raise forge.NotCoveredError("no_grant")
+    if reader.gitlab is None:
         raise forge.NotCoveredError(reader.refused or "forge_not_github")
     found: Reader = reader.gitlab
     return found
@@ -768,7 +772,13 @@ def observe_visibility(engine: Engine, fg: forge.Forge, project_id: str) -> None
         reader = fg.for_project(project_id)
         public = reader.gitlab is not None and reader.gitlab.repository_public()
     else:
-        return  # off GitHub and GitLab the visibility is not asked (§11)
+        # Off GitHub and GitLab the visibility is not asked (§11). A repository that is no
+        # longer read (its host taken off the operator's list, or listed as another kind) is
+        # no longer known public: a `true` from an earlier read is cleared, so the page stops
+        # showing its URL (§16.9, fail closed). Nothing is asked for it.
+        if project.repository_public is not True:
+            return
+        public = False
     with transaction(engine) as conn:
         lock_project(conn, project_id)
         current = conn.execute(select(t.project).where(t.project.c.id == project_id)).one()
@@ -808,24 +818,37 @@ def sweep(engine: Engine, fg: forge.Forge, stop: worker_runs.Stopping | None = N
     with engine.connect() as conn:
         visible = list(
             conn.execute(
-                select(t.project.c.id, t.project.c.repository_url)
+                select(t.project.c.id, t.project.c.repository_url, t.project.c.repository_public)
                 .where(t.project.c.public_page == "on", t.project.c.repository_url.is_not(None))
                 .order_by(t.project.c.id)
             ).all()
         )
     hosts = forge_access.hosts_of(fg)
+    # Every repository the hub reads, and one it no longer reads that still counts as public
+    # from an earlier read (a host taken off the list): that one is cleared, asking nothing.
     visible = _rotated(
         [
             p.id
             for p in visible
             if forge.kind_of(p.repository_url) == "github"
             or forge.gitlab_project(p.repository_url, hosts)
+            or p.repository_public is True
         ],
         "visibility",
     )
     # A GitLab project with its token too (§17.4.1): its reports and its release. Its links
     # stay GitHub's (`links.observe` reads none off GitHub), and so does the merge scan below.
-    observable = {p.id for p in projects if fg.for_project(p.id).probes(p.repository_url)}
+    observable: set[str] = set()
+    # A GitLab project's host: each is a forge of its own, and each project reads with its
+    # own token and budget, so one that does not answer stops only itself (a spent budget)
+    # or its host (anything else) for the round, never the round of every other project.
+    gitlab_hosts: dict[str, str] = {}
+    for p in projects:
+        chosen = fg.for_project(p.id)
+        if chosen.probes(p.repository_url):
+            observable.add(p.id)
+            if chosen.gitlab is not None:
+                gitlab_hosts[p.id] = chosen.gitlab.host
     work: list[tuple[str, Callable[..., Any], tuple[Any, ...]]] = [
         (card.project_id, observe_report, (engine, fg, card.id, MAX_AGE))
         for card in cards
@@ -850,24 +873,45 @@ def sweep(engine: Engine, fg: forge.Forge, stop: worker_runs.Stopping | None = N
             return
         _guarded(observe_visibility, engine, fg, project_id)
     not_covered: set[str] = set()
+    down: set[str] = set()  # GitLab hosts that did not answer this round
+
+    def skipped(project_id: str) -> bool:
+        return project_id in not_covered or gitlab_hosts.get(project_id) in down
+
+    def ends_round(project_id: str, failed: list[forge.ForgeUnavailableError]) -> bool:
+        """Whether a read that was not answered ends the round: on GitHub it does (one
+        source of every project, §11.4); on GitLab only that project's work (its token's
+        budget spent) or its host's (anything else) is left out."""
+        host = gitlab_hosts.get(project_id)
+        if host is None:
+            return True
+        if failed and failed[0].rate_limited:
+            not_covered.add(project_id)
+        else:
+            down.add(host)
+        return False
+
     for owning_project, job, args in work:
         if stop is not None and stop.is_set():
             return
-        if owning_project in not_covered:
+        if skipped(owning_project):
             continue
-        answered = _covered(not_covered, owning_project, job, *args)
-        if answered is False:
+        failed: list[forge.ForgeUnavailableError] = []
+        answered = _covered(not_covered, owning_project, job, *args, failed=failed)
+        if answered is False and ends_round(owning_project, failed):
             return
     left = REREAD_PER_ROUND
     for card in seen_open:
         if left == 0 or (stop is not None and stop.is_set()):
             return
-        if card.project_id in not_covered:
+        if skipped(card.project_id):
             continue
+        failed = []
         answered = _covered(
-            not_covered, card.project_id, observe_report, engine, fg, card.id, MAX_AGE
-        )
-        if answered is False:
+            not_covered, card.project_id, observe_report, engine, fg, card.id, MAX_AGE,
+            failed=failed,
+        )  # fmt: skip
+        if answered is False and ends_round(card.project_id, failed):
             return
         left -= 1 if answered else 0
 
@@ -1068,11 +1112,16 @@ def _guarded(work: Callable[..., Any], *args: Any) -> bool:
 
 
 def _covered(
-    not_covered: set[str], project_id: str, work: Callable[..., Any], *args: Any
+    not_covered: set[str],
+    project_id: str,
+    work: Callable[..., Any],
+    *args: Any,
+    failed: list[forge.ForgeUnavailableError] | None = None,
 ) -> bool | None:
     """`_guarded` for one project's work; None when no source covers its repository, which
     `not_covered` then remembers for the round. It costs the other projects nothing, and the line
-    names the project, as the reason alone can't be told apart when several have it."""
+    names the project, as the reason alone can't be told apart when several have it. A read the
+    forge did not answer is False, and its error goes to `failed` when one is given."""
     try:
         work(*args)
     except (forge.NotCoveredError, forge.InvalidRepositoryError) as error:
@@ -1083,6 +1132,8 @@ def _covered(
         return None
     except forge.ForgeUnavailableError as error:
         log.warning("probe: %s", error)  # the next round tries again
+        if failed is not None:
+            failed.append(error)
         return False
     except Exception:
         log.exception("probe: %s failed", work.__name__)

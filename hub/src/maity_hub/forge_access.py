@@ -71,6 +71,10 @@ class _Facts:
     # A GitLab project's token as `(generation, last_result, set_by)`, never the token
     # (§17.4.1): a token set, replaced, rejected or removed chooses again at once.
     project_token: tuple[str, str | None, str] | None = None
+    # For a GitLab project, `forge_project_tokens.grant`'s answer on the rows read here, in the
+    # same connection: None when the token may be used, else its refusal. The choice decides
+    # by it alone, so it is never cached under facts it was not decided on. Empty off GitLab.
+    gitlab_refusal: str | None = ""
 
     def key(self, base: forge.Forge) -> tuple[Any, ...]:
         digest = forge.token_digest(base.token)
@@ -85,6 +89,7 @@ class _Facts:
             self.namespace,
             self.forge_setting,
             self.project_token,
+            self.gitlab_refusal,
         )
 
 
@@ -200,6 +205,7 @@ class ForgeAccess:
         with self.engine.connect() as conn:
             project = conn.execute(
                 select(
+                    t.project.c.id,
                     t.project.c.repository_url,
                     t.project.c.owner_id,
                     t.project.c.owner_org_id,
@@ -218,6 +224,11 @@ class ForgeAccess:
             project_token = conn.execute(
                 select(c.generation, c.last_result, c.set_by).where(c.project_id == project_id)
             ).first()
+            gitlab_refusal = (
+                self._gitlab_refusal(conn, project, project_token)
+                if forge.gitlab_project(project.repository_url, self.forge_hosts)
+                else ""
+            )
         return _Facts(
             project.repository_url,
             grants,
@@ -231,7 +242,23 @@ class ForgeAccess:
                 if project_token is None
                 else (project_token.generation, project_token.last_result, project_token.set_by)
             ),
+            gitlab_refusal,
         )
+
+    def _gitlab_refusal(self, conn: Connection, project: Any, token: Any) -> str | None:
+        """`grant`'s answer for a GitLab project, on the project row `_facts` read, in its
+        connection: None when the token may be used, else the refusal. A token that is not the
+        one `_facts` read (replaced or removed between the two reads) is `no_grant`: no reader is
+        ever chosen, and kept, under facts that do not hold it."""
+        from maity_hub import forge_project_tokens  # it imports this module
+
+        try:
+            granted = forge_project_tokens.grant(conn, self.secret_key, project)
+        except forge_project_tokens.NoGrant as refused:
+            return refused.reason
+        if token is None or granted.generation != token.generation:
+            return "no_grant"
+        return None
 
     def _choose(
         self,
@@ -255,7 +282,7 @@ class ForgeAccess:
             )
             reason = forge.gate_reason(facts.repository_url, self.forge_hosts, setting)
             if reason is None and forge.gitlab_project(facts.repository_url, self.forge_hosts):
-                return self._gitlab(project_id, facts.repository_url), None
+                return self._gitlab(project_id, facts), None
             return self._refusing(base, project_id, reason or "no_grant"), None
         repository = forge.repository_of(facts.repository_url).lower()
         owner_reason: str | None = None
@@ -519,21 +546,20 @@ class ForgeAccess:
     def _refusing(self, base: forge.Forge, project_id: str, reason: str) -> forge.Forge:
         return forge.Forge(None, refused=reason, project_id=project_id, access=self)
 
-    def _gitlab(self, project_id: str, url: str) -> forge.Forge:
+    def _gitlab(self, project_id: str, facts: _Facts) -> forge.Forge:
         """A GitLab project's reader (§17.4.1): its project token as `owner_token` while
-        `forge_project_tokens.grant` gives one, else a reader refusing with grant's reason. The
-        reader holds no token and refuses every GitHub read (`forge_not_github`): each of its
-        GitLab reads asks the grant again before every request (`gitlab_probe.Reader`)."""
-        from maity_hub import forge_project_tokens, gitlab_probe  # they import this module
+        `forge_project_tokens.grant` gave one on the very rows `_facts` read (no second read
+        between the facts and the choice that is kept under them), else a reader refusing with
+        grant's reason. The reader holds no token and refuses every GitHub read
+        (`forge_not_github`): each of its GitLab reads asks the grant again before every
+        request (`gitlab_probe.Reader`)."""
+        from maity_hub import gitlab_probe  # it imports this module
 
-        with self.engine.connect() as conn:
-            project = conn.execute(select(t.project).where(t.project.c.id == project_id)).one()
-            try:
-                forge_project_tokens.grant(conn, self.secret_key, project)
-            except forge_project_tokens.NoGrant as refused:
-                return forge.Forge(None, refused=refused.reason, project_id=project_id, access=self)
+        if facts.gitlab_refusal is not None or facts.repository_url is None:
+            reason = facts.gitlab_refusal or "no_grant"
+            return forge.Forge(None, refused=reason, project_id=project_id, access=self)
         reader = gitlab_probe.Reader(
-            self.engine, self.secret_key, project_id, url, self.forge_hosts
+            self.engine, self.secret_key, project_id, facts.repository_url, self.forge_hosts
         )
         return forge.Forge(
             None,

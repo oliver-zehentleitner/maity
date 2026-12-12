@@ -38,7 +38,8 @@ from tests.test_forge_project_token import read as token_read
 from tests.test_probe import OTHER, SHA, _report
 
 OTHER_KIND = "gitlab.corp.example"  # GitLab by its name, listed by the operator as Gitea
-HOSTS = ((HOST, "gitlab"), (OTHER_KIND, "gitea"))
+GITEA = "gitea.corp.example"  # Gitea by its name, listed as Gitea
+HOSTS = ((HOST, "gitlab"), (OTHER_KIND, "gitea"), (GITEA, "gitea"))
 BASE = "/projects/maintainer/maity"
 P = "/projects/acme%2Fwidget"  # the project's own path below /api/v4
 OWN_ID = 7
@@ -416,6 +417,46 @@ def test_a_fork_the_token_cannot_see_has_no_head_repo(owner: flow.Human, lab: La
     assert gitlab_probe.FORK not in pr
 
 
+def test_a_forks_pipeline_is_read_in_the_fork(owner: flow.Human, lab: Lab) -> None:
+    """Review finding 1: the head of a fork's merge request runs its pipeline in the fork, so
+    its statuses are read there by the fork's id, not in the project (where none are)."""
+    lab.mr(3, source=99, statuses=[])  # the project itself has no status for the head
+    lab.answers["/projects/99"] = {"id": 99, "path_with_namespace": "someone/widget"}
+    lab.answers[f"/projects/99/repository/commits/{SHA}/statuses"] = [job("test", "failed")]
+    pr = owner.get(f"{BASE}/probe?pr=3").json()["pr"]
+    assert (pr["checks"], pr["checks_detail"]) == (
+        "failure",
+        [{"name": "test", "status": "failure"}],
+    )
+    assert f"/projects/99/repository/commits/{SHA}/statuses" in lab.paths()
+    assert f"{P}/repository/commits/{SHA}/statuses" not in lab.paths()
+
+
+@pytest.mark.parametrize("status", [403, 404])
+def test_a_fork_the_token_cannot_see_is_read_with_unknown_checks(
+    owner: flow.Human, lab: Lab, migrated: Engine, status: int
+) -> None:
+    """Review findings 1 and 2: GitLab refusing the fork (403) or not knowing it (404) is
+    GitLab not saying: the merge request is read, `head_repo` null, still a fork, and its
+    checks `unknown`, never `none`; nothing of the fork's statuses is asked."""
+    with migrated.begin() as conn:
+        conn.execute(update(t.project).values(repository_required_check="ci-ok"))
+    lab.mr(3, source=99, statuses=[])
+    if status == 403:
+        lab.answers["/projects/99"] = 403
+    answer = owner.get(f"{BASE}/probe?pr=3")
+    assert answer.status_code == 200, answer.text
+    pr = answer.json()["pr"]
+    assert (pr["head_repo"], pr["checks"], pr["checks_detail"]) == (None, "unknown", [])
+    assert pr["required_check"] == {"name": "ci-ok", "status": "unknown"}
+    assert not any("statuses" in path for path in lab.paths())
+    with migrated.connect() as conn:
+        stored = conn.execute(
+            select(t.forge_observation.c.data).where(t.forge_observation.c.kind == "pr")
+        ).scalar_one()
+    assert stored[gitlab_probe.FORK] is True
+
+
 def test_a_merge_request_that_names_no_source_project_has_no_head_repo(
     owner: flow.Human, lab: Lab
 ) -> None:
@@ -500,8 +541,16 @@ def test_without_a_token_every_read_is_no_grant_and_nothing_is_sent(
             "host_not_listed",
         ),
         ("https://gitea.example/acme/widget", None, "forge_not_github", "forge_not_gitlab"),
+        (f"https://{GITEA}/acme/widget", None, "forge_not_github", "forge_not_gitlab"),
     ],
-    ids=["listed as gitea", "listed as gitea, set gitlab", "unlisted", "set gitlab", "gitea"],
+    ids=[
+        "gitlab name listed as gitea",
+        "gitlab name listed as gitea, set gitlab",
+        "unlisted",
+        "set gitlab",
+        "gitea unlisted",
+        "gitea name listed as gitea",
+    ],
 )
 def test_the_probe_gate_and_the_token_route_refuse_a_host_alike(
     make_client: ClientFactory,
@@ -566,6 +615,9 @@ def test_a_token_gitlab_refuses_is_recorded_rejected_and_answers_token_rejected(
         {"reason": "token_rejected"},
     )
     assert token_row(migrated).last_result == "rejected"
+    # Review finding 3: the project's source is gone at once, not after the next choice.
+    repository = owner.get(BASE).json()["repository"]
+    assert (repository["probe_configured"], repository["probe_via"]) == (False, None)
     sent = len(lab.sent)
     # From then on nothing is sent with it: the choice refuses before any request.
     assert refusal(owner.get(f"{BASE}/probe?branch=main"))[2] == {"reason": "token_rejected"}
@@ -881,6 +933,185 @@ def test_a_visibility_gitlab_does_not_answer_counts_as_private(
     lab.answers[P] = 502
     probe.observe_visibility(migrated, reader(migrated), project_row(migrated).id)
     assert project_row(migrated).repository_public is False
+
+
+@pytest.mark.parametrize("by", ["observe", "sweep"])
+def test_a_host_taken_off_the_list_takes_the_url_off_the_page(
+    make_client: ClientFactory,
+    migrated: Engine,
+    lab: Lab,
+    monkeypatch: pytest.MonkeyPatch,
+    by: str,
+) -> None:
+    """Review finding 5 (§16.9, fail closed): the page showed the repository while GitLab
+    said public; the operator takes the host off the list, so nothing reads it any more, and
+    it is no longer known public: the stored `true` is cleared and the URL leaves the page,
+    with nothing asked of GitLab."""
+    owner = flow.human(lambda **kw: make_client(public_pages=True, **kw), migrated)
+    flow.project(owner, "maity", repository={"url": URL, "default_branch": "main"})
+    with migrated.begin() as conn:
+        conn.execute(
+            update(t.project).values(
+                repository_owner_confirmed=True, repository_confirmed_by=owner.id
+            )
+        )
+    monkeypatch.setattr(gitlab_stub, "read_token", lambda host, path, token: token_read())
+    assert _put_token(owner).status_code == 200
+    assert owner.patch(BASE, {"public_page": "on"}).status_code == 200
+    lab.answers[P]["visibility"] = "public"
+    project_id = project_row(migrated).id
+    probe.observe_visibility(migrated, reader(migrated), project_id)
+    assert project_row(migrated).repository_public is True
+
+    def shown() -> str:
+        got = make_client(public_pages=True).get("/maintainer/maity")
+        assert got.status_code == 200
+        return str(got.text)
+
+    assert URL in shown()
+    sent = len(lab.sent)
+    delisted = forge.Forge(
+        None,
+        access=forge_access.ForgeAccess(migrated, None, KEY, frozenset(), ((GITEA, "gitea"),)),
+    )
+    if by == "observe":
+        probe.observe_visibility(migrated, delisted, project_id)
+    else:
+        probe.sweep(migrated, delisted)
+    assert project_row(migrated).repository_public is False
+    assert URL not in shown()
+    assert len(lab.sent) == sent
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [401, None, {"id": OWN_ID, "path_with_namespace": "acme/moved", "visibility": "public"}],
+    ids=["token rejected", "project gone", "repository moved"],
+)
+def test_a_visibility_read_gitlab_refuses_fails_closed(
+    owner: flow.Human, lab: Lab, migrated: Engine, answer: Any
+) -> None:
+    """A previously public project whose read now ends in a refusal (`token_rejected`,
+    `no_grant`, `repository_moved`) is no longer known public: stored false, and the page
+    loses its URL (§16.9)."""
+    _page_on(migrated)
+    with migrated.begin() as conn:
+        conn.execute(update(t.project).values(repository_public=True))
+    if answer is None:
+        lab.answers.pop(P)
+    else:
+        lab.answers[P] = answer
+    probe.observe_visibility(migrated, reader(migrated), project_row(migrated).id)
+    assert project_row(migrated).repository_public is False
+
+
+def test_a_choice_is_kept_only_under_the_facts_it_was_made_on(
+    owner: flow.Human, lab: Lab, migrated: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The project's confirmation lands between the read of the facts and the choice: the
+    reader chosen then must not be the one kept under the unconfirmed facts, or a later
+    return to those facts would read with a token the grant no longer gives."""
+    with migrated.begin() as conn:
+        conn.execute(update(t.project).values(repository_owner_confirmed=False))
+    access = forge_access.ForgeAccess(migrated, None, KEY, frozenset(), HOSTS)
+    real = forge_access.ForgeAccess._facts
+    landed: list[bool] = []
+
+    def facts_then_confirm(self: Any, project_id: str) -> Any:
+        found = real(self, project_id)
+        if not landed:
+            landed.append(True)
+            with migrated.begin() as conn:
+                conn.execute(update(t.project).values(repository_owner_confirmed=True))
+        return found
+
+    monkeypatch.setattr(forge_access.ForgeAccess, "_facts", facts_then_confirm)
+    project_id = project_row(migrated).id
+    forge.Forge(None, access=access).for_project(project_id)
+    with migrated.begin() as conn:
+        conn.execute(update(t.project).values(repository_owner_confirmed=False))
+    again = forge.Forge(None, access=access).for_project(project_id)
+    assert (again.gitlab, again.refused) == (None, "no_grant")
+
+
+def test_a_gitlab_host_that_does_not_answer_ends_only_its_own_work_in_a_round(
+    owner: flow.Human,
+    make_client: ClientFactory,
+    migrated: Engine,
+    lab: Lab,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A GitLab host down (or a project token's budget spent) leaves only that host's
+    projects out of the sweep's round: a GitHub project's report after it is still read."""
+    from tests.test_probe import REPO, FakeGitHub
+
+    github = FakeGitHub()
+    monkeypatch.setattr(forge.Forge, "_get", lambda _self, path, **_: github(path))
+    monkeypatch.setattr(forge.Forge, "_require_public", lambda _self, _repository, **_: None)
+    github.pull(7)
+    github.branch("agent-b/probe")
+    lab.mr(7)
+    _, gitlab_card = _reported(owner, make_client, lab)  # first: its work comes first
+    lab.answers[P] = 503  # the GitLab host stops answering
+    flow.project(owner, "hubby", repository=REPO)
+    agent = flow.agent(make_client, owner, "hubby")
+    hubby = "/projects/maintainer/hubby"
+    card = owner.post(f"{hubby}/tasks", {"title": "A card"}).json()
+    assert agent.post(f"{hubby}/tasks/{card['id']}/claim", {}).status_code == 200
+    assert agent.post(f"{hubby}/tasks/{card['id']}/report", _report()).status_code == 200
+    access = forge_access.ForgeAccess(migrated, None, KEY, frozenset({"maintainer"}), HOSTS)
+    probe.sweep(migrated, forge.Forge("test-token", access=access))
+    assert _card(owner, gitlab_card)["report"]["observed"] is None
+    github_card = owner.get(f"{hubby}/tasks/{card['id']}").json()
+    assert github_card["report"]["observed"]["pr_state"] == "open"
+
+
+def test_a_rejection_is_recorded_whatever_the_calling_account_became(
+    owner: flow.Human, lab: Lab, migrated: Engine
+) -> None:
+    """The record of GitLab's 401 is the hub's own, not the caller's write: the write guard
+    of the calling account (here one with no account row at all) does not stop it."""
+    import contextvars
+
+    from maity_hub import write_guard
+
+    project = project_row(migrated)
+    with migrated.connect() as conn:
+        used = forge_project_tokens.grant(conn, KEY, project)
+    gitlab_reader = gitlab_probe.Reader(migrated, KEY, project.id, URL, HOSTS)
+
+    def as_a_gone_caller() -> None:
+        write_guard.bind("hum-nobody-at-all")
+        gitlab_reader._rejected(used)
+
+    contextvars.copy_context().run(as_a_gone_caller)
+    assert token_row(migrated).last_result == "rejected"
+
+
+def test_a_merge_requests_url_is_built_from_the_url_as_stored_anew(
+    owner: flow.Human, lab: Lab, migrated: Engine
+) -> None:
+    """A row stored before URLs were normalised (`.git`, a trailing slash) gives the same
+    link as the normalised one."""
+    legacy = URL + ".git/"
+    with migrated.begin() as conn:
+        conn.execute(update(t.project).values(repository_url=legacy))
+        conn.execute(update(t.forge_project_token).values(url=legacy))
+    lab.mr(3)
+    pr = owner.get(f"{BASE}/probe?pr=3").json()["pr"]
+    assert pr["url"] == f"{URL}/-/merge_requests/3"
+
+
+def test_a_reader_chosen_for_another_url_is_no_grant() -> None:
+    """The repository changed to another GitLab repository between the choice and the read:
+    the read says `no_grant` (its grant was bound to the old URL), not `forge_not_github`."""
+    from types import SimpleNamespace
+
+    stale = forge.Forge(None, refused="forge_not_github", gitlab=SimpleNamespace(url=URL))
+    project = SimpleNamespace(id="prj-x", repository_url=f"https://{HOST}/acme/other")
+    with pytest.raises(forge.NotCoveredError) as refused:
+        probe._gitlab_of(stale, project)
+    assert refused.value.reason == "no_grant"
 
 
 def test_the_sweep_looks_at_a_gitlab_projects_visibility(
