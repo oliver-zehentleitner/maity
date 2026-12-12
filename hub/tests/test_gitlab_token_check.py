@@ -151,10 +151,9 @@ def test_whose_token_it_is_comes_from_a_bot_users_name_only(
         (token_self(), True),
         (token_self(active=False), False),
         (token_self(revoked=True), False),
-        (token_self(active=None), False),
-        (token_self(active="true"), False),
+        (token_self(active=False, revoked=True), False),
     ],
-    ids=["active", "inactive", "revoked", "no mark", "mark as text"],
+    ids=["active", "inactive", "revoked", "both"],
 )
 def test_only_an_active_unrevoked_token_is_active(
     lab: FakeGitLab, own: dict[str, Any], active: bool
@@ -163,9 +162,56 @@ def test_only_an_active_unrevoked_token_is_active(
     assert read(lab).active is active
 
 
-def test_a_token_that_never_expires_has_no_expiry(lab: FakeGitLab) -> None:
+def test_a_token_that_never_expires_says_so_with_an_explicit_null(lab: FakeGitLab) -> None:
     lab.answers += answers(own=token_self(expires_at=None))
     assert read(lab).expires_at is None
+
+
+def without(answer: dict[str, Any], key: str) -> dict[str, Any]:
+    return {k: v for k, v in answer.items() if k != key}
+
+
+# Answers about the token that the hub cannot judge: each is no answer (503), never a token
+# taken as active, as never expiring, or as another user's bot.
+AMBIGUOUS: list[Any] = [
+    pytest.param({"own": without(token_self(), "expires_at")}, id="expiry absent"),
+    pytest.param({"own": token_self(expires_at=20270630)}, id="expiry a number"),
+    pytest.param({"own": token_self(expires_at=False)}, id="expiry false"),
+    pytest.param({"own": token_self(expires_at="")}, id="expiry empty"),
+    pytest.param({"own": without(token_self(), "revoked")}, id="revoked absent"),
+    pytest.param({"own": token_self(revoked=None)}, id="revoked null"),
+    pytest.param({"own": token_self(revoked="false")}, id="revoked text"),
+    pytest.param({"own": token_self(revoked=0)}, id="revoked zero"),
+    pytest.param({"own": without(token_self(), "active")}, id="active absent"),
+    pytest.param({"own": token_self(active=None)}, id="active null"),
+    pytest.param({"own": token_self(active="true")}, id="active text"),
+    pytest.param({"own": token_self(active=1)}, id="active one"),
+    pytest.param({"own": without(token_self(), "user_id")}, id="user_id absent"),
+    pytest.param({"own": token_self(user_id=True)}, id="user_id bool"),
+    pytest.param({"own": token_self(user_id="99")}, id="user_id text"),
+    pytest.param({"own": token_self(user_id=100)}, id="user_id another user"),
+    pytest.param({"whose": without(user(), "id")}, id="user id absent"),
+    pytest.param({"whose": user(id="99")}, id="user id text"),
+]
+
+
+@pytest.mark.parametrize("given", AMBIGUOUS)
+def test_an_answer_the_hub_cannot_judge_is_unavailable(
+    lab: FakeGitLab, given: dict[str, Any]
+) -> None:
+    lab.answers += answers(**given)
+    with pytest.raises(forge.ForgeUnavailableError) as failed:
+        read(lab)
+    assert not isinstance(failed.value, forge.NotCoveredError)
+    assert failed.value.status is None
+    assert TOKEN not in str(failed.value)
+
+
+def test_a_token_answer_of_the_wrong_shape_stops_before_the_next_read(lab: FakeGitLab) -> None:
+    lab.answers += answers(own=token_self(revoked=None))
+    with pytest.raises(forge.ForgeUnavailableError):
+        read(lab)
+    assert lab.requests() == [SELF_READ]
 
 
 @pytest.mark.parametrize(
@@ -364,6 +410,36 @@ def test_each_refusal_of_the_real_check_stores_nothing_and_never_shows_the_token
     assert token_events(owner) == []
     assert owner.get(TOKEN_PATH).json() == UNCONFIGURED
     assert TOKEN not in caplog.text
+
+
+@pytest.mark.parametrize("given", AMBIGUOUS)
+def test_an_answer_the_hub_cannot_judge_stores_nothing_and_writes_no_event(
+    owner: flow.Human,  # noqa: F811
+    lab: FakeGitLab,
+    migrated: Engine,
+    given: dict[str, Any],
+) -> None:
+    lab.answers += answers(**given)
+    response = put(owner)
+    assert refusal(response)[:2] == (503, "forge_unavailable")
+    assert TOKEN not in response.text
+    assert stored(migrated) == []
+    assert token_events(owner) == []
+    assert owner.get(TOKEN_PATH).json() == UNCONFIGURED
+
+
+def test_a_token_with_an_explicit_null_expiry_is_stored_as_never_expiring(
+    owner: flow.Human,  # noqa: F811
+    lab: FakeGitLab,
+    migrated: Engine,
+) -> None:
+    lab.answers += answers(own=token_self(expires_at=None))
+    response = put(owner)
+    assert response.status_code == 200, response.text
+    assert response.json()["expires_at"] is None
+    [row] = stored(migrated)
+    assert row.expires_at is None
+    assert token_events(owner) == [{"action": "set", "by": owner.id}]
 
 
 @pytest.mark.parametrize("address", ["127.0.0.1", "169.254.169.254", "::1"])

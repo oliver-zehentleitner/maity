@@ -1045,7 +1045,8 @@ reads `forge_not_github`, and the host is listed.
 
 **Id:** 4bb77788-50fd-415b-8281-455f7d0eeb8e
 **Type:** workaround
-**Status:** active
+**Status:** superseded
+**Superseded by:** none — the workaround ended: the real check replaced the stand-in in card tsk-013as347zs6k (#2615); `gitlab.read_token` asks GitLab through the client and `gitlab_stub` is gone
 **Evidence:** confirmed
 **Source:** the lead's order for card tsk-wxesej2ns1x1 (GitLab 3/8), 2026-12-11: build against a stub of card 2's client, which is built in parallel
 **Revisit when:** the GitLab client (`maity_hub.gitlab`, GitLab 2/8) is on main

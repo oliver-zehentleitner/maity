@@ -440,9 +440,12 @@ def _scopes(own: dict[str, Any]) -> tuple[str, ...]:
 
 
 def _expiry(own: dict[str, Any]) -> date | None:
-    """`expires_at` as GitLab sends it, `YYYY-MM-DD`, or null for a token that never
-    expires; anything else is no answer."""
-    value = own.get("expires_at")
+    """`expires_at` as GitLab sends it: present, and either `YYYY-MM-DD` or an explicit null
+    for a token that never expires. A missing key is no answer, never "does not expire": the
+    store would record a never-expiring token from an answer that said nothing."""
+    if "expires_at" not in own:
+        raise _shape()
+    value = own["expires_at"]
     if value is None:
         return None
     if not isinstance(value, str) or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", value):
@@ -451,6 +454,24 @@ def _expiry(own: dict[str, Any]) -> date | None:
         return date.fromisoformat(value)
     except ValueError:
         raise _shape() from None
+
+
+def _active(own: dict[str, Any]) -> bool:
+    """Whether the token is active: `active` and `revoked` must both be present as JSON
+    booleans, or the answer is no answer. Only `active: true` with `revoked: false` is active;
+    a missing, null or textual flag never lets a token pass as one."""
+    active, revoked = own.get("active"), own.get("revoked")
+    if not isinstance(active, bool) or not isinstance(revoked, bool):
+        raise _shape()
+    return active and not revoked
+
+
+def _same_user(own: dict[str, Any], user: dict[str, Any]) -> None:
+    """The token's `user_id` and `/user`'s `id` are both JSON integers and the same: two
+    reads with one token that name two users are no answer the hub can judge."""
+    token_user, user_id = _number(own.get("user_id")), _number(user.get("id"))
+    if token_user is None or user_id is None or token_user != user_id:
+        raise _shape()
 
 
 def _owner(user: dict[str, Any]) -> tuple[str, int | None]:
@@ -489,13 +510,18 @@ def read_token(host: str, path: str, token: str, hosts: Iterable[tuple[str, str]
     `TokenRefusedError` when GitLab refuses the token; `forge.NotCoveredError`
     (`repository_moved`) when GitLab answers the project under another path;
     `forge.ForgeUnavailableError` when GitLab does not answer, is rate limited, or answers in
-    a shape the hub does not read."""
+    a shape the hub does not read: the token's own answer without `expires_at`, without
+    boolean `active` and `revoked`, or naming another user than `/user` does."""
     reader = GitLab(host, path, token, hosts)
     try:
         own = reader.token_self()
-        user = reader.user() if own is not None else None
-        if own is None or user is None:
+        if own is None:
             raise TokenRefusedError
+        scopes, expires_at, active = _scopes(own), _expiry(own), _active(own)
+        user = reader.user()
+        if user is None:
+            raise TokenRefusedError
+        _same_user(own, user)
         project = reader.project()
     except forge.NotCoveredError as refused:
         if refused.reason == "no_grant":  # the token does not see the project at all
@@ -507,9 +533,9 @@ def read_token(host: str, path: str, token: str, hosts: Iterable[tuple[str, str]
         raise
     kind, token_project_id = _owner(user)
     return TokenRead(
-        scopes=_scopes(own),
-        expires_at=_expiry(own),
-        active=own.get("active") is True and own.get("revoked") is not True,
+        scopes=scopes,
+        expires_at=expires_at,
+        active=active,
         kind=kind,
         token_project_id=token_project_id,
         project_id=_number(project.get("id")),
