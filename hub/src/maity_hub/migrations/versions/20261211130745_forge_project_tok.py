@@ -12,7 +12,7 @@ Empty, no backfill: no project could store a GitLab token before. The downgrade 
 table, and with it every token set since: those projects read as having none.
 
 Revision ID: 20261211130745_forge_project_tok
-Revises: 20261210125948_event_merges_inde
+Revises: 20261211100759_review_lead
 Create Date: 2026-12-11
 """
 
@@ -23,7 +23,7 @@ from alembic import op
 from sqlalchemy.dialects import mysql, postgresql
 
 revision: str = "20261211130745_forge_project_tok"
-down_revision: str | None = "20261210125948_event_merges_inde"
+down_revision: str | None = "20261211100759_review_lead"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
