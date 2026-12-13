@@ -14,13 +14,14 @@ import difflib
 from collections.abc import Iterable, Sequence
 from typing import Any
 
-from sqlalchemy import Connection, insert, select, update
+from sqlalchemy import Connection, Select, insert, select, update
 
 from maity_hub import clock
 from maity_hub import tables as t
 from maity_hub.board import notes
 from maity_hub.events import Actor
 from maity_hub.ids import new_id
+from maity_hub.views import member_id
 
 # The card columns a member's write changes that the history records.
 RECORDED = (
@@ -118,13 +119,10 @@ def stamp(conn: Connection, entry_ids: Sequence[str], seq: int) -> None:
 # --- reading ---------------------------------------------------------------------------------
 
 
-def members(conn: Connection, membership_ids: Iterable[int | None]) -> dict[int, dict[str, Any]]:
-    """`{member_id, handle, kind}` per membership row: an entry's actor without its
-    session, a note's author."""
-    ids = {i for i in membership_ids if i is not None}
-    if not ids:
-        return {}
-    found = conn.execute(
+def member_select(ids: Iterable[int]) -> Select[Any]:
+    """The statement `members` reads its rows with, joined to the agent's profile and the
+    human; `group_chats.people` adds the owner to it."""
+    return (
         select(
             t.membership.c.id,
             t.membership.c.agent_id,
@@ -137,17 +135,27 @@ def members(conn: Connection, membership_ids: Iterable[int | None]) -> dict[int,
         .outerjoin(t.agent_profile, t.agent_profile.c.id == t.membership.c.agent_id)
         .outerjoin(t.human, t.human.c.id == t.membership.c.human_id)
         .where(t.membership.c.id.in_(ids))
-    ).all()
+    )
+
+
+def member_entry(row: Any) -> dict[str, Any]:
+    """`{member_id, handle, kind}` of a row of `member_select`; a deleted account shows no
+    handle and `deleted: true` (§2.9)."""
     return {
-        row.id: {
-            "member_id": row.agent_id or row.human_id,
-            "handle": row.agent_handle or row.human_handle,
-            "kind": "agent" if row.agent_id else "human",
-            # A deleted account shows no handle (§2.9).
-            **({"handle": None, "deleted": True} if row.human_deleted_at is not None else {}),
-        }
-        for row in found
+        "member_id": member_id(row),
+        "handle": row.agent_handle or row.human_handle,
+        "kind": "agent" if row.agent_id else "human",
+        **({"handle": None, "deleted": True} if row.human_deleted_at is not None else {}),
     }
+
+
+def members(conn: Connection, membership_ids: Iterable[int | None]) -> dict[int, dict[str, Any]]:
+    """`{member_id, handle, kind}` per membership row: an entry's actor without its
+    session, a note's author."""
+    ids = {i for i in membership_ids if i is not None}
+    if not ids:
+        return {}
+    return {row.id: member_entry(row) for row in conn.execute(member_select(ids)).all()}
 
 
 def view(row: Any, actors: dict[int, dict[str, Any]], reader: Any = None) -> dict[str, Any]:

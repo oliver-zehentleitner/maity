@@ -1,9 +1,12 @@
 """Changes that wait for a human's go (docs/api.md §2.3 ᵃ, §19.2, and the slices that
 reuse it).
 
-A proposal is a `consent` request to `owner` that carries what to do once it is
-answered: `request.proposal = {"kind": <kind>, ...}`. Each kind registers how it is
-settled, who may answer it, and optionally what its request shows. `routes/requests.py`
+A proposal is a request that carries what to do once it is answered:
+`request.proposal = {"kind": <kind>, ...}`, whatever its class and addressee. Many kinds
+are a `consent` to `owner`; others are, for example, a `decision` to `trust:admin` with
+replies of their own (§6.19's escalated takeover), and a kind may let an agent answer
+(`Answerer.humans_only=False`). Each kind registers how it is settled, who may answer
+it, and optionally what its request shows. `routes/requests.py`
 calls `settle` wherever a request closes — an answer, a withdrawal, and every close the
 hub makes itself (`close_request`) — and `inbox` asks `answerer` before offering or
 accepting an answer, so a new kind needs neither its own column nor its own branch in

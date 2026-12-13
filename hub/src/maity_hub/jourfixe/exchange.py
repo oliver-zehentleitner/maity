@@ -24,7 +24,7 @@ from maity_hub.errors import ApiError, invalid
 from maity_hub.events import Actor, emit, lock_project
 from maity_hub.jourfixe import circle, rounds
 from maity_hub.jourfixe.answers import refused
-from maity_hub.views import principal_ids
+from maity_hub.views import member_id, principal_ids
 
 PROPOSALS_PER_TOPIC, PROPOSALS_MAX = 5, 20
 # §1.7, in bytes of UTF-8; the models cap the characters, these the bytes.
@@ -116,7 +116,7 @@ def _admitted(conn: Connection, round_row: Any) -> list[str]:
     if not round_row.conversation_id:
         return found
     waiting = {
-        group_chats.principal(s)
+        member_id(s)
         for s in group_chats.stays(conn, round_row.conversation_id)
         if s.waiting
     }

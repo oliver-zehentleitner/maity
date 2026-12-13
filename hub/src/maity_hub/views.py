@@ -326,6 +326,13 @@ def project_view(
     }
 
 
+def member_id(row: Any) -> str:
+    """The member id (`agt-…`/`hum-…`) of a row that carries a membership's `agent_id` and
+    `human_id`."""
+    found: str = row.agent_id or row.human_id
+    return found
+
+
 def principal_id(conn: Connection, membership_id: int | None) -> str | None:
     """The member id (`hum-…`/`agt-…`) of a membership row id."""
     if membership_id is None:
@@ -357,7 +364,7 @@ def principal_ids(conn: Connection, membership_ids: Iterable[int | None]) -> dic
             t.membership.c.id.in_(wanted)
         )
     ).all()
-    found = {row.id: row.agent_id or row.human_id for row in rows}
+    found = {row.id: member_id(row) for row in rows}
     missing = wanted - found.keys()
     if missing:
         raise LookupError(f"membership rows {sorted(missing)} do not exist")

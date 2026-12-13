@@ -10,7 +10,17 @@ from collections.abc import Collection
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import ColumnElement, Connection, and_, delete, insert, select, update
+from sqlalchemy import (
+    ColumnElement,
+    Connection,
+    and_,
+    delete,
+    insert,
+    or_,
+    select,
+    true,
+    update,
+)
 
 from maity_hub import clock
 from maity_hub import tables as t
@@ -323,19 +333,43 @@ def pr_number(card: Any) -> Any:
     return ((card.report or {}).get("pr") or {}).get("number")
 
 
+# Below this a JSON number equal to an integer reads back on every engine as its digits, or
+# for a float as its digits and a fraction (`5.0`; SQLite writes a REAL in exponent form only
+# from 1e15 on, past 2**63 for an integer). From it on, `may_name_pr` narrows nothing.
+NARROWED_BELOW = 10**15
+
+
+def may_name_pr(number: int) -> ColumnElement[bool]:
+    """A condition in SQL that every card whose current report names the pull request
+    `number` meets, and most others do not: `report.pr.number` as text is `number`'s digits,
+    or those digits and a fraction (and for 1 also `true`, which Python counts as 1). It only
+    narrows the read; the match is `pr_number`'s, in Python, for the reason `naming_pr` gives
+    (a text form also matches the string "5")."""
+    if number >= NARROWED_BELOW:
+        return true()
+    shown = t.card.c.report[("pr", "number")].as_string()
+    forms = [shown == str(number), shown.like(f"{number}.%")]
+    if number == 1:
+        forms.append(shown == "true")
+    return or_(*forms)
+
+
 def naming_pr(
     conn: Connection, project_id: str, number: int, *where: ColumnElement[bool]
 ) -> list[Any]:
     """The cards of the project whose current report names the pull request `number`, any
     status, among those `where` lets through (decided in the statement that reads them, as
-    `public_cards.outside_clause` requires). The report is JSON on the card and is compared
-    in Python: `pr.number` is only bounded below (`PullRequestIn`), so a cast to an integer
-    column in SQL could fail on PostgreSQL for one stored number and refuse every lookup of
-    the project, and a text comparison differs on SQLite, whose `json_extract` answers a
-    number."""
+    `public_cards.outside_clause` requires). The read is narrowed in SQL (`may_name_pr`);
+    the report is JSON on the card and is compared in Python: `pr.number` is only bounded
+    below (`PullRequestIn`), so a cast to an integer column in SQL could fail on PostgreSQL
+    for one stored number and refuse every lookup of the project, and a text comparison
+    alone also matches a string."""
     rows = conn.execute(
         select(t.card).where(
-            t.card.c.project_id == project_id, t.card.c.report.is_not(None), *where
+            t.card.c.project_id == project_id,
+            t.card.c.report.is_not(None),
+            may_name_pr(number),
+            *where,
         )
     )
     return [row for row in rows if pr_number(row) == number]
