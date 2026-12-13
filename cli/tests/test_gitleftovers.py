@@ -336,6 +336,60 @@ def test_an_entry_that_cannot_be_put_back_stays_aside(
     assert (git / moved).read_text() == "a live git's lock"
 
 
+def test_every_judgement_comes_from_the_pinned_descriptor(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The path lstat is only a pre-filter: even when it claims an empty regular file, the
+    type and size come from fstat of the pinned descriptor (review round 1, point 1)."""
+    repo = clone(tmp_path)
+    git = repo / ".git"
+    target = tmp_path / "elsewhere"
+    target.write_bytes(b"")
+    (git / "index.lock").symlink_to(target)
+    (git / "HEAD.lock").write_text("ref: refs/heads/main\n")
+    decoy = tmp_path / "decoy"
+    decoy.write_bytes(b"")
+    claimed = os.lstat(decoy)  # what a reused inode would show: regular and empty
+    real = gitleftovers._lstat
+
+    def claiming(name: str, *, dir_fd: int) -> Any:
+        return claimed if name in ("index.lock", "HEAD.lock") else real(name, dir_fd=dir_fd)
+
+    monkeypatch.setattr(gitleftovers, "_lstat", claiming)
+    answer = gitleftovers.clear(str(tmp_path), str(repo))
+    kept = {item["path"]: (item["why"], item["size"]) for item in answer["kept"]}
+    assert kept == {".git/HEAD.lock": ("not_empty", 21), ".git/index.lock": ("symlink", None)}
+    assert answer["removed"] == []
+    assert (git / "index.lock").is_symlink() and target.exists()
+
+
+def test_an_existing_file_at_a_private_name_is_never_overwritten(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Whatever already sits in `.git` under a name the guard could pick for its private
+    place stays as it is (review round 1, point 2)."""
+    repo = clone(tmp_path)
+    git = repo / ".git"
+    (git / "index.lock").write_bytes(b"")
+    (git / "index.lock.maity-0123456789abcdef").write_text("someone's file")
+    monkeypatch.setattr(gitleftovers.secrets, "token_hex", lambda size: "0123456789abcdef")
+    gitleftovers.clear(str(tmp_path), str(repo))
+    assert (git / "index.lock.maity-0123456789abcdef").read_text() == "someone's file"
+
+
+def test_without_a_metadata_only_open_the_cleanup_is_skipped(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Without O_PATH an open could read a FIFO or a device before its type is known, so the
+    guard keeps everything (review round 1, point 3)."""
+    repo = clone(tmp_path)
+    (repo / ".git" / "index.lock").write_bytes(b"")
+    monkeypatch.setattr(gitleftovers, "_PATH", 0)
+    assert not gitleftovers.supported()
+    assert gitleftovers.clear(str(tmp_path), str(repo)) == {**NOTHING, "skipped": "unsupported"}
+    assert (repo / ".git" / "index.lock").exists()
+
+
 def test_a_clean_clone_answers_nothing(tmp_path: Path) -> None:
     assert gitleftovers.clear(str(tmp_path), str(clone(tmp_path))) == NOTHING
 
