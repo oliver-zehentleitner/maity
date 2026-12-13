@@ -636,15 +636,7 @@ def test_a_secret_the_key_does_not_open_counts_as_not_set(
     assert view["configured"] is False, "a secret copied from another project's row"
 
 
-def test_a_sealed_value_opens_only_with_its_key_and_field() -> None:
-    sealed = secretbox.seal(KEY, "a", b"secret")
-    again = secretbox.seal(KEY, "a", b"secret")
-    assert sealed[: secretbox.NONCE_BYTES] != again[: secretbox.NONCE_BYTES]
-    assert sealed != again
-    assert secretbox.open_sealed(KEY, "a", sealed) == b"secret"
-    for key, name in ((KEY, "b"), (os.urandom(32), "a")):
-        with pytest.raises(secretbox.SealedError):
-            secretbox.open_sealed(key, name, sealed)
+# The round trip of `secretbox.seal` and `open_sealed` itself is in test_secretbox.py.
 
 
 def test_a_secret_the_key_cannot_open_fails_loud(
