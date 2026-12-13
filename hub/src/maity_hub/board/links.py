@@ -509,8 +509,8 @@ def observe(engine: Engine, fg: forge.Forge, project_id: str) -> int:
         # No source reads it now (none covers it, or the choice had no answer): nothing is
         # asked, as for the probe's other reads; the links stay due.
         return 0
-    # A run that is refused (a spent budget, one read's refusal) leaves the round's other runs
-    # still read; the refusal goes to the caller after them (`_worse`).
+    # A commit read that is refused (a spent budget) leaves the round's issue and pull
+    # request links still read; the refusal goes to the caller after them.
     refused: forge.ForgeUnavailableError | None = None
     reads = 0
     from maity_hub import probe  # the probe reads this module for its links
@@ -527,21 +527,38 @@ def observe(engine: Engine, fg: forge.Forge, project_id: str) -> int:
                 reads += _observe_items(engine, fg, project, rows)
         except forge.ForgeUnavailableError as error:
             refused = _worse(refused, error)
-            if probe._provider_down(refused):
-                break  # the forge does not answer: nothing more is asked of it this round
+            # A commit's spent budget (REST) leaves the items (GraphQL, a budget of its own).
+            if not commits or _stops(error, spent_stops=False):
+                break
     if refused is not None:
         raise refused
     return reads
 
 
-def _severity(error: forge.ForgeUnavailableError) -> int:
-    """How much of the round a failed read takes out (`probe._Sources.run`): the provider
-    (no answer, a 5xx), then its source (a spent budget), then the project alone."""
+def _stops(error: forge.ForgeUnavailableError, spent_stops: bool = True) -> bool:
+    """Whether a commit run's failure ends the project's link reads at once, before its
+    later runs: the forge did not answer (`probe._provider_down`), no source may read the
+    repository any more (`NotCoveredError`: moved, a token rejected; a URL naming none),
+    the token was refused (401), or a spent budget the later runs share (`spent_stops`).
+    Any other refusal of one commit leaves the later runs read. A failed run of the other
+    kinds always ends them."""
     from maity_hub import probe  # the probe reads this module for its links
 
-    if probe._provider_down(error):
-        return 2
-    return 1 if error.rate_limited else 0
+    if probe._provider_down(error) or error.status == 401:
+        return True
+    if isinstance(error, (forge.NotCoveredError, forge.InvalidRepositoryError)):
+        return True
+    return error.rate_limited and spent_stops
+
+
+def _severity(error: forge.ForgeUnavailableError) -> int:
+    """How much of the round a failed read takes out, in `probe._Sources.run`'s order: a
+    spent budget its source, else no answer or a 5xx the provider, else the project alone."""
+    from maity_hub import probe  # the probe reads this module for its links
+
+    if error.rate_limited:
+        return 1
+    return 2 if probe._provider_down(error) else 0
 
 
 def _worse(
@@ -636,8 +653,9 @@ def _observe_gitlab(engine: Engine, fg: forge.Forge, project: Any) -> int:
                 reads += _observe_requests(engine, reader, project, requests)
         except forge.ForgeUnavailableError as error:
             refused = _worse(refused, error)  # the worst goes to the round, whatever came first
-            if probe._provider_down(refused):
-                break  # the host does not answer: nothing more is asked of it this round
+            # One token and one budget for every run of a GitLab project: a spent one ends them.
+            if not commits or _stops(error):
+                break
     if refused is not None:
         raise refused
     return reads

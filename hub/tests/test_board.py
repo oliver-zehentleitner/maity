@@ -778,13 +778,44 @@ def test_a_link_never_read_goes_before_commit_links_read_already(
     assert [numbers for _, numbers in fg.reads] == [[41]], "the issue link had its turn"
 
 
-@pytest.mark.parametrize("commit_first", [True, False], ids=["commit-first", "issue-first"])
-def test_the_links_raise_the_worst_failure_whatever_came_first(
-    owner: flow.Human, migrated: Engine, monkeypatch: pytest.MonkeyPatch, commit_first: bool
+def link_failures() -> dict[str, forge.ForgeUnavailableError]:
+    """The failures a link run meets in the tests of which one goes to the round."""
+    return {
+        "5xx": forge.ForgeUnavailableError("the forge answered 502", status=502),
+        "403": forge.ForgeUnavailableError("the forge answered 403", status=403),
+        "401": forge.ForgeUnavailableError("the forge answered 401", status=401),
+        "moved": forge.NotCoveredError("repository_moved"),
+        "spent": forge.ForgeUnavailableError("spent", status=403, rate_limited=True),
+    }
+
+
+# (first run, the commit run's failure, the other run's failure, which is raised, the reads)
+LINK_FAILURES = {
+    # a 5xx goes to the round whether it came first or after a commit's refusal
+    "5xx-on-the-commit-first": ("commit", "5xx", "403", "commit", ["commit"]),
+    "5xx-after-a-commit-refusal": ("commit", "403", "5xx", "other", ["commit", "other"]),
+    # a commit run's 401 or move ends the reads at once
+    "401-on-the-commit": ("commit", "401", "403", "commit", ["commit"]),
+    "moved-on-the-commit": ("commit", "moved", "403", "commit", ["commit"]),
+    # a commit's spent budget (REST) leaves the items (GraphQL) read; it outranks their 403
+    "spent-on-the-commit": ("commit", "spent", "403", "commit", ["commit", "other"]),
+    # any failure of the other kinds ends them at once
+    "403-on-the-other-first": ("other", "5xx", "403", "other", ["other"]),
+    "401-on-the-other-first": ("other", "5xx", "401", "other", ["other"]),
+    "moved-on-the-other-first": ("other", "5xx", "moved", "other", ["other"]),
+}
+
+
+@pytest.mark.parametrize("case", sorted(LINK_FAILURES))
+def test_the_links_raise_the_worst_failure_and_stop_where_the_reads_must(
+    owner: flow.Human, migrated: Engine, monkeypatch: pytest.MonkeyPatch, case: str
 ) -> None:
-    """GitHub, as GitLab: a commit read GitHub did not answer (a 502) and an issue batch it
-    refused (a 403), in either order: the round is given the 502, so GitHub's other projects
-    sit the round out, never the milder 403 alone; nothing more is asked after the 502."""
+    """GitHub, as GitLab: the round is given the worst failure of a project's link runs (a
+    5xx before a refusal), so a later, milder refusal never hides a forge that did not
+    answer; a 5xx, a 401 or a move on a commit run, and any failure of the other kinds, end
+    the reads at once."""
+    first, on_commit, on_other, raised_by, reads = LINK_FAILURES[case]
+    failures = link_failures()
     card = task(owner)
     for kind, url in (("commit", f"{REPOSITORY}/commit/{1:040x}"), ("issue", ISSUE)):
         added = link(owner, card, kind=kind, forge_url=url)
@@ -792,27 +823,27 @@ def test_the_links_raise_the_worst_failure_whatever_came_first(
     with migrated.connect() as conn:
         project_id = conn.execute(select(t.project.c.id)).scalar_one()
     runs = links._runs
+    commit_first = first == "commit"
     monkeypatch.setattr(  # the order the test wants, whatever `due` gave
         links, "_runs", lambda rows: sorted(runs(rows), key=lambda run: run[0] != commit_first)
     )
-    down = forge.ForgeUnavailableError("the forge answered 502", status=502)
-    refused = forge.ForgeUnavailableError("the forge answered 403", status=403)
     order: list[str] = []
 
     def commits(*_args: Any) -> int:
         order.append("commit")
-        raise down
+        raise failures[on_commit]
 
     def items(*_args: Any) -> int:
-        order.append("issue")
-        raise refused
+        order.append("other")
+        raise failures[on_other]
 
     monkeypatch.setattr(links, "_observe_commits", commits)
     monkeypatch.setattr(links, "_observe_items", items)
     with pytest.raises(forge.ForgeUnavailableError) as raised:
         links.observe(migrated, FakeForge({}), project_id)
-    assert raised.value is down and probe._provider_down(raised.value)
-    assert order == (["commit"] if commit_first else ["issue", "commit"])
+    expected = failures[on_commit if raised_by == "commit" else on_other]
+    assert raised.value is expected
+    assert order == reads
 
 
 def test_the_probe_reads_own_repository_links_in_one_batch(
