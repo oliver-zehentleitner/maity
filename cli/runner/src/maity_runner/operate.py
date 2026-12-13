@@ -26,7 +26,7 @@ STOP_ALL_GRACE = 30
 FOLLOW_EVERY = 1.0
 LOG_CHUNK = 1024 * 1024
 # git run by the operator in an agent's clone: nothing the agent wrote may run (§7.5). The
-# overrides below are a second line; the first is `not_inspectable`.
+# overrides below are a second line; the first is `clonecheck.not_inspectable`.
 SAFE_GIT = [
     "git", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null",
     "-c", "core.pager=cat", "-c", "diff.external=", "-c", "protocol.allow=never",
@@ -229,11 +229,6 @@ def credential_revoked(place: workspace.Workspace, as_user: AsUser = RUNNER) -> 
     except subprocess.TimeoutExpired:
         return False
     return done.returncode != 0 and REVOKED.search(done.stderr) is not None
-
-
-def not_inspectable(path: Path, as_user: AsUser = RUNNER) -> str | None:
-    """Why git must not run in this clone, or None (clonecheck), read as the agents' user."""
-    return clonecheck.not_inspectable(path, as_user)
 
 
 def unsaved_work(path: Path, as_user: AsUser = RUNNER) -> list[str] | None:
@@ -575,7 +570,7 @@ def _collect(
         print(f"  not inspected (the workspace folder holds no plain clone {workspace.REPO}); "
               "not removed")  # fmt: skip
         return False
-    reason = not_inspectable(expected.repo, as_user)
+    reason = clonecheck.not_inspectable(expected.repo, as_user)
     work = None if reason else unsaved_work(expected.repo, as_user)
     if reason or work is None:
         print(f"  not inspected ({reason or 'git failed'}); not removed")

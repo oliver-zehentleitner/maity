@@ -632,7 +632,6 @@ class Supervisor:
     lock: threading.RLock = field(default_factory=threading.RLock)
     first_tick: bool = True  # until the first tick after the hub's placements were read
     capabilities: dict[str, Any] | None = None  # for PATCH /runner when `running` changes
-    advertised_running: int = 0
     advertised_at: float = 0.0
     advertised_counts: dict[str, int] = field(default_factory=dict)
     # A reconnect bumps `invalidation_gen`; a successful live-count advertise records the
@@ -1310,11 +1309,20 @@ class Supervisor:
             if isinstance(pid, str) and isinstance(leaves, list)
         }  # fmt: skip
 
-    def save(self) -> None:
+    def save(self, if_changed: bool = False) -> None:
+        """Write actual.json and the scratch names. Every save writes, except actual.json at
+        the end of a tick (`if_changed`): it is left alone when the file on disk, read without
+        following a link, already holds exactly the text that would be written, so an idle
+        runner neither writes nor syncs it every tick. A file that is missing, a link, no
+        regular file of this user's alone, or holds anything else is written; whatever was
+        written or replaced there before is judged by its bytes alone. The scratch names are
+        written on every save."""
         with self.records_save_lock:
             with self.lock:
                 data = {pid: asdict(r) for pid, r in self.records.items()}
-            state.save_state(self.cfg.state_dir, data, name=ACTUAL_FILE)
+            text = state.state_text(data)
+            if not (if_changed and state.holds_state_text(self.cfg.state_dir, text, ACTUAL_FILE)):
+                state.save_state(self.cfg.state_dir, data, name=ACTUAL_FILE)
         self._save_scratch_names()
 
     def _save_scratch_names(self) -> None:
@@ -1415,7 +1423,7 @@ class Supervisor:
         self._advertise(running, now)
         self._clear_scratch(set(labelled), set(snapshots))
         self._measure(desired, now)
-        self.save()
+        self.save(if_changed=True)
 
     # --- the scratch (§15.5) ---------------------------------------------------------------
 
@@ -2321,7 +2329,11 @@ class Supervisor:
             else:
                 raw = limitread.read(str(path), under=under) or ""
             return json.loads(raw, parse_constant=_refuse_constant)
-        except Exception:  # noqa: BLE001 - whatever the agents' side left there: nothing
+        # Whatever the agents' side left there reads as nothing: a read that failed or did not
+        # end (OSError, Unreachable included), output that is no UTF-8 or no JSON or holds NaN
+        # (ValueError), JSON nested too deep (RecursionError). Any other exception is a bug here
+        # and goes on.
+        except (OSError, subprocess.TimeoutExpired, ValueError, RecursionError):
             return None
 
     # --- starting --------------------------------------------------------------------------
@@ -3511,18 +3523,8 @@ class Supervisor:
                              (self.cfg.path, target.agent_files),
                              maity_outside=outside)  # fmt: skip
 
-    @property
-    def as_user(self) -> AsUser:
-        """The local target's: who runs the agents on this machine."""
-        local = self.targets.get("local")
-        return local.as_user if local is not None else RUNNER
-
     def _default_target(self) -> str:
         return next(iter(self.targets), "local")
-
-    def agent_path(self) -> str:
-        """The PATH the agents get: where their sandbox tools must be found."""
-        return capabilities.agent_path(self.cfg, os.environ.get("PATH", ""))
 
     def _wants(self, pid: str, generation: int) -> bool:
         with self.lock:
@@ -3653,13 +3655,12 @@ class Supervisor:
             return
         with self.lock:
             # Commit only if no invalidation arrived while this PATCH was in flight; otherwise a
-            # stale (older) PATCH would write its counts into `advertised_counts`/
-            # `advertised_running`/the capabilities, over the live state. Left uncommitted it stays
-            # dirty (its captured `gen` is older than the reconnect's) and the next tick re-sends.
+            # stale (older) PATCH would write its counts into `advertised_counts`/the
+            # capabilities, over the live state. Left uncommitted it stays dirty (its captured
+            # `gen` is older than the reconnect's) and the next tick re-sends.
             if self.invalidation_gen != gen:
                 return
             self.advertised_counts, self.advertised_at = counts, now
-            self.advertised_running = total
             # Advance the advertised generation only on a live send (`running` is the tick's
             # per-target counts). A forced cached send (`running is None`: `advertise_now`, a
             # reachability change) leaves the generation behind, so a reconnect's invalidation

@@ -305,12 +305,6 @@ def unsupported(finding: Finding) -> str | None:
     return None
 
 
-def config_names(data: bytes) -> list[str] | None:
-    """The names of the entries in `data`, a git configuration, as git reads them, or None."""
-    entries = config_entries(data)
-    return None if entries is None else [name for name, _ in entries]
-
-
 def config_entries(data: bytes, git: str | None = None) -> list[tuple[str, str | None]] | None:
     """The entries in `data`, a git configuration, as git itself reads them: (name, value),
     the value None for a key without one; None when git cannot read it. Parsed by git, not

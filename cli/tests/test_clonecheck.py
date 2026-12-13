@@ -457,12 +457,9 @@ def test_a_repository_inside_the_clone_is_not_what_git_reads(
     assert branch == "work"
 
 
-def test_the_runner_and_maity_read_a_clone_the_same_way(placed: Path) -> None:
-    from maity_runner import operate
-
-    assert operate.not_inspectable(placed) is None
+def test_an_alias_in_the_clones_configuration_is_not_inspectable(placed: Path) -> None:
+    assert clonecheck.not_inspectable(placed) is None
     git(placed, "config", "alias.st", "status")
-    assert operate.not_inspectable(placed) == clonecheck.not_inspectable(placed)
     assert "alias.st" in (clonecheck.not_inspectable(placed) or "")
 
 
