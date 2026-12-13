@@ -1,8 +1,8 @@
-"""The one reader of an agent's owner, in its four forms (`agent_owners`, tsk-k99tjt34dzhd;
-hub/context/foreign-agent.md 2caafd17). Each form answers an agent alike: its profile's owner,
-the profile deleted or not. They differ, on purpose, where the callers they replace differed: a
-human row, an id that names no profile, and None. Each answer and statement count is pinned
-here."""
+"""The one reader of an agent's owner, in its six forms (`agent_owners`, tsk-k99tjt34dzhd and
+tsk-9tj3p6ca30m6; hub/context/foreign-agent.md 2caafd17). Each form answers an agent alike: its
+profile's owner, the profile deleted or not. They differ, on purpose, where the callers they
+replace differed: a human row, an id that names no profile, and None. Each answer and statement
+count is pinned here."""
 
 from __future__ import annotations
 
@@ -294,6 +294,14 @@ def test_the_chat_gate_and_moderation_keep_their_missing_profile_answers(
             )
             == world.owner
         )
+        by_org = SimpleNamespace(
+            target_type="card",
+            target_id="tsk-nobody000000",
+            project_id=world.project_id,
+            snapshot={"author": {"id": "org-nobody000000"}},
+        )
+        assert agent_owners.owner_behind(conn, "org-nobody000000") == "org-nobody000000"
+        assert moderation.account_of(conn, by_org) is None
 
 
 # The modules this card moved onto `agent_owners` with a module-level import, and `deps`, the
