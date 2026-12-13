@@ -1348,8 +1348,8 @@ def create_card(
             )
     except IntegrityError as error:
         raise _release_conflict(error, body.release) from None
-    cards.set_depends_on(conn, mine.project.id, card_id, body.depends_on)
-    partners = cards.set_ships_with(conn, mine.project.id, card_id, body.ships_with)
+    cards.set_depends_on(conn, card_id, body.depends_on)  # checked above
+    partners = cards.set_symmetric(conn, mine.project.id, card_id, body.ships_with, "ships_with")
     _touch_partners(conn, mine, caller, partners, fg)
     related = cards.set_symmetric(conn, mine.project.id, card_id, body.related, "related")
     _touch_partners(conn, mine, caller, related, fg, "related")
@@ -1529,8 +1529,8 @@ def patch_task(
             )
         if "parent" in given:
             values["parent"] = parent
-            # The graph above sees both changes; the existing dependency helper below
-            # must also see the new parent gate, not the old one.
+            # The graph above sees both changes; the parent is written at once, before the
+            # edge writes below.
             conn.execute(update(t.card).where(t.card.c.id == card.id).values(parent=parent))
         for field in ("title", "body", "ktw_ref"):
             if field in given and (field != "title" or body.title is not None):
@@ -1583,12 +1583,16 @@ def patch_task(
             or edge_patch.related is not None
             else None
         )
+        # Checked with the parent by `check_subtask_graph` above: a non-null `depends_on` is
+        # always in `given`, so in `graph_fields`.
         depends_changed = edge_patch.depends_on is not None and cards.set_depends_on(
-            conn, mine.project.id, card.id, edge_patch.depends_on
+            conn, card.id, edge_patch.depends_on
         )
         partners: set[str] = set()
         if edge_patch.ships_with is not None:
-            partners = cards.set_ships_with(conn, mine.project.id, card.id, edge_patch.ships_with)
+            partners = cards.set_symmetric(
+                conn, mine.project.id, card.id, edge_patch.ships_with, "ships_with"
+            )
         related: set[str] = set()
         if edge_patch.related is not None:
             related = cards.set_symmetric(

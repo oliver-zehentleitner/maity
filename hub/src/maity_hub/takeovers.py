@@ -16,7 +16,7 @@ import logging
 from datetime import datetime, timedelta
 from typing import Any
 
-from sqlalchemy import Connection, Engine, insert, select, update
+from sqlalchemy import ColumnElement, Connection, Engine, and_, insert, or_, select, update
 
 from maity_hub import availability, clock, instances, proposals, worker_runs
 from maity_hub import tables as t
@@ -199,6 +199,49 @@ def _takes_cards(row: Any) -> bool:
     )
 
 
+def _outcome(how: str, by: str | None, reason: str | None, now: datetime) -> dict[str, Any]:
+    """A closed takeover's `outcome` (§6.19)."""
+    return {"how": how, "by": by, "reason": reason, "at": clock.rfc3339(now)}
+
+
+def _insert(
+    conn: Connection,
+    mine: Membership,
+    card: Any,
+    to: tuple[int, str | None],
+    *,
+    status: str,
+    reason: str,
+    now: datetime,
+    window_ends_at: datetime,
+    outcome: dict[str, Any] | None = None,
+) -> str:
+    """One takeover row of `card` from its holder to `to`, requested by `mine`; its id. A row
+    given an `outcome` is closed at `now`; an open one leaves `outcome` and `closed_at` unset."""
+    takeover_id = new_id("takeover")
+    closed = {} if outcome is None else {"outcome": outcome, "closed_at": now}
+    conn.execute(
+        insert(t.takeover).values(
+            id=takeover_id,
+            project_id=mine.project.id,
+            task_id=card.id,
+            from_member=card.claim_holder,
+            from_instance=card.claim_instance,
+            to_member=to[0],
+            to_instance=to[1],
+            requested_by=mine.id,
+            requested_instance=mine.instance,
+            reason=reason,
+            status=status,
+            window_minutes=mine.project.takeover_window_minutes,
+            window_ends_at=window_ends_at,
+            created_at=now,
+            **closed,
+        )
+    )
+    return takeover_id
+
+
 def open_takeover(
     conn: Connection, mine: Membership, caller: Caller, card: Any, reason: str, to: str | None
 ) -> tuple[Any, int]:
@@ -225,24 +268,15 @@ def open_takeover(
         raise cross_owner()
     now = clock.now()
     window = mine.project.takeover_window_minutes
-    takeover_id = new_id("takeover")
-    conn.execute(
-        insert(t.takeover).values(
-            id=takeover_id,
-            project_id=mine.project.id,
-            task_id=card.id,
-            from_member=card.claim_holder,
-            from_instance=card.claim_instance,
-            to_member=receiver.id,
-            to_instance=instance,
-            requested_by=mine.id,
-            requested_instance=mine.instance,
-            reason=reason,
-            status="open",
-            window_minutes=window,
-            window_ends_at=now + timedelta(minutes=window),
-            created_at=now,
-        )
+    takeover_id = _insert(
+        conn,
+        mine,
+        card,
+        (receiver.id, instance),
+        status="open",
+        reason=reason,
+        now=now,
+        window_ends_at=now + timedelta(minutes=window),
     )
     row = load(conn, takeover_id)
     actor = caller.actor(mine.id)
@@ -298,7 +332,7 @@ def transfer(
     from maity_hub.routes.tasks import audience  # the card events' audience
 
     now = clock.now()
-    outcome = {"how": how, "by": by, "reason": reason, "at": clock.rfc3339(now)}
+    outcome = _outcome(how, by, reason, now)
     values: dict[str, Any] = {"status": "transferred", "outcome": outcome, "closed_at": now}
     if override is not None:
         values["override"] = override
@@ -405,7 +439,7 @@ def close(
         .where(t.takeover.c.id == row.id, t.takeover.c.status.in_(OPEN))
         .values(
             status=status,
-            outcome={"how": how, "by": by, "reason": reason, "at": clock.rfc3339(now)},
+            outcome=_outcome(how, by, reason, now),
             closed_at=now,
         )
     ).rowcount
@@ -783,32 +817,16 @@ def record_lease_expired(
     """An agent's move of a card whose lease ran out is in the history as a takeover,
     closed at once (`transferred`, `lease_expired`)."""
     now = clock.now()
-    window = mine.project.takeover_window_minutes
-    takeover_id = new_id("takeover")
-    conn.execute(
-        insert(t.takeover).values(
-            id=takeover_id,
-            project_id=mine.project.id,
-            task_id=before.id,
-            from_member=before.claim_holder,
-            from_instance=before.claim_instance,
-            to_member=to[0],
-            to_instance=to[1],
-            requested_by=mine.id,
-            requested_instance=mine.instance,
-            reason="the holder's lease had run out",
-            status="transferred",
-            window_minutes=window,
-            window_ends_at=now,
-            outcome={
-                "how": "lease_expired",
-                "by": mine.principal_id,
-                "reason": None,
-                "at": clock.rfc3339(now),
-            },
-            created_at=now,
-            closed_at=now,
-        )
+    takeover_id = _insert(
+        conn,
+        mine,
+        before,
+        to,
+        status="transferred",
+        reason="the holder's lease had run out",
+        now=now,
+        window_ends_at=now,
+        outcome=_outcome("lease_expired", mine.principal_id, None, now),
     )
     _closed(conn, load(conn, takeover_id), caller.actor(mine.id))
 
@@ -861,24 +879,26 @@ def settle(conn: Connection, project_id: str, now: datetime | None = None) -> No
     now = now or clock.now()
     lock_project(conn, project_id)
     due = conn.execute(
-        select(t.takeover).where(
-            t.takeover.c.project_id == project_id,
-            t.takeover.c.status == "open",
-            t.takeover.c.window_ends_at <= now,
-        )
+        select(t.takeover).where(t.takeover.c.project_id == project_id, _due_open(now))
     ).all()
     for row in due:
         transfer(conn, row, "window_elapsed", None, by=None)
-    # A disputed one that found no settlement within the second window (§6.19).
     disputed = conn.execute(
-        select(t.takeover).where(
-            t.takeover.c.project_id == project_id,
-            t.takeover.c.status == "objected",
-            t.takeover.c.escalate_at <= now,
-        )
+        select(t.takeover).where(t.takeover.c.project_id == project_id, _due_objected(now))
     ).all()
     for row in disputed:
         escalate(conn, row, None, by=None, reason=None)
+
+
+def _due_open(now: datetime) -> ColumnElement[bool]:
+    """An open takeover whose window ended: time transfers it (§6.19)."""
+    return and_(t.takeover.c.status == "open", t.takeover.c.window_ends_at <= now)
+
+
+def _due_objected(now: datetime) -> ColumnElement[bool]:
+    """A disputed one that found no settlement within the second window: time escalates it
+    (§6.19)."""
+    return and_(t.takeover.c.status == "objected", t.takeover.c.escalate_at <= now)
 
 
 def due_projects(conn: Connection) -> list[str]:
@@ -886,10 +906,7 @@ def due_projects(conn: Connection) -> list[str]:
     return list(
         conn.execute(
             select(t.takeover.c.project_id)
-            .where(
-                ((t.takeover.c.status == "open") & (t.takeover.c.window_ends_at <= now))
-                | ((t.takeover.c.status == "objected") & (t.takeover.c.escalate_at <= now))
-            )
+            .where(or_(_due_open(now), _due_objected(now)))
             .distinct()
         ).scalars()
     )
