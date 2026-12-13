@@ -44,6 +44,7 @@ def test_gc_pid_and_each_empty_lock_are_removed(tmp_path: Path) -> None:
     assert answer["kept"] == [] and answer["skipped"] is None
     for name in gitleftovers.NAMES:
         assert not (git / name).exists()
+    assert not list(git.glob("*.maity-*"))  # nothing left under a private name
     assert (git / "HEAD").is_file() and (git / "config").is_file()  # the clone itself is intact
 
 
@@ -209,6 +210,126 @@ def test_a_swap_after_the_first_read_is_kept_even_when_every_lstat_matches(
     assert answer == kept_only(".git/index.lock", "changed")
     assert (git / "index.lock").exists()
     assert (git / "index.lock").stat().st_ino != first[0].st_ino
+
+
+def aside(git: Path) -> list[str]:
+    """The private names an entry was renamed to (`<name>.maity-<16 hex>`) still in `.git`."""
+    return sorted(path.name for path in git.glob("*.maity-*"))
+
+
+# Pinned with O_PATH where the system has it, and with the plain read-only open otherwise.
+PIN_MODES = [
+    pytest.param(gitleftovers._OPEN_PIN, id="default"),
+    pytest.param(
+        os.O_RDONLY | os.O_NONBLOCK | os.O_NOCTTY | os.O_NOFOLLOW | os.O_CLOEXEC, id="read_only"
+    ),
+]
+
+
+@pytest.mark.parametrize("pin_mode", PIN_MODES)
+def test_a_swap_after_the_entry_is_pinned_is_put_back(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, pin_mode: int
+) -> None:
+    """A live git deletes and recreates its empty lock after the guard has pinned the old one
+    and before the rename: what is renamed aside is not the pinned inode (the pin keeps its
+    number from being reused), so it is put back under its name, kept as `changed`."""
+    repo = clone(tmp_path)
+    git = repo / ".git"
+    (git / "index.lock").write_bytes(b"")
+    real = gitleftovers._rename
+    new: list[int] = []
+
+    def swapping(src: str, dst: str, **fds: int) -> None:
+        if src == "index.lock":
+            (git / "index.lock").unlink()
+            (git / "index.lock").write_bytes(b"")  # the live git's new, empty lock
+            new.append((git / "index.lock").stat().st_ino)
+        real(src, dst, **fds)
+
+    monkeypatch.setattr(gitleftovers, "_OPEN_PIN", pin_mode)
+    monkeypatch.setattr(gitleftovers, "_rename", swapping)
+    answer = gitleftovers.clear(str(tmp_path), str(repo))
+    assert answer == kept_only(".git/index.lock", "changed")
+    assert (git / "index.lock").stat().st_ino == new[0]  # the new lock, back under its name
+    assert aside(git) == []
+
+
+def test_a_lock_made_while_the_entry_is_aside_keeps_both(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """When a git makes a new lock while the swapped one is aside, the put-back link fails
+    rather than replace it: both stay, kept as `moved_aside`, which the runner logs."""
+    repo = clone(tmp_path)
+    git = repo / ".git"
+    (git / "index.lock").write_bytes(b"")
+    real = gitleftovers._rename
+
+    def swapping(src: str, dst: str, **fds: int) -> None:
+        if src == "index.lock":
+            (git / "index.lock").unlink()
+            (git / "index.lock").write_text("the first git's lock")
+        real(src, dst, **fds)
+        if src == "index.lock":
+            (git / "index.lock").write_text("a second git's lock")
+
+    monkeypatch.setattr(gitleftovers, "_rename", swapping)
+    answer = gitleftovers.clear(str(tmp_path), str(repo))
+    assert answer == kept_only(".git/index.lock", "moved_aside")
+    assert (git / "index.lock").read_text() == "a second git's lock"
+    [moved] = aside(git)
+    assert moved.startswith("index.lock.maity-") and len(moved) == len("index.lock.maity-") + 16
+    assert (git / moved).read_text() == "the first git's lock"
+    assert "moved_aside" in gitleftovers.KEPT
+
+
+def test_a_lock_that_gains_content_after_it_is_pinned_is_put_back(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The same inode, written to between the pin and the rename: no longer empty, so it is
+    put back with its content, kept as `changed`."""
+    repo = clone(tmp_path)
+    git = repo / ".git"
+    (git / "HEAD.lock").write_bytes(b"")
+    real = gitleftovers._rename
+
+    def writing(src: str, dst: str, **fds: int) -> None:
+        if src == "HEAD.lock":
+            (git / "HEAD.lock").write_text("ref: refs/heads/main\n")
+        real(src, dst, **fds)
+
+    monkeypatch.setattr(gitleftovers, "_rename", writing)
+    answer = gitleftovers.clear(str(tmp_path), str(repo))
+    assert answer == kept_only(".git/HEAD.lock", "changed")
+    assert (git / "HEAD.lock").read_text() == "ref: refs/heads/main\n"
+    assert aside(git) == []
+
+
+def test_an_entry_that_cannot_be_put_back_stays_aside(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A put-back link that fails for another reason (EPERM here) unlinks nothing: the
+    swapped file stays under its private name, kept as `moved_aside`."""
+    repo = clone(tmp_path)
+    git = repo / ".git"
+    (git / "index.lock").write_bytes(b"")
+    real = gitleftovers._rename
+
+    def swapping(src: str, dst: str, **fds: int) -> None:
+        if src == "index.lock":
+            (git / "index.lock").unlink()
+            (git / "index.lock").write_text("a live git's lock")
+        real(src, dst, **fds)
+
+    def refusing(*args: Any, **kwargs: Any) -> None:
+        raise PermissionError(1, "Operation not permitted")
+
+    monkeypatch.setattr(gitleftovers, "_rename", swapping)
+    monkeypatch.setattr(gitleftovers, "_link", refusing)
+    answer = gitleftovers.clear(str(tmp_path), str(repo))
+    assert answer == kept_only(".git/index.lock", "moved_aside")
+    assert not (git / "index.lock").exists()
+    [moved] = aside(git)
+    assert (git / moved).read_text() == "a live git's lock"
 
 
 def test_a_clean_clone_answers_nothing(tmp_path: Path) -> None:

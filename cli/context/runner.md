@@ -4395,7 +4395,7 @@ non-directory in that place, and anything else, is left.
 **Type:** decision
 **Status:** active
 **Evidence:** inferred
-**Source:** card tsk-t21af5gdhsnz and its analysis note, 2026-12-07 (two placed clones on agents03 refused `maity report` over a leftover `.git/gc.pid`, one also over an empty `.git/HEAD.lock` that blocked the session's own commit and checkout; the agent's session denies `rm`, so a person removed them on the host each time); the lead's decision on that card, 2026-12-07. That a killed background `git gc --auto` leaves them is inferred from the files and their times, not reproduced
+**Source:** card tsk-t21af5gdhsnz and its analysis note, 2026-12-07 (two placed clones on agents03 refused `maity report` over a leftover `.git/gc.pid`, one also over an empty `.git/HEAD.lock` that blocked the session's own commit and checkout; the agent's session denies `rm`, so a person removed them on the host each time); the lead's decision on that card, 2026-12-07. That a killed background `git gc --auto` leaves them is inferred from the files and their times, not reproduced. The pinned descriptor and the rename aside: card tsk-r5gcf0bfn7ye, its analysis note and the lead's decision, 2026-12-13 (the two-reads test failed 2 of 2 runs on ext4 and passed on tmpfs)
 **See:** runner.md#a-placements-leftover-subagent-worktree-is-removed-not-tolerated-and-only-when-it-is-the-clones-own — a01035af-a4c1-4ab7-83a7-91670439fa50 — as of 2026-12-07
 **Revisit when:** a harness keeps a session's background processes alive past its commands, the runner starts running git in an existing clone, another leftover name is seen, or loose objects in placed clones approach the clone check's entry limit
 
@@ -4410,9 +4410,17 @@ own and before a session is spawned, the runner removes only
 with content, a link or any other name. The way to `.git` is opened from
 the configured workspaces root, one directory at a time through its
 parent's descriptor without following a link; when that fails the cleanup
-is skipped, never retried on a plain path. Each entry is read with lstat,
-read again just before it is unlinked through `.git`'s descriptor, and
-kept when device, inode, type, size or mtime changed. The answer comes
+is skipped, never retried on a plain path. The file removed is always the
+very inode that was judged (tsk-r5gcf0bfn7ye): each entry is sorted by
+lstat, then opened without following a link (O_PATH where there is one)
+and judged by fstat of that descriptor, which pins the inode; it is then
+renamed atomically to a private name `<name>.maity-<16 hex>` in `.git`,
+checked there by fstat again, and only unlinked under that name when it is
+the pinned inode, still regular and still allowed by its size. Otherwise
+it is put back with link, which never replaces a lock a git has made
+meanwhile (`changed`); when it cannot be put back, both files stay and the
+answer says `moved_aside`, which the runner logs and the clone check then
+names until a person removes the private file. The answer comes
 back as fixed codes, and the runner logs only an allowed path, ints and
 those codes; a failure of the step never fails the start. A git process on
 the host outside maity is not detected. The clone check is unchanged and
@@ -4428,8 +4436,30 @@ these files, and the decision needs neither git nor a pid. Removing by
 name, type and size alone keeps the step narrow, in the shape of the
 worktree prune. The answer can come from the agents' side (another OS
 user, an ssh host), which is why it is reduced to codes before logging.
+The first version read each entry twice by name and compared device,
+inode, type, size and mtime. On ext4 that missed a lock unlinked and
+recreated between the reads: nothing held the old inode, so the new file
+got its number again, its size was 0 and its mtime fell in the same coarse
+clock tick, and the guard unlinked the new file (the test failed most runs
+on ext4 and passed on tmpfs, which never reuses inode numbers). An unlink
+by name also removes whatever is at the name at that moment. A held
+descriptor stops the reuse on every file system, and the rename makes what
+is removed the object that was checked. A live git whose lock is swapped
+in just before the rename finds it gone for that moment: its commit then
+fails with ENOENT and changes nothing, and its lock is never unlinked.
 
 **Rejected alternatives:**
+- Comparing `st_ctime_ns` or the birth time as well (for the two-reads
+  check, tsk-r5gcf0bfn7ye): both come from the same coarse clock, so a swap
+  within one tick still matches; Python 3.11 to 3.13 cannot read the birth
+  time on Linux at all (no statx); and the window between the last read and
+  an unlink by name stays open.
+- Comparing the inode generation (`FS_IOC_GETVERSION`): only some file
+  systems answer it, and it leaves the same window before the unlink.
+- A held descriptor alone, then unlink by name: a swap after the last check
+  is still unlinked; `st_nlink` on the descriptor shows it only afterwards.
+- Putting an entry back with rename: rename replaces a lock a git has made
+  meanwhile; link fails instead, and then both files stay.
 - Checking whether gc.pid's process is still alive: the pid is from the
   sandbox's pid namespace (seen as `12`), so on the host it names some
   other process.
