@@ -19,13 +19,12 @@ import threading
 import time
 import urllib.parse
 from dataclasses import dataclass, field
-from datetime import datetime
 from typing import Any
 
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
 
-from maity_hub import b64url, forge
+from maity_hub import b64url, clock, forge
 
 SETTINGS = (
     "MAITY_FORGE_GITHUB_APP_ID",
@@ -349,7 +348,7 @@ def _expiry(value: Any) -> float | None:
     if not isinstance(value, str):
         return None
     try:
-        return datetime.fromisoformat(value.replace("Z", "+00:00")).timestamp()
+        return clock.parse_rfc3339(value).timestamp()
     except ValueError:
         return None
 

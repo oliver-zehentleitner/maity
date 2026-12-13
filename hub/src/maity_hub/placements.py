@@ -1569,7 +1569,7 @@ def _one_line(value: Any) -> str:
 def clamp_since(since: datetime, previous: dict[str, Any] | None, now: datetime) -> datetime:
     floor = None
     if previous is not None and previous.get("reported_at"):
-        floor = datetime.fromisoformat(previous["reported_at"].replace("Z", "+00:00"))
+        floor = clock.parse_rfc3339(previous["reported_at"])
     if floor is not None and since < floor:
         return floor
     return min(since, now)
@@ -1773,10 +1773,10 @@ def report(conn: Connection, placement: Any, body: dict[str, Any], actor: Actor)
         "exit_code": body.get("exit_code"),
         "observed_generation": body["observed_generation"],
         "restarts": body["restarts"],
-        "retry_at": _stamp(body.get("retry_at")),
+        "retry_at": clock.rfc3339_or_none(body.get("retry_at")),
         "crash_count": body.get("crash_count"),
         "crash_window_seconds": body.get("crash_window_seconds"),
-        "deadline_at": _stamp(body.get("deadline_at")),
+        "deadline_at": clock.rfc3339_or_none(body.get("deadline_at")),
         "since": clock.rfc3339(clamp_since(body["since"], placement.reported, now)),
         # The runner's own `since`, unclamped: kept only to tell a state entered again from the
         # same one reported again (`_activity_only`), never served (`shown_report`).
@@ -2046,7 +2046,7 @@ def _flagged(conn: Connection, placement: Any) -> None:
         list(dict.fromkeys([runner_audience(placement.runner_id), *the_agent, owner])),
         {
             "placement_id": placement.id,
-            "flapping_since": _stamp(placement.flapping_since),
+            "flapping_since": clock.rfc3339_or_none(placement.flapping_since),
             "reasons": reasons,
         },
         subject=("placement", placement.id),
@@ -2103,7 +2103,7 @@ def refuse_flapping(conn: Connection, placement: Any, actor: Actor | None) -> No
         "placement_flapping",
         "the placement keeps restarting: a human or an agent with trust admin or owner looks"
         " first",
-        {"flapping_since": _stamp(placement.flapping_since)},
+        {"flapping_since": clock.rfc3339_or_none(placement.flapping_since)},
     )
 
 
@@ -2138,10 +2138,6 @@ def _clear_flapping(conn: Connection, placement_id: str) -> None:
     conn.execute(
         delete(t.placement_restart).where(t.placement_restart.c.placement_id == placement_id)
     )
-
-
-def _stamp(value: datetime | None) -> str | None:
-    return None if value is None else clock.rfc3339(value)
 
 
 def recently_closed() -> datetime:

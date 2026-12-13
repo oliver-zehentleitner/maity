@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import secrets
 from collections.abc import Callable
-from datetime import datetime, timedelta
+from datetime import timedelta
 from types import SimpleNamespace
 from typing import Any
 
@@ -122,7 +122,7 @@ def held(row: Any) -> dict[str, Any] | None:
     change = row.address_change
     if not change:
         return None
-    requested = datetime.fromisoformat(change["requested_at"].replace("Z", "+00:00"))
+    requested = clock.parse_rfc3339(change["requested_at"])
     if clock.now() - requested >= HELD_FOR:
         return None  # a held change lapses after 7 days
     return dict(change)

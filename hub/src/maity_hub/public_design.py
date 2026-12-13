@@ -18,12 +18,12 @@ UTC in one fixed English form, `Nov 15, 2026, 19:39 UTC` (`when`), a month as `M
 from __future__ import annotations
 
 import re
-from datetime import UTC, datetime
+from datetime import UTC
 from html import escape
 from typing import Any
 from urllib.parse import quote
 
-from maity_hub import landing, person_links
+from maity_hub import clock, landing, person_links
 from maity_hub.markdown import markdown
 
 # The kinds drawn here: a project's Overview, its four views and a card's page.
@@ -211,7 +211,7 @@ def word_of(prefix: str, value: str | None) -> str:
 def when(value: str) -> str:
     """An RFC 3339 time as `Nov 15, 2026, 19:39 UTC`; an unreadable value stays as given."""
     try:
-        moment = datetime.fromisoformat(value.replace("Z", "+00:00")).astimezone(UTC)
+        moment = clock.parse_rfc3339(value).astimezone(UTC)
     except (AttributeError, ValueError):
         return str(value)
     return f"{moment:%b} {moment.day}, {moment:%Y, %H:%M} UTC"
