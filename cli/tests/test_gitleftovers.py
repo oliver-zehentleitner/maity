@@ -346,20 +346,6 @@ def test_every_judgement_comes_from_the_pinned_descriptor(
     assert (git / "index.lock").is_symlink() and target.exists()
 
 
-def test_an_existing_file_at_a_private_name_is_never_overwritten(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Whatever already sits in `.git` under a name the guard could pick for its private
-    place stays as it is (review round 1, point 2)."""
-    repo = clone(tmp_path)
-    git = repo / ".git"
-    (git / "index.lock").write_bytes(b"")
-    (git / "index.lock.maity-0123456789abcdef").write_text("someone's file")
-    monkeypatch.setattr(secrets, "token_hex", lambda size: "0123456789abcdef")
-    gitleftovers.clear(str(tmp_path), str(repo))
-    assert (git / "index.lock.maity-0123456789abcdef").read_text() == "someone's file"
-
-
 def test_an_existing_private_directory_name_keeps_the_entry(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -412,7 +398,8 @@ def test_a_private_directory_open_to_others_keeps_the_entry(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A private directory that is not this user's alone (here: group and others may enter
-    it) fails the check: it is removed, nothing is moved, the entry is kept."""
+    it) fails the check: nothing is moved or removed, the entry is kept, and the directory's
+    name is left and reported as `moved_aside`."""
     repo = clone(tmp_path)
     git = repo / ".git"
     (git / "index.lock").write_bytes(b"")
@@ -424,9 +411,14 @@ def test_a_private_directory_open_to_others_keeps_the_entry(
 
     monkeypatch.setattr(gitleftovers, "_mkdir", opening)
     answer = gitleftovers.clear(str(tmp_path), str(repo))
-    assert answer == kept_only(".git/index.lock", "not_removed")
+    assert answer["removed"] == []
+    assert [(item["path"], item["why"]) for item in answer["kept"]] == [
+        (".git/index.lock", "moved_aside"),
+        (".git/index.lock", "not_removed"),
+    ]
     assert (git / "index.lock").exists()
-    assert aside(git) == []
+    [left] = aside(git)
+    assert (git / left).is_dir()
 
 
 def test_a_lock_with_a_second_link_is_kept(tmp_path: Path) -> None:

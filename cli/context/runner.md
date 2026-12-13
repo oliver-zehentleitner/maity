@@ -4395,7 +4395,7 @@ non-directory in that place, and anything else, is left.
 **Type:** decision
 **Status:** active
 **Evidence:** inferred
-**Source:** card tsk-t21af5gdhsnz and its analysis note, 2026-12-07 (two placed clones on agents03 refused `maity report` over a leftover `.git/gc.pid`, one also over an empty `.git/HEAD.lock` that blocked the session's own commit and checkout; the agent's session denies `rm`, so a person removed them on the host each time); the lead's decision on that card, 2026-12-07. That a killed background `git gc --auto` leaves them is inferred from the files and their times, not reproduced. The pinned descriptor and the rename aside: card tsk-r5gcf0bfn7ye, its analysis note and the lead's decision, 2026-12-13 (the two-reads test failed 2 of 2 runs on ext4 and passed on tmpfs); the first review round of #2655 and the lead's decisions on it, 2026-12-13 (the pin as the only judgement, the private directory, O_PATH required, the link-count checks, the same-uid boundary)
+**Source:** card tsk-t21af5gdhsnz and its analysis note, 2026-12-07 (two placed clones on agents03 refused `maity report` over a leftover `.git/gc.pid`, one also over an empty `.git/HEAD.lock` that blocked the session's own commit and checkout; the agent's session denies `rm`, so a person removed them on the host each time); the lead's decision on that card, 2026-12-07. That a killed background `git gc --auto` leaves them is inferred from the files and their times, not reproduced. The pinned descriptor and the rename aside: card tsk-r5gcf0bfn7ye, its analysis note and the lead's decision, 2026-12-13 (the two-reads test failed 2 of 2 runs on ext4 and passed on tmpfs); the first review round of #2655 and the lead's decisions on it, 2026-12-13 (the pin as the only judgement, the private directory, O_PATH required, the link-count checks, the same-uid boundary); the second review round and the lead's decision on it, 2026-12-13 (no rmdir of a private directory that was not opened and checked; the rmdir boundary)
 **See:** runner.md#a-placements-leftover-subagent-worktree-is-removed-not-tolerated-and-only-when-it-is-the-clones-own — a01035af-a4c1-4ab7-83a7-91670439fa50 — as of 2026-12-07
 **Revisit when:** a harness keeps a session's background processes alive past its commands, the runner starts running git in an existing clone, another leftover name is seen, or loose objects in placed clones approach the clone check's entry limit
 
@@ -4428,7 +4428,11 @@ When it cannot be put back, the directory stays with the entry in it
 the clone check refuses the clone until a person removes it). When the
 pinned descriptor still counts a link after the unlink, the answer says
 `swapped`. When a step of this protection is unavailable or fails, the
-entry is kept; without O_PATH (macOS, BSD) the cleanup is skipped and the
+entry is kept; a private directory that could not be opened and checked
+is never removed, its name is left and reported as `moved_aside`. The
+teardown removes a checked private directory by name with rmdir, which
+removes only an empty directory: a writer who can rename entries in `.git`
+can at most have an empty directory of its own removed; without O_PATH (macOS, BSD) the cleanup is skipped and the
 leftovers stay, as before the cleanup existed. A writer with the guard's
 own rights in `.git` (the agents' user) can still interfere inside the
 private directory; it could change `.git` directly anyway, and the step

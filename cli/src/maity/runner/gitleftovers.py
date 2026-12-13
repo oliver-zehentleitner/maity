@@ -52,8 +52,12 @@ through `.git`'s descriptor, each entry is:
    reported as `moved_aside` too, and the clone check refuses the clone while one exists.
 
 When a step of that protection is not possible (no O_PATH, mkdir or the directory check
-fails), the entry is kept. A live git whose lock is moved aside for that moment finds it gone:
-a commit then fails with ENOENT and changes nothing, and the lock is never unlinked.
+fails), the entry is kept. A private directory that could not be opened and checked is never
+removed: its name is left and reported as `moved_aside`. The teardown removes a checked
+private directory by its name with rmdir, which removes only an empty directory: a writer who
+can rename entries in `.git` can at most have an empty directory of its own removed. A live
+git whose lock is moved aside for that moment finds it gone: a commit then fails with ENOENT
+and changes nothing, and the lock is never unlinked.
 
 Boundary: a process with the same rights in `.git` as the guard (the agents' user) can still
 act inside the private directory between the check and the unlink; it could change `.git`
@@ -140,6 +144,7 @@ def supported() -> bool:
         and bool(_NOFOLLOW)
         and bool(_DIRECTORY)
         and all(call in os.supports_dir_fd for call in calls)
+        and os.listdir in os.supports_fd
         and all(call in os.supports_follow_symlinks for call in (os.stat, os.link))
         and hasattr(os, "geteuid")
     )
@@ -261,6 +266,9 @@ def _kept(answer: dict[str, Any], where: str, why: str, size: int | None = None)
 
 
 def _rmdir(git: int, private: str) -> bool:
+    """Remove the private directory by its name in `.git`: only ever called for one that was
+    opened and checked. rmdir removes only an empty directory, so a writer that renamed
+    another in its place can at most have an empty directory of its own removed."""
     try:
         os.rmdir(private, dir_fd=git)
     except OSError:
@@ -268,10 +276,12 @@ def _rmdir(git: int, private: str) -> bool:
     return True
 
 
-def _private(git: int, name: str) -> tuple[str, int] | None:
+def _private(git: int, name: str, where: str, answer: dict[str, Any]) -> tuple[str, int] | None:
     """A new private directory in `.git` and its descriptor, or None: made with mkdir, which
     fails when the name exists, and checked by fstat to be an empty directory of this user
-    with no group or other rights. A directory that fails the check is removed if empty."""
+    with no group or other rights. Only a directory that passed that check is ever removed
+    again: when the open or the check fails, what holds the name is not known, so the name is
+    left as it is and reported as MOVED_ASIDE."""
     private = f"{name}.maity-aside-{secrets.token_hex(8)}"
     try:
         _mkdir(private, _PRIVATE_MODE, dir_fd=git)
@@ -280,7 +290,7 @@ def _private(git: int, name: str) -> tuple[str, int] | None:
     try:
         fd = _open(private, _OPEN_DIR_NOFOLLOW, dir_fd=git)
     except OSError:
-        _rmdir(git, private)
+        _kept(answer, where, MOVED_ASIDE)
         return None
     try:
         info = os.fstat(fd)
@@ -294,7 +304,7 @@ def _private(git: int, name: str) -> tuple[str, int] | None:
         and not info.st_mode & 0o077
     ):
         os.close(fd)
-        _rmdir(git, private)
+        _kept(answer, where, MOVED_ASIDE)
         return None
     return private, fd
 
@@ -355,7 +365,7 @@ def _settle(git: int, name: str, where: str, pin: int, answer: dict[str, Any]) -
     if found is not None:
         _kept(answer, where, *found)
         return
-    made = _private(git, name)
+    made = _private(git, name, where, answer)
     if made is None:
         _kept(answer, where, "not_removed")
         return
