@@ -43,6 +43,7 @@ from maity_hub import (
     github_app,
     namespace,
     secretbox,
+    shared_budget,
     wakeups,
     write_guard,
 )
@@ -195,7 +196,7 @@ class ForgeAccess:
                     .with_for_update(skip_locked=True)
                 )
                 conn.execute(update(t.project).where(p.id.in_(free)).values(probe_via=stored))
-        except Exception:
+        except shared_budget.DOWN:
             log.warning("the probe's source could not be stored", exc_info=True)
 
     def not_covered(self, project_id: str) -> None:
@@ -296,7 +297,7 @@ class ForgeAccess:
             reason = forge.gate_reason(facts.repository_url, self.forge_hosts, setting)
             if reason is None and forge.gitlab_project(facts.repository_url, self.forge_hosts):
                 return self._gitlab(project_id, facts), None
-            return self._refusing(base, project_id, reason or "no_grant"), None
+            return self._refusing(project_id, reason or "no_grant"), None
         repository = forge.repository_of(facts.repository_url).lower()
         owner_reason: str | None = None
         until: datetime | None = None
@@ -310,7 +311,7 @@ class ForgeAccess:
                 else self._by_app(facts, repository)
             )
             if via_app is not None:
-                bound = self._bound(base, project_id, repository, "app", via_app)
+                bound = self._bound(project_id, repository, "app", via_app)
                 # only a link on a forge organisation keeps its grant for a time (`_by_org_link`),
                 # and what it read is kept only while it serves still (review A2585 P2-1)
                 still = (
@@ -329,7 +330,7 @@ class ForgeAccess:
             )
             if via_token is not None:
                 grant = (facts.owner_id, _digest(facts.token[2])) if facts.token else None
-                bound = self._bound(base, project_id, repository, "owner_token", via_token, grant)
+                bound = self._bound(project_id, repository, "owner_token", via_token, grant)
                 return bound, until
             owner_reason = owner_reason or token_reason
         elif has_grant:
@@ -337,7 +338,7 @@ class ForgeAccess:
         if base.token is None or facts.namespace not in self.instance_namespaces:
             # The operator's token serves the operator's own namespaces only (§11.4): any
             # other project is read through its owner's grant or not at all.
-            return self._refusing(base, project_id, owner_reason or "no_grant"), until
+            return self._refusing(project_id, owner_reason or "no_grant"), until
         # The operator's token, which checks on every read that the repository is public;
         # when it is not, the owner's reason says more than "private".
         instance = forge.Forge(
@@ -543,7 +544,6 @@ class ForgeAccess:
 
     def _bound(
         self,
-        base: forge.Forge,
         project_id: str,
         repository: str,
         granted: str,
@@ -559,7 +559,7 @@ class ForgeAccess:
             access=self,
         )
 
-    def _refusing(self, base: forge.Forge, project_id: str, reason: str) -> forge.Forge:
+    def _refusing(self, project_id: str, reason: str) -> forge.Forge:
         return forge.Forge(None, refused=reason, project_id=project_id, access=self)
 
     def _gitlab(self, project_id: str, facts: _Facts) -> forge.Forge:

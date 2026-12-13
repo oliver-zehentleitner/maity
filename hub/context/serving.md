@@ -598,6 +598,39 @@ still be on its way.
 - **The deadline on attachment uploads only:** every body is read by the same
   function, and a small body needs far less than 120 seconds.
 
+## One Content-Length rule for every request: one line of ASCII digits, anything else declares no length
+
+**Id:** 7862e9ec-ea11-478a-afda-f67d0c25876b
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** the forge and outbound clean-up card tsk-1mkd2n9x3phr (two parsers by different rules), and the team lead's order on it that the webhook's strict rule becomes the rule for both, never the looser one, 2026-12-13; `docs/api.md` §1.7 and §17.4; `net.content_length`
+**Revisit when:** a client the hub must serve sends a Content-Length the rule refuses, or the hub is run behind a server that passes such headers through and a pre-check refusal of them is wanted
+**See:** ticker.md#the-forge-webhook-is-answered-in-the-middleware-limited-and-checked-before-its-body-is-read-and-only-ever-triggers-the-probe — e0fc2208-24e8-40f9-9042-293637043187 — as of 2026-12-13
+
+`net.content_length` is the one reader of a request's declared length: exactly
+one `Content-Length` line of ASCII digits alone, else None. A sign, a space or
+tab, a comma list, an underscore, a non-ASCII digit, a repeated line (even
+with the same value) and digits past Python's limit for `int` are all None.
+Each caller keeps its own answer to None: the forge webhook refuses it as
+`413 payload_too_large` before its body (§17.4); every other route pre-checks
+nothing by it and reads the body up to its cap, refusing it past the cap.
+
+**Reason:** the webhook's rule and the middleware's had drifted apart: the
+middleware took the first line through `int()`, which also reads `+5`, ` 5`
+and `1_000`, and ignored a second line. Two readings of one header is how a
+request is framed one way by a proxy and another by the hub. The strict rule
+reads one form only; the HTTP server in front usually refuses the others
+before the hub sees them, so the rule is the hub's own floor, not its first
+line of defence. A length too long for `int` was a 500 on the webhook; it is
+no number now, like any other malformed one.
+
+**Rejected alternatives:**
+- **The looser rule for both:** it would let the webhook take a length the
+  forge never sends, and the order was never to loosen the webhook.
+- **A 400 on every route for a malformed length:** a new refusal on every
+  route for what the capped read already bounds; each caller's answer stays.
+
 ## An emergency limit on single routes comes from the environment and counts in each process; the public read limits stay, configurable
 
 **Id:** f3198c35-b163-4fce-b3ad-683d8b825555

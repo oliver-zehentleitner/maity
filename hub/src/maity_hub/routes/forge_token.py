@@ -9,11 +9,17 @@ from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 from pydantic import Field
 
-from maity_hub import events, forge, forge_project_tokens, forge_tokens, orgs
+from maity_hub import events, forge, forge_project_tokens, orgs
 from maity_hub.access import Membership, membership
 from maity_hub.auth import second_factor
 from maity_hub.deps import HumanCaller, engine_of, settings_of
-from maity_hub.errors import ApiError, forbidden, invalid, probe_not_configured
+from maity_hub.errors import (
+    ApiError,
+    forbidden,
+    invalid,
+    probe_not_configured,
+    require_secret_key,
+)
 from maity_hub.models import Strict
 from maity_hub.namespace import ProjectRoute
 from maity_hub.routes.projects import _same_repository
@@ -81,7 +87,7 @@ def put_token(slug: str, body: TokenIn, request: Request, caller: HumanCaller) -
         reason = forge_project_tokens.gitlab_refusal(settings.forge_hosts, project)
         if reason is not None:
             raise probe_not_configured(reason)
-        key = forge_tokens.require_key(settings.secret_key)
+        key = require_secret_key(settings.secret_key)
         checked = forge_project_tokens.Checked(
             project_id=project.id,
             url=project.repository_url,

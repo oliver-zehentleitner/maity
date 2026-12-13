@@ -20,7 +20,14 @@ from maity_hub import events, forge, forge_links, forge_tokens, wakeups
 from maity_hub.auth import second_factor
 from maity_hub.auth.caller import Caller
 from maity_hub.deps import AnyCaller, ForgeSetupCaller, engine_of, settings_of
-from maity_hub.errors import ApiError, forbidden, humans_only, not_found, rate_limited
+from maity_hub.errors import (
+    ApiError,
+    forbidden,
+    humans_only,
+    not_found,
+    rate_limited,
+    require_secret_key,
+)
 from maity_hub.github_app import GitHubApp
 from maity_hub.models import Strict
 from maity_hub.ratelimit import Limiter
@@ -194,7 +201,7 @@ def put_token(body: TokenIn, request: Request, caller: AnyCaller) -> JSONRespons
     """Store the human's own fine-grained token, checked with the forge first; it is
     never returned."""
     human_id, _ = _human(caller)
-    key = forge_tokens.require_key(settings_of(request).secret_key)
+    key = require_secret_key(settings_of(request).secret_key)
     with engine_of(request).begin() as conn:  # before the token goes to the forge
         second_factor.require_step_up(conn, settings_of(request), caller)  # §2.8.4
     try:

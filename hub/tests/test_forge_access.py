@@ -83,7 +83,7 @@ class FakeForge:
 def fake(monkeypatch: pytest.MonkeyPatch) -> FakeForge:
     fg = FakeForge()
     monkeypatch.setattr(
-        forge.Forge, "_send", lambda self, path, query=None: fg.send(self, path, query)
+        forge.Forge, "_send", lambda self, path, query=None, **_: fg.send(self, path, query)
     )
     monkeypatch.setattr(github_app.GitHubApp, "installation_of", lambda _app, repo: fg.installation)
     monkeypatch.setattr(
@@ -267,7 +267,7 @@ def test_refs_the_forge_does_not_have_keep_the_chosen_reader(
             return None
         return real_send(fg, path, query)
 
-    monkeypatch.setattr(forge.Forge, "_send", lambda self, path, query=None: send(self, path))
+    monkeypatch.setattr(forge.Forge, "_send", lambda self, path, query=None, **_: send(self, path))
     base = forge.Forge(OPERATOR, access=forge_access.ForgeAccess(migrated, APP, KEY, OWN))
     project_id = _project_id(migrated)
     for n in range(20):

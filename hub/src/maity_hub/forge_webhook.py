@@ -43,11 +43,12 @@ from maity_hub import (
     forge,
     forge_project_tokens,
     namespace,
+    net,
     secretbox,
     ticker,
 )
 from maity_hub import tables as t
-from maity_hub.errors import ApiError, error_response
+from maity_hub.errors import error_response, require_secret_key
 from maity_hub.ratelimit import Limiter, Mark
 
 log = logging.getLogger(__name__)
@@ -77,29 +78,17 @@ UNVERIFIED = Limiter(60, 60, name="forge_webhook.UNVERIFIED")
 NOBODY = Limiter(60, 60, name="forge_webhook.NOBODY")
 
 
-def matches(scope: Scope) -> bool:
-    return scope.get("method") == "POST" and bool(PATH.match(str(scope.get("path", ""))))
-
-
-def _headers(scope: Scope, name: bytes) -> list[str]:
-    return [
-        bytes(value).decode("latin-1")
-        for key, value in scope.get("headers", [])
-        if key.lower() == name
-    ]
+def matches(scope: Scope) -> str | None:
+    """The `<owner>/<slug>` a webhook delivery is addressed to, None for any other request."""
+    if scope.get("method") != "POST":
+        return None
+    found = PATH.match(str(scope.get("path", "")))
+    return found.group(1) if found else None
 
 
 def _header(scope: Scope, name: bytes) -> str | None:
-    found = _headers(scope, name)
+    found = net.header_values(scope, name)
     return found[0] if found else None
-
-
-def _declared(scope: Scope) -> int | None:
-    """The one declared Content-Length, or None when it is missing, repeated or no number."""
-    found = _headers(scope, b"content-length")
-    if len(found) != 1 or not found[0].isdigit():
-        return None
-    return int(found[0])
 
 
 def _lookup(engine: Engine, slug: str, key: bytes) -> tuple[Any, bytes] | None:
@@ -171,9 +160,10 @@ def _verified(
 
 
 async def handle(
-    scope: Scope, receive: Receive, send: Send, engine: Engine, key: bytes | None
+    scope: Scope, receive: Receive, send: Send, engine: Engine, key: bytes | None, slug: str
 ) -> int:
-    """Answer one delivery; returns the status for the request log.
+    """Answer one delivery to `slug` (as `matches` found it); returns the status for the
+    request log.
 
     Every slug is treated the same until the signature verifies, so neither an answer,
     a limit nor a held-back body tells a project that exists from one that does not.
@@ -185,14 +175,13 @@ async def handle(
     bounded per address and per slug and address. The accepted cost: failing
     deliveries from one forge address can delay a verified one from the same
     address, which the probe then catches up on its interval."""
-    slug = PATH.match(str(scope["path"])).group(1)  # type: ignore[union-attr]
     source = scope["state"]["origin"].limit_key
     bucket = f"{slug}|{source}"
     # The limiters write `shared_counts` on PostgreSQL: off the event loop.
     wait, address_mark, bucket_mark = await run_in_threadpool(_places, source, bucket)
     if wait:
         return await _answer(_limited(wait), scope, receive, send)
-    declared = _declared(scope)
+    declared = net.content_length(scope)
     if declared is None or declared > BODY_CAP:
         return await _answer(_too_large(), scope, receive, send)
     found = await run_in_threadpool(_lookup, engine, slug, key) if key is not None else None
@@ -245,12 +234,12 @@ def _verifies(scope: Scope, secret: bytes, body: bytes) -> str | None:
     verifies when the header is the secret itself, compared in constant time. A repeated
     token, or a token beside a signature, verifies as neither. Anything else is GitHub's,
     with exactly one signature over the body."""
-    tokens = _headers(scope, b"x-gitlab-token")
-    signatures = _headers(scope, b"x-hub-signature-256")
+    tokens = net.header_values(scope, b"x-gitlab-token")
+    signatures = net.header_values(scope, b"x-hub-signature-256")
     if tokens:
         if len(tokens) != 1 or signatures:
             return None
-        # The header was decoded as latin-1 (`_headers`): its bytes as the forge sent them.
+        # The header was decoded as latin-1 (`net.header_values`): its bytes as the forge sent them.
         return GITLAB if hmac.compare_digest(tokens[0].encode("latin-1"), secret) else None
     expected = "sha256=" + hmac.new(secret, body, hashlib.sha256).hexdigest()
     # One signature or none: with two, which one the forge meant is anyone's guess.
@@ -532,8 +521,7 @@ def check_secrets(engine: Engine, key: bytes | None) -> int:
 def rotate(conn: Connection, project: Any, key: bytes | None, actor: events.Actor, by: str) -> str:
     """Create or rotate the secret; the previous one stops working at once. Returns the
     new secret, which no other answer ever shows again."""
-    if key is None:
-        raise ApiError(409, "secret_key_missing", "the instance has no MAITY_SECRET_KEY")
+    key = require_secret_key(key)
     events.lock_project(conn, project.id)
     secret = secrets.token_urlsafe(32)
     sealed = secretbox.seal(key, field(project.id), secret.encode())
