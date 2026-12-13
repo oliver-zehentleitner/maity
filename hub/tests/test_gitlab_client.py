@@ -17,7 +17,7 @@ from typing import Any
 
 import pytest
 
-from maity_hub import config, forge, gitlab, outbound
+from maity_hub import config, forge, gitlab, outbound, probe
 
 PUBLIC = ipaddress.ip_address("93.184.215.14")
 PRIVATE = ipaddress.ip_address("10.1.2.3")
@@ -839,6 +839,15 @@ def _cut(full: bytes, keep: int) -> bytes:
             ),
             False,
         ),
+        # a server error whose body does not decode: still the host's server error
+        (
+            answer(
+                503,
+                body=gzip.compress(b"{}" * 500, mtime=0)[:-4],
+                headers={"Content-Encoding": "gzip"},
+            ),
+            None,
+        ),
     ],
     ids=[
         "no-listener",
@@ -847,15 +856,23 @@ def _cut(full: bytes, keep: int) -> bytes:
         "bad-gzip",
         "truncated-gzip",
         "two-members",
+        "server-error-bad-gzip",
     ],
 )
 def test_only_a_host_that_gives_no_whole_answer_counts_as_not_answering(
-    lab: FakeGitLab, given: bytes | None, unanswered: bool
+    lab: FakeGitLab, given: bytes | None, unanswered: bool | None
 ) -> None:
     """A body that cannot be decoded as asked is this answer's own fault: the host answered,
-    so the round leaves out only this project, never the host's others."""
+    so the round leaves out only this project, never the host's others. A 5xx keeps its
+    status whatever its body, so the round reads the host as down (`unanswered` None: the
+    host is down by its status alone)."""
     if given is not None:
         lab.answers.append(given)
     with pytest.raises(forge.ForgeUnavailableError) as raised:
         client().project()
-    assert raised.value.unanswered is unanswered
+    if unanswered is None:
+        assert (raised.value.unanswered, raised.value.status) == (False, 503)
+        assert probe._provider_down(raised.value) is True
+    else:
+        assert raised.value.unanswered is unanswered
+        assert probe._provider_down(raised.value) is unanswered
