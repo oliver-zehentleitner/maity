@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any
 
-from sqlalchemy import Connection, insert, select, update
+from sqlalchemy import Connection, insert, or_, select, update
 
 from maity_hub import cards, clock, events
 from maity_hub import tables as t
@@ -979,11 +979,24 @@ def implementers(mapping: dict[str, list[str]], section: str) -> list[str]:
 def linked_cards(conn: Connection, project_id: str, number: int, head: str | None) -> list[Any]:
     """§17.3: cards whose latest report names the pull request, cards whose latest
     checkpoint names its head branch, and release cards that list it typed; at most 20,
-    oldest first."""
+    oldest first. The read is narrowed in SQL to the cards that may match (a release card
+    whatever its list, compared here) and to the columns the merge item reads."""
+    c = t.card.c
+    maybe = [cards.may_name_pr(number), c.release_data.is_not(None)]
+    if head is not None:
+        maybe.append(c.checkpoint["branch"].as_string() == head)
     rows = conn.execute(
-        select(t.card)
-        .where(t.card.c.project_id == project_id)
-        .order_by(t.card.c.created_at, t.card.c.id)
+        select(
+            c.id,
+            c.claim_holder,
+            c.claim_instance,
+            c.assigned_to,
+            c.report,
+            c.checkpoint,
+            c.release_data,
+        )
+        .where(c.project_id == project_id, or_(*maybe))
+        .order_by(c.created_at, c.id)
     ).all()
     found = []
     for card in rows:

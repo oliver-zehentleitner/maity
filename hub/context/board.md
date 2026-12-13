@@ -472,6 +472,37 @@ engine.
 The cost is one read of the project's reported cards per lookup, run only
 where a merge or a review is matched to its card.
 
+## The read of the cards naming a pull request is narrowed in SQL, the match stays in Python
+
+**Id:** d9f632bc-008a-4e5f-90cf-d23a320cd8cb
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-es10trywfqs7 (audit tsk-hgnbapyw7hnh, item 8: a review result without a `task_id` read the whole board), `cards.may_name_pr`, `hub/tests/test_cards_naming_pr.py`; the stored forms measured on SQLite only, PostgreSQL and MariaDB from what `as_string()` compiles to there
+**Revisit when:** `pr.number` gets an upper bound or an integer column, or a writer stores `report.pr.number` in a form other than the integer `PullRequestIn` gives
+**See:** board.md#the-cards-naming-a-pull-request-are-filtered-in-python-not-on-the-json-path — 4daa4950-47f4-4496-908a-0d5ca3f9eab9 — as of 2026-12-13
+
+`cards.naming_pr` and `ticker.linked_cards` keep the exact comparison in
+Python that the entry above records, but read only the cards that may
+match: `cards.may_name_pr(n)` lets through a report whose
+`pr.number` as text (`as_string()`) is `n`'s digits, those digits with a
+fraction (`7.0`), or for 1 `true`, which Python counts as 1. From `10**15`
+on it narrows nothing, since SQLite writes a REAL in exponent form from
+there and an integer past 64 bits as a REAL. `linked_cards` adds its
+branch match on `checkpoint.branch` and every release card (its typed list
+is compared in Python), and reads only the columns the merge item uses.
+
+**Reason:** the condition only has to be a superset of what Python
+matches, so the rejected forms' faults above do not apply: the string
+"5" it lets through is dropped by the Python comparison, nothing is cast to
+an integer, and the forms a float or a large number takes per engine are
+let through or not narrowed at all.
+
+**Rejected alternatives:**
+- a stored `report_pr_number` column set where the report is written: a
+  migration for a read that a condition on the existing JSON answers.
+- the text comparison alone, without the Python check: it matches "5".
+
 
 ## A note is resolved by its card's creator only while the creator holds `tasks:write`
 
