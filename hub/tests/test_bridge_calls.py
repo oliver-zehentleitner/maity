@@ -19,6 +19,7 @@ from maity_hub import tables as t
 from maity_hub.auth import credentials
 from tests import factory, flow
 from tests.conftest import ClientFactory
+from tests.statements import count_answer
 
 PROJECT = "/projects/maintainer/maity"
 API = "/api/v1"
@@ -671,6 +672,56 @@ def test_an_ended_connection_carries_nothing(
     assert ended.status_code == 200, ended.text
     refused = _say(Calls(make_client(), bridge), served.agent_id)
     assert (refused.status_code, _reason(refused)) == (403, "not_your_bridge")
+
+
+@pytest.mark.parametrize("live", [True, False])
+def test_the_bridge_lookup_of_a_merge_reads_the_same_however_many_connections_ended(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine, live: bool
+) -> None:
+    """`served_by_a_bridge_now` reads only live connections: ended ones never carry, so ten of
+    them cost no more statements than one, and the answer stays the same."""
+    served, bridge, bridge_id = _pair(migrated, owner)
+    assert _say(Calls(make_client(), bridge), served.agent_id).status_code == 201
+
+    def end(connection: str) -> None:
+        ended = owner.delete(f"{PROJECT}/members/{served.agent_id}/bridges/{connection}")
+        assert ended.status_code == 200, ended.text
+
+    def connect() -> str:
+        made = owner.post(
+            f"{PROJECT}/members/{served.agent_id}/bridges",
+            {"bridge": bridge.agent_id, "purpose": "git for the designer"},
+        )
+        assert made.status_code == 201, made.text
+        found: str = made.json()["id"]
+        return found
+
+    def looked_up() -> tuple[int, bool]:
+        with migrated.connect() as conn:
+            return count_answer(
+                migrated,
+                lambda: bridges.served_by_a_bridge_now(conn, served.membership_id),
+                async_engines=False,
+            )
+
+    end(bridge_id)  # one ended connection
+    if live:
+        bridge_id = connect()
+    one = looked_up()
+    if live:
+        end(bridge_id)
+    for _ in range(8 if live else 9):  # ten ended connections in all
+        end(connect())
+    if live:
+        connect()
+    with migrated.connect() as conn:
+        rows = conn.execute(
+            select(t.bridge.c.live).where(t.bridge.c.served == served.membership_id)
+        ).all()
+    assert sorted(row.live is True for row in rows) == [False] * 10 + [True] * live
+    ten = looked_up()
+    assert one[1] is ten[1] is live
+    assert ten[0] == one[0], (one, ten)
 
 
 def test_a_call_through_the_bridge_renews_what_it_holds_for_the_served_agent(
