@@ -33395,7 +33395,8 @@ POST /api/v1/projects/{owner}/{slug}/forge/webhook
   deployment is kept for the next merge round (every 2 minutes), up to
   16 per project, the oldest going first past them, and read then as
   its own read would have been, as part of its project's merge work in
-  that round and within the round's rules of §11.4: one its source
+  that round, before the project's merge scan, and within the round's
+  rules of §11.4: one its source
   cannot read in that round (its minute used, its budget spent, its
   forge not answering, the choice of its source without an answer)
   stays kept for the round after, and a kept deployment is let go only

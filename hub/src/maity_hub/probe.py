@@ -942,7 +942,10 @@ def sweep(engine: Engine, fg: forge.Forge, stop: worker_runs.Stopping | None = N
     for p in _rotated(sorted(projects, key=lambda r: r.id), "choices"):
         if stop is not None and stop.is_set():
             return
-        chosen = sources.choose(fg, p.id, p.repository_url)
+        try:
+            chosen = sources.choose(fg, p.id, p.repository_url)
+        except NoResultFound:
+            continue  # deleted since the round read its projects
         if chosen is not None and chosen.probes(p.repository_url):
             observable.add(p.id)
     work: list[tuple[str, Callable[..., Any], tuple[Any, ...]]] = [
@@ -1132,7 +1135,11 @@ def announce_deploy(
 
     with engine.connect() as conn:
         project = conn.execute(select(t.project).where(t.project.c.id == project_id)).one()
-    fg = fg.for_project(project.id)
+    fg = fg.for_project(project.id)  # itself when the caller passes the project's reader
+    if fg.choice_unanswered:
+        # The choice of its source had no answer: nothing is said about the deployment, so
+        # it is no outcome; a kept one stays kept (`_read_kept`), a job's read is logged.
+        raise forge.ForgeUnavailableError("the choice of the project's source had no answer")
     if not ticker.settings(project)["enabled"] or not fg.probes(project.repository_url):
         return False
     gitlab: Reader | None = fg.gitlab
@@ -1242,11 +1249,14 @@ def merge_sweep(
             continue  # kept for the next round
         if chosen is None or chosen.choice_unanswered:
             continue  # no source known this round: the scan and the kept deployments wait
+        # The kept deployments first: at most DEPLOYS_KEPT, one read each, so a scan that uses
+        # the project's whole share never puts them off round after round. They read with the
+        # reader chosen here, not a choice of their own.
+        if kept is not None:
+            _read_kept(engine, chosen, sources, kept, row.id, stop)
         scans = row.id in scanned and chosen.probes(row.repository_url)
         if scans and not sources.skipped(row.id):
             sources.run(row.id, announce_merges, engine, fg, row.id)
-        if kept is not None:
-            _read_kept(engine, fg, sources, kept, row.id, stop)
 
 
 def _read_kept(

@@ -1676,6 +1676,15 @@ the outcome handling) and missed one after the other. Read as one more piece of 
 merge work, a kept deployment takes all of them from the round. Rejected: putting it back on
 the queue as a job (jobs run outside the rounds' shares and skips, so a silent provider would
 cost a deadline per kept deployment, and the job's outcome would need its own handling).
+
+Round 4 of the reviews of #2629: a project's kept deployments are read before its merge scan,
+so a scan that uses the project's whole share every round never puts them off; they are at most
+`DEPLOYS_KEPT` reads, so the scan keeps nearly all of its share. Rejected: alternating the
+order per round (a deployment could still wait a round) and reserving part of the share (one
+more number to tune). They read with the reader the round chose (`_read_kept` passes it, and
+`announce_deploy` asks no choice of its own then), and a read that still meets a choice
+without an answer (`Forge.choice_unanswered`, the job's own path) raises, so it is no outcome
+and the deployment stays kept, never let go as if read.
 `announce_merges` takes the waiting deliveries
 (`waited`) beside the old `delivery` and `named_pr`. `stop` no longer waits for room: the
 thread also looks at `stopping` after each job.

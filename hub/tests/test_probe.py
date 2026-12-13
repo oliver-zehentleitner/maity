@@ -2099,3 +2099,84 @@ def test_a_project_left_without_a_choice_is_chosen_first_next_round(
         assert len(on_github) == 1
         github_chosen += on_github
     assert {first, second} <= set(github_chosen), "each GitHub project had its turn"
+
+
+def test_a_kept_deployment_whose_read_finds_no_source_answer_stays_kept(
+    owner: flow.Human, migrated: Engine, github: FakeGitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The round chose a reader; the deployment's read finds the choice without an answer (it
+    expired meanwhile, and the forge did not answer the new one): no outcome, so the
+    deployment stays kept, and the next round reads and announces it."""
+    owner.patch("/projects/maintainer/maity", {"settings": {"ticker": {"enabled": True}}})
+    github.answers["/repos/acme/maity/deployments/42"] = {
+        "environment": "production",
+        "sha": "1cddc4d" + "0" * 33,
+        "ref": "main",
+    }
+    github.answers["/repos/acme/maity/deployments/42/statuses?per_page=1"] = [
+        {"state": "success", "log_url": "https://ci.example/run/9"}
+    ]
+    gh, _, kept, _ = _kept(owner, migrated, monkeypatch)
+    kept.keep(gh, 42, "d-1")
+    calls = [0]
+
+    def choice(_self: Any, project_id: str, **_: Any) -> forge.Forge:
+        calls[0] += 1
+        if calls[0] == 2:  # the read's own lookup, after the round's
+            return forge.Forge(None, project_id=project_id, choice_unanswered=True)
+        return forge.Forge("token")
+
+    monkeypatch.setattr(forge.Forge, "for_project", choice)
+    probe.merge_sweep(migrated, READER, None, kept, False)
+    assert _held(kept, gh) == [42], "no answer is no outcome: kept"
+    probe.merge_sweep(migrated, READER, None, kept, False)
+    assert kept.projects() == []
+    with migrated.connect() as conn:
+        row = conn.execute(select(t.event).where(t.event.c.kind == "ticker")).one()
+    assert row.payload["origin"] == {"via": "webhook", "delivery": "d-1"}
+
+
+def test_a_project_deleted_during_the_sweep_leaves_the_others_in_the_round(
+    owner: flow.Human, migrated: Engine, github: FakeGitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from sqlalchemy.exc import NoResultFound
+
+    gone, other, done = _two_sources(owner, migrated, monkeypatch)
+
+    def choice(_self: Any, project_id: str, **_: Any) -> forge.Forge:
+        if project_id == gone:
+            raise NoResultFound("deleted since the round read its projects")
+        return forge.Forge("token")
+
+    monkeypatch.setattr(forge.Forge, "for_project", choice)
+    monkeypatch.setattr(probe, "observe_release", lambda _e, _f, p: done.append(("release", p)))
+    probe._turns.clear()
+    for _ in range(2):  # whichever project the round starts at
+        done.clear()
+        probe.sweep(migrated, READER)
+        assert ("release", other) in done and ("links", other) in done, done
+
+
+def test_a_busy_projects_kept_deployments_are_read_in_the_first_round(
+    owner: flow.Human, migrated: Engine, github: FakeGitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A merge scan that takes the project's whole share every round: its kept deployments
+    come first, so they are read in the first round all the same."""
+    gh, _, kept, _ = _kept(owner, migrated, monkeypatch)
+    with migrated.begin() as conn:
+        conn.execute(insert(t.ticker_source).values(project_id=gh, merges_since=clock.now()))
+    now = [0.0]
+    monkeypatch.setattr(probe, "_monotonic", lambda: now[0])
+    scans: list[str] = []
+
+    def busy_scan(_e: Any, _f: Any, project_id: str) -> None:
+        scans.append(project_id)
+        now[0] += probe.SOURCE_SECONDS + 1
+
+    read: list[int] = []
+    monkeypatch.setattr(probe, "announce_merges", busy_scan)
+    monkeypatch.setattr(probe, "announce_deploy", lambda _e, _f, _p, d, _v: read.append(d))
+    kept.keep(gh, 7, None)
+    probe.merge_sweep(migrated, READER, None, kept)
+    assert read == [7] and gh in scans, (read, scans)
+    assert kept.projects() == []
