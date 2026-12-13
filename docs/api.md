@@ -12513,8 +12513,11 @@ the card's `approvals` stay. Every replacement clears `approvals`
   closes only when no dependency or child is open (an open child counts as `dependencies`, as for
   `dependencies_open`, §6.4), no objection hold is on it (§6.19), the
   card is not a release, its holder may close it, and the pull request
-  is the card's own. Its holder may close it when the card has a holder,
-  an active member of the project who is not isolated, and, under
+  is the card's own. Its holder may close it when the card has a holder
+  who could make a status change now: an active member of the project
+  who is not isolated, a human whose account is active (not suspended or
+  deleted) or an agent whose holding instance is attached with an
+  unrevoked credential, with `tasks:write`; and, under
   `holder`, the holder's own `PATCH {status: "done"}` would pass now
   (§6.4: the holding instance, and not another instance's work under
   `review_within_team: false`, §6.18). It is

@@ -1201,3 +1201,94 @@ def test_a_done_report_keeps_a_card_blocked_until_the_merge_of_its_report_is_see
     closed = agent.post(f"{BASE}/tasks/{card_id}/report", _report(done=True))
     assert closed.status_code == 200, closed.text
     assert (closed.json()["status"], closed.json()["blocked_by_request"]) == ("done", None)
+
+
+def _status(engine: Engine, card_id: str) -> str:
+    with engine.connect() as conn:
+        status: str = conn.execute(
+            select(t.card.c.status).where(t.card.c.id == card_id)
+        ).scalar_one()
+    return status
+
+
+@pytest.mark.parametrize("authority", ["holder", "admin"])
+def test_a_merge_does_not_close_a_card_whose_human_holder_is_suspended(
+    owner: flow.Human,
+    make_client: ClientFactory,
+    migrated: Engine,
+    github: FakeGitHub,
+    authority: str,
+) -> None:
+    """A suspended account makes no status change, so the merge closes nothing for it; its
+    membership and claim are left as they were (§6.6)."""
+    _policy(owner, done_authority=authority, merged_closes="auto")
+    github.pull(7)  # still open while the holder reports
+    card = owner.post(f"{BASE}/tasks", {"title": "A card"}).json()
+    github.name(7, card["id"])
+    assert owner.post(f"{BASE}/tasks/{card['id']}/claim", {}).status_code == 200
+    assert owner.post(f"{BASE}/tasks/{card['id']}/report", _report()).status_code == 200
+    with migrated.begin() as conn:
+        conn.execute(
+            update(t.human).where(t.human.c.id == owner.id).values(suspended_at=clock.now())
+        )
+    github.pull(7, merged=True)
+    probe.observe_report(migrated, READER, card["id"])
+    assert _closed_or_why(migrated, card["id"]) == (False, ["done_authority"])
+    assert _status(migrated, card["id"]) == "review"
+
+
+@pytest.mark.parametrize(
+    "ended", ["revoked", "detached"], ids=["credential_revoked", "instance_detached"]
+)
+@pytest.mark.parametrize("authority", ["holder", "admin"])
+def test_a_merge_does_not_close_a_card_whose_holding_instance_has_ended(
+    owner: flow.Human,
+    make_client: ClientFactory,
+    migrated: Engine,
+    github: FakeGitHub,
+    authority: str,
+    ended: str,
+) -> None:
+    """The claim stays on the instance whose credential was revoked or whose attachment
+    ended, but that instance makes no status change, so the merge closes nothing (§6.6)."""
+    _policy(owner, done_authority=authority, merged_closes="auto")
+    github.pull(7, merged=True)
+    agent, card_id = _reported(github, owner, make_client)
+    with migrated.begin() as conn:
+        if ended == "revoked":
+            conn.execute(
+                update(t.credential)
+                .where(t.credential.c.id == agent.credential_id)
+                .values(revoked_at=clock.now())
+            )
+        else:
+            conn.execute(
+                update(t.instance_attachment)
+                .where(t.instance_attachment.c.credential_id == agent.credential_id)
+                .values(detached_at=clock.now())
+            )
+    probe.observe_report(migrated, READER, card_id)
+    assert _closed_or_why(migrated, card_id) == (False, ["done_authority"])
+    assert _status(migrated, card_id) == "review"
+
+
+@pytest.mark.parametrize("authority", ["holder", "admin"])
+def test_a_merge_does_not_close_a_card_whose_holder_lacks_tasks_write(
+    owner: flow.Human,
+    make_client: ClientFactory,
+    migrated: Engine,
+    github: FakeGitHub,
+    authority: str,
+) -> None:
+    """A holder whose trust went down to `guest` keeps its claim but edits no card, so the
+    merge closes nothing (§6.6)."""
+    _policy(owner, done_authority=authority, merged_closes="auto")
+    github.pull(7, merged=True)
+    agent, card_id = _reported(github, owner, make_client)
+    with migrated.begin() as conn:
+        conn.execute(
+            update(t.membership).where(t.membership.c.agent_id == agent.id).values(trust="guest")
+        )
+    probe.observe_report(migrated, READER, card_id)
+    assert _closed_or_why(migrated, card_id) == (False, ["done_authority"])
+    assert _status(migrated, card_id) == "review"

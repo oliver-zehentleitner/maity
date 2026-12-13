@@ -182,7 +182,9 @@ kept) counts as not holding. In every other case `auto` acts as
   current claim began (a claim, a takeover or a cover's move sets its
   start), or nobody holds the card.
 - `done_authority`: the card has no holder who may close it: an active
-  member who is not isolated and, under `done_authority: holder`, whose
+  member who is not isolated, with a live account (a human) or an
+  attached, unrevoked holding instance (an agent), with `tasks:write`
+  and, under `done_authority: holder`, whose
   own move to `done` would pass the check of every status change.
 A report with `"done": true` on a `blocked` card likewise closes it only
 where the same caller's `blocked→done` could; otherwise the report is

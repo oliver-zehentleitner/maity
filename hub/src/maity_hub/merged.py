@@ -27,7 +27,7 @@ from typing import Any
 
 from sqlalchemy import Connection, select, update
 
-from maity_hub import cards, clock, forge, own_approvals, review_wake, takeovers
+from maity_hub import cards, clock, forge, instances, own_approvals, review_wake, takeovers
 from maity_hub import tables as t
 from maity_hub.access import Membership
 from maity_hub.errors import ApiError
@@ -238,19 +238,27 @@ def _blocked_by(conn: Connection, card: Any, project: Any) -> list[str]:
 
 
 def _holder_may_close(conn: Connection, card: Any, project: Any) -> bool:
-    """Who may close (§6.4, §6.6): the card has a holder, an active member of the project who
-    is not isolated, and under `holder` the holder's own `PATCH {status: "done"}` would pass
-    now (`cards.check_transition`, the check of every status change: the holding instance,
-    and not another instance's work under `review_within_team: false`). Under `admin` the
-    policy makes the merge the admin's step (§6.6), so no admin's scope is asked for."""
+    """Who may close (§6.4, §6.6): the card's holder could make the call a status change is:
+    an active member of the project who is not isolated; a human with a live account
+    (`own_approvals.live_account`); an agent through its holding instance while that instance
+    is attached with an unrevoked credential (`instances.require_active`); with `tasks:write`.
+    Under `holder` the holder's own `PATCH {status: "done"}` must also pass now
+    (`cards.check_transition`, the check of every status change: the holding instance, and not
+    another instance's work under `review_within_team: false`). Under `admin` the policy makes
+    the merge the admin's step (§6.6), so no admin's scope is asked for."""
     if card.claim_holder is None:
         return False
     row = conn.execute(select(t.membership).where(t.membership.c.id == card.claim_holder)).first()
     if row is None or not row.active or row.isolated_since is not None:
         return False
-    if project.done_authority != "holder":
-        return True
     kind = "agent" if row.agent_id is not None else "human"
+    if kind == "human" and not own_approvals.live_account(conn, str(row.human_id)):
+        return False
+    if kind == "agent" and card.claim_instance is not None:
+        try:
+            instances.require_active(conn, row, card.claim_instance, "claim_instance")
+        except ApiError:
+            return False
     holder = Membership(
         project,
         row,
@@ -259,6 +267,10 @@ def _holder_may_close(conn: Connection, card: Any, project: Any) -> bool:
         # An agent that holds without an instance holds through a bridge (`cards.holds`).
         bridged=kind == "agent" and card.claim_instance is None,
     )
+    if not holder.may("tasks:write"):
+        return False
+    if project.done_authority != "holder":
+        return True
     try:
         cards.check_transition(conn, holder, card, "done")
     except ApiError:
