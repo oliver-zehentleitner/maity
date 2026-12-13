@@ -23987,8 +23987,10 @@ A mint the forge refuses with an answer (any refusal but a spent rate
 limit) is kept by the hub process for 60 seconds: a read or a listing
 that needs the installation's token in that time gets the same refusal
 without a call to the forge. Linking, unlinking or replacing the
-installation's link, and a change of its `status`, drop what was kept.
-A mint the forge does not answer at all is not kept.
+installation's link, and any change of its `status` (one back to
+`active` included), drop what was kept, on every hub process, and an
+answer to a mint asked before such a change is not kept. A mint the
+forge does not answer at all is not kept.
 
 **An installation on a forge organisation is re-checked.** Its link
 serves a read only on an owner check that succeeded less
@@ -29976,7 +29978,10 @@ is `false`. Five per hour per instance admin (`rate_limited`).
 `timeout` is the whole conversation, every mail the outbox sends
 included, not a single step: from the connection on (the name's
 resolution comes before it) it ends 20 seconds after it began, however
-the server sends its replies, a byte at a time included.
+the server sends its replies, a byte at a time included, and however
+many of the name's addresses it tries. A reply the deadline cut is no
+reply: a `250` to the mail's data that had not fully arrived is
+`timeout`, not a delivery.
 `detail` is the server's reply line, cut at 200 characters, and only
 when it parses as an SMTP reply (`^[2-5][0-9][0-9][ -]`), else `null`;
 every occurrence of the username or the password, and of their base64

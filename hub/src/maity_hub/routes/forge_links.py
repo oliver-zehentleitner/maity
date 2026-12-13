@@ -164,6 +164,8 @@ def list_links(request: Request, caller: AnyCaller) -> JSONResponse:
                 forge_links.set_status(conn, row.id, found)
                 if found != "active":
                     wakeups.forget_token_everywhere(conn, app, row.installation_id)
+                else:  # a recovery: what another replica kept of a refused mint goes too
+                    wakeups.forget_refusal_everywhere(conn, app, row.installation_id)
         links.append(forge_links.view(row, repositories, found or row.status))
     return JSONResponse(
         {

@@ -9,6 +9,7 @@ server that happened to be fast or short."""
 
 from __future__ import annotations
 
+import contextlib
 import http.client
 import socket
 import socketserver
@@ -241,6 +242,182 @@ def test_endless_chunked_trailers_end_at_the_timeout() -> None:
         caught, _ = call_within(lambda: client.call("GET", "/me"), 1.5)
     assert isinstance(caught, hub.HubError), caught
     assert caught.unreached
+
+
+def test_endless_trailers_cut_by_the_call_s_deadline_alone_are_no_answer(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The same endless trailers with the body's own watchdog out of the way, so the call's
+    deadline is what shuts the connection: the trailer loop then ends at an EOF and returns
+    as if the answer were whole. It is still no answer: the call's deadline fired."""
+    monkeypatch.setattr(hub, "_socket", lambda _response: None)  # no body watchdog
+    with server(endless_trailers) as base:
+        client = hub.Client(base, KEY, timeout=0.5)
+        caught, _ = call_within(lambda: client.call("GET", "/me"), 1.5)
+    assert isinstance(caught, hub.HubError), caught
+    assert caught.unreached and hub.error_code(caught) == "network"
+
+
+def body_to_its_eof_then_silence(conn: socket.socket) -> None:
+    """An answer without a length, read to its EOF: a part of a JSON body, one more byte a
+    little later (so a socket's own timeout starts again), then nothing."""
+    conn.sendall(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n")
+    conn.sendall(b'{"a": ')
+    time.sleep(0.4)
+    conn.sendall(b"1")
+    time.sleep(5)
+
+
+CUT: dict[str, Callable[[str], object]] = {
+    "call": lambda base: hub.Client(base, KEY, timeout=1.0).call("GET", "/me"),
+    "get_text": lambda base: hub.get_text(f"{base}/api/v1/help", timeout=1.0),
+}
+
+
+@pytest.mark.parametrize("name", sorted(CUT))
+def test_a_body_the_call_s_deadline_cut_is_no_answer(
+    name: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The call's deadline shuts the connection in the middle of a body read to its EOF: the
+    read returns what came as if it were all. It is no answer, a timeout (`network`): never
+    the cut text as a success, never "invalid JSON" as if the hub had answered."""
+    monkeypatch.setattr(hub, "_socket", lambda _response: None)  # the call's deadline alone
+    with server(body_to_its_eof_then_silence) as base:
+        caught, took = call_within(lambda: CUT[name](base), 4.0)
+    assert isinstance(caught, hub.HubError), caught
+    assert caught.unreached and hub.error_code(caught) == "network", caught
+    assert took < 2.0, took
+
+
+def handshake_one_byte_at_a_time(conn: socket.socket) -> None:
+    """The answer to a TLS ClientHello: a handshake record announced at its largest, holding
+    a ServerHello announced as long as the record, then its bytes one every 0.05 s, each
+    well within a socket's timeout, the message never whole."""
+    conn.settimeout(10)
+    conn.recv(4096)  # the ClientHello
+    conn.sendall(b"\x16\x03\x03\x40\x00" + b"\x02\x00\x3f\xfc")
+    for _ in range(200):
+        conn.sendall(b"\x00")
+        time.sleep(0.05)
+
+
+@contextmanager
+def tls_peer(serve: Callable[[socket.socket], None]) -> Iterator[str]:
+    """A loopback peer whose connections `serve` answers from the first byte: no HTTP."""
+    listener = socket.create_server(("127.0.0.1", 0))
+    listener.settimeout(10)
+
+    def answer(conn: socket.socket) -> None:
+        with conn, contextlib.suppress(OSError):
+            serve(conn)
+
+    def accept() -> None:
+        with contextlib.suppress(OSError):
+            while True:
+                conn, _ = listener.accept()
+                threading.Thread(target=answer, args=(conn,), daemon=True).start()
+
+    thread = threading.Thread(target=accept, daemon=True)
+    thread.start()
+    try:
+        yield f"https://127.0.0.1:{listener.getsockname()[1]}"
+    finally:
+        listener.close()
+
+
+def test_an_https_call_whose_handshake_never_ends_ends_at_the_timeout() -> None:
+    """The HTTPS path of the deadline (`_HeldHTTPS.connect`: the TLS socket wrapped with its
+    handshake deferred, held, then the handshake): a peer that never finishes it ends the
+    call at its timeout as no answer. Python already bounds a handshake as a whole by the
+    socket's timeout, which this path sets to what is left of the call; the test runs the
+    path, it does not single out the hold."""
+    with tls_peer(handshake_one_byte_at_a_time) as base:
+        client = hub.Client(base, KEY, timeout=1.0)
+        caught, took = call_within(lambda: client.call("GET", "/me"), 4.0)
+    assert isinstance(caught, hub.HubError), caught
+    assert caught.unreached and hub.error_code(caught) == "network"
+    assert took < 2.0, took
+
+
+BLACK_HOLE = "192.0.2.1"  # TEST-NET-1: these tests' connects to it never complete
+
+
+class BlackHoles(socket.socket):
+    """A socket whose connect to BLACK_HOLE waits out its whole timeout, as a host that drops
+    every packet does; any other connect is a real one."""
+
+    def connect(self, address: object) -> None:
+        if isinstance(address, tuple) and address[0] == BLACK_HOLE:
+            time.sleep(self.gettimeout() or 0.0)
+            raise TimeoutError("timed out")
+        super().connect(address)  # type: ignore[arg-type]
+
+
+def test_addresses_that_never_answer_share_the_call_s_one_deadline(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The hub's name resolves to two addresses that never answer, then the hub's own: each
+    connect attempt gets only what is left of the call, so the call ends at its timeout,
+    not after one timeout per address."""
+    with server(trickle("200 OK", 2, 0.0)) as base:
+        port = int(base.rsplit(":", 1)[1])
+        live = socket.getaddrinfo("127.0.0.1", port, 0, socket.SOCK_STREAM)
+        hole = [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (BLACK_HOLE, port))]
+        monkeypatch.setattr(socket, "getaddrinfo", lambda *_a, **_k: hole + hole + live)
+        monkeypatch.setattr(socket, "socket", BlackHoles)
+        client = hub.Client(base, KEY, timeout=1.0)
+        caught, took = call_within(lambda: client.call("GET", "/me"), 4.0)
+    assert isinstance(caught, hub.HubError), caught
+    assert caught.unreached and hub.error_code(caught) == "network"
+    assert took < 1.6, took
+
+
+def test_the_deadline_holds_socket_objects_and_shuts_only_those() -> None:
+    """No descriptor number, no `fstat`, nothing POSIX-only: the deadline holds the socket
+    object, shuts the connection under it at the deadline, and never one it let go of (as the
+    call does before it closes a socket), whatever number that one's successor got."""
+    held, held_peer = socket.socketpair()
+    gone, gone_peer = socket.socketpair()
+    watch = hub._CallDeadline(time.monotonic() + 60)
+    try:
+        watch.hold(held)
+        watch.hold(gone)
+        watch.release(gone)  # the call lets go of it, then closes it
+        gone.close()
+        other, other_peer = socket.socketpair()  # may get the closed one's number
+        try:
+            assert watch._socks == [held] and watch._socks[0] is held
+            watch.expire()
+            other.sendall(b"still open")
+            assert other_peer.recv(16) == b"still open"
+            held_peer.settimeout(2)
+            assert held_peer.recv(16) == b"", "the held connection was shut down"
+        finally:
+            other.close()
+            other_peer.close()
+    finally:
+        watch.end_call()
+        for sock in (held, held_peer, gone_peer):
+            sock.close()
+
+
+def test_the_deadline_code_uses_no_descriptor_numbers() -> None:
+    """The deadline path asks the operating system nothing POSIX-only: Windows hands out
+    socket handles, not C runtime descriptors, and `os.fstat` on one fails (which, suppressed,
+    left the deadline doing nothing there)."""
+    import inspect
+
+    for part in (
+        hub._CallDeadline,
+        hub._shut,
+        hub._deadline,
+        hub._held_connection,
+        hub._HeldHTTP,
+        hub._HeldHTTPS,
+    ):
+        source = inspect.getsource(part)
+        for word in ("fstat", "fileno", "os.", "st_ino", "dup("):
+            assert word not in source, (part, word)
 
 
 def chunked_answer(rest: bytes) -> tuple[http.client.HTTPResponse, socket.socket]:

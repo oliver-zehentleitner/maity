@@ -31,6 +31,8 @@ class Script:
     silent_after_greeting: bool = False
     # Seconds between the greeting's bytes, sent one at a time; 0 sends it at once.
     greeting_byte_every: float = 0.0
+    # The reply to DATA without its line end, then nothing more for this many seconds.
+    data_reply_cut_for: float = 0.0
 
 
 @dataclass
@@ -119,6 +121,10 @@ class FakeSmtp:
                 while (chunk := reader.readline()) not in (b".\r\n", b""):
                     chunks.append(chunk)
                 self.record.data = b"".join(chunks)
+                if self.script.data_reply_cut_for:
+                    conn.sendall(self.script.data_reply.encode())
+                    time.sleep(self.script.data_reply_cut_for)
+                    return
                 say(self.script.data_reply)
             elif verb == "QUIT":
                 say("221 bye")

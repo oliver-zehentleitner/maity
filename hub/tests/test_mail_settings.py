@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import json
+import socket
 import time
 from collections.abc import Iterator
 from dataclasses import replace
@@ -681,6 +682,104 @@ def test_a_server_that_sends_one_byte_at_a_time_is_cut_at_the_conversations_dead
     assert (outcome.ok, outcome.stage) == (False, "timeout")
     assert time.monotonic() - started < 4.0, "held past its deadline"
     assert server.record.commands == []
+
+
+BLACK_HOLE = "192.0.2.1"  # TEST-NET-1: these tests' connects to it never complete
+
+
+class _BlackHoles(socket.socket):
+    """A socket whose connect to BLACK_HOLE waits out its whole timeout, as a host that drops
+    every packet does; any other connect is a real one."""
+
+    def connect(self, address: Any) -> None:
+        if address[0] == BLACK_HOLE:
+            time.sleep(self.gettimeout() or 0.0)
+            raise TimeoutError("timed out")
+        super().connect(address)
+
+
+def _resolved_and_mail(migrated: Engine, port: int) -> tuple[Any, Any]:
+    hub = local_env(port)
+    with migrated.begin() as conn:
+        resolved = settings.resolve(conn, hub.mail, hub.secret_key)
+    mail = headers.message(
+        sender="maity@example.org", sender_name=None, to="a@example.org", subject="s", body="b"
+    )
+    return resolved, mail
+
+
+def test_addresses_that_never_answer_share_the_conversations_one_deadline(
+    migrated: Engine, smtp_server: list[FakeSmtp], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The name resolves to two addresses that never answer, then the server's: each connect
+    attempt gets only what is left of the conversation, so the two take its time between them
+    and it ends at its deadline, not after one deadline per address."""
+    server = serve(smtp_server, Script())
+    resolved, mail = _resolved_and_mail(migrated, server.port)
+    live = socket.getaddrinfo("127.0.0.1", server.port, type=socket.SOCK_STREAM)
+    hole = [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (BLACK_HOLE, server.port))]
+    monkeypatch.setattr(socket, "getaddrinfo", lambda *_a, **_k: hole + hole + live)
+    monkeypatch.setattr(socket, "socket", _BlackHoles)
+    started = time.monotonic()
+    outcome = smtp.send(resolved, mail, timeout=1.0)
+    took = time.monotonic() - started
+    assert (outcome.ok, outcome.stage) == (False, "timeout")
+    assert took < 1.6, took
+
+
+def test_the_conversations_time_starts_after_the_names_resolution(
+    migrated: Engine, smtp_server: list[FakeSmtp], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """§16.3: the conversation's 20 seconds start at the connection, the name's resolution
+    before it: a resolution that takes longer than the whole timeout leaves it all to the
+    conversation, which delivers."""
+    server = serve(smtp_server, Script())
+    resolved, mail = _resolved_and_mail(migrated, server.port)
+    real = socket.getaddrinfo
+
+    def slow(*args: Any, **kwargs: Any) -> Any:
+        time.sleep(1.2)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(socket, "getaddrinfo", slow)
+    outcome = smtp.send(resolved, mail, timeout=1.0)
+    assert (outcome.ok, outcome.stage) == (True, None)
+
+
+def test_a_reply_to_data_the_deadline_cut_is_no_acceptance(
+    migrated: Engine, smtp_server: list[FakeSmtp]
+) -> None:
+    """The server sends `250` to DATA without its line end and then nothing: the deadline
+    ends the read, and smtplib returns the cut line as a whole reply. The mail is not taken
+    as delivered: stage `timeout`."""
+    server = serve(smtp_server, Script(data_reply="250 2.0.0 queued", data_reply_cut_for=5.0))
+    resolved, mail = _resolved_and_mail(migrated, server.port)
+    started = time.monotonic()
+    outcome = smtp.send(resolved, mail, timeout=1.0)
+    assert (outcome.ok, outcome.stage) == (False, "timeout")
+    assert time.monotonic() - started < 3.0
+
+
+def test_the_deadline_holds_the_socket_object_and_shuts_it() -> None:
+    """No descriptor number and no `fstat`: the deadline holds the socket object, shuts the
+    connection under it at the deadline, and a socket let go of is never shut."""
+    held, peer = socket.socketpair()
+    other, other_peer = socket.socketpair()
+    watch = smtp._Deadline(60)
+    try:
+        watch.hold(held)
+        watch.hold(other)
+        watch.release(other)
+        assert watch._socks == [held] and watch._socks[0] is held
+        watch.expire()
+        peer.settimeout(2)
+        assert peer.recv(16) == b"", "the held connection was shut down"
+        other.sendall(b"still open")
+        assert other_peer.recv(16) == b"still open"
+    finally:
+        watch.end()
+        for sock in (held, peer, other, other_peer):
+            sock.close()
 
 
 def test_a_certificate_for_another_name_is_refused(

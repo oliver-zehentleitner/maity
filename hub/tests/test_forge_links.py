@@ -20,7 +20,7 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
 from sqlalchemy import Engine, select, update
 
-from maity_hub import clock, forge, forge_links, github_app, read_limits, secretbox
+from maity_hub import clock, forge, forge_links, github_app, read_limits, secretbox, wakeups
 from maity_hub import tables as t
 from maity_hub.auth.caller import SESSION_COOKIE, session_id_hash
 from maity_hub.config import ConfigError, Settings
@@ -158,6 +158,7 @@ def opener(monkeypatch: pytest.MonkeyPatch) -> FakeOpener:
 
 
 MINT = "https://api.github.com/app/installations/7/access_tokens"
+REPOSITORIES = github_app.GitHubApp.repositories  # before the `fake` fixture replaces it
 
 
 def test_an_installation_token_is_minted_once_and_kept_in_memory(opener: FakeOpener) -> None:
@@ -225,6 +226,41 @@ def test_a_mint_with_no_answer_or_a_spent_budget_is_not_kept(opener: FakeOpener)
     with pytest.raises(forge.ForgeUnavailableError):
         APP.token(7)
     assert github_app._refused == {}, "the budget holds a spent source itself"
+
+
+@pytest.mark.parametrize("answer", ["refused", "minted"])
+def test_a_mint_answered_after_a_relink_keeps_nothing(
+    monkeypatch: pytest.MonkeyPatch, answer: str
+) -> None:
+    """A mint asked before a relink (or a status change) and answered after it: neither its
+    refusal nor its token is kept, so the relink's next mint asks the forge again."""
+
+    def call(*_args: Any, **_kwargs: Any) -> Any:
+        github_app.forget_token(APP.app_id, 7)  # the relink, while the mint is in flight
+        if answer == "refused":
+            raise forge.ForgeUnavailableError("the forge answered 401", 401)
+        return {"token": "ghs_old", "expires_at": "2999-01-01T00:00:00Z"}
+
+    monkeypatch.setattr(github_app, "_call", call)
+    if answer == "refused":
+        with pytest.raises(forge.ForgeUnavailableError):
+            APP.token(7)
+        assert (APP.app_id, 7) not in github_app._refused
+    else:
+        assert APP.token(7) == "ghs_old"
+        assert (APP.app_id, 7) not in github_app._tokens
+
+
+def test_a_kept_refusal_replaced_at_the_bound_pushes_no_other_out(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(github_app, "REFUSED_KEPT", 2)
+    first, second = (APP.app_id, 7), (APP.app_id, 8)
+    for key in (first, second, second):
+        github_app._refuse(key, github_app._generation(key), None, 401)
+    assert set(github_app._refused) == {first, second}, "the refresh pushed none out"
+    github_app._refuse(first, github_app._generation(first), None, 401)
+    assert list(github_app._refused) == [second, first], "a refreshed one moves to the end"
 
 
 # --- linking --------------------------------------------------------------------------------
@@ -372,8 +408,8 @@ def test_a_relink_asks_the_forge_again_for_a_mint_it_refused(
     fake.install(7)
     fake.repositories[7] = ["maintainer-gh/maity"]
     assert setup(human, 7, start(human)) == DONE
-    github_app._refuse((APP.app_id, 7), "suspended", 403)
-    github_app._refuse((APP.app_id, 8), "suspended", 403)
+    for key in ((APP.app_id, 7), (APP.app_id, 8)):
+        github_app._refuse(key, github_app._generation(key), "suspended", 403)
     with pytest.raises(github_app.InstallationGoneError):
         APP.token(7)  # kept: answered without a request
     assert setup(human, 7, start(human)) == DONE  # the relink
@@ -593,6 +629,61 @@ def test_a_successful_mint_on_the_list_turns_a_suspended_link_active_again(
     assert links(human)[0]["status"] == "active"
     with migrated.connect() as conn:
         assert conn.execute(select(t.forge_link.c.status)).scalar_one() == "active"
+
+
+def test_a_link_back_to_active_drops_a_refused_mint_kept_for_it(
+    human: flow.Human, fake: Forge, migrated: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A recovery is a status change as any other: a refused mint kept for the installation
+    is asked again, here and on every other hub process (the notice, which PostgreSQL sends at
+    commit; recorded here), and another installation's stays."""
+    notices: list[str] = []
+    monkeypatch.setattr(wakeups, "announce_forget", lambda _conn, what: notices.append(what))
+    fake.install(7)
+    setup(human, 7, start(human))
+    with migrated.begin() as conn:
+        conn.execute(
+            update(t.forge_link).values(
+                status="suspended", checked_at=clock.now() - timedelta(minutes=10)
+            )
+        )
+    for key in ((APP.app_id, 7), (APP.app_id, 8)):
+        github_app._refuse(key, github_app._generation(key), "suspended", 403)
+    notices.clear()
+    assert links(human)[0]["status"] == "active"
+    assert (APP.app_id, 7) not in github_app._refused
+    assert (APP.app_id, 8) in github_app._refused
+    assert notices == [f"refusal:{APP.app_id}:7"], "the other processes are told"
+    # The notice another replica gets drops the kept refusal and keeps a held token.
+    github_app._tokens[(APP.app_id, 8)] = ("ghs_held", time.time() + 3600)
+    wakeups.forgotten(f"refusal:{APP.app_id}:8")
+    assert (APP.app_id, 8) not in github_app._refused
+    assert github_app._tokens[(APP.app_id, 8)][0] == "ghs_held"
+
+
+def test_a_due_suspended_link_whose_mint_is_refused_is_minted_for_once_a_minute(
+    human: flow.Human,
+    fake: Forge,
+    opener: FakeOpener,
+    migrated: Engine,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A suspended link whose retry is due drops its held token before each listing's mint,
+    never the refused mint kept for it: 20 listings in a row send one mint, not 20."""
+    fake.install(7)
+    setup(human, 7, start(human))
+    monkeypatch.setattr(github_app.GitHubApp, "repositories", REPOSITORIES)  # the real reads
+    opener.answers[MINT] = 403  # suspended
+    with migrated.begin() as conn:
+        conn.execute(
+            update(t.forge_link).values(
+                status="suspended", checked_at=clock.now() - timedelta(minutes=10)
+            )
+        )
+    for _ in range(20):
+        assert links(human)[0]["status"] == "suspended"
+    assert [r for r in opener.requests if r.full_url == MINT] != []
+    assert len([r for r in opener.requests if r.full_url == MINT]) == 1
 
 
 def test_a_mint_on_the_list_does_not_undo_a_removal_found_meanwhile(

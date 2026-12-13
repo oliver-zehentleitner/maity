@@ -739,21 +739,44 @@ Alternatives for the header phase: unknown.
 **Type:** decision
 **Status:** active
 **Evidence:** inferred
-**Source:** card tsk-pfraffsdrnpb, item 6 (2026-12-13), modelled on the hub's `outbound._Watch` as the coordinator asked; `cli/tests/test_hub_bounded.py` (`test_a_peer_that_sends_its_head_one_byte_at_a_time_ends_at_the_timeout`, `test_an_exchange_answer_past_its_cap_is_refused_not_read_to_its_end`)
+**Source:** card tsk-pfraffsdrnpb, item 6 (2026-12-13), modelled on the hub's `outbound._Watch` as the coordinator asked; `cli/tests/test_hub_bounded.py` (`test_a_peer_that_sends_its_head_one_byte_at_a_time_ends_at_the_timeout`, `test_an_exchange_answer_past_its_cap_is_refused_not_read_to_its_end`, `test_endless_trailers_cut_by_the_call_s_deadline_alone_are_no_answer`, `test_addresses_that_never_answer_share_the_call_s_one_deadline`, `test_the_deadline_holds_socket_objects_and_shuts_only_those`, `test_the_deadline_code_uses_no_descriptor_numbers`, `test_a_body_the_call_s_deadline_cut_is_no_answer`, `test_an_https_call_whose_handshake_never_ends_ends_at_the_timeout`)
 **Revisit when:** the CLI moves off `urllib`/`http.client`, or `http.client` stops creating its connection through `HTTPConnection._create_connection`
 **See:** credentials.md#a-hub-read-keeps-to-the-calls-timeout-as-a-whole-and-to-a-byte-cap — 05aad1ed-238a-4066-99a8-9efeadf47425 — as of 2026-12-13
 
 Every call to the hub (`Client._send`, `get_text`, `_exchange`) runs inside
 `hub._deadline(end)`: a `_CallDeadline` whose timer shuts the connection at `end`, the
 call's one timeout. `opener()` builds `urllib` with connection classes of maity's own
-(`_HeldHTTP`, `_HeldHTTPS`) whose `_create_connection` is `_held_connection`: each connection
-attempt gets at most what is left of the call, and the socket is held by its descriptor and
-inode as soon as it stands, before the TLS handshake (the descriptor stays the same through
-the wrap). The connection, the handshake, the status line, the headers and the body are all
-within the deadline. What the shutdown breaks off is a `TimeoutError`, so it counts as no
-answer (`unreached`, `network`); an `HTTPError` that came before passes as it is. The body
-keeps `read_body`'s own steps and caps (32 MiB, 64 KiB for an error envelope and a
-credential): they were already bounded and stay as they were.
+(`_HeldHTTP`, `_HeldHTTPS`) whose `_create_connection` is `_held_connection`: the name is
+resolved once, then each address is tried in turn with only what is left of the call, its
+socket held by the deadline before it connects; at the deadline, or with no time left, no
+further one is tried. As the hub's `outbound._Watch`, the deadline holds the socket objects
+themselves, never a descriptor number: `_HeldHTTPS.connect` wraps TLS with the handshake
+deferred until the TLS socket is held (the wrap takes the plain socket's descriptor). The
+connection lets go of its socket before it really closes it (`_release_on_close`: not while
+the answer still reads through it, which `http.client` closes the connection under), and
+the answer is closed only after the deadline ended (`_CallDeadline.closing`), so the timer
+never shuts a socket being closed. The connection, the handshake, the status line, the
+headers and the body are all within the deadline. `expired` is the one state the call asks:
+what the shutdown breaks off is a `TimeoutError`, and so is a read that returned normally
+after it, or a JSON body it cut (`_deadline` and `read_body` both ask), so it counts as no
+answer (`unreached`, `network`), which `wait`'s retry reads as such; an `HTTPError` that
+came before passes as it is. The body keeps `read_body`'s own steps and caps (32 MiB,
+64 KiB for an error envelope and a credential): they were already bounded and stay as they
+were.
+
+**Changed after the review of #2642:** `test_endless_chunked_trailers_end_at_the_timeout`
+failed on the reviewer's machine and passed on the coder's: the call's deadline and
+`read_body`'s watchdog fire at the same instant, and when the call's shut the socket first,
+`http.client`'s trailer loop ended at an EOF and returned the answer as whole, since only
+an exception was checked against the deadline. Which timer wins is a race, so the test
+depended on scheduling; `test_endless_trailers_cut_by_the_call_s_deadline_alone_are_no_answer`
+takes the race out; a body read to its EOF that the deadline cut was returned as the text,
+or as "invalid JSON" with `unreached` false. The deadline also held the descriptor's number
+and inode, checked the inode, then shut the number: two steps, while the number could be
+closed and reused in between, and on Windows `os.fstat` has no descriptor to read, so the
+check failed, was suppressed, and the deadline did nothing there (`cli-windows` showed it).
+`socket.create_connection` gave each resolved address the full time left, and the socket
+was held only once one connected.
 
 **Reason:** the status line and the headers came inside `urllib`'s `open`, where a socket's
 timeout bounds one read only, so a peer that sent its head a byte at a time held the call
@@ -762,8 +785,14 @@ their time.
 
 **Rejected alternatives:**
 - A watchdog started after `open` returns (as `read_body` has): the head is read before.
-- Shutting the socket object: the TLS wrap takes its descriptor from the plain socket, so
-  the plain object can no longer be shut during the handshake; the descriptor can.
+- Holding the plain socket through the TLS wrap: the wrap takes its descriptor, so the plain
+  object can no longer be shut during the handshake; the TLS object, held before it, can.
+- Holding the descriptor's number, or a duplicate of it: the number can be closed and given
+  to another connection between a check and the shutdown, Windows hands out socket handles,
+  not descriptors, and a duplicate keeps a closed connection open.
+
+Accepted: the name's resolution cannot be interrupted, so a resolver that hangs holds the
+call past its deadline (`getaddrinfo` has no timeout of its own).
 
 ## The hub URL from an exchange may only be the given host or its direct parent
 
