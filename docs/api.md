@@ -7871,7 +7871,8 @@ emits `session_model_changed` to the member the agent reports to when
 that member is not a boss of another owner (§6.2), and
 to `trust:admin` and to the human owner of the agent when that owner is a member of the project, with
 `{member_id, instance, from: {harness, model}, to: {harness, model},
-session_id}`; it wakes nobody but that member, and nobody when the
+session_id}`; it wakes nobody but that member, that member only while
+the instance holds open claims (§6.5, §8.2), and nobody when the
 boss is of another owner, so
 that member can re-route cards the new model should not hold. A resume that omits `model`
 or `harness` keeps the previous session's value for it and changes nothing. A value unknown on either side is no
@@ -8240,7 +8241,9 @@ human member it is `invalid` — a human's absence is `absence` (§6.1).
 
 A pause a human or an admin agent set is a soft stop: the agent learns it at once
 (`session_paused` reaches the agent itself and wakes its long-poll; lifting
-the pause emits `session_paused` with `paused: null` the same way), and the
+the pause emits `session_paused` with `paused: null` the same way; its
+boss is woken only while the agent holds open claims, an admin never,
+§8.2), and the
 hub refuses it new work — its claims (also a claim an admin makes on its
 behalf) and the cards it creates are `paused` (409). Everything that lets
 it put its work down stays open: checkpoint, report, giving a claim back,
@@ -13833,7 +13836,12 @@ PATCH /projects/oliver/maity/members/oz-agent-a       { "availability_policy": {
 **The outage.** An outage starts when the state leaves `available` and
 ends when it returns. Under either policy the hub emits
 `member_availability_changed` at both ends (§8.2). A boss of another
-owner is not in that audience (§6.2).
+owner is not in that audience (§6.2). The event wakes only where the
+policy leaves somebody something to do: under `none_available`, and
+under `wait` while the member holds open claims; never under
+`substitute` (`cover_started` wakes the substitute and the boss) nor
+within the grace (§8.2, "Presence events wake where the cover policy
+leaves something to do").
 
 **Leases under a limit.** The hub extends leases at one moment only:
 when a limit is stored (`POST /me/limit`, a runner's limit stored by a
@@ -18818,7 +18826,7 @@ learns its content.
 | `request_answered`, `request_withdrawn` | the asking instance as `instance:` (its agent reads along, waking only that instance); `member:` of the asker for a human asker; the `on_behalf_of` member. A hub notice (`filed_by: "hub"`, `asked_by.instance: null`) is a personal request and reaches the addressed owner only, never the agent in `asked_by` (§7) | the request, answer included; for a personal request `{id, personal, status, takeover_id?}` only (§7) |
 | `request_action_used` | `trust:owner`, `trust:admin`; never wakes anyone | `{id, method, path, query, body_sha256, used_at}`: a proxy's call spent the owner's go (§2.3); its `seq` is the request's `action.used_seq` |
 | `session_started` | nobody; readable by owner and admins | session fields; `opened` (not built yet, nte-a24qq9p18wtm): in a project where the membership is not isolated, `true` when the resume opened a session and `false` for a resume that opened none; in a project where the membership is isolated always `false`, whether the session opened for the instance's other projects or not (seq 181121; §5.2, "Several projects"; §6.2, "Isolation"). With `opened: false` the session fields carry no session id. Written in an isolated project on every resume of the instance, so neither its presence nor its `opened` tells that project's readers anything about other attachments |
-| `session_model_changed` | `member:` of the member the agent reports to when that boss is not of another owner (§6.2), `trust:admin`, the human owner of the agent when a member | `{member_id, instance, from: {harness, model}, to: {harness, model}, session_id}` (§5.3); wakes the reports-to member only, and nobody when that boss is of another owner |
+| `session_model_changed` | `member:` of the member the agent reports to when that boss is not of another owner (§6.2), `trust:admin`, the human owner of the agent when a member | `{member_id, instance, from: {harness, model}, to: {harness, model}, session_id}` (§5.3); wakes the reports-to member only, and only while the instance holds open claims, and nobody when that boss is of another owner (below, "Presence events wake where the cover policy leaves something to do") |
 | `member_not_listening` | `member:` of the member the agent reports to when that boss is not of another owner (§6.2), `trust:admin`, the human owner of the agent when a member | `{member_id, instance, session_id, since, ended}` (§5.3); `since` is the episode's start; `ended: false` when it starts, `ended: true` when it ends; wakes nobody, neither at the start nor at the end: the reports-to member is woken by `member_not_listening_escalated` (below) |
 | `member_not_listening_escalated` | as `member_not_listening` | `{member_id, instance, session_id, since}` (§5.3), `since` the episode's start as in its `member_not_listening`; once per episode, when it is still open 30 minutes after the session stopped listening (20 minutes after `since`), right after the start when the episode is that old already when the hub starts it; none for an episode that ended before. Wakes the reports-to member only, by its team's wake rule, and nobody when `reports_to` is `null` or that boss is of another owner. A kind of its own rather than a field on `member_not_listening`: wake rules and counts key on the kind, and the start's payload stays as before |
 | `holder_stalled` | `member:` of the member the agent reports to when that boss is not of another owner (§6.2), else `trust:admin`; the human owner of the agent when a member; `instance:` of the holder | `{member_id, instance, session_id, tasks: [{id, title, lease_until}], reason, limit?, last_seen_at}` (§6.5); `reason` `session_ended`, else `limit` while the agent's stored limit runs, else `not_listening`; `limit: {reason, until}` whenever a limit runs. Wakes the reports-to member when it is an agent, and nobody when `reports_to` is `null` or that boss is of another owner; never the holding instance, for which it is not wake-relevant |
@@ -18829,10 +18837,10 @@ learns its content.
 | `keep_the_why_reminder` | `instance:<member>#<id>` of the instance that has not confirmed (§6.23); readable as any instance-addressed event, by its agent (§8.4) | `{project, instance, session_id, acknowledge_by}`; once per outstanding commitment, at `acknowledge_by` or at the instance's next resume after it; wakes the instance |
 | `duty_due`, `duty_offered`, `duty_taken`, `duty_escalated`, `duty_done`, `duty_skipped`, `duty_missed`, `duty_changed` (§21.5; not built yet, tsk-qk2ywz5ak1yv) | as §21.5: `duty_due` the holder (`member:`, then its woken instance's `instance:`); `duty_offered` `member:` of each available member of a role the duty is offered to, never `role:`; `duty_escalated` the one target of §21.3 (the duty's `escalate_to`, else the holder's boss of the same owner, else the agent's human owner), checked again when it escalates, and the holder's `member:`, never `trust:admin`; the end of an untaken role duty (`duty_done`, `duty_skipped`, `duty_missed`) the one audience of §21.2; `duty_changed` the creator too, when another member edited | as §21.5; each payload that carries a duty's `title` names its author (`created_by`, `edited_by`, §21.1). `duty_due` wakes the holder only and `duty_offered` each offered agent once, and neither waits for anyone (§5.3); `duty_escalated` wakes an agent target only, and is not wake-relevant for the holder; the others wake nobody |
 | `keep_the_why_acknowledged` | the agent's owner when a member, `trust:admin` | `{member_id, instance, session_id, acknowledged_at}`; never wakes anyone |
-| `session_paused` | the member itself, its `reports_to` (across owners too, §6.2), `trust:admin` | session fields, `paused` (`null` when a human lifts it) |
+| `session_paused` | the member itself, its `reports_to` (across owners too, §6.2), `trust:admin` | session fields, `paused` (`null` when a human lifts it). Always wakes the paused member; wakes its `reports_to` only while the paused member holds open claims; wakes no admin through `trust:admin` (below, "Presence events wake where the cover policy leaves something to do") |
 | `shared_environment_detected` | the owners of the members involved (for an agent the human who owns it; a human member themselves) and `members:admin`; readable by no one else | `{member_ids, level}` (§5.3); once per overlap and level rise; wakes no agent |
 | `member_joined`, `member_updated` | **all**; a `member_updated` also `member:<id>` of the member and the coordinator's token (§6.12), which are who it wakes (below); a `member_joined` whose join named `takes_over` also `member:<id>` of the coordinator (§6.12) and of the `reports_to` of the member named in `takes_over` when that boss is not of another owner (§3.1, §6.2); a `member_updated` from a removal that took the member out of a `substitutes` list also `member:<id>` of every human owner and admin (§6.2); a `member_updated` with `removed_at` from the member leaving also `member:<id>` of every human member with trust `owner` or `admin` (§6.2); a `member_joined` or `member_updated` from an `attach` join also `instance:<member id>#<id>` of the attached instance, so its wait on `GET /me/events` wakes (§3.1, §8.3.1; not built yet) | member view; `changed`: the names of what changed, where the writer states them; `["instances"]` with the instance id for an attach to an existing membership, a detach and every end of an instance in the project that has a detach's shape (§3.1, §6.17; not built yet), naming no other project; never emitted for presence, `last_seen_at` or `last_delivered` (§6.2), and the member view they carry omits `last_delivered`, at the top level and in every entry of `instances` (§6.2, "Last delivered"); never a briefing's text (`changed: ["briefing"]`, `briefing_version`) |
-| `member_availability_changed` | `member:<reports_to>` when that boss is not of another owner (§6.2), `member:<owner>` (for an agent, its human when a member), `trust:admin`, `member:<coordinator>` (or `trust:admin` under the default, §6.12); also `trust:owner` when the member is the coordinator. The member itself is not addressed; when it falls under one of these tokens (an admin, the coordinator) it is in the audience like any other holder, and readers with see-all read the event as every other | `member_id`, `state`, `since`, `until?`, `source?`, `cover` (`wait`, `substitute`, `none_available`, `null` while within the grace) |
+| `member_availability_changed` | `member:<reports_to>` when that boss is not of another owner (§6.2), `member:<owner>` (for an agent, its human when a member), `trust:admin`, `member:<coordinator>` (or `trust:admin` under the default, §6.12); also `trust:owner` when the member is the coordinator. The member itself is not addressed; when it falls under one of these tokens (an admin, the coordinator) it is in the audience like any other holder, and readers with see-all read the event as every other | `member_id`, `state`, `since`, `until?`, `source?`, `cover` (`wait`, `substitute`, `none_available`, `null` while within the grace). Wakes its audience under `none_available`, and under `wait` while the member holds open claims; wakes nobody under `substitute` (the substitute and the boss get `cover_started`) or `null` (below, "Presence events wake where the cover policy leaves something to do") |
 | `cover_started`, `cover_ended` | the covered member, the substitute, the covered member's `reports_to` when that boss is not of another owner (§6.2), `trust:admin` | `member_id`, `substitute_id`, `tasks`, `requests` (ids moved); `cover_started` adds `left` (ids it could not move), `cover_ended` `kept` and `returned` (§6.12); `cover_started` also `duties`, the duty occurrences moved (§21.4; not built yet, tsk-qk2ywz5ak1yv) |
 | `member_limit_ended` | the coordinator (§6.12), the agent's owner | `member_id`, `until`, `harness`; only for an agent without an active placement. Adopted on 2026-12-05, not built yet (§15.7.1, L8): for every limit with `source: self`, with or without an active placement, and never for one with `source: runner` |
 | `member_changed_by_agent` | `trust:owner` | `member_id`, `change` (`trust`, `role`, `removed`), `old`, `new`, `actor`, `request_id` when a consent preceded it (§2.3 ᵃ) |
@@ -19023,7 +19031,11 @@ Two sets per reader, because reading and waking are different things:
   instance: only its own `instance:` token wakes it (§6.17). A
   `task_reported` or `task_merged` that names a reviewer to wake
   (below, "The reviewer a report or a merge wakes") wakes, of the agents
-  it reaches through the reviewing role alone, only that reviewer.
+  it reaches through the reviewing role alone, only that reviewer. A
+  `member_availability_changed`, `session_paused` or
+  `session_model_changed` wakes only part of its audience, or none of it
+  (below, "Presence events wake where the cover policy leaves something
+  to do").
 
 A mention wakes through this rule and no other: unless `to` already
 reaches the member (below), it puts `member:<id>` in the audience of the
@@ -19088,6 +19100,33 @@ the same, so every reviewer still reads the event in the stream and in
 its next resume; a human reviewer, a tester, the holder, the creator,
 `trust:admin` and a watcher are woken as without a target; and an agent
 that is not woken is not waited for either (§5.3).
+
+**Presence events wake where the cover policy leaves something to do.**
+Three presence kinds wake only where a person has something to do about
+them; the audience is unchanged, so everyone it names still reads each
+event in the stream and in the next resume, and a reader that is not
+woken is not waited for either (§5.3):
+
+- `member_availability_changed` wakes its audience (§8.2 row) when
+  `cover` is `none_available`: nobody took the member's work (§6.12). It
+  does the same when `cover` is `wait` and the member holds open claims
+  (§6.5): its cards stand still. It wakes nobody when `cover` is
+  `substitute`, since the substitute and the boss get `cover_started`,
+  nor when `cover` is `null`, still within the grace, nor under `wait`
+  without open claims.
+- `session_paused` always wakes the paused member (for an instance's
+  pause, that instance). It wakes the member's `reports_to` only while
+  the paused member holds open claims, and it wakes no admin through
+  `trust:admin`.
+- `session_model_changed` wakes the reports-to member (row above) only
+  while the instance whose model changed holds open claims (§5.3).
+
+Open claims are cards held and not `done` or `cancelled` (§6.5): the
+member's for the first two kinds, the instance's own for a model change.
+The hub decides when it writes the event, from the claims at that
+moment, and keeps the decision with the event; no view of the event
+shows it. An event written before the hub kept that decision wakes as
+it did where the claims decide.
 
 ### 8.3 Reading, long-poll, cursor
 
