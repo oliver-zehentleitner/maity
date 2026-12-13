@@ -28,7 +28,13 @@ from maity_hub.auth.sign_in_settings import second_factor_policy
 from maity_hub.chunks import slices
 from maity_hub.config import Settings
 from maity_hub.db import xact_lock
-from maity_hub.errors import ApiError, invalid, rate_limited, unauthenticated
+from maity_hub.errors import (
+    ApiError,
+    invalid,
+    rate_limited,
+    require_secret_key,
+    unauthenticated,
+)
 from maity_hub.notifications import records, tokens
 from maity_hub.ratelimit import Attempt, Counter, Limiter
 from maity_hub.text_language import text_language
@@ -341,9 +347,7 @@ def _first_mail(conn: Connection, hub: Settings, public_id: str) -> None:
 
 
 def _key(hub: Settings) -> bytes:
-    if hub.secret_key is None:
-        raise ApiError(409, "secret_key_missing", "the instance has no MAITY_SECRET_KEY")
-    return hub.secret_key
+    return require_secret_key(hub.secret_key)
 
 
 def _open(hub: Settings, sealed: bytes) -> bytes:

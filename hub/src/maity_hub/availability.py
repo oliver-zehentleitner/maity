@@ -248,9 +248,9 @@ def _owner_member(conn: Connection, row: Any) -> str | None:
     """For an agent, its human's member id when the human is a member of the project."""
     if row.agent_id is None:
         return None
-    owner = conn.execute(
-        select(t.agent_profile.c.owner_id).where(t.agent_profile.c.id == row.agent_id)
-    ).scalar_one()
+    from maity_hub import agent_owners  # auth.caller -> availability -> agent_owners -> access
+
+    owner = agent_owners.require_owner(conn, row.agent_id)
     member = conn.execute(
         select(t.membership.c.id).where(
             t.membership.c.project_id == row.project_id,

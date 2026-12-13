@@ -962,9 +962,7 @@ def admission_holds(conn: Connection, row: Any) -> bool:
     membership as a `new_instance` join would (§3.1, §15.9): the stored fields then count
     for nothing. `row` is the join, or the placement's stored fields: its `project_id`,
     `created_by`, `agent_id`, `trust`, `role`, `reports_to`, `areas` and `capabilities`."""
-    owner = conn.execute(
-        select(t.agent_profile.c.owner_id).where(t.agent_profile.c.id == row.agent_id)
-    ).scalar()
+    owner = agent_owners.owner_of(conn, row.agent_id)
     if owner is None or owner != row.created_by:
         return False
     if row.trust == OUTSIDE:
@@ -1615,10 +1613,8 @@ async def exchange(token: str, body: Exchange, request: Request) -> Response:
 def _owner_outside(conn: Connection, project_id: str, agent_id: str) -> bool:
     """Whether the agent's owner holds no membership of the project now, read under the
     project lock at the exchange (§2.3 "Own approvals", `membership.joined_outside`)."""
-    owner = conn.execute(
-        select(t.agent_profile.c.owner_id).where(t.agent_profile.c.id == agent_id)
-    ).scalar()
-    return owner is None or not agent_owners.owner_is_member(conn, project_id, str(owner))
+    owner = agent_owners.owner_of(conn, agent_id)
+    return owner is None or not agent_owners.owner_is_member(conn, project_id, owner)
 
 
 def _boss_still_here(conn: Connection, reports_to: int | None) -> int | None:

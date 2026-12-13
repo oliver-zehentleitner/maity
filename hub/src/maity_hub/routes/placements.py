@@ -683,10 +683,7 @@ def _lock_named_profile(conn: Connection, mine: Any, body: PlacementCreate) -> N
     of a row it read but did not return."""
     if mine.kind != "human" or body.agent.id is None or body.agent.handle is not None:
         return
-    owner = conn.execute(
-        select(t.agent_profile.c.owner_id).where(t.agent_profile.c.id == body.agent.id)
-    ).scalar()
-    if owner != mine.principal_id:
+    if agent_owners.owner_of(conn, body.agent.id) != mine.principal_id:
         return
     conn.execute(
         select(t.agent_profile.c.id)

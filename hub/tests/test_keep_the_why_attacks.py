@@ -57,7 +57,7 @@ class Repo:
         self.reads: list[str] = []
         repo = self
 
-        def call(self: forge.Forge, path: str, query: Any = None) -> Any:
+        def call(self: forge.Forge, path: str, query: Any = None, **_: Any) -> Any:
             prefix = "/repos/acme/widget/contents/"
             assert path.startswith(prefix), path
             name = path[len(prefix) :]

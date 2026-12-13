@@ -291,13 +291,11 @@ def active_count(conn: Connection, membership_id: int) -> int:
 def max_instances_limit(conn: Connection, member: Any, project: Any | None = None) -> Any:
     """`max_instances` in effect for the agent membership `member` (§6.31): its stored value,
     or its ceiling when that is lower, the agent profile owner's account override counting."""
-    from maity_hub import ceilings
+    from maity_hub import agent_owners, ceilings  # agent_owners: views -> instances -> views
 
     if project is None:
         project = conn.execute(select(t.project).where(t.project.c.id == member.project_id)).one()
-    owner = conn.execute(
-        select(t.agent_profile.c.owner_id).where(t.agent_profile.c.id == member.agent_id)
-    ).scalar_one()
+    owner = agent_owners.require_owner(conn, member.agent_id)
     return ceilings.resolve(conn, "max_instances", project, member.max_instances, owner), owner
 
 
@@ -893,10 +891,9 @@ def team_target(
 def owns_agent(conn: Connection, caller: Caller, target: Any) -> bool:
     if caller.kind != "human" or target.agent_id is None:
         return False
-    owner = conn.execute(
-        select(t.agent_profile.c.owner_id).where(t.agent_profile.c.id == target.agent_id)
-    ).scalar()
-    return bool(owner == caller.human_id)
+    from maity_hub import agent_owners  # views -> instances -> agent_owners -> views
+
+    return bool(agent_owners.owner_of(conn, target.agent_id) == caller.human_id)
 
 
 def _require_profile_owner(conn: Connection, caller: Caller, target: Any) -> None:

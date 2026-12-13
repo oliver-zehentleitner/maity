@@ -415,7 +415,7 @@ def test_a_private_repository_is_not_configured_and_only_an_admin_sees_why(
     agent = flow.agent(make_client, owner)
     sent: list[str] = []
 
-    def send(_self: forge.Forge, path: str, query: Any = None) -> Any:
+    def send(_self: forge.Forge, path: str, query: Any = None, **_: Any) -> Any:
         sent.append(path)
         return None if answer is None else {"private": answer}
 

@@ -399,6 +399,13 @@ def test_a_body_declared_too_large_or_of_no_length_is_refused_alike(owner: flow.
         )
 
 
+def slug_of(path: str) -> str:
+    """The `<owner>/<slug>` the middleware hands `handle`, as `matches` finds it."""
+    found = forge_webhook.matches({"method": "POST", "path": path})
+    assert found is not None
+    return found
+
+
 def held(migrated: Engine, paths: list[str]) -> tuple[list[int], int]:
     """One request to each of `paths`, in order, from one address, their bodies held
     back: the statuses of those answered before any body came, and how many began to
@@ -428,9 +435,8 @@ def held(migrated: Engine, paths: list[str]) -> tuple[list[int], int]:
 
         tasks = []
         for path in paths:  # one after the other, so the buckets fill in this order
-            tasks.append(
-                asyncio.create_task(forge_webhook.handle(scope(path), receive, send, migrated, KEY))
-            )
+            handled = forge_webhook.handle(scope(path), receive, send, migrated, KEY, slug_of(path))
+            tasks.append(asyncio.create_task(handled))
             await asyncio.sleep(0)
         for _ in range(500):  # every task at its body or answered, at most five seconds
             if read + sum(task.done() for task in tasks) >= len(paths):
@@ -481,7 +487,7 @@ def test_a_body_that_does_not_arrive_in_time_is_request_timeout_alike_for_every_
             "headers": [(b"content-length", b"2"), (b"x-hub-signature-256", b"sha256=0")],
             "state": {"origin": Origin("192.0.2.8", "https")},
         }
-        status = asyncio.run(forge_webhook.handle(scope, never, send, migrated, KEY))
+        status = asyncio.run(forge_webhook.handle(scope, never, send, migrated, KEY, slug_of(path)))
         return status, dict(sent[0]["headers"])
 
     for path in (HOOK, UNKNOWN):

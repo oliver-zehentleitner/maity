@@ -33,6 +33,7 @@ from typing import Any
 from sqlalchemy import Connection, Engine, and_, or_, select, update
 
 from maity_hub import (
+    agent_owners,
     clock,
     cross_owner,
     events,
@@ -195,9 +196,7 @@ def audience_of(conn: Connection, member: Any, *, admins_always: bool = True) ->
     audience = [] if boss is not None and not admins_always else ["trust:admin"]
     if boss is not None:
         audience.insert(0, f"member:{boss}")
-    owner = conn.execute(
-        select(t.agent_profile.c.owner_id).where(t.agent_profile.c.id == member.agent_id)
-    ).scalar()
+    owner = agent_owners.owner_of(conn, member.agent_id)
     owner_member = (
         owner is not None
         and conn.execute(
