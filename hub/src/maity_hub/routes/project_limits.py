@@ -14,7 +14,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 from sqlalchemy import Connection, select
 
-from maity_hub import ceilings, instances, namespace
+from maity_hub import agent_owners, ceilings, instances, namespace
 from maity_hub import placements as pl
 from maity_hub import tables as t
 from maity_hub.access import Membership, membership
@@ -50,10 +50,7 @@ def _owner_of_caller(conn: Connection, mine: Membership) -> str:
     """The human whose agents `member_agents_max` counts: the caller, or an agent's owner."""
     if mine.kind == "human":
         return mine.principal_id
-    owner: str = conn.execute(
-        select(t.agent_profile.c.owner_id).where(t.agent_profile.c.id == mine.principal_id)
-    ).scalar_one()
-    return owner
+    return agent_owners.require_owner(conn, mine.principal_id)
 
 
 def _agent_rows(conn: Connection, mine: Membership) -> list[Any]:

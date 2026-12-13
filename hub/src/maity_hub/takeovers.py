@@ -18,7 +18,7 @@ from typing import Any
 
 from sqlalchemy import ColumnElement, Connection, Engine, and_, insert, or_, select, update
 
-from maity_hub import availability, clock, instances, proposals, worker_runs
+from maity_hub import agent_owners, availability, clock, instances, proposals, worker_runs
 from maity_hub import tables as t
 from maity_hub.access import Membership
 from maity_hub.auth.caller import Caller
@@ -620,28 +620,15 @@ def _same_owner(conn: Connection, agent_id: str, row: Any) -> bool:
         )
         if agent is not None
     }
-    own = conn.execute(
-        select(t.agent_profile.c.owner_id).where(t.agent_profile.c.id == agent_id)
-    ).scalar()
-    return owners <= {own}
-
-
-def _owner(conn: Connection, membership_id: int) -> str | None:
-    """Whose side a member is on (§6.19): an agent's owner, a human themselves."""
-    row = conn.execute(
-        select(t.membership.c.agent_id, t.membership.c.human_id, t.agent_profile.c.owner_id)
-        .outerjoin(t.agent_profile, t.agent_profile.c.id == t.membership.c.agent_id)
-        .where(t.membership.c.id == membership_id)
-    ).one()
-    owner: str | None = row.owner_id if row.agent_id is not None else row.human_id
-    return owner
+    return owners <= {agent_owners.owner_of(conn, agent_id)}
 
 
 def is_cross_owner(conn: Connection, holder: int, receiver: int, requester: int | None) -> bool:
-    """The holding agent's owner differs from the receiver's or the requester's (§6.19)."""
-    side = _owner(conn, holder)
+    """The holding agent's owner differs from the receiver's or the requester's (§6.19): each
+    side an agent's owner or a human themselves, a membership that is gone raising."""
+    side = agent_owners.owner_of_membership(conn, holder)
     others = [receiver, *([requester] if requester is not None else [])]
-    return any(_owner(conn, m) != side for m in others)
+    return any(agent_owners.owner_of_membership(conn, m) != side for m in others)
 
 
 def cross_owner() -> ApiError:

@@ -1673,7 +1673,7 @@ def _owner(conn: Connection, row: Any) -> str | None:
     """The account a join issues for: the profile's owner (None once the profile is
     gone), or the creator for a profile the exchange creates."""
     if row.agent_id:
-        return moderation.owner_account(conn, row.agent_id)
+        return agent_owners.owner_behind(conn, row.agent_id)
     return str(row.created_by)
 
 

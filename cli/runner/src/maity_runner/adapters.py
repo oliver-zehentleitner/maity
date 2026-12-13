@@ -1221,7 +1221,7 @@ def outermost(paths: Sequence[Path], opened: Sequence[Path] = ()) -> tuple[Path,
     path is dropped only when nothing in `opened` (a more specific rule that opens a
     directory again: the clone's, the scratch's) lies between it and the hidden one that
     contains it: there the outer path no longer hides it, and it stays listed. Compared as
-    given: the runner lists them resolved where it can (supervisor.private_paths)."""
+    given: the runner lists them resolved where it can (private.private_paths)."""
     unique = tuple(dict.fromkeys(paths))
 
     def hidden_by(p: Path, q: Path) -> bool:

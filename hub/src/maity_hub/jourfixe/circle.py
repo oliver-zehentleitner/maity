@@ -21,6 +21,7 @@ from typing import Any
 
 from sqlalchemy import Connection, select
 
+from maity_hub import agent_owners
 from maity_hub import tables as t
 from maity_hub.jourfixe import series as series_mod
 
@@ -79,13 +80,6 @@ def owner_agents(conn: Connection, project_id: str, human_id: str) -> list[str]:
     )
 
 
-def _owns(conn: Connection, human_id: str, agent_id: str) -> bool:
-    owner = conn.execute(
-        select(t.agent_profile.c.owner_id).where(t.agent_profile.c.id == agent_id)
-    ).scalar()
-    return bool(owner == human_id)
-
-
 def reads(conn: Connection, round_row: Any, mine: Any) -> bool:
     """Whether the member reads the round (§20.7)."""
     owner = owner_of(round_row)
@@ -93,7 +87,7 @@ def reads(conn: Connection, round_row: Any, mine: Any) -> bool:
         return True
     if mine.principal_id == owner or moderates(conn, round_row, mine):
         return True
-    return mine.kind == "agent" and _owns(conn, owner, mine.principal_id)
+    return mine.kind == "agent" and agent_owners.owner_of(conn, mine.principal_id) == owner
 
 
 def reads_member(conn: Connection, round_row: Any, member: Any) -> bool:
@@ -104,7 +98,7 @@ def reads_member(conn: Connection, round_row: Any, member: Any) -> bool:
         return True
     if who == owner or (who == _moderator(round_row) and holds_right(conn, round_row, member.id)):
         return True
-    return member.agent_id is not None and _owns(conn, owner, member.agent_id)
+    return member.agent_id is not None and agent_owners.owner_of(conn, member.agent_id) == owner
 
 
 def audience(conn: Connection, round_row: Any, default: list[str]) -> list[str]:

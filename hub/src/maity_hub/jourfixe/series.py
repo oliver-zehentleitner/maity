@@ -14,7 +14,7 @@ from typing import Any, Literal
 
 from sqlalchemy import Connection, delete, func, insert, select, update
 
-from maity_hub import clock, rules
+from maity_hub import agent_owners, clock, rules
 from maity_hub import tables as t
 from maity_hub.access import Membership
 from maity_hub.errors import ApiError, invalid, not_found
@@ -96,15 +96,6 @@ def moderators(conn: Connection, series_id: str) -> list[int]:
     return [r.membership_id for r in grants(conn, series_id) if r.state == "active" and r.active]
 
 
-def _agent_owner(conn: Connection, agent_id: str | None) -> str | None:
-    if agent_id is None:
-        return None
-    owner: str | None = conn.execute(
-        select(t.agent_profile.c.owner_id).where(t.agent_profile.c.id == agent_id)
-    ).scalar()
-    return owner
-
-
 def owner_member(conn: Connection, series: Any) -> bool:
     """Whether an owner series' `circle_owner` is still a member (§20.1, `circle_owner_gone`)."""
     return series.circle_owner is not None and _is_member(
@@ -133,7 +124,10 @@ def sight(conn: Connection, series: Any, mine: Membership) -> Sight | None:
         return "full"
     if mine.principal_id == series.circle_owner:
         return "full"
-    if mine.kind == "agent" and _agent_owner(conn, mine.principal_id) == series.circle_owner:
+    if (
+        mine.kind == "agent"
+        and agent_owners.owner_of(conn, mine.principal_id) == series.circle_owner
+    ):
         return "full"
     if any(r.membership_id == mine.id for r in grants(conn, series.id)):
         return "full"
@@ -421,7 +415,7 @@ def grant_at_once(
 ) -> Any:
     """The grants that take effect at once (§20.2): a human to themselves for a series they
     keep, a keeper to their own agent. The two-consent path is filed elsewhere."""
-    owner = _agent_owner(conn, member.agent_id)
+    owner = agent_owners.owner_of(conn, member.agent_id)
     to_self = member.agent_id is None and member.human_id == mine.principal_id
     own_agent = member.agent_id is not None and owner == mine.principal_id
     if not is_keeper(series, mine) or not (to_self or own_agent):
@@ -473,7 +467,7 @@ def end_right(
     allowed = mine.principal_id in (
         principal,
         row.granted_by,
-        _agent_owner(conn, member.agent_id),
+        agent_owners.owner_of(conn, member.agent_id),
     ) or is_keeper(series, mine)
     if not allowed:
         raise keeper_refused()

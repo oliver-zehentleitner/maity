@@ -156,10 +156,11 @@ decided so: it is the owner of that very agent who agrees to exactly the values 
 **Type:** decision
 **Status:** active
 **Evidence:** confirmed
-**Source:** card tsk-k99tjt34dzhd (audit round 6, duplication), its findings notes, and the lead's go of 2026-12-07 on them
+**Source:** card tsk-k99tjt34dzhd (audit round 6, duplication), its findings notes, and the lead's go of 2026-12-07 on them; card tsk-9tj3p6ca30m6 (its plan and re-scope note) and the lead's decision of 2026-12-13 on it
 **Revisit when:** a card sets out to give the readers one answer for an unknown agent id or a human row, with its own reasoning
 
-`agent_owners` holds the one reader of `agent_profile.owner_id`, in four forms. They are the
+`agent_owners` holds the one reader of `agent_profile.owner_id`, in four forms, six since
+tsk-9tj3p6ca30m6 (below). They are the
 same for an agent (its profile owner, deleted profile included, membership not asked, so an
 outsider's agent answers its outside owner) and differ only where the callers had differed:
 - `owner_of(conn, agent_id)` gives None for None or an unknown id.
@@ -186,3 +187,28 @@ today. A later card that wants one answer decides that with its own reasoning.
   of None; that is unreachable today, but it is a different answer.
 - Keeping `cross_owner.owner_of` as an alias of `human_behind`. The lead preferred moving its
   call sites.
+
+**The revisit of 2026-12-13 (tsk-9tj3p6ca30m6).** That card set out to do exactly what "Revisit
+when" names: one None contract, `require_owner` deleted, each strict caller raising itself. The
+lead decided against it on 2026-12-13: the contract above stands, a strict caller uses
+`require_owner` or raises the same `NoResultFound` itself, never an `assert` (it raises another
+exception and `python -O` strips it). Two forms were added, for the private copies that card
+moves (the same-owner rules of the chat gate, moderation, takeovers, jour fixe, placements and
+project limits; the remaining inline reads follow in its second pull request):
+- `owner_behind(conn, principal_id)` decides by the id's **prefix**: an `agt-` id's `owner_of`,
+  any other id itself, unchecked, an `org-` id included, None for None. That is the rule of the
+  removed `moderation.owner_account`, which reads a report's author, and an `org-` author must
+  stay itself there to become "no account" at the human read after it.
+- `owner_of_membership(conn, membership_id)` is `human_behind` by a membership id, decided by the
+  **row**, in one read; a membership id that names nothing raises `NoResultFound`, as
+  `takeovers._owner`'s `.one()` did, so `is_cross_owner` never compares a missing member as None.
+
+Rejected: one "the human itself" form for both. Folding the prefix rule into the row rule changes
+the moderation's answer for an id that is neither a human's nor an agent's. Rejected: a new leaf
+module for the six forms with re-export names in `agent_owners`. The lead kept the home and
+ruled out shims. A module whose module-level import of `agent_owners` would cycle imports it
+inside the function, with a one-line comment naming the cycle: in that card's first pull request
+only `placements` (`deps` → `runner_revoke` → `placements` → `agent_owners` → `public_projects`
+→ … → `deps`, which fails when `deps` is imported first). `access`, `views`, `availability`,
+`avatars` and `commitment` are expected to need the same in the second. Each moved module is
+imported first in a fresh interpreter by `test_agent_owner_readers.py`.
