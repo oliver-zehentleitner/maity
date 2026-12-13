@@ -164,7 +164,7 @@ def change_address(
             pending = held(row)
             standing = sessions.good_standing(session, account_status=human.account_status)
             if not standing and pending is not None:
-                raise session_forbidden("not_in_good_standing")
+                raise sessions.not_in_good_standing(MAY_NOT_DECIDE)
             if not standing or not old_enough(session):
                 change = {
                     "id": f"adc-{secrets.token_hex(6)}",
@@ -481,7 +481,7 @@ def decide_held(
     row = row_of(conn, human.id, lock=True)
     pending = held(row)
     if not sessions.good_standing(session, account_status=human.account_status):
-        raise session_forbidden("not_in_good_standing")
+        raise sessions.not_in_good_standing(MAY_NOT_DECIDE)
     if pending is None or pending["id"] != change_id or pending["address"] != address:
         raise ApiError(409, "conflict", "no held change with that id and address")
     if not approve:
@@ -514,8 +514,11 @@ def _keeps_admin_address(conn: Connection, human_id: str) -> None:
         )
 
 
+MAY_NOT_DECIDE = "this session may not decide that"
+
+
 def session_forbidden(reason: str) -> ApiError:
-    return ApiError(403, "forbidden", "this session may not decide that", {"reason": reason})
+    return ApiError(403, "forbidden", MAY_NOT_DECIDE, {"reason": reason})
 
 
 def _tell_old_address(

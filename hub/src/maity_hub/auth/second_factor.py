@@ -859,7 +859,7 @@ def require_proof(conn: Connection, caller: Caller) -> Any:
             raise refused("reauthentication_required", "give your password again first")
         return row
     if not sessions.good_standing(row, account_status=human.account_status):
-        raise refused("not_in_good_standing", "only a session in good standing may do this")
+        raise sessions.not_in_good_standing("only a session in good standing may do this")
     if now - row.created_at < TRUSTED_AGE:
         raise refused("session_too_new", "this session is too new for this")
     return row

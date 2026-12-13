@@ -25,7 +25,7 @@ from maity_hub import clock, events, idempotency, plain_text, restricted
 from maity_hub import tables as t
 from maity_hub.access import Membership, membership
 from maity_hub.auth import sessions
-from maity_hub.auth.caller import Caller, account_status_of
+from maity_hub.auth.caller import Caller
 from maity_hub.deps import AnyCaller, engine_of
 from maity_hub.errors import ApiError, invalid, rate_limited, require_open
 from maity_hub.namespace import ProjectRoute
@@ -62,18 +62,10 @@ def _admit(conn: Connection, caller: Caller, slug: str, card_id: str) -> tuple[M
         raise _refused("bridge_no_restricted", "a bridged call reaches no restricted text")
     if not restricted.in_set(conn, mine.project, mine.id):
         raise _refused("restricted", "you are not in this project's restricted-access set")
-    if caller.kind == "human":
-        session = None
-        if caller.human_session is not None:
-            session = conn.execute(
-                select(t.human_session).where(t.human_session.c.id_hash == caller.human_session)
-            ).first()
-        if session is None or not sessions.good_standing(
-            session, account_status=account_status_of(conn, caller)
-        ):
-            raise _refused(
-                "not_in_good_standing", "confirm this session's sign-in to read restricted text"
-            )
+    if caller.kind == "human" and not sessions.caller_in_good_standing(conn, caller):
+        raise sessions.not_in_good_standing(
+            "confirm this session's sign-in to read restricted text"
+        )
     return mine, card
 
 
