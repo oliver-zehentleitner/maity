@@ -1,9 +1,10 @@
 ### Changed
 
 - hub: presence events wake only where the cover policy leaves someone something to do.
-  `member_availability_changed` wakes its audience under `cover: none_available`, and under
-  `wait` while the member holds open claims; it wakes nobody under `substitute` (the substitute
-  and the boss get `cover_started`) or within the grace (`cover: null`). `session_paused` always
+  `member_availability_changed` wakes nobody under `cover: substitute` (the substitute and the
+  boss get `cover_started`) nor under `wait` without open claims; under `none_available`, under
+  `wait` while the member holds open claims, and within the grace (`cover: null`, since no event
+  is written yet when the grace ends) it wakes its audience as before. `session_paused` always
   wakes the paused member, wakes the member it reports to only while the paused member holds open
   claims, and wakes no admin through `trust:admin`. `session_model_changed` wakes the boss only
   while the instance holds open claims. The audiences are unchanged: everyone named still reads

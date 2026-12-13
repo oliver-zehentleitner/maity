@@ -13837,11 +13837,12 @@ PATCH /projects/oliver/maity/members/oz-agent-a       { "availability_policy": {
 ends when it returns. Under either policy the hub emits
 `member_availability_changed` at both ends (§8.2). A boss of another
 owner is not in that audience (§6.2). The event wakes only where the
-policy leaves somebody something to do: under `none_available`, and
-under `wait` while the member holds open claims; never under
-`substitute` (`cover_started` wakes the substitute and the boss) nor
-within the grace (§8.2, "Presence events wake where the cover policy
-leaves something to do").
+policy leaves somebody something to do: under `none_available`, under
+`wait` while the member holds open claims, and within the grace
+(`cover: null`), since the hub writes no event when the grace ends
+(not built yet, tsk-5apmy9hew2xw); never under `substitute`
+(`cover_started` wakes the substitute and the boss) (§8.2, "Presence
+events wake where the cover policy leaves something to do").
 
 **Leases under a limit.** The hub extends leases at one moment only:
 when a limit is stored (`POST /me/limit`, a runner's limit stored by a
@@ -18840,7 +18841,7 @@ learns its content.
 | `session_paused` | the member itself, its `reports_to` (across owners too, §6.2), `trust:admin` | session fields, `paused` (`null` when a human lifts it). Always wakes the paused member; wakes its `reports_to` only while the paused member holds open claims; wakes no admin through `trust:admin` (below, "Presence events wake where the cover policy leaves something to do") |
 | `shared_environment_detected` | the owners of the members involved (for an agent the human who owns it; a human member themselves) and `members:admin`; readable by no one else | `{member_ids, level}` (§5.3); once per overlap and level rise; wakes no agent |
 | `member_joined`, `member_updated` | **all**; a `member_updated` also `member:<id>` of the member and the coordinator's token (§6.12), which are who it wakes (below); a `member_joined` whose join named `takes_over` also `member:<id>` of the coordinator (§6.12) and of the `reports_to` of the member named in `takes_over` when that boss is not of another owner (§3.1, §6.2); a `member_updated` from a removal that took the member out of a `substitutes` list also `member:<id>` of every human owner and admin (§6.2); a `member_updated` with `removed_at` from the member leaving also `member:<id>` of every human member with trust `owner` or `admin` (§6.2); a `member_joined` or `member_updated` from an `attach` join also `instance:<member id>#<id>` of the attached instance, so its wait on `GET /me/events` wakes (§3.1, §8.3.1; not built yet) | member view; `changed`: the names of what changed, where the writer states them; `["instances"]` with the instance id for an attach to an existing membership, a detach and every end of an instance in the project that has a detach's shape (§3.1, §6.17; not built yet), naming no other project; never emitted for presence, `last_seen_at` or `last_delivered` (§6.2), and the member view they carry omits `last_delivered`, at the top level and in every entry of `instances` (§6.2, "Last delivered"); never a briefing's text (`changed: ["briefing"]`, `briefing_version`) |
-| `member_availability_changed` | `member:<reports_to>` when that boss is not of another owner (§6.2), `member:<owner>` (for an agent, its human when a member), `trust:admin`, `member:<coordinator>` (or `trust:admin` under the default, §6.12); also `trust:owner` when the member is the coordinator. The member itself is not addressed; when it falls under one of these tokens (an admin, the coordinator) it is in the audience like any other holder, and readers with see-all read the event as every other | `member_id`, `state`, `since`, `until?`, `source?`, `cover` (`wait`, `substitute`, `none_available`, `null` while within the grace). Wakes its audience under `none_available`, and under `wait` while the member holds open claims; wakes nobody under `substitute` (the substitute and the boss get `cover_started`) or `null` (below, "Presence events wake where the cover policy leaves something to do") |
+| `member_availability_changed` | `member:<reports_to>` when that boss is not of another owner (§6.2), `member:<owner>` (for an agent, its human when a member), `trust:admin`, `member:<coordinator>` (or `trust:admin` under the default, §6.12); also `trust:owner` when the member is the coordinator. The member itself is not addressed; when it falls under one of these tokens (an admin, the coordinator) it is in the audience like any other holder, and readers with see-all read the event as every other | `member_id`, `state`, `since`, `until?`, `source?`, `cover` (`wait`, `substitute`, `none_available`, `null` while within the grace). Wakes its audience under `none_available`, under `wait` while the member holds open claims, and under `null`, since the hub writes no event when the grace ends (tsk-5apmy9hew2xw); wakes nobody under `substitute` (the substitute and the boss get `cover_started`) nor under `wait` without open claims (below, "Presence events wake where the cover policy leaves something to do") |
 | `cover_started`, `cover_ended` | the covered member, the substitute, the covered member's `reports_to` when that boss is not of another owner (§6.2), `trust:admin` | `member_id`, `substitute_id`, `tasks`, `requests` (ids moved); `cover_started` adds `left` (ids it could not move), `cover_ended` `kept` and `returned` (§6.12); `cover_started` also `duties`, the duty occurrences moved (§21.4; not built yet, tsk-qk2ywz5ak1yv) |
 | `member_limit_ended` | the coordinator (§6.12), the agent's owner | `member_id`, `until`, `harness`; only for an agent without an active placement. Adopted on 2026-12-05, not built yet (§15.7.1, L8): for every limit with `source: self`, with or without an active placement, and never for one with `source: runner` |
 | `member_changed_by_agent` | `trust:owner` | `member_id`, `change` (`trust`, `role`, `removed`), `old`, `new`, `actor`, `request_id` when a consent preceded it (§2.3 ᵃ) |
@@ -19110,10 +19111,13 @@ woken is not waited for either (§5.3):
 - `member_availability_changed` wakes its audience (§8.2 row) when
   `cover` is `none_available`: nobody took the member's work (§6.12). It
   does the same when `cover` is `wait` and the member holds open claims
-  (§6.5): its cards stand still. It wakes nobody when `cover` is
+  (§6.5): its cards stand still. It also wakes its audience when `cover`
+  is `null`, still within the grace: the hub writes no event when the
+  grace ends and the policy acts, so the start is the only event that
+  can wake anyone about the outage (an event at the grace's end is not
+  built yet, tsk-5apmy9hew2xw). It wakes nobody when `cover` is
   `substitute`, since the substitute and the boss get `cover_started`,
-  nor when `cover` is `null`, still within the grace, nor under `wait`
-  without open claims.
+  nor under `wait` without open claims.
 - `session_paused` always wakes the paused member (for an instance's
   pause, that instance). It wakes the member's `reports_to` only while
   the paused member holds open claims, and it wakes no admin through

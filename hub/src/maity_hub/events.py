@@ -1652,8 +1652,9 @@ def _presence_waking(row: Any) -> list[str]:
 
     `member_availability_changed`: all of them while the cover policy leaves the member's work
     with nobody, `cover` `none_available`, or with the member, `wait`, while it holds open
-    claims; none under `substitute` (the substitute and the boss get `cover_started`) nor within
-    the grace (`null`). `session_paused`: the paused member's own token always, the member it
+    claims, and within the grace (`null`), since the hub writes no event when the grace ends;
+    none under `substitute` (the substitute and the boss get `cover_started`) nor under `wait`
+    without open claims. `session_paused`: the paused member's own token always, the member it
     reports to only while the member holds open claims, `trust:admin` never. The claims are the
     ones recorded at write (`claims_held`); a row without a record wakes as before (the balance
     note: an empty wake is better than a missed one)."""
@@ -1661,7 +1662,9 @@ def _presence_waking(row: Any) -> list[str]:
     held = getattr(row, "claims_held", None) is not False
     if row.kind == "member_availability_changed":
         cover = (row.payload or {}).get("cover")
-        return audience if cover == "none_available" or (cover == "wait" and held) else []
+        if cover is None or cover == "none_available" or (cover == "wait" and held):
+            return audience
+        return []
     member = getattr(row, "subject_id", None)
     own = [
         token

@@ -152,11 +152,17 @@ def test_a_cover_by_a_substitute_does_not_end_the_coordinators_wait(crew: Crew) 
     assert crew.who_wakes(changed) == NOBODY
 
 
-def test_an_outage_within_the_grace_wakes_nobody(crew: Crew) -> None:
-    crew.claim()
+def test_an_outage_within_the_grace_still_wakes_them(crew: Crew) -> None:
+    """The hub writes no event when the grace ends (tsk-5apmy9hew2xw): the start is the one
+    chance to wake them, with or without claims (the lead's decision, the balance note)."""
     changed = crew.limit()  # the default policy: `wait` after 15 minutes
     assert changed.payload["cover"] is None
-    assert crew.who_wakes(changed) == NOBODY
+    assert crew.who_wakes(changed) == THE_PEOPLE
+    crew.claim()
+    assert crew.worker.resume(harness="Claude Code").status_code == 200
+    back = last(crew.engine, "member_availability_changed")
+    assert back.payload["cover"] is None  # returned within the grace
+    assert crew.who_wakes(back) == THE_PEOPLE
 
 
 def test_with_nobody_to_cover_the_boss_the_coordinator_and_the_human_are_woken(
@@ -336,7 +342,7 @@ def test_a_row_written_before_the_record_wakes_as_it_did_where_claims_decide() -
         row = _row("member_availability_changed", {"cover": cover}, audience)
         assert events.wakes(row, boss, "agt-b") is wakes, cover
     nulled = _row("member_availability_changed", {"cover": None}, audience)
-    assert not events.wakes(nulled, boss, "agt-b")
+    assert events.wakes(nulled, boss, "agt-b")  # no event at the grace's end yet
     model = _row("session_model_changed", {}, ["member:agt-b", "trust:admin"])
     assert events.wakes(model, boss, "agt-b")
     assert not events.wakes(
