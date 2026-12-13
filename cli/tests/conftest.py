@@ -288,6 +288,26 @@ def fake() -> Iterator[fakehub.FakeHub]:
 
 
 @pytest.fixture
+def answered(monkeypatch: pytest.MonkeyPatch) -> list[object]:
+    """The refusals the client built from the hub's answers (`hub._error_from`), in order: a
+    test that moves its clock once the first answer is in keys off this, not `fake.seen`,
+    which the fake hub fills before it writes the answer, so the clock would move while the
+    answer is still being read, inside the call's one deadline."""
+    from maity import hub
+
+    made: list[object] = []
+    real = hub._error_from
+
+    def record(*args: object, **kwargs: object) -> hub.HubError:
+        err = real(*args, **kwargs)  # type: ignore[arg-type]
+        made.append(err)
+        return err
+
+    monkeypatch.setattr(hub, "_error_from", record)
+    return made
+
+
+@pytest.fixture
 def joined(clone: Path, fake: fakehub.FakeHub) -> Path:
     """`clone`, joined to the fake hub as agt-b in project maity."""
     from maity import state

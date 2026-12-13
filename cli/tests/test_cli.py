@@ -477,15 +477,18 @@ def test_a_clock_skew_is_corrected_once(joined: Path, fake: fakehub.FakeHub) -> 
 
 
 def test_a_clock_skew_is_not_retried_past_the_callers_timeout(
-    joined: Path, fake: fakehub.FakeHub, monkeypatch: pytest.MonkeyPatch
+    joined: Path,
+    fake: fakehub.FakeHub,
+    monkeypatch: pytest.MonkeyPatch,
+    answered: list[object],
 ) -> None:
     """The second attempt gets only what is left of the timeout (`wait` relies on it)."""
     fake.skew_once = True
     session = session_module.Session(session_module.NO_OPTIONS)
     real = time.monotonic
 
-    def clock() -> float:  # once the first attempt reached the hub, its 5 seconds are gone
-        return real() + (6.0 if fake.seen else 0.0)
+    def clock() -> float:  # once the first attempt's answer is in, its 5 seconds are gone
+        return real() + (6.0 if answered else 0.0)
 
     monkeypatch.setattr(time, "monotonic", clock)
     with pytest.raises(hub.HubError) as raised:
@@ -495,14 +498,17 @@ def test_a_clock_skew_is_not_retried_past_the_callers_timeout(
 
 
 def test_a_clock_skew_after_the_deadline_ends_wait_as_a_timeout(
-    joined: Path, fake: fakehub.FakeHub, monkeypatch: pytest.MonkeyPatch
+    joined: Path,
+    fake: fakehub.FakeHub,
+    monkeypatch: pytest.MonkeyPatch,
+    answered: list[object],
 ) -> None:
     """No time is left for the client's own retry: exit 3 as for any timeout, not exit 1."""
     fake.skew_once = True
     real = time.monotonic
 
-    def clock() -> float:  # the first request used up the whole --timeout
-        return real() + (100.0 if fake.seen else 0.0)
+    def clock() -> float:  # the first request, answered, used up the whole --timeout
+        return real() + (100.0 if answered else 0.0)
 
     monkeypatch.setattr(time, "monotonic", clock)
     assert cli.main(["wait", "--timeout", "8"]) == session_module.EXIT_TIMEOUT
