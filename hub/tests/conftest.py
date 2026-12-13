@@ -505,10 +505,12 @@ def _fresh_process_state(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     forge._marks.clear()
     forge._marks_floor = 0
     forge._budgets.clear()
-    from maity_hub import probe
+    from maity_hub import github_app, probe
 
     with probe._missing_lock:  # a missing ref one test's reader looked at is not the next's
         probe._missing.clear()
+    github_app._refused.clear()  # a mint refused in one test is not refused in the next
+    github_app._forgets.clear()
     images.reset()
     ktw.CACHE.clear()
     ktw.RAW.clear()

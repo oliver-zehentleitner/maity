@@ -386,7 +386,7 @@ class ForgeAccess:
             until = link.checked_at + forge_links.CHECK_EVERY
             return None, "installation_suspended", until, None
         if link.status != "active":  # only a new mint says it is back, not a token held before
-            github_app.forget_token(self.app.app_id, installation_id)
+            github_app.drop_token(self.app.app_id, installation_id)  # a kept refusal stays
         try:
             token = self.app.token(installation_id)
         except github_app.InstallationGoneError as gone:
@@ -395,6 +395,9 @@ class ForgeAccess:
         if link.status != "active":
             with events.transaction(self.engine) as conn:
                 forge_links.set_status(conn, link.id, "active")
+                # A recovery, as on the listing: what another process kept of a refused mint
+                # goes too; the token just minted stays.
+                wakeups.forget_refusal_everywhere(conn, self.app, installation_id)
         return token, None, None, None
 
     def _installation_of(self, repository: str) -> tuple[int | None, datetime | None]:

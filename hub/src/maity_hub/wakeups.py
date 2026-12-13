@@ -309,6 +309,17 @@ def forget_token_everywhere(conn: Connection, app: GitHubApp, installation_id: i
     announce_forget(conn, f"token:{app.app_id}:{installation_id}")
 
 
+def forget_refusal_everywhere(conn: Connection, app: GitHubApp, installation_id: int) -> None:
+    """A change of the link's status, a recovery included: a refused mint kept for the
+    installation is dropped here at once, after the commit, and on every replica at commit;
+    the held tokens stay (`forget_token_everywhere` drops those)."""
+    _inside_transaction(conn, "forget_refusal_everywhere")
+    github_app.forget_refusal(app.app_id, installation_id)
+    app_id = app.app_id
+    events.on_commit(conn, lambda: github_app.forget_refusal(app_id, installation_id))
+    announce_forget(conn, f"refusal:{app.app_id}:{installation_id}")
+
+
 def _forget_reads(project_id: str | None) -> None:
     """The project's Keep the Why reads (every project's for None), the members' and the
     outsiders' alike (`ktw_reads.OUTSIDE_CACHE`, hub/context/public-pages.md 3f9c2d71)."""
@@ -341,9 +352,13 @@ def forgotten(payload: str) -> None:
     app_id, _, digits = rest.rpartition(":")
     # An installation id as its column holds it (`forge_link.installation_id`, a
     # `bigint`): a longer digit string names none (`events.bigint`).
-    installation = events.bigint(digits) if kind == "token" and app_id else None
+    known = kind in ("token", "refusal") and app_id
+    installation = events.bigint(digits) if known else None
     if installation is not None:
-        github_app.forget_token(app_id, installation)
+        if kind == "token":
+            github_app.forget_token(app_id, installation)
+        else:
+            github_app.forget_refusal(app_id, installation)
         return
     log.warning("a notice to forget that names nothing known was ignored")
 

@@ -22,6 +22,7 @@ from sqlalchemy import Engine, insert, select, update
 from maity_hub import (
     clock,
     errors,
+    events,
     forge,
     forge_access,
     forge_links,
@@ -30,6 +31,7 @@ from maity_hub import (
     namespace,
     probe,
     secretbox,
+    wakeups,
 )
 from maity_hub import tables as t
 from maity_hub.config import Settings
@@ -484,6 +486,38 @@ def test_a_suspended_link_on_a_user_account_is_retried_every_10_minutes(
     assert fake.mints == 1
     with migrated.connect() as conn:
         assert conn.execute(select(t.forge_link.c.status)).scalar_one() == "active"
+
+
+def test_a_read_that_brings_a_suspended_link_back_tells_every_process(
+    owner: flow.Human,
+    migrated: Engine,
+    fake: FakeForge,
+    settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A read's mint that succeeds on a suspended link sets it `active` again, a status change
+    as any other: a refused mint another hub process kept for the installation is dropped
+    there too (the notice, which PostgreSQL sends at commit, in the transaction that writes
+    the status; recorded here), so that process does not answer from it and set the link
+    back to `suspended`."""
+    assert settings.github_app is not None
+    key = (settings.github_app.app_id, 7)
+    notices: list[tuple[str, bool]] = []
+
+    def announce(conn: Any, what: str) -> None:
+        notices.append((what, events.in_transaction(conn)))
+
+    monkeypatch.setattr(wakeups, "announce_forget", announce)
+    _link(migrated, owner.id, status="suspended", checked=timedelta(minutes=10))
+    _confirm(owner)
+    notices.clear()
+    assert _reader(migrated).via == "app"
+    assert notices == [(f"refusal:{key[0]}:7", True)], "in the status write's transaction"
+    # The other process: a refusal it kept from before, then the notice reaches it.
+    github_app._refuse(key, github_app._generation(key), "suspended", 403)
+    for what, _ in notices:
+        wakeups.forgotten(what)
+    assert key not in github_app._refused
 
 
 def test_a_new_url_takes_the_grant_away_at_once(

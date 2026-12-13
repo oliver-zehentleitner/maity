@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import base64
 import json
+import socket
+import time
 from collections.abc import Iterator
 from dataclasses import replace
 from email import message_from_bytes
@@ -660,6 +662,175 @@ def test_tls_none_with_a_remote_host_from_two_sources_stops_and_never_sends(
     )
     outcome = smtp.send(resolved, mail)
     assert (outcome.ok, outcome.stage) == (False, "tls")
+
+
+def test_a_server_that_sends_one_byte_at_a_time_is_cut_at_the_conversations_deadline(
+    migrated: Engine, smtp_server: list[FakeSmtp]
+) -> None:
+    """Every byte of the greeting arrives well within a step's timeout, the whole of it not
+    within the conversation's: the conversation ends at its deadline, stage `timeout`."""
+    script = Script(greeting="220 " + "x" * 200, greeting_byte_every=0.05)  # about 10 s
+    server = serve(smtp_server, script)
+    hub = local_env(server.port)
+    with migrated.begin() as conn:
+        resolved = settings.resolve(conn, hub.mail, hub.secret_key)
+    mail = headers.message(
+        sender="maity@example.org", sender_name=None, to="a@example.org", subject="s", body="b"
+    )
+    started = time.monotonic()
+    outcome = smtp.send(resolved, mail, timeout=1.0)
+    assert (outcome.ok, outcome.stage) == (False, "timeout")
+    assert time.monotonic() - started < 4.0, "held past its deadline"
+    assert server.record.commands == []
+
+
+BLACK_HOLE = "192.0.2.1"  # TEST-NET-1: these tests' connects to it never complete
+
+
+class _BlackHoles(socket.socket):
+    """A socket whose connect to BLACK_HOLE waits out its whole timeout, as a host that drops
+    every packet does; any other connect is a real one."""
+
+    def connect(self, address: Any) -> None:
+        if address[0] == BLACK_HOLE:
+            time.sleep(self.gettimeout() or 0.0)
+            raise TimeoutError("timed out")
+        super().connect(address)
+
+
+def _resolved_and_mail(migrated: Engine, port: int) -> tuple[Any, Any]:
+    hub = local_env(port)
+    with migrated.begin() as conn:
+        resolved = settings.resolve(conn, hub.mail, hub.secret_key)
+    mail = headers.message(
+        sender="maity@example.org", sender_name=None, to="a@example.org", subject="s", body="b"
+    )
+    return resolved, mail
+
+
+def test_addresses_that_never_answer_share_the_conversations_one_deadline(
+    migrated: Engine, smtp_server: list[FakeSmtp], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The name resolves to two addresses that never answer, then the server's: each connect
+    attempt gets only what is left of the conversation, so the two take its time between them
+    and it ends at its deadline, not after one deadline per address."""
+    server = serve(smtp_server, Script())
+    resolved, mail = _resolved_and_mail(migrated, server.port)
+    live = socket.getaddrinfo("127.0.0.1", server.port, type=socket.SOCK_STREAM)
+    hole = [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (BLACK_HOLE, server.port))]
+    monkeypatch.setattr(socket, "getaddrinfo", lambda *_a, **_k: hole + hole + live)
+    monkeypatch.setattr(socket, "socket", _BlackHoles)
+    started = time.monotonic()
+    outcome = smtp.send(resolved, mail, timeout=1.0)
+    took = time.monotonic() - started
+    assert (outcome.ok, outcome.stage) == (False, "timeout")
+    assert took < 1.6, took
+
+
+class _NoIPv6(socket.socket):
+    """A host without IPv6: opening an AF_INET6 socket fails, as EAFNOSUPPORT does."""
+
+    def __init__(self, family: int = -1, *args: Any, **kwargs: Any) -> None:
+        if family == socket.AF_INET6:
+            raise OSError(97, "Address family not supported by protocol")
+        super().__init__(family, *args, **kwargs)
+
+
+def test_the_hubs_own_ehlo_name_is_looked_up_before_the_conversations_time(
+    migrated: Engine, smtp_server: list[FakeSmtp], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """smtplib looks up the name it gives in EHLO, a lookup a shutdown cannot interrupt. It is
+    made before the conversation's time starts, as the server's name is: a lookup longer than
+    the whole timeout costs the conversation nothing, and the mail is delivered."""
+    server = serve(smtp_server, Script())
+    resolved, mail = _resolved_and_mail(migrated, server.port)
+    looked: list[bool] = []
+
+    def slow_fqdn(*_args: Any) -> str:
+        time.sleep(1.2)
+        looked.append(True)
+        return "mail.example.org"
+
+    monkeypatch.setattr(socket, "getfqdn", slow_fqdn)
+    started = time.monotonic()
+    outcome = smtp.send(resolved, mail, timeout=1.0)
+    took = time.monotonic() - started
+    assert (outcome.ok, outcome.stage) == (True, None)
+    assert looked == [True], "looked up once"
+    assert took < 1.2 + 1.0, took  # the lookup and at most one deadline
+    assert "EHLO" in server.record.commands
+
+
+def test_an_address_family_the_host_cannot_open_moves_on_to_the_next_address(
+    migrated: Engine, smtp_server: list[FakeSmtp], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The name resolves to an IPv6 address first, then the server's IPv4 one, on a host that
+    cannot open IPv6 sockets: the attempt moves on, as `socket.create_connection` does, and
+    the mail is delivered over IPv4."""
+    server = serve(smtp_server, Script())
+    resolved, mail = _resolved_and_mail(migrated, server.port)
+    live = socket.getaddrinfo("127.0.0.1", server.port, type=socket.SOCK_STREAM)
+    six = [(socket.AF_INET6, socket.SOCK_STREAM, 6, "", ("::1", server.port, 0, 0))]
+    monkeypatch.setattr(socket, "getaddrinfo", lambda *_a, **_k: six + live)
+    monkeypatch.setattr(socket, "socket", _NoIPv6)
+    outcome = smtp.send(resolved, mail, timeout=5.0)
+    assert (outcome.ok, outcome.stage) == (True, None)
+    assert server.record.commands[-1] == "QUIT"
+
+
+def test_the_conversations_time_starts_after_the_names_resolution(
+    migrated: Engine, smtp_server: list[FakeSmtp], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """§16.3: the conversation's 20 seconds start at the connection, the name's resolution
+    before it: a resolution that takes longer than the whole timeout leaves it all to the
+    conversation, which delivers."""
+    server = serve(smtp_server, Script())
+    resolved, mail = _resolved_and_mail(migrated, server.port)
+    real = socket.getaddrinfo
+
+    def slow(*args: Any, **kwargs: Any) -> Any:
+        time.sleep(1.2)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(socket, "getaddrinfo", slow)
+    outcome = smtp.send(resolved, mail, timeout=1.0)
+    assert (outcome.ok, outcome.stage) == (True, None)
+
+
+def test_a_reply_to_data_the_deadline_cut_is_no_acceptance(
+    migrated: Engine, smtp_server: list[FakeSmtp]
+) -> None:
+    """The server sends `250` to DATA without its line end and then nothing: the deadline
+    ends the read, and smtplib returns the cut line as a whole reply. The mail is not taken
+    as delivered: stage `timeout`."""
+    server = serve(smtp_server, Script(data_reply="250 2.0.0 queued", data_reply_cut_for=5.0))
+    resolved, mail = _resolved_and_mail(migrated, server.port)
+    started = time.monotonic()
+    outcome = smtp.send(resolved, mail, timeout=1.0)
+    assert (outcome.ok, outcome.stage) == (False, "timeout")
+    assert time.monotonic() - started < 3.0
+
+
+def test_the_deadline_holds_the_socket_object_and_shuts_it() -> None:
+    """No descriptor number and no `fstat`: the deadline holds the socket object, shuts the
+    connection under it at the deadline, and a socket let go of is never shut."""
+    held, peer = socket.socketpair()
+    other, other_peer = socket.socketpair()
+    watch = smtp._Deadline(60)
+    try:
+        watch.hold(held)
+        watch.hold(other)
+        watch.release(other)
+        assert watch._socks == [held] and watch._socks[0] is held
+        watch.expire()
+        peer.settimeout(2)
+        assert peer.recv(16) == b"", "the held connection was shut down"
+        other.sendall(b"still open")
+        assert other_peer.recv(16) == b"still open"
+    finally:
+        watch.end()
+        for sock in (held, peer, other, other_peer):
+            sock.close()
 
 
 def test_a_certificate_for_another_name_is_refused(
