@@ -56,14 +56,19 @@ def test_the_header_name_is_matched_in_any_case() -> None:
     assert net.header_values({"headers": [(b"HOST", b"a"), (b"host", b"b")]}, b"host") == ["a", "b"]
 
 
-def _drive(client: Any, method: str, path: str, lines: list[bytes]) -> tuple[int, str, int]:
-    """The request driven at the hub itself with these Content-Length lines and an empty body:
-    its status, `Maity-Error` and how often the hub asked for the body."""
+def _drive(
+    client: Any, method: str, path: str, lines: list[bytes], chunks: list[bytes] | None = None
+) -> tuple[int, str, int]:
+    """The request driven at the hub itself with these Content-Length lines and a body of
+    `chunks` (an empty one by default): its status, `Maity-Error` and how often the hub asked
+    for the body."""
     asked = [0]
+    body = chunks or [b""]
 
     async def receive() -> dict[str, object]:
         asked[0] += 1
-        return {"type": "http.request", "body": b"", "more_body": False}
+        index = min(asked[0], len(body)) - 1
+        return {"type": "http.request", "body": body[index], "more_body": asked[0] < len(body)}
 
     sent: list[dict[str, Any]] = []
 
@@ -125,3 +130,16 @@ def test_any_other_length_pre_checks_nothing_and_the_capped_read_decides(
     # route answers (here: no caller). Before, a sign, a space or the first of several lines
     # was taken as the number and refused unread.
     assert _drive(owner.client, "PATCH", "/api/v1/me", lines) == (401, "unauthenticated", 1)
+
+
+def test_an_oversized_body_with_a_signed_length_is_refused_once_the_cap_is_reached(
+    owner: flow.Human,
+) -> None:
+    # `+N` is no length now, so nothing is refused before the body: the body is read in 16 KiB
+    # pieces until it passes the 64 KiB cap (the fifth piece), and only then refused with 413.
+    # No piece after that is asked for, and none is refused before the first.
+    piece = b"x" * (16 * 1024)
+    status, code, asked = _drive(
+        owner.client, "PATCH", "/api/v1/me", [b"+" + OVER], chunks=[piece] * 8
+    )
+    assert (status, code, asked) == (413, "payload_too_large", 5)
