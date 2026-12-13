@@ -375,9 +375,12 @@ class _HeldHTTPS(http.client.HTTPSConnection):
         plain = self.sock
         name = self._tunnel_host or self.host  # type: ignore[attr-defined]
         # The connection's own context, made for it alone (`_HTTPSHandler` passes none): its
-        # TLS socket is a `_HeldSSLSocket`.
+        # TLS socket is a `_HeldSSLSocket`, and TLS 1.2 is its floor, stated here rather than
+        # left to the default (a configuration's higher floor is kept).
         context: ssl.SSLContext = self._context  # type: ignore[attr-defined]
         context.sslsocket_class = _HeldSSLSocket
+        if context.minimum_version < ssl.TLSVersion.TLSv1_2:
+            context.minimum_version = ssl.TLSVersion.TLSv1_2
         watch.release(plain)  # handed over to the TLS socket
         try:
             tls = context.wrap_socket(plain, server_hostname=name, do_handshake_on_connect=False)

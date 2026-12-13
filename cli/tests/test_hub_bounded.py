@@ -607,6 +607,7 @@ def tls_pair() -> tuple[hub._HeldSSLSocket, socket.socket]:
     (the handshake deferred), and the other end."""
     near, far = socket.socketpair()
     context = ssl.create_default_context()
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
     context.sslsocket_class = hub._HeldSSLSocket
     tls = context.wrap_socket(near, server_hostname="hub.example", do_handshake_on_connect=False)
     assert isinstance(tls, hub._HeldSSLSocket)
