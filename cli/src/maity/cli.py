@@ -3,24 +3,15 @@
 from __future__ import annotations
 
 import argparse
-import io
 import os
 import re
 import sys
 from collections.abc import Sequence
 from typing import Any
 
-from maity import (
-    clonecheck,
-    gitfacts,
-    hub,
-    onboarding,
-    proc,
-    sign,
-    state,
-)
+from maity import clonecheck, exitmap, hub
 from maity.commands.chats import cmd_chat, cmd_chats, cmd_say
-from maity.commands.common import _by_since, _json_file, _read_text_file, _reason_last, _stdin_text
+from maity.commands.common import _json_file, _read_text_file, _stdin_text
 from maity.commands.join import _newer_identity_note, cmd_resume
 from maity.commands.jourfixe import cmd_jourfixe, cmd_jourfixe_answers, cmd_jourfixe_post
 from maity.commands.memory import cmd_memory, cmd_memory_add, cmd_memory_search
@@ -72,38 +63,13 @@ __all__ = [
     "EXIT_INTERRUPTED",
 ]
 
-STILL_WORKS = "checkpoint, report, unclaim, ask, answer, say, the chat, resume and wait"
+# A released maity_runner calls these two by their old names; the runner in this tree and
+# maity itself call them in exitmap, where they are defined (tsk-j7f8dfd7ehfw).
+_utf8_streams = exitmap.utf8_streams
+_explain = exitmap.explain
 
-
-def _isolated(exc: Exception) -> dict[str, Any] | None:
-    """`details.isolated` of a refusal because a human isolated this agent (§6.2); None for
-    any other error. `{}` when the hub named the reason without the details."""
-    if not isinstance(exc, hub.HubError) or exc.code != "forbidden":
-        return None
-    if exc.details.get("reason") != "isolated":
-        return None
-    isolated = exc.details.get("isolated")
-    return isolated if isinstance(isolated, dict) else {}
-
-
-def _explain(exc: Exception) -> str:
-    """The error line; a refusal because a human paused or isolated this agent says what
-    that means."""
-    isolated = _isolated(exc)
-    if isolated is not None:
-        return (
-            f"refused: you are isolated in this project {_by_since(isolated)}. "
-            f"{onboarding.ISOLATED_STOP}{_reason_last(isolated)}"
-        )
-    if isinstance(exc, hub.HubError) and exc.code == "paused":
-        paused = exc.details.get("paused")
-        paused = paused if isinstance(paused, dict) else {}
-        return (
-            f"refused: you are paused {_by_since(paused)}. You take no new work until the "
-            f"pause is lifted; {STILL_WORKS} still work. Park what you hold, then "
-            f"`maity wait`.{_reason_last(paused)}"
-        )
-    return str(exc)
+# What maity says in one line (exitmap.failure): the errors both mains map, and its commands'.
+_ERRORS: tuple[type[Exception], ...] = (*exitmap.ERRORS, CommandError)
 
 
 def _say_body_after_options(args: argparse.Namespace, extra: list[str]) -> bool:
@@ -201,22 +167,6 @@ def _load_review(path: str | None, stdin_used: bool) -> Any:
     return _json_file(path, "--review-file", object_only=False, stdin_used=stdin_used)
 
 
-def _utf8_streams() -> None:
-    """On Windows a pipe takes the machine's code page, cp1252 and the like: a harness reading
-    maity through a pipe would get an error at the first `…`, and a body on stdin would arrive
-    wrong. The hub and the files maity writes speak UTF-8, and so does this. Output never stops
-    at a character; input in another encoding is refused (`_stdin_text`), never altered."""
-    if sys.platform != "win32":
-        return
-    for stream, errors in (
-        (sys.stdin, "strict"),
-        (sys.stdout, "backslashreplace"),
-        (sys.stderr, "backslashreplace"),
-    ):
-        if isinstance(stream, io.TextIOWrapper):
-            stream.reconfigure(encoding="utf-8", errors=errors)
-
-
 # The commands that print text other members wrote (cards, notes, messages, chats, memory,
 # links, releases, the ticker, jour fixe answers): after any of them succeeds, one line on
 # stderr says what that text is (tsk-ax5wn8f3mjfs). `wait` says DATA_NOTE itself, beside the
@@ -274,7 +224,7 @@ _WAIT_BATCH_REMOVED = (
 
 
 def _main(argv: Sequence[str] | None = None) -> int:
-    _utf8_streams()
+    exitmap.utf8_streams()
     parser = build_parser()
     words = list(sys.argv[1:] if argv is None else argv)
     if _restricted_argv(words):
@@ -286,7 +236,8 @@ def _main(argv: Sequence[str] | None = None) -> int:
         # global option (`maity -- runner …`, `maity --for x runner …`). Nothing runs.
         _err("`maity runner` is taken only as the first argument: nothing may come before `runner`")
         return EXIT_USAGE
-    if args.command == "runner" and isinstance(getattr(args, "rest", None), list):
+    moved = args.command == "runner" and isinstance(getattr(args, "rest", None), list)
+    if moved:
         extra = []  # a moved operator command: its arguments only get the line naming the package
     if extra and getattr(args, "handler", None) in _RESTRICTED_HANDLERS:
         # Never repeated: what is left over may be the restricted text itself (§13).
@@ -312,11 +263,9 @@ def _main(argv: Sequence[str] | None = None) -> int:
     if args.for_target is not None and args.command == "join":
         _err("--for applies to project commands; join is the bridge's own: run it without --for")
         return EXIT_USAGE
-    if args.command == "runner" and sys.platform == "win32":
-        _err(
-            "the runner does not run on Windows: it needs tmux and POSIX OS users. "
-            "Run it inside WSL; every other maity command works here"
-        )
+    if args.command == "runner" and not moved and sys.platform == "win32":
+        # The agents' side is POSIX; a moved command only says where it went, on Windows too.
+        _err(f"{exitmap.RUNNER_ON_WINDOWS}; every other maity command works here")
         return EXIT_REFUSED
     if (
         args.command == "runner"
@@ -346,26 +295,17 @@ def _main(argv: Sequence[str] | None = None) -> int:
         if code == EXIT_OK and handler in _OTHERS_TEXT_HANDLERS:
             _err(OTHERS_TEXT_NOTE)
         return code
-    except (
-        state.StateError,
-        gitfacts.FactsError,
-        hub.HubError,
-        sign.CredentialFormatError,
-        proc.ToolError,
-        CommandError,
-        OSError,
-    ) as exc:
+    except _ERRORS as exc:
         if isinstance(exc, hub.HubError):
             _FAILED_CODE[0] = hub.error_code(exc)
-        until = hub.maintenance_until(exc) if isinstance(exc, hub.HubError) else None
-        if until is not None:
-            _err(f"Maintenance until {until} UTC, try again then")
-            return EXIT_MAINTENANCE
-        _err(_explain(exc))
+        line, code = exitmap.failure(exc)
+        _err(line)
+        if code == EXIT_MAINTENANCE:
+            return code
         newer = _newer_identity_note(exc)
         if newer is not None:
             _err(newer)
-        return EXIT_ISOLATED if _isolated(exc) is not None else EXIT_ERROR
+        return EXIT_ISOLATED if exitmap.isolated(exc) is not None else code
     except runner_commands.Moved as exc:
         _err(str(exc))
         return exc.code

@@ -188,15 +188,20 @@ def test_windows_comes_before_the_placed_session_in_both(
     assert capsys.readouterr() == ("", WINDOWS_RUNNER)
 
 
-@pytest.mark.parametrize(("name", "code"), [("status", 4), ("serve", 4)])
-def test_a_moved_command_on_windows_is_refused_as_the_runner(
+@pytest.mark.parametrize(("name", "code"), [("status", 4), ("serve", 78)])
+def test_a_moved_command_on_windows_names_the_runner_package(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], name: str, code: int
 ) -> None:
-    """`maity runner <moved command>` on Windows: the Windows refusal hides the line that
-    names the maity-runner package, and `serve` exits 4, not 78."""
+    """`maity runner <moved command>` on Windows says where the command went, as anywhere
+    else, and `serve` exits 78 (until tsk-j7f8dfd7ehfw the Windows refusal hid that line and
+    exited 4). In a placed session it is refused as every operator command is."""
     monkeypatch.setattr(sys, "platform", "win32")
     assert cli.main(["runner", name, "--config", "x"]) == code
-    assert capsys.readouterr() == ("", WINDOWS_MAITY)
+    assert capsys.readouterr() == (
+        "",
+        f"maity: `maity runner {name}` moved to the maity-runner package: "
+        f"`pipx install maity-runner`, then `maity-runner {name} …` (docs/runners.md)\n",
+    )
     monkeypatch.setenv("MAITY_PLACEMENT", "plc-0003")
     assert cli.main(["runner", name]) == 4
-    assert capsys.readouterr() == ("", WINDOWS_MAITY)
+    assert capsys.readouterr() == ("", PLACED_MAITY)

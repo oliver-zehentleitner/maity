@@ -124,8 +124,9 @@ def test_the_state_dir_line_fits_the_shell(monkeypatch: pytest.MonkeyPatch) -> N
 def test_the_runner_refuses_on_windows(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """`maity-runner` refuses on Windows before anything runs, and so does maity's own
-    `maity runner` (its agents'-side ops and the line naming the moved commands)."""
+    """`maity-runner` refuses on Windows before anything runs, and so do the agents'-side ops
+    of maity's own `maity runner`. A moved operator command still names the maity-runner
+    package there (tsk-j7f8dfd7ehfw; the exact lines: test_main_errors.py)."""
     from maity_runner import cli as runner_cli
 
     from maity import cli
@@ -134,8 +135,10 @@ def test_the_runner_refuses_on_windows(
     monkeypatch.setattr(sys, "platform", "win32")
     assert runner_cli.main(["check"]) == session_module.EXIT_REFUSED
     assert "WSL" in capsys.readouterr().err
-    assert cli.main(["runner", "check"]) == session_module.EXIT_REFUSED
+    assert cli.main(["runner", "trust", "/h", "/c"]) == session_module.EXIT_REFUSED
     assert "WSL" in capsys.readouterr().err
+    assert cli.main(["runner", "check"]) == session_module.EXIT_REFUSED
+    assert "moved to the maity-runner package" in capsys.readouterr().err
 
 
 windows = pytest.mark.skipif(sys.platform != "win32", reason="real access lists")
@@ -241,14 +244,14 @@ def test_the_example_line_fits_the_shell(monkeypatch: pytest.MonkeyPatch) -> Non
 
 def test_a_pipe_on_windows_speaks_utf8(monkeypatch: pytest.MonkeyPatch) -> None:
     """Under cp1252 the first `…` of a text raises, and a body on stdin arrives wrong."""
-    from maity import cli
+    from maity import exitmap
 
     out = io.TextIOWrapper(io.BytesIO(), encoding="cp1252")
     given = io.TextIOWrapper(io.BytesIO("ä…".encode()), encoding="cp1252")
     monkeypatch.setattr(sys, "stdout", out)
     monkeypatch.setattr(sys, "stdin", given)
     monkeypatch.setattr(sys, "platform", "win32")
-    cli._utf8_streams()
+    exitmap.utf8_streams()
     assert given.read() == "ä…"
     out.write("…")
     out.flush()
@@ -266,13 +269,13 @@ def test_maity_files_is_private(tmp_path: Path, monkeypatch: pytest.MonkeyPatch)
 def test_stdin_in_another_encoding_is_refused_not_altered(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from maity import cli
+    from maity import exitmap
     from maity import session as session_module
     from maity.commands import common as common_module
 
     monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO("Grüße".encode("cp1252"))))
     monkeypatch.setattr(sys, "platform", "win32")
-    cli._utf8_streams()
+    exitmap.utf8_streams()
     with pytest.raises(session_module.UsageError, match="stdin is not UTF-8"):
         common_module._stdin_text()
 
