@@ -294,10 +294,10 @@ def profile_owner(conn: Connection, placement: Any) -> str:
     if agent_id is None:
         creator: str = placement.created_by
         return creator
-    owner: str = conn.execute(
-        select(t.agent_profile.c.owner_id).where(t.agent_profile.c.id == agent_id)
-    ).scalar_one()
-    return owner
+    # agent_owners -> public_projects -> ... -> deps -> runner_revoke: a module-level import cycles
+    from maity_hub import agent_owners
+
+    return agent_owners.require_owner(conn, agent_id)
 
 
 def _runner(conn: Connection, runner_id: str) -> Any:
