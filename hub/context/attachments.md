@@ -286,6 +286,14 @@ can give, and before, the pass stopped there and never reached the blobs after i
 the folder first also skips one the hub cannot read (`lost+found` on an ext4 volume, owned
 by root), whose listing failed the pass under `local`, and costs one query a pass instead of
 a lookup and a lock for each of its blobs.
+Both the tombstoned bytes and the strays are found from the store's listing: its keys are
+read against their rows 500 at a time in one unlocked SELECT (`ROWS_PER_LOOK`). A key whose
+row is live is kept, a tombstone's bytes go without a lock as before, and only a key without
+a row is asked its age and looked at under the lock. Keeping a key on that read is safe, it
+removes nothing; a row deleted after it leaves its blob to the next pass. Until 2026-12-13
+the pass read every tombstoned row ever and asked the store about each, and took a
+transaction and the lock for every old blob, rows or not: a cost that grew with every
+attachment ever stored (card tsk-29gg66b9ep80).
 
 **Reason:** the write order of the contract leaves exactly one kind of
 leftover, a blob without a row, and every clean-up that cannot run in the
@@ -297,6 +305,12 @@ one rule removes all of them.
   and a failed delete there would have to fail the removal or be forgotten.
 - No grace: the sweep could delete the bytes of an upload a moment before it
   commits.
+- Bounding the tombstone pass by `deleted_at` or by a column that records the
+  bytes as gone: a window drops the retry of a removal that keeps failing, and a
+  column is a migration; the listing already holds exactly the bytes still there.
+- The age of an `s3` blob from the listing's LastModified instead of a HEAD: once
+  only a key without a row is asked, few are, and the HEAD's own `Date` keeps the
+  one-clock rule of 7dcd4850.
 
 ## An owner outside the project reads a group chat's attachments through a stand-in row
 
