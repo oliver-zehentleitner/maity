@@ -15,6 +15,7 @@ from collections import OrderedDict
 from collections.abc import Callable, Iterator
 from types import SimpleNamespace
 from typing import Any
+from unittest import mock
 
 import pytest
 import sqlalchemy
@@ -455,6 +456,25 @@ def test_a_database_that_is_down_costs_the_sharing_never_a_forge_read(
     assert "the shared forge budget could not be written (OperationalError)" in caplog.text
     assert "the probe's source could not be stored" in caplog.text
     assert forge_access.probe_via("p-down", "https://github.com/acme/widget", None, True) == "app"
+
+
+def test_a_fault_that_is_no_database_outage_is_raised_not_logged_as_one(
+    down: Engine, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Only an outage is caught (`shared_budget.DOWN`): a fault of the code around the statement
+    reaches the caller instead of a warning that the sharing is down."""
+    fault = RuntimeError("a fault of the statement, not of the database")
+    access = forge_access.ForgeAccess(down, None, None)
+    with mock.patch.object(down, "begin", side_effect=fault), caplog.at_level(logging.WARNING):
+        with pytest.raises(RuntimeError):
+            shared_budget.read("a-source")
+        with pytest.raises(RuntimeError):
+            shared_budget.repair("a-source", 0.0, 0.0)
+        with pytest.raises(RuntimeError):
+            shared_budget.write("a-source", 5000, 10, None, 0.0)
+        with pytest.raises(RuntimeError):
+            access._note_via("p-fault", "app")
+    assert "could not be" not in caplog.text
 
 
 # --- the key domains of a token and of an App are disjoint ------------------------------------

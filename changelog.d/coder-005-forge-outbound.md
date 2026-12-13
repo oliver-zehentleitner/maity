@@ -9,8 +9,8 @@
 - hub: forge and outbound clean-up, behaviour unchanged: the forge reads always pass `raw_cap`
   on (the compatibility path for old test fakes is gone); one `errors.require_secret_key` for the
   `409 secret_key_missing` of the forge token, the webhook secret and the second factor; one
-  `net.header_values` reads request headers for the webhook, the client address and the join
-  host; `forge_webhook.matches` returns the slug it matched; two unused parameters are dropped
+  `net.header_values` reads request headers for the webhook and the client address (the join
+  host keeps its own exact match on the lower-case `host` line); `forge_webhook.matches` returns the slug it matched; two unused parameters are dropped
   (tsk-1mkd2n9x3phr).
 - hub: the capped reader checks each chunk before keeping it, so the body it holds never
   passes the route's cap; a body over the cap is refused with the same `413 payload_too_large`
