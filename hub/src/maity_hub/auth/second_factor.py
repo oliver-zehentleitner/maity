@@ -19,7 +19,7 @@ from typing import Any
 
 from sqlalchemy import Connection, delete, false, func, insert, or_, select, true, update
 
-from maity_hub import admin, clock, secretbox, write_guard
+from maity_hub import admin, clock, handles, secretbox, write_guard
 from maity_hub import tables as t
 from maity_hub.auth import mail_factor, passwords, sessions, totp
 from maity_hub.auth.caller import Caller, account_status_of, session_expires_at
@@ -516,7 +516,7 @@ def check(
                 conn,
                 human_id,
                 "recovery_code_used",
-                _handle(conn, human_id),
+                handles.of_human_required(conn, human_id),
                 recovery_codes_left=recovery_codes_left(conn, human_id),
             )
             return "recovery_code"
@@ -957,7 +957,7 @@ def confirm(conn: Connection, hub: Settings, caller: Caller, code: str) -> dict[
             .where(t.human_session.c.id_hash == row.id_hash)
             .values(second_factor_at=now, state="full")
         )
-    changed(conn, human_id, "enrolled", _handle(conn, human_id))
+    changed(conn, human_id, "enrolled", handles.of_human_required(conn, human_id))
     return {"recovery_codes": codes, "completion": completion}
 
 
@@ -971,7 +971,7 @@ def regenerate(conn: Connection, hub: Settings, caller: Caller) -> list[str]:
         raise ApiError(409, "conflict", "no second factor is enrolled")
     codes = _new_recovery_codes(conn, key, human_id)
     _move_generation(conn, human_id)
-    changed(conn, human_id, "recovery_codes", _handle(conn, human_id))
+    changed(conn, human_id, "recovery_codes", handles.of_human_required(conn, human_id))
     return codes
 
 
@@ -996,7 +996,7 @@ def disable(conn: Connection, hub: Settings, caller: Caller) -> None:
         & (t.human_session.c.id_hash != caller.human_session),
         "second_factor_disabled",
     )
-    changed(conn, human_id, "disabled", _handle(conn, human_id))
+    changed(conn, human_id, "disabled", handles.of_human_required(conn, human_id))
 
 
 def remove(conn: Connection, human_id: str, *, reset: bool = False) -> None:
@@ -1053,10 +1053,6 @@ def _move_generation(conn: Connection, human_id: str) -> None:
         .where(t.second_factor.c.human_id == human_id)
         .values(generation=t.second_factor.c.generation + 1)
     )
-
-
-def _handle(conn: Connection, human_id: str) -> str:
-    return str(conn.execute(select(t.human.c.handle).where(t.human.c.id == human_id)).scalar_one())
 
 
 # --- telling the human -------------------------------------------------------------------

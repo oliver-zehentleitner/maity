@@ -15,7 +15,16 @@ from typing import Any, NamedTuple
 
 from sqlalchemy import Connection, Update, case, func, select, update
 
-from maity_hub import cards, clock, group_chats, longpoll, placements, restricted, takeovers
+from maity_hub import (
+    cards,
+    clock,
+    group_chats,
+    handles,
+    longpoll,
+    placements,
+    restricted,
+    takeovers,
+)
 from maity_hub import tables as t
 from maity_hub.errors import ApiError
 from maity_hub.events import Actor, emit, lock_project, newest_seq, on_commit
@@ -174,14 +183,8 @@ def tell_owner(
     from maity_hub import namespace
     from maity_hub.routes.requests import file_hub_notice
 
-    handle = conn.execute(
-        select(t.agent_profile.c.handle).where(t.agent_profile.c.id == target.agent_id)
-    ).scalar_one()
-    who = (
-        "the hub"
-        if human_id == BY_HUB
-        else conn.execute(select(t.human.c.handle).where(t.human.c.id == human_id)).scalar_one()
-    )
+    handle = handles.of_agent_required(conn, target.agent_id)
+    who = "the hub" if human_id == BY_HUB else handles.of_human_required(conn, human_id)
     summary = "\n".join(
         [f"Project: `{namespace.full_name(conn, project)}`.", *lines, f"By: `{who}`."]
     )

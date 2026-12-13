@@ -693,10 +693,10 @@ one clear message.
 **Id:** 05aad1ed-238a-4066-99a8-9efeadf47425
 **Type:** decision
 **Type:** constraint
-**Status:** active
+**Status:** needs-review
 **Evidence:** inferred
 **Source:** CLI hardening card from the security rounds, 2026-12-06, modelled on the hub's own outbound reads
-**Revisit when:** the CLI moves off `urllib`/`http.client`, the hub sends a JSON answer near 32 MiB, or the status line and headers need the same bound
+**Revisit when:** the CLI moves off `urllib`/`http.client`, the hub sends a JSON answer near 32 MiB, or the status line and headers need the same bound — the last triggered 2026-12-13 by card tsk-pfraffsdrnpb: the whole call is now under one deadline (1b8cfce5); the constraint below no longer holds, the body's bound and caps are unchanged; since card tsk-fz0e01t64dqp `read_body` starts no watchdog of its own, the exchange's one timer bounds the framing loops (1b8cfce5)
 
 `hub.read_body` reads every answer body the CLI takes from the hub (a
 signed call, a download, `get_text`, the join and pairing exchanges, an
@@ -732,6 +732,117 @@ deadline is checked between reads only.
   two such reads and keep the socket's last timeout for every line.
 
 Alternatives for the header phase: unknown.
+
+## A call to the hub keeps one deadline from the connection to its last byte
+
+**Id:** 1b8cfce5-e66d-4a0b-bc5e-b99a066c80c6
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-pfraffsdrnpb, item 6 (2026-12-13), modelled on the hub's `outbound._Watch` as the coordinator asked; card tsk-fz0e01t64dqp (2026-12-13), the socket lifecycle and one active timer per exchange as the lead ordered, after the review of the earlier pull request; `cli/tests/test_hub_bounded.py` (`test_a_peer_that_sends_its_head_one_byte_at_a_time_ends_at_the_timeout`, `test_endless_chunked_trailers_end_at_the_timeout`, `test_a_body_the_call_s_deadline_cut_at_its_eof_is_no_answer`, `test_a_trailer_loop_the_deadline_ended_at_its_eof_is_no_answer`, `test_a_refusal_s_head_the_deadline_cut_is_no_answer`, `test_addresses_that_never_answer_share_the_call_s_one_deadline`, `test_an_ipv6_address_without_ipv6_moves_on_to_ipv4`, `test_a_socket_is_let_go_of_before_its_real_close_and_a_late_timer_shuts_nothing`, `test_one_timer_per_exchange`, `test_a_tls_socket_the_deadline_shut_raises_no_value_error`, `test_the_deadline_holds_even_where_a_shut_wakes_no_read`, `test_every_read_and_write_of_a_held_socket_keeps_to_the_deadline`, `test_the_deadline_code_uses_no_descriptor_numbers`, `test_an_https_call_whose_handshake_never_ends_ends_at_the_timeout`)
+**Revisit when:** the CLI moves off `urllib`/`http.client`; `http.client` stops creating its connection through `HTTPConnection._create_connection`; CPython stops funnelling every real close of a socket through `socket._real_close` (relied on as CPython 3.11 to 3.13 do it; the tests run it on 3.13 here and CI on 3.11 and 3.13; 3.14 and 3.15 not checked), `ssl` stops making its socket through `SSLContext.sslsocket_class`, or `socket.SocketIO` stops reading through `recv_into`
+**See:** credentials.md#a-hub-read-keeps-to-the-calls-timeout-as-a-whole-and-to-a-byte-cap — 05aad1ed-238a-4066-99a8-9efeadf47425 — as of 2026-12-13
+
+Every call to the hub (`Client._send`, `get_text`, `_exchange`) runs inside
+`hub._deadline(end)`: a `_CallDeadline` with one timer that shuts the connection at `end`.
+`end` is fixed once per call; each exchange (an attempt: a signed call's one retry after
+`timestamp_skew` or `nonce_reused` is a second) runs in its own `_deadline(end)`, so one
+timer is active per exchange, all against the call's one deadline. `opener()` builds `urllib`
+with connection classes of maity's own (`_HeldHTTP`, `_HeldHTTPS`) whose
+`_create_connection` is `_held_connection`: the name is resolved once per exchange, inside
+the deadline, so the time it takes counts against what is left, though it cannot be
+interrupted (below); then each address is tried in turn with only what is left of the call; its
+socket is made inside the attempt, so a family the host cannot open (no IPv6) moves on to
+the next address, as the hub's `smtp._connect` does, and the last error is the one raised;
+at the deadline, or with no time left, no further attempt is made. `_HeldHTTPS.connect`
+wraps TLS with the handshake deferred until the TLS socket is held.
+
+The socket lifecycle: the deadline holds socket objects of two classes of maity's own,
+`_HeldSocket` (made by `_held_connection`) and `_HeldSSLSocket` (made by the connection's
+own TLS context through `sslsocket_class`). Each overrides `_real_close`, through which
+CPython makes every real close of a socket: `socket.close` once the last `makefile` reader
+is gone (so also the close `http.client` makes at an answer's last byte or terminal chunk
+under `Connection: close`, `HTTPResponse.close`, and a failed attempt's close), and
+`SSLSocket`'s own. The override lets go of the socket under the deadline's lock first, the
+lock the timer shuts under, so the timer never shuts a socket being closed or closed,
+whoever closes it. `read_body` starts no timer of its own. Each read and write on a held
+socket (`recv`, `recv_into`, `send`, `sendall`, and TLS `read` and `write`) also gets only
+what is left of the call as its timeout, and none once the deadline passed by the call's
+clock or the timer (`_keep_to`). So a test that moves `time.monotonic` past a call's
+timeout moves it only once the answer is in (the `answered` fixture, keyed off the
+refusal the client built), not on `fake.seen`, which the fake hub fills before it writes
+the answer: moved mid-answer, the deadline rightly cuts it. The TLS socket is shut through the plain
+socket's shutdown, never `SSLSocket.shutdown`, which drops the TLS object the reading
+thread is using.
+
+`expired` is the one state the call asks: what the shutdown breaks off is a
+`TimeoutError`, and so is a read that returned normally after it (a trailer loop or a body
+at its EOF; `read_body` and `_deadline` ask after the body is read, before the deadline
+ends and the answer is closed), a JSON body it cut (the `ValueError` mapped), and a head it
+cut (`_answered`: `http.client` takes an EOF for the headers' end, so a status counts only
+when its head came whole before the deadline). All count as no answer (`unreached`,
+`network`), which `wait`'s retry reads as such. A refusal whose head came whole is read,
+its envelope within the same deadline, as the hub's answer, and closed however that read
+ends. The body keeps `read_body`'s own steps and caps (32 MiB, 64 KiB for an error envelope
+and a credential).
+
+**Changed after the review of the earlier pull request (tsk-fz0e01t64dqp):** the deadline
+and `read_body`'s watchdog were two timers on one socket, so which one shut it first was a
+race and `test_endless_chunked_trailers_end_at_the_timeout` passed or failed by scheduling;
+the watchdog shut a TLS socket through `SSLSocket.shutdown`, whose next read raised a
+ValueError that escaped. Under `Connection: close` the socket stayed held while the answer's
+reader had it, and `http.client` really closed it at the body's end, inside the call, with
+the timer still able to shut it. Each address's socket was made outside its attempt, so a
+host without IPv6 failed on an IPv6 address instead of moving on, and a head the deadline
+cut passed as the hub's status. `cli-windows` failed
+`test_a_peer_that_sends_its_head_one_byte_at_a_time_ends_at_the_timeout` in call, exchange
+and get_text at about 4.9 s each, the whole trickled head; the same 4.9 s comes on Linux
+when the timer's shutdown is made to do nothing and the per-read time is taken out
+(`test_the_deadline_holds_even_where_a_shut_wakes_no_read`), so the reads now keep to the
+deadline themselves rather than rely on how the system wakes a read on a socket shut under
+it; checked on Linux only, Windows by CI.
+
+**Changed after the review of #2642:** `test_endless_chunked_trailers_end_at_the_timeout`
+failed on the reviewer's machine and passed on the coder's: the call's deadline and
+`read_body`'s watchdog fire at the same instant, and when the call's shut the socket first,
+`http.client`'s trailer loop ended at an EOF and returned the answer as whole, since only
+an exception was checked against the deadline. Which timer wins is a race, so the test
+depended on scheduling (that pull request's own fix still had two timers; the trailer and
+body cuts are now tested deterministically by
+`test_a_trailer_loop_the_deadline_ended_at_its_eof_is_no_answer` and
+`test_a_body_the_call_s_deadline_cut_at_its_eof_is_no_answer`); a body read to its EOF that the deadline cut was returned as the text,
+or as "invalid JSON" with `unreached` false. The deadline also held the descriptor's number
+and inode, checked the inode, then shut the number: two steps, while the number could be
+closed and reused in between, and on Windows `os.fstat` has no descriptor to read, so the
+check failed, was suppressed, and the deadline did nothing there (`cli-windows` showed it).
+`socket.create_connection` gave each resolved address the full time left, and the socket
+was held only once one connected.
+
+**Reason:** the status line and the headers came inside `urllib`'s `open`, where a socket's
+timeout bounds one read only, so a peer that sent its head a byte at a time held the call
+for as long as it liked. `http.client` bounds their size (line length, header count), not
+their time.
+
+**Rejected alternatives:**
+- A watchdog started after `open` returns (as `read_body` had): the head is read before.
+- Holding the plain socket through the TLS wrap: the wrap takes its descriptor, so the plain
+  object can no longer be shut during the handshake; the TLS object, held before it, can.
+- Holding the descriptor's number, or a duplicate of it: the number can be closed and given
+  to another connection between a check and the shutdown, Windows hands out socket handles,
+  not descriptors, and a duplicate keeps a closed connection open.
+- A duplicate socket (`sock.dup()`) the timer would own alone, as the card first suggested:
+  the lead's order keeps the deadline free of descriptors and duplicates (the guard in
+  `test_the_deadline_code_uses_no_descriptor_numbers`), since Windows socket handles are no
+  C runtime descriptors; ownership comes from letting go under the lock at the real close.
+- Two timers (the call's and one per body read), even each correct alone: on one socket,
+  which shuts first is a race, and each one's outcome must then be handled twice.
+- The per-read time alone, without the timer: it reaches only the reads and writes that
+  pass through the read and write methods of maity's own socket classes; the timer also ends
+  one that does not, for one active timer per exchange.
+
+Accepted: the name's resolution cannot be interrupted, so a resolver that hangs holds the
+call past its deadline (`getaddrinfo` has no timeout of its own); its time counts against
+the call, and once it returns with nothing left no address is tried.
 
 ## The hub URL from an exchange may only be the given host or its direct parent
 

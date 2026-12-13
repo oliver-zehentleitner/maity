@@ -22,7 +22,15 @@ from typing import Any
 
 from sqlalchemy import Connection, select
 
-from maity_hub import agent_owners, cross_owner, foreign_agent, line, project_roles, proposals
+from maity_hub import (
+    agent_owners,
+    cross_owner,
+    foreign_agent,
+    handles,
+    line,
+    project_roles,
+    proposals,
+)
 from maity_hub import tables as t
 from maity_hub.access import Membership
 from maity_hub.auth.caller import Caller
@@ -161,20 +169,13 @@ def needs_consent(
     return bool((sensitive and touches) or (cover_seat and "availability_policy" in values))
 
 
-def _handle(conn: Connection, target: Any) -> str:
-    handle: str = conn.execute(
-        select(t.agent_profile.c.handle).where(t.agent_profile.c.id == target.agent_id)
-    ).scalar_one()
-    return handle
-
-
 def propose(
     conn: Connection, mine: Membership, caller: Caller, target: Any, change: dict[str, Any]
 ) -> str:
     """File the consent request to the owner that applies `change` on its go."""
     from maity_hub.routes.requests import file_consent
 
-    handle = _handle(conn, target)
+    handle = handles.of_agent_required(conn, target.agent_id)
     if change["action"] == "remove":
         title = f"Remove {handle}"
     elif {"trust", "role"} & change.get("values", {}).keys():
