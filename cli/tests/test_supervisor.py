@@ -908,7 +908,7 @@ def joining(
             state.save_state(place.credential.parent, {"member_id": "agt-3"})
         return result
 
-    monkeypatch.setattr(supervisor, "run_join", fake)
+    monkeypatch.setattr(join, "run_join", fake)
     return calls
 
 
@@ -1683,7 +1683,7 @@ def test_a_rejoin_removes_the_old_credential_first(
         place_.credential.write_text("mty1.crd-new.y")
         return True, None
 
-    monkeypatch.setattr(supervisor, "run_join", fake)
+    monkeypatch.setattr(join, "run_join", fake)
     sup.update([placement(rejoin=True)])
     settle(sup)
     assert seen == [False] and place.credential.read_text() == "mty1.crd-new.y"

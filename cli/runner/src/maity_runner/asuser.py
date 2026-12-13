@@ -436,6 +436,15 @@ class AsUser:
         if self.run(["rm", "-rf", "--", str(path)]).returncode != 0:
             raise OSError(f"cannot remove {path} on the agents' side")
 
+    def remove_file(self, path: Path) -> bool:
+        """`rm -f` on the agents' side; whether the file is gone (or was never there). A
+        removal there that answers non-zero leaves it and returns False. On the runner's own
+        side a missing file is fine, and any other OSError of the unlink goes to the caller."""
+        if not self.direct:  # through sudo, or on the ssh host
+            return self.run(["rm", "-f", "--", str(path)]).returncode == 0
+        path.unlink(missing_ok=True)
+        return True
+
     def scratch(self, op: str, under: Path, path: Path) -> dict[str, Any]:
         """A placement's scratch made, measured or removed on the agents' side (scratchop),
         every directory from `under` (the workspaces root) opened without following a link.

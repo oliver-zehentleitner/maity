@@ -41,6 +41,7 @@ from . import (
     capabilities,
     codexd,
     config,
+    join,
     keeper,
     scratch,
     skills,
@@ -59,7 +60,6 @@ from .join import (
     _code_or_dash,
     join_detail,
     refusal_line,
-    run_join,
 )
 from .private import MAITY_HOME_STATE as MAITY_HOME_STATE
 from .private import MAITY_OUTSIDE_HARNESSES as MAITY_OUTSIDE_HARNESSES
@@ -432,6 +432,41 @@ class Record:
         self.run = self.activity_at = self.activity_read_at = None
         self.run_next = self.run_next_at = None
         self.waits = 0
+
+    def new_generation(self, generation: int) -> None:
+        """A new generation where the placement is stepped (`_step`): its counts, its state,
+        its activity and everything the watch counted or found start over."""
+        self.generation, self.restarts, self.crashes, self.retry_at = generation, 0, [], None
+        self.hung_exits, self.resume, self.sessions = [], False, 0
+        self.forget_activity()
+        self.state = self.reason = self.detail = None
+        self.waiting = None
+        self.exit_code = None
+        self.limits_unknown = 0
+        # The watch counts over again, and nothing it found is the new generation's.
+        self.watch_restarts, self.watch_end, self.watch_verdict = [], None, None
+        self.watch_looked_at = self.watch_episode = self.watch_acted_at = None
+        self.watch_seen, self.finding = None, None
+        self.exit_before = None
+
+    def new_generation_counts_only(self, generation: int) -> None:
+        """A new generation for a placement whose target the runner does not know (`_place`),
+        just before it is entered as `failed`/`harness_refused`. It resets `generation`,
+        `restarts`, `crashes`, `sessions` and `finding`, and nothing else.
+
+        Every other field is kept as the old generation left it. Of what `new_generation`
+        resets, that is `retry_at`, `hung_exits`, `resume`, `limits_unknown`, `exit_code`,
+        `waiting`, `exit_before`, the activity fields (`activity_at`, `activity_read_at`,
+        `waits`, and `run`, `run_next`, `run_next_at` until `enter` clears them) and all watch
+        fields (`watch_restarts`, `watch_end`, `watch_verdict`, `watch_looked_at`,
+        `watch_episode`, `watch_acted_at`, `watch_seen`); `state`, `reason` and `detail` are
+        left to the `enter` that follows. `target` is kept as well. This is today's behaviour,
+        pinned by the tests
+        (test_supervisor_twice.py), not a design; the open card tsk-kfya5xadmn3p tracks the
+        proposed change."""
+        self.generation, self.restarts, self.crashes = generation, 0, []
+        self.sessions = 0  # the failure report is the new generation's (§15.7)
+        self.finding = None  # a finding belongs to its generation
 
     def waiting_taken(self) -> bool:
         """Whether the last report the hub settled (took, or refused for good) said `run:
@@ -1118,13 +1153,9 @@ class Supervisor:
         # is checked first and wins over the watch's (the lead's ruling, Codex A1940):
         # `failed`/`crash_loop`, with the finding.
         backend.kill(session.name)
-        rec.limits_unknown = 0  # a plain exit ends a row of limits, as in `_exited`
         policy, code = self.cfg.limits.restart, session.exit_status
-        started = rec.started_at if rec.started_at is not None else now - policy.quick_exit
-        decision = restart.on_exit(policy, rec.crashes, started, now, self.rand)
+        decision = self._restart_or_fail(rec, code, now)  # a plain exit, as in `_exited`
         if decision.crash_loop:
-            rec.enter(now, "failed", "crash_loop", exit_code=code, crashes=decision.crashes,
-                      retry_at=None)  # fmt: skip
             said = f"{what}: crash loop after {len(decision.crashes)} quick exits"
             return self._file(pid, rec, verdict, said)
         if not allowed:
@@ -1652,9 +1683,7 @@ class Supervisor:
         if where not in self.targets:
             record = self.records.setdefault(p["id"], Record(generation=p["generation"], since=now))
             if record.generation != p["generation"]:
-                record.generation, record.restarts, record.crashes = p["generation"], 0, []
-                record.sessions = 0  # the failure report is the new generation's (§15.7)
-                record.finding = None  # a finding belongs to its generation
+                record.new_generation_counts_only(p["generation"])
             record.reports_sessions = "fresh_session" in p
             record.enter(now, "failed", "harness_refused", detail="target_unknown")
             return
@@ -1734,18 +1763,7 @@ class Supervisor:
         rec.reports_finding = watch.takes_finding(p)
         rec.reports_health = "health" in p
         if rec.generation != generation:
-            rec.generation, rec.restarts, rec.crashes, rec.retry_at = generation, 0, [], None
-            rec.hung_exits, rec.resume, rec.sessions = [], False, 0
-            rec.forget_activity()
-            rec.state = rec.reason = rec.detail = None
-            rec.waiting = None
-            rec.exit_code = None
-            rec.limits_unknown = 0
-            # The watch counts over again, and nothing it found is the new generation's.
-            rec.watch_restarts, rec.watch_end, rec.watch_verdict = [], None, None
-            rec.watch_looked_at = rec.watch_episode = rec.watch_acted_at = None
-            rec.watch_seen, rec.finding = None, None
-            rec.exit_before = None
+            rec.new_generation(generation)
 
         if p.get("desired") == "stopped":
             rec.watch_verdict = rec.watch_end = None  # a stop wins over a reaction to come
@@ -1905,12 +1923,6 @@ class Supervisor:
             if self._watch_ended(rec, now, code, resting):
                 return
             # A restart end whose agent is resting now: handled as any other exit below.
-        # An adopted session's start is unknown: its exit is not counted as a quick one.
-        started = (
-            rec.started_at
-            if rec.started_at is not None
-            else now - self.cfg.limits.restart.quick_exit
-        )
         if code == loop.EXIT_REVOKED:
             rec.enter(now, "failed", "agent_credential_revoked", exit_code=code, retry_at=None)
             return
@@ -1926,11 +1938,8 @@ class Supervisor:
         if code in (loop.EXIT_RATE_LIMITED, loop.EXIT_RATE_LIMITED_AFTER_CLEAN):
             self._limit_exit(rec, code, now, target)
             return
-        rec.limits_unknown = 0
-        decision = restart.on_exit(self.cfg.limits.restart, rec.crashes, started, now, self.rand)
+        decision = self._restart_or_fail(rec, code, now)
         if decision.crash_loop:
-            rec.enter(now, "failed", "crash_loop", exit_code=code, crashes=decision.crashes,
-                      retry_at=None)  # fmt: skip
             said = f"crash loop after {len(decision.crashes)} quick exits"
             if pid is not None:
                 self.note(pid, said)
@@ -1939,6 +1948,20 @@ class Supervisor:
         else:
             rec.enter(now, "exited", exit_code=code, crashes=decision.crashes,
                       retry_at=decision.retry_at)  # fmt: skip
+
+    def _restart_or_fail(self, rec: Record, code: int | None, now: float) -> restart.Decision:
+        """A plain exit under the restart policy (`_exited`, and `_react` for a session the
+        watch found gone): it ends a row of limits, and a crash loop enters `failed`/
+        `crash_loop`. The caller logs it, and enters the exit that is no crash loop."""
+        rec.limits_unknown = 0
+        policy = self.cfg.limits.restart
+        # An adopted session's start is unknown: its exit is not counted as a quick one.
+        started = rec.started_at if rec.started_at is not None else now - policy.quick_exit
+        decision = restart.on_exit(policy, rec.crashes, started, now, self.rand)
+        if decision.crash_loop:
+            rec.enter(now, "failed", "crash_loop", exit_code=code, crashes=decision.crashes,
+                      retry_at=None)  # fmt: skip
+        return decision
 
     def _folder_prompt(self, rec: Record, session: Session, backend: Tmux, now: float) -> None:
         """Codex asks at an interactive start about a folder it is told not to trust (the
@@ -2174,10 +2197,7 @@ class Supervisor:
     def _clear_agent_file(path: Path, target: Target) -> bool:
         """Remove a file the loop leaves on the agents' side; whether it is gone (or was never
         there). A removal there that answers non-zero leaves it, and says so."""
-        if not target.as_user.direct:  # through sudo, or on the ssh host
-            return target.as_user.run(["rm", "-f", "--", str(path)]).returncode == 0
-        path.unlink(missing_ok=True)
-        return True
+        return target.as_user.remove_file(path)
 
     def _limit_exit_code(self, pid: str, target: Target) -> int | None:
         """The harness's exit code from the loop's `limit.json`, nothing but a plain exit code
@@ -2283,10 +2303,7 @@ class Supervisor:
         if harness.id == "codex" and not on:
             # The grant parts Codex starts without are left out only for its sandbox to take
             # their place; without it, a grant that asked for them refuses the start.
-            repository = config.normalise_repository(p["workspace"].get("repository") or "")
-            if adapters.codex_left_out(
-                self.cfg.repositories.get(repository, config.RepositoryGrant())
-            ):
+            if adapters.codex_left_out(self._grant(p)):
                 return ("harness_refused", None)
         if on and harness.id == "claude-code":
             # The sandboxed session relies on the runner's hook; settings that switch hooks
@@ -2309,6 +2326,12 @@ class Supervisor:
                 self.log(capabilities.claude_seccomp_line(seccomp))
                 return ("harness_refused", None)
         return None
+
+    def _grant(self, p: dict[str, Any]) -> config.RepositoryGrant:
+        """The operator's grant for the placement's repository, an empty one where it names
+        none."""
+        repository = config.normalise_repository(p["workspace"].get("repository") or "")
+        return self.cfg.repositories.get(repository, config.RepositoryGrant())
 
     def _probe_warning(self, target: Target, view: GateView, name: str) -> None:
         """A sandboxed Claude Code start on Linux whose installed version is not the one
@@ -2407,8 +2430,7 @@ class Supervisor:
             self._probe_warning(target, view, name)
         if harness.id == "codex":  # starts without what it cannot enforce, said at each start
             repository = config.normalise_repository(p["workspace"].get("repository") or "")
-            grant = self.cfg.repositories.get(repository, config.RepositoryGrant())
-            for part in adapters.codex_left_out(grant):
+            for part in adapters.codex_left_out(self._grant(p)):
                 self.log(f"{name}: repositories.{repository}: {part}")
         as_user = target.as_user
         agent = p.get("agent") or {}
@@ -2803,11 +2825,8 @@ class Supervisor:
         assert self.client is not None  # noqa: S101 - _launch checks it
         target = target or self.targets[self._default_target()]
         as_user = target.as_user
-        if rejoin:  # only a rejoin removes a credential
-            if not as_user.direct:
-                as_user.run(["rm", "-f", "--", str(place.credential)])
-            else:
-                place.credential.unlink(missing_ok=True)
+        if rejoin:  # only a rejoin removes a credential; a failed removal goes on unsaid
+            self._clear_agent_file(place.credential, target)
         try:
             pickup = self.client.call(
                 "POST",
@@ -2828,7 +2847,9 @@ class Supervisor:
         url, code = pickup.get("join_url"), pickup.get("code")
         if not isinstance(url, str) or not isinstance(code, str):
             raise workspace.Refused("join_failed")
-        joined, why = run_join(place, url, code, self.cfg.state_dir, as_user, target.agent_path)
+        joined, why = join.run_join(
+            place, url, code, self.cfg.state_dir, as_user, target.agent_path
+        )
         if not joined:
             # The child's machine line carries the code only (for `forbidden`, the reason in
             # its place), and the exchange answers `not_found` without a why (§15.9).
@@ -2865,7 +2886,6 @@ class Supervisor:
         view = view or GateView.of(target, harness.id)
         assert target.agent_files is not None  # noqa: S101 - connected before a launch
         agent_dir = agent_dir_for(target.as_user, target.agent_files, p["id"])
-        repository = config.normalise_repository(p["workspace"].get("repository") or "")
         found = view.found
         # The password holder first, so every sandbox of this start is denied a path that exists;
         # only here: an ssh host's sessions get no test cluster (adapters.pg_launch).
@@ -2897,7 +2917,7 @@ class Supervisor:
             clone=place.repo,
             folder=place.path if place.folder else None,
             agent_dir=agent_dir,
-            grant=self.cfg.repositories.get(repository, config.RepositoryGrant()),
+            grant=self._grant(p),
             restart=self.cfg.limits.restart,
             sandbox=view.sandbox,
             hosts=tuple(
