@@ -644,7 +644,7 @@ def launch(ctx: Context) -> Launch:
     # clone's real .git: a `.git/commondir` the agent writes from the sandbox redirects
     # nothing. The agent can unset it for its own commands, which stay in the sandbox.
     env = {
-        "MAITY_PLACEMENT": ctx.placement["id"],
+        clonecheck.PLACEMENT_ENV: ctx.placement["id"],
         # The agent's `maity resume` sends it, and the hub answers a supervised session
         # (§15.11): no `maity wait`, a narrower wake set. Only where the loop wakes the
         # harness: an interactive session told not to wait would miss every later event.
