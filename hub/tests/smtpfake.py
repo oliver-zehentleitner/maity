@@ -9,6 +9,7 @@ import ipaddress
 import socket
 import ssl
 import threading
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -28,6 +29,8 @@ class Script:
     rcpt_reply: str = "250 2.1.5 ok"
     data_reply: str = "250 2.0.0 queued as 42"
     silent_after_greeting: bool = False
+    # Seconds between the greeting's bytes, sent one at a time; 0 sends it at once.
+    greeting_byte_every: float = 0.0
 
 
 @dataclass
@@ -74,7 +77,12 @@ class FakeSmtp:
         def say(line: str) -> None:
             conn.sendall(line.encode() + b"\r\n")
 
-        say(self.script.greeting)
+        if self.script.greeting_byte_every:
+            for byte in self.script.greeting.encode() + b"\r\n":
+                conn.sendall(bytes([byte]))
+                time.sleep(self.script.greeting_byte_every)
+        else:
+            say(self.script.greeting)
         if self.script.silent_after_greeting:
             reader.readline()
             return

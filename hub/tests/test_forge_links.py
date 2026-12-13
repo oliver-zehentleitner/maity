@@ -191,6 +191,42 @@ def test_a_refused_mint_names_the_installation_gone(
     assert raised.value.state == state
 
 
+@pytest.mark.parametrize(("status", "state"), [(401, None), (403, "suspended"), (None, "removed")])
+def test_many_refused_mints_send_one_request_while_the_refusal_is_kept(
+    opener: FakeOpener, status: int | None, state: str | None
+) -> None:
+    """A mint the forge refused is answered again from the hub for REFUSED_SECONDS, the same
+    refusal, with nothing sent; a forget of the installation's tokens (a relink) and the end
+    of that time ask again."""
+    opener.answers[MINT] = status
+    for _ in range(50):
+        with pytest.raises(forge.ForgeUnavailableError) as raised:
+            APP.token(7)
+        assert getattr(raised.value, "state", None) == state
+        if state is None:
+            assert raised.value.status == status and not raised.value.rate_limited
+    assert len(opener.requests) == 1
+    github_app.forget_token(APP.app_id, 7)  # a relink, an unlink, a status change
+    with pytest.raises(forge.ForgeUnavailableError):
+        APP.token(7)
+    assert len(opener.requests) == 2
+    key = (APP.app_id, 7)
+    github_app._refused[key] = (time.monotonic() - 1, *github_app._refused[key][1:])  # over
+    opener.answers[MINT] = {"token": "ghs_back", "expires_at": "2999-01-01T00:00:00Z"}
+    assert APP.token(7) == "ghs_back" and len(opener.requests) == 3
+
+
+def test_a_mint_with_no_answer_or_a_spent_budget_is_not_kept(opener: FakeOpener) -> None:
+    opener.answers[MINT] = OSError("no route")
+    with pytest.raises(forge.ForgeUnavailableError):
+        APP.token(7)
+    assert github_app._refused == {}
+    opener.answers[MINT] = (429, {"Retry-After": "60"})
+    with pytest.raises(forge.ForgeUnavailableError):
+        APP.token(7)
+    assert github_app._refused == {}, "the budget holds a spent source itself"
+
+
 # --- linking --------------------------------------------------------------------------------
 
 
@@ -295,6 +331,54 @@ def links(who: flow.Human) -> list[dict[str, Any]]:
     body = who.get("/me/forge").json()
     found: list[dict[str, Any]] = body["links"]
     return found
+
+
+def test_listing_the_links_is_limited_per_human_before_the_forge_is_read(
+    human: flow.Human, fake: Forge, make_client: ClientFactory, migrated: Engine
+) -> None:
+    """`GET /me/forge` reads the forge for each link: at most LISTS_PER_MINUTE a minute per
+    human, beyond it `rate_limited` with `Retry-After` and nothing read. Another human's
+    listings are their own."""
+    from maity_hub.routes import forge_links as route
+
+    fake.install(7)
+    fake.repositories[7] = ["maintainer-gh/maity"]
+    assert setup(human, 7, start(human)) == DONE
+    reads: list[int] = []
+    real = github_app.GitHubApp.repositories
+
+    def counted(app: Any, installation_id: int, limit: int = 100) -> list[str]:
+        reads.append(installation_id)
+        return real(app, installation_id, limit)
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(github_app.GitHubApp, "repositories", counted)
+        answers = [human.get("/me/forge") for _ in range(route.LISTS_PER_MINUTE + 5)]
+    statuses = [a.status_code for a in answers]
+    assert statuses == [200] * route.LISTS_PER_MINUTE + [429] * 5
+    refused = answers[-1]
+    assert refused.json()["error"]["code"] == "rate_limited"
+    assert int(refused.headers["Retry-After"]) >= 1
+    assert len(reads) == route.LISTS_PER_MINUTE, "a refused listing reads nothing"
+    other = flow.human(make_client, migrated, "anna")
+    assert other.get("/me/forge").status_code == 200
+
+
+def test_a_relink_asks_the_forge_again_for_a_mint_it_refused(
+    human: flow.Human, fake: Forge
+) -> None:
+    """A refused mint is kept for the installation; linking it again (a relink, which
+    replaces the link) drops what was kept, so the next mint asks the forge again."""
+    fake.install(7)
+    fake.repositories[7] = ["maintainer-gh/maity"]
+    assert setup(human, 7, start(human)) == DONE
+    github_app._refuse((APP.app_id, 7), "suspended", 403)
+    github_app._refuse((APP.app_id, 8), "suspended", 403)
+    with pytest.raises(github_app.InstallationGoneError):
+        APP.token(7)  # kept: answered without a request
+    assert setup(human, 7, start(human)) == DONE  # the relink
+    assert (APP.app_id, 7) not in github_app._refused
+    assert (APP.app_id, 8) in github_app._refused, "another installation keeps its own"
 
 
 def test_a_link_ends_on_the_settings_and_is_listed(human: flow.Human, fake: Forge) -> None:

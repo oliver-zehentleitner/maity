@@ -693,10 +693,10 @@ one clear message.
 **Id:** 05aad1ed-238a-4066-99a8-9efeadf47425
 **Type:** decision
 **Type:** constraint
-**Status:** active
+**Status:** needs-review
 **Evidence:** inferred
 **Source:** CLI hardening card from the security rounds, 2026-12-06, modelled on the hub's own outbound reads
-**Revisit when:** the CLI moves off `urllib`/`http.client`, the hub sends a JSON answer near 32 MiB, or the status line and headers need the same bound
+**Revisit when:** the CLI moves off `urllib`/`http.client`, the hub sends a JSON answer near 32 MiB, or the status line and headers need the same bound — the last triggered 2026-12-13 by card tsk-pfraffsdrnpb: the whole call is now under one deadline (1b8cfce5); the constraint below no longer holds, the body's bound and caps are unchanged
 
 `hub.read_body` reads every answer body the CLI takes from the hub (a
 signed call, a download, `get_text`, the join and pairing exchanges, an
@@ -732,6 +732,38 @@ deadline is checked between reads only.
   two such reads and keep the socket's last timeout for every line.
 
 Alternatives for the header phase: unknown.
+
+## A call to the hub keeps one deadline from the connection to its last byte
+
+**Id:** 1b8cfce5-e66d-4a0b-bc5e-b99a066c80c6
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-pfraffsdrnpb, item 6 (2026-12-13), modelled on the hub's `outbound._Watch` as the coordinator asked; `cli/tests/test_hub_bounded.py` (`test_a_peer_that_sends_its_head_one_byte_at_a_time_ends_at_the_timeout`, `test_an_exchange_answer_past_its_cap_is_refused_not_read_to_its_end`)
+**Revisit when:** the CLI moves off `urllib`/`http.client`, or `http.client` stops creating its connection through `HTTPConnection._create_connection`
+**See:** credentials.md#a-hub-read-keeps-to-the-calls-timeout-as-a-whole-and-to-a-byte-cap — 05aad1ed-238a-4066-99a8-9efeadf47425 — as of 2026-12-13
+
+Every call to the hub (`Client._send`, `get_text`, `_exchange`) runs inside
+`hub._deadline(end)`: a `_CallDeadline` whose timer shuts the connection at `end`, the
+call's one timeout. `opener()` builds `urllib` with connection classes of maity's own
+(`_HeldHTTP`, `_HeldHTTPS`) whose `_create_connection` is `_held_connection`: each connection
+attempt gets at most what is left of the call, and the socket is held by its descriptor and
+inode as soon as it stands, before the TLS handshake (the descriptor stays the same through
+the wrap). The connection, the handshake, the status line, the headers and the body are all
+within the deadline. What the shutdown breaks off is a `TimeoutError`, so it counts as no
+answer (`unreached`, `network`); an `HTTPError` that came before passes as it is. The body
+keeps `read_body`'s own steps and caps (32 MiB, 64 KiB for an error envelope and a
+credential): they were already bounded and stay as they were.
+
+**Reason:** the status line and the headers came inside `urllib`'s `open`, where a socket's
+timeout bounds one read only, so a peer that sent its head a byte at a time held the call
+for as long as it liked. `http.client` bounds their size (line length, header count), not
+their time.
+
+**Rejected alternatives:**
+- A watchdog started after `open` returns (as `read_body` has): the head is read before.
+- Shutting the socket object: the TLS wrap takes its descriptor from the plain socket, so
+  the plain object can no longer be shut during the handshake; the descriptor can.
 
 ## The hub URL from an exchange may only be the given host or its direct parent
 

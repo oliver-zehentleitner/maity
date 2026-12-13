@@ -245,6 +245,10 @@ def link(
         if updated.rowcount != 1:  # held under its row lock: a link that went is no relink
             raise forge.ForgeUnavailableError("the link changed while it was written")
         records.forge_access_changed(conn, human_id, "app", "linked", columns["account_login"])
+        if app is not None:
+            # A relink asks the forge again: a mint refused before it is not answered from
+            # what was kept (§11.4), here and on every replica.
+            wakeups.forget_token_everywhere(conn, app, existing.installation_id)
         return existing.id
     link_id = new_id("forge_link")
     try:
@@ -264,6 +268,8 @@ def link(
         # as `installation_linked`, since it may be the caller's own (review A2545 #10).
         raise forge.ForgeUnavailableError("the installation was linked meanwhile") from None
     records.forge_access_changed(conn, human_id, "app", "linked", columns["account_login"])
+    if app is not None:
+        wakeups.forget_token_everywhere(conn, app, found["id"])  # as a relink (above)
     return link_id
 
 

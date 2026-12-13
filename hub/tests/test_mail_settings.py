@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import json
+import time
 from collections.abc import Iterator
 from dataclasses import replace
 from email import message_from_bytes
@@ -660,6 +661,26 @@ def test_tls_none_with_a_remote_host_from_two_sources_stops_and_never_sends(
     )
     outcome = smtp.send(resolved, mail)
     assert (outcome.ok, outcome.stage) == (False, "tls")
+
+
+def test_a_server_that_sends_one_byte_at_a_time_is_cut_at_the_conversations_deadline(
+    migrated: Engine, smtp_server: list[FakeSmtp]
+) -> None:
+    """Every byte of the greeting arrives well within a step's timeout, the whole of it not
+    within the conversation's: the conversation ends at its deadline, stage `timeout`."""
+    script = Script(greeting="220 " + "x" * 200, greeting_byte_every=0.05)  # about 10 s
+    server = serve(smtp_server, script)
+    hub = local_env(server.port)
+    with migrated.begin() as conn:
+        resolved = settings.resolve(conn, hub.mail, hub.secret_key)
+    mail = headers.message(
+        sender="maity@example.org", sender_name=None, to="a@example.org", subject="s", body="b"
+    )
+    started = time.monotonic()
+    outcome = smtp.send(resolved, mail, timeout=1.0)
+    assert (outcome.ok, outcome.stage) == (False, "timeout")
+    assert time.monotonic() - started < 4.0, "held past its deadline"
+    assert server.record.commands == []
 
 
 def test_a_certificate_for_another_name_is_refused(

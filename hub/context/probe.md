@@ -1768,3 +1768,38 @@ its projects' reads took. Leaving out a source's own projects keeps its budget i
 - Ending the round on a slow source: the others would wait for the next round.
 - A thread per source: the reads stay ordered and bounded today; one more thread per owner
   is more than the problem needs.
+
+## A refused mint is kept a minute, and listing one's forge links is limited per human
+
+**Id:** 9e70d30d-192a-489d-9aad-7057db65c814
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-pfraffsdrnpb, item 5 (2026-12-13); the coordinator's go on the shape (cache in `GitHubApp.token`, a relink clearing it, `ratelimit.Limiter` on `GET /me/forge`); the numbers (60 s, 20 a minute) are the coder's; contract `docs/api.md` §11.4, §1.7; `hub/tests/test_forge_links.py` (`test_many_refused_mints_send_one_request_while_the_refusal_is_kept`, `test_a_mint_with_no_answer_or_a_spent_budget_is_not_kept`, `test_a_relink_asks_the_forge_again_for_a_mint_it_refused`, `test_listing_the_links_is_limited_per_human_before_the_forge_is_read`)
+**Revisit when:** the dashboard reads `GET /me/forge` on a timer, or a refused mint should be told apart from a suspension on a link on a user account
+**See:** probe.md#a-link-on-a-forge-organisation-keeps-its-last-success-apart-from-its-last-check-and-one-process-claims-each-check — aa664ec0-22da-4cca-bf1e-f44f41ebbfe9 — as of 2026-12-13
+
+`GitHubApp.token` keeps a mint the forge refused with an answer in `github_app._refused`, per
+App and installation, for `REFUSED_SECONDS` (60): within it the same refusal is raised again
+(`InstallationGoneError` with its state, or `ForgeUnavailableError` with the status) and
+nothing is sent. A spent budget (which the budget holds itself) and no answer at all are not
+kept. `forget_token` and `forget_all_tokens` drop it with the held token, so a relink, an
+unlink, a replacement and a change of the link's status mint at once; `forge_links.link`
+forgets the installation's tokens on every link it writes, the caller's own relink and a
+first link included (a relink only updated its row before, keeping what was held). At most `REFUSED_KEPT`
+(4096) entries, the lapsed ones dropped first. `GET /me/forge` counts against
+`routes.forge_links.LISTS`, 20 a minute per human, and is `rate_limited` with `Retry-After`
+beyond it, before any owner check, mint or list read.
+
+**Reason:** a mint refused with anything but a suspension or a removal set no status, so
+every read that chose the source and every listing minted again; and each listing reads the
+forge for every link. A suspension was already retried at most every 10 minutes by the link's
+status; this covers the refusals that leave no status.
+
+**Rejected alternatives:**
+- Keeping the refusal on the link's row: a write per refused mint, and a status the contract
+  does not name.
+- Limiting only the listings that reach the forge: whether one does is known only after the
+  owner check's claim, which is itself a write.
+- One minute for a suspension as well: the link's status already retries it every 10
+  minutes; the minute only spares requests in between.

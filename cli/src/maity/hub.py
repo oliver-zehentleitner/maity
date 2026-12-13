@@ -7,6 +7,7 @@ import contextlib
 import http.client
 import ipaddress
 import json
+import os
 import re
 import socket
 import threading
@@ -114,8 +115,125 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         )
 
 
+class _CallDeadline:
+    """One call's deadline over its whole exchange: the connection, the status line and the
+    headers (inside `urllib`'s `open`, where a socket's timeout bounds one read only), and the
+    body. A timer shuts the connection at the deadline; the connection is held by its
+    descriptor from the moment it stands (`_held_connection`), and the descriptor stays the
+    same through the TLS wrap, so the handshake is covered too. Holding, the deadline and the
+    end take one lock, nothing is shut once the call has ended, and a descriptor is shut only
+    while it is still the socket that was held (its inode), never a closed one's number given
+    to another connection."""
+
+    def __init__(self, end: float) -> None:
+        self.end = end
+        self.expired = False
+        self._lock = threading.Lock()
+        self._held: list[tuple[int, int]] = []
+        self._ended = False
+        self._timer = threading.Timer(max(end - time.monotonic(), 0.0), self.expire)
+        self._timer.daemon = True
+
+    def hold(self, sock: socket.socket) -> None:
+        with contextlib.suppress(OSError):
+            held = (sock.fileno(), os.fstat(sock.fileno()).st_ino)
+            with self._lock:
+                if self._ended:
+                    return
+                self._held.append(held)
+                if self.expired:
+                    _shut(*held)
+
+    def expire(self) -> None:
+        with self._lock:
+            if self._ended:
+                return
+            self.expired = True
+            for held in self._held:
+                _shut(*held)
+
+    def end_call(self) -> None:
+        self._timer.cancel()
+        with self._lock:
+            self._ended = True
+            self._held = []
+
+
+def _shut(fd: int, inode: int) -> None:
+    """Shut the connection on `fd` both ways, never closing it: the calling thread does."""
+    with contextlib.suppress(OSError):
+        if os.fstat(fd).st_ino != inode:
+            return
+        sock = socket.socket(fileno=fd)
+        try:
+            sock.shutdown(socket.SHUT_RDWR)
+        finally:
+            sock.detach()
+
+
+_calling = threading.local()  # the `_CallDeadline` of the call this thread is making
+
+
+@contextlib.contextmanager
+def _deadline(end: float) -> Any:
+    """The call inside it ends at `end` (time.monotonic), its connection shut then; what that
+    breaks off surfaces as a TimeoutError, an OSError like a socket's own timeout, so it
+    counts as no answer (`unreached`). An answer that came before (an `HTTPError`, a body
+    too large) passes as it is."""
+    watch = _CallDeadline(end)
+    outer = getattr(_calling, "watch", None)
+    _calling.watch = watch
+    watch._timer.start()
+    try:
+        yield watch
+    except (OSError, http.client.HTTPException) as exc:
+        if watch.expired and not isinstance(exc, urllib.error.HTTPError):
+            raise TimeoutError("the answer did not arrive in time") from exc
+        raise
+    finally:
+        watch.end_call()
+        _calling.watch = outer
+
+
+def _held_connection(
+    address: tuple[str, int], timeout: Any = None, source: Any = None
+) -> socket.socket:
+    """`socket.create_connection`, each attempt given at most what is left of the call, and the
+    connection held by the call's deadline once it stands."""
+    watch: _CallDeadline | None = getattr(_calling, "watch", None)
+    if watch is not None:
+        left = max(watch.end - time.monotonic(), 0.001)
+        timeout = left if not isinstance(timeout, (int, float)) else min(timeout, left)
+    sock = socket.create_connection(address, timeout, source)
+    if watch is not None:
+        watch.hold(sock)
+    return sock
+
+
+class _HeldHTTP(http.client.HTTPConnection):
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self._create_connection = _held_connection
+
+
+class _HeldHTTPS(http.client.HTTPSConnection):
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self._create_connection = _held_connection
+
+
+class _HTTPHandler(urllib.request.HTTPHandler):
+    def http_open(self, req: urllib.request.Request) -> Any:
+        return self.do_open(_HeldHTTP, req)
+
+
+class _HTTPSHandler(urllib.request.HTTPSHandler):
+    def https_open(self, req: urllib.request.Request) -> Any:
+        return self.do_open(_HeldHTTPS, req, context=getattr(self, "_context", None))
+
+
 def opener() -> urllib.request.OpenerDirector:
-    return urllib.request.build_opener(_NoRedirect)
+    return urllib.request.build_opener(_NoRedirect, _HTTPHandler, _HTTPSHandler)
 
 
 # The most the CLI reads of one answer's body. The hub's largest JSON answers (a contract of
@@ -603,7 +721,7 @@ def get_text(url: str, timeout: float = 30.0) -> str:
     request = urllib.request.Request(url, headers=headers)  # noqa: S310
     end = time.monotonic() + timeout
     try:
-        with opener().open(request, timeout=timeout) as response:
+        with _deadline(end), opener().open(request, timeout=timeout) as response:
             body = read_body(response, end, MAX_BODY)
             return _decode(body, response.headers, safe_url(url))
     except urllib.error.HTTPError as exc:
@@ -690,7 +808,7 @@ def _exchange(
     request = urllib.request.Request(url, data=body, method="POST", headers=headers)  # noqa: S310
     end = time.monotonic() + timeout
     try:
-        with opener().open(request, timeout=timeout) as response:
+        with _deadline(end), opener().open(request, timeout=timeout) as response:
             # A credential is a short line: the error envelope's cap is ample for it.
             raw = read_body(response, end, MAX_ERROR_BODY)
             facts: Message = response.headers
@@ -963,7 +1081,8 @@ class Client:
             for name, value in {**headers, **signed}.items():
                 request.add_header(name, value)
             try:
-                with self._opener.open(request, timeout=limit) as response:
+                # One deadline over the connection, the status line, the headers and the body.
+                with _deadline(end), self._opener.open(request, timeout=limit) as response:
                     return handle(_Bounded(response, end, MAX_BODY if cap is None else cap))
             except TooLarge as exc:
                 raise too_large(f"{method} {full_path}") from exc

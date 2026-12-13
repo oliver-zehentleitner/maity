@@ -467,3 +467,35 @@ An address verification mail is kind `verification` (`verification_max_per_hour`
 - Leave both on the security budget with only the per-project and per-human limits: those bound one source, not the sum over many projects or accounts that fills the budget.
 - Drop them over budget like the anonymous kinds: the invitee or the human would get nothing, with no sign why, for a link that would still have worked hours later.
 - One shared budget for the two: invitations sent in bulk would stop a human's own address confirmation.
+
+## The SMTP conversation keeps one deadline, kept by a timer that shuts its connection
+
+**Id:** bf5240af-1411-41c7-901b-ec0fd7c231e5
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-pfraffsdrnpb, item 6 (2026-12-13), the coordinator's order to use the `outbound._Watch` pattern; contract `docs/api.md` §16.3 (`timeout`); `hub/tests/test_mail_settings.py` (`test_a_server_that_sends_one_byte_at_a_time_is_cut_at_the_conversations_deadline`)
+**Revisit when:** smtplib stops opening its connection through `SMTP._get_socket`, or the outbox sends with an SMTP library of another kind
+**See:** mail.md#the-mail-counters-from-a-delivery-table-the-conversation-on-the-standard-library — 2b0a92f1-f958-4945-b49f-58f0e294a7b6 — as of 2026-12-13
+
+`smtp.send` starts a `_Deadline` at `timeout` (20 s) and runs the conversation through
+`_SMTP` and `_SMTPS`, whose `_get_socket` holds the connection's descriptor and inode as soon
+as the TCP connection stands, before an implicit TLS handshake; STARTTLS keeps the same
+descriptor. At the deadline the timer shuts that descriptor both ways (never closing it), so
+whatever read, handshake or reply line is under way returns, and the outcome is stage
+`timeout`. The conversation ends the deadline before it closes its socket, and a descriptor
+is shut only while its inode is still the one held. `_step`'s per-step socket timeout stays.
+
+**Reason:** each step's socket timeout was cut to what was left, but a reply read a line at
+a time (smtplib's `getreply`) returns as soon as a byte comes, so a server that sent a byte
+now and then held the conversation, and the outbox's worker, past its 20 seconds. The
+greeting was read inside the constructor, before any step.
+
+**Rejected alternatives:**
+- Shutting the socket object: the TLS wrap takes over the plain socket's descriptor, so the
+  plain object cannot be shut during a handshake; the descriptor can.
+- A thread per conversation joined with a timeout: the thread and its socket would stay
+  behind after the deadline.
+
+Accepted: the name's resolution and each connection attempt come before the descriptor is
+held; each attempt is bounded by the time left, as before.

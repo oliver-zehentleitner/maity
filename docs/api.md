@@ -460,6 +460,7 @@ the hub records it on the session.
 | Open claims per caller | `max_open_claims` per member and project, default `null`, no cap (§6.1, §6.5); then `claim_limit`; not built yet, tsk-ybc2ma72dzvq: today the hub caps no claims |
 | Public page and badge reads | 60 per minute per client address each by default, `MAITY_PUBLIC_PAGE_LIMIT` and `MAITY_BADGE_LIMIT` as `<count>/<seconds>` (§6.20, §16.9) |
 | Avatar changes | 10 `PUT` or `DELETE` per hour per account or profile, all its credentials together (§6.10) |
+| Listing one's forge links | 20 `GET /me/forge` per minute per human; beyond it `rate_limited` with `Retry-After`, before the forge is asked anything (§11.4) |
 | Handle changes | 3 per 24 hours per account or profile; at most `max_aliases` aliases per id, default 3, at most 8 (§6.24, §16.5) |
 | Device codes and sign-in links | per human, per address and per source address as §2.6.4 |
 | `title` fields | 200 characters |
@@ -23953,6 +23954,9 @@ repository it includes.
   `repositories_shown` is `[]`, and the hub mints an installation token
   for it only for the owner re-check below, uses that token for the
   re-check's reads alone and does not keep it.
+  The call is limited to 20 a minute per human; beyond it it is
+  `rate_limited` (`429`, `Retry-After`), before any owner check, mint or
+  list read.
 - Starting a link and storing a token need the step-up (§2.8.4); an
   unlink and a token's removal do not, since they only take access away.
 - `DELETE /me/forge/github/links/{id}` (human, the linking human)
@@ -23978,6 +23982,13 @@ nothing. A success from before the suspension never makes it serve
 again: its 10 minutes are over by the time the next check is due. So an
 owner who lost the role while the installation was suspended never gets
 it back by the unsuspension.
+
+A mint the forge refuses with an answer (any refusal but a spent rate
+limit) is kept by the hub process for 60 seconds: a read or a listing
+that needs the installation's token in that time gets the same refusal
+without a call to the forge. Linking, unlinking or replacing the
+installation's link, and a change of its `status`, drop what was kept.
+A mint the forge does not answer at all is not kept.
 
 **An installation on a forge organisation is re-checked.** Its link
 serves a read only on an owner check that succeeded less
@@ -29962,6 +29973,10 @@ is `false`. Five per hour per instance admin (`rate_limited`).
 
 `stage` is `null` on success, or where it stopped: `resolve`,
 `connect`, `tls`, `auth`, `mail_from`, `rcpt_to`, `data`, `timeout`.
+`timeout` is the whole conversation, every mail the outbox sends
+included, not a single step: from the connection on (the name's
+resolution comes before it) it ends 20 seconds after it began, however
+the server sends its replies, a byte at a time included.
 `detail` is the server's reply line, cut at 200 characters, and only
 when it parses as an SMTP reply (`^[2-5][0-9][0-9][ -]`), else `null`;
 every occurrence of the username or the password, and of their base64

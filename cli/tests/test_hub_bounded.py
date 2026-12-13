@@ -313,3 +313,52 @@ def test_read_body_keeps_to_size_and_cap() -> None:
         hub.read_body(Answer(b"abcdefg"), far, 6)
     with pytest.raises(TimeoutError):
         hub.read_body(Answer(b"abc"), time.monotonic() - 1, 6)
+
+
+def head_one_byte_at_a_time(every: float) -> Serve:
+    """A status line and eight header lines (about 100 bytes), sent one byte every `every`
+    seconds: each byte well within a socket's timeout, the whole head not within the call's."""
+
+    def serve(conn: socket.socket) -> None:
+        head = "HTTP/1.1 200 OK\r\n" + "".join(f"X-P-{i}: a\r\n" for i in range(8))
+        for byte in head.encode():
+            conn.sendall(bytes([byte]))
+            time.sleep(every)
+
+    return serve
+
+
+CALLS: dict[str, Callable[[str], object]] = {
+    "call": lambda base: hub.Client(base, KEY, timeout=1.0).call("GET", "/me"),
+    "get_text": lambda base: hub.get_text(f"{base}/api/v1/help", timeout=1.0),
+    "exchange": lambda base: hub.exchange(f"{base}/join/abc", "code", timeout=1.0),
+}
+
+
+@pytest.mark.parametrize("name", sorted(CALLS))
+def test_a_peer_that_sends_its_head_one_byte_at_a_time_ends_at_the_timeout(name: str) -> None:
+    """The status line and the headers come inside `urllib`'s open, before any body read: the
+    call's one deadline covers them too, and the call ends at its timeout as no answer."""
+    with server(head_one_byte_at_a_time(0.05)) as base:
+        started = time.monotonic()
+        try:
+            with urllib.request.urlopen(f"{base}/api/v1/me", timeout=1.0) as plain:  # noqa: S310
+                plain.read()
+        except (OSError, http.client.HTTPException):
+            pass
+        assert time.monotonic() - started > 3.0, "control: the plain open outlasted its timeout"
+        started = time.monotonic()
+        with pytest.raises(hub.HubError) as caught:
+            CALLS[name](base)
+        took = time.monotonic() - started
+    assert took < 2.0, took
+    assert caught.value.unreached and hub.error_code(caught.value) == "network"
+
+
+def test_an_exchange_answer_past_its_cap_is_refused_not_read_to_its_end() -> None:
+    """A join exchange's answer is a credential, a short line: one past MAX_ERROR_BODY is
+    refused with the exchange's own line, not read to its end."""
+    total = 4 * 1024 * 1024
+    with server(flood("200 OK", total)) as base:
+        with pytest.raises(hub.HubError, match="not a credential"):
+            hub.exchange(f"{base}/join/abc", "code", timeout=10.0)
