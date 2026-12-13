@@ -264,6 +264,29 @@ def test_a_new_generation_on_an_unknown_target_resets_the_record_in_full(world: 
     assert body["target"] == "local"
 
 
+def test_a_new_generation_on_an_unknown_target_after_a_failed_one_reports_from_the_refusal(
+    world: Any,
+) -> None:
+    """From a generation that is already `failed`/`harness_refused` (generation 1 exited with
+    code 7, then lost its target), health reported: the reset leaves nothing for `enter` to
+    keep, so the new failed report's `since` is the refusal's own, and neither generation 1's
+    activity time nor its exit code reaches it (tsk-kfya5xadmn3p)."""
+    sup, _, clock, _ = world
+    t = clock.now - 100
+    rec = sup.records[PID] = supervisor.Record(
+        generation=1, since=t, state="failed", reason="harness_refused", detail="target_unknown",
+        exit_code=7, run=None, activity_at=t, activity_read_at=t, waits=2, target="local",
+        reports_health=True,
+    )  # fmt: skip
+    sup._place(placement(generation=2, target="nowhere"), {}, {}, {}, clock.now)
+    assert (rec.state, rec.reason, rec.detail) == ("failed", "harness_refused", "target_unknown")
+    assert rec.since == clock.now  # not t: the same state and reason, but a new generation
+    body = sup._body(rec)
+    assert (body["observed_generation"], body["since"]) == (2, supervisor.stamp(clock.now))
+    assert "last_activity_at" in body and body["last_activity_at"] is None
+    assert body["exit_code"] is None and "run" not in body
+
+
 def test_a_failed_on_an_unknown_target_starts_nothing_until_the_next_generation(
     world: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -305,6 +328,36 @@ def test_a_watch_end_of_the_old_generation_leaves_the_unknown_target_failed(
         assert launched == []
     sup._step(placement(generation=3), sup.targets["local"], None, None, clock.now, 0, 0)
     assert launched == [rec]
+
+
+def test_a_tmux_collision_is_logged_once_per_generation_across_an_unknown_target(
+    world: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Intended with tsk-kfya5xadmn3p: the full reset in `_place` forgets the wait reason
+    already logged, as every new generation does, so generation 2 logs the same collision
+    again. Once per generation; the placement stays `failed` either way."""
+    sup, _, clock, logs = world
+    launched = no_launch(sup, monkeypatch)
+    local = sup.targets["local"]
+    unlabelled = tmux.Session(NAME, False, None, 4242, None, None)
+    line = f"{PID}: not started yet: an unlabelled session {NAME} holds its name"
+
+    def collisions() -> int:
+        return sum("holds its name" in entry for entry in logs)
+
+    for _ in range(2):  # generation 1, stepped twice: logged once
+        sup._step(placement(), local, None, unlabelled, clock.now, 0, 0)
+        clock.now += 10
+    assert collisions() == 1 and logs[-1] == line
+    sup._place(placement(generation=2, target="nowhere"), {}, {}, {}, clock.now)
+    rec = sup.records[PID]
+    assert (rec.state, rec.generation, rec.waiting) == ("failed", 2, None)
+    for _ in range(2):  # generation 2, its target back, the same session there: once again
+        clock.now += 10
+        sup._step(placement(generation=2), local, None, unlabelled, clock.now, 0, 0)
+    assert collisions() == 2 and logs[-1] == line
+    assert (rec.state, rec.reason, rec.detail) == ("failed", "harness_refused", "target_unknown")
+    assert launched == []
 
 
 # --- "rm as the agents' user, else unlink" ---------------------------------------------------

@@ -6403,7 +6403,10 @@ on a known target (a runner restarted with the target added) left
 finding filed, a new start after 10 s, without a new generation. A full
 reset leaves it `failed` until the next generation, as a refusal should.
 The visible cost is accepted: the failed report no longer carries the old
-generation's `exit_code`, and its `since` is the refusal's own.
+generation's `exit_code`, and its `since` is the refusal's own. A wait
+reason already logged, such as a tmux session collision, is logged again
+in the new generation: a new generation starts clean, its warnings
+included (the lead's decision in review, 2026-12-13).
 
 **Rejected alternatives:** keeping the part reset (option a): rejected
 because of the watch-end restart above.
