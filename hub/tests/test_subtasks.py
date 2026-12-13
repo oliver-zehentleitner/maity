@@ -161,6 +161,42 @@ def test_parent_and_dependencies_form_one_gate_graph(owner: flow.Human) -> None:
     assert result.status_code == 200, result.text
 
 
+def refused_edges(response: Any, reason: str) -> None:
+    """The whole refusal of a `depends_on` write: status, code, message and details."""
+    assert response.status_code == 400, response.text
+    assert response.json()["error"] == {
+        "code": "invalid",
+        "message": (
+            "an edge names a card that is not in this project"
+            if reason == "unknown_task"
+            else "the request does not validate"
+        ),
+        "details": {"fields": {"depends_on": reason}},
+    }
+
+
+def test_a_direct_dependency_cycle_is_refused_on_patch(owner: flow.Human) -> None:
+    """The graph check refuses it; the edge write after the check only writes."""
+    first, second = create(owner), create(owner)
+    assert owner.patch(path(first), {"depends_on": [second["id"]]}).status_code == 200
+    refused_edges(
+        owner.patch(path(second), {"depends_on": [first["id"]], "title": "rolled back"}), "cycle"
+    )
+    current = owner.get(path(second)).json()
+    assert current["depends_on"] == [] and current["title"] == "A card"
+    assert owner.get(path(first)).json()["depends_on"] == [second["id"]]
+
+
+def test_a_self_dependency_and_an_unknown_card_are_refused_as_before(owner: flow.Human) -> None:
+    card = create(owner)
+    refused_edges(owner.patch(path(card), {"depends_on": [card["id"]]}), "self")
+    refused_edges(owner.patch(path(card), {"depends_on": ["tsk-000000000000"]}), "unknown_task")
+    refused_edges(
+        owner.post(BASE, {"title": "no", "depends_on": ["tsk-0000000000"]}), "unknown_task"
+    )
+    assert owner.get(path(card)).json()["depends_on"] == []
+
+
 def test_long_cycle_through_another_dependency_is_atomic(owner: flow.Human) -> None:
     parent, middle, child = create(owner), create(owner), create(owner)
     assert owner.patch(path(middle), {"depends_on": [parent["id"]]}).status_code == 200

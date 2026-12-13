@@ -419,13 +419,21 @@ def authority_scope(mine: Membership) -> str:
     }.get(mine.project.done_authority, "tasks:write")
 
 
+def dependencies(conn: Connection, card_id: str) -> list[Any]:
+    """The cards this card depends on, whole rows ordered by id."""
+    return list(
+        conn.execute(
+            select(t.card)
+            .join(t.card_edge, t.card_edge.c.to_card == t.card.c.id)
+            .where(t.card_edge.c.from_card == card_id, t.card_edge.c.kind == "depends_on")
+            .order_by(t.card.c.id)
+        ).all()
+    )
+
+
 def open_dependencies(conn: Connection, card_id: str) -> list[str]:
-    rows = conn.execute(
-        select(t.card.c.id, t.card.c.status)
-        .join(t.card_edge, t.card_edge.c.to_card == t.card.c.id)
-        .where(t.card_edge.c.from_card == card_id, t.card_edge.c.kind == "depends_on")
-    ).all()
-    return sorted(r.id for r in rows if r.status not in CLOSED)
+    # Sorted in Python as before: the database's collation orders the rows above.
+    return sorted(row.id for row in dependencies(conn, card_id) if row.status not in CLOSED)
 
 
 def refuse_open_dependencies(conn: Connection, card_id: str, reader: Membership) -> None:
@@ -466,30 +474,6 @@ def check_edge_targets(conn: Connection, project_id: str, field: str, ids: list[
     )
     if found != set(ids):
         raise invalid({field: "unknown_task"}, "an edge names a card that is not in this project")
-
-
-def would_cycle(conn: Connection, card_id: str, depends_on: list[str]) -> bool:
-    """True when `card_id` depending on `depends_on` closes a loop."""
-    seen: set[str] = set()
-    frontier = list(depends_on)
-    while frontier:
-        current = frontier.pop()
-        if current == card_id:
-            return True
-        if current in seen:
-            continue
-        seen.add(current)
-        frontier += list(
-            conn.execute(
-                select(t.card_edge.c.to_card).where(
-                    t.card_edge.c.from_card == current, t.card_edge.c.kind == "depends_on"
-                )
-            ).scalars()
-        )
-        frontier += list(
-            conn.execute(select(t.card.c.id).where(t.card.c.parent == current)).scalars()
-        )
-    return False
 
 
 def check_subtask_graph(
@@ -564,16 +548,16 @@ def _edges(conn: Connection, card_id: str, kind: str) -> set[str]:
     )
 
 
-def set_depends_on(conn: Connection, project_id: str, card_id: str, ids: list[str]) -> bool:
-    """Replace the card's dependencies; True when they changed."""
+def set_depends_on(conn: Connection, card_id: str, ids: list[str]) -> bool:
+    """Replace the card's dependencies; True when they changed.
+
+    A plain write: the caller has run `check_subtask_graph` with the same `depends_on`
+    under the same project lock. That check refuses a self edge, an unknown card and a
+    cycle over the resulting graph, parent gates included.
+    """
     ids = list(dict.fromkeys(ids))
     if set(ids) == _edges(conn, card_id, "depends_on"):
         return False
-    if card_id in ids:
-        raise invalid({"depends_on": "self"}, "a card cannot depend on itself")
-    check_edge_targets(conn, project_id, "depends_on", ids)
-    if would_cycle(conn, card_id, ids):
-        raise invalid({"depends_on": "cycle"}, "these dependencies would form a cycle")
     conn.execute(
         delete(t.card_edge).where(
             t.card_edge.c.from_card == card_id, t.card_edge.c.kind == "depends_on"
@@ -586,18 +570,15 @@ def set_depends_on(conn: Connection, project_id: str, card_id: str, ids: list[st
     return True
 
 
-def set_ships_with(conn: Connection, project_id: str, card_id: str, ids: list[str]) -> set[str]:
-    """`ships_with` is symmetric: the hub mirrors every edge on the other card (§6.4).
-
-    Returns the other cards whose `ships_with` changed with it.
-    """
-    return set_symmetric(conn, project_id, card_id, ids, "ships_with")
-
-
 def set_symmetric(
     conn: Connection, project_id: str, card_id: str, ids: list[str], field: str
 ) -> set[str]:
-    """Replace a symmetric edge; related permits release cards and gates nothing."""
+    """Replace a symmetric edge, `ships_with` or `related`: the hub mirrors every edge on
+    the other card (§6.4). `ships_with` never names a release card; `related` permits
+    release cards and gates nothing.
+
+    Returns the other cards whose edges of this kind changed with it.
+    """
     ids = list(dict.fromkeys(ids))
     before = _edges(conn, card_id, field)
     if set(ids) == before:
@@ -666,7 +647,7 @@ def _contains(owned: str, area: str) -> bool:
 
 
 def edges(conn: Connection, card_id: str) -> dict[str, list[str]]:
-    """A card's `depends_on` and `ships_with`, sorted as the card view shows them."""
+    """A card's `depends_on`, `ships_with` and `related`, sorted as the card view shows them."""
     found: dict[str, list[str]] = {"depends_on": [], "ships_with": [], "related": []}
     for to_card, kind in conn.execute(
         select(t.card_edge.c.to_card, t.card_edge.c.kind).where(t.card_edge.c.from_card == card_id)
