@@ -1195,12 +1195,6 @@ def _repository_in(path: str, query: dict[str, Any] | None) -> str | None:
     return None
 
 
-def _raw(raw_cap: int | None) -> dict[str, int]:
-    """The keyword a raw read passes down to `_send`, and none for a JSON read: the reads
-    of JSON call exactly as they did before raw reads existed."""
-    return {} if raw_cap is None else {"raw_cap": raw_cap}
-
-
 @dataclass(frozen=True)
 class Forge:
     """The hub's access to its forge: the token, and the reads made with it.
@@ -1308,13 +1302,9 @@ class Forge:
             raise NotCoveredError(self.refused)
         if self.token is None:
             raise ForgeUnavailableError("no forge token")
-        if raw_cap is not None:
-            if uncached and self.granted is None:
-                return self._send(path, raw_cap=raw_cap)
-            return self._call(path, raw_cap=raw_cap)
         if uncached and self.granted is None:
-            return self._send(path)
-        return self._call(path)
+            return self._send(path, raw_cap=raw_cap)
+        return self._call(path, raw_cap=raw_cap)
 
     def retry_at(self) -> datetime | None:
         """When this reader's budget is there again, while it is spent (§11.4)."""
@@ -1333,14 +1323,14 @@ class Forge:
         if self.refused is not None:
             raise NotCoveredError(self.refused)
         if self.token is not None and self.granted is not None:
-            return self._call_granted(path, query, **_raw(raw_cap))
+            return self._call_granted(path, query, raw_cap=raw_cap)
         if self.token is not None:
             repository = _repository_in(path, query)
             if repository is None:
                 raise ForgeUnavailableError("a read with the forge token names no repository")
             self._check_public(repository)
             try:
-                found = self._send(path, query, **_raw(raw_cap))
+                found = self._send(path, query, raw_cap=raw_cap)
             except ForgeUnavailableError as error:
                 refused = error.status in (401, 403) and not error.rate_limited
                 if refused or isinstance(error, NotCoveredError):
@@ -1351,7 +1341,7 @@ class Forge:
                     repository
                 )  # a 404 may be a ref that is not there, or a refusal
             return found
-        return self._send(path, query, **_raw(raw_cap))
+        return self._send(path, query, raw_cap=raw_cap)
 
     def _call_granted(
         self, path: str, query: dict[str, Any] | None, *, raw_cap: int | None = None
@@ -1363,9 +1353,9 @@ class Forge:
             # owner's grant; without a token, so only a public one answers.
             if query is not None:
                 raise NotCoveredError("no_grant")
-            return Forge(None)._send(path, query, **_raw(raw_cap))
+            return Forge(None)._send(path, query, raw_cap=raw_cap)
         try:
-            found = self._send(path, query, **_raw(raw_cap))
+            found = self._send(path, query, raw_cap=raw_cap)
         except ForgeUnavailableError as error:
             refused = error.status in (401, 403) and not error.rate_limited
             if refused or isinstance(error, NotCoveredError):

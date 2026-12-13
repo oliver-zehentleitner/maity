@@ -270,6 +270,14 @@ def decoder_unavailable() -> ApiError:
     )
 
 
+def require_secret_key(key: bytes | None) -> bytes:
+    """The instance key, or `409 secret_key_missing` when the instance has none: an owner's forge
+    token, a webhook secret or a second factor is never stored unsealed."""
+    if key is None:
+        raise ApiError(409, "secret_key_missing", "the instance has no MAITY_SECRET_KEY")
+    return key
+
+
 def rate_limited(retry_after: int, message: str = "too many attempts") -> ApiError:
     return ApiError(429, "rate_limited", message, headers={"Retry-After": str(retry_after)})
 

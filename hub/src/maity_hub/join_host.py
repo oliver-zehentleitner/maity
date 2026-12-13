@@ -24,7 +24,7 @@ from starlette.requests import Request
 from starlette.responses import RedirectResponse, Response
 from starlette.types import Scope
 
-from maity_hub import landing_files, paths
+from maity_hub import landing_files, net, paths
 from maity_hub.config import Settings
 from maity_hub.errors import error_response
 
@@ -57,11 +57,9 @@ def hostname(host: str) -> str:
 
 
 def requested_host(scope: Scope) -> str:
-    """The hostname the `Host` header names; `X-Forwarded-Host` is not read."""
-    for name, value in scope.get("headers", []):
-        if name == b"host":
-            return hostname(value.decode("latin-1"))
-    return ""
+    """The hostname the first `Host` header names; `X-Forwarded-Host` is not read."""
+    found = net.header_values(scope, b"host")
+    return hostname(found[0]) if found else ""
 
 
 def is_join_host(scope: Scope, settings: Settings) -> bool:

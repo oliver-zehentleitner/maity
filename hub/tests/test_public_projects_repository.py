@@ -220,7 +220,7 @@ def test_the_hub_s_own_token_asks_once_and_a_private_answer_drops_the_cache(
     asked: list[str] = []
     answer: dict[str, Any] = {"private": False}
 
-    def send(self: forge.Forge, path: str, query: Any = None) -> Any:
+    def send(self: forge.Forge, path: str, query: Any = None, **_: Any) -> Any:
         asked.append(path)
         return answer
 

@@ -11,15 +11,19 @@ import http.client
 import logging
 import time
 import urllib.error
-from collections.abc import Callable
+from collections import OrderedDict
+from collections.abc import Callable, Iterator
 from types import SimpleNamespace
 from typing import Any
 
 import pytest
+import sqlalchemy
+import sqlalchemy.exc
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
+from sqlalchemy import Engine
 
-from maity_hub import forge, github_app, shared_budget
+from maity_hub import forge, forge_access, github_app, shared_budget
 from tests.forge_fakes import FakeOpener, install
 
 KEY = rsa.generate_private_key(public_exponent=65537, key_size=2048)
@@ -379,7 +383,9 @@ class _DownEngine:
     """A shared budget database that is down; its own message quotes a statement."""
 
     def begin(self) -> Any:
-        raise RuntimeError("could not run INSERT INTO forge_budget password=hunter2")
+        raise sqlalchemy.exc.OperationalError(
+            "INSERT INTO forge_budget password=hunter2", None, OSError("connection refused")
+        )
 
 
 @pytest.mark.parametrize("status", [429, 403, 500])
@@ -400,7 +406,7 @@ def test_a_failing_budget_write_logs_no_reason_of_the_forge(
     for record in caplog.records:
         assert record.exc_info is None and record.exc_text is None
     assert REASON not in caplog.text and "hunter2" not in caplog.text
-    assert "RuntimeError" in caplog.text
+    assert "OperationalError" in caplog.text
 
 
 def test_a_failing_budget_read_logs_its_kind_alone(
@@ -410,8 +416,45 @@ def test_a_failing_budget_read_logs_its_kind_alone(
     with caplog.at_level(logging.DEBUG):
         assert shared_budget.read("a-source") is None
         shared_budget.write("a-source", 5000, 10, None, 0.0)
-    assert caplog.text.count("RuntimeError") == 2
+    assert caplog.text.count("OperationalError") == 2
     assert "hunter2" not in caplog.text and all(r.exc_info is None for r in caplog.records)
+
+
+@pytest.fixture
+def down() -> Iterator[Engine]:
+    """A PostgreSQL that is down: nothing listens on the discard port, so every connection is
+    refused at once. The shared budget and the stored source are configured with it."""
+    engine = sqlalchemy.create_engine(
+        "postgresql+psycopg://maity@127.0.0.1:9/maity", connect_args={"connect_timeout": 2}
+    )
+    forge._budgets.clear()
+    shared_budget.configure(engine)
+    yield engine
+    shared_budget.configure(None)
+    forge._budgets.clear()
+    engine.dispose()
+
+
+def test_a_database_that_is_down_costs_the_sharing_never_a_forge_read(
+    opener: FakeOpener,
+    down: Engine,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """The shared budget and the stored source catch what a database that does not answer
+    raises, and nothing else (replicas.md 83da2bfa): the read answers, the process keeps its
+    own budget, and both say once in the log that the sharing is down."""
+    monkeypatch.setattr(forge_access, "_last_via", OrderedDict())
+    with caplog.at_level(logging.WARNING):
+        answer = APP.installation(7)
+        assert answer is not None and answer["id"] == 7  # the forge's answer, read
+        forge_access.ForgeAccess(down, None, None)._note_via("p-down", "app")
+    assert len(opener.requests) == 1
+    assert forge._budgets[APP.source] is not None  # the process still knows
+    assert "the shared forge budget could not be read (OperationalError)" in caplog.text
+    assert "the shared forge budget could not be written (OperationalError)" in caplog.text
+    assert "the probe's source could not be stored" in caplog.text
+    assert forge_access.probe_via("p-down", "https://github.com/acme/widget", None, True) == "app"
 
 
 # --- the key domains of a token and of an App are disjoint ------------------------------------

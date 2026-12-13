@@ -262,12 +262,13 @@ class HubMiddleware:
                 _access(scope, 429)
                 return
 
-        if not on_join_host and forge_webhook.matches(scope):
+        hook = None if on_join_host else forge_webhook.matches(scope)
+        if hook is not None:
             # Signed, not authenticated, and limited before its body is read (§17.4).
             status = 500
             try:
                 status = await forge_webhook.handle(
-                    scope, receive, send, self.engine, self.settings.secret_key
+                    scope, receive, send, self.engine, self.settings.secret_key, hook
                 )
             except PoolTimeout:
                 # A used-up pool is load: the retryable 503 of any other call (§1.3).
@@ -289,7 +290,9 @@ class HubMiddleware:
         # Only the join is served on the join host, and it takes no large body: there every
         # body is held to the default cap, so none is read past it for a caller never checked.
         cap, refuse = (BODY_CAP, _too_large) if on_join_host else _body_cap(scope)
-        declared = _content_length(scope)
+        # A length that is missing, repeated or no plain number pre-checks nothing: the body
+        # read below still stops at the cap.
+        declared = net.content_length(scope)
         if declared is not None and declared > cap:
             await refuse(scope, receive, send)
             return
@@ -628,16 +631,6 @@ def _logged_path(scope: Scope) -> str:
         if masked == path:
             masked = _FIRST_SEGMENT.sub(r"\1…", path)
     return masked
-
-
-def _content_length(scope: Scope) -> int | None:
-    for key, value in scope.get("headers", []):
-        if key.lower() == b"content-length":
-            try:
-                return int(value)
-            except ValueError:
-                return None
-    return None
 
 
 def _header_path(raw_path: bytes) -> str:
