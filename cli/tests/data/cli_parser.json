@@ -510,7 +510,7 @@
  },
  "maity gh": {
   "prog": "maity gh",
-  "description": "Pull requests on this clone's repository only, under a runner placement whose repository's grant has pull_requests = true. maity gh pr create --title <title> (--body <text> | --body-file <file in this clone or the scratch>) [--base <branch>] [--head <branch>] [--draft]; maity gh pr view [<number> | <branch>] [--json <fields>] [--comments]; maity gh pr list [--limit <n, at most 1000>] [--json]; for a placed lead (a manager, with lead = true in the grant): maity gh pr merge <number> --match-head-commit <sha> --subject <text> (--body <text> | --body-file <file>); maity gh pr edit [<number> | <branch>] [--title <text>] (--body <text> | --body-file <file>); maity gh pr ready [<number> | <branch>]; maity gh run list --commit <sha>; maity gh run view <run id> [--job <job id>] [--log-failed]",
+  "description": "Pull requests on this clone's repository only, under a runner placement whose repository's grant has pull_requests = true. maity gh pr create --title <title> (--body <text> | --body-file <file in this clone or the scratch>) [--base <branch>] [--head <branch>] [--draft]; maity gh pr view [<number> | <branch>] [--json <fields>] [--comments]; maity gh pr list [--limit <n, at most 1000>] [--json]; maity gh pr edit <number> --body-file <file in this clone or the scratch> (the body only, of your own pull request: its head is your clone's branch on this repository); for a placed lead (a manager, with lead = true in the grant): maity gh pr merge <number> --match-head-commit <sha> --subject <text> (--body <text> | --body-file <file>); maity gh pr edit [<number> | <branch>] [--title <text>] (--body <text> | --body-file <file>); maity gh pr ready [<number> | <branch>]; maity gh run list --commit <sha>; maity gh run view <run id> [--job <job id>] [--log-failed]",
   "epilog": null,
   "formatter": "HelpFormatter",
   "handler": "cmd_gh",
@@ -960,7 +960,7 @@
     "default": null,
     "type": null,
     "choices": null,
-    "help": "its number or head branch (the current one)",
+    "help": "its number; a placed lead may also give its head branch or leave it out (the current one)",
     "metavar": null
    },
    {
@@ -975,7 +975,7 @@
     "type": null,
     "choices": null,
     "required": false,
-    "help": "a new title",
+    "help": "a new title (a placed lead: a manager, with lead = true in the grant)",
     "metavar": null
    },
    {

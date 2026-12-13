@@ -2520,3 +2520,357 @@ def test_check_role_fails_closed() -> None:
     with pytest.raises(ghpr.Refused, match="no role"):
         ghpr.check_role(lambda *_: None, ROOT)
     ghpr.check_role(lambda *_: "manager", ROOT)
+
+
+# --- an agent's own `pr edit` (tsk-y2ydmwqnjrd0) ----------------------------------------------
+
+PULL_READ = ["api", "--hostname=github.com", "repos/oliver-zehentleitner/maity/pulls/2045"]
+PINNED = "oliver-zehentleitner/maity"
+
+
+def pull(
+    number: Any = 2045, ref: Any = BRANCH, head_repo: Any = PINNED, base_repo: Any = PINNED
+) -> dict[str, Any]:
+    """A pull request as GitHub's REST API gives it, the fields the own edit reads."""
+    return {
+        "number": number,
+        "html_url": f"https://github.com/{PINNED}/pull/{number}",
+        "head": {"ref": ref, "repo": None if head_repo is None else {"full_name": head_repo}},
+        "base": {"ref": "main", "repo": {"full_name": base_repo}},
+    }
+
+
+def own_gh(gh: Path, log: Path, reads: Path) -> None:
+    """A gh that answers the own edit's read of the pull request (`api … pulls/<n>` without a
+    method) from `reads/pull.json` (missing: the read fails) and writes its argv to
+    `reads/calls`; any other call it writes down in `log` and answers with the pull request."""
+    gh.write_text(
+        f"#!{sys.executable}\nimport json, os, sys\n"
+        f"reads = {str(reads)!r}\n"
+        "answer = os.path.join(reads, 'pull.json')\n"
+        "if sys.argv[1] == 'api' and not any(a.startswith('--method') for a in sys.argv):\n"
+        "    open(os.path.join(reads, 'calls'), 'a').write(json.dumps(sys.argv[1:]) + '\\n')\n"
+        "    if not os.path.exists(answer):\n"
+        "        sys.stderr.write('HTTP 404: Not Found\\n')\n"
+        "        sys.exit(1)\n"
+        "    sys.stdout.write(open(answer).read())\n"
+        "    sys.exit(0)\n"
+        "json.dump({'argv': sys.argv[1:], 'stdin': sys.stdin.read(), 'cwd': os.getcwd()},"
+        f" open({str(log)!r}, 'w'))\n"
+        "sys.stdout.write(json.dumps({'number': 2045, 'html_url': 'https://example.org/2045'}))\n"
+    )
+    gh.chmod(0o755)
+
+
+@pytest.fixture
+def own(placed: dict[str, Any], tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
+    """`placed` without the lead's grant, a gh that answers the read of #2045 as the agent's
+    own pull request, and a body file; the hub is never asked for a role (no LEAD record)."""
+
+    def no_read(*_: Any) -> str:
+        raise AssertionError("no role is read without the runner's lead record")
+
+    monkeypatch.setattr(report, "_hub_role", no_read)
+    reads = tmp_path / "reads"
+    reads.mkdir()
+    (reads / "pull.json").write_text(json.dumps(pull()))
+    own_gh(Path(placed["gh"]), placed["log"], reads)
+    (placed["clone"] / "body.md").write_text("Card tsk-x, after the review round.\n")
+    return {**placed, "reads": reads}
+
+
+def own_reads(own: dict[str, Any]) -> list[list[str]]:
+    calls = own["reads"] / "calls"
+    return [json.loads(line) for line in calls.read_text().splitlines()] if calls.exists() else []
+
+
+OWN_EDIT = ["gh", "pr", "edit", "2045", "--body-file", "body.md"]
+
+
+@runs_gh
+@walks
+def test_own_edit_sets_the_body_of_the_agents_own_pull_request(
+    own: dict[str, Any], capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The card: a placed agent without the lead's grant updates its own pull request's body.
+    The pull request is read on the pinned repository first, then one PATCH with the body alone
+    in its JSON, the lead's REST call."""
+    assert cli.main(OWN_EDIT) == 0
+    assert own_reads(own) == [PULL_READ]
+    call = ran(own)
+    assert call is not None
+    assert call["argv"] == edit_patch("2045")
+    assert json.loads(call["stdin"]) == {"body": "Card tsk-x, after the review round.\n"}
+    assert "edited pull request #2045" in capsys.readouterr().out
+
+
+@runs_gh
+@walks
+@pytest.mark.parametrize(
+    ("answer", "says"),
+    [
+        (pull(ref="agent-h/another-change"), "not your branch agent-g/the-change"),
+        (pull(ref=None), "not your branch"),
+        (pull(head_repo="someone/maity"), "a fork's pull request is not yours"),
+        (pull(head_repo="someone/maity", ref=BRANCH), "head is on someone/maity"),
+        (pull(head_repo=None), "a deleted fork"),
+        (pull(base_repo="other-owner/other-repo"), "is other-owner/other-repo's, not"),
+        (pull(base_repo=None), "another repository's, not"),
+        (pull(number=77), "another pull request than #2045"),
+        (pull(number="2045"), "could not be read"),
+        ([pull()], "could not be read"),
+        ("not json", "could not be read"),
+        (None, "could not be read"),  # the read fails
+    ],
+)
+def test_own_edit_refuses_a_pull_request_that_is_not_the_agents_own(
+    own: dict[str, Any], answer: Any, says: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Another branch's pull request, a fork's (also one whose fork is gone), one whose base is
+    another repository, an answer for another number or of another shape and a failed read are
+    all refused after the read, and nothing is patched."""
+    if answer is None:
+        (own["reads"] / "pull.json").unlink()
+    else:
+        (own["reads"] / "pull.json").write_text(
+            answer if isinstance(answer, str) else json.dumps(answer)
+        )
+    err = refused(OWN_EDIT, capsys)
+    assert says in err, err
+    assert own_reads(own) == [PULL_READ] and ran(own) is None
+
+
+@runs_gh
+@walks
+def test_own_edit_compares_owner_and_name_without_case(own: dict[str, Any]) -> None:
+    """The forge's owner and repository names ignore case, as tools/pr.sh compares them."""
+    answer = pull(head_repo="Oliver-Zehentleitner/Maity", base_repo="OLIVER-zehentleitner/maity")
+    (own["reads"] / "pull.json").write_text(json.dumps(answer))
+    assert cli.main(OWN_EDIT) == 0
+    assert ran(own) is not None
+
+
+@pytest.mark.parametrize(
+    ("argv", "says"),
+    [
+        ([*OWN_EDIT, "--title", "t"], "--title: your own pull request's edit sets the body only"),
+        (["gh", "pr", "edit", "2045", "--body", "b"], "--body: your own pull request's edit"),
+        (["gh", "pr", "edit", BRANCH, "--body-file", "body.md"], "names it by its number"),
+        (["gh", "pr", "edit", "--body-file", "body.md"], "names it by its number"),
+        (["gh", "pr", "edit", "0", "--body-file", "body.md"], "names it by its number"),
+        # gh's other options: argparse refuses them, the lead's edit never took them either
+        ([*OWN_EDIT, "--base", "other"], ""),
+        ([*OWN_EDIT, "--add-label", "x"], ""),
+        ([*OWN_EDIT, "--remove-label", "x"], ""),
+        ([*OWN_EDIT, "--state", "closed"], ""),
+        ([*OWN_EDIT, "--add-reviewer", "x"], ""),
+        ([*OWN_EDIT, "--add-assignee", "x"], ""),
+        ([*OWN_EDIT, "--milestone", "x"], ""),
+        ([*OWN_EDIT, "-R", "other/repo"], ""),
+        ([*OWN_EDIT, "--repo", "other/repo"], ""),
+        (["gh", "pr", "edit", "2045"], ""),  # no body at all
+    ],
+)
+def test_own_edit_takes_the_body_file_only(
+    own: dict[str, Any], argv: list[str], says: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The lead's condition (1): the body only, no title, base, labels or state; and the card's
+    shape, the number and --body-file. Every other form is refused before gh runs at all."""
+    err = refused(argv, capsys)
+    assert says in err, err
+    assert own_reads(own) == [] and ran(own) is None
+
+
+def test_own_edit_refusal_says_why_the_lead_s_edit_does_not_apply(
+    own: dict[str, Any], capsys: pytest.CaptureFixture[str]
+) -> None:
+    err = refused([*OWN_EDIT, "--title", "t"], capsys)
+    assert "as a placed lead:" in err
+
+
+# Lines tools/pr.sh refuses (tools/test_pr.py), which `pr create` and the own edit refuse too.
+ATTRIBUTION_LINES = [
+    "Co-Authored-By: Someone <x@example.com>",
+    "  co-authored-by: someone",
+    "Claude-Session: https://example.com/s",
+    "\U0001f916 Generated with [A Tool](https://example.org/tool)",
+    "---\n_Generated by [A Tool](https://example.org/code)_",
+    "Generated by [A Container](https://example.org/container)",
+    "\U0001f916 Co-Authored-By: Someone <x@example.com>",
+    "- Co-Authored-By: Someone <x@example.com>",
+    "> Claude-Session: https://example.com/s",
+    "**Co-Authored-By**: Someone <x@example.com>",
+    "[Co-Authored-By](https://example.com): Someone <x@example.com>",
+    "[Claude-Session](https://example.com): session",
+    "**[Co-Authored-By](https://example.com)**: Someone",
+    "[Co-Authored-By](https://example.com/a(b)): Someone",
+    "> **[Claude-Session](https://example.com/(a)(b))**: session",
+    "[Co-Authored-By](<https://example.com/a(b>): someone",
+    "[Co-Authored-By](\nhttps://example.com): someone",
+    "[Co-Authored-By][ref]: someone\n\n[ref]: https://example.com",
+    "[Co-Authored-By](https://example.com) is a git trailer, no colon after the link.",
+    "<!-- Generated by a tool -->",
+    "[Generated with](https://example.com) a tool",
+    "GENERATED BY a script",
+    "Summary\r\rCo-Authored-By: Someone\r",
+    "Summary\r\n\r\nCo-Authored-By: Someone\r\n",
+    "Summary\rClaude-Session: https://example.com/s",
+]
+ORDINARY_WORDS = (
+    "The table was generated with the hub's script; co-authored by two humans.\n"
+    "- A body with an attribution line (`Co-Authored-By:`, `Claude-Session:`, "
+    '"Generated with", "Generated by") is refused.\n'
+    "Generations by hand, co-authored-by-hand: neither starts a line with the list.\n"
+    "Co-Authored-By without a colon is a phrase.\n"
+    "See [Co-Authored-By](https://example.com): a trailer git knows.\n"
+    "See [Co-Authored-By](https://example.com/a((b))): mid-line, nested.\n"
+    "Generators and generated-code notes start no line with the list.\n"
+    # Unicode case folding would take the long s for `s`; the label is ASCII, as tools/pr.sh's
+    "Claude-Se\u017f\u017fion: not the label.\n"
+)
+
+
+@pytest.mark.parametrize("line", ATTRIBUTION_LINES)
+def test_the_attribution_check_refuses_what_tools_pr_sh_refuses(line: str) -> None:
+    with pytest.raises(ghpr.Refused, match="attribution line"):
+        ghpr.check_attribution(f"## Summary\n\nText.\n\n{line}\n".encode())
+
+
+def test_the_attribution_check_leaves_ordinary_words() -> None:
+    ghpr.check_attribution(ORDINARY_WORDS.encode())
+    ghpr.check_attribution(b"\xff\xfe not UTF-8, no attribution\n")
+
+
+@walks
+@pytest.mark.parametrize(
+    "line",
+    [
+        "Co-Authored-By: Someone <x@example.com>",
+        "> Claude-Session: https://example.com/s",
+        "\U0001f916 Generated with [A Tool](https://example.org/t)",
+    ],
+)
+@pytest.mark.parametrize("which", ["create", "edit"])
+def test_create_and_own_edit_refuse_a_body_with_an_attribution_line(
+    own: dict[str, Any], line: str, which: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The card: the attribution check that create applies runs on the edit's body too, before
+    gh runs (no read of the pull request either)."""
+    (own["clone"] / "body.md").write_text(f"Card tsk-x.\n\n{line}\n")
+    argv = OWN_EDIT if which == "edit" else ["gh", "pr", "create", "--title", "t",
+                                             "--body-file", "body.md"]  # fmt: skip
+    err = refused(argv, capsys)
+    assert "attribution line (line 3" in err
+    assert own_reads(own) == [] and ran(own) is None
+
+
+def test_create_refuses_an_attribution_line_given_with_body(
+    placed: dict[str, Any], capsys: pytest.CaptureFixture[str]
+) -> None:
+    err = refused(["gh", "pr", "create", "--title", "t", "--body", "x\nCo-Authored-By: y"], capsys)
+    assert "attribution line (line 2" in err and ran(placed) is None
+
+
+@runs_gh
+@walks
+def test_create_and_own_edit_send_ordinary_words(own: dict[str, Any]) -> None:
+    (own["clone"] / "body.md").write_text(ORDINARY_WORDS)
+    assert cli.main(OWN_EDIT) == 0
+    call = ran(own)
+    assert call is not None and json.loads(call["stdin"]) == {"body": ORDINARY_WORDS}
+    assert cli.main(["gh", "pr", "create", "--title", "t", "--body-file", "body.md"]) == 0
+    call = ran(own)
+    assert call is not None and call["stdin"] == ORDINARY_WORDS
+
+
+@walks
+@pytest.mark.parametrize("which", ["create", "edit"])
+def test_create_and_own_edit_share_the_body_file_checks(
+    own: dict[str, Any], which: str, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The lead's condition (2): every check `pr create` makes on a body runs on the own edit
+    too (`checked_body`): a file outside the clone and the scratch, a link out of the clone, a
+    file under the clone's .git, a hard link and a body over the forge's limit are refused by
+    both, before gh runs."""
+    head = ["gh", "pr", "edit", "2045"] if which == "edit" else ["gh", "pr", "create",
+                                                                  "--title", "t"]  # fmt: skip
+    clone: Path = own["clone"]
+    hosts = login_file(tmp_path)
+    (clone / "linked.md").symlink_to(hosts)
+    (clone / ".git" / "maity" / "credential").write_text("dummysecret\n")
+    os.link(clone / "body.md", clone / "hard.md")
+    (clone / "big.md").write_bytes(b"x" * (ghpr.BODY_MAX + 1))
+    for given, says in [
+        (str(hosts), "not a file in this clone"),
+        ("linked.md", "a link; name the file itself"),
+        (".git/maity/credential", "under the clone's .git"),
+        ("hard.md", "link"),
+        ("big.md", "over"),
+    ]:
+        err = refused([*head, "--body-file", given], capsys)
+        assert says in err, (given, err)
+    assert own_reads(own) == [] and ran(own) is None
+
+
+@walks
+def test_own_edit_refuses_a_body_that_is_not_utf8(
+    own: dict[str, Any], capsys: pytest.CaptureFixture[str]
+) -> None:
+    (own["clone"] / "body.md").write_bytes(b"Card tsk-x \xff\n")
+    err = refused(OWN_EDIT, capsys)
+    assert "not UTF-8" in err and own_reads(own) == [] and ran(own) is None
+
+
+@walks
+def test_own_edit_on_a_detached_head_is_refused(
+    own: dict[str, Any], capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The own branch is the clone's current one; on no branch there is none to compare."""
+    git = str(shutil.which("git"))
+    env = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.org",
+           "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.org"}  # fmt: skip
+    env.pop("GIT_COMMON_DIR", None)
+    clone = own["clone"]
+    subprocess.run([git, "-C", str(clone), "commit", "-q", "--allow-empty", "-m", "x"],
+                   check=True, env=env)  # fmt: skip
+    subprocess.run([git, "-C", str(clone), "checkout", "-q", "--detach"], check=True, env=env)
+    err = refused(OWN_EDIT, capsys)
+    assert "detached HEAD" in err and ran(own) is None
+
+
+@runs_gh
+@walks
+@pytest.mark.parametrize("role", ["coder", "reviewer", None])
+def test_with_the_lead_record_but_no_manager_role_the_edit_is_the_agents_own(
+    lead: dict[str, Any], role: str | None, monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:  # fmt: skip
+    """The runner writes the lead record per repository, so a coder beside the lead holds it
+    too: without the role the edit is the agent's own, and another branch's pull request is
+    refused, with the reason the lead's edit does not apply."""
+    monkeypatch.setattr(report, "_hub_role", lambda *_: role)
+    reads: Path = lead["reads"]
+    own_gh(Path(lead["gh"]), lead["log"], reads)
+    (lead["clone"] / "body.md").write_text("b\n")
+    (reads / "pull.json").write_text(json.dumps(pull(ref="agent-h/another-change")))
+    err = refused(OWN_EDIT, capsys)
+    assert "edit only your own pull request" in err and "manager or built on it" in err
+    assert ran(lead) is None
+    (reads / "pull.json").write_text(json.dumps(pull()))
+    assert cli.main(OWN_EDIT) == 0
+    call = ran(lead)
+    assert call is not None and json.loads(call["stdin"]) == {"body": "b\n"}
+
+
+@runs_gh
+@walks
+def test_the_lead_s_edit_is_unchanged(lead: dict[str, Any]) -> None:
+    """A placed lead (the record and the role manager) edits any pull request of the pinned
+    repository as before: title and body, `--body` or `--body-file`, no read of the pull
+    request's head, and the footer lines dropped, not refused."""
+    (lead["clone"] / "body.md").write_text("Text.\nCo-Authored-By: Someone <a@example.org>\n")
+    assert cli.main(["gh", "pr", "edit", "2045", "--title", "t", "--body-file", "body.md"]) == 0
+    call = ran(lead)
+    assert call is not None and call["argv"] == edit_patch("2045")
+    assert json.loads(call["stdin"]) == {"title": "t", "body": "Text.\n"}
+    assert merge_reads(lead) == [] and ROLE_READS == ["read"]
