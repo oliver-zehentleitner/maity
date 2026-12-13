@@ -133,6 +133,7 @@ def parties(conn: Connection, current: list[Any]) -> list[Party]:
     carried = group_chats.carriers(conn, [s.membership_id for s in current])
     bridges = [b for s in current for b in carried.get(s.membership_id, [])]
     ids = [a for a in (*(s.agent_id for s in current), *bridges) if a]  # a human stay: none
+    # In chunks of 500 by design (one statement up to 500 ids): under bind-parameter limits.
     owners = agent_owners.owners_of(conn, ids)
     found: dict[str, Party] = {}
     for s in current:

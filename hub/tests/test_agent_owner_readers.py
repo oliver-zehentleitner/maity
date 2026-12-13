@@ -110,6 +110,29 @@ def test_owners_of_answers_many_in_one_read(migrated: Engine, world: World) -> N
         assert count_statements(migrated, lambda: agent_owners.owners_of(conn, [])) == 0
 
 
+def test_owners_of_reads_500_ids_in_one_statement_and_501_in_two(
+    migrated: Engine, world: World
+) -> None:
+    """The batch the chat gate and `chat_request` read (the held message's audience, a chat's
+    stays) is chunked by design, to stay under the engines' bind-parameter limits: one
+    statement up to 500 distinct ids, then one per 500, with the same answer. The former
+    `chat_gate.owners_of` sent one statement for any number (tsk-9tj3p6ca30m6)."""
+    filler = [f"agt-filler{n:06d}" for n in range(498)]
+    five_hundred = [world.live, world.outside, *filler]
+    five_hundred_one = [*five_hundred, world.deleted]
+    assert len(set(five_hundred)) == 500 and len(set(five_hundred_one)) == 501
+    with migrated.connect() as conn:
+        agent_owners.owner_of(conn, world.live)  # the transaction's own BEGIN, not counted
+        read = partial(agent_owners.owners_of, conn)
+        assert count_statements(migrated, partial(read, five_hundred)) == 1
+        assert count_statements(migrated, partial(read, five_hundred_one)) == 2
+        assert read(five_hundred_one) == {
+            world.live: world.owner,
+            world.outside: world.other,
+            world.deleted: world.owner,
+        }
+
+
 def test_require_owner_raises_where_its_callers_raised(migrated: Engine, world: World) -> None:
     """(a), (c), (d): the owner. (b) a human row, (e) an unknown id, None: `NoResultFound`, as
     the old `agent_owners.owner_of(row)`, `group_chats._owner_of` and `preferences._owner_of`

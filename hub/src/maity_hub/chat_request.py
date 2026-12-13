@@ -233,6 +233,7 @@ def _people_in(conn: Connection, conversation_id: str, side: str) -> tuple[list[
     from maity_hub import group_chats
 
     current = group_chats.stays(conn, conversation_id)
+    # In chunks of 500 by design (one statement up to 500 ids): under bind-parameter limits.
     sides = agent_owners.owners_of(conn, [s.agent_id for s in current if s.agent_id])
     agents = [s.agent_id for s in current if s.agent_id and sides.get(s.agent_id) == side]
     return agents, any(s.human_id == side for s in current if not s.agent_id)
@@ -411,6 +412,7 @@ def _still_open(conn: Connection, request_id: str) -> bool:
 
 def sync_agents(conn: Connection, agent_ids: list[str]) -> None:
     """`sync` for the owner of each agent."""
+    # In chunks of 500 by design (one statement up to 500 ids): under bind-parameter limits.
     for owner in sorted(set(agent_owners.owners_of(conn, agent_ids).values())):
         sync(conn, owner)
 
@@ -429,6 +431,7 @@ def note_held(
     not asked about: the owner said no already. `author` is `(id, "agent" | "human")`."""
     from maity_hub import chat_gate
 
+    # In chunks of 500 by design (one statement up to 500 ids): under bind-parameter limits.
     owners = agent_owners.owners_of(conn, agents)
     by_owner: dict[str, list[str]] = defaultdict(list)
     for agent in agents:
