@@ -198,14 +198,17 @@ def audience_of(conn: Connection, member: Any, *, admins_always: bool = True) ->
     owner = conn.execute(
         select(t.agent_profile.c.owner_id).where(t.agent_profile.c.id == member.agent_id)
     ).scalar()
-    owner_member = conn.execute(
-        select(t.membership.c.id).where(
-            t.membership.c.project_id == member.project_id,
-            t.membership.c.human_id == owner,
-            t.membership.c.active.is_(True),
-        )
-    ).first()
-    if owner_member is not None and f"member:{owner}" not in audience:
+    owner_member = (
+        owner is not None
+        and conn.execute(
+            select(t.membership.c.id).where(
+                t.membership.c.project_id == member.project_id,
+                t.membership.c.human_id == owner,
+                t.membership.c.active.is_(True),
+            )
+        ).first()
+    )
+    if owner_member and f"member:{owner}" not in audience:
         audience.append(f"member:{owner}")
     return audience
 
