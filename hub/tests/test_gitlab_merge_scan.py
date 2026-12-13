@@ -862,7 +862,7 @@ def test_a_gitlab_scan_that_fails_ends_only_its_own_part_of_the_round(
         conn.execute(insert(t.ticker_source).values(project_id=hubby, merges_since=clock.now()))
     seen: list[str] = []
 
-    def announce(_engine: Engine, _fg: Any, pid: str) -> int:
+    def announce(_engine: Engine, _fg: Any, pid: str, *_rest: Any) -> int:
         seen.append(pid)
         if pid != hubby:
             status = 429 if rate_limited else 503
@@ -964,25 +964,6 @@ def test_a_deployment_hook_queues_the_read_and_a_success_is_announced(
     assert payload["reasons"] == [] and item["audience"] == ["all"]
     assert {token for _, token in lab.sent} == {TOKEN}
     assert lab.paths() == [P, f"{P}/deployments/11"]
-
-
-def test_a_gitlab_deployment_the_queue_had_no_room_for_is_read_in_the_next_merge_round(
-    owner: flow.Human, lab: ScanLab, migrated: Engine, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """As on GitHub: kept for want of room, read by the next merge round through the
-    project's reader, which asks the grant before each request, and announced."""
-    lab.answers[f"{P}/deployments/11"] = gitlab_deployment()
-    monkeypatch.setattr(probe, "QUEUE_MAX", 1)
-    worker = probe.Worker(migrated, reader(migrated))  # never started: the test drives it
-    worker.report_stored("tsk-takes-the-room")
-    worker.deploy_now(project_id(migrated), 11, UUID)
-    assert ("deploy", project_id(migrated), 11) not in worker._pending
-    probe.merge_sweep(migrated, worker.fg, None, worker.kept, False)  # its kept deployments
-    assert worker.kept.projects() == [], "read once, then let go"
-    [item] = items(owner)
-    assert item["payload"]["text"] == f"Deployed {SHA[:7]} to production"
-    assert item["payload"]["origin"] == {"via": "webhook", "delivery": UUID}
-    assert {token for _, token in lab.sent} == {TOKEN}
 
 
 @pytest.mark.parametrize(

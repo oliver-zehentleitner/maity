@@ -360,7 +360,11 @@ def _body(response: http.client.HTTPResponse, cap: int, deadline: float, sock: A
             # A gzip answer must end where its stream ends: a truncated stream or a second
             # member after the first is not the body the server meant.
             if decoder is not None and (not decoder.eof or decoder.unused_data):
-                raise Refused("timeout" if time.monotonic() >= deadline else "unavailable")
+                if time.monotonic() >= deadline:
+                    raise Refused("timeout")
+                # The transfer ended where the server said it would: the stream itself is
+                # no gzip as asked, this answer's own fault.
+                raise Refused("unavailable", undecodable=True)
             return bytes(out)
         if decoder is None:
             out += chunk

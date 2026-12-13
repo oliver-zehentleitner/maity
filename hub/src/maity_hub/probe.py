@@ -31,7 +31,7 @@ from collections.abc import Callable
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import Connection, Engine, delete, false, insert, or_, select, update
+from sqlalchemy import Connection, Engine, delete, insert, select, update
 from sqlalchemy.exc import NoResultFound
 
 if TYPE_CHECKING:
@@ -997,6 +997,7 @@ def announce_merges(
     delivery: str | None = None,
     named_pr: int | None = None,
     waited: dict[int, str | None] | None = None,
+    reader: forge.Forge | None = None,
 ) -> int:
     """§17.4: the pull requests merged into the default branch since the ticker was
     switched on and not announced yet, each with its files and, for a contract file
@@ -1024,8 +1025,14 @@ def announce_merges(
         project = conn.execute(select(t.project).where(t.project.c.id == project_id)).one()
         scan = ticker.merge_scan(conn, project_id)
     conf = ticker.settings(project)
-    chooser, fg = fg, fg.for_project(project.id)
+    # `reader`: the merge round's choice for the project; a delivery's job chooses here. Either
+    # way the scan reads with it only while it is still the project's choice, asked at the
+    # start and before each merge's reads: a change (a transfer, a grant's end) stops the scan
+    # with its cursor kept, never reading with the old source or one the round left out.
+    chooser, fg = fg, (reader if reader is not None else fg.for_project(project.id))
     if not conf["enabled"] or scan is None or not fg.probes(project.repository_url):
+        return 0
+    if not chooser.still_chosen(project.id, fg):
         return 0
     gitlab: Reader | None = fg.gitlab
     source: forge.Forge | Reader = gitlab or fg
@@ -1140,11 +1147,7 @@ def announce_deploy(
 
     with engine.connect() as conn:
         project = conn.execute(select(t.project).where(t.project.c.id == project_id)).one()
-    fg = fg.for_project(project.id)  # itself when the caller passes the project's reader
-    if fg.choice_unanswered:
-        # The choice of its source had no answer: nothing is said about the deployment, so
-        # it is no outcome; a kept one stays kept (`_read_kept`), a job's read is logged.
-        raise forge.ForgeUnavailableError("the choice of the project's source had no answer")
+    fg = fg.for_project(project.id)
     if not ticker.settings(project)["enabled"] or not fg.probes(project.repository_url):
         return False
     gitlab: Reader | None = fg.gitlab
@@ -1209,36 +1212,19 @@ def merge_sweep(
     engine: Engine,
     fg: forge.Forge,
     stop: worker_runs.Stopping | None = None,
-    kept: KeptDeploys | None = None,
-    scan: bool = True,
 ) -> None:
     """Every project with the ticker on and an observable repository (§17.4), a GitLab project
-    with its token included (§17.4.1), and every project with `kept` deployments, in one
-    rotated order. As in `sweep`, a scan not answered leaves out its source's projects (a
-    spent budget) or its provider's (GitHub, or the GitLab host). `scan=False`: the kept
-    deployments alone (another pod holds the round).
-
-    A kept deployment is read before its project's scan, through the same round
-    (`_read_kept`); it is let go on an outcome that stands (read, no source covers it, the
-    project gone) and kept on any other (the choice without an answer, its source out of the
-    round, the hub stopping, a failure)."""
-    wanted = set(kept.projects()) if kept is not None else set()
-    p = t.project.c
-    ticker = p.id.in_(select(t.ticker_source.c.project_id)) if scan else false()
-    try:
-        with engine.connect() as conn:
-            rows = conn.execute(
-                select(p.id, p.repository_url).where(or_(ticker, p.id.in_(sorted(wanted))))
-            ).all()
-            scanned = (
-                set(conn.execute(select(t.ticker_source.c.project_id)).scalars()) if scan else set()
+    with its token included (§17.4.1), in a rotated order. As in `sweep`, a scan not answered
+    leaves out its source's projects (a spent budget) or its provider's (GitHub, or the GitLab
+    host). A project's turn ends alone whatever it raises: its choice is made under the
+    project's own handling, and its scan runs inside `_Sources.run`, which reads with the
+    reader chosen here and stops when that is no longer the project's choice."""
+    with engine.connect() as conn:
+        rows = conn.execute(
+            select(t.project.c.id, t.project.c.repository_url).where(
+                t.project.c.id.in_(select(t.ticker_source.c.project_id))
             )
-    except Exception:
-        log.exception("probe: the merge round could not read its projects")
-        return
-    if kept is not None:
-        for gone in wanted - {row.id for row in rows}:
-            kept.drop_project(gone)  # a project that is gone has nothing left to read
+        ).all()
     sources = _Sources()
     for row in _rotated(sorted(rows, key=lambda r: r.id), "merges"):
         if stop is not None and stop.is_set():
@@ -1246,70 +1232,16 @@ def merge_sweep(
         try:
             chosen = sources.choose(fg, row.id, row.repository_url)
         except NoResultFound:
-            if kept is not None:
-                kept.drop_project(row.id)  # deleted since the read above
-            continue
+            continue  # deleted since the round read its projects
         except Exception:
             log.exception("probe: choosing the source of a project failed")
-            continue  # kept for the next round
-        if chosen is None or chosen.choice_unanswered:
-            continue  # no source known this round: the scan and the kept deployments wait
-        # The kept deployments first: at most DEPLOYS_KEPT, one read each, so a scan that uses
-        # the project's whole share never puts them off round after round. They read with the
-        # reader chosen here, not a choice of their own.
-        if kept is not None:
-            _read_kept(engine, fg, chosen, sources, kept, row.id, stop)
-            if stop is not None and stop.is_set():
-                return  # stopped during the kept reads: no scan is started
-        scans = row.id in scanned and chosen.probes(row.repository_url)
-        if scans and not sources.skipped(row.id):
-            sources.run(row.id, announce_merges, engine, fg, row.id)
-
-
-def _read_kept(
-    engine: Engine,
-    base: forge.Forge,
-    fg: forge.Forge,
-    sources: _Sources,
-    kept: KeptDeploys,
-    project_id: str,
-    stop: worker_runs.Stopping | None,
-) -> None:
-    """The project's kept deployments, each read as its job would (`announce_deploy`) and
-    within the round's rules (`_Sources.run`), with `fg`, the reader the round chose, only
-    while it is still the project's choice (`Forge.still_chosen`, asked before each read):
-    otherwise the rest waits for the next round, which chooses afresh."""
-    for deployment_id, delivery, generation in kept.of(project_id):
-        if (stop is not None and stop.is_set()) or sources.skipped(project_id):
-            return  # kept for the next round
-        if not base.still_chosen(project_id, fg):
-            return  # its source changed meanwhile: kept for the next round's choice
-        failed: list[BaseException] = []
-        answered = sources.run(
-            project_id, _deploy_once, engine, fg, project_id, deployment_id, delivery, failed
-        )
-        if answered is not False and not failed:  # read, or no source covers it
-            kept.forget(project_id, deployment_id, generation)
-
-
-def _deploy_once(
-    engine: Engine,
-    fg: forge.Forge,
-    project_id: str,
-    deployment_id: int,
-    delivery: Any,
-    failed: list[BaseException],
-) -> None:
-    """`announce_deploy` for a kept deployment: the forge's own failures go to the round,
-    any other (a database that does not answer) is said once and noted in `failed`, so the
-    deployment stays kept."""
-    try:
-        announce_deploy(engine, fg, project_id, deployment_id, delivery)
-    except forge.ForgeUnavailableError:
-        raise
-    except Exception as error:
-        failed.append(error)
-        log.warning("probe: a kept deployment's read failed: %s", type(error).__name__)
+            continue
+        if chosen is None or chosen.choice_unanswered or not chosen.probes(row.repository_url):
+            continue  # no source this round: the scan waits
+        if not sources.skipped(row.id):
+            # The scan reads with the reader chosen here; it asks again at its start and before
+            # each merge's reads whether that is still the project's choice (`announce_merges`).
+            sources.run(row.id, announce_merges, engine, fg, row.id, None, None, None, chosen)
 
 
 def observe_links(engine: Engine, fg: forge.Forge, project_id: str) -> int:
@@ -1362,60 +1294,6 @@ def _covered(
 
 
 QUEUE_MAX = 1000  # jobs waiting at once; past it a job is left to the rounds
-DEPLOYS_KEPT = 16  # deployments kept per project for the next merge round when the queue is full
-DEPLOY_PROJECTS_KEPT = 256  # projects with deployments kept so
-
-
-class KeptDeploys:
-    """Deployments whose delivery found the queue full, per project, read by the merge round
-    (`merge_sweep`). Each carries its first delivery and a generation: a new delivery for a
-    kept id raises it, so a read that began before it lets go of nothing (`forget`)."""
-
-    def __init__(self) -> None:
-        self._lock = threading.Lock()
-        # project -> deployment id -> (delivery, generation)
-        self._kept: OrderedDict[str, OrderedDict[int, tuple[Any, int]]] = OrderedDict()
-        self._generations = itertools.count(1)
-
-    def keep(self, project_id: str, deployment_id: int, delivery: Any) -> int:
-        """Keep one; at most DEPLOYS_KEPT per project and DEPLOY_PROJECTS_KEPT projects, the
-        oldest going first. Returns how many went."""
-        with self._lock:
-            kept = self._kept.setdefault(project_id, OrderedDict())
-            self._kept.move_to_end(project_id)
-            first = kept.get(deployment_id, (delivery, 0))[0]  # the first delivery stays
-            kept[deployment_id] = (first, next(self._generations))
-            kept.move_to_end(deployment_id)
-            dropped = 0
-            while len(kept) > DEPLOYS_KEPT:
-                kept.popitem(last=False)
-                dropped += 1
-            while len(self._kept) > DEPLOY_PROJECTS_KEPT:
-                dropped += len(self._kept.popitem(last=False)[1])
-            return dropped
-
-    def projects(self) -> list[str]:
-        with self._lock:
-            return list(self._kept)
-
-    def of(self, project_id: str) -> list[tuple[int, Any, int]]:
-        """The project's kept deployments as `(id, delivery, generation)`, oldest first."""
-        with self._lock:
-            return [(d, v, g) for d, (v, g) in self._kept.get(project_id, {}).items()]
-
-    def forget(self, project_id: str, deployment_id: int, generation: int) -> None:
-        """Let one go, unless a delivery for it came since its read began (`generation`)."""
-        with self._lock:
-            kept = self._kept.get(project_id)
-            if kept is not None and kept.get(deployment_id, (None, -1))[1] == generation:
-                del kept[deployment_id]
-                if not kept:
-                    del self._kept[project_id]
-
-    def drop_project(self, project_id: str) -> None:
-        """The project is gone: what was kept for it reads nothing any more."""
-        with self._lock:
-            self._kept.pop(project_id, None)
 
 
 NAMED_KEPT = 64  # deliveries one waiting merge scan keeps, by the pull request each names
@@ -1556,8 +1434,8 @@ class Worker:
     asked again while it waits joins the waiting one (a merge scan keeps every named pull
     request's delivery, up to NAMED_KEPT); one that finds the queue full is left out, and the
     rounds take it up (reports, merges, links), as they do for a delivery that never came; a
-    deployment, which no round reads, is kept and read by the merge round (`KeptDeploys`). The
-    rounds that are due run before each job (`_step`)."""
+    deployment, which no round reads, is dropped with a log line (recovering it is card
+    tsk-r2cwmh039tp9). The rounds that are due run before each job (`_step`)."""
 
     def __init__(self, engine: Engine, fg: forge.Forge, interval: float = INTERVAL) -> None:
         self.engine, self.fg, self.interval = engine, fg, interval
@@ -1567,7 +1445,6 @@ class Worker:
         self.stopping = threading.Event()
         self._pending: dict[str | tuple[Any, ...], Any] = {}
         self._pending_lock = threading.Lock()
-        self.kept = KeptDeploys()  # deployments the queue had no room for
         self._next_sweep = clock.now()
         self._next_merges = clock.now()
         self.thread = threading.Thread(target=self._run, name="maity-probe", daemon=True)
@@ -1604,16 +1481,14 @@ class Worker:
             else:
                 full = False
                 self._pending[key] = payload
-            # No round reads a deployment of its own: one the queue has no room for is kept,
-            # and the merge round reads it (`merge_sweep`).
-            deploy = full and isinstance(key, tuple) and key[0] == "deploy"
-        dropped = (
-            self.kept.keep(key[1], key[2], payload) if deploy and isinstance(key, tuple) else 0
-        )
         if full:
-            log.warning("probe: the queue is full; a %s job waits for the next round", _kind(key))
-        if dropped:
-            log.warning("probe: %s kept deploy job(s) dropped, past the bound", dropped)
+            if _kind(key) == "deploy":
+                # No round reads a deployment of its own (recovery: card tsk-r2cwmh039tp9).
+                log.warning("probe: the queue is full; a deploy job is dropped")
+            else:
+                log.warning(
+                    "probe: the queue is full; a %s job waits for the next round", _kind(key)
+                )
 
     def _taken(self, key: str | tuple[Any, ...]) -> Any:
         """What a job carries, as it leaves the queue: a later ask queues it anew."""
@@ -1664,18 +1539,6 @@ class Worker:
             log.exception("probe: claiming %s failed", name)
         return False
 
-    def _merge_round(self) -> None:
-        """The merge round, with this pod's kept deployments in it (`merge_sweep`). The
-        deployments were kept on this pod, so when another pod holds the round, this one reads
-        its kept deployments alone, through the same path."""
-        kept = self.kept
-
-        def merges(engine: Engine, fg: forge.Forge, held: Any) -> None:
-            merge_sweep(engine, fg, held, kept=kept)
-
-        if not self._claimed("probe-merges", MERGE_INTERVAL, merges) and kept.projects():
-            _guarded(merge_sweep, self.engine, self.fg, self.stopping, kept, False)
-
     def _run(self) -> None:
         while self._step():
             pass
@@ -1700,7 +1563,7 @@ class Worker:
 
     def _due_rounds(self) -> None:
         if clock.now() >= self._next_merges and not self.stopping.is_set():
-            self._merge_round()
+            self._claimed("probe-merges", MERGE_INTERVAL, merge_sweep)
             self._next_merges = self._after(MERGE_INTERVAL)
         if clock.now() >= self._next_sweep and not self.stopping.is_set():
             self._claimed("probe-sweep", self.interval, sweep)

@@ -926,7 +926,9 @@ def test_a_merge_scan_reads_no_further_once_the_projects_source_changed(
     enable(owner)
     for number in (1, 2):
         merged(github, number, [{"filename": "hub/a.py", "patch": ""}])
-    answers = iter([True, False, True])
+    # Asked at the scan's start and before each merge's reads: the first scan reads the first
+    # merge and stops before the second; the second scan reads the rest.
+    answers = iter([True, True, False, True, True])
     monkeypatch.setattr(forge.Forge, "still_chosen", lambda _s, _p, _r: next(answers))
     assert probe.announce_merges(migrated, READER, project_id(migrated)) == 1
     assert probe.announce_merges(migrated, READER, project_id(migrated)) == 1

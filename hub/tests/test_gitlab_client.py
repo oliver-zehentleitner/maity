@@ -7,6 +7,7 @@ host, address, path and headers a read used.
 
 from __future__ import annotations
 
+import gzip
 import io
 import ipaddress
 import json
@@ -822,6 +823,15 @@ def _cut(full: bytes, keep: int) -> bytes:
         (_cut(project(), 5), True),  # the transfer broke off after the head
         (answer(body=b"{}", headers={"Content-Encoding": "br"}), False),  # a coding not asked
         (answer(body=b"not gzip", headers={"Content-Encoding": "gzip"}), False),  # no stream
+        # a whole transfer whose gzip stream lacks its end, or has a second member
+        (answer(body=gzip.compress(b"{}" * 500)[:-4], headers={"Content-Encoding": "gzip"}), False),
+        (
+            answer(
+                body=gzip.compress(b"{}") + gzip.compress(b"{}"),
+                headers={"Content-Encoding": "gzip"},
+            ),
+            False,
+        ),
     ],
 )
 def test_only_a_host_that_gives_no_whole_answer_counts_as_not_answering(

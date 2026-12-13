@@ -1645,57 +1645,42 @@ delivery names and that delivery's id, up to `NAMED_KEPT` (64), the first delive
 request staying; a deployment keeps its first delivery. The key leaves `_pending` when the
 job leaves the queue, so an ask during the read queues a new one. The queue holds at most
 `QUEUE_MAX` (1000); `put_nowait` past it leaves the job out with a warning that names its kind,
-never an id (each says the job waits for the next round: a deployment is kept for the next
-merge round, below), and the producer never waits. The job is put on the queue and marked waiting in one
-step under `_pending_lock`, so an ask that joins a waiting job always joins one that is on the
-queue (first review of #2629: put outside the lock, a full queue could drop a job another ask
-had just joined).
+never an id (a deployment's says it is dropped, the others that they wait for the next round),
+and the producer never waits. The job is put on the queue and marked waiting in one step under
+`_pending_lock`, so an ask that joins a waiting job always joins one that is on the queue
+(first review of #2629: put outside the lock, a full queue could drop a job another ask had
+just joined). The rounds that are due run before every job (`Worker._step`), not only when the
+queue is empty, so a steady stream of jobs never holds them off (second review), and not once
+the worker stops.
 
-A deployment's job that finds the queue full is kept (`KeptDeploys` on the worker: at most
-`DEPLOYS_KEPT`, 16, per project and `DEPLOY_PROJECTS_KEPT`, 256, projects, the oldest going
-first with a log line) and read by the merge round itself: `merge_sweep` takes the projects
-with kept deployments into its rows beside the ticker's, in the one rotated order, and before a
-project's scan reads its kept deployments through the same `_Sources` (`_read_kept`): the same
-choice with the project's URL (a repository off GitHub chosen without a forge), the same
-skips, shares and per-project failure handling. A kept deployment is let go only on an outcome
-that stands: read (announced or not a success), no source covering it, or the project gone
-(not in the round's rows, or deleted under the choice). Anything else keeps it: the choice
-without an answer (`Forge.choice_unanswered`), its source or provider out of the round, the
-hub stopping, a failure that is not the forge's (a database error). Each kept id carries a
-generation that a new delivery raises, so a read that began before it lets nothing go. The
-deployments were kept on this pod, so when another pod holds the merge round, this one runs
-`merge_sweep` for its kept deployments alone (`scan=False`). No round reads a deployment
-otherwise, so one left out was lost for good (second review of #2629). The rounds that are due
-run before every job (`Worker._step`), not only when the queue is empty, so a steady stream of
-jobs never holds them off (same review), and not once the worker stops.
+A deployment's job that finds the queue full is dropped: no round reads a deployment, so it is
+lost, which the log line says. Recovering it is card tsk-r2cwmh039tp9.
 
-Why inside the merge round (round 3 of the reviews of #2629, the lead's guidance): a drain of
-its own beside the rounds needed every rule of a round again (rotation, the choices' share,
-the URL for a choice without a forge, the guards against a project gone or a database error,
-the outcome handling) and missed one after the other. Read as one more piece of a project's
-merge work, a kept deployment takes all of them from the round. Rejected: putting it back on
-the queue as a job (jobs run outside the rounds' shares and skips, so a silent provider would
-cost a deadline per kept deployment, and the job's outcome would need its own handling).
+The merge scan reads with the reader the merge round chose for the project
+(`announce_merges(…, reader=…)`), and only while it is still the project's choice:
+`Forge.still_chosen` reads again from the database everything the choice rests on
+(`ForgeAccess.kept_reader`: the URL, the owner, the namespace, the grants and a grant's end;
+no forge asked), at the scan's start and before each merge's reads. A change stops the scan
+with its cursor kept, so nothing is read with the old source or with one the round left out,
+and the next round reads with its fresh choice; what was written is not written twice. The
+question runs inside `_Sources.run`, so a project gone meanwhile (it raises) ends only that
+project's turn. The merged list itself is one read (`merged_pulls`, at most its 20 pages), not
+checked between its pages; on GitLab every request asks the grant again anyway. On GitLab a
+complete reply whose body does not decode as asked (`outbound.Refused.undecodable`: a content
+coding the hub did not ask for, a gzip stream without its footer or with a second member) is
+that project's, never its host not answering; a transfer cut short or past its deadline still
+is the host not answering (round 6).
 
-Round 4 of the reviews of #2629: a project's kept deployments are read before its merge scan,
-so a scan that uses the project's whole share every round never puts them off; they are at most
-`DEPLOYS_KEPT` reads, so the scan keeps nearly all of its share. Rejected: alternating the
-order per round (a deployment could still wait a round) and reserving part of the share (one
-more number to tune). They read with the reader the round chose (`_read_kept` passes it, and
-`announce_deploy` asks no choice of its own then), and a read that still meets a choice
-without an answer (`Forge.choice_unanswered`, the job's own path) raises, so it is no outcome
-and the deployment stays kept, never let go as if read.
-
-Round 5: the reader the round chose is used for a project's kept deployments, and for a
-merge scan's file reads, only while it is still the project's choice: `Forge.still_chosen`
-reads again from the database everything the choice rests on (`ForgeAccess.kept_reader`; the
-URL, the owner, the namespace, the grants and a grant's end, no forge asked) before each
-deployment's read and before each merge's reads. Otherwise the rest waits for the next round,
-which chooses afresh; the merge scan keeps its cursor, and what it wrote is not written twice.
-A stop during the kept reads starts no scan. The merged list itself is one read
-(`merged_pulls`, at most its 20 pages), not checked between pages. On GitLab a body that does
-not decode as asked (`outbound.Refused.undecodable`: a content coding the hub did not ask for,
-a compressed stream that does not decode) is that project's, never its host not answering.
+**Superseded (history, rounds 2 to 6 of the reviews of #2629):** a deployment that found the
+queue full was kept (`KeptDeploys`, at most 16 per project and 256 projects) and read inside
+the merge round, before each project's scan and under the round's rules, let go only on an
+outcome that stood, with a generation per kept id against a later delivery, and read by a pod
+that did not hold the merge round through `merge_sweep(…, scan=False)`. Each review round found
+another gap in that second path (a separate drain without the round's rules, then a second
+choice inside the read, a busy project's scan putting it off, a reader reused across reads,
+the per-project boundary around its re-checks). The lead took recovery out of this card
+(2026-12-13) into card tsk-r2cwmh039tp9, which will design it with the boundary and the source
+predicate as one rule; until then a dropped deployment is lost, as before this card.
 `announce_merges` takes the waiting deliveries
 (`waited`) beside the old `delivery` and `named_pr`. `stop` no longer waits for room: the
 thread also looks at `stopping` after each job.
@@ -1704,8 +1689,9 @@ thread also looks at `stopping` after each job.
 and the same scan or read ran once per delivery. One scan reads every merge since its cursor
 anyway, so the deliveries that waited for it lose nothing but their own scan, and
 `origin.delivery` (§17.4) stays on the merge each named. A job left out is one the rounds make
-anyway (a report without an observation, the merge round, the links); a deployment, which no
-round reads, is kept for the next merge round within its bounds (above).
+anyway (a report without an observation, the merge round, the links), except a deployment's
+read, which nothing else makes; at 1000 waiting jobs that is the accepted loss until card
+tsk-r2cwmh039tp9 recovers it.
 
 **Rejected alternatives:**
 - A queue that blocks its producers when full: a request would wait on the forge.
@@ -1763,6 +1749,12 @@ database alone), and so it is read and an unlisted host's page still loses a sta
 project's links are read in `due`'s order whatever their kind (`links._runs`: runs of commit
 links and runs of the others, the others still in batches on GitHub), so commit links read
 already do not keep a link never read from its turn.
+
+**Changed after round 6 of the reviews of #2629:** the merge round's rows are the ticker's
+projects only; the kept deployments it also read in rounds 3 to 5 are out of this card
+(superseded, see 2307f482; card tsk-r2cwmh039tp9). The round passes the reader it chose to the
+project's scan, which asks `Forge.still_chosen` inside `_Sources.run`, so a project deleted
+or rechosen meanwhile ends only its own turn.
 
 **Reason:** the worker reads one source after the other on one thread. A round ended at the
 first spent budget whatever the source, and the next one waited for the operator's token's

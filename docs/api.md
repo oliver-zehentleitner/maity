@@ -24086,11 +24086,11 @@ GitHub's when GitHub does not answer, a GitLab host's when that host
 does not, and the others are read. A refusal of one project's grant or
 read (`401`, `403`, `404`, no rate limit, a GraphQL answer with errors,
 any other refusal) leaves out only that project; a GraphQL
-`RATE_LIMITED` counts as its source's spent budget. Work that reads
-many times with one source (a project's kept deployments, the merges
-of one scan) asks before each read whether that source is still the
-project's, from what the hub has stored; a change waits for the next
-round's choice, never read with the source chosen before it.
+`RATE_LIMITED` counts as its source's spent budget. A merge scan,
+which reads many times with one source, asks at its start and before
+each merge's reads whether that source is still the project's, from
+what the hub has stored; a change waits for the next round's choice,
+never read with the source chosen before it.
 Work that reads many times (a project's card links) stops between two
 reads when its source's minute is used up; the links are read oldest
 read first, whatever their kind, so those not read come first in the
@@ -33395,19 +33395,11 @@ POST /api/v1/projects/{owner}/{slug}/forge/webhook
   one deployment as one read of it; a report's read waits once per card.
   The reads a hub process holds waiting are bounded; a verified delivery
   that finds them full is answered as any other, and its read is left to
-  the probe's interval: merges and reports are read there, and a
-  deployment is kept for the next merge round (every 2 minutes), up to
-  16 per project, the oldest going first past them, and read then as
-  its own read would have been, as part of its project's merge work in
-  that round, before the project's merge scan, and within the round's
-  rules of §11.4: one its source
-  cannot read in that round (its minute used, its budget spent, its
-  forge not answering, the choice of its source without an answer)
-  stays kept for the round after, and a kept deployment is let go only
-  once it was read, no source covers it, or its project is gone. A
-  delivery for a deployment kept already keeps it for a read after that
-  delivery. The rounds that are due run between two queued reads, so queued
-  reads never hold them off.
+  the probe's interval: merges and reports are read there. No round
+  reads a deployment, so a deployment's read that finds them full is
+  dropped, and that deployment is not announced (card tsk-r2cwmh039tp9
+  takes up reading it later). The rounds that are due run between two
+  queued reads, so queued reads never hold them off.
 - Without a probe (`probe_configured: false`), or with the ticker not
   enabled, a verified delivery is answered `202` and writes nothing: the
   hub announces only what it observed itself. The one exception is a

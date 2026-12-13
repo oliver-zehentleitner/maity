@@ -277,35 +277,6 @@ def test_a_successful_deployment_is_announced_once_to_everyone_waking_no_one(
     assert row.payload["dedupe_key"] == "deploy:production:1cddc4d" + "0" * 33
 
 
-def test_a_deployment_the_queue_had_no_room_for_is_read_in_the_next_merge_round(
-    owner: flow.Human, github: FakeGitHub, migrated: Engine, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """A deployment whose delivery finds the probe's queue full is kept, and the next merge
-    round reads it and announces it as its own read would have."""
-    owner.patch("/projects/maintainer/maity", {"settings": {"ticker": {"enabled": True}}})
-    github.answers["/repos/acme/maity/deployments/42"] = {
-        "environment": "production",
-        "sha": "1cddc4d" + "0" * 33,
-        "ref": "main",
-    }
-    github.answers["/repos/acme/maity/deployments/42/statuses?per_page=1"] = [
-        {"state": "success", "log_url": "https://ci.example/run/9"}
-    ]
-    monkeypatch.setattr(probe, "QUEUE_MAX", 1)
-    worker = probe.Worker(migrated, READER)  # never started: the test drives it
-    worker.report_stored("tsk-takes-the-room")
-    with migrated.connect() as conn:
-        pid = conn.execute(select(t.project.c.id)).scalar_one()
-    worker.deploy_now(pid, 42, "d-1")
-    assert worker.jobs.qsize() == 1 and ("deploy", pid, 42) not in worker._pending
-    probe.merge_sweep(migrated, READER, None, worker.kept, False)  # its kept deployments
-    with migrated.connect() as conn:
-        row = conn.execute(select(t.event).where(t.event.c.kind == "ticker")).one()
-    assert row.payload["text"] == "Deployed 1cddc4d to production"
-    assert row.payload["origin"] == {"via": "webhook", "delivery": "d-1"}
-    assert worker.kept.projects() == [], "read once, then let go"
-
-
 def test_a_deployment_the_forge_does_not_call_successful_writes_nothing(
     owner: flow.Human, github: FakeGitHub, migrated: Engine
 ) -> None:
