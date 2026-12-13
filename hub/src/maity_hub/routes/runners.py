@@ -48,7 +48,6 @@ from maity_hub.namespace import ProjectRoute
 from maity_hub.ratelimit import Limiter
 from maity_hub.runners import (
     ActorOf,
-    administered_project_ids,
     attach,
     attached_project_ids,
     attachment_view,
@@ -60,6 +59,7 @@ from maity_hub.runners import (
     visible_to,
 )
 from maity_hub.runners import lock as lock_runners
+from maity_hub.scopes import has_scope
 
 router = APIRouter(route_class=ProjectRoute)
 page_router = APIRouter(route_class=ProjectRoute)  # /r/{token}, outside the API prefix
@@ -633,9 +633,23 @@ def _refuse_removed(row: Any) -> None:
 @router.get("/runners")
 def list_runners(request: Request, caller: HumanCaller) -> JSONResponse:
     with engine_of(request).begin() as conn:
-        administered = administered_project_ids(conn, caller.principal_id)
+        administered = [
+            r.project_id
+            for r in conn.execute(
+                select(
+                    t.membership.c.project_id,
+                    t.membership.c.trust,
+                    t.membership.c.role,
+                    t.membership.c.role_base,
+                ).where(
+                    t.membership.c.human_id == caller.principal_id,
+                    t.membership.c.active.is_(True),
+                )
+            )
+            if has_scope(r.trust, r.role_base, "human", "members:admin")
+        ]
         attached_there = select(t.runner_attachment.c.runner_id).where(
-            t.runner_attachment.c.project_id.in_(sorted(administered)),
+            t.runner_attachment.c.project_id.in_(administered),
             t.runner_attachment.c.active.is_(True),
         )
         rows = conn.execute(

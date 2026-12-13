@@ -150,7 +150,9 @@ def tell_revoked(
     actor: Actor | None,
 ) -> None:
     """`credential_revoked` in one project, to the agent and the owners (§15.10): the one
-    place its audience and payload are written."""
+    place its audience and payload are written for the four paths that use it (a runner's
+    stop, a removed clone, a leak, the credential revoke route). Other senders (the caller's
+    due revocation, moderation, joins and others) still write it themselves."""
     emit(
         conn,
         project_id,

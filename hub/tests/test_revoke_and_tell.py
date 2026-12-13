@@ -1,18 +1,17 @@
 """The shared helpers of the runners and placements clean-up (tsk-z0tpe6pz3fjq):
-`auth.revocation.revoke_and_tell` and `tell_revoked` (one `credential_revoked`, §15.10),
-`runners.administered_project_ids` (`members:admin` per project, §15.3) and `db.DB_NOW`."""
+`auth.revocation.revoke_and_tell` and `tell_revoked` (one `credential_revoked`, §15.10) and
+`db.DB_NOW`."""
 
 from __future__ import annotations
 
 from typing import Any
 
-from sqlalchemy import Engine, select, update
+from sqlalchemy import Engine, select
 
 from maity_hub import db, events, listening, placements, worker_runs
 from maity_hub import tables as t
 from maity_hub.auth import revocation
 from maity_hub.events import Actor
-from maity_hub.runners import administered_project_ids
 from tests import factory
 
 
@@ -100,20 +99,6 @@ def test_revoke_and_tell_passes_stops_placements_on(migrated: Engine, monkeypatc
     with events.transaction(migrated) as conn:
         revocation.revoke_and_tell(conn, second.credential_id, "r", None, lambda: [])
     assert stopped == [second.credential_id]
-
-
-def test_administered_project_ids_reads_active_admin_memberships_only(migrated: Engine) -> None:
-    owned, member_of, left, other = (factory.project(migrated, s) for s in "abcd")
-    human = factory.human(migrated, "someone")
-    factory.membership(migrated, owned, human_id=human)
-    factory.membership(migrated, member_of, role="member", human_id=human)
-    gone = factory.membership(migrated, left, human_id=human)
-    factory.membership(migrated, other, human_id=factory.human(migrated, "else"))
-    with migrated.begin() as conn:
-        conn.execute(update(t.membership).where(t.membership.c.id == gone).values(active=None))
-    with migrated.connect() as conn:
-        assert administered_project_ids(conn, human) == {owned}
-        assert administered_project_ids(conn, "nobody") == set()
 
 
 def test_the_database_clock_is_one_expression_for_both_readers() -> None:

@@ -97,19 +97,16 @@ def _membership_id(conn: Connection, project_id: str, human_id: str) -> int | No
     return found
 
 
-def administered_project_ids(conn: Connection, human_id: str) -> set[str]:
-    """The projects where the human holds `members:admin` through an active membership,
-    read now."""
-    m = t.membership.c
-    return {
-        row.project_id
-        for row in conn.execute(
-            select(m.project_id, m.trust, m.role_base).where(
-                m.human_id == human_id, m.active.is_(True)
-            )
+def administers(conn: Connection, project_id: str, human_id: str) -> bool:
+    """`members:admin` in the project, read now (an enrollment's `attach` is checked twice)."""
+    row = conn.execute(
+        select(t.membership.c.trust, t.membership.c.role, t.membership.c.role_base).where(
+            t.membership.c.project_id == project_id,
+            t.membership.c.human_id == human_id,
+            t.membership.c.active.is_(True),
         )
-        if has_scope(row.trust, row.role_base, "human", "members:admin")
-    }
+    ).first()
+    return row is not None and has_scope(row.trust, row.role_base, "human", "members:admin")
 
 
 def owner_is_member(conn: Connection, project_id: str, owner_id: str | None) -> bool:
@@ -425,9 +422,9 @@ def visible_to(conn: Connection, runner: Any, human_id: str) -> bool:
     "A runner whose owner is no member"; ruling Q2)."""
     if runner.owner_id == human_id:
         return True
-    administered = administered_project_ids(conn, human_id)
     return any(
-        project_id in administered and owner_is_member(conn, project_id, runner.owner_id)
+        administers(conn, project_id, human_id)
+        and owner_is_member(conn, project_id, runner.owner_id)
         for project_id in attached_project_ids(conn, runner.id)
     )
 
