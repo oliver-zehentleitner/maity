@@ -773,12 +773,12 @@ def served_by_a_bridge_now(conn: Connection, served: int) -> bool:
     """Some connection of the served agent's membership `served` could carry a write now: it
     carries (`carries_now`) and its bridge has an instance that could call, attached with an
     unrevoked credential whose revocation after a runner's stop is not due (`instances.active`,
-    `runner_revoke.due`)."""
+    `runner_revoke.due`). Only live connections are read: an ended one never carries, so
+    the reads stay the same however many connections have ended."""
     from maity_hub import instances, runner_revoke
 
-    rows = conn.execute(
-        select(t.bridge.c.id, t.bridge.c.bridge).where(t.bridge.c.served == served)
-    ).all()
+    b = t.bridge.c
+    rows = conn.execute(select(b.id, b.bridge).where(b.served == served, b.live.is_(True))).all()
     return any(
         carries_now(conn, row.id)
         and any(not runner_revoke.due(cred) for cred in instances.active(conn, row.bridge))
