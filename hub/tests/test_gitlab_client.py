@@ -824,14 +824,29 @@ def _cut(full: bytes, keep: int) -> bytes:
         (answer(body=b"{}", headers={"Content-Encoding": "br"}), False),  # a coding not asked
         (answer(body=b"not gzip", headers={"Content-Encoding": "gzip"}), False),  # no stream
         # a whole transfer whose gzip stream lacks its end, or has a second member
-        (answer(body=gzip.compress(b"{}" * 500)[:-4], headers={"Content-Encoding": "gzip"}), False),
+        # (mtime=0: the same bytes in every xdist worker)
         (
             answer(
-                body=gzip.compress(b"{}") + gzip.compress(b"{}"),
+                body=gzip.compress(b"{}" * 500, mtime=0)[:-4],
                 headers={"Content-Encoding": "gzip"},
             ),
             False,
         ),
+        (
+            answer(
+                body=gzip.compress(b"{}", mtime=0) + gzip.compress(b"{}", mtime=0),
+                headers={"Content-Encoding": "gzip"},
+            ),
+            False,
+        ),
+    ],
+    ids=[
+        "no-listener",
+        "cut-body",
+        "unknown-encoding",
+        "bad-gzip",
+        "truncated-gzip",
+        "two-members",
     ],
 )
 def test_only_a_host_that_gives_no_whole_answer_counts_as_not_answering(
