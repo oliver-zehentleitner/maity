@@ -146,13 +146,23 @@ def test_run_as_the_runner_launches_it(tmp_path: Path, placed: str | None) -> No
 
 
 def test_run_as_the_runner_loads_clonecheck(tmp_path: Path) -> None:
-    """The import chain under `-I`: pgenv loads maity.clonecheck, the installed one."""
+    """The import chain under `-I`: pgenv loads maity.clonecheck, the installed one. The
+    reference is the same interpreter's, with `-I` from a clean directory and no PYTHONPATH,
+    not this process's: pytest puts the checkout's sources first (pyproject's pythonpath), and
+    a regular install's file is elsewhere."""
     here = _planted(tmp_path)
+    clean = tmp_path / "clean"
+    clean.mkdir()
     probe = "import sys, maity_runner.pgenv; print(sys.modules['maity.clonecheck'].__file__)"
+    plain = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
+    reference = subprocess.run([sys.executable, "-I", "-c", probe], cwd=clean, env=plain,
+                               capture_output=True, text=True, timeout=60, check=True)  # fmt: skip
     done = subprocess.run([sys.executable, "-I", "-c", probe], cwd=here,
-                          env={**os.environ, "PYTHONPATH": str(here)}, capture_output=True,
+                          env={**plain, "PYTHONPATH": str(here)}, capture_output=True,
                           text=True, timeout=60, check=True)  # fmt: skip
-    assert Path(done.stdout.strip()) == Path(clonecheck.__file__)
+    loaded = Path(done.stdout.strip())
+    assert loaded == Path(reference.stdout.strip())
+    assert here not in loaded.parents
 
 
 def test_a_malformed_call_starts_nothing(started: list[dict[str, Any]]) -> None:
