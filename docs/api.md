@@ -24078,13 +24078,18 @@ source's projects for the round, and a source whose reads take long
 once its reads took a minute together, so that no source holds up the
 others; choosing a project's source counts against that source too, and
 once the round's choices took a minute together, the round goes on with
-the projects whose source is known already. A forge that does not
-answer at all leaves out only its own projects for the round: GitHub's
-when GitHub does not answer, a GitLab host's when that host does not,
-and the others are read. Work that reads many times (a project's card
-links) stops between two reads when its source's minute is used up, and
-the links not read are read first in the next round. The rounds come at
-their interval whatever any one source's reset says.
+the projects whose source is known already and those whose choice asks
+no forge (a repository off GitHub); each round starts its choices at
+another project. A forge that does not answer at all, or answers with a
+server error (`5xx`), leaves out only its own projects for the round:
+GitHub's when GitHub does not answer, a GitLab host's when that host
+does not, and the others are read. A refusal of one project's grant or
+read (`401`, `403`, `404`, no rate limit) leaves out only that project.
+Work that reads many times (a project's card links) stops between two
+reads when its source's minute is used up; the links are read oldest
+read first, whatever their kind, so those not read come first in the
+next round. The rounds come at their interval whatever any one source's
+reset says.
 
 **A spent budget never reads as an answer.** The probe adds no budget
 of its own for `required_check` or commit links: they read through the
@@ -33387,8 +33392,12 @@ POST /api/v1/projects/{owner}/{slug}/forge/webhook
   the probe's interval: merges and reports are read there, and a
   deployment is kept for the next merge round (every 2 minutes), up to
   16 per project, the oldest going first past them, and read then as
-  its own read would have been. The rounds that are due run between two
-  queued reads, so queued reads never hold them off.
+  its own read would have been, within the round's rules of §11.4: one
+  its source cannot read in that round (its minute used, its budget
+  spent, its forge not answering) stays kept for the round after, and a
+  kept deployment is let go only once it was read or no source covers
+  it. The rounds that are due run between two queued reads, so queued
+  reads never hold them off.
 - Without a probe (`probe_configured: false`), or with the ticker not
   enabled, a verified delivery is answered `202` and writes nothing: the
   hub announces only what it observed itself. The one exception is a

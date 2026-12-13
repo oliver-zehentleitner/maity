@@ -1645,8 +1645,8 @@ delivery names and that delivery's id, up to `NAMED_KEPT` (64), the first delive
 request staying; a deployment keeps its first delivery. The key leaves `_pending` when the
 job leaves the queue, so an ask during the read queues a new one. The queue holds at most
 `QUEUE_MAX` (1000); `put_nowait` past it leaves the job out with a warning that names its kind,
-never an id (a deployment's says it is dropped, the others that they wait for the next
-round), and the producer never waits. The job is put on the queue and marked waiting in one
+never an id (each says the job waits for the next round: a deployment is kept for the next
+merge round, below), and the producer never waits. The job is put on the queue and marked waiting in one
 step under `_pending_lock`, so an ask that joins a waiting job always joins one that is on the
 queue (first review of #2629: put outside the lock, a full queue could drop a job another ask
 had just joined).
@@ -1657,7 +1657,14 @@ first with a log line) and read by the next merge round on this pod (`_drain_dep
 `announce_deploy` as its own job would, the grant asked before each request. No round reads a
 deployment otherwise, so one left out was lost for good (second review of #2629). The rounds
 that are due run before every job (`Worker._step`), not only when the queue is empty, so a
-steady stream of jobs never holds them off (same review). `announce_merges` takes the waiting deliveries
+steady stream of jobs never holds them off (same review), and not once the worker stops.
+
+The kept deployments are read as a round reads (`_Sources`, round 2 of the reviews of #2629):
+a source that took its share, a spent budget and a provider that does not answer leave their
+deployments kept for the next merge round, and one is forgotten only on an outcome that stands
+(read, announced or not a success, or no source covering it); a stopping worker reads none and
+forgets none. Before, the drain read every kept deployment at once with no share and forgot all
+of them before reading. `announce_merges` takes the waiting deliveries
 (`waited`) beside the old `delivery` and `named_pr`. `stop` no longer waits for room: the
 thread also looks at `stopping` after each job.
 
@@ -1665,8 +1672,8 @@ thread also looks at `stopping` after each job.
 and the same scan or read ran once per delivery. One scan reads every merge since its cursor
 anyway, so the deliveries that waited for it lose nothing but their own scan, and
 `origin.delivery` (§17.4) stays on the merge each named. A job left out is one the rounds make
-anyway (a report without an observation, the merge round, the links), except a deployment's
-read, which nothing else makes; at 1000 waiting jobs that is the accepted loss.
+anyway (a report without an observation, the merge round, the links); a deployment, which no
+round reads, is kept for the next merge round within its bounds (above).
 
 **Rejected alternatives:**
 - A queue that blocks its producers when full: a request would wait on the forge.
@@ -1707,6 +1714,18 @@ read start kept with each observation), so the next round starts with those not 
 Rejected: ending the round on GitHub's silence as before (a GitHub outage stopped every GitLab
 project's reads); a share checked only after a project's whole callback (one project's many
 links overran it).
+
+**Changed after round 2 of the reviews of #2629:** only a provider that does not answer at all
+(no status: no connection, a timeout, a body cut short) or answers a 5xx leaves out that
+provider's projects (`_provider_down`); a 4xx that is no rate limit (a 401, 403 or 404 of one
+grant or one read) leaves out only that project, as a project no source covers. The choices
+start at another project each round (`_rotated(…, "choices")`), so a slow choice at the front
+does not take the share every round; once the share is used, a project whose repository is off
+GitHub is still chosen, since its choice asks no forge (a GitLab reader, or a refusal, from the
+database alone), and so it is read and an unlisted host's page still loses a stale URL. A
+project's links are read in `due`'s order whatever their kind (`links._runs`: runs of commit
+links and runs of the others, the others still in batches on GitHub), so commit links read
+already do not keep a link never read from its turn.
 
 **Reason:** the worker reads one source after the other on one thread. A round ended at the
 first spent budget whatever the source, and the next one waited for the operator's token's

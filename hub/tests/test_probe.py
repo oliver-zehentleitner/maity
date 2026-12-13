@@ -1859,3 +1859,140 @@ def test_a_due_round_runs_while_jobs_keep_coming(monkeypatch: pytest.MonkeyPatch
     assert rounds == ["probe-merges", "probe-sweep"] and done == ["tsk-0"]
     assert worker._step() is True
     assert rounds == ["probe-merges", "probe-sweep"] and done == ["tsk-0", "tsk-1"]
+
+
+def test_a_stopping_worker_starts_no_round(monkeypatch: pytest.MonkeyPatch) -> None:
+    worker = probe.Worker(None, READER)  # type: ignore[arg-type]  # never started
+    rounds: list[str] = []
+    monkeypatch.setattr(worker, "_claimed", lambda name, *_: rounds.append(name))
+    worker._next_sweep = worker._next_merges = clock.now() - timedelta(seconds=1)
+    worker.stopping.set()
+    assert worker._step() is False and rounds == []
+
+
+@pytest.mark.parametrize(
+    ("status", "other_read"),
+    [(401, True), (403, True), (404, True), (None, False), (502, False)],
+)
+def test_one_projects_refusal_leaves_the_providers_other_projects_in_the_round(
+    owner: flow.Human,
+    migrated: Engine,
+    github: FakeGitHub,
+    monkeypatch: pytest.MonkeyPatch,
+    status: int | None,
+    other_read: bool,
+) -> None:
+    """A 4xx that is no rate limit refuses one project's grant: only that project sits out.
+    No answer, or a 5xx, is the forge itself: every project of it sits out the round."""
+    refused, other, done = _two_sources(owner, migrated, monkeypatch)
+    monkeypatch.setattr(forge.Forge, "for_project", lambda _self, p, **_: forge.Forge("token"))
+
+    def release(_engine: Engine, _fg: Any, project_id: str) -> None:
+        done.append(("release", project_id))
+        if project_id == refused:
+            raise forge.ForgeUnavailableError("refused", status)
+
+    monkeypatch.setattr(probe, "observe_release", release)
+    probe._turns.clear()
+    seen = []
+    for _ in range(2):  # whichever project the round starts at
+        done.clear()
+        probe.sweep(migrated, READER)
+        assert ("links", refused) not in done
+        seen.append(("links", other) in done)
+    # Where the refused project comes first, the other is read only if the refusal is its own;
+    # where the other comes first, it is read in any case.
+    assert all(seen) is other_read
+
+
+def _keeping_worker(monkeypatch: pytest.MonkeyPatch, readers: dict[str, forge.Forge]) -> Any:
+    """A worker whose deployments did not find room, readers by project, nothing started."""
+    worker = probe.Worker(None, READER)  # type: ignore[arg-type]
+    monkeypatch.setattr(forge.Forge, "for_project", lambda _self, p, **_: readers[p])
+    return worker
+
+
+def test_kept_deployments_wait_for_a_silent_provider_and_the_others_are_read(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    lab = forge.Forge(None, gitlab=SimpleNamespace(host="gitlab.example", url="x"))
+    worker = _keeping_worker(monkeypatch, {"prj-gh": forge.Forge("token"), "prj-lab": lab})
+    with worker._pending_lock:
+        for project_id, deployment_id in (("prj-gh", 1), ("prj-gh", 2), ("prj-lab", 3)):
+            worker._keep_deploy(("deploy", project_id, deployment_id), f"d-{deployment_id}")
+    read: list[int] = []
+
+    def deploy(_e: Any, _fg: Any, project_id: str, deployment_id: int, _d: Any) -> bool:
+        read.append(deployment_id)
+        if project_id == "prj-gh":
+            raise forge.ForgeUnavailableError("the forge did not answer: TimeoutError")
+        return True
+
+    monkeypatch.setattr(probe, "announce_deploy", deploy)
+    worker._drain_deploys()
+    assert read == [1, 3], "GitHub's silence holds its second deployment back, GitLab is read"
+    assert {p: list(d) for p, d in worker._deploys.items()} == {"prj-gh": [1, 2]}
+    monkeypatch.setattr(probe, "announce_deploy", lambda *_a: True)  # GitHub answers again
+    worker._drain_deploys()
+    assert worker._deploys == {}, "read the next round, nothing lost"
+
+
+def test_kept_deployments_of_a_slow_source_stop_at_its_share(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    worker = _keeping_worker(monkeypatch, {"prj-gh": forge.Forge("token")})
+    with worker._pending_lock:
+        for deployment_id in (1, 2, 3):
+            worker._keep_deploy(("deploy", "prj-gh", deployment_id), None)
+    now = [0.0]
+    monkeypatch.setattr(probe, "_monotonic", lambda: now[0])
+
+    def slow(*_a: Any) -> bool:
+        now[0] += probe.SOURCE_SECONDS / 2 + 1
+        return True
+
+    monkeypatch.setattr(probe, "announce_deploy", slow)
+    worker._drain_deploys()
+    assert list(worker._deploys["prj-gh"]) == [3], "two read within the share, one kept"
+    worker.stopping.set()
+    worker._drain_deploys()
+    assert list(worker._deploys["prj-gh"]) == [3], "a stopping worker reads and drops none"
+
+
+def test_a_project_left_without_a_choice_is_chosen_first_next_round(
+    owner: flow.Human, migrated: Engine, github: FakeGitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Every GitHub choice takes the choices' whole share: one is made a round. The rounds
+    start their choices at another project each time, so each is chosen in turn; a GitLab
+    project, whose choice asks no forge, is chosen and read in every round."""
+    first, second, done = _two_sources(owner, migrated, monkeypatch)
+    lab_url = "https://gitlab.example/acme/lab"
+    flow.project(owner, "lab", repository={"url": lab_url})
+    with migrated.connect() as conn:
+        lab_id = conn.execute(select(t.project.c.id).where(t.project.c.slug == "lab")).scalar()
+    now = [0.0]
+    monkeypatch.setattr(probe, "_monotonic", lambda: now[0])
+    chosen: list[str] = []
+    lab_reader = forge.Forge(None, gitlab=SimpleNamespace(host="gitlab.example", url=lab_url))
+
+    def choice(_self: Any, project_id: str, **_: Any) -> forge.Forge:
+        chosen.append(project_id)
+        if project_id == lab_id:
+            return lab_reader
+        now[0] += probe.SOURCE_SECONDS + 1
+        return forge.Forge(f"token-{project_id}")
+
+    monkeypatch.setattr(forge.Forge, "for_project", choice)
+    monkeypatch.setattr(forge.Forge, "kept_for", lambda _self, _p: None)
+    monkeypatch.setattr(probe, "observe_release", lambda _e, _f, p: done.append(("release", p)))
+    probe._turns.clear()
+    github_chosen: list[str] = []
+    for _ in range(3):
+        chosen.clear()
+        done.clear()
+        probe.sweep(migrated, READER)
+        assert lab_id in chosen and ("release", lab_id) in done, (chosen, done)
+        on_github = [p for p in chosen if p != lab_id]
+        assert len(on_github) == 1
+        github_chosen += on_github
+    assert {first, second} <= set(github_chosen), "each GitHub project had its turn"

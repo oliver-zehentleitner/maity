@@ -13,10 +13,12 @@
   merges of one project wait as one scan, each delivery's id still on the merge it named
   (up to 64), those of one deployment as one read; a job that finds the queue full is left
   to the probe's interval, and a deployment is kept (up to 16 per project) and read by the
-  next merge round. The rounds that are due run between two queued jobs.
+  next merge round under the round's rules, let go only once read or covered by no source.
+  The rounds that are due run between two queued jobs, and none starts once the hub stops.
 - hub: a probe round leaves out only the projects of a source whose budget is spent, or
-  whose reads (choosing its reader included) took a minute of the round, and a provider that
-  does not answer at all (GitHub, or a GitLab host) leaves out only its own projects; a
-  project's card links stop between two reads when the share is used, and the next round
-  reads first the links not read. The rounds come at their interval whatever one source's
-  reset says.
+  whose reads (choosing its reader included) took a minute of the round; a provider that
+  does not answer at all or answers a 5xx (GitHub, or a GitLab host) leaves out only its own
+  projects, and a 4xx refusal only its project. The choices start at another project each
+  round, and a repository off GitHub is chosen when the choices' minute is used. A project's
+  card links are read oldest first whatever their kind and stop between two reads when the
+  share is used. The rounds come at their interval whatever one source's reset says.

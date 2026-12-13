@@ -936,10 +936,12 @@ def sweep(engine: Engine, fg: forge.Forge, stop: worker_runs.Stopping | None = N
     # links (merge requests and commits of its own path). Its merges are `merge_sweep`'s.
     observable: set[str] = set()
     sources = _Sources()
-    for p in projects:
+    # Each round chooses from another project on, as the work below: choices that take long
+    # at the front of the list would otherwise use the choices' share every round.
+    for p in _rotated(sorted(projects, key=lambda r: r.id), "choices"):
         if stop is not None and stop.is_set():
             return
-        chosen = sources.choose(fg, p.id)
+        chosen = sources.choose(fg, p.id, p.repository_url)
         if chosen is not None and chosen.probes(p.repository_url):
             observable.add(p.id)
     work: list[tuple[str, Callable[..., Any], tuple[Any, ...]]] = [
@@ -1204,7 +1206,7 @@ def merge_sweep(engine: Engine, fg: forge.Forge, stop: worker_runs.Stopping | No
     for row in _rotated(sorted(rows, key=lambda r: r.id), "merges"):
         if stop is not None and stop.is_set():
             return
-        chosen = sources.choose(fg, row.id)
+        chosen = sources.choose(fg, row.id, row.repository_url)
         if chosen is None or not chosen.probes(row.repository_url):
             continue
         if not sources.skipped(row.id):
@@ -1309,11 +1311,17 @@ class _Sources:
             source = f"github:{forge.source_of(chosen.token)}"
             self.of[project_id] = (source, GITHUB, source)
 
-    def choose(self, fg: forge.Forge, project_id: str) -> forge.Forge | None:
+    def choose(
+        self, fg: forge.Forge, project_id: str, url: str | None = None
+    ) -> forge.Forge | None:
         """The project's reader, its choice timed; once the choices took their share, only one
-        already kept (None: the project waits for the next round)."""
+        already kept, or one whose choice asks nothing of a forge (a repository off GitHub:
+        GitLab's reader or a refusal, decided from the database alone); None: the project waits
+        for the next round."""
         if CHOICE in self.out:
             kept = fg.kept_for(project_id)
+            if kept is None and url is not None and forge.kind_of(url) != "github":
+                kept = fg.for_project(project_id)
             if kept is not None:
                 self.note(project_id, kept)
             return kept
@@ -1356,9 +1364,23 @@ class _Sources:
         )
         if answered is False:
             source, provider, _ = self.of.get(project_id, ("", "", ""))
-            limited = bool(failed) and failed[0].rate_limited
-            self.out.add(source if limited else provider)
+            error = failed[0] if failed else None
+            if error is not None and error.rate_limited:
+                self.out.add(source)  # its budget is spent
+            elif error is None or _provider_down(error):
+                self.out.add(provider)  # the forge itself does not answer
+            else:
+                # A refusal of this project's grant (a 401, a 403, a 404): its own, not the
+                # forge's. Only this project sits out the round.
+                self.not_covered.add(project_id)
         return answered
+
+
+def _provider_down(error: forge.ForgeUnavailableError) -> bool:
+    """Whether a read that was not answered says the forge itself is not answering: no
+    answer at all (no connection, a timeout, a body cut short: no status) or a 5xx. A 4xx
+    that is no rate limit is a refusal of one grant or one read."""
+    return error.status is None or error.status >= 500
 
 
 _share = threading.local()  # until when the work a round is timing may read (`share_used`)
@@ -1456,14 +1478,40 @@ class Worker:
 
     def _drain_deploys(self) -> None:
         """Read the deployments kept for want of room, each as its own job would, the grant
-        asked again by its reads (`announce_deploy`)."""
+        asked again by its reads (`announce_deploy`), as a round reads (`_Sources`): a source
+        that took its share, a spent budget and a provider that does not answer leave their
+        deployments kept for the next merge round. A deployment is forgotten only on an outcome
+        that stands: read (announced or not a success), or no source covering it."""
         with self._pending_lock:
-            kept, self._deploys = self._deploys, OrderedDict()
+            kept = {p: list(d.items()) for p, d in self._deploys.items()}
+        sources = _Sources()
         for project_id, deployments in kept.items():
-            for deployment_id, delivery in deployments.items():
-                if self.stopping.is_set():
-                    return
-                _guarded(announce_deploy, self.engine, self.fg, project_id, deployment_id, delivery)
+            if self.stopping.is_set():
+                return
+            if sources.choose(self.fg, project_id) is None:
+                continue  # the choices' share is used: kept for the next round
+            for deployment_id, delivery in deployments:
+                if self.stopping.is_set() or sources.skipped(project_id):
+                    break
+                answered = sources.run(
+                    project_id,
+                    announce_deploy,
+                    self.engine,
+                    self.fg,
+                    project_id,
+                    deployment_id,
+                    delivery,
+                )
+                if answered is not False:  # read, or no source covers it: nothing to retry
+                    self._forget_deploy(project_id, deployment_id)
+
+    def _forget_deploy(self, project_id: str, deployment_id: int) -> None:
+        with self._pending_lock:
+            kept = self._deploys.get(project_id)
+            if kept is not None:
+                kept.pop(deployment_id, None)
+                if not kept:
+                    del self._deploys[project_id]
 
     def _taken(self, key: str | tuple[Any, ...]) -> Any:
         """What a job carries, as it leaves the queue: a later ask queues it anew."""
@@ -1519,6 +1567,8 @@ class Worker:
         """The rounds that are due, then one job if one comes before the next is due. The
         rounds are looked at before every job, so jobs that keep coming never hold them off.
         False once the worker stops."""
+        if self.stopping.is_set():
+            return False
         self._due_rounds()
         due = min(self._next_sweep, self._next_merges)
         wait = max(0.0, (due - clock.now()).total_seconds())
@@ -1532,11 +1582,11 @@ class Worker:
         return True
 
     def _due_rounds(self) -> None:
-        if clock.now() >= self._next_merges:
+        if clock.now() >= self._next_merges and not self.stopping.is_set():
             self._claimed("probe-merges", MERGE_INTERVAL, merge_sweep)
             self._drain_deploys()  # on this pod: the deliveries came to it
             self._next_merges = self._after(MERGE_INTERVAL)
-        if clock.now() >= self._next_sweep:
+        if clock.now() >= self._next_sweep and not self.stopping.is_set():
             self._claimed("probe-sweep", self.interval, sweep)
             self._next_sweep = self._after(self.interval)
 

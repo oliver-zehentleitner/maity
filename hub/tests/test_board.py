@@ -7,7 +7,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
-from sqlalchemy import Engine, insert, select
+from sqlalchemy import Engine, insert, select, update
 
 from maity_hub import clock, forge, probe
 from maity_hub import tables as t
@@ -725,6 +725,42 @@ def test_a_projects_many_links_stop_at_its_sources_share_and_go_on_next_round(
     second.run(project_id, probe.observe_links, migrated, fg, project_id)
     [left] = {41, 42, 43} - set(read_first)
     assert fg.reads[2][1] == [left], "the link not read goes first"
+
+
+def test_a_link_never_read_goes_before_commit_links_read_already(
+    owner: flow.Human, migrated: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The links are read oldest first whatever their kind: commit links read before, each
+    read slow enough to use the source's share, do not keep an issue link never read from
+    its turn."""
+    now = [0.0]
+    monkeypatch.setattr(probe, "_monotonic", lambda: now[0])
+    card = task(owner)
+    for n in range(3):
+        sha = f"{n + 1:040x}"
+        added = link(owner, card, kind="commit", forge_url=f"{REPOSITORY}/commit/{sha}")
+        assert added.status_code in (200, 201), added.text
+    added = link(owner, card, kind="issue", forge_url=ISSUE)
+    assert added.status_code in (200, 201), added.text
+    with migrated.begin() as conn:  # the commit links were read before
+        conn.execute(
+            update(t.card_link)
+            .where(t.card_link.c.kind == "commit")
+            .values(observed={"found": False, links.READ_AT: "2026-01-01T00:00:00.000000"})
+        )
+        project_id = conn.execute(select(t.project.c.id)).scalar_one()
+
+    def slow_commit(_engine: Engine, _fg: Any, _project: Any, sha: str, *_a: Any) -> Any:
+        now[0] += probe.SOURCE_SECONDS + 1
+        return probe.CommitObservation({"sha": sha, "found": False}, clock.now(), True)
+
+    monkeypatch.setattr(probe, "observe_commit", slow_commit)
+    answer = {"type": "Issue", "title": "A", "state": "open", "merged": False}
+    fg = FakeForge({41: answer})
+    sources = probe._Sources()
+    sources.note(project_id, fg)
+    sources.run(project_id, probe.observe_links, migrated, fg, project_id)
+    assert [numbers for _, numbers in fg.reads] == [[41]], "the issue link had its turn"
 
 
 def test_the_probe_reads_own_repository_links_in_one_batch(

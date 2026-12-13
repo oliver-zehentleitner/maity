@@ -489,8 +489,6 @@ def observe(engine: Engine, fg: forge.Forge, project_id: str) -> int:
     """Read the project's due links of its own repository, batched, and store what the
     forge said; `link_observed` on a change. A read that fails keeps every observation
     as it was (`forge.ForgeUnavailableError` goes to the caller). Returns the reads."""
-    from maity_hub.events import lock_project, transaction
-
     with engine.connect() as conn:
         project = conn.execute(select(t.project).where(t.project.c.id == project_id)).one()
     if project.repository_url is None:
@@ -507,17 +505,49 @@ def observe(engine: Engine, fg: forge.Forge, project_id: str) -> int:
             if r.forge == "github" and (r.repository or "").lower() == own
         ]
     fg = fg.for_project(project_id)  # the source that covers this project (§11.4)
-    commits = [r for r in wanted if r.kind == "commit"]
-    wanted = [r for r in wanted if r.kind != "commit"]
     # A commit read that is refused (a spent budget) leaves the round's issue and pull
     # request links still read; the refusal goes to the caller after them.
     refused: forge.ForgeUnavailableError | None = None
-    try:
-        reads = _observe_commits(engine, fg, project, commits)
-    except forge.ForgeUnavailableError as error:
-        refused, reads = error, 0
+    reads = 0
     from maity_hub import probe  # the probe reads this module for its links
 
+    # In `due`'s order, the oldest read first whatever the kind: a run of commit links, then
+    # the issue and pull request links up to the next commit, in batches (`_runs`).
+    for commits, rows in _runs(wanted):
+        if probe.share_used():
+            break  # the source's share of the round is used: the rest stays due for the next
+        if commits:
+            try:
+                reads += _observe_commits(engine, fg, project, rows)
+            except forge.ForgeUnavailableError as error:
+                refused = refused or error
+            continue
+        reads += _observe_items(engine, fg, project, rows)
+    if refused is not None:
+        raise refused
+    return reads
+
+
+def _runs(rows: list[Any]) -> list[tuple[bool, list[Any]]]:
+    """`rows` in their order, cut into runs of commit links and runs of the other kinds."""
+    runs: list[tuple[bool, list[Any]]] = []
+    for row in rows:
+        commit = row.kind == "commit"
+        if runs and runs[-1][0] == commit:
+            runs[-1][1].append(row)
+        else:
+            runs.append((commit, [row]))
+    return runs
+
+
+def _observe_items(engine: Engine, fg: forge.Forge, project: Any, wanted: list[Any]) -> int:
+    """One run of a GitHub project's issue and pull request links, in batches; stops at the
+    source's share (`probe.share_used`). Returns the reads."""
+    from maity_hub import probe  # the probe reads this module for its links
+    from maity_hub.events import lock_project, transaction
+
+    project_id = project.id
+    reads = 0
     for batch in slices(wanted, BATCH):
         if probe.share_used():
             break  # the source's share of the round is used: the rest stays due for the next
@@ -542,8 +572,6 @@ def observe(engine: Engine, fg: forge.Forge, project_id: str) -> int:
                 # The one read after the card closed is stored and shown, and wakes nobody.
                 holder = card.claim_holder if card.closed_at is None else None
                 _store(conn, project_id, row, current, new, public, fg.via, holder, started)
-    if refused is not None:
-        raise refused
     return reads
 
 
@@ -553,7 +581,6 @@ def _observe_gitlab(engine: Engine, fg: forge.Forge, project: Any) -> int:
     read a report's observation shares), a commit as on GitHub (`_observe_commits`). A read
     that fails keeps every observation as it was and goes to the caller. Returns the reads."""
     from maity_hub import probe  # the probe reads this module for its links
-    from maity_hub.events import lock_project, transaction
 
     reader = fg.for_project(project.id)  # the source that covers this project (§11.4)
     gitlab = reader.gitlab
@@ -566,16 +593,37 @@ def _observe_gitlab(engine: Engine, fg: forge.Forge, project: Any) -> int:
             for r in due(conn, project.id)
             if r.forge == "gitlab" and str(r.url).lower().startswith(own)
         ]
-    commits = [r for r in wanted if r.kind == "commit"]
-    requests: dict[int, list[Any]] = {}
-    for row in wanted:
-        if row.kind == "pr":
-            requests.setdefault(row.number, []).append(row)
     refused: forge.ForgeUnavailableError | None = None
-    try:
-        reads = _observe_commits(engine, reader, project, commits)
-    except forge.ForgeUnavailableError as error:
-        refused, reads = error, 0
+    reads = 0
+    # In `due`'s order, the oldest read first whatever the kind (`_runs`), as on GitHub.
+    for commits, run in _runs(wanted):
+        if probe.share_used():
+            break  # the source's share of the round is used: the rest stays due for the next
+        if commits:
+            try:
+                reads += _observe_commits(engine, reader, project, run)
+            except forge.ForgeUnavailableError as error:
+                refused = refused or error
+            continue
+        requests: dict[int, list[Any]] = {}
+        for row in run:
+            if row.kind == "pr":
+                requests.setdefault(row.number, []).append(row)
+        reads += _observe_requests(engine, reader, project, requests)
+    if refused is not None:
+        raise refused
+    return reads
+
+
+def _observe_requests(
+    engine: Engine, reader: forge.Forge, project: Any, requests: dict[int, list[Any]]
+) -> int:
+    """One run of a GitLab project's merge request links, one read each through the probe;
+    stops at the source's share (`probe.share_used`). Returns the reads."""
+    from maity_hub import probe  # the probe reads this module for its links
+    from maity_hub.events import lock_project, transaction
+
+    reads = 0
     for number, rows in requests.items():  # the oldest read first (`due`)
         if probe.share_used():
             break  # the source's share of the round is used: the rest stays due for the next
@@ -607,8 +655,6 @@ def _observe_gitlab(engine: Engine, fg: forge.Forge, project: Any) -> int:
                     conn, project.id, row, current, dict(new), False, reader.via, holder,
                     read.observed_at,
                 )  # fmt: skip
-    if refused is not None:
-        raise refused
     return reads
 
 
