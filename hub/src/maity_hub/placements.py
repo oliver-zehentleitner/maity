@@ -1385,18 +1385,15 @@ def profile_deleted(
         close_now(conn, row(conn, placement.id), "removed", actor, by)
 
 
-def runner_removed(conn: Connection, runner_id: str, by: str) -> list[str]:
-    """Close every placement of a removed runner at once; returns those whose last report
-    said they were still running (`still_running`, §15.3)."""
+def runner_removed(conn: Connection, runner_id: str, by: str) -> None:
+    """Close every placement of a removed runner at once. Those whose last report said they
+    were still running (`still_running`, §15.3) are read back from the closed rows by the
+    answer's loader (`routes/runners._load_removal`), which a replay needs too."""
     revoke_unused_joins(conn, t.join_link.c.runner_id == runner_id)
-    still = []
     for placement in active_rows(conn, t.placement.c.runner_id == runner_id):
-        if (placement.reported or {}).get("state") in RUNNING_STATES:
-            still.append(placement.id)
         actor = human_actor(conn, placement.project_id, by)
         withdraw_open_request(conn, placement, "the runner was removed", actor)
         close_now(conn, placement, "runner_removed", actor, by)
-    return still
 
 
 def close_for(
@@ -2327,28 +2324,23 @@ def _named_elsewhere(conn: Connection, placement: Any) -> bool:
 def _revoke_removed(conn: Connection, placement: Any, actor: Actor) -> None:
     """`revoked_reason: workspace_removed` (§10), told like any revocation (§15.10). The
     placement is not stopped by it: a start that came in meanwhile joins anew (`rejoin`)."""
-    from maity_hub.auth.revocation import revoke
+    from maity_hub.auth.revocation import revoke_and_tell
 
-    if not revoke(conn, placement.credential_id, "workspace_removed", None, stops_placements=False):
-        return
-    # Told in the project of the instance's attachment to the placement's membership (§6.17).
-    a = t.instance_attachment
-    member = conn.execute(
-        select(t.membership.c.project_id, t.membership.c.agent_id)
-        .join(a, a.c.membership_id == t.membership.c.id)
-        .where(
-            a.c.credential_id == placement.credential_id,
-            a.c.membership_id == placement.membership_id,
-        )
-    ).one()
-    events.emit(
-        conn,
-        member.project_id,
-        "credential_revoked",
-        [f"member:{member.agent_id}", "trust:owner"],
-        {"credential_id": placement.credential_id, "reason": "workspace_removed"},
-        actor=actor,
-        subject=("credential", placement.credential_id),
+    def told() -> list[tuple[str, str, Actor | None]]:
+        # In the project of the instance's attachment to the placement's membership (§6.17).
+        a = t.instance_attachment
+        member = conn.execute(
+            select(t.membership.c.project_id, t.membership.c.agent_id)
+            .join(a, a.c.membership_id == t.membership.c.id)
+            .where(
+                a.c.credential_id == placement.credential_id,
+                a.c.membership_id == placement.membership_id,
+            )
+        ).one()
+        return [(member.project_id, member.agent_id, actor)]
+
+    revoke_and_tell(
+        conn, placement.credential_id, "workspace_removed", None, told, stops_placements=False
     )
 
 

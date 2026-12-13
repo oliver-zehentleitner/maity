@@ -14,7 +14,7 @@ import fnmatch
 from collections.abc import Callable
 from typing import Any
 
-from sqlalchemy import Connection, func, insert, or_, select, update
+from sqlalchemy import Connection, insert, or_, select, update
 
 from maity_hub import clock, events, listening, namespace
 from maity_hub import tables as t
@@ -97,16 +97,19 @@ def _membership_id(conn: Connection, project_id: str, human_id: str) -> int | No
     return found
 
 
-def administers(conn: Connection, project_id: str, human_id: str) -> bool:
-    """`members:admin` in the project, read now (an enrollment's `attach` is checked twice)."""
-    row = conn.execute(
-        select(t.membership.c.trust, t.membership.c.role, t.membership.c.role_base).where(
-            t.membership.c.project_id == project_id,
-            t.membership.c.human_id == human_id,
-            t.membership.c.active.is_(True),
+def administered_project_ids(conn: Connection, human_id: str) -> set[str]:
+    """The projects where the human holds `members:admin` through an active membership,
+    read now."""
+    m = t.membership.c
+    return {
+        row.project_id
+        for row in conn.execute(
+            select(m.project_id, m.trust, m.role_base).where(
+                m.human_id == human_id, m.active.is_(True)
+            )
         )
-    ).first()
-    return row is not None and has_scope(row.trust, row.role_base, "human", "members:admin")
+        if has_scope(row.trust, row.role_base, "human", "members:admin")
+    }
 
 
 def owner_is_member(conn: Connection, project_id: str, owner_id: str | None) -> bool:
@@ -422,9 +425,9 @@ def visible_to(conn: Connection, runner: Any, human_id: str) -> bool:
     "A runner whose owner is no member"; ruling Q2)."""
     if runner.owner_id == human_id:
         return True
+    administered = administered_project_ids(conn, human_id)
     return any(
-        administers(conn, project_id, human_id)
-        and owner_is_member(conn, project_id, runner.owner_id)
+        project_id in administered and owner_is_member(conn, project_id, runner.owner_id)
         for project_id in attached_project_ids(conn, runner.id)
     )
 
@@ -451,6 +454,8 @@ def enrollment_view(conn: Connection, row: Any) -> dict[str, Any]:
 def attachment_view(
     conn: Connection, row: Any, viewer_id: str | None, *, capabilities: bool = True
 ) -> dict[str, Any]:
+    from maity_hub.placements import active_count  # placements imports this module
+
     runner = conn.execute(select(t.runner).where(t.runner.c.id == row.runner_id)).one()
     slug = namespace.name_of(conn, row.project_id)
     if viewer_id != runner.owner_id and not owner_is_member(conn, row.project_id, runner.owner_id):
@@ -462,13 +467,7 @@ def attachment_view(
         "attached_by": row.attached_by,
         "attached_at": ts(row.attached_at),
         "detached_at": ts(row.detached_at),
-        "active_placements": conn.execute(
-            select(func.count()).where(
-                t.placement.c.project_id == row.project_id,
-                t.placement.c.runner_id == row.runner_id,
-                t.placement.c.active.is_(True),
-            )
-        ).scalar_one(),
+        "active_placements": active_count(conn, row.project_id, row.runner_id),
     }
 
 

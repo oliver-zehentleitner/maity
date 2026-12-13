@@ -48,7 +48,7 @@ from maity_hub import (
 from maity_hub import tables as t
 from maity_hub.access import Membership, member_row, member_row_or_removed, membership
 from maity_hub.auth.caller import Caller
-from maity_hub.auth.revocation import revoke
+from maity_hub.auth.revocation import revoke, revoke_and_tell
 from maity_hub.deps import AnyCaller, engine_of
 from maity_hub.errors import ApiError, forbidden, humans_only, invalid, not_found
 from maity_hub.events import Actor, emit, lock_project
@@ -2100,16 +2100,20 @@ def revoke_credential(
         ).one()
         _may_manage_credentials(conn, mine, target)
         if row.revoked_at is None:
-            reason = body.reason or "revoked"
-            revoke(conn, credential_id, reason, by=caller.principal_id)
-            emit(
+            # Told whether or not this call won: the row above was read unrevoked.
+            revoke_and_tell(
                 conn,
-                mine.project.id,
-                "credential_revoked",
-                [f"member:{row.agent_id}", "trust:owner"],
-                {"credential_id": credential_id, "reason": reason},
-                actor=line.owner_actor(caller, None if mine.id == -1 else mine.id),
-                subject=("credential", credential_id),
+                credential_id,
+                body.reason or "revoked",
+                caller.principal_id,
+                lambda: [
+                    (
+                        mine.project.id,
+                        row.agent_id,
+                        line.owner_actor(caller, None if mine.id == -1 else mine.id),
+                    )
+                ],
+                tell_lost=True,
             )
         key = credential_key(credential_id, row.membership_id)
         return idempotency.Outcome(200, "credential", key, load_credential(conn, key))

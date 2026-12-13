@@ -966,7 +966,8 @@ def _credential_counts(conn: Connection, membership_ids: set[int]) -> dict[int, 
         return {}
     recent = clock.now() - REVOKED_LISTED
     counted: dict[int, dict[str, Any]] = {}
-    from maity_hub import instances  # instances reads the tables views also reads
+    # instances reads the tables views also reads; runner_revoke reads views through runners
+    from maity_hub import instances, runner_revoke
 
     # Per project: an instance attached to several counts once in each (§6.17).
     a = t.instance_attachment
@@ -977,7 +978,7 @@ def _credential_counts(conn: Connection, membership_ids: set[int]) -> dict[int, 
     ):
         found = counted.setdefault(c.membership_id, dict(NO_CREDENTIALS))
         revoked = c.revoked_at
-        if revoked is None and c.revoke_due_at is not None and c.revoke_due_at <= clock.now():
+        if runner_revoke.due(c):
             revoked = c.revoke_due_at  # due after a runner's stop (§15.3)
         if revoked is not None:
             if revoked >= recent:
@@ -1069,15 +1070,13 @@ def credential_view(conn: Connection, row: Any) -> dict[str, Any]:
 def _revocation(row: Any) -> dict[str, Any]:
     """A credential a runner's stop revokes after the grace shows as revoked once that
     has passed, before its first use writes it (§15.3, `runner_revoke`)."""
-    if (
-        row.revoked_at is None
-        and row.revoke_due_at is not None
-        and row.revoke_due_at <= clock.now()
-    ):
+    from maity_hub import runner_revoke  # it reads views through runners
+
+    if runner_revoke.due(row):
         return {
             "revoked_at": ts(row.revoke_due_at),
             "revoked_by": row.revoke_due_by,
-            "revoked_reason": "runner_revoked",
+            "revoked_reason": runner_revoke.REASON,
         }
     return {
         "revoked_at": ts(row.revoked_at),

@@ -13,7 +13,7 @@ runner whose clone may still be on the machine, closed or not, in any project.
 
 from __future__ import annotations
 
-from collections.abc import Collection
+from collections.abc import Collection, Iterator
 from datetime import timedelta
 from typing import Any
 
@@ -21,6 +21,7 @@ from sqlalchemy import Connection, or_, select, update
 
 from maity_hub import clock, events, namespace, placements, policy
 from maity_hub import tables as t
+from maity_hub.events import Actor
 from maity_hub.runners import attached_project_ids, human_actor
 
 REASON = "runner_revoked"
@@ -57,26 +58,20 @@ def revoke_agent(
     placement's project the instance may have left), in the order of their ids. Never one
     project chosen for the others. Those and every project the revocation writes in are
     locked first, in the order of their ids, before any write."""
-    from maity_hub.auth.revocation import attached_projects, placement_projects, revoke
+    from maity_hub.auth.revocation import attached_projects, placement_projects, revoke_and_tell
 
     told = {*attached_projects(conn, [credential_id]), *(project_ids or ())}
     # `told` holds the projects `revocation.projects_of` reads but its placements' (§15.5)
     events.lock_projects(conn, {*told, *placement_projects(conn, [credential_id])})
-    if not revoke(conn, credential_id, REASON, by):
-        return
-    agent_id = conn.execute(
-        select(t.credential.c.agent_id).where(t.credential.c.id == credential_id)
-    ).scalar_one()
-    for project_id in sorted(told):
-        events.emit(
-            conn,
-            project_id,
-            "credential_revoked",
-            [f"member:{agent_id}", "trust:owner"],
-            {"credential_id": credential_id, "reason": REASON},
-            actor=human_actor(conn, project_id, by),
-            subject=("credential", credential_id),
-        )
+
+    def tell() -> Iterator[tuple[str, str, Actor | None]]:
+        agent_id = conn.execute(
+            select(t.credential.c.agent_id).where(t.credential.c.id == credential_id)
+        ).scalar_one()
+        for project_id in sorted(told):
+            yield project_id, agent_id, human_actor(conn, project_id, by)
+
+    revoke_and_tell(conn, credential_id, REASON, by, tell)
 
 
 def revoke_due(conn: Connection, credential_id: str, by: str | None) -> None:
