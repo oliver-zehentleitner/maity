@@ -628,13 +628,10 @@ def broadcast(conn: Connection, kind: str, row: Any, by: str) -> None:
         .where(t.membership.c.active.is_(True), t.membership.c.agent_id.is_not(None))
         .order_by(t.membership.c.project_id, t.membership.c.id)
     ).all()
-    owners = dict(
-        conn.execute(
-            select(t.agent_profile.c.id, t.agent_profile.c.owner_id).where(
-                t.agent_profile.c.id.in_({m.agent_id for m in members})
-            )
-        ).all()
-    )
+    from maity_hub import agent_owners  # worker_runs -> maintenance -> agent_owners -> worker_runs
+
+    # In chunks of 500 by design (one statement up to 500 ids): under bind-parameter limits.
+    owners = agent_owners.owners_of(conn, {m.agent_id for m in members})
     choices = dict(
         conn.execute(
             select(t.human.c.id, t.human.c.broadcasts).where(t.human.c.id.in_(set(owners.values())))

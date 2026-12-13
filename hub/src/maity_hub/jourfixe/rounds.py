@@ -15,7 +15,7 @@ from zoneinfo import ZoneInfo
 
 from sqlalchemy import Connection, delete, func, insert, or_, select, update
 
-from maity_hub import availability, clock
+from maity_hub import agent_owners, availability, clock
 from maity_hub import tables as t
 from maity_hub.cards import open_claims
 from maity_hub.db import insert_ignoring_duplicates
@@ -265,13 +265,8 @@ def _in_circle(conn: Connection, series: Any, members: list[Any]) -> set[int]:
         return {m.id for m in members}
     if series.circle == "humans":
         return {m.id for m in members if m.agent_id is None}
-    owners = dict(
-        conn.execute(
-            select(t.agent_profile.c.id, t.agent_profile.c.owner_id).where(
-                t.agent_profile.c.id.in_([m.agent_id for m in members if m.agent_id] or [""])
-            )
-        ).all()
-    )
+    # In chunks of 500 by design (one statement up to 500 ids): under bind-parameter limits.
+    owners = agent_owners.owners_of(conn, [m.agent_id for m in members if m.agent_id])
     return {
         m.id
         for m in members

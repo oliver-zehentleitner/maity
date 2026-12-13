@@ -1436,17 +1436,10 @@ def _standing_of(conn: Connection, events: Sequence[Any], reader: Any) -> dict[i
     owners = {r.id: r.owner_id if r.agent_id is not None else r.human_id for r in rows}
     mine = owners.get(reader.id)
     bridges = {e.actor_bridge["member_id"] for e in events if e.actor_bridge}
-    bridge_owners: dict[str, str] = (
-        dict(
-            conn.execute(
-                select(t.agent_profile.c.id, t.agent_profile.c.owner_id).where(
-                    t.agent_profile.c.id.in_(bridges)
-                )
-            ).all()
-        )
-        if bridges
-        else {}
-    )
+    from maity_hub import agent_owners  # agent_owners -> isolation -> views
+
+    # In chunks of 500 by design (one statement up to 500 ids): under bind-parameter limits.
+    bridge_owners = agent_owners.owners_of(conn, bridges)
     found: dict[int, dict[str, Any]] = {}
     for event in events:
         row = members.get(event.actor_membership)

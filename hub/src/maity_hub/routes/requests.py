@@ -19,6 +19,7 @@ from pydantic import Field
 from sqlalchemy import Connection, and_, case, func, insert, not_, or_, select, update
 
 from maity_hub import (
+    agent_owners,
     avatars,
     bridges,
     chat_gate,
@@ -663,9 +664,7 @@ def _resolve_to(
         row = conn.execute(select(t.membership).where(t.membership.c.id == asker)).one()
         if row.agent_id is None:
             return inbox.Addressee("owner")
-        owner_id = conn.execute(
-            select(t.agent_profile.c.owner_id).where(t.agent_profile.c.id == row.agent_id)
-        ).scalar_one()
+        owner_id = agent_owners.require_owner(conn, row.agent_id)
         try:
             return inbox.Addressee("member", member=member_row(conn, mine.project.id, owner_id).id)
         except ApiError:  # the agent's human is not in this project: the owner then
@@ -954,9 +953,7 @@ def _refuse_outside_ask(conn: Connection, mine: Membership, body: RequestCreate)
     agent_id = mine.row.agent_id
     if agent_id is None:  # trust `outside` is an agent's alone (§2.3): never reached
         raise not_found()
-    owner: str = conn.execute(
-        select(t.agent_profile.c.owner_id).where(t.agent_profile.c.id == agent_id)
-    ).scalar_one()
+    owner = agent_owners.require_owner(conn, agent_id)
     if body.to is not None and body.to != owner:
         raise invalid({"to": "own_owner_only"}, "an outside agent asks its own owner alone")
     errors: dict[str, str] = {}
@@ -2711,13 +2708,13 @@ def _talk_allowed(conn: Connection, row: Any, caller: Caller) -> str:
             {"talk": "only_the_owner_of_the_agent"}, "only the agent's own human can talk"
         )
     asker = conn.execute(select(t.membership).where(t.membership.c.id == row.asked_by)).one()
-    if caller.kind == "human" and asker.agent_id is not None:
-        owner = conn.execute(
-            select(t.agent_profile.c.owner_id).where(t.agent_profile.c.id == asker.agent_id)
-        ).scalar()
-        if owner == caller.human_id:
-            agent_id: str = asker.agent_id
-            return agent_id
+    if (
+        caller.kind == "human"
+        and asker.agent_id is not None
+        and agent_owners.owner_of(conn, asker.agent_id) == caller.human_id
+    ):
+        agent_id: str = asker.agent_id
+        return agent_id
     raise invalid({"talk": "only_the_owner_of_the_agent"}, "only the agent's own human can talk")
 
 
@@ -3122,9 +3119,7 @@ def file_personal(
     that later changes hands leaves its open personal requests with the human asked."""
     if proposal is not None:
         proposals.check_kind(proposal)
-    owner = conn.execute(
-        select(t.agent_profile.c.owner_id).where(t.agent_profile.c.id == agent_id)
-    ).scalar_one()
+    owner = agent_owners.require_owner(conn, agent_id)
     return _file_personal(
         conn,
         mine,
@@ -3690,9 +3685,7 @@ def file_hub_notice(
     answer settles (a briefing layer of another owner's agent, §6.28)."""
     if proposal is not None:
         proposals.check_kind(proposal)
-    owner = conn.execute(
-        select(t.agent_profile.c.owner_id).where(t.agent_profile.c.id == agent_id)
-    ).scalar_one()
+    owner = agent_owners.require_owner(conn, agent_id)
     request_id = new_id("request")
     conn.execute(
         insert(t.request).values(

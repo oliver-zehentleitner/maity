@@ -747,10 +747,9 @@ def may_read(conn: Connection, caller: Any, owner_id: str) -> bool:
     if owner_id.startswith("org-"):
         return _reads_org(conn, me, owner_id)
     if owner_id.startswith("agt-"):
-        owner = conn.execute(
-            select(t.agent_profile.c.owner_id).where(t.agent_profile.c.id == owner_id)
-        ).scalar()
-        if owner == me:
+        from maity_hub import agent_owners  # views -> avatars -> agent_owners -> views
+
+        if agent_owners.owner_of(conn, owner_id) == me:
             return True
     elif is_instance_admin(conn, me):
         return True

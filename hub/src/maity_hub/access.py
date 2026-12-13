@@ -938,7 +938,7 @@ def owns_agent(conn: Connection, caller: Caller, agent_id: str) -> bool:
     """The caller is the human who owns the agent profile, a deleted one included (§6.3)."""
     if caller.kind != "human":
         return False
-    owner = conn.execute(
-        select(t.agent_profile.c.owner_id).where(t.agent_profile.c.id == agent_id)
-    ).scalar()
+    from maity_hub import agent_owners  # agent_owners -> isolation -> takeovers -> access
+
+    owner = agent_owners.owner_of(conn, agent_id)
     return owner is not None and owner == caller.human_id

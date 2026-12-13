@@ -28,6 +28,7 @@ from typing import Any
 from sqlalchemy import Connection, select, update
 
 from maity_hub import (
+    agent_owners,
     cards,
     clock,
     forge,
@@ -291,10 +292,8 @@ def _holder_may_close(conn: Connection, card: Any, project: Any) -> bool:
 
         # Held through a bridge (`cards.holds`): a bridge must be able to act for it now, for
         # an agent whose owner's account is live.
-        owner = conn.execute(
-            select(t.agent_profile.c.owner_id).where(t.agent_profile.c.id == row.agent_id)
-        ).scalar()
-        if owner is None or not own_approvals.live_account(conn, str(owner)):
+        owner = agent_owners.owner_of(conn, row.agent_id)
+        if owner is None or not own_approvals.live_account(conn, owner):
             return False
         if not bridges.served_by_a_bridge_now(conn, row.id):
             return False

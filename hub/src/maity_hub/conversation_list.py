@@ -20,7 +20,15 @@ from typing import Any
 from sqlalchemy import Connection, String, and_, case, cast, func, insert, or_, select, update
 from sqlalchemy.exc import IntegrityError
 
-from maity_hub import chat_gate, chat_meat_proxy, events, group_chats, mentions, outside_chat
+from maity_hub import (
+    agent_owners,
+    chat_gate,
+    chat_meat_proxy,
+    events,
+    group_chats,
+    mentions,
+    outside_chat,
+)
 from maity_hub import tables as t
 from maity_hub.access import Membership
 from maity_hub.chunks import slices
@@ -237,13 +245,8 @@ def _direct_chats(
             )
         )
     }
-    owners = dict(
-        conn.execute(
-            select(t.agent_profile.c.id, t.agent_profile.c.owner_id).where(
-                t.agent_profile.c.id.in_(agent_ids)
-            )
-        ).all()
-    )
+    # In chunks of 500 by design (one statement up to 500 ids): under bind-parameter limits.
+    owners = agent_owners.owners_of(conn, agent_ids)
     humans: dict[Key, Any] = {
         (row.project_id, row.human_id): row
         for row in conn.execute(
@@ -431,17 +434,8 @@ def group_entries(conn: Connection, mines: Sequence[Any], observed: bool) -> lis
     ):
         stays[row.conversation_id].append(row)
     agent_ids = {s.agent_id for rows in stays.values() for s in rows if s.agent_id}
-    owners_of = (
-        dict(
-            conn.execute(
-                select(t.agent_profile.c.id, t.agent_profile.c.owner_id).where(
-                    t.agent_profile.c.id.in_(agent_ids)
-                )
-            ).all()
-        )
-        if agent_ids
-        else {}
-    )
+    # In chunks of 500 by design (one statement up to 500 ids): under bind-parameter limits.
+    owners_of = agent_owners.owners_of(conn, agent_ids)
     rounds: set[str] = set()
     if any(m.kind == "human" and m.trust == "owner" for m in mines):
         rounds = set(

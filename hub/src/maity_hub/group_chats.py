@@ -154,14 +154,8 @@ def observers(conn: Connection, current: list[Any]) -> list[str]:
     agents = [s.agent_id for s in current if _reads_along_through(s)]
     if not agents:
         return []
-    owners = dict(
-        conn.execute(
-            select(t.agent_profile.c.id, t.agent_profile.c.owner_id).where(
-                t.agent_profile.c.id.in_(agents)
-            )
-        ).all()
-    )
-    return observers_of(current, owners)
+    # In chunks of 500 by design (one statement up to 500 ids): under bind-parameter limits.
+    return observers_of(current, agent_owners.owners_of(conn, agents))
 
 
 def observers_of(current: list[Any], owners: dict[str, str]) -> list[str]:
