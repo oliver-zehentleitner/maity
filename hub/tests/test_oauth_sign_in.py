@@ -895,6 +895,25 @@ def gitlab_answer(browser: Any, gitlab: GitLab) -> Any:
     return callback(browser, "gitlab", code=CODE, state=query["state"])
 
 
+@pytest.fixture
+def frozen_now() -> int:
+    """The hub's clock held at a whole second for the test (conftest resets it after), as Unix
+    seconds: the token's times and the hub's check read the same moment, so a case one second
+    past a limit stays past it however long a slow runner takes between the two. Read from
+    wall time once, they drifted apart, and a token `iat` 62 s ahead passed the 60 s check."""
+    moment = clock.now().replace(microsecond=0)
+    clock.set_source(lambda: moment)
+    return int(moment.timestamp())
+
+
+def at(claims: dict[str, Any], moments: dict[str, int]) -> dict[str, Any]:
+    """`claims` with each time claim named by a moment's name (`{"iat": "future"}`) set to it."""
+    return {
+        k: moments[v] if k in ("iat", "nbf", "exp") and isinstance(v, str) else v
+        for k, v in claims.items()
+    }
+
+
 @pytest.mark.parametrize(
     "claims",
     [
@@ -909,7 +928,7 @@ def gitlab_answer(browser: Any, gitlab: GitLab) -> Any:
         {"azp": "other-client"},  # one audience, and an azp of another client
         {"aud": ["gl-client"], "azp": "other-client"},
         {"aud": None},
-        {"exp": -1},
+        {"exp": "now"},
         {"exp": None},
         {"exp": True},
         {"iat": "future"},
@@ -922,18 +941,17 @@ def gitlab_answer(browser: Any, gitlab: GitLab) -> Any:
     ],
 )
 def test_a_gitlab_id_token_failing_a_claim_check_signs_nobody_in(
-    browser: Any, migrated: Engine, gitlab: GitLab, ada: str, claims: dict[str, Any]
+    browser: Any,
+    migrated: Engine,
+    gitlab: GitLab,
+    ada: str,
+    frozen_now: int,
+    claims: dict[str, Any],
 ) -> None:
-    """§2.11.2's claim checks, each `provider_unavailable`. Guard: `_check_claims`."""
-    now = int(clock.now().timestamp())
-    moments = {"future": now + 62, "old": now - 602}  # past the 60 s and 600 s, at whole seconds
-    fixed = {
-        k: moments.get(v, v) if isinstance(v, str) and k in ("iat", "nbf") else v
-        for k, v in claims.items()
-    }
-    if fixed.get("exp") == -1:
-        fixed["exp"] = now - 1
-    gitlab.claims = fixed
+    """§2.11.2's claim checks, each `provider_unavailable`. Guard: `_check_claims`. The times
+    are one second past each limit on a held clock: 60 s ahead, 600 s old, `exp` reached."""
+    now = frozen_now
+    gitlab.claims = at(claims, {"future": now + 61, "old": now - 601, "now": now})
     answer = gitlab_answer(browser, gitlab)
     assert answer.status_code == 503, answer.text
     assert sessions_of(migrated, ada) == []
@@ -947,15 +965,23 @@ def test_a_gitlab_id_token_failing_a_claim_check_signs_nobody_in(
         {"azp": "gl-client"},
         {"iat": "skew"},
         {"nbf": "skew"},
+        {"iat": "oldest"},
+        {"exp": "soon"},
         {"email_verified": None, "email": None},
     ],
 )
 def test_a_gitlab_id_token_within_the_rules_signs_in(
-    browser: Any, migrated: Engine, gitlab: GitLab, ada: str, claims: dict[str, Any]
+    browser: Any,
+    migrated: Engine,
+    gitlab: GitLab,
+    ada: str,
+    frozen_now: int,
+    claims: dict[str, Any],
 ) -> None:
-    """The positive side of the checks above: a list audience, the 60 s skew, no address."""
-    now = int(clock.now().timestamp())
-    gitlab.claims = {k: now + 59 if v == "skew" else v for k, v in claims.items()}
+    """The positive side of the checks above: a list audience, no address, and the times at
+    each limit on a held clock: 60 s ahead, 600 s old, `exp` a second away."""
+    now = frozen_now
+    gitlab.claims = at(claims, {"skew": now + 60, "oldest": now - 600, "soon": now + 1})
     assert gitlab_answer(browser, gitlab).status_code == 303
     assert len(sessions_of(migrated, ada)) == 1
 
