@@ -711,20 +711,29 @@ def test_a_request_on_an_unheld_card_blocks_nothing(
         assert _claim(agent, card).status_code == 200
 
 
-def test_done_on_a_blocked_card_clears_the_block(
+def test_done_on_a_blocked_card_without_an_observed_merge_keeps_the_block(
     owner: flow.Human, make_client: ClientFactory
 ) -> None:
+    """§6.6: a report with done closes a blocked card only as the same caller's
+    `blocked→done` would, which needs the merge of its report observed. Here it is stored as
+    a report without done: the card stays blocked, and the answer returns it to review."""
     owner.patch(
         "/projects/maintainer/maity", {"policy": {"done_authority": "holder"}, "reason": "solo"}
     )
     agent = flow.agent(make_client, owner)
     card = task(owner)
     _claim(agent, card)
-    asked(agent, task_id=card["id"], while_open="wait")
-    done = agent.post(
-        f"/projects/maintainer/maity/tasks/{card['id']}/report", _report(done=True)
-    ).json()
-    assert (done["status"], done["blocked_by_request"]) == ("done", None)
+    request = asked(agent, task_id=card["id"], while_open="wait")
+    path = f"/projects/maintainer/maity/tasks/{card['id']}"
+    moved = agent.patch(path, {"status": "done"})
+    assert moved.status_code == 409, moved.text  # the same caller's status change
+    stored = agent.post(f"{path}/report", _report(done=True))
+    assert stored.status_code == 200, stored.text
+    done = stored.json()
+    assert (done["status"], done["blocked_by_request"]) == ("blocked", request["id"])
+    assert done["status_before_block"] == "review" and done["closed_at"] is None
+    answer(owner, request, text="go ahead")
+    assert owner.get(path).json()["status"] == "review"
 
 
 def test_the_cursor_survives_an_answer_between_pages(
