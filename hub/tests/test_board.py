@@ -778,6 +778,43 @@ def test_a_link_never_read_goes_before_commit_links_read_already(
     assert [numbers for _, numbers in fg.reads] == [[41]], "the issue link had its turn"
 
 
+@pytest.mark.parametrize("commit_first", [True, False], ids=["commit-first", "issue-first"])
+def test_the_links_raise_the_worst_failure_whatever_came_first(
+    owner: flow.Human, migrated: Engine, monkeypatch: pytest.MonkeyPatch, commit_first: bool
+) -> None:
+    """GitHub, as GitLab: a commit read GitHub did not answer (a 502) and an issue batch it
+    refused (a 403), in either order: the round is given the 502, so GitHub's other projects
+    sit the round out, never the milder 403 alone; nothing more is asked after the 502."""
+    card = task(owner)
+    for kind, url in (("commit", f"{REPOSITORY}/commit/{1:040x}"), ("issue", ISSUE)):
+        added = link(owner, card, kind=kind, forge_url=url)
+        assert added.status_code in (200, 201), added.text
+    with migrated.connect() as conn:
+        project_id = conn.execute(select(t.project.c.id)).scalar_one()
+    runs = links._runs
+    monkeypatch.setattr(  # the order the test wants, whatever `due` gave
+        links, "_runs", lambda rows: sorted(runs(rows), key=lambda run: run[0] != commit_first)
+    )
+    down = forge.ForgeUnavailableError("the forge answered 502", status=502)
+    refused = forge.ForgeUnavailableError("the forge answered 403", status=403)
+    order: list[str] = []
+
+    def commits(*_args: Any) -> int:
+        order.append("commit")
+        raise down
+
+    def items(*_args: Any) -> int:
+        order.append("issue")
+        raise refused
+
+    monkeypatch.setattr(links, "_observe_commits", commits)
+    monkeypatch.setattr(links, "_observe_items", items)
+    with pytest.raises(forge.ForgeUnavailableError) as raised:
+        links.observe(migrated, FakeForge({}), project_id)
+    assert raised.value is down and probe._provider_down(raised.value)
+    assert order == (["commit"] if commit_first else ["issue", "commit"])
+
+
 def test_the_probe_reads_own_repository_links_in_one_batch(
     owner: flow.Human, make_client: ClientFactory, migrated: Engine
 ) -> None:
