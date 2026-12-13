@@ -1686,7 +1686,8 @@ placement = Table(
     Column("approval_status", String(16), nullable=False),
     Column("pending_change", JSON_VALUE),  # an agent's proposed change of the spec
     Column("reason", MARKDOWN_TEXT),
-    _ref("credential_id", "credential.id", index=True),  # the revocation hook looks it up
+    # The revocation hook looks it up; `uq_placement_credential_id_active` below serves that.
+    _ref("credential_id", "credential.id"),
     # The runner's latest report (§15.7), its counter and the hint; only the runner writes them.
     Column("reported", JSON_VALUE),
     # An outage (§15.7): since when the agent is stopped and the runner will not start it
@@ -2520,6 +2521,8 @@ chat_verdict = Table(
     Column("set_seq", BIG_ID, ForeignKey("event.seq"), nullable=False),
     Column("at", UtcDateTime, nullable=False),
     PrimaryKeyConstraint("message_seq", "human_id"),
+    # The redaction of the `chat_verdict` event clears the sentence by it (§8.5).
+    Index("ix_chat_verdict_set_seq", "set_seq"),
     CheckConstraint("value IN ('agree', 'disagree')", name="value"),
     **MYSQL_TABLE,
 )

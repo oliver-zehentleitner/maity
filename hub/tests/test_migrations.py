@@ -2327,6 +2327,75 @@ def test_the_merges_index_is_built_over_existing_events_and_dropped_again(
     migrate(migrated)
 
 
+def test_verdict_set_seq_gets_its_index_and_the_placement_credential_index_goes(
+    migrated: Engine,
+) -> None:
+    """20261213011231 (§9.7, §8.5): the upgrade indexes `chat_verdict.set_seq`, which the
+    redaction of a `chat_verdict` event updates by, and drops `ix_placement_credential_id`,
+    which `uq_placement_credential_id_active` covers; the downgrade brings the old index back
+    and drops the new one, the verdict and its foreign key on `set_seq` kept either way."""
+    from sqlalchemy import insert, inspect, select
+
+    from maity_hub import tables as t
+    from tests import factory
+
+    revision = "20261213011231_verdict_set_seq"
+    project_id = factory.project(migrated, "alpha")
+    human_id = factory.human(migrated, "ada")
+    with migrated.begin() as conn:
+        for kind in ("message", "chat_verdict"):
+            conn.execute(
+                insert(t.event).values(
+                    project_id=project_id,
+                    kind=kind,
+                    at=factory.at("2026-12-13T01:00:00Z"),
+                    audience=[],
+                    payload={},
+                    redacted=False,
+                )
+            )
+        seqs = (
+            conn.execute(
+                select(t.event.c.seq).where(t.event.c.project_id == project_id).order_by("seq")
+            )
+            .scalars()
+            .all()
+        )
+        assert len(seqs) == 2
+        conn.execute(
+            insert(t.chat_verdict).values(
+                message_seq=seqs[0],
+                human_id=human_id,
+                project_id=project_id,
+                conversation_id="mem_alpha",
+                value="disagree",
+                sentence="Not so.",
+                set_seq=seqs[1],
+                at=factory.at("2026-12-13T01:00:00Z"),
+            )
+        )
+
+    def indexes(table: str) -> dict[str | None, list[str | None]]:
+        return {i["name"]: i["column_names"] for i in inspect(migrated).get_indexes(table)}
+
+    def kept() -> None:
+        with migrated.connect() as conn:
+            assert conn.execute(select(t.chat_verdict.c.set_seq)).scalars().all() == [seqs[1]]
+        keys = inspect(migrated).get_foreign_keys("chat_verdict")
+        assert ["set_seq"] in [k["constrained_columns"] for k in keys]
+
+    for _ in range(2):  # down and up again, twice
+        assert current_revision(migrated) == head_revision(migrated)
+        assert indexes("chat_verdict")["ix_chat_verdict_set_seq"] == ["set_seq"]
+        assert "ix_placement_credential_id" not in indexes("placement")
+        kept()
+        downgrade(migrated, _before(migrated, revision))
+        assert "ix_chat_verdict_set_seq" not in indexes("chat_verdict")
+        assert indexes("placement")["ix_placement_credential_id"] == ["credential_id"]
+        kept()
+        migrate(migrated)
+
+
 # What 20261121120000_inst_attach moves from `credential` to `instance_attachment` and from
 # `agent_session` to `agent_session_project` (§6.17, §5.3).
 _ATTACHMENT_MOVED = (
