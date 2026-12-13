@@ -55,10 +55,6 @@ _lock = threading.Lock()
 _cached: tuple[float, dict[str, Any] | None] | None = None
 
 
-def _parse(value: str) -> datetime:
-    return datetime.fromisoformat(value.replace("Z", "+00:00"))
-
-
 def current(conn: Connection, now: datetime | None = None) -> Any:
     """The window that is active or upcoming at `now` (the clock's, when not given), or None.
     One the clock has passed but whose deadlines are not moved yet is settled first, in this
@@ -106,7 +102,7 @@ def window_now(engine: Engine) -> dict[str, Any] | None:
             found = _cached[1]
             # The clock may pass `from` inside the cache's few seconds; past `until` the
             # window is read again, so the deadlines are settled before a sweep acts on them.
-            if found is None or _parse(found["until"]) > clock.now():
+            if found is None or clock.parse_rfc3339(found["until"]) > clock.now():
                 return _refreshed(found)
     with engine.begin() as conn:
         found = view(current(conn))
@@ -119,7 +115,7 @@ def _refreshed(found: dict[str, Any] | None) -> dict[str, Any] | None:
     if found is None:
         return None
     now = clock.now()
-    if found["state"] == "upcoming" and _parse(found["from"]) <= now:
+    if found["state"] == "upcoming" and clock.parse_rfc3339(found["from"]) <= now:
         return {**found, "state": "running"}
     return found
 
@@ -264,7 +260,7 @@ def refusal_page(
 
 def retry_after(found: dict[str, Any]) -> int:
     """Seconds until the window's `until`, at least 1."""
-    left = (_parse(found["until"]) - clock.now()).total_seconds()
+    left = (clock.parse_rfc3339(found["until"]) - clock.now()).total_seconds()
     return max(1, math.ceil(left))
 
 
@@ -278,7 +274,7 @@ BANNER_STYLE = (
 
 def _utc(stamp: str) -> str:
     """`2026-11-02 13:30` from an RFC 3339 UTC timestamp."""
-    return _parse(stamp).strftime("%Y-%m-%d %H:%M")
+    return clock.parse_rfc3339(stamp).strftime("%Y-%m-%d %H:%M")
 
 
 def banner(found: dict[str, Any] | None) -> str:
@@ -570,7 +566,7 @@ def _shift_held_changes(
         change = found.address_change
         if not isinstance(change, dict) or not isinstance(change.get("requested_at"), str):
             continue
-        requested = _parse(change["requested_at"])
+        requested = clock.parse_rfc3339(change["requested_at"])
         if starts_at < requested + HELD_FOR <= ends_at + MARGIN:
             moved = {**change, "requested_at": clock.rfc3339(requested + length)}
             conn.execute(
@@ -592,7 +588,7 @@ def _shifted_steps(
         live = isinstance(step, dict) and step.get("closed_at") is None
         closes = step.get("closes_at") if live else None
         if isinstance(closes, str):
-            at = _parse(closes)
+            at = clock.parse_rfc3339(closes)
             if starts_at < at <= ends_at + MARGIN:
                 step = {**step, "closes_at": clock.rfc3339(at + length)}
                 moved = True

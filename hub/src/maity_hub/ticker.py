@@ -848,13 +848,8 @@ def missed_merge_too_old(merged_at: str, at: datetime) -> bool:
     """Whether a forge `merged_at` (RFC 3339, such as `2099-01-01T10:00:00Z`) is more
     than `MISSED_MERGE_MAX` before `at`. Exactly one hour before `at` is not too old.
     A value that is not a timestamp is not too old: the scan's other checks decide it."""
-    if not isinstance(merged_at, str):
-        return False
-    try:
-        moment = datetime.fromisoformat(merged_at.replace("Z", "+00:00"))
-    except ValueError:
-        return False
-    return moment < at - MISSED_MERGE_MAX
+    moment = clock.parse_rfc3339_or_none(merged_at)
+    return moment is not None and moment < at - MISSED_MERGE_MAX
 
 
 def switched_on(conn: Connection, project_id: str) -> None:

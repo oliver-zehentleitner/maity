@@ -38,7 +38,7 @@ from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any
 
-from maity_hub import shared_budget
+from maity_hub import clock, shared_budget
 
 # Hosts the probe reads, and the GitHub-shaped forge links of §6.13. A repository
 # URL's kind is `kind_of`; only `github.com` is read, and not from this map.
@@ -1644,10 +1644,10 @@ class Forge:
             for pr in batch:
                 if not isinstance(pr, dict):
                     continue
-                updated = _moment(pr.get("updated_at"))
+                updated = clock.parse_rfc3339_or_none(pr.get("updated_at"))
                 if updated is not None and updated < bound:
                     reached = True
-                merged = _moment(pr.get("merged_at"))
+                merged = clock.parse_rfc3339_or_none(pr.get("merged_at"))
                 if merged is None or merged < floor or (updated is not None and updated < bound):
                     continue
                 found.append(
@@ -1931,20 +1931,11 @@ class Forge:
         return _decoded(found, cap)
 
 
-def _moment(value: Any) -> datetime | None:
-    """A forge timestamp (`2026-10-22T15:02:11Z`) as an aware datetime, or None."""
-    if not isinstance(value, str):
-        return None
-    try:
-        return datetime.fromisoformat(value.replace("Z", "+00:00"))
-    except ValueError:
-        return None
-
-
 def moment(value: Any) -> datetime | None:
-    """`_moment` for the readers of a stored observation (`merged`), None also for a time
-    without a zone: it cannot be compared with an aware one, so it counts as unknown."""
-    found = _moment(value)
+    """A forge timestamp (`2026-10-22T15:02:11Z`) for the readers of a stored observation
+    (`merged`): `clock.parse_rfc3339_or_none`, None also for a time without a zone: it cannot
+    be compared with an aware one, so it counts as unknown."""
+    found = clock.parse_rfc3339_or_none(value)
     return found if found is not None and found.utcoffset() is not None else None
 
 

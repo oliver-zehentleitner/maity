@@ -226,7 +226,7 @@ def _since(raw: str | None) -> datetime | None:
     if not re.search(r"(Z|[+-]\d{2}:\d{2})$", raw):
         raise invalid({"since": "invalid"}, "since needs an offset")
     try:
-        since = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+        since = clock.parse_rfc3339(raw)
     except ValueError:
         raise invalid({"since": "invalid"}) from None
     # A date alone with an offset-like suffix (`2026-10-22Z`, `2026-10-22+02:00`) passes the
