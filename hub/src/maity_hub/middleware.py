@@ -36,6 +36,7 @@ from maity_hub import (
     forge_webhook,
     image_tools,
     join_host,
+    landing_files,
     maintenance,
     net,
     paths,
@@ -43,6 +44,7 @@ from maity_hub import (
     route_limits,
     shell,
 )
+from maity_hub.asset_dirs import ASSET_DIRS
 from maity_hub.auth import caller, credentials
 from maity_hub.auth.leaks import revoke_leaked
 from maity_hub.config import Settings
@@ -129,11 +131,13 @@ AVATARS_CACHE = b"private, max-age=31536000, immutable"
 SEO_PATHS = re.compile(r"/robots\.txt|/sitemap\.xml|/sitemap-\d+\.xml")
 # The landing page's own files (§16.7): a file asked for under its digest may be cached for good;
 # one asked for under another answers `no-cache` (in ROUTE_CACHE), so a stale link repairs itself.
-LANDING_FILES = re.compile(r"/assets/landing/.+")
+LANDING_FILES = re.compile(re.escape(landing_files.PREFIX) + ".+")
 LANDING_FILES_CACHE = b"public, max-age=31536000, immutable"
 # The dashboard's files (§16.11) the same way: one asked for under its version may be cached for
 # good, any other answers `no-cache` (shell.AssetFiles decides, hub/context/serving.md).
-DASHBOARD_FILES = re.compile(r"/assets/(?:brand|css|js|vendor)/.+")
+DASHBOARD_FILES = re.compile(
+    "/assets/(?:" + "|".join(re.escape(name) for name in sorted(ASSET_DIRS)) + ")/.+"
+)
 
 
 # Not refused during a maintenance window (§16.12): health, the window's own routes, the
