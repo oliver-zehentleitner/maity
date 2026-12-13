@@ -20,14 +20,17 @@ from maity_hub import events, forge, forge_links, forge_tokens, wakeups
 from maity_hub.auth import second_factor
 from maity_hub.auth.caller import Caller
 from maity_hub.deps import AnyCaller, ForgeSetupCaller, engine_of, settings_of
-from maity_hub.errors import ApiError, forbidden, humans_only, not_found
+from maity_hub.errors import ApiError, forbidden, humans_only, not_found, rate_limited
 from maity_hub.github_app import GitHubApp
 from maity_hub.models import Strict
+from maity_hub.ratelimit import Limiter
 
 router = APIRouter()
 
 SETTINGS_PAGE = "/settings/forge"
 STATE_MAX = 512
+LISTS_PER_MINUTE = 20  # `GET /me/forge` per human (§11.4)
+LISTS = Limiter(LISTS_PER_MINUTE, 60, name="forge_links.LISTS")
 
 
 def _human(caller: Caller) -> tuple[str, str]:
@@ -137,6 +140,11 @@ def _back(request: Request, query: dict[str, str]) -> RedirectResponse:
 @router.get("/me/forge")
 def list_links(request: Request, caller: AnyCaller) -> JSONResponse:
     human_id, _ = _human(caller)
+    # Each listing may read the forge for every link (a due owner check, a mint, the
+    # repositories): at most LISTS_PER_MINUTE per human, refused before any of it.
+    wait = LISTS.hit(human_id)
+    if wait:
+        raise rate_limited(wait)
     app = settings_of(request).github_app
     engine = engine_of(request)
     with engine.connect() as conn:
@@ -156,6 +164,8 @@ def list_links(request: Request, caller: AnyCaller) -> JSONResponse:
                 forge_links.set_status(conn, row.id, found)
                 if found != "active":
                     wakeups.forget_token_everywhere(conn, app, row.installation_id)
+                else:  # a recovery: what another replica kept of a refused mint goes too
+                    wakeups.forget_refusal_everywhere(conn, app, row.installation_id)
         links.append(forge_links.view(row, repositories, found or row.status))
     return JSONResponse(
         {
