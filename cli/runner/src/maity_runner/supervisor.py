@@ -353,6 +353,15 @@ def _activity_read(data: Any, now: float) -> tuple[str, float | None, int] | Non
     return run, min(moment, now), waits
 
 
+def _file_id(path: Path) -> tuple[int, int, int] | None:
+    """The file at `path` as inode, size and modification time; None when it cannot be read."""
+    try:
+        found = path.stat()
+    except OSError:
+        return None
+    return found.st_ino, found.st_size, found.st_mtime_ns
+
+
 def _refuse_constant(name: str) -> Any:
     """`json.loads`'s hook for NaN and the infinities, which no file of the loop holds."""
     raise ValueError(f"not a JSON number: {name}")
@@ -632,7 +641,6 @@ class Supervisor:
     lock: threading.RLock = field(default_factory=threading.RLock)
     first_tick: bool = True  # until the first tick after the hub's placements were read
     capabilities: dict[str, Any] | None = None  # for PATCH /runner when `running` changes
-    advertised_running: int = 0
     advertised_at: float = 0.0
     advertised_counts: dict[str, int] = field(default_factory=dict)
     # A reconnect bumps `invalidation_gen`; a successful live-count advertise records the
@@ -671,6 +679,9 @@ class Supervisor:
     # Held across a snapshot of the records and its write (save), so a `_start` worker's save
     # before its session starts is never overwritten by an older snapshot (the review of #2093).
     records_save_lock: threading.Lock = field(default_factory=threading.Lock)
+    # State file name -> the text this process last wrote to it and the file's `_file_id` right
+    # after, for the end of a tick to skip a write that would change nothing (`_write`).
+    written: dict[str, tuple[str, tuple[int, int, int] | None]] = field(default_factory=dict)
     # What `capabilities.agy_sandbox` answered, per target name and agy binary, for the
     # service's lifetime as the Codex sandbox probe is: after any host change that bears on it
     # (AppArmor or agy's profile, a sysctl, a container's seccomp), restart the runner
@@ -1310,14 +1321,17 @@ class Supervisor:
             if isinstance(pid, str) and isinstance(leaves, list)
         }  # fmt: skip
 
-    def save(self) -> None:
+    def save(self, if_changed: bool = False) -> None:
+        """Write actual.json and the scratch names. Every save writes, unless `if_changed`
+        (the end of a tick): then a file whose text is what is already on disk is left alone
+        (`_write`)."""
         with self.records_save_lock:
             with self.lock:
                 data = {pid: asdict(r) for pid, r in self.records.items()}
-            state.save_state(self.cfg.state_dir, data, name=ACTUAL_FILE)
-        self._save_scratch_names()
+            self._write(ACTUAL_FILE, data, if_changed)
+        self._save_scratch_names(if_changed)
 
-    def _save_scratch_names(self) -> None:
+    def _save_scratch_names(self, if_changed: bool = False) -> None:
         """Persist the agy `/tmp` scratch leaf names (TMP_NAMES_FILE): written as soon as one is
         chosen or cleared, so a crash never leaves the runner unable to find a leaf to remove.
         `scratch_names_lock` is held across the snapshot and the write, so a concurrent `_start`
@@ -1330,8 +1344,23 @@ class Supervisor:
             # The stale record first: a leaf moved there from the names record must be on disk
             # there before the names record forgets it, so a stop between the two writes loses
             # no leaf (review A1769); it is then in both, and its second removal finds nothing.
-            state.save_state(self.cfg.state_dir, stale, name=TMP_STALE_FILE)
-            state.save_state(self.cfg.state_dir, names, name=TMP_NAMES_FILE)
+            self._write(TMP_STALE_FILE, stale, if_changed)
+            self._write(TMP_NAMES_FILE, names, if_changed)
+
+    def _write(self, name: str, data: dict[str, Any], if_changed: bool) -> None:
+        """`data` to the state file `name`. With `if_changed`, nothing is written when its text
+        is the one this process last wrote there and the file is still that write (the same
+        inode, size and modification time), so an idle runner neither writes nor syncs it on
+        every tick. A file removed or replaced since, or never written by this process (the
+        first save after a start), is written. The caller holds the lock of that file."""
+        path = self.cfg.state_dir / name
+        text = state.state_text(data)
+        last = self.written.get(name)
+        if if_changed and last is not None and last[1] is not None \
+                and last == (text, _file_id(path)):  # fmt: skip
+            return
+        state.save_state(self.cfg.state_dir, data, name=name)
+        self.written[name] = (text, _file_id(path))
 
     # --- the loop --------------------------------------------------------------------------
 
@@ -1415,7 +1444,7 @@ class Supervisor:
         self._advertise(running, now)
         self._clear_scratch(set(labelled), set(snapshots))
         self._measure(desired, now)
-        self.save()
+        self.save(if_changed=True)
 
     # --- the scratch (§15.5) ---------------------------------------------------------------
 
@@ -2321,7 +2350,11 @@ class Supervisor:
             else:
                 raw = limitread.read(str(path), under=under) or ""
             return json.loads(raw, parse_constant=_refuse_constant)
-        except Exception:  # noqa: BLE001 - whatever the agents' side left there: nothing
+        # Whatever the agents' side left there reads as nothing: a read that failed or did not
+        # end (OSError, Unreachable included), output that is no UTF-8 or no JSON or holds NaN
+        # (ValueError), JSON nested too deep (RecursionError). Any other exception is a bug here
+        # and goes on.
+        except (OSError, subprocess.TimeoutExpired, ValueError, RecursionError):
             return None
 
     # --- starting --------------------------------------------------------------------------
@@ -3511,18 +3544,8 @@ class Supervisor:
                              (self.cfg.path, target.agent_files),
                              maity_outside=outside)  # fmt: skip
 
-    @property
-    def as_user(self) -> AsUser:
-        """The local target's: who runs the agents on this machine."""
-        local = self.targets.get("local")
-        return local.as_user if local is not None else RUNNER
-
     def _default_target(self) -> str:
         return next(iter(self.targets), "local")
-
-    def agent_path(self) -> str:
-        """The PATH the agents get: where their sandbox tools must be found."""
-        return capabilities.agent_path(self.cfg, os.environ.get("PATH", ""))
 
     def _wants(self, pid: str, generation: int) -> bool:
         with self.lock:
@@ -3653,13 +3676,12 @@ class Supervisor:
             return
         with self.lock:
             # Commit only if no invalidation arrived while this PATCH was in flight; otherwise a
-            # stale (older) PATCH would write its counts into `advertised_counts`/
-            # `advertised_running`/the capabilities, over the live state. Left uncommitted it stays
-            # dirty (its captured `gen` is older than the reconnect's) and the next tick re-sends.
+            # stale (older) PATCH would write its counts into `advertised_counts`/the
+            # capabilities, over the live state. Left uncommitted it stays dirty (its captured
+            # `gen` is older than the reconnect's) and the next tick re-sends.
             if self.invalidation_gen != gen:
                 return
             self.advertised_counts, self.advertised_at = counts, now
-            self.advertised_running = total
             # Advance the advertised generation only on a live send (`running` is the tick's
             # per-target counts). A forced cached send (`running is None`: `advertise_now`, a
             # reachability change) leaves the generation behind, so a reconnect's invalidation

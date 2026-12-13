@@ -2296,13 +2296,13 @@ def test_an_inflight_advertise_does_not_swallow_a_reconnect(world: Any) -> None:
     stale (older) PATCH(2) must not write its counts into the committed advertisement; the next
     tick re-sends. The invalidation itself survives because the committed generation is the one
     captured at send-start (older than the reconnect), leaving ``dirty`` true -- the generation
-    guard's job is to keep the stale PATCH's counts out of ``advertised_counts`` /
-    ``advertised_running`` / the capabilities write-back.
+    guard's job is to keep the stale PATCH's counts out of ``advertised_counts`` / the
+    capabilities write-back.
 
     Counter-check (red on 9ca66dba): the in-flight PATCH's write-back committed unconditionally, so
     both the re-send and the running count go wrong. Mutant killed: drop the guard
-    ``if self.invalidation_gen != gen: return`` -> the stale PATCH(2) commits
-    ``advertised_running == 2`` and the assert below fails."""
+    ``if self.invalidation_gen != gen: return`` -> the stale PATCH(2) commits a total of 2 in
+    ``advertised_counts`` and the assert below fails."""
     sup, backend, clock, fake, svc = connected(world, FakeHub(gate_total=2))
     adopt(sup, backend, 3)
     sup.tick()  # PATCH(1), committed
@@ -2324,7 +2324,7 @@ def test_an_inflight_advertise_does_not_swallow_a_reconnect(world: Any) -> None:
     worker.join(5)
 
     # The raced PATCH(2) must not have committed its counts over the live state.
-    assert sup.advertised_running == 1, sup.advertised_running
+    assert sum(sup.advertised_counts.values()) == 1, sup.advertised_counts
 
     before = len(fake.patched)
     clock.now += 1  # inside the throttle: only the pending invalidation can make this send
@@ -3070,6 +3070,20 @@ def test_tmux_parses_panes(tmp_path: Path) -> None:
 # --- against a real tmux, where there is one -------------------------------------------------
 
 
+def session_environment(socket: Path, name: str) -> dict[str, str]:
+    """The environment the processes of session `name` get: the server's, then the session's
+    own over it."""
+    found: dict[str, str] = {}
+    for scope in (["-g"], ["-t", tmux.session_target(name)]):
+        out = subprocess.run(["tmux", "-S", str(socket), "show-environment", *scope],
+                             capture_output=True, text=True, check=True).stdout  # fmt: skip
+        for line in out.splitlines():
+            if "=" in line and not line.startswith("-"):
+                key, _, value = line.partition("=")
+                found[key] = value
+    return found
+
+
 @pytest.mark.skipif(shutil.which("tmux") is None, reason="needs tmux")
 def test_real_tmux_session_has_no_runner_variables(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -3084,7 +3098,7 @@ def test_real_tmux_session_has_no_runner_variables(
                       {"MAITY_PLACEMENT": "plc-0003"}, "plc-0003", 2)  # fmt: skip
         found = backend.sessions()["maity_maity_agent-3"]
         assert (found.placement, found.generation, found.dead) == ("plc-0003", 2, False)
-        env = backend.environment_of("maity_maity_agent-3")
+        env = session_environment(socket, "maity_maity_agent-3")
         assert "SSH_AUTH_SOCK" not in env and "MAITY_STATE_DIR" not in env
         assert env.get("MAITY_PLACEMENT") == "plc-0003" and env["PATH"] == "/usr/bin:/bin"
     finally:
@@ -3280,8 +3294,8 @@ def test_every_tmux_target_names_its_session_exactly(tmp_path: Path) -> None:
         backend.attached(name)
         backend.pane_digest(name)
         backend.pane_has(name, ("x",))
-        backend.type_line(name, "x")
-        backend.environment_of(name)
+        backend.type_text(name, "x")
+        backend.submit(name)
         backend.kill(name)
         targets = [(argv[3], argv[argv.index("-t") + 1]) for argv in calls if "-t" in argv]
         pane, session = f"={name}:", f"={name}"
@@ -3294,7 +3308,6 @@ def test_every_tmux_target_names_its_session_exactly(tmp_path: Path) -> None:
             ("capture-pane", pane),
             ("send-keys", pane),
             ("send-keys", pane),
-            ("show-environment", session),
             ("kill-session", session),
         ]
         attach = tmux.attach_words(tmp_path / "s", name, Direct())
@@ -4303,9 +4316,16 @@ def test_the_idle_reads_are_tmux_and_ps_calls(tmp_path: Path) -> None:
     assert calls[-1][-4:] == ["capture-pane", "-p", "-t", f"={SESSION}:"]
     assert backend.activity(session) == tmux.WAITING
     assert backend.activity(replace(session, pid=None)) is None
-    backend.type_line(SESSION, "a line; with -t words")
+    backend.type_text(SESSION, "a line; with -t words")
+    backend.submit(SESSION)
     assert calls[-2][-4:] == ["-t", f"={SESSION}:", "-l", "a line; with -t words"]
     assert calls[-1][-3:] == ["-t", f"={SESSION}:", "Enter"]
+
+
+def type_line(backend: tmux.Tmux, line: str) -> None:
+    """Type `line` into SESSION's pane and press Enter."""
+    backend.type_text(SESSION, line)
+    backend.submit(SESSION)
 
 
 def settle_on(read: Any, want: str) -> Any:
@@ -4336,12 +4356,12 @@ def test_real_tmux_idle_reads(tmp_path: Path) -> None:
         assert backend.attached(SESSION) is False
         assert backend.activity(session) == tmux.IDLE  # a shell at its prompt
         before = backend.pane_digest(SESSION)
-        backend.type_line(SESSION, f"{fake} wait --one")
+        type_line(backend, f"{fake} wait --one")
         seen = settle_on(lambda: backend.activity(session), tmux.WAITING)
         assert seen == tmux.WAITING
         assert backend.pane_digest(SESSION) != before
         subprocess.run(["tmux", "-S", str(socket), "send-keys", "-t", SESSION, "C-c"], check=False)
-        backend.type_line(SESSION, "sleep 600")  # a quiet tool: no output, no wait
+        type_line(backend, "sleep 600")  # a quiet tool: no output, no wait
         assert settle_on(lambda: backend.activity(session), tmux.WORKING) == tmux.WORKING
     finally:
         subprocess.run(["tmux", "-S", str(socket), "kill-server"], check=False)
@@ -6323,3 +6343,114 @@ def test_a_clone_name_with_a_trailing_newline_is_refused(
     assert workspace.locate(tmp_path, "maity", "agent-3").clone == "agent-3"
     with pytest.raises(workspace.Refused):
         workspace.locate(tmp_path, project, clone)
+
+
+# --- the state files written only when they change -------------------------------------------
+
+
+def count_writes(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """The names of the state files written from now on, in order."""
+    written: list[str] = []
+    real = state.save_state
+
+    def counting(state_dir: Path, data: dict[str, Any], name: str = state.STATE_FILE) -> Path:
+        written.append(name)
+        return real(state_dir, data, name=name)
+
+    monkeypatch.setattr(state, "save_state", counting)
+    return written
+
+
+def test_idle_ticks_write_the_state_files_once(world: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The first save after a start writes every state file; a tick that would write the same
+    text again writes nothing; a change writes actual.json at the next tick."""
+    sup, _, reports, _, _ = world
+    written = count_writes(monkeypatch)
+    recorded(sup.cfg)
+    sup.update([placement()])
+    settle(sup)
+    assert written.count(supervisor.ACTUAL_FILE) >= 1
+    assert supervisor.TMP_NAMES_FILE in written and supervisor.TMP_STALE_FILE in written
+    sent = len(reports.sent)
+    written.clear()
+    sup.tick()
+    sup.tick()
+    assert written == []
+    assert len(reports.sent) == sent  # nothing to report either: the ticks were idle
+    with sup.lock:
+        sup.records["plc-0003"].binary = "/elsewhere/stub"  # in actual.json, not in a report
+    sup.tick()
+    assert written == [supervisor.ACTUAL_FILE]
+    saved = json.loads((sup.cfg.state_dir / supervisor.ACTUAL_FILE).read_text())
+    assert saved["plc-0003"]["binary"] == "/elsewhere/stub"
+
+
+def test_a_state_file_removed_between_ticks_is_written_again(
+    world: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An idle tick skips a write only while the file is still the one it wrote."""
+    sup, _, _, _, _ = world
+    recorded(sup.cfg)
+    sup.update([placement()])
+    settle(sup)
+    written = count_writes(monkeypatch)
+    path = sup.cfg.state_dir / supervisor.ACTUAL_FILE
+    before = path.read_text()
+    path.unlink()
+    sup.tick()
+    assert written == [supervisor.ACTUAL_FILE]
+    assert path.read_text() == before
+
+
+def test_the_save_before_a_report_is_sent_always_writes(
+    world: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A report that was not taken is sent again on every tick, each time with actual.json
+    written first, though its text has not changed since the last write."""
+    sup, _, reports, _, _ = world
+    written = count_writes(monkeypatch)
+    reports.fail = [hub.HubError("down", status=None), hub.HubError("down", status=None)]
+    sup.update([placement(desired="stopped")])
+    sup.tick()  # the report: saved, then sent and not taken
+    written.clear()
+    sup.tick()  # sent again with the same seq, saved again first
+    assert written.count(supervisor.ACTUAL_FILE) == 1 and written[0] == supervisor.ACTUAL_FILE
+    assert reports.fail == [] and reports.sent == []
+    written.clear()
+    sup.tick()  # taken: the record settles, a change written at the end of the tick
+    assert [b["seq"] for _, b in reports.sent] == [1]
+    assert written.count(supervisor.ACTUAL_FILE) == 2
+    written.clear()
+    sup.save()  # every save but the end of a tick's writes
+    assert written.count(supervisor.ACTUAL_FILE) == 1
+
+
+@pytest.mark.parametrize(
+    "content",
+    [b"not json", b'{"exit_code": NaN}', b"\xff\xfe{}", b'{"exit_code": "1"}', b"[1, 2]", b""],
+)
+def test_a_malformed_limit_file_gives_no_exit_code(world: Any, content: bytes) -> None:
+    sup, _, _, _, _ = world
+    target = sup.targets["local"]
+    path = sup._limit_file("plc-0003", target)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(content)
+    assert sup._limit_exit_code("plc-0003", target) is None
+    path.write_bytes(b'{"exit_code": 75}')
+    assert sup._limit_exit_code("plc-0003", target) == 75
+
+
+def test_a_bug_reading_the_limit_file_is_not_taken_for_no_exit_code(
+    world: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from maity.runner import limitread
+
+    sup, _, _, _, _ = world
+    target = sup.targets["local"]
+
+    def broken(path: str, *, under: str) -> str | None:
+        raise TypeError("a bug")
+
+    monkeypatch.setattr(limitread, "read", broken)
+    with pytest.raises(TypeError, match="a bug"):
+        sup._limit_exit_code("plc-0003", target)

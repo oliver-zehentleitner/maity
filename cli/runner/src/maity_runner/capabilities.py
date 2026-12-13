@@ -972,7 +972,6 @@ def harness_entry(
 def build(
     cfg: config.Config,
     probes: dict[str, Probe],
-    running: int = 0,
     targets: list[Any] | None = None,
 ) -> dict[str, Any]:
     """The `capabilities` object of `hello` and `PATCH /runner`. With `targets` (the ssh
@@ -983,7 +982,7 @@ def build(
         return {
             "backend": cfg.backend,
             "max_agents": limits.max_agents,
-            "running": running,
+            "running": 0,
             "targets": [_ssh_target(t) for t in targets],
             "harnesses": [_ssh_harness(h, targets) for h in cfg.harnesses.values()],
             "projects": list(limits.projects),
@@ -992,12 +991,12 @@ def build(
         }
     local = cfg.local
     agents_user = local.agent_user if local and local.layout == "agent_user" else None
-    # `running` (top-level and per target) is the starting count; the supervisor refreshes both
-    # after every `PATCH /runner`, so each target begins at 0 like the ssh ones, not at the total.
+    # `running` (top-level and per target) starts at 0; the supervisor refreshes both after every
+    # `PATCH /runner`.
     return {
         "backend": cfg.backend,
         "max_agents": limits.max_agents,
-        "running": running,
+        "running": 0,
         "targets": [
             {
                 "name": "local",

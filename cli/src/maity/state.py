@@ -904,7 +904,12 @@ def load_state(state_dir: Path, name: str = STATE_FILE) -> dict[str, Any]:
     return data
 
 
+def state_text(data: dict[str, Any]) -> str:
+    """The exact text `save_state` writes for `data`."""
+    return json.dumps(data, indent=2, sort_keys=True) + "\n"
+
+
 def save_state(state_dir: Path, data: dict[str, Any], name: str = STATE_FILE) -> Path:
     path = state_dir / name
-    _atomic_write(path, json.dumps(data, indent=2, sort_keys=True) + "\n")
+    _atomic_write(path, state_text(data))
     return path
