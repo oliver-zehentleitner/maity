@@ -4,8 +4,8 @@ shows every behaviour it changes.
 
 - The restart decision after an exit: `_exited` (the plain exit) and `_react` (the watch's
   dead session), and the start failure in `_start`, which takes the same decision.
-- The Record reset on a generation change: in full in `_step`, in part in `_place` (a target
-  the runner lacks).
+- The Record reset on a generation change: in full in `_step`, and since tsk-kfya5xadmn3p in
+  full in `_place` (a target the runner lacks) as well, where it was in part before.
 - "rm as the agents' user, else unlink": `_clear_agent_file` and the rejoin in `_join`.
 - The repository grant lookup: `_refusal`, `_launch` and `_context`.
 """
@@ -236,72 +236,128 @@ def test_a_new_generation_resets_the_record_in_full_in_step(
     assert {name: getattr(rec, name) for name in KEPT_BY_BOTH} == KEPT_BY_BOTH
 
 
-def test_a_new_generation_on_an_unknown_target_resets_the_record_in_part(world: Any) -> None:
-    """`_place` for a target the runner lacks: the counts, the sessions and the finding are the
-    new generation's; the rest of the old generation's record stays, under `failed`."""
+def test_a_new_generation_on_an_unknown_target_resets_the_record_in_full(world: Any) -> None:
+    """`_place` for a target the runner lacks: the same full reset as in `_step`, then
+    `failed`. Nothing of the old generation's record stays but what both resets keep and the
+    last known target (tsk-kfya5xadmn3p)."""
     sup, _, clock, _ = world
     rec = sup.records[PID] = lived(clock)
-    t = clock.now - 100
     sup._place(placement(generation=2, target="nowhere"), {}, {}, {}, clock.now)
     assert sup.records[PID] is rec
     assert (rec.generation, rec.restarts, rec.crashes, rec.sessions) == (2, 0, [], 0)
     assert rec.finding is None
     assert (rec.state, rec.reason, rec.detail) == ("failed", "harness_refused", "target_unknown")
-    # Kept from generation 1: the card names the first four; the rest are kept as well.
-    assert (rec.retry_at, rec.hung_exits, rec.resume, rec.limits_unknown) == (
-        clock.now + 50, [t], True, 3)  # fmt: skip
-    assert rec.exit_code == 7  # `failed` keeps the code (Record.enter)
-    assert rec.waiting == "capacity" and rec.exit_before == ["exited", "hung", TRIGGER, 7]
-    assert (rec.activity_at, rec.activity_read_at, rec.waits) == (t, t, 5)
-    assert (rec.run, rec.run_next, rec.run_next_at) == (None, None, None)  # by `enter`, not here
-    assert rec.watch_restarts == [t] and rec.watch_end is not None
-    assert (rec.watch_verdict, rec.watch_looked_at, rec.watch_episode, rec.watch_acted_at,
-            rec.watch_seen) == ({"generation": 1}, t, t, t, [TRIGGER, t])  # fmt: skip
+    assert rec.since == clock.now  # entered from the reset's empty state, not from `exited`
+    assert (rec.retry_at, rec.hung_exits, rec.resume, rec.limits_unknown) == (None, [], False, 0)
+    assert rec.exit_code is None  # generation 1's code is gone with the reset
+    assert rec.waiting is None and rec.exit_before is None
+    assert (rec.run, rec.activity_at, rec.activity_read_at, rec.run_next, rec.run_next_at,
+            rec.waits) == (None, None, None, None, None, 0)  # fmt: skip
+    assert (rec.watch_restarts, rec.watch_end, rec.watch_verdict, rec.watch_looked_at,
+            rec.watch_episode, rec.watch_acted_at, rec.watch_seen) == (
+        [], None, None, None, None, None, None)  # fmt: skip
     assert rec.target == "local"  # not the unknown name
     assert {name: getattr(rec, name) for name in KEPT_BY_BOTH} == KEPT_BY_BOTH
+    # The failed report carries no exit code of generation 1.
+    body = sup._body(rec)
+    assert (body["state"], body["observed_generation"], body["exit_code"]) == ("failed", 2, None)
+    assert body["target"] == "local"
 
 
-def test_what_the_part_reset_keeps_never_reaches_a_start_of_that_generation(
+def test_a_new_generation_on_an_unknown_target_after_a_failed_one_reports_from_the_refusal(
+    world: Any,
+) -> None:
+    """From a generation that is already `failed`/`harness_refused` (generation 1 exited with
+    code 7, then lost its target), health reported: the reset leaves nothing for `enter` to
+    keep, so the new failed report's `since` is the refusal's own, and neither generation 1's
+    activity time nor its exit code reaches it (tsk-kfya5xadmn3p)."""
+    sup, _, clock, _ = world
+    t = clock.now - 100
+    rec = sup.records[PID] = supervisor.Record(
+        generation=1, since=t, state="failed", reason="harness_refused", detail="target_unknown",
+        exit_code=7, run=None, activity_at=t, activity_read_at=t, waits=2, target="local",
+        reports_health=True,
+    )  # fmt: skip
+    sup._place(placement(generation=2, target="nowhere"), {}, {}, {}, clock.now)
+    assert (rec.state, rec.reason, rec.detail) == ("failed", "harness_refused", "target_unknown")
+    assert rec.since == clock.now  # not t: the same state and reason, but a new generation
+    body = sup._body(rec)
+    assert (body["observed_generation"], body["since"]) == (2, supervisor.stamp(clock.now))
+    assert "last_activity_at" in body and body["last_activity_at"] is None
+    assert body["exit_code"] is None and "run" not in body
+
+
+def test_a_failed_on_an_unknown_target_starts_nothing_until_the_next_generation(
     world: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Why the part reset is harmless today: `failed` waits for the next generation. The same
-    generation on a known target (the runner restarted with the target added, say) starts
-    nothing; the next one goes through the full reset. Without a kept watch end: see below."""
+    """`failed` waits for the next generation. The same generation on a known target (the
+    runner restarted with the target added, say) starts nothing; the next one starts."""
     sup, _, clock, _ = world
     rec = sup.records[PID] = replace(lived(clock), watch_end=None)
     launched = no_launch(sup, monkeypatch)
     sup._place(placement(generation=2, target="nowhere"), {}, {}, {}, clock.now)
-    clock.now += 10_000  # past the kept retry_at too
+    clock.now += 10_000
     sup._step(placement(generation=2), sup.targets["local"], None, None, clock.now, 0, 0)
-    assert launched == [] and rec.state == "failed" and rec.resume and rec.limits_unknown == 3
+    assert launched == [] and rec.state == "failed" and not rec.resume
     sup._step(placement(generation=3), sup.targets["local"], None, None, clock.now, 0, 0)
     assert launched == [rec]
     assert (rec.retry_at, rec.hung_exits, rec.resume, rec.limits_unknown) == (None, [], False, 0)
 
 
-def test_a_watch_end_the_part_reset_keeps_is_entered_in_the_new_generation(
+def test_a_watch_end_of_the_old_generation_leaves_the_unknown_target_failed(
     world: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Today's behaviour, pinned as it is (not as it should be): the part reset keeps
-    `watch_end`, and `_step` enters a kept end before it looks at `failed`. The same
-    generation on a known target then leaves `failed`/`target_unknown` for generation 1's
-    restart end (`exited`/`hung`, resuming, its finding filed) and starts again after the
-    first backoff step, without a new generation. A full reset would leave it `failed`."""
+    """Generation 1's restart end, its TERM sent, does not outlive the reset in `_place`
+    (tsk-kfya5xadmn3p). The same generation on a known target stays `failed`/`target_unknown`:
+    no `exited`/`hung`, no resume, no finding of generation 1, no restart. The next
+    generation starts."""
     sup, _, clock, _ = world
     rec = sup.records[PID] = lived(clock)
     launched = no_launch(sup, monkeypatch)
     sup._place(placement(generation=2, target="nowhere"), {}, {}, {}, clock.now)
-    assert rec.state == "failed" and rec.watch_end is not None
-    clock.now += 10_000
-    sup._step(placement(generation=2), sup.targets["local"], None, None, clock.now, 0, 0)
-    assert (rec.state, rec.reason, rec.detail, rec.generation) == ("exited", "hung", TRIGGER, 2)
-    assert rec.retry_at == clock.now + 10 and rec.resume and rec.limits_unknown == 0
-    assert rec.finding == END["finding"] and rec.watch_end is None
-    assert rec.watch_restarts == [clock.now - 10_100, clock.now]
+    assert rec.state == "failed" and rec.watch_end is None
+    failed_since = rec.since
+    for _ in range(2):  # past the first backoff step too
+        clock.now += 10_000
+        sup._step(placement(generation=2), sup.targets["local"], None, None, clock.now, 0, 0)
+        assert (rec.state, rec.reason, rec.detail, rec.generation) == (
+            "failed", "harness_refused", "target_unknown", 2)  # fmt: skip
+        assert rec.since == failed_since and rec.retry_at is None and not rec.resume
+        assert rec.finding is None and rec.finding_n == KEPT_BY_BOTH["finding_n"]
+        assert rec.watch_restarts == [] and rec.exit_code is None
+        assert launched == []
+    sup._step(placement(generation=3), sup.targets["local"], None, None, clock.now, 0, 0)
+    assert launched == [rec]
+
+
+def test_a_tmux_collision_is_logged_once_per_generation_across_an_unknown_target(
+    world: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Intended with tsk-kfya5xadmn3p: the full reset in `_place` forgets the wait reason
+    already logged, as every new generation does, so generation 2 logs the same collision
+    again. Once per generation; the placement stays `failed` either way."""
+    sup, _, clock, logs = world
+    launched = no_launch(sup, monkeypatch)
+    local = sup.targets["local"]
+    unlabelled = tmux.Session(NAME, False, None, 4242, None, None)
+    line = f"{PID}: not started yet: an unlabelled session {NAME} holds its name"
+
+    def collisions() -> int:
+        return sum("holds its name" in entry for entry in logs)
+
+    for _ in range(2):  # generation 1, stepped twice: logged once
+        sup._step(placement(), local, None, unlabelled, clock.now, 0, 0)
+        clock.now += 10
+    assert collisions() == 1 and logs[-1] == line
+    sup._place(placement(generation=2, target="nowhere"), {}, {}, {}, clock.now)
+    rec = sup.records[PID]
+    assert (rec.state, rec.generation, rec.waiting) == ("failed", 2, None)
+    for _ in range(2):  # generation 2, its target back, the same session there: once again
+        clock.now += 10
+        sup._step(placement(generation=2), local, None, unlabelled, clock.now, 0, 0)
+    assert collisions() == 2 and logs[-1] == line
+    assert (rec.state, rec.reason, rec.detail) == ("failed", "harness_refused", "target_unknown")
     assert launched == []
-    clock.now += 10
-    sup._step(placement(generation=2), sup.targets["local"], None, None, clock.now, 0, 0)
-    assert launched == [rec]  # a start in generation 2 after its `failed`
 
 
 # --- "rm as the agents' user, else unlink" ---------------------------------------------------

@@ -6410,6 +6410,37 @@ without actual.json, would otherwise hold 0 for a session that runs, and a
 saving the count at the start alone would still miss a lost actual.json.
 The refusal's report would carry the generation before's count.
 
+## A new generation on an unknown target resets the record in full
+
+**Id:** af8eca49-d7f8-4c73-8660-7fda0762940f
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-kfya5xadmn3p, the lead's decision for option (b), 2026-12-13; follow-up of the pinning tests of card tsk-ch70sv61w8f4 (cli/tests/test_supervisor_twice.py)
+**See:** runner.md#a-placement-without-a-target-stays-on-the-host-it-was-first-given — 0448a690-171f-4f75-8f33-a896dd3f7e0a — as of 2026-12-13
+**Revisit when:** a field of `Record` must outlive a generation change at one of the two sites but not the other
+
+`Supervisor._place`, for a target the runner lacks, resets a record of an
+older generation with the same `Record.new_generation` as `_step`, then
+enters `failed`/`harness_refused`/`target_unknown`. Only `target` (the last
+known host, not the unknown name) and what both resets leave alone stay.
+
+**Reason:** the reset there was in part (counts, sessions, finding) and
+kept the rest, a watch end whose TERM was sent among it. `_step` enters a
+kept end before it checks `failed`, so the same generation stepped later
+on a known target (a runner restarted with the target added) left
+`failed` for the old generation's restart: `exited`/`hung`, resuming, its
+finding filed, a new start after 10 s, without a new generation. A full
+reset leaves it `failed` until the next generation, as a refusal should.
+The visible cost is accepted: the failed report no longer carries the old
+generation's `exit_code`, and its `since` is the refusal's own. A wait
+reason already logged, such as a tmux session collision, is logged again
+in the new generation: a new generation starts clean, its warnings
+included (the lead's decision in review, 2026-12-13).
+
+**Rejected alternatives:** keeping the part reset (option a): rejected
+because of the watch-end restart above.
+
 ## A report the hub refuses as `invalid` is sent once more without its detail, or dropped
 
 **Id:** b68a2e8b-8472-4cfe-88b1-8531d7275949
