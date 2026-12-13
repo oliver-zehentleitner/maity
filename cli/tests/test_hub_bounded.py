@@ -585,9 +585,10 @@ def test_a_socket_is_let_go_of_before_its_real_close_and_a_late_timer_shuts_noth
     assert caught.value.unreached  # the timer fired before the call ended: a timeout
 
 
-def test_one_timer_per_call(monkeypatch: pytest.MonkeyPatch) -> None:
-    """A call that reads a body starts one timer, its deadline's: no second one of the body
-    read's on the same socket."""
+def test_one_timer_per_exchange(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A call answered in one exchange, its body read, starts one timer, its deadline's: no
+    second one of the body read's on the same socket. (A retry is an exchange of its own,
+    with its own timer against the same deadline.)"""
     made: list[object] = []
     real = threading.Timer
 

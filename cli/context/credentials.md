@@ -696,7 +696,7 @@ one clear message.
 **Status:** needs-review
 **Evidence:** inferred
 **Source:** CLI hardening card from the security rounds, 2026-12-06, modelled on the hub's own outbound reads
-**Revisit when:** the CLI moves off `urllib`/`http.client`, the hub sends a JSON answer near 32 MiB, or the status line and headers need the same bound — the last triggered 2026-12-13 by card tsk-pfraffsdrnpb: the whole call is now under one deadline (1b8cfce5); the constraint below no longer holds, the body's bound and caps are unchanged; since card tsk-fz0e01t64dqp `read_body` starts no watchdog of its own, the call's one timer bounds the framing loops (1b8cfce5)
+**Revisit when:** the CLI moves off `urllib`/`http.client`, the hub sends a JSON answer near 32 MiB, or the status line and headers need the same bound — the last triggered 2026-12-13 by card tsk-pfraffsdrnpb: the whole call is now under one deadline (1b8cfce5); the constraint below no longer holds, the body's bound and caps are unchanged; since card tsk-fz0e01t64dqp `read_body` starts no watchdog of its own, the exchange's one timer bounds the framing loops (1b8cfce5)
 
 `hub.read_body` reads every answer body the CLI takes from the hub (a
 signed call, a download, `get_text`, the join and pairing exchanges, an
@@ -739,15 +739,19 @@ Alternatives for the header phase: unknown.
 **Type:** decision
 **Status:** active
 **Evidence:** inferred
-**Source:** card tsk-pfraffsdrnpb, item 6 (2026-12-13), modelled on the hub's `outbound._Watch` as the coordinator asked; card tsk-fz0e01t64dqp (2026-12-13), the socket lifecycle and one timer per call as the lead ordered, after the review of the earlier pull request; `cli/tests/test_hub_bounded.py` (`test_a_peer_that_sends_its_head_one_byte_at_a_time_ends_at_the_timeout`, `test_endless_chunked_trailers_end_at_the_timeout`, `test_a_body_the_call_s_deadline_cut_at_its_eof_is_no_answer`, `test_a_trailer_loop_the_deadline_ended_at_its_eof_is_no_answer`, `test_a_refusal_s_head_the_deadline_cut_is_no_answer`, `test_addresses_that_never_answer_share_the_call_s_one_deadline`, `test_an_ipv6_address_without_ipv6_moves_on_to_ipv4`, `test_a_socket_is_let_go_of_before_its_real_close_and_a_late_timer_shuts_nothing`, `test_one_timer_per_call`, `test_a_tls_socket_the_deadline_shut_raises_no_value_error`, `test_the_deadline_holds_even_where_a_shut_wakes_no_read`, `test_every_read_and_write_of_a_held_socket_keeps_to_the_deadline`, `test_the_deadline_code_uses_no_descriptor_numbers`, `test_an_https_call_whose_handshake_never_ends_ends_at_the_timeout`)
+**Source:** card tsk-pfraffsdrnpb, item 6 (2026-12-13), modelled on the hub's `outbound._Watch` as the coordinator asked; card tsk-fz0e01t64dqp (2026-12-13), the socket lifecycle and one active timer per exchange as the lead ordered, after the review of the earlier pull request; `cli/tests/test_hub_bounded.py` (`test_a_peer_that_sends_its_head_one_byte_at_a_time_ends_at_the_timeout`, `test_endless_chunked_trailers_end_at_the_timeout`, `test_a_body_the_call_s_deadline_cut_at_its_eof_is_no_answer`, `test_a_trailer_loop_the_deadline_ended_at_its_eof_is_no_answer`, `test_a_refusal_s_head_the_deadline_cut_is_no_answer`, `test_addresses_that_never_answer_share_the_call_s_one_deadline`, `test_an_ipv6_address_without_ipv6_moves_on_to_ipv4`, `test_a_socket_is_let_go_of_before_its_real_close_and_a_late_timer_shuts_nothing`, `test_one_timer_per_exchange`, `test_a_tls_socket_the_deadline_shut_raises_no_value_error`, `test_the_deadline_holds_even_where_a_shut_wakes_no_read`, `test_every_read_and_write_of_a_held_socket_keeps_to_the_deadline`, `test_the_deadline_code_uses_no_descriptor_numbers`, `test_an_https_call_whose_handshake_never_ends_ends_at_the_timeout`)
 **Revisit when:** the CLI moves off `urllib`/`http.client`; `http.client` stops creating its connection through `HTTPConnection._create_connection`; CPython stops funnelling every real close of a socket through `socket._real_close` (relied on as CPython 3.11 to 3.13 do it; the tests run it on 3.13 here and CI on 3.11 and 3.13; 3.14 and 3.15 not checked), `ssl` stops making its socket through `SSLContext.sslsocket_class`, or `socket.SocketIO` stops reading through `recv_into`
 **See:** credentials.md#a-hub-read-keeps-to-the-calls-timeout-as-a-whole-and-to-a-byte-cap — 05aad1ed-238a-4066-99a8-9efeadf47425 — as of 2026-12-13
 
 Every call to the hub (`Client._send`, `get_text`, `_exchange`) runs inside
-`hub._deadline(end)`: a `_CallDeadline` with one timer, the call's only one, that shuts the
-connection at `end`. `opener()` builds `urllib` with connection classes of maity's own
-(`_HeldHTTP`, `_HeldHTTPS`) whose `_create_connection` is `_held_connection`: the name is
-resolved once, then each address is tried in turn with only what is left of the call; its
+`hub._deadline(end)`: a `_CallDeadline` with one timer that shuts the connection at `end`.
+`end` is fixed once per call; each exchange (an attempt: a signed call's one retry after
+`timestamp_skew` or `nonce_reused` is a second) runs in its own `_deadline(end)`, so one
+timer is active per exchange, all against the call's one deadline. `opener()` builds `urllib`
+with connection classes of maity's own (`_HeldHTTP`, `_HeldHTTPS`) whose
+`_create_connection` is `_held_connection`: the name is resolved once per exchange, inside
+the deadline, so the time it takes counts against what is left, though it cannot be
+interrupted (below); then each address is tried in turn with only what is left of the call; its
 socket is made inside the attempt, so a family the host cannot open (no IPv6) moves on to
 the next address, as the hub's `smtp._connect` does, and the last error is the one raised;
 at the deadline, or with no time left, no further attempt is made. `_HeldHTTPS.connect`
@@ -834,10 +838,11 @@ their time.
   which shuts first is a race, and each one's outcome must then be handled twice.
 - The per-read time alone, without the timer: it reaches only the reads and writes that
   pass through the read and write methods of maity's own socket classes; the timer also ends
-  one that does not, for one timer per call.
+  one that does not, for one active timer per exchange.
 
 Accepted: the name's resolution cannot be interrupted, so a resolver that hangs holds the
-call past its deadline (`getaddrinfo` has no timeout of its own).
+call past its deadline (`getaddrinfo` has no timeout of its own); its time counts against
+the call, and once it returns with nothing left no address is tried.
 
 ## The hub URL from an exchange may only be the given host or its direct parent
 
