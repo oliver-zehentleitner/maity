@@ -263,6 +263,20 @@ class _SMTPS(_Released, smtplib.SMTP_SSL):
         return wrapped
 
 
+def _local_hostname() -> str:
+    """The name the hub gives in EHLO and HELO, as smtplib finds it when it is given none
+    (`SMTP.__init__`): the fully qualified name, else a domain literal of the host's address.
+    Found here, before the conversation's time starts, since a name lookup cannot be
+    interrupted by the deadline's shutdown."""
+    fqdn = socket.getfqdn()
+    if "." in fqdn:
+        return fqdn
+    addr = "127.0.0.1"
+    with contextlib.suppress(socket.gaierror):
+        addr = socket.gethostbyname(socket.gethostname())
+    return f"[{addr}]"
+
+
 def _converse(
     resolved: Resolved,
     sender: str,
@@ -301,6 +315,10 @@ def _converse(
         _current.addresses = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
     except (OSError, UnicodeError):
         raise _Stop("resolve") from None
+    # The hub's own EHLO name, looked up before the time starts too: given to the
+    # constructor, smtplib looks up nothing after the connection (its EHLO, HELO and the
+    # EHLO after STARTTLS use it as given).
+    local = _local_hostname()
     watch.start()
     stage = "connect"
     client: smtplib.SMTP
@@ -308,9 +326,9 @@ def _converse(
         # The host goes into the constructor: smtplib verifies the certificate against
         # the name it connected to.
         if tls == "implicit":
-            client = _SMTPS(host, port, timeout=remaining(), context=context)
+            client = _SMTPS(host, port, local_hostname=local, timeout=remaining(), context=context)
         else:
-            client = _SMTP(host, port, timeout=remaining())
+            client = _SMTP(host, port, local_hostname=local, timeout=remaining())
     except smtplib.SMTPConnectError as error:
         raise _Stop(stage, error.smtp_code, error.smtp_error) from None
     except ssl.SSLError:

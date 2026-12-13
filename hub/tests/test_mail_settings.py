@@ -736,6 +736,31 @@ class _NoIPv6(socket.socket):
         super().__init__(family, *args, **kwargs)
 
 
+def test_the_hubs_own_ehlo_name_is_looked_up_before_the_conversations_time(
+    migrated: Engine, smtp_server: list[FakeSmtp], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """smtplib looks up the name it gives in EHLO, a lookup a shutdown cannot interrupt. It is
+    made before the conversation's time starts, as the server's name is: a lookup longer than
+    the whole timeout costs the conversation nothing, and the mail is delivered."""
+    server = serve(smtp_server, Script())
+    resolved, mail = _resolved_and_mail(migrated, server.port)
+    looked: list[bool] = []
+
+    def slow_fqdn(*_args: Any) -> str:
+        time.sleep(1.2)
+        looked.append(True)
+        return "mail.example.org"
+
+    monkeypatch.setattr(socket, "getfqdn", slow_fqdn)
+    started = time.monotonic()
+    outcome = smtp.send(resolved, mail, timeout=1.0)
+    took = time.monotonic() - started
+    assert (outcome.ok, outcome.stage) == (True, None)
+    assert looked == [True], "looked up once"
+    assert took < 1.2 + 1.0, took  # the lookup and at most one deadline
+    assert "EHLO" in server.record.commands
+
+
 def test_an_address_family_the_host_cannot_open_moves_on_to_the_next_address(
     migrated: Engine, smtp_server: list[FakeSmtp], monkeypatch: pytest.MonkeyPatch
 ) -> None:

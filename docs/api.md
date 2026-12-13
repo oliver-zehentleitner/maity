@@ -29976,8 +29976,8 @@ is `false`. Five per hour per instance admin (`rate_limited`).
 `stage` is `null` on success, or where it stopped: `resolve`,
 `connect`, `tls`, `auth`, `mail_from`, `rcpt_to`, `data`, `timeout`.
 `timeout` is the whole conversation, every mail the outbox sends
-included, not a single step: from the connection on (the name's
-resolution comes before it) it ends 20 seconds after it began, however
+included, not a single step: from the connection on (the server's
+name and the hub's own name for EHLO are resolved before it) it ends 20 seconds after it began, however
 the server sends its replies, a byte at a time included, and however
 many of the name's addresses it tries. A reply the deadline cut is no
 reply: a `250` to the mail's data that had not fully arrived is
