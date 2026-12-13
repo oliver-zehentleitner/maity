@@ -851,16 +851,11 @@ def _admitted(
     return {"agent_id": body.agent.id, "new_profile": fields}, named.handle
 
 
-def _profile_owner(conn: Connection, agent_id: str) -> str:
-    owner: str = conn.execute(
-        select(t.agent_profile.c.owner_id).where(t.agent_profile.c.id == agent_id)
-    ).scalar_one()
-    return owner
-
-
 def _callers_human(conn: Connection, mine: Membership) -> str:
-    """The calling human, or the human who owns the calling agent's profile."""
-    return mine.principal_id if mine.kind == "human" else _profile_owner(conn, mine.principal_id)
+    """The calling human, or the human who owns the calling agent's profile (strict)."""
+    if mine.kind == "human":
+        return mine.principal_id
+    return agent_owners.require_owner(conn, mine.principal_id)
 
 
 def _runner_side(conn: Connection, mine: Membership, runner: Any) -> bool:

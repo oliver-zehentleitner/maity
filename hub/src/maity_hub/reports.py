@@ -18,6 +18,7 @@ from typing import Any
 from sqlalchemy import Connection, Engine, func, insert, select, update
 
 from maity_hub import (
+    agent_owners,
     attachment_store,
     clock,
     events,
@@ -54,13 +55,11 @@ log = logging.getLogger(__name__)
 
 
 def account_of(conn: Connection, caller: Caller) -> str:
-    """The reporting account: a human itself, an agent's owner (§16.8 "per account")."""
+    """The reporting account: a human itself, an agent's owner (§16.8 "per account"). Strict:
+    an agent whose profile is unknown raises, never a report against no account."""
     if caller.kind != "agent":
         return str(caller.human_id)
-    owner: str = conn.execute(
-        select(t.agent_profile.c.owner_id).where(t.agent_profile.c.id == caller.principal_id)
-    ).scalar_one()
-    return owner
+    return agent_owners.require_owner(conn, caller.principal_id)
 
 
 # --- the target, as the reporter can read it ------------------------------------------------

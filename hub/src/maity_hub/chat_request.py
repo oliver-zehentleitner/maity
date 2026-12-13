@@ -43,7 +43,15 @@ from typing import Any
 from sqlalchemy import Connection, insert, select, update
 from sqlalchemy.exc import IntegrityError
 
-from maity_hub import chat_access, chat_access_history, clock, namespace, proposals, write_guard
+from maity_hub import (
+    agent_owners,
+    chat_access,
+    chat_access_history,
+    clock,
+    namespace,
+    proposals,
+    write_guard,
+)
 from maity_hub import tables as t
 from maity_hub.errors import invalid
 from maity_hub.ids import CROCKFORD, PREFIXES
@@ -222,10 +230,10 @@ def _title(conn: Connection, side: str) -> str:
 
 def _people_in(conn: Connection, conversation_id: str, side: str) -> tuple[list[str], bool]:
     """The side's agents in the chat now, and whether its human is."""
-    from maity_hub import chat_gate, group_chats
+    from maity_hub import group_chats
 
     current = group_chats.stays(conn, conversation_id)
-    sides = chat_gate.owners_of(conn, [s.agent_id for s in current if s.agent_id])
+    sides = agent_owners.owners_of(conn, [s.agent_id for s in current if s.agent_id])
     agents = [s.agent_id for s in current if s.agent_id and sides.get(s.agent_id) == side]
     return agents, any(s.human_id == side for s in current if not s.agent_id)
 
@@ -403,9 +411,7 @@ def _still_open(conn: Connection, request_id: str) -> bool:
 
 def sync_agents(conn: Connection, agent_ids: list[str]) -> None:
     """`sync` for the owner of each agent."""
-    from maity_hub import chat_gate
-
-    for owner in sorted(set(chat_gate.owners_of(conn, agent_ids).values())):
+    for owner in sorted(set(agent_owners.owners_of(conn, agent_ids).values())):
         sync(conn, owner)
 
 
@@ -423,7 +429,7 @@ def note_held(
     not asked about: the owner said no already. `author` is `(id, "agent" | "human")`."""
     from maity_hub import chat_gate
 
-    owners = chat_gate.owners_of(conn, agents)
+    owners = agent_owners.owners_of(conn, agents)
     by_owner: dict[str, list[str]] = defaultdict(list)
     for agent in agents:
         by_owner[owners[agent]].append(agent)
@@ -449,11 +455,9 @@ def note_held(
 def note_held_by(conn: Connection, mine: Any, seq: int, kind: str, agents: list[str]) -> None:
     """`note_held` for what the member `mine` wrote: a work message, a request (`kind`
     `request`) or a ticker item (`ticker`), with its author and side read from `mine`."""
-    from maity_hub import chat_gate
-
     me = mine.principal_id
     author = (me, "agent" if mine.row.agent_id else "human")
-    side = chat_gate.owners_of(conn, [me]).get(me, me) if mine.row.agent_id else me
+    side = agent_owners.owners_of(conn, [me]).get(me, me) if mine.row.agent_id else me
     note_held(conn, mine.project.id, seq, kind, author, side, agents)
 
 

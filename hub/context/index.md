@@ -48,7 +48,7 @@ Why the hub (`hub/`, the server) is built the way it is. Family-wide decisions a
 
 
 ## F
-- [foreign-agent.md](foreign-agent.md) — a change of another owner's agent is one personal consent request, a `reports_to` inside that owner included, applied whole at go; a cross-owner edge stays the two-owner pair and is listed only on the answer that filed it; an agent's owner is read in one place (`agent_owners`: `owner_of`, `owners_of`, `require_owner`, `human_behind`), each caller keeping the answer it had for a human row or an unknown id
+- [foreign-agent.md](foreign-agent.md) — a change of another owner's agent is one personal consent request, a `reports_to` inside that owner included, applied whole at go; a cross-owner edge stays the two-owner pair and is listed only on the answer that filed it; an agent's owner is read in one place (`agent_owners`: `owner_of`, `owners_of`, `require_owner`, `human_behind`, and since tsk-9tj3p6ca30m6 `owner_behind` by the id's prefix and `owner_of_membership` by the row), each caller keeping the answer it had for a human row or an unknown id; the lead kept that contract against "None everywhere" again on 2026-12-13, and a module whose top-level import would cycle imports `agent_owners` in the function
 
 ## G
 

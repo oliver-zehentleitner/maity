@@ -41,7 +41,7 @@ from typing import Any
 from sqlalchemy import Connection, false, insert, null, select, true, update
 from sqlalchemy.sql.elements import ColumnElement
 
-from maity_hub import chat_access, chat_access_history, clock
+from maity_hub import agent_owners, chat_access, chat_access_history, clock
 from maity_hub import tables as t
 from maity_hub.errors import ApiError
 from maity_hub.ids import new_id
@@ -126,26 +126,14 @@ class Verdict:
     denied: bool
 
 
-def owners_of(conn: Connection, agent_ids: Iterable[str]) -> dict[str, str]:
-    wanted = {a for a in agent_ids if a}
-    if not wanted:
-        return {}
-    return dict(
-        conn.execute(
-            select(t.agent_profile.c.id, t.agent_profile.c.owner_id).where(
-                t.agent_profile.c.id.in_(wanted)
-            )
-        ).all()
-    )
-
-
 def parties(conn: Connection, current: list[Any]) -> list[Party]:
     """The chat's participants and the bridges serving them across owners, each once."""
     from maity_hub import group_chats  # group_chats calls this module
 
     carried = group_chats.carriers(conn, [s.membership_id for s in current])
     bridges = [b for s in current for b in carried.get(s.membership_id, [])]
-    owners = owners_of(conn, [*(s.agent_id for s in current), *bridges])
+    ids = [a for a in (*(s.agent_id for s in current), *bridges) if a]  # a human stay: none
+    owners = agent_owners.owners_of(conn, ids)
     found: dict[str, Party] = {}
     for s in current:
         if s.agent_id:
@@ -251,7 +239,7 @@ def refuse_denied(conn: Connection, conversation: Any, current: list[Any], agent
     if not ON:
         return
     met = parties(conn, current)
-    owner = owners_of(conn, [agent_id])[agent_id]
+    owner = agent_owners.owners_of(conn, [agent_id])[agent_id]
     if judge(agent_id, owner, met, _entries(conn, [owner])[owner], conversation.project_id).denied:
         raise ApiError(
             403,
@@ -268,7 +256,7 @@ def lock_for_yes(conn: Connection, owner: str, project_id: str, agent_ids: Itera
     That is the order a write under `/me/chat-access` takes them in (`chat_access._lock`, then
     `recheck`), so `owner_yes` counts and writes the owner's entries under the human's lock and
     the `recheck` after it takes no project lock out of order. Without such an agent, nothing."""
-    if owner not in owners_of(conn, agent_ids).values():
+    if owner not in agent_owners.owners_of(conn, [a for a in agent_ids if a]).values():
         return
     from maity_hub import events
 
@@ -285,7 +273,7 @@ def owner_yes(conn: Connection, conversation: Any, current: list[Any], agent_id:
     if not ON:
         return
     met = parties(conn, current)
-    owner = owners_of(conn, [agent_id])[agent_id]
+    owner = agent_owners.owners_of(conn, [agent_id])[agent_id]
     sides: dict[str, tuple[list[str], bool]] = {}
     for party in met:
         if party.side == owner:
@@ -639,7 +627,9 @@ def gate(
     if not ON or mine.trust in LEAD_TRUSTS:
         return audience, []
     author = mine.principal_id
-    side = owners_of(conn, [author]).get(author, author) if mine.row.agent_id else author
+    side = (
+        agent_owners.owners_of(conn, [author]).get(author, author) if mine.row.agent_id else author
+    )
     m = t.membership.c
     rows = conn.execute(
         select(

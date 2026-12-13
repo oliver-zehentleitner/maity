@@ -56,7 +56,7 @@ def effective(conn: Connection, project: Any) -> str:
 #
 # The one reader of `agent_profile.owner_id` (tsk-k99tjt34dzhd). A profile keeps its row and its
 # owner when it is deleted, and no membership is asked: an outsider's agent answers its outside
-# owner. The four differ only in what an id that names no profile, or no agent at all, gives;
+# owner. The six differ only in what an id that names no profile, or no agent at all, gives;
 # each caller keeps the answer it had (hub/context/foreign-agent.md 2caafd17).
 
 
@@ -96,10 +96,38 @@ def require_owner(conn: Connection, agent_id: str | None) -> str:
 
 def human_behind(conn: Connection, row: Any) -> str | None:
     """The human behind a membership row: an agent's profile owner (`owner_of`), a human
-    itself. "For a human boss, that human" (docs/api.md §6.2, "Across owners")."""
+    itself. "For a human boss, that human" (docs/api.md §6.2, "Across owners"). Decided by the
+    row (`agent_id` None or not), where `owner_behind` decides by an id's prefix."""
     if row.agent_id is None:
         return str(row.human_id)
     return owner_of(conn, row.agent_id)
+
+
+def owner_behind(conn: Connection, principal_id: str | None) -> str | None:
+    """The account behind a principal id: an `agt-` id's profile owner (`owner_of`, None for
+    one that names no profile), any other id itself, unchecked: a human's, and an `org-` id
+    as well. None for None. Decided by the id's prefix, where `human_behind` decides by a
+    membership row; the moderation's rule (§16.8)."""
+    if principal_id is None:
+        return None
+    if principal_id.startswith("agt-"):
+        return owner_of(conn, principal_id)
+    return principal_id
+
+
+def owner_of_membership(conn: Connection, membership_id: int) -> str | None:
+    """`human_behind` for a membership by its id, in one read: a human membership's human, an
+    agent's profile owner, None for an agent whose profile is unknown. A membership id that
+    names no membership raises `NoResultFound`, so no caller compares a missing member."""
+    m, a = t.membership.c, t.agent_profile.c
+    row = conn.execute(
+        select(m.agent_id, m.human_id, a.owner_id)
+        .outerjoin(t.agent_profile, a.id == m.agent_id)
+        .where(m.id == membership_id)
+    ).one()
+    if row.agent_id is None:
+        return str(row.human_id)
+    return None if row.owner_id is None else str(row.owner_id)
 
 
 def owner_is_member(conn: Connection, project_id: str, owner_id: str) -> bool:

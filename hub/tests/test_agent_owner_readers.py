@@ -6,18 +6,34 @@ here."""
 
 from __future__ import annotations
 
+import subprocess
+import sys
+from functools import partial
 from types import SimpleNamespace
+from typing import Any, cast
 
 import pytest
 from sqlalchemy import Engine, update
 from sqlalchemy.exc import NoResultFound
 
-from maity_hub import agent_owners, clock
+from maity_hub import (
+    agent_owners,
+    chat_request,
+    chat_rules,
+    clock,
+    moderation,
+    placements,
+    reports,
+    takeovers,
+)
 from maity_hub import tables as t
+from maity_hub.routes import placements as placement_routes
+from maity_hub.routes import project_limits
 from tests import factory
 from tests.statements import count_statements
 
 UNKNOWN = "agt-nobody000000"
+MISSING_MEMBER = 987654321  # a membership id that names nothing
 
 
 class World(SimpleNamespace):
@@ -30,6 +46,11 @@ class World(SimpleNamespace):
     live_row: SimpleNamespace
     deleted_row: SimpleNamespace
     unknown_row: SimpleNamespace  # an agent row whose profile does not exist
+    project_id: str
+    human_member: int  # the owner's membership id
+    live_member: int
+    deleted_member: int
+    outside_member: int
 
 
 @pytest.fixture
@@ -37,10 +58,12 @@ def world(migrated: Engine) -> World:
     project_id = factory.project(migrated, "owners")
     owner = factory.human(migrated, "owner-reader")
     other = factory.human(migrated, "outside-reader")
-    factory.membership(migrated, project_id, "owner", human_id=owner)
-    live = factory.agent(migrated, project_id, owner).agent_id
-    deleted = factory.agent(migrated, project_id, owner).agent_id
-    outside = factory.agent(migrated, project_id, other).agent_id
+    human_member = factory.membership(migrated, project_id, "owner", human_id=owner)
+    live_agent = factory.agent(migrated, project_id, owner)
+    deleted_agent = factory.agent(migrated, project_id, owner)
+    outside_agent = factory.agent(migrated, project_id, other)
+    live, deleted = live_agent.agent_id, deleted_agent.agent_id
+    outside = outside_agent.agent_id
     with migrated.begin() as conn:
         conn.execute(
             update(t.agent_profile)
@@ -53,6 +76,9 @@ def world(migrated: Engine) -> World:
         live_row=SimpleNamespace(agent_id=live, human_id=None),
         deleted_row=SimpleNamespace(agent_id=deleted, human_id=None),
         unknown_row=SimpleNamespace(agent_id=UNKNOWN, human_id=None),
+        project_id=project_id, human_member=human_member,
+        live_member=live_agent.membership_id, deleted_member=deleted_agent.membership_id,
+        outside_member=outside_agent.membership_id,
     )  # fmt: skip
 
 
@@ -129,3 +155,147 @@ def test_one_statement_for_an_agent_and_none_without_an_id(migrated: Engine, wor
         assert count_statements(migrated, lambda: agent_owners.owner_of(conn, world.live)) == 1
         assert count_statements(migrated, lambda: agent_owners.owner_of(conn, None)) == 0
         assert count_statements(migrated, lambda: agent_owners.require_owner(conn, world.live)) == 1
+
+
+# --- the two added forms (tsk-9tj3p6ca30m6) ----------------------------------------------------
+
+
+def test_owner_behind_decides_by_the_prefix(migrated: Engine, world: World) -> None:
+    """An `agt-` id: its owner (deleted profile included), None when it names no profile. Any
+    other id is itself, unchecked and with no statement: a human's, and an `org-` id too, as
+    `moderation.owner_account` gave. None: None."""
+    with migrated.connect() as conn:
+        agent_owners.owner_of(conn, world.live)  # the transaction's own BEGIN, not counted
+        assert agent_owners.owner_behind(conn, world.live) == world.owner
+        assert agent_owners.owner_behind(conn, world.deleted) == world.owner
+        assert agent_owners.owner_behind(conn, world.outside) == world.other
+        assert agent_owners.owner_behind(conn, UNKNOWN) is None
+        assert agent_owners.owner_behind(conn, world.owner) == world.owner
+        assert agent_owners.owner_behind(conn, "org-nobody000000") == "org-nobody000000"
+        assert agent_owners.owner_behind(conn, None) is None
+        count = partial(count_statements, migrated)
+        assert count(lambda: agent_owners.owner_behind(conn, world.live)) == 1
+        assert count(lambda: agent_owners.owner_behind(conn, world.owner)) == 0
+        assert count(lambda: agent_owners.owner_behind(conn, "org-nobody000000")) == 0
+        assert count(lambda: agent_owners.owner_behind(conn, None)) == 0
+
+
+def test_owner_of_membership_is_the_row_rule_and_raises_for_no_membership(
+    migrated: Engine, world: World
+) -> None:
+    """A human membership: its human. An agent's: its owner, deleted profile included. One
+    statement each. A membership id that names nothing raises `NoResultFound`, as
+    `takeovers._owner`'s `.one()` did."""
+    with migrated.connect() as conn:
+        agent_owners.owner_of(conn, world.live)  # the transaction's own BEGIN, not counted
+        assert agent_owners.owner_of_membership(conn, world.human_member) == world.owner
+        assert agent_owners.owner_of_membership(conn, world.live_member) == world.owner
+        assert agent_owners.owner_of_membership(conn, world.deleted_member) == world.owner
+        assert agent_owners.owner_of_membership(conn, world.outside_member) == world.other
+        with pytest.raises(NoResultFound):
+            agent_owners.owner_of_membership(conn, MISSING_MEMBER)
+        of = partial(agent_owners.owner_of_membership, conn)
+        assert count_statements(migrated, partial(of, world.human_member)) == 1
+        assert count_statements(migrated, partial(of, world.live_member)) == 1
+
+
+# --- the same-owner sites moved onto the forms keep their answer for a missing profile ----------
+
+
+def test_the_strict_sites_still_raise_no_result_found(migrated: Engine, world: World) -> None:
+    """`reports.account_of`: an agent caller with no profile raises, never a report against
+    no account. `placements.profile_owner_of`: a human's membership and one that is gone
+    raise. `routes/placements._callers_human` and `routes/project_limits._owner_of_caller`:
+    an agent caller with no profile raises. Each is a 500 on its route, as before."""
+    agent_caller = cast(Any, SimpleNamespace(kind="agent", principal_id=UNKNOWN, human_id=None))
+    with migrated.connect() as conn:
+        with pytest.raises(NoResultFound):
+            reports.account_of(conn, agent_caller)
+        for member in (world.human_member, MISSING_MEMBER):
+            with pytest.raises(NoResultFound):
+                placements.profile_owner_of(conn, {"membership_id": member})
+        assert placements.profile_owner_of(conn, {"membership_id": world.live_member}) == (
+            world.owner
+        )
+        with pytest.raises(NoResultFound):
+            placement_routes._callers_human(conn, agent_caller)
+        with pytest.raises(NoResultFound):
+            project_limits._owner_of_caller(conn, agent_caller)
+
+
+def test_takeovers_compare_sides_and_raise_for_a_member_that_is_gone(
+    migrated: Engine, world: World
+) -> None:
+    """`is_cross_owner`: an agent and its owner are one side, another owner's agent is not;
+    a membership id that names nothing raises instead of comparing None. `_same_owner`: an
+    agent of the caller's owner passes, another owner's does not, and an unknown caller owns
+    nothing (None)."""
+    row = SimpleNamespace(from_member=world.live_member, to_member=world.human_member)
+    with migrated.connect() as conn:
+        assert not takeovers.is_cross_owner(conn, world.live_member, world.human_member, None)
+        assert takeovers.is_cross_owner(
+            conn, world.live_member, world.human_member, world.outside_member
+        )
+        with pytest.raises(NoResultFound):
+            takeovers.is_cross_owner(conn, world.live_member, MISSING_MEMBER, None)
+        assert takeovers._same_owner(
+            conn, world.deleted, SimpleNamespace(**vars(row), requested_by=None)
+        )
+        theirs = SimpleNamespace(**vars(row), requested_by=world.outside_member)
+        assert not takeovers._same_owner(conn, world.live, theirs)
+        assert not takeovers._same_owner(
+            conn, UNKNOWN, SimpleNamespace(**vars(row), requested_by=None)
+        )
+
+
+def test_the_chat_gate_and_moderation_keep_their_missing_profile_answers(
+    migrated: Engine, world: World
+) -> None:
+    """The chat gate indexes its batch: an agent with no profile is a `KeyError`
+    (`chat_request.note_held`, as `chat_gate.owners_of` left it out before). `chat_rules`
+    gives no items for it. The moderation's `account_of` reads a profile report naming an
+    unknown agent as no account, and an `org-` author as no account (no human row)."""
+    with migrated.connect() as conn:
+        with pytest.raises(KeyError):
+            chat_request.note_held(
+                conn, world.project_id, 1, "notice", (world.owner, "human"), world.owner, [UNKNOWN]
+            )
+        assert chat_rules.packet(conn, UNKNOWN, world.project_id) == []
+        assert chat_rules.for_chat(conn, UNKNOWN, "cnv-nobody000000") == []
+        profile = SimpleNamespace(target_type="profile", target_id=UNKNOWN, snapshot=None)
+        assert moderation.account_of(conn, profile) is None
+        assert (
+            moderation.account_of(
+                conn, SimpleNamespace(target_type="profile", target_id=world.live, snapshot=None)
+            )
+            == world.owner
+        )
+
+
+# The modules this card moved onto `agent_owners` with a module-level import, and `deps`, the
+# first import that cycled while `placements` had one too (hence its import in the function).
+# Each is imported first in a fresh interpreter, so a cycle that only one order trips shows.
+TOP_LEVEL_IMPORTERS = (
+    "maity_hub.chat_gate",
+    "maity_hub.chat_request",
+    "maity_hub.chat_rules",
+    "maity_hub.moderation",
+    "maity_hub.reports",
+    "maity_hub.takeovers",
+    "maity_hub.jourfixe.series",
+    "maity_hub.jourfixe.moderators",
+    "maity_hub.jourfixe.circle",
+    "maity_hub.routes.placements",
+    "maity_hub.routes.project_limits",
+    "maity_hub.routes.joins",
+    "maity_hub.placements",
+    "maity_hub.deps",
+)
+
+
+@pytest.mark.parametrize("module", TOP_LEVEL_IMPORTERS)
+def test_each_module_imports_first_without_a_cycle(module: str) -> None:
+    done = subprocess.run(
+        [sys.executable, "-c", f"import {module}"], capture_output=True, text=True, check=False
+    )
+    assert done.returncode == 0, done.stderr[-2000:]
