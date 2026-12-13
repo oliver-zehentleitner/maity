@@ -13,6 +13,7 @@ from maity_hub.errors import ApiError
 from tests import factory, flow
 from tests.concurrency import finished, race, waiting
 from tests.conftest import ClientFactory
+from tests.statements import listening
 
 BASE = "/projects/maintainer/maity/tasks"
 
@@ -159,6 +160,28 @@ def test_parent_and_dependencies_form_one_gate_graph(owner: flow.Human) -> None:
     # This combined write is also valid: remove the old explicit edge while attaching.
     result = owner.patch(path(child), {"parent": parent["id"], "depends_on": []})
     assert result.status_code == 200, result.text
+
+
+STATUS_KINDS = ("open", "in_progress", "blocked", "review", "done", "cancelled")
+
+
+def test_open_dependencies_reads_only_id_and_status(owner: flow.Human, migrated: Engine) -> None:
+    """The gate a close and a merge pay for: the open ones, ids sorted, in one read that
+    takes no card text and no report."""
+    deps = {status: create(owner, body="x" * 8192)["id"] for status in STATUS_KINDS}
+    with migrated.begin() as conn:
+        for status, card_id in deps.items():
+            conn.execute(update(t.card).where(t.card.c.id == card_id).values(status=status))
+    gated = create(owner, depends_on=list(deps.values()))["id"]
+    statements: list[str] = []
+    with (
+        migrated.connect() as conn,
+        listening(migrated, lambda _c, _cur, statement, *_: statements.append(statement)),
+    ):
+        found = cards.open_dependencies(conn, gated)
+    assert found == sorted(deps[s] for s in STATUS_KINDS if s not in cards.CLOSED)
+    [read] = [s for s in statements if s.lstrip().upper().startswith("SELECT")]
+    assert not any(word in read for word in ("title", "body", "report"))
 
 
 def refused_edges(response: Any, reason: str) -> None:

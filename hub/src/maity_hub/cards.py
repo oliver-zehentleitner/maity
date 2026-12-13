@@ -10,7 +10,18 @@ from collections.abc import Collection
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import ColumnElement, Connection, and_, delete, insert, or_, select, true, update
+from sqlalchemy import (
+    ColumnElement,
+    Connection,
+    Select,
+    and_,
+    delete,
+    insert,
+    or_,
+    select,
+    true,
+    update,
+)
 
 from maity_hub import clock
 from maity_hub import tables as t
@@ -419,21 +430,25 @@ def authority_scope(mine: Membership) -> str:
     }.get(mine.project.done_authority, "tasks:write")
 
 
-def dependencies(conn: Connection, card_id: str) -> list[Any]:
-    """The cards this card depends on, whole rows ordered by id."""
-    return list(
-        conn.execute(
-            select(t.card)
-            .join(t.card_edge, t.card_edge.c.to_card == t.card.c.id)
-            .where(t.card_edge.c.from_card == card_id, t.card_edge.c.kind == "depends_on")
-            .order_by(t.card.c.id)
-        ).all()
+def _dependency_select(card_id: str, *columns: Any) -> Select[Any]:
+    """The one join to the cards `card_id` depends on, reading only `columns`."""
+    return (
+        select(*columns)
+        .join(t.card_edge, t.card_edge.c.to_card == t.card.c.id)
+        .where(t.card_edge.c.from_card == card_id, t.card_edge.c.kind == "depends_on")
     )
 
 
+def dependencies(conn: Connection, card_id: str) -> list[Any]:
+    """The cards this card depends on, whole rows ordered by id."""
+    return list(conn.execute(_dependency_select(card_id, t.card).order_by(t.card.c.id)).all())
+
+
 def open_dependencies(conn: Connection, card_id: str) -> list[str]:
-    # Sorted in Python as before: the database's collation orders the rows above.
-    return sorted(row.id for row in dependencies(conn, card_id) if row.status not in CLOSED)
+    """The ids of the open cards this card depends on, sorted. It runs on every close and
+    merge, so it reads only the id and the status, not a card's text or report."""
+    rows = conn.execute(_dependency_select(card_id, t.card.c.id, t.card.c.status)).all()
+    return sorted(row.id for row in rows if row.status not in CLOSED)
 
 
 def refuse_open_dependencies(conn: Connection, card_id: str, reader: Membership) -> None:

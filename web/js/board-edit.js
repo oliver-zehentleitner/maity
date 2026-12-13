@@ -392,7 +392,7 @@ window.Maity = window.Maity || {};
       : null;
     if (assignee) assignee.value = "";
     // A release ships cards; it is never one of the cards shipped together
-    // (docs/api.md §6.7, hub cards.set_ships_with).
+    // (docs/api.md §6.7, hub cards.set_symmetric with "ships_with").
     const pick = (what, keep) => h("select", { id: id(what), multiple: true, size: "4" },
       cards.filter((x) => !CLOSED.has(x.status) && keep(x)).map((x) => h("option", { value: x.id }, x.id + " · " + x.title)));
     const deps = pick("depends", () => true);
