@@ -4,7 +4,9 @@
 
 from __future__ import annotations
 
+import errno
 import os
+import secrets
 import subprocess
 from pathlib import Path
 from typing import Any
@@ -152,87 +154,64 @@ def test_a_trailing_slash_does_not_follow_a_link(tmp_path: Path) -> None:
     assert (real / ".git" / "gc.pid").exists()
 
 
-def test_an_empty_lock_that_gains_content_after_the_first_read_is_kept(
+def test_an_empty_lock_that_gains_content_before_the_pin_is_judged_by_the_pin(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """An empty lock that a git writes to right after the first read is kept as `changed`."""
+    """An empty lock that a git writes to after the lstat and before the pin is judged by the
+    pin's fstat: kept as `not_empty`, with the size the pin saw."""
     repo = clone(tmp_path)
     git = repo / ".git"
     (git / "HEAD.lock").write_bytes(b"")
     real = gitleftovers._lstat
-    seen: dict[str, int] = {}
 
     def writing(name: str, *, dir_fd: int) -> Any:
-        seen[name] = seen.get(name, 0) + 1
         first = real(name, dir_fd=dir_fd)
-        if seen[name] == 1 and name == "HEAD.lock":
+        if name == "HEAD.lock":
             (git / "HEAD.lock").write_text("written meanwhile")  # same file, new content
         return first
 
     monkeypatch.setattr(gitleftovers, "_lstat", writing)
     answer = gitleftovers.clear(str(tmp_path), str(repo))
-    assert answer == kept_only(".git/HEAD.lock", "changed")
+    assert answer["kept"] == [{"path": ".git/HEAD.lock", "why": "not_empty", "size": 17}]
+    assert answer["removed"] == []
     assert (git / "HEAD.lock").read_text() == "written meanwhile"
 
 
-def test_a_swap_after_the_first_read_is_kept_even_when_every_lstat_matches(
+def test_a_swap_right_after_the_pin_is_kept(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A live git deletes and recreates its empty `index.lock` right after the guard judged the
-    old one. On ext4 the new file gets the freed inode number and the same coarse mtime, so
-    every lstat field matches (tsk-r5gcf0bfn7ye). Here every lstat is forced to answer the
-    first one, so the case is the same on every file system and in every run: the new file
-    is kept as `changed`, never unlinked. The old file is held open across the swap, so the
-    new one cannot get its inode number back (what the guard's own descriptor does later)."""
+    """A live git deletes and recreates its empty `index.lock` right after the guard pinned and
+    so judged the old one. On ext4 an unpinned old inode would give the new file its number
+    (tsk-r5gcf0bfn7ye); the guard's own descriptor prevents that on every file system, and the
+    test holds nothing open: the new lock is kept as `changed`, never unlinked."""
     repo = clone(tmp_path)
     git = repo / ".git"
     (git / "index.lock").write_bytes(b"")
-    real = gitleftovers._lstat
-    first: list[os.stat_result] = []
-    held: list[int] = []
+    real = gitleftovers._open
+    new: list[int] = []
 
-    def swapping(name: str, *, dir_fd: int) -> Any:
-        if name != "index.lock":
-            return real(name, dir_fd=dir_fd)
-        if not first:
-            first.append(real(name, dir_fd=dir_fd))
-            held.append(os.open(git / "index.lock", os.O_RDONLY))
+    def swapping(name: str, flags: int, *, dir_fd: int) -> int:
+        fd = real(name, flags, dir_fd=dir_fd)
+        if name == "index.lock" and not new:
             (git / "index.lock").unlink()
             (git / "index.lock").write_bytes(b"")  # the live git's new, empty lock
-        return first[0]
+            new.append((git / "index.lock").stat().st_ino)
+        return fd
 
-    monkeypatch.setattr(gitleftovers, "_lstat", swapping)
-    try:
-        answer = gitleftovers.clear(str(tmp_path), str(repo))
-    finally:
-        for fd in held:
-            os.close(fd)
+    monkeypatch.setattr(gitleftovers, "_open", swapping)
+    answer = gitleftovers.clear(str(tmp_path), str(repo))
     assert answer == kept_only(".git/index.lock", "changed")
-    assert (git / "index.lock").exists()
-    assert (git / "index.lock").stat().st_ino != first[0].st_ino
+    assert (git / "index.lock").stat().st_ino == new[0]
+    assert aside(git) == []
 
 
 def aside(git: Path) -> list[str]:
-    """The private names an entry was renamed to (`<name>.maity-<16 hex>`) still in `.git`."""
-    return sorted(path.name for path in git.glob("*.maity-*"))
+    """The private directories (`<name>.maity-aside-<16 hex>`) still in `.git`."""
+    return sorted(path.name for path in git.glob("*.maity-aside-*"))
 
 
-def pin_flags(mode: str) -> int:
-    """The open flags for a pin `mode`: the module's own (O_PATH where the system has it), or
-    the plain read-only open used without O_PATH. Read here, not at collection, since the
-    POSIX-only flags do not exist on Windows, where the module is skipped."""
-    if mode == "default":
-        return gitleftovers._OPEN_PIN
-    names = ("O_RDONLY", "O_NONBLOCK", "O_NOCTTY", "O_NOFOLLOW", "O_CLOEXEC")
-    flags = 0
-    for name in names:
-        flags |= getattr(os, name)
-    return flags
-
-
-@pytest.mark.parametrize("pin_mode", ["default", "read_only"])
 def test_a_swap_after_the_entry_is_pinned_is_put_back(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, pin_mode: str
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A live git deletes and recreates its empty lock after the guard has pinned the old one
     and before the rename: what is renamed aside is not the pinned inode (the pin keeps its
@@ -250,7 +229,6 @@ def test_a_swap_after_the_entry_is_pinned_is_put_back(
             new.append((git / "index.lock").stat().st_ino)
         real(src, dst, **fds)
 
-    monkeypatch.setattr(gitleftovers, "_OPEN_PIN", pin_flags(pin_mode))
     monkeypatch.setattr(gitleftovers, "_rename", swapping)
     answer = gitleftovers.clear(str(tmp_path), str(repo))
     assert answer == kept_only(".git/index.lock", "changed")
@@ -281,9 +259,14 @@ def test_a_lock_made_while_the_entry_is_aside_keeps_both(
     assert answer == kept_only(".git/index.lock", "moved_aside")
     assert (git / "index.lock").read_text() == "a second git's lock"
     [moved] = aside(git)
-    assert moved.startswith("index.lock.maity-") and len(moved) == len("index.lock.maity-") + 16
-    assert (git / moved).read_text() == "the first git's lock"
+    prefix = "index.lock.maity-aside-"
+    assert moved.startswith(prefix) and len(moved) == len(prefix) + 16
+    assert (git / moved / "entry").read_text() == "the first git's lock"
     assert "moved_aside" in gitleftovers.KEPT
+    # The next start reports the directory left aside, and leaves it as it is.
+    again = gitleftovers.clear(str(tmp_path), str(repo))
+    assert again["kept"][0] == {"path": ".git/index.lock", "why": "moved_aside", "size": None}
+    assert (git / moved / "entry").read_text() == "the first git's lock"
 
 
 def test_a_lock_that_gains_content_after_it_is_pinned_is_put_back(
@@ -333,7 +316,7 @@ def test_an_entry_that_cannot_be_put_back_stays_aside(
     assert answer == kept_only(".git/index.lock", "moved_aside")
     assert not (git / "index.lock").exists()
     [moved] = aside(git)
-    assert (git / moved).read_text() == "a live git's lock"
+    assert (git / moved / "entry").read_text() == "a live git's lock"
 
 
 def test_every_judgement_comes_from_the_pinned_descriptor(
@@ -372,9 +355,123 @@ def test_an_existing_file_at_a_private_name_is_never_overwritten(
     git = repo / ".git"
     (git / "index.lock").write_bytes(b"")
     (git / "index.lock.maity-0123456789abcdef").write_text("someone's file")
-    monkeypatch.setattr(gitleftovers.secrets, "token_hex", lambda size: "0123456789abcdef")
+    monkeypatch.setattr(secrets, "token_hex", lambda size: "0123456789abcdef")
     gitleftovers.clear(str(tmp_path), str(repo))
     assert (git / "index.lock.maity-0123456789abcdef").read_text() == "someone's file"
+
+
+def test_an_existing_private_directory_name_keeps_the_entry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """mkdir fails when the private name exists: nothing is moved or replaced, the entry is
+    kept as `not_removed`, and what is there is reported as left aside (`moved_aside`)."""
+    repo = clone(tmp_path)
+    git = repo / ".git"
+    (git / "index.lock").write_bytes(b"")
+    (git / "index.lock.maity-aside-0123456789abcdef").write_text("someone's file")
+    monkeypatch.setattr(secrets, "token_hex", lambda size: "0123456789abcdef")
+    answer = gitleftovers.clear(str(tmp_path), str(repo))
+    assert answer["removed"] == []
+    assert [(item["path"], item["why"]) for item in answer["kept"]] == [
+        (".git/index.lock", "moved_aside"),
+        (".git/index.lock", "not_removed"),
+    ]
+    assert (git / "index.lock").exists()
+    assert (git / "index.lock.maity-aside-0123456789abcdef").read_text() == "someone's file"
+
+
+def test_a_private_directory_open_to_others_keeps_the_entry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A private directory that is not this user's alone (here: group and others may enter
+    it) fails the check: it is removed, nothing is moved, the entry is kept."""
+    repo = clone(tmp_path)
+    git = repo / ".git"
+    (git / "index.lock").write_bytes(b"")
+    real = gitleftovers._mkdir
+
+    def opening(name: str, mode: int, *, dir_fd: int) -> None:
+        real(name, mode, dir_fd=dir_fd)
+        os.chmod(name, 0o750, dir_fd=dir_fd)  # noqa: S103 - group may enter: not private
+
+    monkeypatch.setattr(gitleftovers, "_mkdir", opening)
+    answer = gitleftovers.clear(str(tmp_path), str(repo))
+    assert answer == kept_only(".git/index.lock", "not_removed")
+    assert (git / "index.lock").exists()
+    assert aside(git) == []
+
+
+def test_a_lock_with_a_second_link_is_kept(tmp_path: Path) -> None:
+    """A git's own lock has one link; an empty lock that another name also holds is kept."""
+    repo = clone(tmp_path)
+    git = repo / ".git"
+    (git / "index.lock").write_bytes(b"")
+    os.link(git / "index.lock", tmp_path / "other-name")
+    answer = gitleftovers.clear(str(tmp_path), str(repo))
+    assert answer == kept_only(".git/index.lock", "changed")
+    assert (git / "index.lock").exists() and (tmp_path / "other-name").exists()
+
+
+def test_an_unlink_that_reaches_another_file_is_reported_as_swapped(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A writer with the guard's own rights swaps the entry in the private directory between
+    the check and the unlink (the boundary the guard does not close): the pinned descriptor
+    still counts a link afterwards, so the answer says `swapped`, not removed."""
+    repo = clone(tmp_path)
+    git = repo / ".git"
+    (git / "index.lock").write_bytes(b"")
+    real = gitleftovers._unlink
+    done: list[bool] = []
+
+    def swapping(path: str, *, dir_fd: int) -> None:
+        if path == gitleftovers.ENTRY and not done:
+            done.append(True)
+            os.link(path, str(git / "judged-copy"), src_dir_fd=dir_fd)
+            real(path, dir_fd=dir_fd)
+            os.close(os.open(path, os.O_CREAT | os.O_WRONLY, 0o600, dir_fd=dir_fd))
+        real(path, dir_fd=dir_fd)
+
+    monkeypatch.setattr(gitleftovers, "_unlink", swapping)
+    answer = gitleftovers.clear(str(tmp_path), str(repo))
+    assert answer == kept_only(".git/index.lock", "swapped")
+    assert (git / "judged-copy").exists()
+    assert aside(git) == []
+
+
+def test_a_fifo_is_kept_without_being_opened_for_data(tmp_path: Path) -> None:
+    """The pin opens with O_PATH: a FIFO in a lock's place is judged by fstat and kept, and
+    the open neither blocks nor reads it."""
+    repo = clone(tmp_path)
+    git = repo / ".git"
+    os.mkfifo(git / "index.lock")
+    answer = gitleftovers.clear(str(tmp_path), str(repo))
+    assert answer == kept_only(".git/index.lock", "not_regular")
+
+
+def test_an_fstat_that_fails_keeps_the_entry_and_goes_on(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An fstat of the pinned descriptor that fails (EIO on a network file system) keeps that
+    entry as `unreadable`, and the next entries are still cleared."""
+    repo = clone(tmp_path)
+    git = repo / ".git"
+    (git / "HEAD.lock").write_bytes(b"")
+    (git / "index.lock").write_bytes(b"")
+    real = os.fstat
+    failed: list[bool] = []
+
+    def failing(fd: int) -> os.stat_result:
+        if not failed:
+            failed.append(True)
+            raise OSError(errno.EIO, "Input/output error")
+        return real(fd)
+
+    monkeypatch.setattr(os, "fstat", failing)
+    answer = gitleftovers.clear(str(tmp_path), str(repo))
+    assert answer["kept"] == [{"path": ".git/HEAD.lock", "why": "unreadable", "size": None}]
+    assert [item["path"] for item in answer["removed"]] == [".git/index.lock"]
+    assert (git / "HEAD.lock").exists() and not (git / "index.lock").exists()
 
 
 def test_without_a_metadata_only_open_the_cleanup_is_skipped(
