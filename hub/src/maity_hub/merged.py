@@ -27,7 +27,16 @@ from typing import Any
 
 from sqlalchemy import Connection, select, update
 
-from maity_hub import cards, clock, forge, instances, own_approvals, review_wake, takeovers
+from maity_hub import (
+    cards,
+    clock,
+    forge,
+    instances,
+    own_approvals,
+    review_wake,
+    runner_revoke,
+    takeovers,
+)
 from maity_hub import tables as t
 from maity_hub.access import Membership
 from maity_hub.errors import ApiError
@@ -43,8 +52,11 @@ AUTHORITY = {
     "reviewer_and_tester": [*role_tokens("reviewer"), *role_tokens("tester")],
     "admin": ["trust:admin"],
 }
-# Where a merge is the step the project asks for, and `auto` may close (§6.6).
-AUTO_UNDER = ("holder", "admin")
+# Where a merge is the step the project asks for, and `auto` may close (§6.6), and whether the
+# holder's own move to done is asked for there (`_holder_may_close`): under `holder` it is;
+# under `admin` the merge stands for the admin's step, so the holder's own `review→done`,
+# which needs `tasks:admin`, is not.
+AUTO_UNDER = {"holder": True, "admin": False}
 
 
 def report_key(report: dict[str, Any]) -> str:
@@ -169,6 +181,15 @@ def _not_its_own(conn: Connection, card: Any, project: Any) -> list[str]:
         or head_repo.lower() != own
     ):
         reasons.append("head_ref")
+    # The merged head is the head the report delivered: `head` and `pr.head` both, as the CLI
+    # requires before it sends a report. `mismatch` compares `pr.head` alone.
+    head_sha = data.get("head_sha")
+    if (
+        not isinstance(head_sha, str)
+        or head_sha != report.get("head")
+        or head_sha != (report.get("pr") or {}).get("head")
+    ):
+        reasons.append("reported_head")
     if card.id.lower() not in (data.get("card_ids") or []):
         reasons.append("pull_request_unnamed")
     merged_at = forge.moment(data.get("merged_at"))
@@ -177,8 +198,9 @@ def _not_its_own(conn: Connection, card: Any, project: Any) -> list[str]:
         reasons.append("merged_before_report")
     # Merged within the card's current claim: a merge from before it (a takeover, a cover's
     # move or a new claim since) is not the current holder's work. A card nobody holds has
-    # no claim to compare with. An unknown merge time is `merged_before_report` alone.
-    if merged_at is not None and (card.claim_since is None or merged_at <= card.claim_since):
+    # no claim to compare with, whatever the merge time. On a held card an unknown merge time
+    # is `merged_before_report` alone.
+    if card.claim_since is None or (merged_at is not None and merged_at <= card.claim_since):
         reasons.append("merged_before_claim")
     if _shared(conn, card):
         reasons.append("pull_request_shared")
@@ -241,11 +263,14 @@ def _holder_may_close(conn: Connection, card: Any, project: Any) -> bool:
     """Who may close (§6.4, §6.6): the card's holder could make the call a status change is:
     an active member of the project who is not isolated; a human with a live account
     (`own_approvals.live_account`); an agent through its holding instance while that instance
-    is attached with an unrevoked credential (`instances.require_active`); with `tasks:write`.
-    Under `holder` the holder's own `PATCH {status: "done"}` must also pass now
-    (`cards.check_transition`, the check of every status change: the holding instance, and not
-    another instance's work under `review_within_team: false`). Under `admin` the policy makes
-    the merge the admin's step (§6.6), so no admin's scope is asked for."""
+    is attached with an unrevoked credential whose revocation after a runner's stop is not due
+    (`instances.require_active`, `runner_revoke.due`), or, holding through a bridge, while its
+    owner's account is live and a bridge could carry a write for it
+    (`bridges.served_by_a_bridge_now`); with `tasks:write`.
+    Where `AUTO_UNDER` asks for the holder's own move (under `holder`), the holder's own
+    `PATCH {status: "done"}` must also pass now (`cards.check_transition`, the check of every
+    status change: the holding instance, and not another instance's work under
+    `review_within_team: false`); under `admin` the merge stands for the admin's step (§6.6)."""
     if card.claim_holder is None:
         return False
     row = conn.execute(select(t.membership).where(t.membership.c.id == card.claim_holder)).first()
@@ -256,8 +281,22 @@ def _holder_may_close(conn: Connection, card: Any, project: Any) -> bool:
         return False
     if kind == "agent" and card.claim_instance is not None:
         try:
-            instances.require_active(conn, row, card.claim_instance, "claim_instance")
+            credential = instances.require_active(conn, row, card.claim_instance, "claim_instance")
         except ApiError:
+            return False
+        if runner_revoke.due(credential):  # its calls are refused as revoked already
+            return False
+    if kind == "agent" and card.claim_instance is None:
+        from maity_hub import bridges  # bridges reads cards and events
+
+        # Held through a bridge (`cards.holds`): a bridge must be able to act for it now, for
+        # an agent whose owner's account is live.
+        owner = conn.execute(
+            select(t.agent_profile.c.owner_id).where(t.agent_profile.c.id == row.agent_id)
+        ).scalar()
+        if owner is None or not own_approvals.live_account(conn, str(owner)):
+            return False
+        if not bridges.served_by_a_bridge_now(conn, row.id):
             return False
     holder = Membership(
         project,
@@ -269,12 +308,11 @@ def _holder_may_close(conn: Connection, card: Any, project: Any) -> bool:
     )
     if not holder.may("tasks:write"):
         return False
-    if project.done_authority != "holder":
-        return True
-    try:
-        cards.check_transition(conn, holder, card, "done")
-    except ApiError:
-        return False
+    if AUTO_UNDER.get(project.done_authority, True):  # an authority not listed asks for it
+        try:
+            cards.check_transition(conn, holder, card, "done")
+        except ApiError:
+            return False
     return True
 
 

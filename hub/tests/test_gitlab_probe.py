@@ -906,6 +906,19 @@ def test_a_merge_request_merged_before_the_current_claim_began_closes_nothing(
     assert _card(owner, card_id)["status"] == "review"
 
 
+def test_a_merged_merge_request_whose_head_is_not_the_reported_head_closes_nothing(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine, lab: Lab
+) -> None:
+    _policy(owner, done_authority="holder", merged_closes="auto")
+    lab.mr(7, state="merged")  # its head is SHA, as the report's `pr.head`
+    _, card_id = _reported(owner, make_client, lab, head=OTHER, remote_head=OTHER)
+    probe.observe_report(migrated, reader(migrated), card_id)
+    assert _card(owner, card_id)["report"]["mismatch"] is False
+    [told] = _merges(migrated)
+    assert (told["closed"], told["blocked_by"]) == (False, ["reported_head"])
+    assert _card(owner, card_id)["status"] == "review"
+
+
 def test_a_merge_request_that_closed_another_card_closes_no_second_one(
     owner: flow.Human, make_client: ClientFactory, migrated: Engine, lab: Lab
 ) -> None:

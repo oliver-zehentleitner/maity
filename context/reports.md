@@ -176,19 +176,26 @@ the hub cannot tell (an observation stored before these fields were
 kept) counts as not holding. In every other case `auto` acts as
 `notify`, and `task_merged` names the reason in `blocked_by`:
 `head_ref`, `pull_request_unnamed`, `merged_before_report`,
-`pull_request_shared`. Since 2026-12-13 two more conditions hold
+`pull_request_shared`. Since 2026-12-13 three more conditions hold
 (tsk-chezrmh2tgah):
+- `reported_head`: the merged head commit is not the head the report
+  delivered (`head` and `pr.head`).
 - `merged_before_claim`: the pull request was merged before the card's
   current claim began (a claim, a takeover or a cover's move sets its
-  start), or nobody holds the card.
+  start), or nobody holds the card; with no holder and no merge time
+  both time reasons are named.
 - `done_authority`: the card has no holder who may close it: an active
-  member who is not isolated, with a live account (a human) or an
-  attached, unrevoked holding instance (an agent), with `tasks:write`
-  and, under `done_authority: holder`, whose
-  own move to `done` would pass the check of every status change.
-A report with `"done": true` on a `blocked` card likewise closes it only
-where the same caller's `blocked→done` could; otherwise the report is
-stored without `done` and the card stays blocked.
+  member who is not isolated, with a live account (a human), an
+  attached, unrevoked holding instance whose revocation after a runner's
+  stop is not due (an agent), or a live owner's account and a bridge that
+  could act for it now (an agent holding through a bridge), with `tasks:write`
+  and, under `done_authority: holder`, whose own move to `done` would
+  pass the check of every status change; under `admin` the merge stands
+  for the admin's step.
+A holder's report with `"done": true` on a `blocked` card likewise
+closes it only where the same caller's `blocked→done` could; otherwise
+the report is kept without `done`, also from a holder without done
+authority, and the card stays blocked.
 
 **Reason:** a merge should close only the work it belongs to. The match
 compared only the pull request's head commit, which does not tie a pull

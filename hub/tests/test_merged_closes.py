@@ -1167,20 +1167,28 @@ def test_a_release_card_whose_readiness_fails_is_not_closed_and_runs_no_close_st
     assert _events(migrated, "release_ready") == []
 
 
-def test_a_done_report_on_a_blocked_card_by_a_caller_without_done_authority_is_refused(
+def test_a_done_report_on_a_blocked_card_by_a_holder_without_done_authority_is_kept(
     owner: flow.Human, make_client: ClientFactory, migrated: Engine, github: FakeGitHub
 ) -> None:
-    """Under `reviewer` the holder may not change the status to done, so its done report
-    is refused as a whole and nothing is stored (§6.6)."""
+    """Under `reviewer` the holder may not change the status to done. Its done report on a
+    blocked card is kept as one without done: the card stays blocked, and the answer returns
+    it to review (§6.6). On a card in review the same report is refused, as before."""
     github.pull(7, merged=True)
     agent, card_id = _reported(github, owner, make_client)
-    _blocked(agent, owner, card_id)
+    asked = _blocked(agent, owner, card_id)
     probe.observe_report(migrated, READER, card_id)
     before = _card(owner, card_id)["report"]["revision"]
-    refused = agent.post(f"{BASE}/tasks/{card_id}/report", _report(done=True))
-    assert refused.status_code == 403, refused.text
+    kept = agent.post(f"{BASE}/tasks/{card_id}/report", _report(done=True, summary="Again."))
+    assert kept.status_code == 200, kept.text
     card = _card(owner, card_id)
-    assert (card["status"], card["report"]["revision"]) == ("blocked", before)
+    assert (card["status"], card["blocked_by_request"]) == ("blocked", asked)
+    assert card["report"]["revision"] == before + 1 and card["report"]["summary"] == "Again."
+    assert card["status_before_block"] == "review" and card["closed_at"] is None
+    answered = owner.post(f"{BASE}/requests/{asked}/answer", {"text": "go ahead"})
+    assert answered.status_code == 200, answered.text
+    assert _card(owner, card_id)["status"] == "review"
+    refused = agent.post(f"{BASE}/tasks/{card_id}/report", _report(done=True))
+    assert refused.status_code == 403, refused.text  # in review: no done authority, no store
 
 
 def test_a_done_report_keeps_a_card_blocked_until_the_merge_of_its_report_is_seen(
@@ -1238,7 +1246,9 @@ def test_a_merge_does_not_close_a_card_whose_human_holder_is_suspended(
 
 
 @pytest.mark.parametrize(
-    "ended", ["revoked", "detached"], ids=["credential_revoked", "instance_detached"]
+    "ended",
+    ["revoked", "detached", "revoke_due"],
+    ids=["credential_revoked", "instance_detached", "revocation_due"],
 )
 @pytest.mark.parametrize("authority", ["holder", "admin"])
 def test_a_merge_does_not_close_a_card_whose_holding_instance_has_ended(
@@ -1249,8 +1259,9 @@ def test_a_merge_does_not_close_a_card_whose_holding_instance_has_ended(
     authority: str,
     ended: str,
 ) -> None:
-    """The claim stays on the instance whose credential was revoked or whose attachment
-    ended, but that instance makes no status change, so the merge closes nothing (§6.6)."""
+    """The claim stays on the instance whose credential was revoked, whose revocation after a
+    runner's stop fell due (not yet written), or whose attachment ended, but that instance
+    makes no status change, so the merge closes nothing (§6.6)."""
     _policy(owner, done_authority=authority, merged_closes="auto")
     github.pull(7, merged=True)
     agent, card_id = _reported(github, owner, make_client)
@@ -1260,6 +1271,12 @@ def test_a_merge_does_not_close_a_card_whose_holding_instance_has_ended(
                 update(t.credential)
                 .where(t.credential.c.id == agent.credential_id)
                 .values(revoked_at=clock.now())
+            )
+        elif ended == "revoke_due":
+            conn.execute(
+                update(t.credential)
+                .where(t.credential.c.id == agent.credential_id)
+                .values(revoke_due_at=clock.now() - timedelta(minutes=1))
             )
         else:
             conn.execute(
@@ -1292,3 +1309,96 @@ def test_a_merge_does_not_close_a_card_whose_holder_lacks_tasks_write(
     probe.observe_report(migrated, READER, card_id)
     assert _closed_or_why(migrated, card_id) == (False, ["done_authority"])
     assert _status(migrated, card_id) == "review"
+
+
+@pytest.mark.parametrize("bridge", ["live", "ended", "owner_suspended"])
+@pytest.mark.parametrize("authority", ["holder", "admin"])
+def test_a_merge_closes_a_card_held_through_a_bridge_only_while_a_bridge_can_act(
+    owner: flow.Human,
+    make_client: ClientFactory,
+    migrated: Engine,
+    github: FakeGitHub,
+    authority: str,
+    bridge: str,
+) -> None:
+    """An agent that holds through a bridge has no instance of its own: the merge closes its
+    card while a bridge could carry its status change for an owner whose account is live, and
+    not once the last bridge ended or the owner is suspended."""
+    from tests.test_bridge_calls import Calls
+    from tests.test_bridge_calls import _pair as _bridge_pair
+
+    _policy(owner, done_authority=authority, merged_closes="auto")
+    github.pull(7)  # open while the bridge reports
+    served, carrier, bridge_id = _bridge_pair(migrated, owner)
+    card = owner.post(f"{BASE}/tasks", {"title": "A card"}).json()
+    github.name(7, card["id"])
+    calls = Calls(make_client(), carrier)
+    claimed = calls.post(f"{BASE}/tasks/{card['id']}/claim", {}, served.agent_id)
+    assert claimed.status_code == 200, claimed.text
+    stored = calls.post(f"{BASE}/tasks/{card['id']}/report", _report(), served.agent_id)
+    assert stored.status_code == 200, stored.text
+    if bridge == "ended":
+        ended = owner.delete(f"{BASE}/members/{served.agent_id}/bridges/{bridge_id}")
+        assert ended.status_code == 200, ended.text
+    if bridge == "owner_suspended":
+        with migrated.begin() as conn:
+            conn.execute(
+                update(t.human).where(t.human.c.id == owner.id).values(suspended_at=clock.now())
+            )
+    github.pull(7, merged=True)
+    probe.observe_report(migrated, READER, card["id"])
+    if bridge == "live":
+        assert _closed_or_why(migrated, card["id"]) == (True, [])
+        assert _status(migrated, card["id"]) == "done"
+        return
+    # A suspended owner also makes the agent's work outsiders' work (§2.3, "Own approvals").
+    why = ["own_approvals", "done_authority"] if bridge == "owner_suspended" else ["done_authority"]
+    assert _closed_or_why(migrated, card["id"]) == (False, why)
+    assert _status(migrated, card["id"]) == "review"
+
+
+@pytest.mark.usefixtures("admin_auto")
+def test_a_card_nobody_holds_with_no_merge_time_names_both_time_reasons(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine, github: FakeGitHub
+) -> None:
+    """No holder and a merge time without a zone: nothing to compare with either way, so
+    both `merged_before_report` and `merged_before_claim` are named (§6.6)."""
+    github.pull(7, merged=True, merged_at="2099-01-01T00:00:00")
+    agent, card_id = _reported(github, owner, make_client)
+    isolated = owner.post(f"{BASE}/members/{agent.id}/isolate", {"reason": "it went astray"})
+    assert isolated.status_code == 200, isolated.text
+    probe.observe_report(migrated, READER, card_id)
+    assert _closed_or_why(migrated, card_id) == (
+        False,
+        ["done_authority", "merged_before_report", "merged_before_claim"],
+    )
+
+
+@pytest.mark.usefixtures("admin_auto")
+def test_a_merged_pull_request_whose_head_is_not_the_reported_head_closes_nothing(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine, github: FakeGitHub
+) -> None:
+    """The report's `pr.head` is the merged head, so the report is no mismatch, but the
+    head it delivered is another commit: the merge is not what was reported (§6.6)."""
+    github.pull(7, merged=True)  # its head is SHA, as the report's `pr.head`
+    _, card_id = _reported(github, owner, make_client, head=OTHER, remote_head=OTHER)
+    probe.observe_report(migrated, READER, card_id)
+    assert _card(owner, card_id)["report"]["mismatch"] is False
+    assert _closed_or_why(migrated, card_id) == (False, ["reported_head"])
+    assert _status(migrated, card_id) == "review"
+
+
+def test_under_admin_the_merge_stands_for_the_admin_step(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine, github: FakeGitHub
+) -> None:
+    """Under `admin` the holder may not move its card to done itself, yet the merge of the
+    card's own pull request closes it: one decision, with the admin's step as the merge."""
+    _policy(owner, done_authority="admin", merged_closes="auto")
+    github.pull(7)
+    agent, card_id = _reported(github, owner, make_client)
+    by_hand = agent.patch(f"{BASE}/tasks/{card_id}", {"status": "done"})
+    assert by_hand.status_code == 403, by_hand.text
+    github.pull(7, merged=True)
+    probe.observe_report(migrated, READER, card_id)
+    assert _closed_or_why(migrated, card_id) == (True, [])
+    assert _status(migrated, card_id) == "done"

@@ -2866,6 +2866,10 @@ def report(
         was_closed = card.status in cards.CLOSED
         previous_report = card.report or {}
         revision = (previous_report.get("revision") or 1) + 1 if card.report else 1
+        if closing and card.status == "blocked" and not cards.has_done_authority(conn, mine, card):
+            # §6.6: the holder's report on a blocked card is kept, as one without `done`: the
+            # card stays blocked, and the answer returns it to review.
+            closing = False
         if closing:
             # Refused as a whole, nothing stored: the agent reports again without done.
             if not cards.has_done_authority(conn, mine, card):

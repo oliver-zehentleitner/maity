@@ -744,6 +744,14 @@ def still_live(conn: Connection, bridge_id: str) -> None:
     under the project's lock, which an ending, a trust change and an isolation hold as well,
     so no write through the connection lands after one of them commits. Plain reads only: the
     account lock a suspension takes before the project's is never taken here, after it."""
+    if not carries_now(conn, bridge_id):
+        raise not_your_bridge()
+
+
+def carries_now(conn: Connection, bridge_id: str) -> bool:
+    """The connection could carry a write now (`still_live`): live, the bridge an active member
+    that is not isolated, and it carries (`_carries`). Also what a merge asks before it closes
+    a card an agent holds through a bridge (`merged._holder_may_close`)."""
     m, b, a = t.membership.c, t.bridge.c, t.agent_profile.c
     row = conn.execute(
         select(b.live, b.bridge, m.active, m.isolated_since)
@@ -751,15 +759,31 @@ def still_live(conn: Connection, bridge_id: str) -> None:
         .where(b.id == bridge_id)
     ).first()
     if row is None or row.live is not True or not row.active or row.isolated_since is not None:
-        raise not_your_bridge()
+        return False
     served_owner = conn.execute(
         select(a.owner_id)
         .select_from(t.bridge.join(t.membership, m.id == b.served))
         .join(t.agent_profile, a.id == m.agent_id)
         .where(b.id == bridge_id)
     ).scalar()
-    if not _carries(conn, row.bridge, served_owner):
-        raise not_your_bridge()
+    return _carries(conn, row.bridge, served_owner)
+
+
+def served_by_a_bridge_now(conn: Connection, served: int) -> bool:
+    """Some connection of the served agent's membership `served` could carry a write now: it
+    carries (`carries_now`) and its bridge has an instance that could call, attached with an
+    unrevoked credential whose revocation after a runner's stop is not due (`instances.active`,
+    `runner_revoke.due`)."""
+    from maity_hub import instances, runner_revoke
+
+    rows = conn.execute(
+        select(t.bridge.c.id, t.bridge.c.bridge).where(t.bridge.c.served == served)
+    ).all()
+    return any(
+        carries_now(conn, row.id)
+        and any(not runner_revoke.due(cred) for cred in instances.active(conn, row.bridge))
+        for row in rows
+    )
 
 
 def _never_carried(path: str) -> bool:
