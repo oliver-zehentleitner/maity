@@ -153,15 +153,24 @@ def test_one_piece_over_the_cap_is_refused_as_the_route_refuses_it(owner: flow.H
     assert (status, code, asked) == (413, "payload_too_large", 1)
 
 
-class _Kept(bytearray):
+class _Kept:
     """The reader's buffer, noting the most it ever held."""
 
     most = 0
 
-    def __iadd__(self, other: Any) -> _Kept:
-        super().__iadd__(other)
-        _Kept.most = max(_Kept.most, len(self))
+    def __init__(self) -> None:
+        self.data = bytearray()
+
+    def __iadd__(self, other: bytes) -> _Kept:
+        self.data += other
+        _Kept.most = max(_Kept.most, len(self.data))
         return self
+
+    def __len__(self) -> int:
+        return len(self.data)
+
+    def __bytes__(self) -> bytes:
+        return bytes(self.data)
 
 
 @pytest.mark.parametrize(
