@@ -807,3 +807,30 @@ def test_the_token_self_read_is_on_the_same_host(lab: FakeGitLab) -> None:
     assert client().token_self() == {"scopes": ["read_api"], "expires_at": "2027-01-01"}
     assert lab.requests() == ["GET /api/v4/personal_access_tokens/self HTTP/1.1"]
     assert lab.connected[0][0] == "gitlab.example.org"
+
+
+def _cut(full: bytes, keep: int) -> bytes:
+    """An answer whose body breaks off after `keep` bytes, its declared length unchanged."""
+    head, _, body = full.partition(b"\r\n\r\n")
+    return head + b"\r\n\r\n" + body[:keep]
+
+
+@pytest.mark.parametrize(
+    ("given", "unanswered"),
+    [
+        (None, True),  # nothing listens: the host does not answer
+        (_cut(project(), 5), True),  # the transfer broke off after the head
+        (answer(body=b"{}", headers={"Content-Encoding": "br"}), False),  # a coding not asked
+        (answer(body=b"not gzip", headers={"Content-Encoding": "gzip"}), False),  # no stream
+    ],
+)
+def test_only_a_host_that_gives_no_whole_answer_counts_as_not_answering(
+    lab: FakeGitLab, given: bytes | None, unanswered: bool
+) -> None:
+    """A body that cannot be decoded as asked is this answer's own fault: the host answered,
+    so the round leaves out only this project, never the host's others."""
+    if given is not None:
+        lab.answers.append(given)
+    with pytest.raises(forge.ForgeUnavailableError) as raised:
+        client().project()
+    assert raised.value.unanswered is unanswered

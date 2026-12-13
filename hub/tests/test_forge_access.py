@@ -282,6 +282,24 @@ def test_refs_the_forge_does_not_have_keep_the_chosen_reader(
     assert lookups == [REPO, REPO], "the repository itself missing chooses again"
 
 
+def test_a_reader_is_still_chosen_only_while_its_facts_stand(
+    owner: flow.Human, migrated: Engine, fake: FakeForge
+) -> None:
+    """`still_chosen` asks the database alone: the kept reader is the choice while nothing it
+    rests on changed; a new grant of the owner (here a token stored) makes it no longer so,
+    and nothing is asked of the forge for the answer."""
+    _link(migrated, owner.id)
+    _confirm(owner)
+    base = forge.Forge(OPERATOR, access=forge_access.ForgeAccess(migrated, APP, KEY, OWN))
+    project_id = _project_id(migrated)
+    reader = base.for_project(project_id)
+    sent = len(fake.sent)
+    assert base.still_chosen(project_id, reader) is True
+    _token(migrated, owner.id)
+    assert base.still_chosen(project_id, reader) is False
+    assert len(fake.sent) == sent and fake.mints == 1, "asked nothing of the forge"
+
+
 # --- a repository that turns private, a grant that goes away ------------------------------
 
 

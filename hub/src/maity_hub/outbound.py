@@ -63,12 +63,17 @@ class Refused(Exception):
         *,
         same_host: bool = False,
         answered: tuple[int, Mapping[str, str]] | None = None,
+        undecodable: bool = False,
     ) -> None:
         super().__init__(reason if status is None else f"{reason} {status}")
         self.reason = reason
         self.status = status
         self.same_host = same_host
         self.answered = answered
+        # An `unavailable` whose body came but cannot be read as asked (a content coding the
+        # hub did not ask for, a compressed stream that does not decode): this answer's own
+        # fault, never the transfer being cut or the server not answering.
+        self.undecodable = undecodable
 
 
 @dataclass(frozen=True)
@@ -330,7 +335,8 @@ def _decoder(encoding: str) -> zlib._Decompress | None:
         return None
     if encoding in ("gzip", "x-gzip"):
         return zlib.decompressobj(16 + zlib.MAX_WBITS)
-    raise Refused("unavailable")  # a coding the hub did not ask for: it asks for gzip only
+    # a coding the hub did not ask for: it asks for gzip only
+    raise Refused("unavailable", undecodable=True)
 
 
 def _body(response: http.client.HTTPResponse, cap: int, deadline: float, sock: Any) -> bytes:
@@ -468,7 +474,11 @@ def _one(
         raise
     except TimeoutError:
         raise Refused("timeout", answered=answered) from None
-    except (OSError, ssl.SSLError, http.client.HTTPException, zlib.error, ValueError):
+    except zlib.error:
+        if watch.expired or time.monotonic() >= deadline:
+            raise Refused("timeout", answered=answered) from None
+        raise Refused("unavailable", answered=answered, undecodable=True) from None
+    except (OSError, ssl.SSLError, http.client.HTTPException, ValueError):
         if watch.expired or time.monotonic() >= deadline:
             raise Refused("timeout", answered=answered) from None
         raise Refused("unavailable", answered=answered) from None

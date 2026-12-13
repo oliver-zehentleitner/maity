@@ -1275,6 +1275,17 @@ class Forge:
         kept: Forge | None = self.access.kept_reader(project_id, self)
         return kept
 
+    def still_chosen(self, project_id: str, reader: Forge) -> bool:
+        """Whether `reader` is still the project's kept choice, everything it depends on read
+        again from the database (the URL, the owner, the namespace, the grants, a grant's end)
+        and nothing asked of the forge: a read that is one of many with one reader asks this
+        before each, so a change applies to the next read (§11.4). A reader that knows no
+        grants (tests) always is."""
+        if self.access is None:
+            return True
+        current: Forge | None = self.access.kept_reader(project_id, self)
+        return current is reader
+
     def configured_for(self, url: str | None) -> bool:
         """Whether the hub can observe this repository on GitHub: a source for it. The reads
         that stay GitHub's ask this (§17.4.1, "What stays GitHub's")."""

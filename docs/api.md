@@ -24086,7 +24086,11 @@ GitHub's when GitHub does not answer, a GitLab host's when that host
 does not, and the others are read. A refusal of one project's grant or
 read (`401`, `403`, `404`, no rate limit, a GraphQL answer with errors,
 any other refusal) leaves out only that project; a GraphQL
-`RATE_LIMITED` counts as its source's spent budget.
+`RATE_LIMITED` counts as its source's spent budget. Work that reads
+many times with one source (a project's kept deployments, the merges
+of one scan) asks before each read whether that source is still the
+project's, from what the hub has stored; a change waits for the next
+round's choice, never read with the source chosen before it.
 Work that reads many times (a project's card links) stops between two
 reads when its source's minute is used up; the links are read oldest
 read first, whatever their kind, so those not read come first in the

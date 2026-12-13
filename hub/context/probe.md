@@ -1654,7 +1654,7 @@ had just joined).
 A deployment's job that finds the queue full is kept (`KeptDeploys` on the worker: at most
 `DEPLOYS_KEPT`, 16, per project and `DEPLOY_PROJECTS_KEPT`, 256, projects, the oldest going
 first with a log line) and read by the merge round itself: `merge_sweep` takes the projects
-with kept deployments into its rows beside the ticker's, in the one rotated order, and after a
+with kept deployments into its rows beside the ticker's, in the one rotated order, and before a
 project's scan reads its kept deployments through the same `_Sources` (`_read_kept`): the same
 choice with the project's URL (a repository off GitHub chosen without a forge), the same
 skips, shares and per-project failure handling. A kept deployment is let go only on an outcome
@@ -1685,6 +1685,17 @@ more number to tune). They read with the reader the round chose (`_read_kept` pa
 `announce_deploy` asks no choice of its own then), and a read that still meets a choice
 without an answer (`Forge.choice_unanswered`, the job's own path) raises, so it is no outcome
 and the deployment stays kept, never let go as if read.
+
+Round 5: the reader the round chose is used for a project's kept deployments, and for a
+merge scan's file reads, only while it is still the project's choice: `Forge.still_chosen`
+reads again from the database everything the choice rests on (`ForgeAccess.kept_reader`; the
+URL, the owner, the namespace, the grants and a grant's end, no forge asked) before each
+deployment's read and before each merge's reads. Otherwise the rest waits for the next round,
+which chooses afresh; the merge scan keeps its cursor, and what it wrote is not written twice.
+A stop during the kept reads starts no scan. The merged list itself is one read
+(`merged_pulls`, at most its 20 pages), not checked between pages. On GitLab a body that does
+not decode as asked (`outbound.Refused.undecodable`: a content coding the hub did not ask for,
+a compressed stream that does not decode) is that project's, never its host not answering.
 `announce_merges` takes the waiting deliveries
 (`waited`) beside the old `delivery` and `named_pr`. `stop` no longer waits for room: the
 thread also looks at `stopping` after each job.

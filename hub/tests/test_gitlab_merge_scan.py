@@ -786,7 +786,8 @@ def test_the_grant_is_asked_again_before_every_request(
 ) -> None:
     """The token is removed while GitLab answers the project read that opens the scan: the
     list, the next request of the same read, is not sent; removed while GitLab answers the
-    list, no file is read with it."""
+    list, no file is read with it (the scan sees its source changed before the merge's reads,
+    `Forge.still_chosen`, and stops there, its cursor kept)."""
     lab.merged(merged_mr(8))
     lab.diffs(8, [diff("hub/a.py")])
 
@@ -796,9 +797,12 @@ def test_the_grant_is_asked_again_before_every_request(
                 conn.execute(delete(t.forge_project_token))
 
     lab.during = remove
-    with pytest.raises(forge.NotCoveredError) as refused:
-        scan(migrated)
-    assert refused.value.reason == "no_grant"
+    if removed_at == P:
+        with pytest.raises(forge.NotCoveredError) as refused:
+            scan(migrated)
+        assert refused.value.reason == "no_grant"
+    else:
+        assert scan(migrated) == 0
     assert lab.paths() == ([P] if removed_at == P else [P, f"{P}/merge_requests"])
     assert items(owner) == [] and cursor(migrated).scanned_until is None
 

@@ -1024,7 +1024,7 @@ def announce_merges(
         project = conn.execute(select(t.project).where(t.project.c.id == project_id)).one()
         scan = ticker.merge_scan(conn, project_id)
     conf = ticker.settings(project)
-    fg = fg.for_project(project.id)
+    chooser, fg = fg, fg.for_project(project.id)
     if not conf["enabled"] or scan is None or not fg.probes(project.repository_url):
         return 0
     gitlab: Reader | None = fg.gitlab
@@ -1053,6 +1053,11 @@ def announce_merges(
         with engine.connect() as conn:
             if ticker.existing(conn, project_id, f"merge:{pr['number']}") is not None:
                 continue
+        if not chooser.still_chosen(project.id, fg):
+            # The project's source changed since the scan began (a transfer, a grant gone):
+            # no further read with the old one. The cursor stays, so the next round reads
+            # the rest with the new choice; what was written is not written twice.
+            return written
         # §17.4: a missed merge more than an hour before delivery is discarded, and
         # the forge is not read for it. The round still ends in scan_done below.
         if ticker.missed_merge_too_old(pr["merged_at"], clock.now()):
@@ -1213,7 +1218,7 @@ def merge_sweep(
     spent budget) or its provider's (GitHub, or the GitLab host). `scan=False`: the kept
     deployments alone (another pod holds the round).
 
-    A kept deployment is read after its project's scan, through the same round
+    A kept deployment is read before its project's scan, through the same round
     (`_read_kept`); it is let go on an outcome that stands (read, no source covers it, the
     project gone) and kept on any other (the choice without an answer, its source out of the
     round, the hub stopping, a failure)."""
@@ -1253,7 +1258,9 @@ def merge_sweep(
         # the project's whole share never puts them off round after round. They read with the
         # reader chosen here, not a choice of their own.
         if kept is not None:
-            _read_kept(engine, chosen, sources, kept, row.id, stop)
+            _read_kept(engine, fg, chosen, sources, kept, row.id, stop)
+            if stop is not None and stop.is_set():
+                return  # stopped during the kept reads: no scan is started
         scans = row.id in scanned and chosen.probes(row.repository_url)
         if scans and not sources.skipped(row.id):
             sources.run(row.id, announce_merges, engine, fg, row.id)
@@ -1261,6 +1268,7 @@ def merge_sweep(
 
 def _read_kept(
     engine: Engine,
+    base: forge.Forge,
     fg: forge.Forge,
     sources: _Sources,
     kept: KeptDeploys,
@@ -1268,10 +1276,14 @@ def _read_kept(
     stop: worker_runs.Stopping | None,
 ) -> None:
     """The project's kept deployments, each read as its job would (`announce_deploy`) and
-    within the round's rules (`_Sources.run`)."""
+    within the round's rules (`_Sources.run`), with `fg`, the reader the round chose, only
+    while it is still the project's choice (`Forge.still_chosen`, asked before each read):
+    otherwise the rest waits for the next round, which chooses afresh."""
     for deployment_id, delivery, generation in kept.of(project_id):
         if (stop is not None and stop.is_set()) or sources.skipped(project_id):
             return  # kept for the next round
+        if not base.still_chosen(project_id, fg):
+            return  # its source changed meanwhile: kept for the next round's choice
         failed: list[BaseException] = []
         answered = sources.run(
             project_id, _deploy_once, engine, fg, project_id, deployment_id, delivery, failed

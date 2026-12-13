@@ -2157,6 +2157,40 @@ def test_a_project_deleted_during_the_sweep_leaves_the_others_in_the_round(
         assert ("release", other) in done and ("links", other) in done, done
 
 
+def test_a_kept_deployment_is_not_read_once_the_projects_source_changed(
+    owner: flow.Human, migrated: Engine, github: FakeGitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The project's source changes between two kept deployments' reads (a transfer, a
+    grant's end): the second is not read with the round's reader; it stays kept, and the next
+    round reads it with its new choice."""
+    gh, _, kept, _ = _kept(owner, migrated, monkeypatch)
+    kept.keep(gh, 1, None)
+    kept.keep(gh, 2, None)
+    answers = iter([True, False, True, True])  # the change comes before the second read
+    monkeypatch.setattr(forge.Forge, "still_chosen", lambda _s, _p, _r: next(answers))
+    read: list[int] = []
+    monkeypatch.setattr(probe, "announce_deploy", lambda _e, _f, _p, d, _v: read.append(d))
+    probe.merge_sweep(migrated, READER, None, kept, False)
+    assert read == [1] and _held(kept, gh) == [2]
+    probe.merge_sweep(migrated, READER, None, kept, False)
+    assert read == [1, 2] and kept.projects() == []
+
+
+def test_a_stop_during_the_kept_reads_starts_no_scan(
+    owner: flow.Human, migrated: Engine, github: FakeGitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    gh, _, kept, _ = _kept(owner, migrated, monkeypatch)
+    with migrated.begin() as conn:
+        conn.execute(insert(t.ticker_source).values(project_id=gh, merges_since=clock.now()))
+    kept.keep(gh, 7, None)
+    stop = threading.Event()
+    scans: list[str] = []
+    monkeypatch.setattr(probe, "announce_deploy", lambda *_a: stop.set())
+    monkeypatch.setattr(probe, "announce_merges", lambda _e, _f, p: scans.append(p))
+    probe.merge_sweep(migrated, READER, stop, kept)
+    assert scans == []
+
+
 def test_a_busy_projects_kept_deployments_are_read_in_the_first_round(
     owner: flow.Human, migrated: Engine, github: FakeGitHub, monkeypatch: pytest.MonkeyPatch
 ) -> None:

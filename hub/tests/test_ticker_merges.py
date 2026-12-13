@@ -918,6 +918,21 @@ def test_a_stewards_narrower_area_does_not_hide_the_wider_areas_owner(
     assert reasons(truncated)[steward.id] == ["steward"]
 
 
+def test_a_merge_scan_reads_no_further_once_the_projects_source_changed(
+    owner: flow.Human, github: FakeGitHub, migrated: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The source changes after the first merge's files were read: the scan reads nothing
+    more with the old reader and keeps its cursor; the next scan announces the rest."""
+    enable(owner)
+    for number in (1, 2):
+        merged(github, number, [{"filename": "hub/a.py", "patch": ""}])
+    answers = iter([True, False, True])
+    monkeypatch.setattr(forge.Forge, "still_chosen", lambda _s, _p, _r: next(answers))
+    assert probe.announce_merges(migrated, READER, project_id(migrated)) == 1
+    assert probe.announce_merges(migrated, READER, project_id(migrated)) == 1
+    assert sorted(i["payload"]["merge"]["pr"] for i in items(owner)) == [1, 2]
+
+
 def test_deliveries_that_wait_for_one_scan_each_stay_on_the_merge_they_named(
     owner: flow.Human, github: FakeGitHub, migrated: Engine
 ) -> None:
