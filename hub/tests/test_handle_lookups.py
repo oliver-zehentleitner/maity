@@ -260,6 +260,63 @@ def test_one_principal_s_handle_is_one_statement_and_a_batch_one_per_table(
         assert len(batch) == 2, batch
 
 
+def test_the_second_factor_reads_the_handle_with_the_statement_and_the_error_of_before(
+    migrated: Engine, world: World
+) -> None:
+    """The second factor's notices and reset mails name the account by
+    `handles.of_human_required`. Its statement is the one `second_factor._handle` sent, the
+    expression below compiled for this database, with the same parameter; a deleted account
+    still shows its stored handle; an id with no row raises `NoResultFound`, as `.scalar_one()`
+    on that expression does."""
+    from tests.statements import counts, listening
+
+    def before(human_id: str) -> Any:
+        return select(t.human.c.handle).where(t.human.c.id == human_id)
+
+    heard: list[tuple[str, list[Any]]] = []
+
+    def hear(conn: Any, cursor: Any, statement: str, parameters: Any, *_: Any) -> None:
+        if counts(statement):
+            values = parameters.values() if isinstance(parameters, dict) else parameters
+            heard.append((statement, list(values)))
+
+    with migrated.connect() as conn:
+        conn.execute(select(1))  # the transaction's BEGIN, before the listening starts
+        with listening(migrated, hear):
+            shown = handles.of_human_required(conn, world.live)
+        assert heard == [(str(before(world.live).compile(dialect=migrated.dialect)), [world.live])]
+        assert shown == conn.execute(before(world.live)).scalar_one() == world.handles[world.live]
+        assert handles.of_human_required(conn, world.deleted) == world.handles[world.deleted]
+        with pytest.raises(NoResultFound):
+            conn.execute(before("hum-nobody")).scalar_one()
+        with pytest.raises(NoResultFound):
+            handles.of_human_required(conn, "hum-nobody")
+
+
+def test_the_second_factor_s_handle_statement_is_the_same_on_every_engine() -> None:
+    """The statement `handles.of_human_required` builds compiles, for SQLite, PostgreSQL and
+    MariaDB alike, to the SQL and the parameters of `second_factor._handle`'s expression."""
+    from sqlalchemy.dialects import mysql, postgresql, sqlite
+
+    built: list[Any] = []
+
+    class Found:
+        def scalar_one(self) -> str:
+            return "someone"
+
+    class Recording:
+        def execute(self, statement: Any) -> Found:
+            built.append(statement)
+            return Found()
+
+    assert handles.of_human_required(Recording(), "hum-x") == "someone"  # type: ignore[arg-type]
+    before = select(t.human.c.handle).where(t.human.c.id == "hum-x")
+    dialects = (sqlite.dialect(), postgresql.dialect(), mysql.dialect())  # type: ignore[no-untyped-call]
+    for dialect in dialects:
+        old, new = before.compile(dialect=dialect), built[0].compile(dialect=dialect)
+        assert (str(new), new.params) == (str(old), old.params), dialect.name
+
+
 def test_the_lookups_send_no_more_statements_than_their_own_queries_did(
     migrated: Engine, world: World
 ) -> None:
