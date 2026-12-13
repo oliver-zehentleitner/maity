@@ -1183,7 +1183,7 @@ def patch_member(
                 {"values": values, "pause": pause, "instance": instance},
             )
             return idempotency.Outcome(202, "request", request_id, _request(conn, request_id))
-        if agent_admin and admin_agents.needs_consent(conn, mine, target, values, pause):
+        if agent_admin and admin_agents.needs_consent(mine, target, values, pause):
             # The whole PATCH waits for the owner's go (§2.3 ᵃ).
             request_id = admin_agents.propose(
                 conn,

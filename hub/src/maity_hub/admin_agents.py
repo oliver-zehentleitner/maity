@@ -147,16 +147,11 @@ def _is_coordinator(project: Any, target: Any) -> bool:
 
 
 def needs_consent(
-    conn: Connection,
-    mine: Membership,
-    target: Any,
-    values: dict[str, Any],
-    pause: tuple[bool, str | None],
+    mine: Membership, target: Any, values: dict[str, Any], pause: tuple[bool, str | None]
 ) -> bool:
     """A trust or role change or a pause of a reviewer, a tester or the contract arbiter
     (§2.3 ᵃ), and a change of the availability policy of one of them or the coordinator,
     as for a role change (§6.12)."""
-    del conn
     project = mine.project
     sensitive = target.role_base in SENSITIVE_ROLES or _is_arbiter(project, target)
     # `role_base` too: a project role that kept a built-in role's name (§2.3 "Marketing") and
