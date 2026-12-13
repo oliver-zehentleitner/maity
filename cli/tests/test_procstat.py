@@ -13,7 +13,7 @@ from typing import IO, Any
 
 import pytest
 
-from maity.runner import codexd, loop
+from maity.runner import codexd, loop, procstat
 
 PID, PGRP, TICKS, BOOT = 123, 777, 5555, "boot-1"
 
@@ -139,3 +139,24 @@ def test_the_reap_reads_state_and_group_after_the_last_paren(
     monkeypatch.setattr(os, "listdir", listdir)
     monkeypatch.setattr(loop, "open", opened, raising=False)
     assert loop._group_alive(PGRP) is expected
+
+
+@pytest.mark.parametrize(
+    "text, expected",
+    [
+        (NORMAL, NORMAL.split()[2:]),
+        (PAREN_ONLY, NORMAL.split()[2:]),
+        (THREE, ["S", "1", str(PGRP)]),
+        (NAME_ONLY, []),
+        (CUT_IN_NAME, None),
+        (EMPTY, None),
+        # Shapes the kernel never writes: everything after the last `)`, from its first
+        # character, and nothing without one.
+        (f"{PID} (codex)S 1 {PGRP}\n", ["S", "1", str(PGRP)]),
+        (f"{PID} codex S 1 {PGRP}\n", None),
+    ],
+)
+def test_the_shared_parse_gives_the_fields_from_the_state_on(
+    text: str, expected: list[str] | None
+) -> None:
+    assert procstat.stat_fields(text) == expected
