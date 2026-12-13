@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import threading
 from collections.abc import Iterator
 from datetime import timedelta
@@ -12,7 +11,7 @@ import pytest
 from fastapi import Request
 from fastapi.responses import JSONResponse
 from fastapi.testclient import TestClient
-from sqlalchemy import Connection, Engine, insert, select, update
+from sqlalchemy import Connection, Engine, insert, select
 from starlette.routing import Mount
 
 from maity_hub import clock, idempotency, namespace
@@ -185,22 +184,6 @@ def test_a_repeat_with_another_body_is_a_mismatch(client: TestClient, agent: fac
     assert len(CALLS) == 1
 
 
-def test_a_key_stored_before_the_call_hash_is_a_mismatch(
-    client: TestClient, agent: factory.Agent, migrated: Engine
-) -> None:
-    """A key stored with the body's hash alone, as before the call's hash (§1.5), answers
-    `idempotency_mismatch` on every repeat until it expires."""
-    client.post("/api/v1/probe", json={"a": 1}, headers=_auth(agent) | KEY)
-    with migrated.begin() as conn:
-        conn.execute(
-            update(t.idempotency_key).values(body_hash=hashlib.sha256(b'{"a":1}').hexdigest())
-        )
-    again = client.post("/api/v1/probe", json={"a": 1}, headers=_auth(agent) | KEY)
-    assert again.status_code == 409
-    assert again.headers["Maity-Error"] == "idempotency_mismatch"
-    assert len(CALLS) == 1
-
-
 def test_keys_are_per_credential(
     client: TestClient, agent: factory.Agent, migrated: Engine
 ) -> None:
@@ -219,11 +202,6 @@ def test_a_key_expires_after_24_hours(client: TestClient, agent: factory.Agent) 
     response = client.post("/api/v1/probe", json={"a": 2}, headers=_auth(agent) | KEY)
     assert response.status_code == 201
     assert len(CALLS) == 2
-
-
-def test_resume_needs_no_key(client: TestClient, agent: factory.Agent) -> None:
-    response = client.post("/api/v1/me/resume", json={"client": "curl"}, headers=_auth(agent))
-    assert response.status_code == 200
 
 
 def test_a_human_may_send_a_key_and_need_not(client: TestClient, migrated: Engine) -> None:

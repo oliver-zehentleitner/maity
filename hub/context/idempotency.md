@@ -30,10 +30,15 @@ example the jour fixe series' choices (`?member=`) and
 `POST /admin/settings/legal/preview?page=`, keep no key at all. Neither
 list is complete.
 
-Keys stored before this change hold the body's hash alone, so a repeat of
-such a call after the deploy answers `409 idempotency_mismatch` until the
-key's 24 hours of retention are over. That is accepted: a key's repeat is
+Keys stored before this change held the body's hash alone, so a repeat of
+such a call after the deploy answered `409 idempotency_mismatch` until the
+key's 24 hours of retention were over. That was accepted: a key's repeat is
 a retry after a lost answer, rare, and the same call with a new key works.
+The transition is over: a key is never read after its 24 hours (`_held`),
+so no body-only key has been readable since a day after the change
+(2026-10-29), and `docs/api.md` §1.5 no longer states the rule, nor does a
+test keep it (tsk-arnqbr6et9wp). The code never had a path of its own for
+such keys: a body-only hash was simply another hash.
 
 **Rejected alternatives:**
 - A key scoped per project (the project as part of the unique key): fixes
