@@ -434,8 +434,10 @@ class Record:
         self.waits = 0
 
     def new_generation(self, generation: int) -> None:
-        """A new generation where the placement is stepped (`_step`): its counts, its state,
-        its activity and everything the watch counted or found start over."""
+        """A new generation, where the placement is stepped (`_step`) and where its target is
+        one the runner lacks (`_place`): its counts, its state, its activity and everything
+        the watch counted or found start over. `target` is kept: `_step` sets it, and `_place`
+        leaves the last known one (not the unknown name) for the report."""
         self.generation, self.restarts, self.crashes, self.retry_at = generation, 0, [], None
         self.hung_exits, self.resume, self.sessions = [], False, 0
         self.forget_activity()
@@ -448,25 +450,6 @@ class Record:
         self.watch_looked_at = self.watch_episode = self.watch_acted_at = None
         self.watch_seen, self.finding = None, None
         self.exit_before = None
-
-    def new_generation_counts_only(self, generation: int) -> None:
-        """A new generation for a placement whose target the runner does not know (`_place`),
-        just before it is entered as `failed`/`harness_refused`. It resets `generation`,
-        `restarts`, `crashes`, `sessions` and `finding`, and nothing else.
-
-        Every other field is kept as the old generation left it. Of what `new_generation`
-        resets, that is `retry_at`, `hung_exits`, `resume`, `limits_unknown`, `exit_code`,
-        `waiting`, `exit_before`, the activity fields (`activity_at`, `activity_read_at`,
-        `waits`, and `run`, `run_next`, `run_next_at` until `enter` clears them) and all watch
-        fields (`watch_restarts`, `watch_end`, `watch_verdict`, `watch_looked_at`,
-        `watch_episode`, `watch_acted_at`, `watch_seen`); `state`, `reason` and `detail` are
-        left to the `enter` that follows. `target` is kept as well. This is today's behaviour,
-        pinned by the tests
-        (test_supervisor_twice.py), not a design; the open card tsk-kfya5xadmn3p tracks the
-        proposed change."""
-        self.generation, self.restarts, self.crashes = generation, 0, []
-        self.sessions = 0  # the failure report is the new generation's (§15.7)
-        self.finding = None  # a finding belongs to its generation
 
     def waiting_taken(self) -> bool:
         """Whether the last report the hub settled (took, or refused for good) said `run:
@@ -1683,7 +1666,9 @@ class Supervisor:
         if where not in self.targets:
             record = self.records.setdefault(p["id"], Record(generation=p["generation"], since=now))
             if record.generation != p["generation"]:
-                record.new_generation_counts_only(p["generation"])
+                # In full, as in `_step` (tsk-kfya5xadmn3p): nothing of the old generation, a
+                # watch end with its TERM sent included, outlives the `failed` entered here.
+                record.new_generation(p["generation"])
             record.reports_sessions = "fresh_session" in p
             record.enter(now, "failed", "harness_refused", detail="target_unknown")
             return
