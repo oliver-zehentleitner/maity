@@ -25,7 +25,7 @@ from maity_hub import (
     admin_agents,
     agent_owners,
     availability,
-    cross_owner,
+    handles,
     instances,
     jcs,
     namespace,
@@ -166,9 +166,9 @@ def _reports_to_text(conn: Connection, membership_id: int | None) -> str:
     if membership_id is None:
         return "null"
     row = conn.execute(select(t.membership).where(t.membership.c.id == membership_id)).one()
-    handle = cross_owner._handle(conn, row)
+    handle = str(handles.of_member(conn, row) or principal_id(conn, row.id))
     owner = agent_owners.human_behind(conn, row)
-    owner_handle = cross_owner._human_handle(conn, owner) if owner is not None else handle
+    owner_handle = str(handles.of_human(conn, owner)) if owner is not None else handle
     public = principal_id(conn, membership_id)
     return f"{public} ({handle}, owner {owner_handle})"
 
@@ -347,8 +347,8 @@ def file(
         digest[name] = hashed
     owner = agent_owners.human_behind(conn, target)
     assert owner is not None
-    handle = cross_owner._handle(conn, target)
-    asker = cross_owner._handle(conn, mine.row)
+    handle = str(handles.of_member(conn, target) or principal_id(conn, target.id))
+    asker = str(handles.of_member(conn, mine.row) or principal_id(conn, mine.row.id))
     proposal = {
         "kind": KIND,
         "target": target.id,

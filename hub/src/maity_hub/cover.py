@@ -32,18 +32,6 @@ def _kind(row: Any) -> str:
     return "agent" if row.agent_id else "human"
 
 
-def _handle(conn: Connection, row: Any) -> str:
-    if row.agent_id:
-        found = conn.execute(
-            select(t.agent_profile.c.handle).where(t.agent_profile.c.id == row.agent_id)
-        ).scalar_one()
-    else:
-        found = conn.execute(
-            select(t.human.c.handle).where(t.human.c.id == row.human_id)
-        ).scalar_one()
-    return str(found)
-
-
 def cover_order(conn: Connection, project: Any, row: Any) -> list[Any]:
     """The policy's `substitutes`, expanded: `role:<role>` is that role's agent members by
     handle, a security team and a project role counted as the role they are built on,

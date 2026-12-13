@@ -180,11 +180,6 @@ def handles_of(conn: Connection, principal_ids: Iterable[str | None]) -> dict[st
     return found
 
 
-def owner_handles(conn: Connection, owner_ids: Iterable[str]) -> dict[str, str]:
-    """Per human id its handle: the first half of an agent's global name (§6.3)."""
-    return handles_of(conn, owner_ids)
-
-
 def agent_member(row: Any, *, avatar_url: str | None, owner_handle: str) -> dict[str, Any]:
     return {
         "id": row.id,
@@ -1021,7 +1016,7 @@ def agent_view(
         .where(t.membership.c.agent_id == row.id, t.membership.c.active.is_(True))
         .order_by(t.project.c.slug)
     ).all()
-    owner_handle = owner_handles(conn, [row.owner_id])[row.owner_id]
+    owner_handle = handles_of(conn, [row.owner_id])[row.owner_id]
     names = namespace.full_names(conn, [m.id for m in memberships])
     shown = {
         "id": row.id,

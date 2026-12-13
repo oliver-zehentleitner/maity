@@ -134,6 +134,50 @@ def org_id_of(conn: Connection, handle: str) -> str | None:
     return None if found is None else str(found)
 
 
+# The handle of one principal, as stored on its row: a deleted account's and a deleted
+# profile's included, their rows stay (§2.9, §6.3). The plain form answers None for an id that
+# names no row and the caller picks what stands in for it; the `_required` form raises
+# `NoResultFound` there, for a caller whose id is known to exist. Several ids at once:
+# `views.handles_of`, one statement per table (human, agent profile) for each `chunks.CHUNK`
+# (500) ids of that kind, so a batch above 500 ids of one kind sends more than one.
+
+
+def _of(conn: Connection, table: Any, row_id: str, *, required: bool) -> str | None:
+    found = conn.execute(select(table.c.handle).where(table.c.id == row_id))
+    handle = found.scalar_one() if required else found.scalar()
+    return None if handle is None else str(handle)
+
+
+def of_human(conn: Connection, human_id: str) -> str | None:
+    return _of(conn, t.human, human_id, required=False)
+
+
+def of_agent(conn: Connection, agent_id: str) -> str | None:
+    return _of(conn, t.agent_profile, agent_id, required=False)
+
+
+def of(conn: Connection, principal_id: str) -> str | None:
+    """An agent profile's (`agt-…`) or a human's handle, as `views.handles_of` tells them."""
+    if principal_id.startswith("agt-"):
+        return of_agent(conn, principal_id)
+    return of_human(conn, principal_id)
+
+
+def of_member(conn: Connection, row: Any) -> str | None:
+    """The handle of a row that carries a membership's `agent_id` and `human_id`."""
+    if row.agent_id is not None:
+        return of_agent(conn, row.agent_id)
+    return of_human(conn, row.human_id)
+
+
+def of_human_required(conn: Connection, human_id: str) -> str:
+    return str(_of(conn, t.human, human_id, required=True))
+
+
+def of_agent_required(conn: Connection, agent_id: str) -> str:
+    return str(_of(conn, t.agent_profile, agent_id, required=True))
+
+
 def lock(conn: Connection, scope: str, handle: str) -> None:
     """Take the lock of `handle` in `scope`, making its row first when there is none."""
     db.ensure_row(conn, t.handle_lock, {"scope": scope, "handle": handle})
@@ -410,7 +454,7 @@ def announce(
         public_pages.touch(conn, public_people.KIND, subject_id)
     shown = (old, new)
     if owner_id is not None:  # an agent is named by its global name (§6.3)
-        owner_handle = _owner_handle(conn, owner_id)
+        owner_handle = of_human_required(conn, owner_id)
         shown = (mentions.global_name(owner_handle, old), mentions.global_name(owner_handle, new))
     for row in memberships(column, [subject_id]):
         one(row, "handle", *shown)
@@ -444,7 +488,3 @@ def _names_changed(conn: Connection, human_id: str, actor_in: Any) -> None:
     for project_id in projects.all():
         lock_project(conn, project_id)
         project_names.withdraw_open(conn, project_id, actor_in(project_id), "the owner was renamed")
-
-
-def _owner_handle(conn: Connection, owner_id: str) -> str:
-    return str(conn.execute(select(t.human.c.handle).where(t.human.c.id == owner_id)).scalar_one())

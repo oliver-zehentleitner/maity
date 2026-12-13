@@ -17,7 +17,16 @@ from typing import Any
 
 from sqlalchemy import Connection, insert, or_, select, update
 
-from maity_hub import agent_owners, cards, clock, longpoll, namespace, policy, proposals
+from maity_hub import (
+    agent_owners,
+    cards,
+    clock,
+    handles,
+    longpoll,
+    namespace,
+    policy,
+    proposals,
+)
 from maity_hub import tables as t
 from maity_hub.access import Membership
 from maity_hub.auth.caller import Caller
@@ -540,9 +549,11 @@ def file(
     assert bridge_owner is not None
     names = _handles(conn, (served.id, bridge.id))
     served_handle, bridge_handle = names[served.id][1], names[bridge.id][1]
-    owner_handle = _human_handle(conn, bridge_owner)
+    owner_handle = str(handles.of_human(conn, bridge_owner))
     asker_handle = (
-        mine.principal_id if mine.kind == "agent" else _human_handle(conn, mine.principal_id)
+        mine.principal_id
+        if mine.kind == "agent"
+        else str(handles.of_human(conn, mine.principal_id))
     )
     base = {
         "served": served.id,
@@ -575,10 +586,6 @@ def file(
             .values(proposal={**row.proposal, "requests": ids})
         )
     return ids
-
-
-def _human_handle(conn: Connection, human_id: str) -> str:
-    return str(conn.execute(select(t.human.c.handle).where(t.human.c.id == human_id)).scalar())
 
 
 def _summary(

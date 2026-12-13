@@ -19,6 +19,7 @@ from maity_hub import (
     catalog,
     clock,
     events,
+    handles,
     inbox,
     invitations,
     namespace,
@@ -1137,7 +1138,7 @@ def _record_items(conn: Connection, where: Scope, now: datetime, rows: Sequence[
             seq = data.get("seq")
             if agent is None or not isinstance(seq, int) or isinstance(seq, bool):
                 continue
-            handle = _handle(conn, agent.agent_id)
+            handle = handles.of_agent(conn, agent.agent_id) or agent.agent_id
             home = f"/{namespace.name_of(conn, agent.project_id)}"
             items.append(
                 Item(
@@ -1419,7 +1420,7 @@ class Lookup:
 
     def handle(self, agent_id: str) -> str:
         if agent_id not in self.agent_ids:
-            return _handle(self.conn, agent_id)
+            return handles.of_agent(self.conn, agent_id) or agent_id
         return str(self.handles.get(agent_id) or agent_id)
 
 
@@ -1501,13 +1502,6 @@ def _principal_name(conn: Connection, principal: str | None) -> str:
         select(t.agent_profile.c.handle).where(t.agent_profile.c.id == principal)
     ).scalar()
     return f"{handle or principal} (agent)"
-
-
-def _handle(conn: Connection, agent_id: str) -> str:
-    handle = conn.execute(
-        select(t.agent_profile.c.handle).where(t.agent_profile.c.id == agent_id)
-    ).scalar()
-    return str(handle or agent_id)
 
 
 def _chat_marks(conn: Connection, mine: Membership) -> dict[str, int]:

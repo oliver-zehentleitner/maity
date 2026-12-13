@@ -1,8 +1,9 @@
 """Every handle lookup that maps stored ids to handles goes through `views.handles_of`
-(tsk-fed9tb4w4gjh), and each shows the same handle it showed with its own query: the stored
-handle of the row, for a live member, a human who left the project, a deleted account and a
-deleted agent profile alike (their rows stay, §2.9, §6.3), and nothing for an id that names no
-row. Where the caller keeps an order (`policy.own_agents`), it is the stored order."""
+(tsk-fed9tb4w4gjh), or `handles.of*` for one id (tsk-ee3z4rakddq9), and each shows the same
+handle it showed with its own query: the stored handle of the row, for a live member, a human
+who left the project, a deleted account and a deleted agent profile alike (their rows stay,
+§2.9, §6.3), and nothing for an id that names no row. Where the caller keeps an order
+(`policy.own_agents`), it is the stored order."""
 
 from __future__ import annotations
 
@@ -10,10 +11,22 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from sqlalchemy import Engine, select, update
+from sqlalchemy import Engine, insert, select, update
+from sqlalchemy.exc import NoResultFound
 
-from maity_hub import claim_requests, clock, invitations, limit_overrides, outsiders, policy
+from maity_hub import (
+    chat_access,
+    claim_requests,
+    clock,
+    handles,
+    invitations,
+    limit_overrides,
+    outsiders,
+    policy,
+    views,
+)
 from maity_hub import tables as t
+from maity_hub.ids import new_id
 from maity_hub.jourfixe import rounds
 from maity_hub.routes import requests as request_routes
 from maity_hub.views import confirmed_by_of
@@ -171,6 +184,180 @@ def test_a_request_s_asker_is_named_by_its_handle(migrated: Engine, world: World
             "r-live-inviter": world.handles[world.live],
             "r-nobody": "",
         }
+
+
+def test_one_principal_s_handle_is_its_stored_handle(migrated: Engine, world: World) -> None:
+    """`handles.of*` (tsk-ee3z4rakddq9) show the row's stored handle for a live human, one who
+    left, a deleted account and a deleted agent profile alike, as the copies they replace did,
+    and agree with `views.handles_of` on a mixed batch."""
+    with migrated.connect() as conn:
+        rows = {
+            r.id: r
+            for r in conn.execute(
+                select(t.membership).where(t.membership.c.id.in_(world.members.values()))
+            )
+        }
+        for principal in _everyone(world):
+            stored = world.handles[principal]
+            assert handles.of(conn, principal) == stored, principal
+            assert handles.of_member(conn, rows[world.members[principal]]) == stored, principal
+            if principal.startswith("agt-"):
+                assert handles.of_agent(conn, principal) == stored
+                assert handles.of_agent_required(conn, principal) == stored
+            else:
+                assert handles.of_human(conn, principal) == stored
+                assert handles.of_human_required(conn, principal) == stored
+        assert views.handles_of(conn, _everyone(world)) == {
+            p: handles.of(conn, p) for p in _everyone(world)
+        }
+
+
+def test_an_unknown_id_has_no_handle_and_the_required_form_raises(migrated: Engine) -> None:
+    """None where the copies with `.scalar()` gave None; `NoResultFound` where the copies with
+    `.scalar_one()` raised it."""
+    with migrated.connect() as conn:
+        assert handles.of(conn, "hum-nobody") is None
+        assert handles.of(conn, "agt-nobody") is None
+        assert handles.of_human(conn, "hum-nobody") is None
+        assert handles.of_agent(conn, "agt-nobody") is None
+        nobody = SimpleNamespace(agent_id=None, human_id="hum-nobody")
+        assert handles.of_member(conn, nobody) is None
+        with pytest.raises(NoResultFound):
+            handles.of_human_required(conn, "hum-nobody")
+        with pytest.raises(NoResultFound):
+            handles.of_agent_required(conn, "agt-nobody")
+
+
+def test_one_principal_s_handle_is_one_statement_and_a_batch_one_per_table(
+    migrated: Engine, world: World
+) -> None:
+    """Each single lookup sends the one SELECT of the copy it replaces, on the table of its
+    kind; a mixed batch sends one statement per table, not one per id."""
+    from tests.statements import counts, listening
+
+    def sent(call: Any) -> list[str]:
+        seen: list[str] = []
+        with listening(migrated, lambda c, cursor, statement, *_: seen.append(statement)):
+            call()
+        return [" ".join(s.split()) for s in seen if counts(s)]
+
+    with migrated.connect() as conn:
+        conn.execute(select(1))  # the transaction's BEGIN, before the counting starts
+        human, agent = world.live, world.agent
+        for call, table in (
+            (lambda: handles.of(conn, human), "human"),
+            (lambda: handles.of(conn, agent), "agent_profile"),
+            (lambda: handles.of_human(conn, human), "human"),
+            (lambda: handles.of_human_required(conn, human), "human"),
+            (lambda: handles.of_agent(conn, agent), "agent_profile"),
+            (lambda: handles.of_agent_required(conn, agent), "agent_profile"),
+        ):
+            statements = sent(call)
+            assert len(statements) == 1, statements
+            statement = statements[0]
+            assert statement.startswith(
+                f"SELECT {table}.handle FROM {table} WHERE {table}.id ="
+            ), statement
+        batch = sent(lambda: views.handles_of(conn, _everyone(world)))
+        assert len(batch) == 2, batch
+
+
+@pytest.mark.parametrize(("humans", "statements"), [(500, 1), (501, 2)])
+def test_a_chat_access_listing_reads_the_handles_in_batches_of_500(
+    migrated: Engine, humans: int, statements: int
+) -> None:
+    """The chat access listing (`chat_access.render`) names each human by `views.handles_of`:
+    up to `chunks.CHUNK` (500) distinct humans in one statement on the human table, as its own
+    query did; above that one statement per 500 ids, on purpose, to keep each IN list far below
+    the bound-parameter limits. The handles shown are those one statement over every id reads."""
+    from tests.statements import counts, listening
+
+    ids = [new_id("human") for _ in range(humans)]
+    now = clock.now()
+    with migrated.begin() as conn:
+        conn.execute(
+            insert(t.human),
+            [
+                {"id": i, "handle": f"batch-{n}", "display_name": f"Batch {n}",
+                 "password_hash": "x", "created_at": now}
+                for n, i in enumerate(ids)
+            ],
+        )  # fmt: skip
+    rows = [
+        SimpleNamespace(
+            id=f"cha-{n}", kind=chat_access.DENY, owner_id=None, subject_human_id=i,
+            subject_agent_id=None, project_id=None, agents_all=False, by="someone", since=now,
+        )  # fmt: skip
+        for n, i in enumerate(ids)
+    ]
+    seen: list[str] = []
+    with migrated.connect() as conn:
+        conn.execute(select(1))  # the transaction's BEGIN, before the listening starts
+        with listening(migrated, lambda c, cursor, statement, *_: seen.append(statement)):
+            shown = chat_access.render(conn, rows)
+        one = select(t.human.c.id, t.human.c.handle).where(t.human.c.id.in_(ids))
+        before = {row.id: row.handle for row in conn.execute(one)}
+    on_humans = [s for s in seen if counts(s) and " FROM human WHERE " in " ".join(s.split())]
+    assert len(on_humans) == statements, on_humans
+    assert len(before) == humans
+    assert {v["human_id"]: v["handle"] for v in shown} == before
+
+
+def test_the_second_factor_reads_the_handle_with_the_statement_and_the_error_of_before(
+    migrated: Engine, world: World
+) -> None:
+    """The second factor's notices and reset mails name the account by
+    `handles.of_human_required`. Its statement is the one `second_factor._handle` sent, the
+    expression below compiled for this database, with the same parameter; a deleted account
+    still shows its stored handle; an id with no row raises `NoResultFound`, as `.scalar_one()`
+    on that expression does."""
+    from tests.statements import counts, listening
+
+    def before(human_id: str) -> Any:
+        return select(t.human.c.handle).where(t.human.c.id == human_id)
+
+    heard: list[tuple[str, list[Any]]] = []
+
+    def hear(conn: Any, cursor: Any, statement: str, parameters: Any, *_: Any) -> None:
+        if counts(statement):
+            values = parameters.values() if isinstance(parameters, dict) else parameters
+            heard.append((statement, list(values)))
+
+    with migrated.connect() as conn:
+        conn.execute(select(1))  # the transaction's BEGIN, before the listening starts
+        with listening(migrated, hear):
+            shown = handles.of_human_required(conn, world.live)
+        assert heard == [(str(before(world.live).compile(dialect=migrated.dialect)), [world.live])]
+        assert shown == conn.execute(before(world.live)).scalar_one() == world.handles[world.live]
+        assert handles.of_human_required(conn, world.deleted) == world.handles[world.deleted]
+        with pytest.raises(NoResultFound):
+            conn.execute(before("hum-nobody")).scalar_one()
+        with pytest.raises(NoResultFound):
+            handles.of_human_required(conn, "hum-nobody")
+
+
+def test_the_second_factor_s_handle_statement_is_the_same_on_every_engine() -> None:
+    """The statement `handles.of_human_required` builds compiles, for SQLite, PostgreSQL and
+    MariaDB alike, to the SQL and the parameters of `second_factor._handle`'s expression."""
+    from sqlalchemy.dialects import mysql, postgresql, sqlite
+
+    built: list[Any] = []
+
+    class Found:
+        def scalar_one(self) -> str:
+            return "someone"
+
+    class Recording:
+        def execute(self, statement: Any) -> Found:
+            built.append(statement)
+            return Found()
+
+    assert handles.of_human_required(Recording(), "hum-x") == "someone"  # type: ignore[arg-type]
+    before = select(t.human.c.handle).where(t.human.c.id == "hum-x")
+    dialects = (sqlite.dialect(), postgresql.dialect(), mysql.dialect())  # type: ignore[no-untyped-call]
+    for dialect in dialects:
+        old, new = before.compile(dialect=dialect), built[0].compile(dialect=dialect)
+        assert (str(new), new.params) == (str(old), old.params), dialect.name
 
 
 def test_the_lookups_send_no_more_statements_than_their_own_queries_did(

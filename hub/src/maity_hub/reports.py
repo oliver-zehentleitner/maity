@@ -21,6 +21,7 @@ from maity_hub import (
     attachment_store,
     clock,
     events,
+    handles,
     jcs,
     moderation,
     namespace,
@@ -65,12 +66,8 @@ def account_of(conn: Connection, caller: Caller) -> str:
 # --- the target, as the reporter can read it ------------------------------------------------
 
 
-def _handle(conn: Connection, principal: str | None) -> str | None:
-    return None if principal is None else handles_of(conn, [principal]).get(principal)
-
-
 def _author(conn: Connection, principal: str | None) -> dict[str, Any]:
-    return {"id": principal, "handle": _handle(conn, principal)}
+    return {"id": principal, "handle": handles.of(conn, principal) if principal else None}
 
 
 def _member(conn: Connection, caller: Caller, project: str | None) -> Membership:
