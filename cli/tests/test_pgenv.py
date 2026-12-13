@@ -32,7 +32,7 @@ def started(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
         raise SystemExit(0)  # an exec does not return
 
     monkeypatch.setattr(os, "execvp", execvp)
-    for name in (pgenv.PASSWORD, pgenv.PG_DIR, pgenv.PLACEMENT):
+    for name in (pgenv.PASSWORD, pgenv.PG_DIR, clonecheck.PLACEMENT_ENV):
         monkeypatch.delenv(name, raising=False)
     return seen
 
@@ -54,7 +54,7 @@ def test_the_own_placement_gets_its_cluster_and_password(
     tmp_path: Path, started: list[dict[str, Any]], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     root, leaf, password = _holder(tmp_path)
-    monkeypatch.setenv(pgenv.PLACEMENT, "plc-0003")
+    monkeypatch.setenv(clonecheck.PLACEMENT_ENV, "plc-0003")
     _run(root, leaf)
     (call,) = started
     assert call["file"] == "sh" and call["args"] == ["sh", "-c", "true"]
@@ -69,7 +69,7 @@ def test_another_or_no_placement_gets_neither(
 ) -> None:  # fmt: skip
     root, leaf, _ = _holder(tmp_path)
     if placed is not None:
-        monkeypatch.setenv(pgenv.PLACEMENT, placed)
+        monkeypatch.setenv(clonecheck.PLACEMENT_ENV, placed)
     _run(root, leaf)
     (call,) = started
     assert pgenv.PASSWORD not in call["env"] and pgenv.PG_DIR not in call["env"]
@@ -93,7 +93,7 @@ def test_a_password_file_not_vouched_for_gives_neither(
         leaf.symlink_to(other)
     else:
         leaf.write_text("a b\n")
-    monkeypatch.setenv(pgenv.PLACEMENT, "plc-0003")
+    monkeypatch.setenv(clonecheck.PLACEMENT_ENV, "plc-0003")
     _run(root, leaf)
     (call,) = started
     assert pgenv.PASSWORD not in call["env"] and pgenv.PG_DIR not in call["env"]
