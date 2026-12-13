@@ -50,7 +50,7 @@ from maity_hub.errors import ApiError, forbidden, humans_only, invalid, not_foun
 from maity_hub.models import Strict, Written, markdown
 from maity_hub.namespace import ProjectRoute
 from maity_hub.scopes import OUTSIDE
-from maity_hub.views import event_views
+from maity_hub.views import event_views, member_id
 
 router = APIRouter(route_class=ProjectRoute)
 log = logging.getLogger(__name__)
@@ -857,7 +857,7 @@ def post_message(
     if group is not None:
         # Against the chat's participants only; anyone else's handle stays text, and
         # each participant mentioned but the writer counts one ping (§8.6).
-        inside = {group_chats.principal(s) for s in current if not s.waiting}  # §9.6
+        inside = {member_id(s) for s in current if not s.waiting}  # §9.6
         mentioned = mentions.resolve(
             conn, mine.project.id, body.body, "body", reader=mine, among=inside, groups=True
         )
@@ -870,7 +870,7 @@ def post_message(
             # names is this one eligible set: an outside agent named beside `@all` is not
             # charged either (§8.6 "Rate"; review A3104).
             charged = {
-                group_chats.principal(s)
+                member_id(s)
                 for s in current
                 if not s.waiting and not (s.agent_id and s.trust == OUTSIDE)
             }

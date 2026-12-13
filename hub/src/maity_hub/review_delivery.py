@@ -29,10 +29,10 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import ColumnElement, select
 from sqlalchemy.engine import Connection
 
-from maity_hub import cards, cross_owner, instances, public_cards, restricted
+from maity_hub import cards, cross_owner, instances, public_cards, restricted, views
 from maity_hub import tables as t
 from maity_hub.errors import ApiError
 
@@ -48,21 +48,23 @@ class Recipient:
     ungated: bool = True
 
 
-def _principal(row: Any) -> str:
-    return str(row.agent_id or row.human_id)
+def _reachable() -> tuple[ColumnElement[bool], ...]:
+    """A membership a review result can reach: active, not removed and not isolated, which
+    leaves it out of every audience (§6.2)."""
+    return (
+        t.membership.c.active.is_(True),
+        t.membership.c.removed_at.is_(None),
+        t.membership.c.isolated_since.is_(None),
+    )
 
 
 def _active(conn: Connection, project_id: str, member_id: str) -> Any:
     """The member's active membership in the project, or None once it has left or while it is
-    isolated, which leaves it out of every audience (§6.2)."""
+    isolated (`_reachable`)."""
     column = t.membership.c.agent_id if member_id.startswith("agt-") else t.membership.c.human_id
     return conn.execute(
         select(t.membership).where(
-            t.membership.c.project_id == project_id,
-            column == member_id,
-            t.membership.c.active.is_(True),
-            t.membership.c.removed_at.is_(None),
-            t.membership.c.isolated_since.is_(None),
+            t.membership.c.project_id == project_id, column == member_id, *_reachable()
         )
     ).first()
 
@@ -77,18 +79,13 @@ def _lead(conn: Connection, membership: Any) -> Recipient | None:
     if membership is None or membership.reports_to is None:
         return None
     lead = conn.execute(
-        select(t.membership).where(
-            t.membership.c.id == membership.reports_to,
-            t.membership.c.active.is_(True),
-            t.membership.c.removed_at.is_(None),
-            t.membership.c.isolated_since.is_(None),
-        )
+        select(t.membership).where(t.membership.c.id == membership.reports_to, *_reachable())
     ).first()
     if lead is None:
         return None
     if not cross_owner.same_side(conn, membership, lead):
         return None  # a boss of another owner is left out, not gated (§8.4, §6.2)
-    member_id = _principal(lead)
+    member_id = views.member_id(lead)
     return Recipient(member_id, instances.token(member_id, None))
 
 
@@ -130,16 +127,11 @@ def _instance_token(conn: Connection, membership_id: int, member_id: str, instan
 def _author(conn: Connection, project_id: str, card: Any) -> tuple[Recipient, Any] | None:
     if card.claim_holder is not None:
         holder = conn.execute(
-            select(t.membership).where(t.membership.c.id == card.claim_holder)
+            select(t.membership).where(t.membership.c.id == card.claim_holder, *_reachable())
         ).first()
-        if (
-            holder is None
-            or not holder.active
-            or holder.removed_at is not None
-            or holder.isolated_since is not None
-        ):
+        if holder is None:
             return None
-        member_id = _principal(holder)
+        member_id = views.member_id(holder)
         token = (
             _instance_token(conn, holder.id, member_id, card.claim_instance)
             if card.claim_instance
@@ -182,7 +174,7 @@ def _orderer(
     ).first()
     if row is None:
         return None
-    member_id = _principal(row)
+    member_id = views.member_id(row)
     current = _active(conn, project.id, member_id)
     if current is None:
         return None  # left the project, or isolated (§6.2)
@@ -196,7 +188,7 @@ def _orderer(
         if instance
         else instances.token(member_id, None)
     )
-    me = _principal(sender)
+    me = views.member_id(sender)
     if member_id == me and token in (
         instances.token(me, None),
         instances.token(me, sender_instance),
@@ -219,7 +211,7 @@ def _addressed_to(
     successor, as an address does; another instance of the sender's member is not the sender.
     Reached only through `all`, a role or a trust token, it was not: the orderer then passes
     the §9.6 gate only where the gate lets the sender reach it."""
-    me = _principal(sender)
+    me = views.member_id(sender)
     payload = answered.payload or {}
     named = [
         (str(m.get("member_id")), m.get("instance"))
@@ -260,7 +252,7 @@ def recipients(
     found: list[Recipient] = []
     card = _card(conn, project.id, task_id, review, outside)
     author = _author(conn, project.id, card) if card is not None else None
-    me = _principal(sender)
+    me = views.member_id(sender)
     if author is not None and author[0].member_id != me:
         found.append(author[0])
     if answered is not None:
