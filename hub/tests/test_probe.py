@@ -1640,8 +1640,9 @@ def test_the_probe_queue_is_bounded(
     # A deployment, which no round reads, is kept for the next merge round, at most
     # DEPLOYS_KEPT per project; one past the bound is dropped, and the log says so.
     assert "probe: the queue is full; a deploy job waits for the next round" in caplog.messages
-    assert len(worker._deploys["prj-a"]) == probe.DEPLOYS_KEPT
-    assert list(worker._deploys["prj-a"])[-1] == 49, "the newest kept, the oldest dropped"
+    kept_ids = [d for d, _, _ in worker.kept.of("prj-a")]
+    assert len(kept_ids) == probe.DEPLOYS_KEPT
+    assert kept_ids[-1] == 49, "the newest kept, the oldest dropped"
     assert "probe: 1 kept deploy job(s) dropped, past the bound" in caplog.messages
     worker.jobs.get_nowait()
     worker._taken("tsk-0")
@@ -1870,27 +1871,37 @@ def test_a_stopping_worker_starts_no_round(monkeypatch: pytest.MonkeyPatch) -> N
     assert worker._step() is False and rounds == []
 
 
-@pytest.mark.parametrize(
-    ("status", "other_read"),
-    [(401, True), (403, True), (404, True), (None, False), (502, False)],
-)
+REFUSALS: dict[str, tuple[forge.ForgeUnavailableError, bool]] = {
+    "401": (forge.ForgeUnavailableError("refused", 401), True),
+    "403": (forge.ForgeUnavailableError("refused", 403), True),
+    "404": (forge.ForgeUnavailableError("refused", 404), True),
+    "graphql_forbidden": (forge.graphql_refusal([{"type": "FORBIDDEN"}]), True),
+    "graphql_saml": (forge.graphql_refusal([{"type": "SAML_SSO_ENFORCED"}]), True),
+    "no_status": (forge.ForgeUnavailableError("no forge token"), True),
+    "unanswered": (forge.ForgeUnavailableError("timeout", unanswered=True), False),
+    "502": (forge.ForgeUnavailableError("bad gateway", 502), False),
+}
+
+
+@pytest.mark.parametrize("name", sorted(REFUSALS))
 def test_one_projects_refusal_leaves_the_providers_other_projects_in_the_round(
     owner: flow.Human,
     migrated: Engine,
     github: FakeGitHub,
     monkeypatch: pytest.MonkeyPatch,
-    status: int | None,
-    other_read: bool,
+    name: str,
 ) -> None:
-    """A 4xx that is no rate limit refuses one project's grant: only that project sits out.
-    No answer, or a 5xx, is the forge itself: every project of it sits out the round."""
+    """A refusal of one project's grant or read (a 4xx that is no rate limit, a GraphQL
+    refusal, any error without a sign of the forge being down): only that project sits out.
+    No answer at all, or a 5xx, is the forge itself: every project of it sits out the round."""
+    error, other_read = REFUSALS[name]
     refused, other, done = _two_sources(owner, migrated, monkeypatch)
     monkeypatch.setattr(forge.Forge, "for_project", lambda _self, p, **_: forge.Forge("token"))
 
     def release(_engine: Engine, _fg: Any, project_id: str) -> None:
         done.append(("release", project_id))
         if project_id == refused:
-            raise forge.ForgeUnavailableError("refused", status)
+            raise error
 
     monkeypatch.setattr(probe, "observe_release", release)
     probe._turns.clear()
@@ -1905,45 +1916,56 @@ def test_one_projects_refusal_leaves_the_providers_other_projects_in_the_round(
     assert all(seen) is other_read
 
 
-def _keeping_worker(monkeypatch: pytest.MonkeyPatch, readers: dict[str, forge.Forge]) -> Any:
-    """A worker whose deployments did not find room, readers by project, nothing started."""
-    worker = probe.Worker(None, READER)  # type: ignore[arg-type]
+LAB_URL = "https://gitlab.example/acme/lab"
+
+
+def _kept(
+    owner: flow.Human, migrated: Engine, monkeypatch: pytest.MonkeyPatch
+) -> tuple[str, str, probe.KeptDeploys, dict[str, forge.Forge]]:
+    """The GitHub project `maity` and a GitLab project `lab`, their readers by project (a
+    test may change them), and an empty book of kept deployments."""
+    flow.project(owner, "lab", repository={"url": LAB_URL})
+    with migrated.connect() as conn:
+        ids = {r.slug: r.id for r in conn.execute(select(t.project.c.id, t.project.c.slug))}
+    lab = forge.Forge(None, gitlab=SimpleNamespace(host="gitlab.example", url=LAB_URL))
+    readers = {ids["maity"]: forge.Forge("token"), ids["lab"]: lab}
     monkeypatch.setattr(forge.Forge, "for_project", lambda _self, p, **_: readers[p])
-    return worker
+    return ids["maity"], ids["lab"], probe.KeptDeploys(), readers
+
+
+def _held(kept: probe.KeptDeploys, project_id: str) -> list[int]:
+    return [d for d, _, _ in kept.of(project_id)]
 
 
 def test_kept_deployments_wait_for_a_silent_provider_and_the_others_are_read(
-    monkeypatch: pytest.MonkeyPatch,
+    owner: flow.Human, migrated: Engine, github: FakeGitHub, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    lab = forge.Forge(None, gitlab=SimpleNamespace(host="gitlab.example", url="x"))
-    worker = _keeping_worker(monkeypatch, {"prj-gh": forge.Forge("token"), "prj-lab": lab})
-    with worker._pending_lock:
-        for project_id, deployment_id in (("prj-gh", 1), ("prj-gh", 2), ("prj-lab", 3)):
-            worker._keep_deploy(("deploy", project_id, deployment_id), f"d-{deployment_id}")
+    gh, lab, kept, _ = _kept(owner, migrated, monkeypatch)
+    for project_id, deployment_id in ((gh, 1), (gh, 2), (lab, 3)):
+        kept.keep(project_id, deployment_id, f"d-{deployment_id}")
     read: list[int] = []
 
     def deploy(_e: Any, _fg: Any, project_id: str, deployment_id: int, _d: Any) -> bool:
         read.append(deployment_id)
-        if project_id == "prj-gh":
-            raise forge.ForgeUnavailableError("the forge did not answer: TimeoutError")
+        if project_id == gh:
+            raise forge.ForgeUnavailableError("timeout", unanswered=True)
         return True
 
     monkeypatch.setattr(probe, "announce_deploy", deploy)
-    worker._drain_deploys()
-    assert read == [1, 3], "GitHub's silence holds its second deployment back, GitLab is read"
-    assert {p: list(d) for p, d in worker._deploys.items()} == {"prj-gh": [1, 2]}
+    probe.merge_sweep(migrated, READER, None, kept, False)
+    assert sorted(read) == [1, 3], "GitHub's silence holds its second deployment back"
+    assert _held(kept, gh) == [1, 2] and _held(kept, lab) == []
     monkeypatch.setattr(probe, "announce_deploy", lambda *_a: True)  # GitHub answers again
-    worker._drain_deploys()
-    assert worker._deploys == {}, "read the next round, nothing lost"
+    probe.merge_sweep(migrated, READER, None, kept, False)
+    assert kept.projects() == [], "read the next round, nothing lost"
 
 
 def test_kept_deployments_of_a_slow_source_stop_at_its_share(
-    monkeypatch: pytest.MonkeyPatch,
+    owner: flow.Human, migrated: Engine, github: FakeGitHub, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    worker = _keeping_worker(monkeypatch, {"prj-gh": forge.Forge("token")})
-    with worker._pending_lock:
-        for deployment_id in (1, 2, 3):
-            worker._keep_deploy(("deploy", "prj-gh", deployment_id), None)
+    gh, _, kept, _ = _kept(owner, migrated, monkeypatch)
+    for deployment_id in (1, 2, 3):
+        kept.keep(gh, deployment_id, None)
     now = [0.0]
     monkeypatch.setattr(probe, "_monotonic", lambda: now[0])
 
@@ -1952,11 +1974,92 @@ def test_kept_deployments_of_a_slow_source_stop_at_its_share(
         return True
 
     monkeypatch.setattr(probe, "announce_deploy", slow)
-    worker._drain_deploys()
-    assert list(worker._deploys["prj-gh"]) == [3], "two read within the share, one kept"
-    worker.stopping.set()
-    worker._drain_deploys()
-    assert list(worker._deploys["prj-gh"]) == [3], "a stopping worker reads and drops none"
+    probe.merge_sweep(migrated, READER, None, kept, False)
+    assert _held(kept, gh) == [3], "two read within the share, one kept"
+    stop = threading.Event()
+    stop.set()
+    probe.merge_sweep(migrated, READER, stop, kept, False)
+    assert _held(kept, gh) == [3], "a stopping round reads and lets go of none"
+
+
+def test_kept_deployments_of_a_project_gone_are_let_go_and_the_others_read(
+    owner: flow.Human, migrated: Engine, github: FakeGitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A project deleted with deployments kept: they are let go, the round goes on with the
+    others, and a failure of one project's read keeps its deployment for the next round."""
+    gh, lab, kept, _ = _kept(owner, migrated, monkeypatch)
+    kept.keep("prj-deleted00", 1, None)
+    kept.keep(gh, 2, None)
+    kept.keep(lab, 3, None)
+
+    def deploy(_e: Any, _fg: Any, project_id: str, _d: int, _v: Any) -> bool:
+        if project_id == gh:
+            raise RuntimeError("the database did not answer")
+        return True
+
+    monkeypatch.setattr(probe, "announce_deploy", deploy)
+    probe.merge_sweep(migrated, READER, None, kept, False)
+    assert kept.projects() == [gh], "the gone project let go, GitLab read, GitHub kept"
+
+
+def test_a_choice_without_an_answer_keeps_the_deployments_for_the_next_round(
+    owner: flow.Human, migrated: Engine, github: FakeGitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    gh, _, kept, readers = _kept(owner, migrated, monkeypatch)
+    kept.keep(gh, 1, "d-1")
+    readers[gh] = forge.Forge(None, project_id=gh, choice_unanswered=True)
+    read: list[int] = []
+    monkeypatch.setattr(probe, "announce_deploy", lambda _e, _f, _p, d, _v: read.append(d))
+    probe.merge_sweep(migrated, READER, None, kept, False)
+    assert read == [] and _held(kept, gh) == [1], "nothing read, nothing let go"
+    readers[gh] = forge.Forge("token")  # the choice answers again
+    probe.merge_sweep(migrated, READER, None, kept, False)
+    assert read == [1] and kept.projects() == []
+
+
+def test_a_gitlab_deployment_is_read_when_the_choices_share_is_used(
+    owner: flow.Human, migrated: Engine, github: FakeGitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A slow GitHub choice uses the choices' share: the GitLab project's choice asks no forge,
+    so its kept deployment is read in the same round, whichever comes first."""
+    gh, lab, kept, readers = _kept(owner, migrated, monkeypatch)
+    now = [0.0]
+    monkeypatch.setattr(probe, "_monotonic", lambda: now[0])
+
+    def choice(_self: Any, project_id: str, **_: Any) -> forge.Forge:
+        if project_id == gh:
+            now[0] += probe.SOURCE_SECONDS + 1
+        return readers[project_id]
+
+    monkeypatch.setattr(forge.Forge, "for_project", choice)
+    monkeypatch.setattr(forge.Forge, "kept_for", lambda _self, _p: None)
+    read: list[str] = []
+    monkeypatch.setattr(probe, "announce_deploy", lambda _e, _f, p, _d, _v: read.append(p))
+    probe._turns.clear()
+    for _ in range(2):  # whichever project the round starts at
+        kept.keep(gh, 1, None)
+        kept.keep(lab, 2, None)
+        read.clear()
+        probe.merge_sweep(migrated, READER, None, kept, False)
+        assert lab in read, read
+
+
+def test_a_delivery_during_the_read_of_a_kept_deployment_keeps_it(
+    owner: flow.Human, migrated: Engine, github: FakeGitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A new delivery for a kept deployment while it is read: the read lets go of nothing,
+    so the later delivery's read comes in the next round."""
+    gh, _, kept, _ = _kept(owner, migrated, monkeypatch)
+    kept.keep(gh, 1, "d-1")
+
+    def deploy(_e: Any, _fg: Any, project_id: str, deployment_id: int, _d: Any) -> bool:
+        kept.keep(project_id, deployment_id, "d-2")  # the success delivery, meanwhile
+        return False  # the read saw no success yet
+
+    monkeypatch.setattr(probe, "announce_deploy", deploy)
+    probe.merge_sweep(migrated, READER, None, kept, False)
+    [(deployment_id, delivery, _)] = kept.of(gh)
+    assert (deployment_id, delivery) == (1, "d-1"), "kept, its first delivery with it"
 
 
 def test_a_project_left_without_a_choice_is_chosen_first_next_round(

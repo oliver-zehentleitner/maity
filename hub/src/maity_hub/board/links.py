@@ -505,6 +505,10 @@ def observe(engine: Engine, fg: forge.Forge, project_id: str) -> int:
             if r.forge == "github" and (r.repository or "").lower() == own
         ]
     fg = fg.for_project(project_id)  # the source that covers this project (§11.4)
+    if not fg.probes(project.repository_url):
+        # No source reads it now (none covers it, or the choice had no answer): nothing is
+        # asked, as for the probe's other reads; the links stay due.
+        return 0
     # A commit read that is refused (a spent budget) leaves the round's issue and pull
     # request links still read; the refusal goes to the caller after them.
     refused: forge.ForgeUnavailableError | None = None

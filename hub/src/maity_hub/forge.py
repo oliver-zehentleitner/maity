@@ -312,11 +312,16 @@ class ForgeUnavailableError(Exception):
         status: int | None = None,
         rate_limited: bool = False,
         retry_at: datetime | None = None,
+        unanswered: bool = False,
     ) -> None:
         super().__init__(message)
         self.status = status  # the forge's HTTP status, when it answered with one
         self.rate_limited = rate_limited  # a 403/429 that says "later", not "never"
         self.retry_at = retry_at  # when the source's budget is there again (§11.4)
+        # Set by a transport only: no answer came at all (no connection, a timeout, an answer
+        # cut short), the forge itself and not one grant or read. The probe's rounds read a
+        # provider as down only on this or a 5xx.
+        self.unanswered = unanswered
 
 
 class NotCoveredError(ForgeUnavailableError):
@@ -526,13 +531,15 @@ def bounded() -> Iterator[None]:
         if (
             deadline.expired or deadline.left() <= 0
         ):  # whatever the read made of it, it was the deadline
-            raise ForgeUnavailableError("the forge did not answer: timeout") from None
+            raise ForgeUnavailableError(
+                "the forge did not answer: timeout", unanswered=True
+            ) from None
         raise
     finally:
         timer.cancel()
         _held.deadline = None
     if deadline.expired:  # the body ended where the timer cut it
-        raise ForgeUnavailableError("the forge did not answer: timeout")
+        raise ForgeUnavailableError("the forge did not answer: timeout", unanswered=True)
 
 
 def read_bounded(response: Any, limit: int) -> bytes:
@@ -546,7 +553,9 @@ def read_bounded(response: Any, limit: int) -> bytes:
             # A read with a byte count returns nothing at the end of the stream, also
             # before the declared length: that is no answer, not a short one.
             if getattr(response, "length", None):
-                raise ForgeUnavailableError("the forge did not answer: IncompleteRead")
+                raise ForgeUnavailableError(
+                    "the forge did not answer: IncompleteRead", unanswered=True
+                )
             break
         out += chunk
     return bytes(out)
@@ -1012,7 +1021,9 @@ def request(
         # the request may carry a secret.
         if not noted and source is not None:
             _settled(source)
-        raise ForgeUnavailableError(f"the forge did not answer: {type(error).__name__}") from None
+        raise ForgeUnavailableError(
+            f"the forge did not answer: {type(error).__name__}", unanswered=True
+        ) from None
 
 
 # --- how check runs and commit statuses count ------------------------------------------------
@@ -1146,6 +1157,18 @@ def _state_of(found: Any) -> str | None:
 _REFUSED = {PRIVATE: "private_without_grant", NOT_FOUND: "no_grant", MOVED: "repository_moved"}
 
 
+def graphql_refusal(errors: Any) -> ForgeUnavailableError:
+    """A GraphQL answer (status 200) with `errors`, as the refusal it is: a rate limit
+    (`RATE_LIMITED`) says later, and is held as one; any other (`FORBIDDEN`,
+    `INSUFFICIENT_SCOPES`, a SAML enforcement, a type the hub does not know) refuses this
+    grant or this read, a `403` for the reader, never the forge not answering."""
+    listed = errors if isinstance(errors, list) else []
+    types = {e.get("type") for e in listed if isinstance(e, dict)}
+    if "RATE_LIMITED" in types:
+        return ForgeUnavailableError("the forge's GraphQL rate limit", 403, rate_limited=True)
+    return ForgeUnavailableError("the forge answered GraphQL with errors", 403)
+
+
 def _graphql_refused(found: Any) -> bool:
     """A GraphQL answer (status 200) that may be a refusal: no repository, or an error
     that is not a rate limit."""
@@ -1215,6 +1238,9 @@ class Forge:
     # Such a reader refuses every GitHub read (`refused` is `forge_not_github`) and holds no
     # token: GitLab's is asked for again before each of its requests.
     gitlab: Any = field(default=None, repr=False, compare=False)
+    # The choice of this project's source got no answer (`ForgeAccess.reader`): the reader
+    # reads without a token for now, which says nothing about the project's grants.
+    choice_unanswered: bool = False
 
     @property
     def via(self) -> str | None:
@@ -1445,7 +1471,7 @@ class Forge:
         ticket = _ticket()
         found = self._get(f"/repos/{repository}")
         if found is None:
-            raise ForgeUnavailableError("the repository is not visible to the forge token")
+            raise ForgeUnavailableError("the repository is not visible to the forge token", 404)
         state = _state_of(found)
         if state is not None:
             _observed(key, state, ticket)  # obsolete: this 404 is an answer, but none is kept
@@ -1767,7 +1793,7 @@ class Forge:
             errors = found.get("errors") or []
             if all(isinstance(e, dict) and e.get("type") == "NOT_FOUND" for e in errors):
                 return None
-            raise ForgeUnavailableError("the forge answered GraphQL with errors")
+            raise graphql_refusal(errors)
         if repo.get("usesCustomOpenGraphImage") is not True:
             return None
         url = repo.get("openGraphImageUrl")
@@ -1868,7 +1894,7 @@ class Forge:
             raise ForgeUnavailableError("the forge answered GraphQL with no object")
         errors = found.get("errors") or []
         if any(not isinstance(e, dict) or e.get("type") != "NOT_FOUND" for e in errors):
-            raise ForgeUnavailableError("the forge answered GraphQL with errors")
+            raise graphql_refusal(errors)
         repo = (found.get("data") or {}).get("repository") or {}
         answer: dict[int, dict[str, Any] | None] = {}
         for n in numbers:

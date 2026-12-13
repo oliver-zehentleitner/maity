@@ -973,7 +973,8 @@ def test_a_gitlab_deployment_the_queue_had_no_room_for_is_read_in_the_next_merge
     worker.report_stored("tsk-takes-the-room")
     worker.deploy_now(project_id(migrated), 11, UUID)
     assert ("deploy", project_id(migrated), 11) not in worker._pending
-    worker._drain_deploys()
+    probe.merge_sweep(migrated, worker.fg, None, worker.kept, False)  # its kept deployments
+    assert worker.kept.projects() == [], "read once, then let go"
     [item] = items(owner)
     assert item["payload"]["text"] == f"Deployed {SHA[:7]} to production"
     assert item["payload"]["origin"] == {"via": "webhook", "delivery": UUID}

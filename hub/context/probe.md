@@ -1651,20 +1651,32 @@ step under `_pending_lock`, so an ask that joins a waiting job always joins one 
 queue (first review of #2629: put outside the lock, a full queue could drop a job another ask
 had just joined).
 
-A deployment's job that finds the queue full is kept (`Worker._keep_deploy`: at most
+A deployment's job that finds the queue full is kept (`KeptDeploys` on the worker: at most
 `DEPLOYS_KEPT`, 16, per project and `DEPLOY_PROJECTS_KEPT`, 256, projects, the oldest going
-first with a log line) and read by the next merge round on this pod (`_drain_deploys`), through
-`announce_deploy` as its own job would, the grant asked before each request. No round reads a
-deployment otherwise, so one left out was lost for good (second review of #2629). The rounds
-that are due run before every job (`Worker._step`), not only when the queue is empty, so a
-steady stream of jobs never holds them off (same review), and not once the worker stops.
+first with a log line) and read by the merge round itself: `merge_sweep` takes the projects
+with kept deployments into its rows beside the ticker's, in the one rotated order, and after a
+project's scan reads its kept deployments through the same `_Sources` (`_read_kept`): the same
+choice with the project's URL (a repository off GitHub chosen without a forge), the same
+skips, shares and per-project failure handling. A kept deployment is let go only on an outcome
+that stands: read (announced or not a success), no source covering it, or the project gone
+(not in the round's rows, or deleted under the choice). Anything else keeps it: the choice
+without an answer (`Forge.choice_unanswered`), its source or provider out of the round, the
+hub stopping, a failure that is not the forge's (a database error). Each kept id carries a
+generation that a new delivery raises, so a read that began before it lets nothing go. The
+deployments were kept on this pod, so when another pod holds the merge round, this one runs
+`merge_sweep` for its kept deployments alone (`scan=False`). No round reads a deployment
+otherwise, so one left out was lost for good (second review of #2629). The rounds that are due
+run before every job (`Worker._step`), not only when the queue is empty, so a steady stream of
+jobs never holds them off (same review), and not once the worker stops.
 
-The kept deployments are read as a round reads (`_Sources`, round 2 of the reviews of #2629):
-a source that took its share, a spent budget and a provider that does not answer leave their
-deployments kept for the next merge round, and one is forgotten only on an outcome that stands
-(read, announced or not a success, or no source covering it); a stopping worker reads none and
-forgets none. Before, the drain read every kept deployment at once with no share and forgot all
-of them before reading. `announce_merges` takes the waiting deliveries
+Why inside the merge round (round 3 of the reviews of #2629, the lead's guidance): a drain of
+its own beside the rounds needed every rule of a round again (rotation, the choices' share,
+the URL for a choice without a forge, the guards against a project gone or a database error,
+the outcome handling) and missed one after the other. Read as one more piece of a project's
+merge work, a kept deployment takes all of them from the round. Rejected: putting it back on
+the queue as a job (jobs run outside the rounds' shares and skips, so a silent provider would
+cost a deadline per kept deployment, and the job's outcome would need its own handling).
+`announce_merges` takes the waiting deliveries
 (`waited`) beside the old `delivery` and `named_pr`. `stop` no longer waits for room: the
 thread also looks at `stopping` after each job.
 
@@ -1716,8 +1728,13 @@ project's reads); a share checked only after a project's whole callback (one pro
 links overran it).
 
 **Changed after round 2 of the reviews of #2629:** only a provider that does not answer at all
-(no status: no connection, a timeout, a body cut short) or answers a 5xx leaves out that
-provider's projects (`_provider_down`); a 4xx that is no rate limit (a 401, 403 or 404 of one
+or answers a 5xx leaves out that provider's projects (`_provider_down`). Since round 3 "not at
+all" is a positive sign the transports set (`ForgeUnavailableError.unanswered`: no connection,
+a timeout, an answer cut short; GitLab's when the host gave no answer), never inferred from a
+missing status, so a refusal raised without a status (no token, a GraphQL refusal before it
+had one, an answer of no shape) is one project's; GraphQL errors are a `403` refusal, or a
+rate limit for `RATE_LIMITED` (`forge.graphql_refusal`), and a repository a grant cannot see
+is a `404`; a 4xx that is no rate limit (a 401, 403 or 404 of one
 grant or one read) leaves out only that project, as a project no source covers. The choices
 start at another project each round (`_rotated(…, "choices")`), so a slow choice at the front
 does not take the share every round; once the share is used, a project whose repository is off

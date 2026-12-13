@@ -298,12 +298,12 @@ def test_a_deployment_the_queue_had_no_room_for_is_read_in_the_next_merge_round(
         pid = conn.execute(select(t.project.c.id)).scalar_one()
     worker.deploy_now(pid, 42, "d-1")
     assert worker.jobs.qsize() == 1 and ("deploy", pid, 42) not in worker._pending
-    worker._drain_deploys()
+    probe.merge_sweep(migrated, READER, None, worker.kept, False)  # its kept deployments
     with migrated.connect() as conn:
         row = conn.execute(select(t.event).where(t.event.c.kind == "ticker")).one()
     assert row.payload["text"] == "Deployed 1cddc4d to production"
     assert row.payload["origin"] == {"via": "webhook", "delivery": "d-1"}
-    assert worker._deploys == {}, "read once, then forgotten"
+    assert worker.kept.projects() == [], "read once, then let go"
 
 
 def test_a_deployment_the_forge_does_not_call_successful_writes_nothing(

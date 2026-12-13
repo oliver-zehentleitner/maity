@@ -727,6 +727,21 @@ def test_a_projects_many_links_stop_at_its_sources_share_and_go_on_next_round(
     assert fg.reads[2][1] == [left], "the link not read goes first"
 
 
+def test_links_of_a_project_without_a_source_now_ask_nothing(
+    owner: flow.Human, migrated: Engine
+) -> None:
+    """A reader without a token (the choice had no answer): the links read nothing, raise
+    nothing, and stay due for the next round."""
+    card = task(owner)
+    assert link(owner, card, kind="issue", forge_url=ISSUE).status_code in (200, 201)
+    with migrated.connect() as conn:
+        project_id = conn.execute(select(t.project.c.id)).scalar_one()
+    reader = forge.Forge(None, project_id=project_id, choice_unanswered=True)
+    assert probe.observe_links(migrated, reader, project_id) == 0
+    with migrated.connect() as conn:
+        assert conn.execute(select(t.card_link.c.observed)).scalar_one() is None
+
+
 def test_a_link_never_read_goes_before_commit_links_read_already(
     owner: flow.Human, migrated: Engine, monkeypatch: pytest.MonkeyPatch
 ) -> None:

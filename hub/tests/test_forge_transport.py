@@ -622,3 +622,58 @@ def test_a_poisoned_shared_row_that_cannot_be_rewritten_is_still_one_hold(
     later(forge.WAIT_UNKNOWN + 300)
     assert forge._take(APP.source) is None
     assert forge.source_retry_at(APP.source) is None
+
+
+@pytest.mark.parametrize(
+    ("answer", "unanswered", "status"),
+    [
+        (OSError("no route"), True, None),
+        (http.client.IncompleteRead(b"x", 10), True, None),
+        (502, False, 502),
+        (403, False, 403),
+    ],
+)
+def test_only_no_answer_at_all_is_marked_unanswered(
+    opener: FakeOpener, answer: Any, unanswered: bool, status: int | None
+) -> None:
+    """The transport says when nothing came back (no connection, a cut answer); an answer
+    with a status, a 5xx included, carries its status and is not 'unanswered'."""
+    opener.answers[f"{API}/repos/acme/widget"] = answer
+    with pytest.raises(forge.ForgeUnavailableError) as raised:
+        forge.Forge(INSTALLATION, granted="app", repository="acme/widget")._send(
+            "/repos/acme/widget"
+        )
+    assert (raised.value.unanswered, raised.value.status) == (unanswered, status)
+
+
+@pytest.mark.parametrize(
+    ("errors", "limited"),
+    [
+        ([{"type": "FORBIDDEN"}], False),
+        ([{"type": "INSUFFICIENT_SCOPES"}], False),
+        ([{"type": "SOMETHING_NEW"}], False),
+        (["not an object"], False),
+        ([{"type": "RATE_LIMITED"}], True),
+    ],
+)
+def test_a_graphql_error_is_a_refusal_of_the_read_or_a_rate_limit(
+    opener: FakeOpener, errors: list[Any], limited: bool
+) -> None:
+    """A GraphQL answer with errors is the forge's answer about this read: a 403 refusal, a
+    rate limit for RATE_LIMITED, never a forge that did not answer."""
+    opener.answers[f"{API}/graphql"] = {"data": None, "errors": errors}
+    opener.answers[f"{API}/repos/acme/widget"] = {"private": True, "full_name": "acme/widget"}
+    reader = forge.Forge(INSTALLATION, granted="app", repository="acme/widget")
+    with pytest.raises(forge.ForgeUnavailableError) as raised:
+        reader.items("acme/widget", [1])
+    assert raised.value.status == 403 and not raised.value.unanswered
+    assert raised.value.rate_limited is limited
+
+
+def test_a_repository_the_grant_cannot_see_is_a_404_refusal(opener: FakeOpener) -> None:
+    """A ref's 404, and the repository not there for the grant either: a 404 refusal of this
+    read, never a forge that did not answer."""
+    reader = forge.Forge(INSTALLATION, granted="app", repository="acme/widget")
+    with pytest.raises(forge.ForgeUnavailableError) as raised:
+        reader.branch("acme/widget", "gone")  # both 404s: the fake answers None by default
+    assert raised.value.status == 404 and not raised.value.unanswered

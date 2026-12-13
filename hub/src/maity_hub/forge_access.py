@@ -150,7 +150,9 @@ class ForgeAccess:
             # export such a link may have read from its cache meanwhile (review A2545 #5).
             organisation = any(link.organisation for link in facts.links)
             unanswered = errors.ORG_UNANSWERED if organisation else None
-            return forge.Forge(None, project_id=project_id, owner_reason=unanswered)
+            return forge.Forge(
+                None, project_id=project_id, owner_reason=unanswered, choice_unanswered=True
+            )
         if any(link.organisation for link in facts.links):
             chosen = dataclasses.replace(chosen, org_grants=True)
         with self._lock:
