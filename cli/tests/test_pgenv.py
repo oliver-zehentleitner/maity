@@ -4,6 +4,8 @@
 from __future__ import annotations
 
 import os
+import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -11,6 +13,7 @@ import pytest
 from conftest import posix
 from maity_runner import pgenv
 
+from maity import clonecheck
 from maity.runner import scratchop
 
 pytestmark = [
@@ -107,6 +110,49 @@ def test_values_set_before_are_cleared_when_none_is_given(
     _run(root, leaf)  # no MAITY_PLACEMENT: nothing is read
     (call,) = started
     assert pgenv.PASSWORD not in call["env"] and pgenv.PG_DIR not in call["env"]
+
+
+def _planted(tmp_path: Path) -> Path:
+    """A directory whose `maity` and `maity_runner` fail on import: the session's clone could
+    hold them. Under `-I` neither the working directory nor PYTHONPATH is searched."""
+    here = tmp_path / "clone"
+    for package in ("maity", "maity_runner"):
+        (here / package).mkdir(parents=True)
+        (here / package / "__init__.py").write_text("raise SystemExit('planted package loaded')\n")
+    return here
+
+
+@pytest.mark.parametrize("placed", ["plc-0003", "plc-0004", "", "plc-0003\n", "not an id", None])
+def test_run_as_the_runner_launches_it(tmp_path: Path, placed: str | None) -> None:
+    """Started the way adapters.pg_launch starts it (this interpreter, `-I -m
+    maity_runner.pgenv`), from a directory with planted packages and PYTHONPATH naming it: the
+    installed maity imports (clonecheck through scratchop) and only the own placement id gets
+    the cluster and its password; another, an empty or a malformed id, or none, gets neither."""
+    root, leaf, password = _holder(tmp_path)
+    here = _planted(tmp_path)
+    env = {k: v for k, v in os.environ.items() if k not in (pgenv.PASSWORD, pgenv.PG_DIR)}
+    env.pop(clonecheck.PLACEMENT_ENV, None)
+    env["PYTHONPATH"] = str(here)
+    if placed is not None:
+        env[clonecheck.PLACEMENT_ENV] = placed
+    show = 'printf "%s|%s" "${MAITY_PG_DIR-unset}" "${MAITY_PG_PASSWORD-unset}"'
+    argv = [sys.executable, "-I", "-m", "maity_runner.pgenv", str(root), str(leaf), "/s/pg",
+            "--", "sh", "-c", show]  # fmt: skip
+    done = subprocess.run(argv, cwd=here, env=env, capture_output=True, text=True, timeout=60,
+                          check=False)  # fmt: skip
+    assert done.returncode == 0, done.stderr
+    assert "planted" not in done.stderr
+    assert done.stdout == (f"/s/pg|{password}" if placed == "plc-0003" else "unset|unset")
+
+
+def test_run_as_the_runner_loads_clonecheck(tmp_path: Path) -> None:
+    """The import chain under `-I`: pgenv loads maity.clonecheck, the installed one."""
+    here = _planted(tmp_path)
+    probe = "import sys, maity_runner.pgenv; print(sys.modules['maity.clonecheck'].__file__)"
+    done = subprocess.run([sys.executable, "-I", "-c", probe], cwd=here,
+                          env={**os.environ, "PYTHONPATH": str(here)}, capture_output=True,
+                          text=True, timeout=60, check=True)  # fmt: skip
+    assert Path(done.stdout.strip()) == Path(clonecheck.__file__)
 
 
 def test_a_malformed_call_starts_nothing(started: list[dict[str, Any]]) -> None:
