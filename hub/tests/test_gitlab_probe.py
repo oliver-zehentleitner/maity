@@ -864,6 +864,76 @@ def test_the_cards_own_merged_merge_request_closes_it_under_auto(
     assert _card(owner, card_id)["status"] == "done"
 
 
+def test_the_holders_own_merged_merge_request_closes_the_card_under_holder(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine, lab: Lab
+) -> None:
+    _policy(owner, done_authority="holder", merged_closes="auto")
+    lab.mr(7, state="merged")
+    _, card_id = _reported(owner, make_client, lab)
+    probe.observe_report(migrated, reader(migrated), card_id)
+    [told] = _merges(migrated)
+    assert (told["closed"], told.get("blocked_by")) == (True, None)
+    assert _card(owner, card_id)["status"] == "done"
+
+
+def test_a_merged_merge_request_of_another_branch_closes_nothing(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine, lab: Lab
+) -> None:
+    _policy(owner, done_authority="holder", merged_closes="auto")
+    lab.mr(7, state="merged", branch="agent-c/elsewhere")
+    _, card_id = _reported(owner, make_client, lab)
+    probe.observe_report(migrated, reader(migrated), card_id)
+    [told] = _merges(migrated)
+    assert (told["closed"], told["blocked_by"]) == (False, ["head_ref"])
+    assert _card(owner, card_id)["status"] == "review"
+
+
+def test_a_merge_request_merged_before_the_current_claim_began_closes_nothing(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine, lab: Lab
+) -> None:
+    _policy(owner, done_authority="holder", merged_closes="auto")
+    lab.mr(7, state="merged")  # merged an hour from now
+    _, card_id = _reported(owner, make_client, lab)
+    with migrated.begin() as conn:  # the claim the card is held under now began later
+        conn.execute(
+            update(t.card)
+            .where(t.card.c.id == card_id)
+            .values(claim_since=clock.now() + timedelta(hours=2))
+        )
+    probe.observe_report(migrated, reader(migrated), card_id)
+    [told] = _merges(migrated)
+    assert (told["closed"], told["blocked_by"]) == (False, ["merged_before_claim"])
+    assert _card(owner, card_id)["status"] == "review"
+
+
+def test_a_merged_merge_request_whose_head_is_not_the_reported_head_closes_nothing(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine, lab: Lab
+) -> None:
+    _policy(owner, done_authority="holder", merged_closes="auto")
+    lab.mr(7, state="merged")  # its head is SHA, as the report's `pr.head`
+    _, card_id = _reported(owner, make_client, lab, head=OTHER, remote_head=OTHER)
+    probe.observe_report(migrated, reader(migrated), card_id)
+    assert _card(owner, card_id)["report"]["mismatch"] is False
+    [told] = _merges(migrated)
+    assert (told["closed"], told["blocked_by"]) == (False, ["reported_head"])
+    assert _card(owner, card_id)["status"] == "review"
+
+
+def test_a_merge_request_that_closed_another_card_closes_no_second_one(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine, lab: Lab
+) -> None:
+    _policy(owner, done_authority="admin", merged_closes="auto")
+    lab.mr(7, state="merged")
+    _, first = _reported(owner, make_client, lab)
+    probe.observe_report(migrated, reader(migrated), first)
+    _, second = _reported(owner, make_client, lab)  # the description names the second now
+    probe.observe_report(migrated, reader(migrated), second)
+    told = {m["task"]: m for m in _merges(migrated)}
+    assert told[first]["closed"] is True
+    assert (told[second]["closed"], told[second]["blocked_by"]) == (False, ["pull_request_shared"])
+    assert _card(owner, second)["status"] == "review"
+
+
 @pytest.mark.parametrize("fork_path", [{"id": 99, "path_with_namespace": "someone/widget"}, None])
 def test_a_forks_merged_merge_request_closes_nothing(
     owner: flow.Human,

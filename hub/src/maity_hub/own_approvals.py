@@ -61,7 +61,7 @@ def outside_agent(conn: Connection, project: Any, agent_id: str) -> bool:
         return True
     # An owner whose account is suspended or deleted makes no agent the project's own (the
     # lead's ruling of 2026-11-23): its agent's work is gated, failing closed.
-    return not agent_owners.owner_is_member(conn, project.id, str(owner)) or not _live_account(
+    return not agent_owners.owner_is_member(conn, project.id, str(owner)) or not live_account(
         conn, str(owner)
     )
 
@@ -95,9 +95,10 @@ def _excluded_owners(conn: Connection, card: Any) -> set[str]:
     return set(agent_owners.owners_of(conn, agents).values())
 
 
-def _live_account(conn: Connection, human_id: str) -> bool:
+def live_account(conn: Connection, human_id: str) -> bool:
     """An active account, neither suspended nor deleted: only such a human approves, or makes
-    its agents the project's own (the lead's ruling of 2026-11-23)."""
+    its agents the project's own (the lead's ruling of 2026-11-23), or holds a card a merge
+    may close (`merged._holder_may_close`)."""
     row = conn.execute(
         select(t.human.c.account_status, t.human.c.suspended_at, t.human.c.deleted_at).where(
             t.human.c.id == human_id
@@ -128,14 +129,14 @@ def signer_when_posted(conn: Connection, project: Any, row: Any, bridged: bool) 
     ):
         return False
     if kind == "human":
-        return _live_account(conn, str(row.human_id))
+        return live_account(conn, str(row.human_id))
     if row.trust == scopes.OUTSIDE or row.joined_outside:
         return False
     owner = agent_owners.owner_of(conn, row.agent_id)
     return (
         owner is not None
         and agent_owners.owner_is_member(conn, project.id, str(owner))
-        and _live_account(conn, str(owner))
+        and live_account(conn, str(owner))
     )
 
 
@@ -151,7 +152,7 @@ def _human_of_the_project(conn: Connection, project: Any, human_id: str) -> bool
             t.membership.c.isolated_since.is_(None),
         )
     ).first()
-    if row is None or not _live_account(conn, human_id):
+    if row is None or not live_account(conn, human_id):
         return False
     return row.trust == "owner" or any(
         scopes.has_scope(row.trust, row.role_base, "human", scope) for scope in SIGNING_SCOPES
@@ -190,7 +191,7 @@ def _own_agent(conn: Connection, project: Any, agent_id: str, excluded: set[str]
             t.membership.c.active.is_(True),
         )
     ).first()
-    if owner_row is None or not _live_account(conn, str(owner)):
+    if owner_row is None or not live_account(conn, str(owner)):
         return False
     if setting == "owners":
         return bool(owner_row.trust == "owner")

@@ -535,6 +535,26 @@
     "en": "5479a39e9f32ab9d",
     "text": "d18cd3800212a34f"
   },
+  "oauth.cancelled": {
+    "en": "94ef904d39ce8871",
+    "text": "3017b789432f528b"
+  },
+  "oauth.dead": {
+    "en": "ed9f2b4aa1a0d252",
+    "text": "45966dd99ab268d3"
+  },
+  "oauth.no_account": {
+    "en": "469043dde163e106",
+    "text": "c65533ae7c3759d1"
+  },
+  "oauth.no_address": {
+    "en": "d41eee0a5024b531",
+    "text": "02be592e03fcadb2"
+  },
+  "oauth.unavailable": {
+    "en": "00cea93e0ff9ac9e",
+    "text": "100a607db0dc8ef6"
+  },
   "password_reset.mail": {
     "en": "f093462bbd3fa2bf",
     "text": "f58484435db2afb8"
