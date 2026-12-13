@@ -10,6 +10,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import Connection, and_, insert, or_, select, update
 
 from maity_hub import (
+    agent_owners,
     allowed_projects,
     avatars,
     chat_access,
@@ -389,7 +390,5 @@ def delete_profile(
     chat_access.forget_agent(conn, agent_id)  # out of every allow and deny entry (§9.6)
     from maity_hub import chat_request
 
-    owner = conn.execute(
-        select(t.agent_profile.c.owner_id).where(t.agent_profile.c.id == agent_id)
-    ).scalar_one()
+    owner = agent_owners.require_owner(conn, agent_id)
     chat_request.sync(conn, owner)  # out of its owner's open requests, withdrawn when empty

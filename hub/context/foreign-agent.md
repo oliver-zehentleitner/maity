@@ -207,8 +207,25 @@ Rejected: one "the human itself" form for both. Folding the prefix rule into the
 the moderation's answer for an id that is neither a human's nor an agent's. Rejected: a new leaf
 module for the six forms with re-export names in `agent_owners`. The lead kept the home and
 ruled out shims. A module whose module-level import of `agent_owners` would cycle imports it
-inside the function, with a one-line comment naming the cycle: in that card's first pull request
-only `placements` (`deps` → `runner_revoke` → `placements` → `agent_owners` → `public_projects`
-→ … → `deps`, which fails when `deps` is imported first). `access`, `views`, `availability`,
-`avatars` and `commitment` are expected to need the same in the second. Each moved module is
-imported first in a fresh interpreter by `test_agent_owner_readers.py`.
+inside the function, with a one-line comment naming the cycle: `placements` (`deps` →
+`runner_revoke` → `placements` → `agent_owners` → `public_projects` → … → `deps`), and since the
+card's second pull request `access`, `views`, `availability`, `avatars`, `commitment`,
+`instances` and `maintenance` (each reached from `agent_owners`' own imports: `isolation` →
+`takeovers` → `access`, `group_chats` → … → `views`, which imports `availability`, `avatars`
+and `commitment`, `commitment` → `instances`, and `worker_runs` → `maintenance`). Each moved
+module is imported first in a fresh interpreter by `test_agent_owner_readers.py`.
+
+**The card is complete (its second pull request).** Every read of an agent's owner by its id,
+single or batch, goes through these forms, each site keeping its answer: a strict one
+(`scalar_one`) on `require_owner`, any other on `owner_of` or `owners_of`, with the caller's
+own `[x]`, `.get(x)` and None checks unchanged. A batch that could pass 500 ids is read in
+chunks of 500, one statement per chunk, under the engines' bind-parameter limits. These stay
+inline, by the lead's decision or because a form would change their answer or their statements:
+- the owner as one column of a wider read, or a join from a membership or a bridge: `views`
+  (`_owners_of`, `_standing_of`'s membership read), `takeovers._same_owner`'s parties,
+  `bridges` (the served member's owner), `placements.profile_owner_of` (one inner join, strict
+  for a human's membership);
+- a read with its own filter or lock: `avatars.is_public` and `chat_access` (`deleted_at IS
+  NULL`, the latter `FOR UPDATE`), `limits` (a count over live profiles);
+- `placements.profile_owner`, the placement rule with its `created_by` fall-back, whose inner
+  read is `require_owner`.

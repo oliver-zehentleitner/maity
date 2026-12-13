@@ -18,6 +18,7 @@ from starlette.concurrency import run_in_threadpool
 
 from maity_hub import (
     CLI_VERSION,
+    agent_owners,
     attachment_store,
     attachments,
     card_watches,
@@ -666,9 +667,7 @@ def chat_parties(conn: Connection, mine: Any, agent_id: str) -> tuple[Any, Any]:
     agent = member_row(conn, mine.project.id, agent_id)
     if agent.agent_id is None:
         raise not_found()
-    owner_id = conn.execute(
-        select(t.agent_profile.c.owner_id).where(t.agent_profile.c.id == agent.agent_id)
-    ).scalar_one()
+    owner_id = agent_owners.require_owner(conn, agent.agent_id)
     try:
         human = member_row(conn, mine.project.id, owner_id)
     except ApiError:

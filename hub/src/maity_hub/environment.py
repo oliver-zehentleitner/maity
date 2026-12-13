@@ -18,7 +18,7 @@ from datetime import timedelta
 
 from sqlalchemy import Connection, and_, insert, or_, select, update
 
-from maity_hub import clock
+from maity_hub import agent_owners, clock
 from maity_hub import tables as t
 from maity_hub.scopes import has_scope
 
@@ -167,13 +167,7 @@ def _announce(conn: Connection, project_id: str, pair: tuple[int, int], level: s
     ids = principal_ids(conn, pair)
     members = conn.execute(select(t.membership).where(t.membership.c.id.in_(pair))).all()
     agent_ids = [m.agent_id for m in members if m.agent_id is not None]
-    owners = set(
-        conn.execute(
-            select(t.agent_profile.c.owner_id).where(t.agent_profile.c.id.in_(agent_ids))
-        ).scalars()
-        if agent_ids
-        else ()
-    )
+    owners = set(agent_owners.owners_of(conn, agent_ids).values())
     owners |= {m.human_id for m in members if m.human_id is not None}
     admins = (
         row.human_id

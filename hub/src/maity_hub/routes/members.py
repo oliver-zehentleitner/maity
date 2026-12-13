@@ -368,9 +368,7 @@ def _owner_from_outside(conn: Connection, row: Any, caller: Caller) -> bool:
         return False
     if caller.kind != "human" or caller.bridge is not None or caller.human_id is None:
         return False
-    owner = conn.execute(
-        select(t.agent_profile.c.owner_id).where(t.agent_profile.c.id == row.agent_id)
-    ).scalar()
+    owner = agent_owners.owner_of(conn, row.agent_id)
     return owner is not None and owner == caller.human_id
 
 
@@ -1333,9 +1331,7 @@ def _owner_sets_role(
         raise refused from None
     if mine.may("members:admin"):
         return None  # the admin's own path, with its checks and answer
-    owner_id = conn.execute(
-        select(t.agent_profile.c.owner_id).where(t.agent_profile.c.id == target.agent_id)
-    ).scalar()
+    owner_id = agent_owners.owner_of(conn, target.agent_id)
     if not subagents.may_configure(mine, target, owner_id):
         raise refused
     from maity_hub.routes import joins  # the join rules live with the joins
@@ -1562,9 +1558,7 @@ def _subagents(
             raise not_found()
     if target.agent_id is None:
         raise invalid({"subagents": "agents_only"}, "an agent's setting")
-    owner_id = conn.execute(
-        select(t.agent_profile.c.owner_id).where(t.agent_profile.c.id == target.agent_id)
-    ).scalar()
+    owner_id = agent_owners.owner_of(conn, target.agent_id)
     if not subagents.may_configure(mine, target, owner_id):
         raise refused
     # A language sent is checked even where the instruction goes off and keeps none.
@@ -2023,10 +2017,7 @@ def _manages_credentials(conn: Connection, mine: Membership, target: Any) -> boo
     if mine.may("credentials:admin"):
         return True
     if mine.kind == "human" and target.agent_id is not None:
-        owner = conn.execute(
-            select(t.agent_profile.c.owner_id).where(t.agent_profile.c.id == target.agent_id)
-        ).scalar()
-        return bool(owner == mine.principal_id)
+        return bool(agent_owners.owner_of(conn, target.agent_id) == mine.principal_id)
     return False
 
 

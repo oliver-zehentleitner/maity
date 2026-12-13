@@ -17,18 +17,24 @@ from sqlalchemy import Engine, update
 from sqlalchemy.exc import NoResultFound
 
 from maity_hub import (
+    access,
     agent_owners,
+    availability,
     chat_request,
     chat_rules,
     clock,
+    commitment,
+    group_chats,
+    instances,
     moderation,
     placements,
     reports,
     takeovers,
 )
 from maity_hub import tables as t
+from maity_hub.jourfixe import rounds
 from maity_hub.routes import placements as placement_routes
-from maity_hub.routes import project_limits
+from maity_hub.routes import project_limits, requests
 from tests import factory
 from tests.statements import count_statements
 
@@ -304,10 +310,95 @@ def test_the_chat_gate_and_moderation_keep_their_missing_profile_answers(
         assert moderation.account_of(conn, by_org) is None
 
 
-# The modules this card moved onto `agent_owners` with a module-level import, and `deps`, the
-# first import that cycled while `placements` had one too (hence its import in the function).
-# Each is imported first in a fresh interpreter, so a cycle that only one order trips shows.
+# --- the remaining reads moved onto the forms keep their answer (tsk-9tj3p6ca30m6, 2 of 2) -----
+
+
+def test_the_remaining_strict_reads_still_raise_no_result_found(
+    migrated: Engine, world: World
+) -> None:
+    """The strict reads now on `require_owner` raise for an agent id that names no profile,
+    as their `scalar_one()` did: `availability._owner_member`, `instances.max_instances_limit`,
+    `routes/requests` `_refuse_outside_ask`, `file_personal` and `file_hub_notice`. Each read
+    comes first, so nothing else is needed of the arguments."""
+    unknown = SimpleNamespace(agent_id=UNKNOWN, project_id=world.project_id, max_instances=None)
+    nothing = cast(Any, None)
+    with migrated.connect() as conn:
+        live = SimpleNamespace(agent_id=world.live, project_id=world.project_id)
+        assert availability._owner_member(conn, live) == world.owner
+        with pytest.raises(NoResultFound):
+            availability._owner_member(conn, unknown)
+        with pytest.raises(NoResultFound):
+            instances.max_instances_limit(conn, unknown)
+        with pytest.raises(NoResultFound):
+            requests._refuse_outside_ask(conn, cast(Any, SimpleNamespace(row=unknown)), nothing)
+        with pytest.raises(NoResultFound):
+            requests.file_personal(conn, nothing, nothing, UNKNOWN, "info", "title", "summary")
+        with pytest.raises(NoResultFound):
+            requests.file_hub_notice(conn, world.project_id, None, UNKNOWN, "title", "summary")
+
+
+def test_the_remaining_reads_keep_their_answer_for_an_unknown_agent(
+    migrated: Engine, world: World
+) -> None:
+    """An id from user input that names no profile: `access.owns_agent` and
+    `instances.owns_agent` say no; `commitment.audience` names the admins alone;
+    `routes/placements._lock_named_profile` reads once and takes no lock. The batch reads
+    leave it out as before: `group_chats.observers` indexes its owners (`KeyError`), the jour
+    fixe circle reads it as nobody's (`.get`), with no statement for no agents."""
+    human = cast(Any, SimpleNamespace(kind="human", human_id=world.owner, principal_id=world.owner))
+    with migrated.connect() as conn:
+        agent_owners.owner_of(conn, world.live)  # the transaction's own BEGIN, not counted
+        assert access.owns_agent(conn, human, world.live)
+        assert not access.owns_agent(conn, human, UNKNOWN)
+        assert instances.owns_agent(conn, human, world.live_row)
+        assert not instances.owns_agent(conn, human, world.unknown_row)
+        assert commitment.audience(conn, world.project_id, world.live) == [
+            f"member:{world.owner}",
+            "trust:admin",
+        ]
+        assert commitment.audience(conn, world.project_id, UNKNOWN) == ["trust:admin"]
+        lock = partial(placement_routes._lock_named_profile, conn, human)
+        unknown_body = cast(Any, SimpleNamespace(agent=SimpleNamespace(id=UNKNOWN, handle=None)))
+        live_body = cast(Any, SimpleNamespace(agent=SimpleNamespace(id=world.live, handle=None)))
+        assert count_statements(migrated, partial(lock, unknown_body)) == 1
+        assert count_statements(migrated, partial(lock, live_body)) == 2
+        stay = SimpleNamespace(agent_id=UNKNOWN, trust="member", human_id=None)
+        with pytest.raises(KeyError):
+            group_chats.observers(conn, [stay])
+        circle = SimpleNamespace(circle="owner", circle_owner=world.owner)
+        members = [
+            SimpleNamespace(id=1, agent_id=None, human_id=world.owner),
+            SimpleNamespace(id=2, agent_id=world.live, human_id=None),
+            SimpleNamespace(id=3, agent_id=UNKNOWN, human_id=None),
+            SimpleNamespace(id=4, agent_id=world.outside, human_id=None),
+        ]
+        assert rounds._in_circle(conn, circle, members) == {1, 2}
+        humans_only = [members[0]]
+        assert count_statements(migrated, lambda: rounds._in_circle(conn, circle, humans_only)) == 0
+
+
+# The modules this card moved onto `agent_owners`, and `deps`, the first import that cycled
+# while `placements` had a module-level import too (hence its import in the function, as in
+# `access` and `views`). Each is imported first in a fresh interpreter, so a cycle that only one
+# order trips shows.
 TOP_LEVEL_IMPORTERS = (
+    "maity_hub.access",
+    "maity_hub.availability",
+    "maity_hub.avatars",
+    "maity_hub.commitment",
+    "maity_hub.conversation_list",
+    "maity_hub.environment",
+    "maity_hub.group_chats",
+    "maity_hub.instances",
+    "maity_hub.jourfixe.rounds",
+    "maity_hub.maintenance",
+    "maity_hub.merged",
+    "maity_hub.not_listening",
+    "maity_hub.views",
+    "maity_hub.routes.agents",
+    "maity_hub.routes.events",
+    "maity_hub.routes.members",
+    "maity_hub.routes.requests",
     "maity_hub.chat_gate",
     "maity_hub.chat_request",
     "maity_hub.chat_rules",
