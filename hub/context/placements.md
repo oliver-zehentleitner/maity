@@ -276,8 +276,10 @@ every call, and the credential is the row each call already writes first.
 **Source:** the clean-up survey of the card tsk-wgg2t8ngx9xg and its review; `test_runner_revoke.py`
 **Revisit when:** a runner credential gets its own check of a due revocation, or `revoke_due_at` moves to a table both kinds share
 
-`runner_revoke.due(row)` is called with an agent credential's row (`revoke_agent`'s path) and with a
-runner credential's row (`auth/caller.py`, on every call a runner makes). Only the first has the
+`runner_revoke.due(row)` is called with agent credential rows (`auth/caller.py`, `revoke_due`,
+`not_listening.py`, `bridges.py`, `review_wake.py`, `merged.py`, and `views.py` for the credential
+list and counts) and with a runner credential's row (`auth/caller.py`, on every call a runner
+makes); `revoke_agent` itself never calls it. Only the first has the
 column `revoke_due_at`, so `getattr(row, "revoke_due_at", None)` is not a fallback for an old schema
 and is not dead defensive code; it is the one way the two callers share the check.
 

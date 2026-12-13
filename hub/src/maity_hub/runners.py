@@ -14,7 +14,7 @@ import fnmatch
 from collections.abc import Callable
 from typing import Any
 
-from sqlalchemy import Connection, func, insert, or_, select, update
+from sqlalchemy import Connection, insert, or_, select, update
 
 from maity_hub import clock, events, listening, namespace
 from maity_hub import tables as t
@@ -451,6 +451,8 @@ def enrollment_view(conn: Connection, row: Any) -> dict[str, Any]:
 def attachment_view(
     conn: Connection, row: Any, viewer_id: str | None, *, capabilities: bool = True
 ) -> dict[str, Any]:
+    from maity_hub.placements import active_count  # placements imports this module
+
     runner = conn.execute(select(t.runner).where(t.runner.c.id == row.runner_id)).one()
     slug = namespace.name_of(conn, row.project_id)
     if viewer_id != runner.owner_id and not owner_is_member(conn, row.project_id, runner.owner_id):
@@ -462,13 +464,7 @@ def attachment_view(
         "attached_by": row.attached_by,
         "attached_at": ts(row.attached_at),
         "detached_at": ts(row.detached_at),
-        "active_placements": conn.execute(
-            select(func.count()).where(
-                t.placement.c.project_id == row.project_id,
-                t.placement.c.runner_id == row.runner_id,
-                t.placement.c.active.is_(True),
-            )
-        ).scalar_one(),
+        "active_placements": active_count(conn, row.project_id, row.runner_id),
     }
 
 

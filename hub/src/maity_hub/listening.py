@@ -37,7 +37,7 @@ from sqlalchemy.dialects import postgresql
 
 from maity_hub import tables as t
 from maity_hub import write_guard
-from maity_hub.db import insert_ignoring_duplicates
+from maity_hub.db import DB_NOW, insert_ignoring_duplicates
 
 log = logging.getLogger(__name__)
 
@@ -47,9 +47,6 @@ STALE = timedelta(seconds=45)  # three heartbeats missed: the pod is gone
 # Every moment of the registry is the database's (c47w at #903): pods whose clocks differ by
 # more than a heartbeat would otherwise count each other as gone.
 _STALE_SQL: ColumnElement[Any] = literal_column(f"interval '{int(STALE.total_seconds())} seconds'")
-# The columns hold UTC without a zone (`UtcDateTime`): the database's `now()` compared with them
-# must be taken in UTC, or a server not on UTC shifts it by its offset.
-_DB_NOW: ColumnElement[Any] = func.timezone("UTC", func.now())
 
 _open: dict[str, int] = {}  # this process's open waits per key
 _rows: dict[str, str] = {}  # this process's waits as they should stand in `long_poll`
@@ -78,7 +75,7 @@ def which(keys: Iterable[str], conn: Connection | None = None) -> set[str]:
     query = (
         select(w.listening_key)
         .join(t.hub_pod, p.pod == w.pod)
-        .where(w.listening_key.in_(rest), p.seen_at > _DB_NOW - _STALE_SQL)
+        .where(w.listening_key.in_(rest), p.seen_at > DB_NOW - _STALE_SQL)
         .distinct()
     )
     if conn is not None:
@@ -272,7 +269,7 @@ def _apply(engine: Engine, kind: str, wait_id: str, key: str) -> None:
         if kind == "open":
             conn.execute(
                 insert_ignoring_duplicates(conn, t.long_poll).values(
-                    wait_id=wait_id, listening_key=key, pod=POD, opened_at=_DB_NOW
+                    wait_id=wait_id, listening_key=key, pod=POD, opened_at=DB_NOW
                 )
             )
         else:
@@ -286,8 +283,8 @@ def _heartbeat(engine: Engine) -> None:
     w, p = t.long_poll.c, t.hub_pod.c
     with engine.begin() as conn:
         write_guard.exempt(conn)  # the registry is no write of an account
-        # `now()` itself, aware, not `_DB_NOW`: bound back into `UtcDateTime` it is turned into
-        # UTC once; `_DB_NOW` is already UTC without a zone and is for comparisons in SQL.
+        # `now()` itself, aware, not `DB_NOW`: bound back into `UtcDateTime` it is turned into
+        # UTC once; `DB_NOW` is already UTC without a zone and is for comparisons in SQL.
         now = conn.execute(select(func.now())).scalar_one()
         statement = postgresql.insert(t.hub_pod).values(pod=POD, seen_at=now)
         conn.execute(statement.on_conflict_do_update(index_elements=["pod"], set_={"seen_at": now}))

@@ -27,6 +27,7 @@ from alembic.runtime.migration import MigrationContext
 from alembic.script import ScriptDirectory
 from sqlalchemy import (
     URL,
+    ColumnElement,
     Connection,
     Engine,
     Insert,
@@ -63,6 +64,11 @@ metadata = MetaData(
         "pk": "pk_%(table_name)s",
     }
 )
+
+# The database's clock, for comparisons in SQL (the long-poll registry, the workers' claims).
+# The columns hold UTC without a zone (`UtcDateTime`): the database's `now()` compared with them
+# must be taken in UTC, or a server not on UTC shifts it by its offset.
+DB_NOW: ColumnElement[Any] = func.timezone("UTC", func.now())
 
 
 CONNECT_TIMEOUT_SECONDS = 5

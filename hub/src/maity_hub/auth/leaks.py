@@ -18,7 +18,12 @@ from maity_hub import runners as runner_rows
 from maity_hub import tables as t
 from maity_hub.auth import credentials, verifiers
 from maity_hub.auth.caller import is_runner_credential
-from maity_hub.auth.revocation import projects_of, revoke, revoke_runner_credential
+from maity_hub.auth.revocation import (
+    projects_of,
+    revoke,
+    revoke_runner_credential,
+    tell_revoked,
+)
 from maity_hub.events import emit, lock_projects
 
 REASON = "leaked_in_payload"
@@ -111,23 +116,16 @@ def revoke_leaked(conn: Connection, found: list[credentials.Presented]) -> list[
             revoked.append(row.id)
         if row.detached_at is not None:
             continue
-        payload = {"credential_id": row.id, "reason": REASON}
-        subject = ("credential", row.id)
-        emit(
-            conn,
-            row.project_id,
-            "credential_revoked",
-            [f"member:{row.agent_id}", "trust:owner"],
-            payload,
-            subject=subject,
-        )
+        # Not `revoke_and_tell`: told per attachment row, each followed by its
+        # `credential_in_payload`, and told even when a concurrent revocation won.
+        tell_revoked(conn, row.project_id, row.agent_id, row.id, REASON, None)
         emit(
             conn,
             row.project_id,
             "credential_in_payload",
             [f"member:{row.owner_id}", "trust:owner", "trust:admin"],
             {"credential_id": row.id},
-            subject=subject,
+            subject=("credential", row.id),
         )
     return revoked
 
