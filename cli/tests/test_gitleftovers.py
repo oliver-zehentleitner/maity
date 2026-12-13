@@ -18,6 +18,10 @@ pytestmark = pytest.mark.skipif(not gitleftovers.supported(), reason="POSIX dir_
 NOTHING: dict[str, Any] = {"removed": [], "kept": [], "skipped": None}
 
 
+def kept_only(path: str, why: str) -> dict[str, Any]:
+    return {**NOTHING, "kept": [{"path": path, "why": why, "size": None}]}
+
+
 def clone(under: Path, *path: str) -> Path:
     repo = under.joinpath(*(path or ("proj", "clone")))
     repo.parent.mkdir(parents=True, exist_ok=True)
@@ -147,35 +151,64 @@ def test_a_trailing_slash_does_not_follow_a_link(tmp_path: Path) -> None:
     assert (real / ".git" / "gc.pid").exists()
 
 
-def test_an_entry_changed_between_the_two_reads_is_kept(
+def test_an_empty_lock_that_gains_content_after_the_first_read_is_kept(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The entry is read again just before it is unlinked: an empty lock that gained content,
-    or was swapped for another file, between the two reads is kept as `changed`."""
+    """An empty lock that a git writes to right after the first read is kept as `changed`."""
     repo = clone(tmp_path)
     git = repo / ".git"
     (git / "HEAD.lock").write_bytes(b"")
-    (git / "index.lock").write_bytes(b"")
     real = gitleftovers._lstat
     seen: dict[str, int] = {}
 
-    def swapping(name: str, *, dir_fd: int) -> Any:
+    def writing(name: str, *, dir_fd: int) -> Any:
         seen[name] = seen.get(name, 0) + 1
         first = real(name, dir_fd=dir_fd)
         if seen[name] == 1 and name == "HEAD.lock":
             (git / "HEAD.lock").write_text("written meanwhile")  # same file, new content
-        if seen[name] == 1 and name == "index.lock":
-            (git / "index.lock").unlink()
-            (git / "index.lock").write_bytes(b"")  # another, empty file in its place
         return first
 
-    monkeypatch.setattr(gitleftovers, "_lstat", swapping)
+    monkeypatch.setattr(gitleftovers, "_lstat", writing)
     answer = gitleftovers.clear(str(tmp_path), str(repo))
-    kept = {item["path"]: item["why"] for item in answer["kept"]}
-    assert kept == {".git/HEAD.lock": "changed", ".git/index.lock": "changed"}
-    assert answer["removed"] == []
+    assert answer == kept_only(".git/HEAD.lock", "changed")
     assert (git / "HEAD.lock").read_text() == "written meanwhile"
+
+
+def test_a_swap_after_the_first_read_is_kept_even_when_every_lstat_matches(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A live git deletes and recreates its empty `index.lock` right after the guard judged the
+    old one. On ext4 the new file gets the freed inode number and the same coarse mtime, so
+    every lstat field matches (tsk-r5gcf0bfn7ye). Here every lstat is forced to answer the
+    first one, so the case is the same on every file system and in every run: the new file
+    is kept as `changed`, never unlinked. The old file is held open across the swap, so the
+    new one cannot get its inode number back (what the guard's own descriptor does later)."""
+    repo = clone(tmp_path)
+    git = repo / ".git"
+    (git / "index.lock").write_bytes(b"")
+    real = gitleftovers._lstat
+    first: list[os.stat_result] = []
+    held: list[int] = []
+
+    def swapping(name: str, *, dir_fd: int) -> Any:
+        if name != "index.lock":
+            return real(name, dir_fd=dir_fd)
+        if not first:
+            first.append(real(name, dir_fd=dir_fd))
+            held.append(os.open(git / "index.lock", os.O_RDONLY))
+            (git / "index.lock").unlink()
+            (git / "index.lock").write_bytes(b"")  # the live git's new, empty lock
+        return first[0]
+
+    monkeypatch.setattr(gitleftovers, "_lstat", swapping)
+    try:
+        answer = gitleftovers.clear(str(tmp_path), str(repo))
+    finally:
+        for fd in held:
+            os.close(fd)
+    assert answer == kept_only(".git/index.lock", "changed")
     assert (git / "index.lock").exists()
+    assert (git / "index.lock").stat().st_ino != first[0].st_ino
 
 
 def test_a_clean_clone_answers_nothing(tmp_path: Path) -> None:
