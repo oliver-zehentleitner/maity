@@ -132,15 +132,9 @@ class ForgeAccess:
         and nothing is kept."""
         facts = self._facts(project_id)
         key = facts.key(base)
-        with self._lock:
-            kept = self._chosen.get(project_id)
-        if (
-            kept is not None
-            and kept[1] == key
-            and time.monotonic() - kept[0] < KEEP_SECONDS
-            and (kept[3] is None or clock.now() < kept[3])
-        ):
-            return kept[2]
+        kept = self._kept(project_id, key)
+        if kept is not None:
+            return kept
         try:
             # Omit spend when unused so a 3-argument patch of `_choose` keeps working.
             chosen, until = (
@@ -164,6 +158,23 @@ class ForgeAccess:
             bounded.put(self._chosen, project_id, entry, CHOSEN_KEPT)
         self._note_via(project_id, chosen.via)
         return chosen
+
+    def _kept(self, project_id: str, key: tuple[Any, ...]) -> forge.Forge | None:
+        with self._lock:
+            kept = self._chosen.get(project_id)
+        if (
+            kept is not None
+            and kept[1] == key
+            and time.monotonic() - kept[0] < KEEP_SECONDS
+            and (kept[3] is None or clock.now() < kept[3])
+        ):
+            return kept[2]
+        return None
+
+    def kept_reader(self, project_id: str, base: forge.Forge) -> forge.Forge | None:
+        """The project's reader while a choice is kept for it, else None: asks the database for
+        what the choice depends on, never the forge or the App."""
+        return self._kept(project_id, self._facts(project_id).key(base))
 
     def _note_via(self, project_id: str, via: str | None) -> None:
         """What the choice found, here and for the other replicas (83da2bfa). The row of a project

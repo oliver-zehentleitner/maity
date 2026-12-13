@@ -8,6 +8,7 @@ import time
 import urllib.request
 from dataclasses import replace
 from datetime import timedelta
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -1636,9 +1637,12 @@ def test_the_probe_queue_is_bounded(
             worker.deploy_now("prj-a", n, None)
     assert worker.jobs.qsize() == 5 and len(worker._pending) == 5
     assert "probe: the queue is full; a report job waits for the next round" in caplog.messages
-    # The rounds read no deployment: the log says it is dropped, not that it waits.
-    assert "probe: the queue is full; a deploy job is dropped" in caplog.messages
-    assert not any("deploy job waits" in m for m in caplog.messages)
+    # A deployment, which no round reads, is kept for the next merge round, at most
+    # DEPLOYS_KEPT per project; one past the bound is dropped, and the log says so.
+    assert "probe: the queue is full; a deploy job waits for the next round" in caplog.messages
+    assert len(worker._deploys["prj-a"]) == probe.DEPLOYS_KEPT
+    assert list(worker._deploys["prj-a"])[-1] == 49, "the newest kept, the oldest dropped"
+    assert "probe: 1 kept deploy job(s) dropped, past the bound" in caplog.messages
     worker.jobs.get_nowait()
     worker._taken("tsk-0")
     worker.report_stored("tsk-late")  # room again
@@ -1787,3 +1791,71 @@ def test_a_slow_source_takes_its_share_of_a_round_and_no_more(
         probe.sweep(migrated, READER)
         assert ("release", other) in done and ("links", other) in done, done
         assert ("release", slow) in done and ("links", slow) not in done
+
+
+def test_github_not_answering_leaves_a_gitlab_projects_work_in_the_round(
+    owner: flow.Human, migrated: Engine, github: FakeGitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """GitHub does not answer: its projects sit out the round, a GitLab project is read."""
+    lab_url = "https://gitlab.example/acme/lab"
+    flow.project(owner, "lab", repository={"url": lab_url})
+    with migrated.connect() as conn:
+        ids = {r.slug: r.id for r in conn.execute(select(t.project.c.id, t.project.c.slug))}
+    lab_reader = forge.Forge(None, gitlab=SimpleNamespace(host="gitlab.example", url=lab_url))
+    readers = {ids["maity"]: forge.Forge("token-gh"), ids["lab"]: lab_reader}
+    monkeypatch.setattr(forge.Forge, "for_project", lambda _self, p, **_: readers[p])
+    done: list[tuple[str, str]] = []
+    monkeypatch.setattr(probe, "observe_links", lambda _e, _f, p: done.append(("links", p)))
+
+    def release(_engine: Engine, _fg: Any, project_id: str) -> None:
+        done.append(("release", project_id))
+        if project_id == ids["maity"]:
+            raise forge.ForgeUnavailableError("the forge did not answer: TimeoutError")
+
+    monkeypatch.setattr(probe, "observe_release", release)
+    for _ in range(2):  # whichever project the round starts at
+        done.clear()
+        probe.sweep(migrated, READER)
+        assert ("release", ids["lab"]) in done and ("links", ids["lab"]) in done, done
+        assert ("links", ids["maity"]) not in done
+
+
+def test_the_choices_take_a_share_and_then_only_kept_choices_are_read(
+    owner: flow.Human, migrated: Engine, github: FakeGitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A choice of a reader that takes the choices' whole share (a slow App): the round goes on
+    only with projects whose choice is kept, and chooses for no other."""
+    first, second, done = _two_sources(owner, migrated, monkeypatch)
+    now = [0.0]
+    monkeypatch.setattr(probe, "_monotonic", lambda: now[0])
+    chosen: list[str] = []
+
+    def slow_choice(_self: Any, project_id: str, **_: Any) -> forge.Forge:
+        chosen.append(project_id)
+        now[0] += probe.SOURCE_SECONDS + 1
+        return forge.Forge(f"token-{project_id}")
+
+    monkeypatch.setattr(forge.Forge, "for_project", slow_choice)
+    monkeypatch.setattr(forge.Forge, "kept_for", lambda _self, _p: None)  # nothing kept
+    monkeypatch.setattr(probe, "observe_release", lambda _e, _f, p: done.append(("release", p)))
+    probe.sweep(migrated, READER)
+    assert len(chosen) == 1, "no second cold choice once the share is used"
+    assert {p for _, p in done} <= set(chosen), "the project not chosen waits"
+    assert ("links", chosen[0]) not in done, "the slow choice's source sat out the round"
+
+
+def test_a_due_round_runs_while_jobs_keep_coming(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The rounds are looked at before every job, not only when the queue is empty."""
+    worker = probe.Worker(None, READER)  # type: ignore[arg-type]  # never started
+    rounds: list[str] = []
+    done: list[Any] = []
+    monkeypatch.setattr(worker, "_claimed", lambda name, *_: rounds.append(name))
+    monkeypatch.setattr(worker, "_do", done.append)
+    for n in range(5):
+        worker.report_stored(f"tsk-{n}")
+    overdue = clock.now() - timedelta(seconds=1)
+    worker._next_sweep = worker._next_merges = overdue
+    assert worker._step() is True
+    assert rounds == ["probe-merges", "probe-sweep"] and done == ["tsk-0"]
+    assert worker._step() is True
+    assert rounds == ["probe-merges", "probe-sweep"] and done == ["tsk-0", "tsk-1"]

@@ -689,6 +689,44 @@ def test_a_link_event_names_the_source_that_read_it(
     assert seen.payload["read_via"] == (granted or "instance")
 
 
+def test_a_projects_many_links_stop_at_its_sources_share_and_go_on_next_round(
+    owner: flow.Human, migrated: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One project's links, one read each (a batch of one): each read takes a little over half
+    of the source's share on a stepped clock. The round reads two and leaves the third due;
+    the next round reads that one first."""
+    monkeypatch.setattr(links, "BATCH", 1)
+    now = [0.0]
+    monkeypatch.setattr(probe, "_monotonic", lambda: now[0])
+    card = task(owner)
+    for number in (41, 42, 43):
+        added = link(owner, card, kind="issue", forge_url=f"{REPOSITORY}/issues/{number}")
+        assert added.status_code in (200, 201), added.text
+    answer = {"type": "Issue", "title": "A", "state": "open", "merged": False}
+
+    class Slow(FakeForge):
+        def items(
+            self, repository: str, numbers: list[int]
+        ) -> tuple[dict[int, dict[str, Any] | None], bool]:
+            now[0] += probe.SOURCE_SECONDS / 2 + 1  # answered, slowly
+            return super().items(repository, numbers)
+
+    fg = Slow({n: answer for n in (41, 42, 43)})
+    with migrated.connect() as conn:
+        project_id = conn.execute(select(t.project.c.id)).scalar_one()
+    first = probe._Sources()
+    first.note(project_id, fg)
+    first.run(project_id, probe.observe_links, migrated, fg, project_id)
+    read_first = [numbers[0] for _, numbers in fg.reads]
+    assert len(read_first) == 2, "the share stops the third read"
+    assert first.skipped(project_id), "the source sits out the rest of the round"
+    second = probe._Sources()
+    second.note(project_id, fg)
+    second.run(project_id, probe.observe_links, migrated, fg, project_id)
+    [left] = {41, 42, 43} - set(read_first)
+    assert fg.reads[2][1] == [left], "the link not read goes first"
+
+
 def test_the_probe_reads_own_repository_links_in_one_batch(
     owner: flow.Human, make_client: ClientFactory, migrated: Engine
 ) -> None:

@@ -1241,6 +1241,14 @@ class Forge:
         )
         return reader
 
+    def kept_for(self, project_id: str) -> Forge | None:
+        """The reader of this project only while a choice is kept for it (None otherwise):
+        nothing is asked of the forge or the App. Itself when the hub knows no grants."""
+        if self.access is None or self.project_id is not None:
+            return self
+        kept: Forge | None = self.access.kept_reader(project_id, self)
+        return kept
+
     def configured_for(self, url: str | None) -> bool:
         """Whether the hub can observe this repository on GitHub: a source for it. The reads
         that stay GitHub's ask this (§17.4.1, "What stays GitHub's")."""

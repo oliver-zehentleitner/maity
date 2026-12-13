@@ -1649,7 +1649,15 @@ never an id (a deployment's says it is dropped, the others that they wait for th
 round), and the producer never waits. The job is put on the queue and marked waiting in one
 step under `_pending_lock`, so an ask that joins a waiting job always joins one that is on the
 queue (first review of #2629: put outside the lock, a full queue could drop a job another ask
-had just joined). `announce_merges` takes the waiting deliveries
+had just joined).
+
+A deployment's job that finds the queue full is kept (`Worker._keep_deploy`: at most
+`DEPLOYS_KEPT`, 16, per project and `DEPLOY_PROJECTS_KEPT`, 256, projects, the oldest going
+first with a log line) and read by the next merge round on this pod (`_drain_deploys`), through
+`announce_deploy` as its own job would, the grant asked before each request. No round reads a
+deployment otherwise, so one left out was lost for good (second review of #2629). The rounds
+that are due run before every job (`Worker._step`), not only when the queue is empty, so a
+steady stream of jobs never holds them off (same review). `announce_merges` takes the waiting deliveries
 (`waited`) beside the old `delivery` and `named_pr`. `stop` no longer waits for room: the
 thread also looks at `stopping` after each job.
 
@@ -1686,6 +1694,19 @@ GitHub does not answer at all still ends the round. Each piece of work is timed 
 `SOURCE_SECONDS` (60 s) in a round, its further work waits for the next round. The visibility
 reads have a share of their own and never end the round. `Worker._after` no longer waits for
 the operator's token's reset: the rounds come at their interval.
+
+**Changed after the second review of #2629:** a read a provider does not answer at all no
+longer ends the round: it leaves out that provider's projects (GitHub's, `GITHUB`, or a GitLab
+host's) and the others are read. Choosing a project's reader is timed too (`_Sources.choose`),
+against the source it found and against the choices' own share (`CHOICE`); once that is used,
+the round takes only projects whose choice is kept (`Forge.kept_for`, `ForgeAccess.kept_reader`,
+which ask the database only) and leaves the others for the next round. A piece of work that
+reads many times asks `probe.share_used` between its reads: a project's links stop there
+(`board/links.py`), and `links.due` gives the links oldest read first (`_oldest_first`, by the
+read start kept with each observation), so the next round starts with those not read.
+Rejected: ending the round on GitHub's silence as before (a GitHub outage stopped every GitLab
+project's reads); a share checked only after a project's whole callback (one project's many
+links overran it).
 
 **Reason:** the worker reads one source after the other on one thread. A round ended at the
 first spent budget whatever the source, and the next one waited for the operator's token's

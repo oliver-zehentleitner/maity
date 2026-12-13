@@ -456,10 +456,17 @@ def _wakes_holder(kind: str, old: dict[str, Any] | None, new: dict[str, Any]) ->
     return (old or {}).get("state") != new.get("state")
 
 
+def _oldest_first(rows: list[Any]) -> list[Any]:
+    """The links never read first, then by their last read's start: a round that stops at its
+    source's share (`probe.share_used`) leaves the newest read for later, and the next round
+    starts where it stopped."""
+    return sorted(rows, key=lambda r: ((r.observed or {}).get(READ_AT) or "", r.id))
+
+
 def due(conn: Connection, project_id: str) -> list[Any]:
     """The project's forge links to read now: on cards not closed, and on a closed card
     once more after it closed, then never; a commit link only while its card is not closed
-    (§6.13)."""
+    (§6.13). The oldest read first (`_oldest_first`)."""
     rows = conn.execute(
         select(t.card_link, t.card.c.closed_at, t.card.c.claim_holder)
         .join(t.card, t.card.c.id == t.card_link.c.card_id)
@@ -475,7 +482,7 @@ def due(conn: Connection, project_id: str) -> list[Any]:
             if seen is not None and seen >= clock.rfc3339(row.closed_at):
                 continue
         found.append(row)
-    return found
+    return _oldest_first(found)
 
 
 def observe(engine: Engine, fg: forge.Forge, project_id: str) -> int:
@@ -509,7 +516,11 @@ def observe(engine: Engine, fg: forge.Forge, project_id: str) -> int:
         reads = _observe_commits(engine, fg, project, commits)
     except forge.ForgeUnavailableError as error:
         refused, reads = error, 0
+    from maity_hub import probe  # the probe reads this module for its links
+
     for batch in slices(wanted, BATCH):
+        if probe.share_used():
+            break  # the source's share of the round is used: the rest stays due for the next
         started = clock.now()
         at = clock.rfc3339(started)  # when the read started
         answer, public = fg.items(
@@ -565,7 +576,9 @@ def _observe_gitlab(engine: Engine, fg: forge.Forge, project: Any) -> int:
         reads = _observe_commits(engine, reader, project, commits)
     except forge.ForgeUnavailableError as error:
         refused, reads = error, 0
-    for number, rows in sorted(requests.items()):
+    for number, rows in requests.items():  # the oldest read first (`due`)
+        if probe.share_used():
+            break  # the source's share of the round is used: the rest stays due for the next
         read = probe.observe(engine, reader, project, "pr", str(number))
         reads += 1
         at = clock.rfc3339(read.observed_at)
@@ -673,8 +686,12 @@ def _observe_commits(engine: Engine, fg: forge.Forge, project: Any, rows: list[A
     by_sha: dict[str, list[Any]] = {}
     for row in rows:
         by_sha.setdefault(sha_of(row), []).append(row)
+    read_shas = 0
     for sha, linked in by_sha.items():
+        if probe.share_used():
+            break  # the source's share of the round is used: the rest stays due for the next
         read = probe.observe_commit(engine, fg, project, sha)
+        read_shas += 1
         with transaction(engine) as conn:
             lock_project(conn, project.id)
             for row in linked:
@@ -696,4 +713,4 @@ def _observe_commits(engine: Engine, fg: forge.Forge, project: Any, rows: list[A
                     conn, project.id, row, current, new, False, fg.via, card.claim_holder,
                     read.observed_at,
                 )  # fmt: skip
-    return len(by_sha)
+    return read_shas

@@ -24076,8 +24076,15 @@ rounds go by the same budgets: a spent one leaves out only its own
 source's projects for the round, and a source whose reads take long
 (slow answers, or none within the deadline) is left out of the round
 once its reads took a minute together, so that no source holds up the
-others; the rounds come at their interval whatever any one source's
-reset says.
+others; choosing a project's source counts against that source too, and
+once the round's choices took a minute together, the round goes on with
+the projects whose source is known already. A forge that does not
+answer at all leaves out only its own projects for the round: GitHub's
+when GitHub does not answer, a GitLab host's when that host does not,
+and the others are read. Work that reads many times (a project's card
+links) stops between two reads when its source's minute is used up, and
+the links not read are read first in the next round. The rounds come at
+their interval whatever any one source's reset says.
 
 **A spent budget never reads as an answer.** The probe adds no budget
 of its own for `required_check` or commit links: they read through the
@@ -33377,8 +33384,11 @@ POST /api/v1/projects/{owner}/{slug}/forge/webhook
   one deployment as one read of it; a report's read waits once per card.
   The reads a hub process holds waiting are bounded; a verified delivery
   that finds them full is answered as any other, and its read is left to
-  the probe's interval: merges and reports are read there, a deployment
-  is not.
+  the probe's interval: merges and reports are read there, and a
+  deployment is kept for the next merge round (every 2 minutes), up to
+  16 per project, the oldest going first past them, and read then as
+  its own read would have been. The rounds that are due run between two
+  queued reads, so queued reads never hold them off.
 - Without a probe (`probe_configured: false`), or with the ticker not
   enabled, a verified delivery is answered `202` and writes nothing: the
   hub announces only what it observed itself. The one exception is a

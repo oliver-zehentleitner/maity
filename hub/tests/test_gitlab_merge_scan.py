@@ -962,6 +962,24 @@ def test_a_deployment_hook_queues_the_read_and_a_success_is_announced(
     assert lab.paths() == [P, f"{P}/deployments/11"]
 
 
+def test_a_gitlab_deployment_the_queue_had_no_room_for_is_read_in_the_next_merge_round(
+    owner: flow.Human, lab: ScanLab, migrated: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """As on GitHub: kept for want of room, read by the next merge round through the
+    project's reader, which asks the grant before each request, and announced."""
+    lab.answers[f"{P}/deployments/11"] = gitlab_deployment()
+    monkeypatch.setattr(probe, "QUEUE_MAX", 1)
+    worker = probe.Worker(migrated, reader(migrated))  # never started: the test drives it
+    worker.report_stored("tsk-takes-the-room")
+    worker.deploy_now(project_id(migrated), 11, UUID)
+    assert ("deploy", project_id(migrated), 11) not in worker._pending
+    worker._drain_deploys()
+    [item] = items(owner)
+    assert item["payload"]["text"] == f"Deployed {SHA[:7]} to production"
+    assert item["payload"]["origin"] == {"via": "webhook", "delivery": UUID}
+    assert {token for _, token in lab.sent} == {TOKEN}
+
+
 @pytest.mark.parametrize(
     "log_url",
     ["https://ci.example/acme/widget/-/jobs/42", f"http://{HOST}/acme/widget/-/jobs/42"],
