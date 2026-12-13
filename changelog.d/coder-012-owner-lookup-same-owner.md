@@ -6,8 +6,8 @@
   `chat_gate.owners_of`, `chat_rules._owner`, `moderation.owner_account`, `takeovers._owner`,
   `jourfixe` `series._agent_owner`, `moderators._owner` and `circle._owns`, and
   `routes/placements._profile_owner` are gone; the reads in `reports.account_of`,
-  `takeovers._same_owner`, `placements.profile_owner` and `profile_owner_of` and
-  `routes/project_limits` go through `owner_of` and `require_owner`. Every answer for a missing
-  profile, a human and a missing membership stays as it was, the strict sites still raising
-  `NoResultFound`; a placement proposal reads its member's agent and owner in two statements
-  instead of one join (tsk-9tj3p6ca30m6, 1 of 2).
+  `takeovers._same_owner`, `placements.profile_owner` and `routes/project_limits` go through
+  `owner_of` and `require_owner`. Every answer for a missing profile, a human and a missing
+  membership stays as it was, the strict sites still raising `NoResultFound`; the chat gate's batch
+  now reads per 500 agents, no statement count changes below that; `placements.profile_owner_of` keeps its own one-statement join
+  (tsk-9tj3p6ca30m6, 1 of 2).

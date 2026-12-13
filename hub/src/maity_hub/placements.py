@@ -279,16 +279,13 @@ def _name(conn: Connection, placement: Any, handle: str) -> str:
 
 
 def profile_owner_of(conn: Connection, values: dict[str, Any]) -> str:
-    """The owner of the profile a new placement's membership runs. Strict: a membership that
-    is gone, a human's membership (its `agent_id` None) and an unknown profile raise
-    `NoResultFound`."""
-    # agent_owners -> public_projects -> ... -> deps -> runner_revoke: a module-level import cycles
-    from maity_hub import agent_owners
-
-    agent_id = conn.execute(
-        select(t.membership.c.agent_id).where(t.membership.c.id == values["membership_id"])
+    """The owner of the profile a new placement's membership runs."""
+    owner: str = conn.execute(
+        select(t.agent_profile.c.owner_id)
+        .join(t.membership, t.membership.c.agent_id == t.agent_profile.c.id)
+        .where(t.membership.c.id == values["membership_id"])
     ).scalar_one()
-    return agent_owners.require_owner(conn, agent_id)
+    return owner
 
 
 def profile_owner(conn: Connection, placement: Any) -> str:

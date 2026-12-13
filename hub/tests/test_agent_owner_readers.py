@@ -204,8 +204,9 @@ def test_owner_of_membership_is_the_row_rule_and_raises_for_no_membership(
 
 def test_the_strict_sites_still_raise_no_result_found(migrated: Engine, world: World) -> None:
     """`reports.account_of`: an agent caller with no profile raises, never a report against
-    no account. `placements.profile_owner_of`: a human's membership and one that is gone
-    raise. `routes/placements._callers_human` and `routes/project_limits._owner_of_caller`:
+    no account. `placements.profile_owner_of` (left on its own one-statement join, which
+    `require_owner` would make two): a human's membership and one that is gone raise.
+    `routes/placements._callers_human` and `routes/project_limits._owner_of_caller`:
     an agent caller with no profile raises. Each is a 500 on its route, as before."""
     agent_caller = cast(Any, SimpleNamespace(kind="agent", principal_id=UNKNOWN, human_id=None))
     with migrated.connect() as conn:
