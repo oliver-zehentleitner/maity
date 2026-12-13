@@ -505,6 +505,10 @@ def _fresh_process_state(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     forge._marks.clear()
     forge._marks_floor = 0
     forge._budgets.clear()
+    from maity_hub import probe
+
+    with probe._missing_lock:  # a missing ref one test's reader looked at is not the next's
+        probe._missing.clear()
     images.reset()
     ktw.CACHE.clear()
     ktw.RAW.clear()

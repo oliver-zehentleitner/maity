@@ -1,6 +1,8 @@
 """The one transport to GitHub (`forge.request`, §11.1, §11.4): every call of the API counts
 against the budget of its source, the App's calls included, and the OAuth code exchange
-against none; the public reads built on it (`Forge.read_repository`, `Forge.visibility`)."""
+against its client's own; the public reads built on it (`Forge.read_repository`,
+`Forge.visibility`).
+"""
 
 from __future__ import annotations
 
@@ -176,10 +178,15 @@ def test_a_rate_limited_app_answer_carries_retry_at(opener: FakeOpener) -> None:
     assert forge._budgets[APP.source].until >= time.time() + 800
 
 
-def test_the_oauth_exchange_counts_against_no_budget(opener: FakeOpener, taken: list[str]) -> None:
-    """The code exchange on github.com is no read of the API: no budget is asked, and no
-    held budget, the anonymous one included, stops it; the user token's read after it counts
-    against that token."""
+OAUTH = forge.oauth_source_of(APP.client_id)
+
+
+def test_the_oauth_exchange_counts_against_the_clients_own_budget(
+    opener: FakeOpener, taken: list[str]
+) -> None:
+    """The code exchange on github.com is a call of the App's client: it counts against a
+    budget of its own, which no held API budget (the anonymous one, the App's JWT one)
+    stops; the user token's reads after it count against that token."""
     _hold(forge.source_of(None))
     _hold(APP.source)
     found = APP.user_of_code("the-code", "acme")
@@ -189,17 +196,30 @@ def test_the_oauth_exchange_counts_against_no_budget(opener: FakeOpener, taken: 
         f"{API}/user",
         f"{API}/user/memberships/orgs/acme",
     ]
-    assert taken == [forge.source_of(USER), forge.source_of(USER)]
+    assert taken == [OAUTH, forge.source_of(USER), forge.source_of(USER)]
     assert opener.requests[0].get_header("Authorization") is None
     assert opener.requests[0].get_header("X-github-api-version") is None
 
 
-def test_the_oauth_exchange_notes_nothing_in_any_budget(opener: FakeOpener) -> None:
+def test_the_oauth_source_is_its_own() -> None:
+    assert len(OAUTH) == 64 and OAUTH not in (APP.source, forge.source_of(None))
+    assert OAUTH not in (forge.source_of(APP.client_id), forge.app_source_of(APP.client_id))
+    assert forge.source_of("oauth:" + APP.client_id) != OAUTH
+
+
+def test_a_refused_oauth_exchange_holds_its_budget_and_sends_nothing_more(
+    opener: FakeOpener,
+) -> None:
     opener.answers[EXCHANGE] = (429, {"Retry-After": "900"})
     with pytest.raises(forge.ForgeUnavailableError) as raised:
         APP.user_of_code("the-code")
-    assert raised.value.retry_at is None
-    assert forge._budgets == {}
+    assert raised.value.rate_limited and raised.value.retry_at is not None
+    assert forge._budgets[OAUTH].until >= time.time() + 800
+    assert set(forge._budgets) == {OAUTH}, "no API budget learns from the exchange"
+    sent = len(opener.requests)
+    with pytest.raises(forge.ForgeUnavailableError) as again:
+        APP.user_of_code("another-code")
+    assert len(opener.requests) == sent and again.value.rate_limited
 
 
 @pytest.mark.parametrize(
@@ -602,3 +622,58 @@ def test_a_poisoned_shared_row_that_cannot_be_rewritten_is_still_one_hold(
     later(forge.WAIT_UNKNOWN + 300)
     assert forge._take(APP.source) is None
     assert forge.source_retry_at(APP.source) is None
+
+
+@pytest.mark.parametrize(
+    ("answer", "unanswered", "status"),
+    [
+        (OSError("no route"), True, None),
+        (http.client.IncompleteRead(b"x", 10), True, None),
+        (502, False, 502),
+        (403, False, 403),
+    ],
+)
+def test_only_no_answer_at_all_is_marked_unanswered(
+    opener: FakeOpener, answer: Any, unanswered: bool, status: int | None
+) -> None:
+    """The transport says when nothing came back (no connection, a cut answer); an answer
+    with a status, a 5xx included, carries its status and is not 'unanswered'."""
+    opener.answers[f"{API}/repos/acme/widget"] = answer
+    with pytest.raises(forge.ForgeUnavailableError) as raised:
+        forge.Forge(INSTALLATION, granted="app", repository="acme/widget")._send(
+            "/repos/acme/widget"
+        )
+    assert (raised.value.unanswered, raised.value.status) == (unanswered, status)
+
+
+@pytest.mark.parametrize(
+    ("errors", "limited"),
+    [
+        ([{"type": "FORBIDDEN"}], False),
+        ([{"type": "INSUFFICIENT_SCOPES"}], False),
+        ([{"type": "SOMETHING_NEW"}], False),
+        (["not an object"], False),
+        ([{"type": "RATE_LIMITED"}], True),
+    ],
+)
+def test_a_graphql_error_is_a_refusal_of_the_read_or_a_rate_limit(
+    opener: FakeOpener, errors: list[Any], limited: bool
+) -> None:
+    """A GraphQL answer with errors is the forge's answer about this read: a 403 refusal, a
+    rate limit for RATE_LIMITED, never a forge that did not answer."""
+    opener.answers[f"{API}/graphql"] = {"data": None, "errors": errors}
+    opener.answers[f"{API}/repos/acme/widget"] = {"private": True, "full_name": "acme/widget"}
+    reader = forge.Forge(INSTALLATION, granted="app", repository="acme/widget")
+    with pytest.raises(forge.ForgeUnavailableError) as raised:
+        reader.items("acme/widget", [1])
+    assert raised.value.status == 403 and not raised.value.unanswered
+    assert raised.value.rate_limited is limited
+
+
+def test_a_repository_the_grant_cannot_see_is_a_404_refusal(opener: FakeOpener) -> None:
+    """A ref's 404, and the repository not there for the grant either: a 404 refusal of this
+    read, never a forge that did not answer."""
+    reader = forge.Forge(INSTALLATION, granted="app", repository="acme/widget")
+    with pytest.raises(forge.ForgeUnavailableError) as raised:
+        reader.branch("acme/widget", "gone")  # both 404s: the fake answers None by default
+    assert raised.value.status == 404 and not raised.value.unanswered

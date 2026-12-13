@@ -225,7 +225,23 @@ class GitLab:
                     ):
                         raise FileTooLarge from None  # the file is there, over the cap
                 raise forge.ForgeUnavailableError(
-                    f"the forge did not answer: {refused.reason}"
+                    f"the forge did not answer: {refused.reason}",
+                    # The status its head gave, when one came and was no success: a 5xx stays
+                    # the host's server error whatever became of its body. A 2xx whose body
+                    # failed is a failed read, no refusal (status None, as GitHub's).
+                    status=(
+                        refused.answered[0]
+                        if refused.answered is not None and not 200 <= refused.answered[0] < 300
+                        else None
+                    ),
+                    # The host itself gave no whole answer (no connection, a timeout, an address
+                    # refused, a body cut off after its head, as GitHub's `IncompleteRead`); a
+                    # redirect, a body over the cap or one it cannot decode is this read's.
+                    unanswered=not refused.undecodable
+                    and (
+                        refused.reason in ("timeout", "unavailable")
+                        or (refused.answered is None and refused.reason != "redirect_refused")
+                    ),
                 ) from None
             headers = answer.headers
             limited = self._note(answer.status, headers)

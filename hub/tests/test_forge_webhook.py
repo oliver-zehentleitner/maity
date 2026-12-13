@@ -118,10 +118,21 @@ UNKNOWN = "/api/v1/projects/maintainer/nope/forge/webhook"
 
 
 def jobs(owner: flow.Human) -> list[Any]:
+    """The queued reads, each with what it carries: a merge scan as one
+    `("merges", project, delivery, number)` per pull request a delivery named (or one with
+    both `None`), a deployment as `("deploy", project, id, delivery)`, a report by its card."""
     worker = owner.client.app.state.probe  # type: ignore[attr-defined]
-    found = []
+    found: list[Any] = []
     while not worker.jobs.empty():
-        found.append(worker.jobs.get_nowait())
+        job = worker.jobs.get_nowait()
+        carried = worker._taken(job)
+        if isinstance(job, tuple) and job[0] == "merges":
+            named = [("merges", job[1], d, n) for n, d in carried.items()]
+            found += named or [("merges", job[1], None, None)]
+        elif isinstance(job, tuple) and job[0] == "deploy":
+            found.append((*job, carried))
+        else:
+            found.append(job)
     return found
 
 

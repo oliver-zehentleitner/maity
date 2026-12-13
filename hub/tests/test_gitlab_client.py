@@ -7,6 +7,7 @@ host, address, path and headers a read used.
 
 from __future__ import annotations
 
+import gzip
 import io
 import ipaddress
 import json
@@ -16,7 +17,7 @@ from typing import Any
 
 import pytest
 
-from maity_hub import config, forge, gitlab, outbound
+from maity_hub import config, forge, gitlab, outbound, probe
 
 PUBLIC = ipaddress.ip_address("93.184.215.14")
 PRIVATE = ipaddress.ip_address("10.1.2.3")
@@ -807,3 +808,73 @@ def test_the_token_self_read_is_on_the_same_host(lab: FakeGitLab) -> None:
     assert client().token_self() == {"scopes": ["read_api"], "expires_at": "2027-01-01"}
     assert lab.requests() == ["GET /api/v4/personal_access_tokens/self HTTP/1.1"]
     assert lab.connected[0][0] == "gitlab.example.org"
+
+
+def _cut(full: bytes, keep: int) -> bytes:
+    """An answer whose body breaks off after `keep` bytes, its declared length unchanged."""
+    head, _, body = full.partition(b"\r\n\r\n")
+    return head + b"\r\n\r\n" + body[:keep]
+
+
+@pytest.mark.parametrize(
+    ("given", "unanswered"),
+    [
+        (None, True),  # nothing listens: the host does not answer
+        (_cut(project(), 5), True),  # the transfer broke off after the head
+        (answer(body=b"{}", headers={"Content-Encoding": "br"}), False),  # a coding not asked
+        (answer(body=b"not gzip", headers={"Content-Encoding": "gzip"}), False),  # no stream
+        # a whole transfer whose gzip stream lacks its end, or has a second member
+        # (mtime=0: the same bytes in every xdist worker)
+        (
+            answer(
+                body=gzip.compress(b"{}" * 500, mtime=0)[:-4],
+                headers={"Content-Encoding": "gzip"},
+            ),
+            False,
+        ),
+        (
+            answer(
+                body=gzip.compress(b"{}", mtime=0) + gzip.compress(b"{}", mtime=0),
+                headers={"Content-Encoding": "gzip"},
+            ),
+            False,
+        ),
+        # a server error whose body does not decode: still the host's server error
+        (
+            answer(
+                503,
+                body=gzip.compress(b"{}" * 500, mtime=0)[:-4],
+                headers={"Content-Encoding": "gzip"},
+            ),
+            None,
+        ),
+    ],
+    ids=[
+        "no-listener",
+        "cut-body",
+        "unknown-encoding",
+        "bad-gzip",
+        "truncated-gzip",
+        "two-members",
+        "server-error-bad-gzip",
+    ],
+)
+def test_only_a_host_that_gives_no_whole_answer_counts_as_not_answering(
+    lab: FakeGitLab, given: bytes | None, unanswered: bool | None
+) -> None:
+    """A body that cannot be decoded as asked is this answer's own fault: the host answered,
+    so the round leaves out only this project, never the host's others. A 5xx keeps its
+    status whatever its body, so the round reads the host as down (`unanswered` None: the
+    host is down by its status alone)."""
+    if given is not None:
+        lab.answers.append(given)
+    with pytest.raises(forge.ForgeUnavailableError) as raised:
+        client().project()
+    if unanswered is None:
+        assert (raised.value.unanswered, raised.value.status) == (False, 503)
+        assert probe._provider_down(raised.value) is True
+    else:
+        assert raised.value.unanswered is unanswered
+        assert probe._provider_down(raised.value) is unanswered
+        # A 200 head whose body failed is a failed read, never a refusal with a status.
+        assert raised.value.status is None
