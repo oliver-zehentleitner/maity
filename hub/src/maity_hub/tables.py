@@ -2335,6 +2335,11 @@ event = Table(
     # wakes in place of the reviewing role, decided at write (`review_wake.target`); null: no
     # target, the existing rules wake. Internal, never served (no view reads it).
     Column("wake_target", String(ID)),
+    # `member_availability_changed` under the cover `wait`, `session_paused`,
+    # `session_model_changed` only (§8.2): whether the member (for a model change the instance)
+    # held open claims when the hub wrote the event, which decides whom it wakes; null on every
+    # other event and on rows written before, which wake as they did. Internal, never served.
+    Column("claims_held", Boolean),
     Index("ix_event_project_seq", "project_id", "seq"),
     # `review_pr` first: an index that begins with `project_id` was taken by PostgreSQL's
     # planner for reads filtered on the project alone (the chat sweep), and walked every event.

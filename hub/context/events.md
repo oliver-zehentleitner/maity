@@ -586,6 +586,58 @@ round named owner and supervisor changes, and a removal ends an address too, and
 wake too few. `reports_to` moves through `members.apply_patch` and a removal today, and tests hold
 both. Nothing changes an agent's owner yet, so `owner_id` holds the rule for when something does.
 
+## Presence events wake only where the cover policy leaves a person something to do
+
+**Id:** e543f759-f5f8-4842-96ec-96818cf5592c
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-tyrsht33svn7; the owner's decisions req-45686s38qtaq ("Alle 5 wie empfohlen") and the balance note req-y22t2vvv184m (an empty wake is better than a missed one); the design note on tsk-wrhfybw02sws (12 presence events reached the lead and 4 the review lead in 24 h); the lead's decision of 2026-12-13 on PR 2628 (option b: `cover: null` keeps waking until an event at the grace's end exists, follow-up card tsk-5apmy9hew2xw); `tests/test_presence_wake.py`
+**See:** events.md — 67c594b0-ca9e-4ef6-a3d7-e684c38a1085 — as of 2026-12-13
+**See:** events.md — b5396b5d-0e6c-4377-93bd-eaffe35da18f — as of 2026-12-13
+**Revisit when:** a presence kind is added, the cover policy gains an outcome, the hub comes to emit an event when the grace ends (tsk-5apmy9hew2xw; then `cover: null` at the start can stop waking), a member is to be woken for another member's presence without holding the work, or the replay after deploy shows a boss missing an outage it had to act on
+
+`member_availability_changed` wakes its audience under `cover` `none_available`, under `wait`
+while the member holds open claims, and under `null` (within the grace); under `substitute` it
+wakes nobody, nor under `wait` without open claims. `session_paused` always wakes the paused member's own token, the member it reports to only
+while the member holds open claims, and never an admin through `trust:admin`.
+`session_model_changed` wakes its boss only while the instance holds open claims. The audience is
+untouched (`events._presence_waking` picks the tokens that wake, read through `_WithAudience`), so
+everyone named reads the event, and the not-listening check, which asks `events.wakes`, waits only
+for those woken. Whether claims are held is decided in `events._append` with one query
+(`cards.open_claims`; the instance's own for a model change) and stored in the internal
+`event.claims_held`, never served; the availability kind asks only under `wait`, every other
+event never.
+
+**Reason:** a presence event is news for a person only when its work is left with nobody: the
+substitute and the boss already get `cover_started`, and a member without open claims leaves
+nothing to re-route. An outage within the grace may end before anyone could act, but the hub
+writes no event when the grace ends and the policy acts, so the start is the only event that can
+wake anyone about it: `null` keeps waking until such an event exists (the lead's option b,
+tsk-5apmy9hew2xw). Each wake is a
+model run, and the design note counted presence among the idle wakes of the leads. Where the
+claims are what decides, a row without the record, written before it, wakes as it did: the cost
+of a wrong wake is one idle run, the cost of a missed one a card that stands still (the balance
+note). `none_available` wakes even without claims: requests and assignments wait for a person too.
+Deciding at write keeps `events.wakes` free of database reads, as for the review target
+(b5396b5d).
+
+**Rejected alternatives:**
+- Narrowing the audiences: readers would lose the event in the stream and in the resume, which
+  the card keeps.
+- Checking the claims at read: a query in every wake check, the long-poll's and the not-listening
+  worker's, and two readers could answer differently.
+- An empty list in `event.wakes` for the bosses left unwoken: the not-listening check reads that
+  as "the team chose none" and would wait for them (as for b5396b5d).
+- The instance's claims for a pause too: the card names the paused member, and a sibling's claims
+  are still that member's work.
+
+**Known limit:** with a grace above 0 the outage's start carries `cover: null` and wakes everyone
+named, also where a substitute will take the work 15 minutes later: the idle wakes of `null` stay
+until tsk-5apmy9hew2xw. `cover: wait` appears at the start only with a grace of 0; otherwise it
+appears only on the return, which carries the cover that ran (a return within the grace carries
+`null` and wakes).
+
 ## A member event's view loses `last_delivered` in `events.emit`, not at each writer
 
 **Id:** eac5360a-915a-4589-a2c0-835e2b198cb2
