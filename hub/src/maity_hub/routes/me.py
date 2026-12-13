@@ -37,10 +37,10 @@ from maity_hub.notifications import preferences
 from maity_hub.ratelimit import Limiter
 from maity_hub.views import (
     agent_member,
+    handles_of,
     human_member,
     isolated,
     meat_proxy_member,
-    owner_handles,
     paused,
 )
 
@@ -75,7 +75,7 @@ def me_body(conn: Connection, caller: Caller) -> dict[str, Any]:
                 **agent_member(
                     agent,
                     avatar_url=None,
-                    owner_handle=owner_handles(conn, [agent.owner_id])[agent.owner_id],
+                    owner_handle=handles_of(conn, [agent.owner_id])[agent.owner_id],
                 ),
                 # The calling instance's own id (§5.1, §6.17): one credential, one instance.
                 "instance": caller.instance,

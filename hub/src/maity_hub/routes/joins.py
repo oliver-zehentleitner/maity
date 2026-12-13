@@ -569,7 +569,7 @@ def _issue(
             "agent_id": agent_id,
             "instruction": (
                 subagents.instruction(
-                    language or "en", subagents.handle_of(conn, caller.principal_id)
+                    language or "en", handles.of_human_required(conn, caller.principal_id)
                 )
                 if told
                 else None
@@ -1410,7 +1410,7 @@ def _subagents_quote(conn: Connection, row: Any) -> str:
     if not row.subagents:
         return ""
     text = subagents.instruction(
-        row.subagents_language or "en", subagents.handle_of(conn, row.created_by)
+        row.subagents_language or "en", handles.of_human_required(conn, row.created_by)
     )
     return f"> {text}\n"
 

@@ -1,8 +1,9 @@
 """Every handle lookup that maps stored ids to handles goes through `views.handles_of`
-(tsk-fed9tb4w4gjh), and each shows the same handle it showed with its own query: the stored
-handle of the row, for a live member, a human who left the project, a deleted account and a
-deleted agent profile alike (their rows stay, §2.9, §6.3), and nothing for an id that names no
-row. Where the caller keeps an order (`policy.own_agents`), it is the stored order."""
+(tsk-fed9tb4w4gjh), or `handles.of*` for one id (tsk-ee3z4rakddq9), and each shows the same
+handle it showed with its own query: the stored handle of the row, for a live member, a human
+who left the project, a deleted account and a deleted agent profile alike (their rows stay,
+§2.9, §6.3), and nothing for an id that names no row. Where the caller keeps an order
+(`policy.own_agents`), it is the stored order."""
 
 from __future__ import annotations
 
@@ -11,8 +12,18 @@ from typing import Any
 
 import pytest
 from sqlalchemy import Engine, select, update
+from sqlalchemy.exc import NoResultFound
 
-from maity_hub import claim_requests, clock, invitations, limit_overrides, outsiders, policy
+from maity_hub import (
+    claim_requests,
+    clock,
+    handles,
+    invitations,
+    limit_overrides,
+    outsiders,
+    policy,
+    views,
+)
 from maity_hub import tables as t
 from maity_hub.jourfixe import rounds
 from maity_hub.routes import requests as request_routes
@@ -171,6 +182,82 @@ def test_a_request_s_asker_is_named_by_its_handle(migrated: Engine, world: World
             "r-live-inviter": world.handles[world.live],
             "r-nobody": "",
         }
+
+
+def test_one_principal_s_handle_is_its_stored_handle(migrated: Engine, world: World) -> None:
+    """`handles.of*` (tsk-ee3z4rakddq9) show the row's stored handle for a live human, one who
+    left, a deleted account and a deleted agent profile alike, as the copies they replace did,
+    and agree with `views.handles_of` on a mixed batch."""
+    with migrated.connect() as conn:
+        rows = {
+            r.id: r
+            for r in conn.execute(
+                select(t.membership).where(t.membership.c.id.in_(world.members.values()))
+            )
+        }
+        for principal in _everyone(world):
+            stored = world.handles[principal]
+            assert handles.of(conn, principal) == stored, principal
+            assert handles.of_member(conn, rows[world.members[principal]]) == stored, principal
+            if principal.startswith("agt-"):
+                assert handles.of_agent(conn, principal) == stored
+                assert handles.of_agent_required(conn, principal) == stored
+            else:
+                assert handles.of_human(conn, principal) == stored
+                assert handles.of_human_required(conn, principal) == stored
+        assert views.handles_of(conn, _everyone(world)) == {
+            p: handles.of(conn, p) for p in _everyone(world)
+        }
+
+
+def test_an_unknown_id_has_no_handle_and_the_required_form_raises(migrated: Engine) -> None:
+    """None where the copies with `.scalar()` gave None; `NoResultFound` where the copies with
+    `.scalar_one()` raised it."""
+    with migrated.connect() as conn:
+        assert handles.of(conn, "hum-nobody") is None
+        assert handles.of(conn, "agt-nobody") is None
+        assert handles.of_human(conn, "hum-nobody") is None
+        assert handles.of_agent(conn, "agt-nobody") is None
+        nobody = SimpleNamespace(agent_id=None, human_id="hum-nobody")
+        assert handles.of_member(conn, nobody) is None
+        with pytest.raises(NoResultFound):
+            handles.of_human_required(conn, "hum-nobody")
+        with pytest.raises(NoResultFound):
+            handles.of_agent_required(conn, "agt-nobody")
+
+
+def test_one_principal_s_handle_is_one_statement_and_a_batch_one_per_table(
+    migrated: Engine, world: World
+) -> None:
+    """Each single lookup sends the one SELECT of the copy it replaces, on the table of its
+    kind; a mixed batch sends one statement per table, not one per id."""
+    from tests.statements import counts, listening
+
+    def sent(call: Any) -> list[str]:
+        seen: list[str] = []
+        with listening(migrated, lambda c, cursor, statement, *_: seen.append(statement)):
+            call()
+        return [" ".join(s.split()) for s in seen if counts(s)]
+
+    with migrated.connect() as conn:
+        conn.execute(select(1))  # the transaction's BEGIN, before the counting starts
+        human, agent = world.live, world.agent
+        for call, table in (
+            (lambda: handles.of(conn, human), "human"),
+            (lambda: handles.of(conn, agent), "agent_profile"),
+            (lambda: handles.of_human(conn, human), "human"),
+            (lambda: handles.of_human_required(conn, human), "human"),
+            (lambda: handles.of_agent(conn, agent), "agent_profile"),
+            (lambda: handles.of_agent_required(conn, agent), "agent_profile"),
+        ):
+            statements = sent(call)
+            assert len(statements) == 1, statements
+            statement = statements[0]
+            assert statement.startswith(
+                f"SELECT {table}.handle FROM {table} WHERE {table}.id ="
+            ), statement
+        batch = sent(lambda: views.handles_of(conn, _everyone(world)))
+        assert len(batch) == 2, batch
 
 
 def test_the_lookups_send_no_more_statements_than_their_own_queries_did(

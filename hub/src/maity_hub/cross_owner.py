@@ -17,7 +17,7 @@ from typing import Any
 
 from sqlalchemy import Connection, select, update
 
-from maity_hub import agent_owners, namespace, proposals
+from maity_hub import agent_owners, handles, namespace, proposals
 from maity_hub import tables as t
 from maity_hub.access import Membership
 from maity_hub.auth.caller import Caller
@@ -73,20 +73,6 @@ def owners(conn: Connection, target: Any, boss: Any) -> tuple[str, str] | None:
     if subordinate is None or side is None or subordinate == side:
         return None
     return subordinate, side
-
-
-def _handle(conn: Connection, row: Any) -> str:
-    if row.agent_id is not None:
-        found = conn.execute(
-            select(t.agent_profile.c.handle).where(t.agent_profile.c.id == row.agent_id)
-        ).scalar()
-    else:
-        found = conn.execute(select(t.human.c.handle).where(t.human.c.id == row.human_id)).scalar()
-    return str(found or principal_id(conn, row.id))
-
-
-def _human_handle(conn: Connection, human_id: str) -> str:
-    return str(conn.execute(select(t.human.c.handle).where(t.human.c.id == human_id)).scalar())
 
 
 def open_pair(conn: Connection, target_id: int, *, besides: str | None = None) -> list[Any]:
@@ -199,10 +185,10 @@ def file(
         for human, side in ((boss_side, "boss"), (subordinate_owner, "subordinate"))
         if human != me
     ]
-    handle = _handle(conn, target)
-    boss_handle = _handle(conn, boss)
-    sub_owner_handle = _human_handle(conn, subordinate_owner)
-    boss_owner_handle = _human_handle(conn, boss_side)
+    handle = str(handles.of_member(conn, target) or principal_id(conn, target.id))
+    boss_handle = str(handles.of_member(conn, boss) or principal_id(conn, boss.id))
+    sub_owner_handle = str(handles.of_human(conn, subordinate_owner))
+    boss_owner_handle = str(handles.of_human(conn, boss_side))
     manager = _rights(conn, boss)
     ids: list[str] = []
     for human, side in asked:

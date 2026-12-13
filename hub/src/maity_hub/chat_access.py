@@ -24,7 +24,7 @@ from maity_hub import chat_access_history, clock, namespace, write_guard
 from maity_hub import tables as t
 from maity_hub.errors import ApiError, invalid, not_found
 from maity_hub.ids import new_id
-from maity_hub.views import ts
+from maity_hub.views import handles_of, ts
 
 MAX_ENTRIES = 1000  # allow and deny together, per human
 TEXT_MAX = 1000  # characters of `allowed` and `denied`
@@ -562,7 +562,7 @@ def render(conn: Connection, rows: Sequence[Any]) -> list[dict[str, Any]]:
         ):
             agents.setdefault((a.entry_id, a.side), []).append(a.agent_id)
     humans = {r.owner_id for r in rows} | {r.subject_human_id for r in rows}
-    handles = _handles(conn, {h for h in humans if h is not None})
+    handles = handles_of(conn, humans)
     projects = {r.project_id for r in rows if r.project_id is not None}
     names = namespace.full_names(conn, projects) if projects else {}
     out = []
@@ -601,16 +601,6 @@ def render(conn: Connection, rows: Sequence[Any]) -> list[dict[str, Any]]:
         view.update(by=r.by, since=ts(r.since))
         out.append(view)
     return out
-
-
-def _handles(conn: Connection, human_ids: set[str]) -> dict[str, str]:
-    if not human_ids:
-        return {}
-    h = t.human.c
-    return {
-        row.id: row.handle
-        for row in conn.execute(select(h.id, h.handle).where(h.id.in_(human_ids)))
-    }
 
 
 def exported(conn: Connection, human_id: str) -> dict[str, list[dict[str, Any]]]:
