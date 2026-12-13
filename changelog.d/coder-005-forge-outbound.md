@@ -12,6 +12,9 @@
   `net.header_values` reads request headers for the webhook, the client address and the join
   host; `forge_webhook.matches` returns the slug it matched; two unused parameters are dropped
   (tsk-1mkd2n9x3phr).
+- hub: the capped reader checks each chunk before keeping it, so the body it holds never
+  passes the route's cap; a body over the cap is refused with the same `413 payload_too_large`
+  as before (tsk-1mkd2n9x3phr).
 - hub: the shared forge budget and the stored probe source catch only what a database that does
   not answer raises (SQLAlchemy's errors and `OSError`), so a fault in their statements is raised
   instead of being logged as the sharing being down (tsk-1mkd2n9x3phr).
