@@ -4,14 +4,21 @@ from __future__ import annotations
 
 import asyncio
 import gzip
+from collections.abc import Iterator
 from pathlib import Path
+from urllib.parse import quote
 
 import pytest
+from fastapi import Request
+from fastapi.responses import PlainTextResponse
+from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
 from sqlalchemy import Engine
 from starlette.types import Message, Receive, Scope, Send
 
+from maity_hub.app import create_app
 from maity_hub.compression import MINIMUM_SIZE, Compression
+from maity_hub.config import Settings
 from tests import flow
 from tests.conftest import ClientFactory
 
@@ -116,3 +123,84 @@ def test_only_reads_of_the_api_and_the_files_are_gzipped_never_auth(
     method: str, path: str, expected: str | None
 ) -> None:
     assert asyncio.run(_encoding(method, path)) == expected
+
+
+IMMUTABLE = "public, max-age=31536000, immutable"
+PROBE_BODY = "x" * (MINIMUM_SIZE * 4)
+
+
+def _probe(request: Request) -> PlainTextResponse:
+    """Every path answered alike: a body large enough to gzip, with the `Cache-Control` the
+    request names, so that what comes out is the two middlewares' choice alone."""
+    chosen = request.headers.get("x-probe-cache")
+    headers = {"Cache-Control": chosen} if chosen else {}
+    return PlainTextResponse(PROBE_BODY, headers=headers)
+
+
+@pytest.fixture
+def probed(settings: Settings, migrated: Engine) -> Iterator[TestClient]:
+    app = create_app(settings, migrated)
+    # Ahead of every route and of the dashboard's mount: no route of the hub decides here.
+    app.router.routes.insert(
+        0,
+        APIRoute("/{rest:path}", _probe, methods=["GET", "HEAD", "POST"], include_in_schema=False),
+    )
+    with TestClient(app) as client:
+        yield client
+
+
+# One row per path class: the method, the path, the `Cache-Control` the route chooses, whether
+# the compression middleware gzips the answer, and the `Cache-Control` that goes out. The
+# dashboard's four directories are gzipped by `shell.AssetFiles`, never by the middleware, and
+# may choose `immutable` as the landing page's files may; nothing else under `/assets/` may.
+PATH_CLASSES = [
+    ("GET", "/assets/js/app.js", IMMUTABLE, False, IMMUTABLE),
+    ("GET", "/assets/css/fonts/a.woff2", IMMUTABLE, False, IMMUTABLE),
+    ("GET", "/assets/brand/mark.svg", IMMUTABLE, False, IMMUTABLE),
+    ("GET", "/assets/vendor/keep-the-why/ktw-core.js", IMMUTABLE, False, IMMUTABLE),
+    ("GET", "/assets/js/app.js", "no-cache", False, "no-cache"),
+    ("HEAD", "/assets/js/app.js", IMMUTABLE, False, IMMUTABLE),
+    ("POST", "/assets/js/app.js", IMMUTABLE, False, "no-store"),
+    ("GET", "/assets/js/", IMMUTABLE, False, "no-store"),  # the directory: no file, not gzipped
+    ("GET", "/assets/js", IMMUTABLE, True, "no-store"),  # without the slash: not the directory
+    ("GET", "/assets/jsx/app.js", IMMUTABLE, True, "no-store"),  # the same letters, longer
+    ("GET", "/assets/JS/app.js", IMMUTABLE, True, "no-store"),  # case counts
+    ("GET", "/assets/landing/landing.css", IMMUTABLE, True, IMMUTABLE),
+    ("GET", "/assets/landing/fonts/a.woff2", IMMUTABLE, True, IMMUTABLE),
+    ("GET", "/assets/landing/landing.css", "no-cache", True, "no-cache"),
+    ("HEAD", "/assets/landing/landing.css", IMMUTABLE, True, IMMUTABLE),
+    ("POST", "/assets/landing/landing.css", IMMUTABLE, False, "no-store"),
+    ("GET", "/assets/landing/", IMMUTABLE, True, "no-store"),
+    ("GET", "/assets/landing", IMMUTABLE, True, "no-store"),
+    ("GET", "/assets/landingx/landing.css", IMMUTABLE, True, "no-store"),
+    ("GET", "/assets/LANDING/landing.css", IMMUTABLE, True, "no-store"),
+    ("GET", "/assets/other/a.css", IMMUTABLE, True, "no-store"),  # another directory
+    ("GET", "/assets/app.js", IMMUTABLE, True, "no-store"),  # a file at the top
+    ("GET", "/assets/", IMMUTABLE, True, "no-store"),
+    ("GET", "/assetsx/js/app.js", IMMUTABLE, False, "no-store"),
+    ("GET", "/api/v1/projects/o/p/tasks", IMMUTABLE, True, "no-store"),
+    ("GET", "/api/v1/projects/o/p/tasks", None, True, "no-store"),
+    ("GET", "/api/v1/assets/js/app.js", IMMUTABLE, True, "no-store"),
+    ("GET", "/api/v1/auth/session", None, False, "no-store"),
+    ("GET", "/api/v1/bootstrap", None, False, "no-store"),
+    ("GET", "/", "public, max-age=60", False, "public, max-age=60"),  # the landing page
+    ("GET", "/", IMMUTABLE, False, "no-store"),
+    ("GET", "/impressum", "public, max-age=60", False, "public, max-age=60"),
+    ("GET", "/robots.txt", "public, max-age=3600", False, "public, max-age=3600"),
+    ("GET", "/oliver/maity/board", "public, max-age=60", False, "no-store"),  # pages off
+    ("GET", "/oliver/maity/board", "no-cache", False, "no-cache"),  # the shell
+    ("GET", "/js/app.js", IMMUTABLE, False, "no-store"),  # outside `/assets/`
+]
+
+
+@pytest.mark.parametrize(("method", "path", "chosen", "gzipped", "cache"), PATH_CLASSES)
+def test_each_path_class_keeps_its_compression_and_cache_header(
+    probed: TestClient, method: str, path: str, chosen: str | None, gzipped: bool, cache: str
+) -> None:
+    headers = {**GZIP, **({"X-Probe-Cache": chosen} if chosen else {})}
+    done = probed.request(method, quote(path), headers=headers)
+    assert done.status_code == 200
+    assert (done.headers.get("content-encoding") == "gzip") is gzipped
+    assert done.headers["cache-control"] == cache
+    if method != "HEAD":
+        assert done.text == PROBE_BODY
