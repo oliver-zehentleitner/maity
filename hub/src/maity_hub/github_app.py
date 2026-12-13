@@ -151,7 +151,9 @@ class GitHubApp:
             "/login/oauth/access_token",
             host=OAUTH_HOST,
             authorization=None,
-            source=None,  # no read of the API: no budget of one (`forge.request`)
+            # No read of the API, but a call of the App's client all the same: a budget of
+            # its own, which a refusal naming a wait holds as any other source's.
+            source=forge.oauth_source_of(self.client_id),
             data=body,
             accept="application/json",
         )

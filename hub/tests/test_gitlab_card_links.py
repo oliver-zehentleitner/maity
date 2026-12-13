@@ -10,12 +10,12 @@ from typing import Any
 import pytest
 from sqlalchemy import Engine, select
 
-from maity_hub import clock, probe
+from maity_hub import clock, forge, probe
 from maity_hub import tables as t
 from maity_hub.board import links
 from tests import flow
 from tests.conftest import ClientFactory
-from tests.test_board import fields_of, link
+from tests.test_board import LINK_FAILURES, fields_of, link, link_failures
 from tests.test_forge_project_token import HOST, URL
 from tests.test_gitlab_probe import HOSTS, OTHER_KIND, Lab, P, job, reader
 from tests.test_gitlab_probe import lab as lab  # noqa: F401  (the fixture)
@@ -279,6 +279,49 @@ def test_links_are_observed_through_the_projects_own_reads(
     assert {e.payload["forge_url"] for e in observed} == {MR, f"{URL}/-/merge_requests/9", COMMIT}
     assert {e.payload["read_via"] for e in observed} == {"owner_token"}
     assert {e.payload["public"] for e in observed} == {False}  # §17.4.1
+
+
+# GitLab: one token and one budget for all of a project's runs, so a commit's spent budget
+# ends the reads too (on GitHub the items read with a budget of their own).
+GITLAB_LINK_FAILURES = {
+    **LINK_FAILURES,
+    "spent-on-the-commit": ("commit", "spent", "403", "commit", ["commit"]),
+}
+
+
+@pytest.mark.parametrize("case", sorted(GITLAB_LINK_FAILURES))
+def test_the_links_raise_the_worst_failure_and_stop_where_the_reads_must(
+    owner: flow.Human, lab: Lab, migrated: Engine, monkeypatch: pytest.MonkeyPatch, case: str
+) -> None:
+    """As on GitHub (test_board): the round is given the worst failure of a project's link
+    runs (a 5xx before a refusal), and a 5xx, a 401, a move or a spent budget on a commit
+    run, and any failure of a merge request run, end the reads at once."""
+    first, on_commit, on_other, raised_by, reads = GITLAB_LINK_FAILURES[case]
+    failures = link_failures()
+    card = task(owner)
+    link(owner, card, kind="commit", forge_url=COMMIT)
+    link(owner, card, kind="pr", forge_url=MR)
+    runs = links._runs
+    commit_first = first == "commit"
+    monkeypatch.setattr(  # the order the test wants, whatever `due` gave
+        links, "_runs", lambda rows: sorted(runs(rows), key=lambda run: run[0] != commit_first)
+    )
+    order: list[str] = []
+
+    def commits(*_args: Any) -> int:
+        order.append("commit")
+        raise failures[on_commit]
+
+    def requests(*_args: Any) -> int:
+        order.append("other")
+        raise failures[on_other]
+
+    monkeypatch.setattr(links, "_observe_commits", commits)
+    monkeypatch.setattr(links, "_observe_requests", requests)
+    with pytest.raises(forge.ForgeUnavailableError) as raised:
+        links.observe(migrated, reader(migrated), _project_id(migrated))
+    assert raised.value is failures[on_commit if raised_by == "commit" else on_other]
+    assert order == reads
 
 
 def test_a_merge_request_that_merges_is_observed_again(

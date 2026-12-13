@@ -786,7 +786,8 @@ def test_the_grant_is_asked_again_before_every_request(
 ) -> None:
     """The token is removed while GitLab answers the project read that opens the scan: the
     list, the next request of the same read, is not sent; removed while GitLab answers the
-    list, no file is read with it."""
+    list, no file is read with it (the scan sees its source changed before the merge's reads,
+    `Forge.still_chosen`, and stops there, its cursor kept)."""
     lab.merged(merged_mr(8))
     lab.diffs(8, [diff("hub/a.py")])
 
@@ -796,9 +797,12 @@ def test_the_grant_is_asked_again_before_every_request(
                 conn.execute(delete(t.forge_project_token))
 
     lab.during = remove
-    with pytest.raises(forge.NotCoveredError) as refused:
-        scan(migrated)
-    assert refused.value.reason == "no_grant"
+    if removed_at == P:
+        with pytest.raises(forge.NotCoveredError) as refused:
+            scan(migrated)
+        assert refused.value.reason == "no_grant"
+    else:
+        assert scan(migrated) == 0
     assert lab.paths() == ([P] if removed_at == P else [P, f"{P}/merge_requests"])
     assert items(owner) == [] and cursor(migrated).scanned_until is None
 
@@ -858,7 +862,7 @@ def test_a_gitlab_scan_that_fails_ends_only_its_own_part_of_the_round(
         conn.execute(insert(t.ticker_source).values(project_id=hubby, merges_since=clock.now()))
     seen: list[str] = []
 
-    def announce(_engine: Engine, _fg: Any, pid: str) -> int:
+    def announce(_engine: Engine, _fg: Any, pid: str, *_rest: Any) -> int:
         seen.append(pid)
         if pid != hubby:
             status = 429 if rate_limited else 503
@@ -888,18 +892,21 @@ def test_a_merge_request_hook_queues_the_scan_and_the_delivery_goes_on_its_merge
     assert response.status_code == 202, response.text
     worker = owner.client.app.state.probe  # type: ignore[attr-defined]
     job = worker.jobs.get_nowait()
-    assert job == ("merges", project_id(migrated), UUID, 8)
+    assert job == ("merges", project_id(migrated))
+    waited = worker._taken(job)
+    assert waited == {8: UUID}
     lab.merged(merged_mr(8), merged_mr(9))
     lab.diffs(8, [diff("hub/a.py")])
     lab.diffs(9, [diff("hub/b.py")])
-    assert probe.announce_merges(migrated, worker.fg, *job[1:]) == 2  # as the worker runs it
+    # as the worker runs it
+    assert probe.announce_merges(migrated, worker.fg, job[1], None, None, waited) == 2
     origins = {i["payload"]["merge"]["pr"]: i["payload"]["origin"] for i in items(owner)}
     assert origins == {
         8: {"via": "webhook", "delivery": UUID},
         9: {"via": "probe", "delivery": None},
     }
     # A delivery repeated finds the dedupe key and writes nothing.
-    assert probe.announce_merges(migrated, worker.fg, *job[1:]) == 0
+    assert probe.announce_merges(migrated, worker.fg, job[1], None, None, waited) == 0
 
 
 def test_a_body_claiming_a_merge_gitlab_does_not_list_writes_nothing(
@@ -939,9 +946,11 @@ def test_a_deployment_hook_queues_the_read_and_a_success_is_announced(
     assert response.status_code == 202, response.text
     worker = owner.client.app.state.probe  # type: ignore[attr-defined]
     job = worker.jobs.get_nowait()
-    assert job == ("deploy", project_id(migrated), 11, UUID)
+    assert job == ("deploy", project_id(migrated), 11)
+    delivery = worker._taken(job)
+    assert delivery == UUID
     lab.answers[f"{P}/deployments/11"] = gitlab_deployment()
-    assert probe.announce_deploy(migrated, worker.fg, *job[1:]) is True
+    assert probe.announce_deploy(migrated, worker.fg, job[1], job[2], delivery) is True
     [item] = items(owner)
     payload = item["payload"]
     assert payload["text"] == f"Deployed {SHA[:7]} to production"

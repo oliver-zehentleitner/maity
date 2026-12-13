@@ -1880,7 +1880,8 @@ one.
   would keep its digest in the process and, on PostgreSQL, in `forge_budget`, a stored trace of
   a token the contract says is never stored, for a budget no later call would read. ca19bd24
   names the code exchange as the one call without a source; the two reads with the user's token
-  join it for that reason.
+  join it for that reason. Since 2026-12-13 the App's own exchange at linking has a source of
+  its client (probe.md cac9016a); the sign-in's three calls keep none, for the reason above.
 - Exactly `200`, as the contract says: the first draft let `forge.request` pass any 2xx,
   calling the difference nil in practice; the first review of #2616 held it to the contract.
   An opt-in parameter on the one transport keeps ca19bd24 and changes nothing for its other
