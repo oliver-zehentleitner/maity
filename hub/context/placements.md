@@ -403,7 +403,7 @@ database aborts such a deadlock and `idempotency.run` runs the loser again.
 
 A second cycle runs through the owner's `human` row, not the project's.
 While `max_agents_per_human` caps the owner (the default does),
-`create_profile` locks that row for its count (`_refuse_over_agents`)
+`create_profile` locks that row for its count (`limits.refuse_over`)
 before it takes the handle's lock, on every path that gives a new profile
 other than the exchange: `POST /agents` and join creation alike. The
 placement's `INSERT INTO placement` takes the foreign key's shared lock on
