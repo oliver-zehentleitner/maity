@@ -11,10 +11,11 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from sqlalchemy import Engine, select, update
+from sqlalchemy import Engine, insert, select, update
 from sqlalchemy.exc import NoResultFound
 
 from maity_hub import (
+    chat_access,
     claim_requests,
     clock,
     handles,
@@ -25,6 +26,7 @@ from maity_hub import (
     views,
 )
 from maity_hub import tables as t
+from maity_hub.ids import new_id
 from maity_hub.jourfixe import rounds
 from maity_hub.routes import requests as request_routes
 from maity_hub.views import confirmed_by_of
@@ -258,6 +260,47 @@ def test_one_principal_s_handle_is_one_statement_and_a_batch_one_per_table(
             ), statement
         batch = sent(lambda: views.handles_of(conn, _everyone(world)))
         assert len(batch) == 2, batch
+
+
+@pytest.mark.parametrize(("humans", "statements"), [(500, 1), (501, 2)])
+def test_a_chat_access_listing_reads_the_handles_in_batches_of_500(
+    migrated: Engine, humans: int, statements: int
+) -> None:
+    """The chat access listing (`chat_access.render`) names each human by `views.handles_of`:
+    up to `chunks.CHUNK` (500) distinct humans in one statement on the human table, as its own
+    query did; above that one statement per 500 ids, on purpose, to keep each IN list far below
+    the bound-parameter limits. The handles shown are those one statement over every id reads."""
+    from tests.statements import counts, listening
+
+    ids = [new_id("human") for _ in range(humans)]
+    now = clock.now()
+    with migrated.begin() as conn:
+        conn.execute(
+            insert(t.human),
+            [
+                {"id": i, "handle": f"batch-{n}", "display_name": f"Batch {n}",
+                 "password_hash": "x", "created_at": now}
+                for n, i in enumerate(ids)
+            ],
+        )  # fmt: skip
+    rows = [
+        SimpleNamespace(
+            id=f"cha-{n}", kind=chat_access.DENY, owner_id=None, subject_human_id=i,
+            subject_agent_id=None, project_id=None, agents_all=False, by="someone", since=now,
+        )  # fmt: skip
+        for n, i in enumerate(ids)
+    ]
+    seen: list[str] = []
+    with migrated.connect() as conn:
+        conn.execute(select(1))  # the transaction's BEGIN, before the listening starts
+        with listening(migrated, lambda c, cursor, statement, *_: seen.append(statement)):
+            shown = chat_access.render(conn, rows)
+        one = select(t.human.c.id, t.human.c.handle).where(t.human.c.id.in_(ids))
+        before = {row.id: row.handle for row in conn.execute(one)}
+    on_humans = [s for s in seen if counts(s) and " FROM human WHERE " in " ".join(s.split())]
+    assert len(on_humans) == statements, on_humans
+    assert len(before) == humans
+    assert {v["human_id"]: v["handle"] for v in shown} == before
 
 
 def test_the_second_factor_reads_the_handle_with_the_statement_and_the_error_of_before(

@@ -138,7 +138,8 @@ def org_id_of(conn: Connection, handle: str) -> str | None:
 # profile's included, their rows stay (§2.9, §6.3). The plain form answers None for an id that
 # names no row and the caller picks what stands in for it; the `_required` form raises
 # `NoResultFound` there, for a caller whose id is known to exist. Several ids at once:
-# `views.handles_of`, one statement per kind.
+# `views.handles_of`, one statement per table (human, agent profile) for each `chunks.CHUNK`
+# (500) ids of that kind, so a batch above 500 ids of one kind sends more than one.
 
 
 def _of(conn: Connection, table: Any, row_id: str, *, required: bool) -> str | None:

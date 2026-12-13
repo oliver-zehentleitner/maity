@@ -562,6 +562,9 @@ def render(conn: Connection, rows: Sequence[Any]) -> list[dict[str, Any]]:
         ):
             agents.setdefault((a.entry_id, a.side), []).append(a.agent_id)
     humans = {r.owner_id for r in rows} | {r.subject_human_id for r in rows}
+    # One statement up to `chunks.CHUNK` (500) distinct humans; above that, on purpose, one
+    # per 500 ids, which keeps each IN list far below the databases' bound-parameter limits.
+    # The handles are the same as one statement's.
     handles = handles_of(conn, humans)
     projects = {r.project_id for r in rows if r.project_id is not None}
     names = namespace.full_names(conn, projects) if projects else {}
