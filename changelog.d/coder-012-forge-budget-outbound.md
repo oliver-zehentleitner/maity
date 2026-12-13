@@ -9,7 +9,3 @@
   the connection on, the name's resolution before it), however the server paces its
   replies and however many of the name's addresses it tries; past it the outcome is
   `timeout`, and a reply it cut is no reply (a cut `250` to the data is no delivery).
-- cli: a call to the hub has one deadline over its whole exchange: the connection to each
-  of the name's addresses, the TLS handshake, the status line, the headers and the body,
-  on Windows too; a body it cut is no answer (a network error), never partial text or
-  invalid JSON.

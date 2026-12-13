@@ -388,6 +388,7 @@ def forget_all_tokens() -> None:
     with _tokens_lock:
         _tokens.clear()
         _refused.clear()
+        _forgets.clear()  # the epoch's step keeps every mint in flight from keeping its answer
         _epoch += 1
 
 

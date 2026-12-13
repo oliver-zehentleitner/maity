@@ -474,7 +474,7 @@ An address verification mail is kind `verification` (`verification_max_per_hour`
 **Type:** decision
 **Status:** active
 **Evidence:** inferred
-**Source:** card tsk-pfraffsdrnpb, item 6 (2026-12-13), the coordinator's order to use the `outbound._Watch` pattern; contract `docs/api.md` §16.3 (`timeout`); `hub/tests/test_mail_settings.py` (`test_a_server_that_sends_one_byte_at_a_time_is_cut_at_the_conversations_deadline`, `test_addresses_that_never_answer_share_the_conversations_one_deadline`, `test_the_conversations_time_starts_after_the_names_resolution`, `test_a_reply_to_data_the_deadline_cut_is_no_acceptance`, `test_the_deadline_holds_the_socket_object_and_shuts_it`)
+**Source:** card tsk-pfraffsdrnpb, item 6 (2026-12-13), the coordinator's order to use the `outbound._Watch` pattern; contract `docs/api.md` §16.3 (`timeout`); `hub/tests/test_mail_settings.py` (`test_a_server_that_sends_one_byte_at_a_time_is_cut_at_the_conversations_deadline`, `test_addresses_that_never_answer_share_the_conversations_one_deadline`, `test_the_conversations_time_starts_after_the_names_resolution`, `test_a_reply_to_data_the_deadline_cut_is_no_acceptance`, `test_the_deadline_holds_the_socket_object_and_shuts_it`, `test_an_address_family_the_host_cannot_open_moves_on_to_the_next_address`)
 **Revisit when:** smtplib stops opening its connection through `SMTP._get_socket`, or the outbox sends with an SMTP library of another kind
 **See:** mail.md#the-mail-counters-from-a-delivery-table-the-conversation-on-the-standard-library — 2b0a92f1-f958-4945-b49f-58f0e294a7b6 — as of 2026-12-13
 
@@ -519,3 +519,13 @@ greeting was read inside the constructor, before any step.
 
 Accepted: the name's resolution is outside the deadline (it cannot be interrupted, and the
 contract leaves it out).
+
+Round 2 of the review of #2642: a socket of a family the host cannot open (no IPv6) is
+created inside its attempt, so the next address is tried, as `socket.create_connection`
+does. The timer never shuts a socket while it is really closed: smtplib closes its socket
+only in `close` (its `quit`, and on a failed send or reply too), which `_Released` makes let
+go of it first, under the deadline's lock; a failed attempt and a failed TLS wrap let go
+before they close, and the plain socket a wrap takes over is let go of before the wrap.
+Nothing else reads through the socket after `close` (smtplib closes its reader there
+first), so no close is left for later, unlike `http.client`'s answers. A duplicate
+(`socket.dup`) would give nothing more here.

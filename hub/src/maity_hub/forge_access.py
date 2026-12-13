@@ -395,6 +395,9 @@ class ForgeAccess:
         if link.status != "active":
             with events.transaction(self.engine) as conn:
                 forge_links.set_status(conn, link.id, "active")
+                # A recovery, as on the listing: what another process kept of a refused mint
+                # goes too; the token just minted stays.
+                wakeups.forget_refusal_everywhere(conn, self.app, installation_id)
         return token, None, None, None
 
     def _installation_of(self, repository: str) -> tuple[int | None, datetime | None]:

@@ -1775,7 +1775,7 @@ its projects' reads took. Leaving out a source's own projects keeps its budget i
 **Type:** decision
 **Status:** active
 **Evidence:** inferred
-**Source:** card tsk-pfraffsdrnpb, item 5 (2026-12-13); the coordinator's go on the shape (cache in `GitHubApp.token`, a relink clearing it, `ratelimit.Limiter` on `GET /me/forge`); the numbers (60 s, 20 a minute) are the coder's; contract `docs/api.md` §11.4, §1.7; `hub/tests/test_forge_links.py` (`test_many_refused_mints_send_one_request_while_the_refusal_is_kept`, `test_a_mint_with_no_answer_or_a_spent_budget_is_not_kept`, `test_a_relink_asks_the_forge_again_for_a_mint_it_refused`, `test_a_mint_answered_after_a_relink_keeps_nothing`, `test_a_kept_refusal_replaced_at_the_bound_pushes_no_other_out`, `test_a_link_back_to_active_drops_a_refused_mint_kept_for_it`, `test_a_due_suspended_link_whose_mint_is_refused_is_minted_for_once_a_minute`, `test_listing_the_links_is_limited_per_human_before_the_forge_is_read`)
+**Source:** card tsk-pfraffsdrnpb, item 5 (2026-12-13); the coordinator's go on the shape (cache in `GitHubApp.token`, a relink clearing it, `ratelimit.Limiter` on `GET /me/forge`); the numbers (60 s, 20 a minute) are the coder's; contract `docs/api.md` §11.4, §1.7; `hub/tests/test_forge_links.py` (`test_many_refused_mints_send_one_request_while_the_refusal_is_kept`, `test_a_mint_with_no_answer_or_a_spent_budget_is_not_kept`, `test_a_relink_asks_the_forge_again_for_a_mint_it_refused`, `test_a_mint_answered_after_a_relink_keeps_nothing`, `test_a_kept_refusal_replaced_at_the_bound_pushes_no_other_out`, `test_a_link_back_to_active_drops_a_refused_mint_kept_for_it`, `test_a_due_suspended_link_whose_mint_is_refused_is_minted_for_once_a_minute`, `test_listing_the_links_is_limited_per_human_before_the_forge_is_read`), `hub/tests/test_forge_access.py` (`test_a_read_that_brings_a_suspended_link_back_tells_every_process`)
 **Revisit when:** the dashboard reads `GET /me/forge` on a timer, or a refused mint should be told apart from a suspension on a link on a user account
 **See:** probe.md#a-link-on-a-forge-organisation-keeps-its-last-success-apart-from-its-last-check-and-one-process-claims-each-check — aa664ec0-22da-4cca-bf1e-f44f41ebbfe9 — as of 2026-12-13
 
@@ -1806,7 +1806,11 @@ on every due retry of a suspended link (`forge_links.shown`, `ForgeAccess._by_li
 held token so only a new mint says the link is back), so each retry minted again; those now
 call `drop_token`, which drops the held token alone, and `forget_token` stays the full
 forget of a relink, an unlink, a replacement and a status change. A successful mint drops a
-lapsed refusal it finds.
+lapsed refusal it finds. Round 2: a read whose mint brings a suspended link back
+(`ForgeAccess._by_link`) drops a kept refusal on every process too, as the listing, the
+owner check and a replacement's check do; a change away from `active` (a refused mint's
+`_gone`, a failed owner check, a listing) drops tokens and refusal (`forget_token_everywhere`),
+and `link` drops both on every link it writes.
 
 **Reason:** a mint refused with anything but a suspension or a removal set no status, so
 every read that chose the source and every listing minted again; and each listing reads the

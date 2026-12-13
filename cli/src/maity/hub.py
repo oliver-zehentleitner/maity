@@ -9,7 +9,6 @@ import ipaddress
 import json
 import re
 import socket
-import ssl
 import threading
 import time
 import urllib.error
@@ -115,223 +114,8 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         )
 
 
-class _CallDeadline:
-    """One call's deadline over its whole exchange: each connect attempt, the TLS handshake,
-    the status line and the headers (inside `urllib`'s `open`, where a socket's timeout bounds
-    one read only), and the body. A timer shuts the connection at the deadline, and `expired`
-    is the one state every part of the call asks: a read that the shutdown ended as if the
-    answer were complete is no answer (`_deadline`, `read_body`).
-
-    As the hub's `outbound._Watch`: the call holds every socket object it may block on
-    (`hold`): each connect attempt's socket before it connects (`_held_connection`), the TLS
-    socket before its handshake (`_HeldHTTPS.connect`). Only the call closes its sockets, and
-    it lets go of each before it closes it (`release`: a failed attempt, `close` of the
-    connection) or ends the deadline before closing the answer (`_deadline`): holding,
-    letting go, the deadline and the end take one lock, so the timer never shuts a socket
-    being closed, and never a number the system gave to another connection. No descriptor
-    number and no `os` call: socket objects only, which Windows shuts as POSIX does."""
-
-    def __init__(self, end: float) -> None:
-        self.end = end
-        self.expired = False
-        self._lock = threading.Lock()
-        self._socks: list[Any] = []
-        self._ended = False
-        self._closing: list[Any] = []
-        self._timer = threading.Timer(max(end - time.monotonic(), 0.0), self.expire)
-        self._timer.daemon = True
-
-    def hold(self, sock: Any) -> None:
-        with self._lock:
-            if self._ended:
-                return
-            if not any(held is sock for held in self._socks):
-                self._socks.append(sock)
-            if self.expired:
-                _shut(sock)
-
-    def release(self, sock: Any) -> None:
-        """The call is about to close or hand over `sock`: the timer no longer shuts it."""
-        with self._lock:
-            self._socks = [held for held in self._socks if held is not sock]
-
-    def closing(self, response: Any) -> Any:
-        """`response`, closed when the call ends, after the deadline is over (`_deadline`)."""
-        self._closing.append(response)
-        return response
-
-    def expire(self) -> None:
-        with self._lock:
-            if self._ended:
-                return
-            self.expired = True
-            for sock in self._socks:
-                _shut(sock)
-
-    def end_call(self) -> None:
-        self._timer.cancel()
-        with self._lock:
-            self._ended = True
-            self._socks = []
-
-
-def _shut(sock: Any) -> None:
-    """Shut the connection under `sock` both ways; never close it. A TLS socket is shut
-    through the plain socket's shutdown, as the hub's `outbound._shut` does:
-    `SSLSocket.shutdown` drops the TLS object the calling thread is using."""
-    with contextlib.suppress(OSError):
-        if isinstance(sock, socket.socket):
-            socket.socket.shutdown(sock, socket.SHUT_RDWR)
-        else:
-            sock.shutdown(socket.SHUT_RDWR)
-
-
-_calling = threading.local()  # the `_CallDeadline` of the call this thread is making
-
-
-def _watch() -> _CallDeadline | None:
-    return getattr(_calling, "watch", None)
-
-
-def _call_expired() -> bool:
-    """Whether the deadline of the call this thread is making has fired."""
-    watch = _watch()
-    return watch is not None and watch.expired
-
-
-@contextlib.contextmanager
-def _deadline(end: float) -> Any:
-    """The call inside it ends at `end` (time.monotonic), its connection shut then; what that
-    breaks off surfaces as a TimeoutError, an OSError like a socket's own timeout, so it
-    counts as no answer (`unreached`), whether the read raised or returned: a read the
-    shutdown ended (a trailer loop or a body at its EOF) returns as if the answer were whole,
-    and a body cut short is no JSON (`ValueError`). An answer that came before (an
-    `HTTPError`, a body too large) passes as it is. The answers given to `closing` are closed
-    after the deadline ended, so the timer never shuts a socket that is being closed."""
-    watch = _CallDeadline(end)
-    outer = getattr(_calling, "watch", None)
-    _calling.watch = watch
-    watch._timer.start()
-    try:
-        yield watch
-        if watch.expired:
-            raise TimeoutError("the answer did not arrive in time")
-    except (OSError, http.client.HTTPException, ValueError) as exc:
-        if watch.expired and not isinstance(exc, (urllib.error.HTTPError, TimeoutError)):
-            raise TimeoutError("the answer did not arrive in time") from exc
-        raise
-    finally:
-        watch.end_call()
-        _calling.watch = outer
-        for response in watch._closing:
-            with contextlib.suppress(OSError):
-                response.close()
-
-
-def _held_connection(
-    address: tuple[str, int], timeout: Any = None, source: Any = None
-) -> socket.socket:
-    """`socket.create_connection` with the call's deadline: the name resolved once, then each
-    address tried in turn with only what is left of the call, each socket held by the deadline
-    before it connects; at the deadline, or with no time left, no further one is tried."""
-    watch = _watch()
-    if watch is None:
-        return socket.create_connection(address, timeout, source)
-    host, port = address
-    failed: OSError | None = None
-    for family, kind, proto, _, target in socket.getaddrinfo(host, port, 0, socket.SOCK_STREAM):
-        left = watch.end - time.monotonic()
-        if left <= 0 or watch.expired:
-            raise TimeoutError("the answer did not arrive in time")
-        if isinstance(timeout, (int, float)):
-            left = min(left, timeout)
-        sock = socket.socket(family, kind, proto)
-        watch.hold(sock)
-        try:
-            sock.settimeout(left)
-            if source:
-                sock.bind(source)
-            sock.connect(target)
-        except OSError as error:
-            failed = error
-            watch.release(sock)
-            sock.close()
-            continue
-        return sock
-    if watch.expired or watch.end - time.monotonic() <= 0:
-        raise TimeoutError("the answer did not arrive in time")
-    raise failed or OSError(f"no address for {host}")
-
-
-def _release_on_close(sock: Any) -> None:
-    """Before the connection closes `sock`: let the deadline go of it when this close is the
-    real one. While the answer still reads through it (its reader holds a reference, which
-    `socket.close` counts), the close only marks it, the connection stays, and so does the
-    deadline's hold; the answer is closed after the deadline ends (`_deadline`)."""
-    watch = _watch()
-    if watch is not None and sock is not None and getattr(sock, "_io_refs", 0) <= 0:
-        watch.release(sock)
-
-
-class _HeldHTTP(http.client.HTTPConnection):
-    def __init__(self, *args: Any, **kwargs: Any) -> None:
-        super().__init__(*args, **kwargs)
-        self._create_connection = _held_connection
-
-    def close(self) -> None:
-        _release_on_close(self.sock)
-        super().close()
-
-
-class _HeldHTTPS(http.client.HTTPSConnection):
-    def __init__(self, *args: Any, **kwargs: Any) -> None:
-        super().__init__(*args, **kwargs)
-        self._create_connection = _held_connection
-
-    def connect(self) -> None:
-        """`HTTPSConnection.connect` with the handshake deferred until the TLS socket is
-        held, as the hub's `outbound._connect` does: wrapping takes the plain socket's
-        descriptor, so the plain object can no longer be shut once wrapped."""
-        watch = _watch()
-        if watch is None:
-            super().connect()
-            return
-        http.client.HTTPConnection.connect(self)  # the plain connection, held
-        plain = self.sock
-        name = self._tunnel_host or self.host  # type: ignore[attr-defined]
-        watch.release(plain)  # wrapping hands its descriptor to the TLS socket
-        context: ssl.SSLContext = self._context  # type: ignore[attr-defined]
-        try:
-            tls = context.wrap_socket(plain, server_hostname=name, do_handshake_on_connect=False)
-        except BaseException:
-            plain.close()
-            self.sock = None
-            raise
-        self.sock = tls
-        watch.hold(tls)
-        left = watch.end - time.monotonic()
-        if left <= 0 or watch.expired:
-            raise TimeoutError("the answer did not arrive in time")
-        tls.settimeout(left)
-        tls.do_handshake()
-
-    def close(self) -> None:
-        _release_on_close(self.sock)
-        super().close()
-
-
-class _HTTPHandler(urllib.request.HTTPHandler):
-    def http_open(self, req: urllib.request.Request) -> Any:
-        return self.do_open(_HeldHTTP, req)
-
-
-class _HTTPSHandler(urllib.request.HTTPSHandler):
-    def https_open(self, req: urllib.request.Request) -> Any:
-        return self.do_open(_HeldHTTPS, req, context=getattr(self, "_context", None))
-
-
 def opener() -> urllib.request.OpenerDirector:
-    return urllib.request.build_opener(_NoRedirect, _HTTPHandler, _HTTPSHandler)
+    return urllib.request.build_opener(_NoRedirect)
 
 
 # The most the CLI reads of one answer's body. The hub's largest JSON answers (a contract of
@@ -394,12 +178,12 @@ def read_body(response: Any, end: float, cap: int, size: int = -1) -> bytes:
     try:
         data = _read_steps(response, end, cap, size)
     except (OSError, http.client.HTTPException) as exc:
-        if fired.is_set() or _call_expired() or time.monotonic() >= end:
+        if fired.is_set() or time.monotonic() >= end:
             raise TimeoutError("the answer did not arrive in time") from exc
         raise
     finally:
         watchdog.cancel()
-    if fired.is_set() or _call_expired():
+    if fired.is_set():
         # A trailer or framing loop that ended at the shut-down socket returns as if the
         # answer had ended: it did not.
         raise TimeoutError("the answer did not arrive in time")
@@ -819,13 +603,9 @@ def get_text(url: str, timeout: float = 30.0) -> str:
     request = urllib.request.Request(url, headers=headers)  # noqa: S310
     end = time.monotonic() + timeout
     try:
-        # The deadline ends before the answer is closed (`closing`), and is asked after the
-        # body was read: a body the deadline cut at an EOF is no text.
-        with _deadline(end) as watch:
-            response = watch.closing(opener().open(request, timeout=timeout))
+        with opener().open(request, timeout=timeout) as response:
             body = read_body(response, end, MAX_BODY)
-            text = _decode(body, response.headers, safe_url(url))
-        return text
+            return _decode(body, response.headers, safe_url(url))
     except urllib.error.HTTPError as exc:
         raise _error_from(exc, safe_url(url), end) from exc
     except TooLarge as exc:
@@ -910,8 +690,7 @@ def _exchange(
     request = urllib.request.Request(url, data=body, method="POST", headers=headers)  # noqa: S310
     end = time.monotonic() + timeout
     try:
-        with _deadline(end) as watch:  # ended before the answer is closed (`closing`)
-            response = watch.closing(opener().open(request, timeout=timeout))
+        with opener().open(request, timeout=timeout) as response:
             # A credential is a short line: the error envelope's cap is ample for it.
             raw = read_body(response, end, MAX_ERROR_BODY)
             facts: Message = response.headers
@@ -1184,13 +963,8 @@ class Client:
             for name, value in {**headers, **signed}.items():
                 request.add_header(name, value)
             try:
-                # One deadline over the connection, the status line, the headers and the body,
-                # ended before the answer is closed (`closing`); a body it cut is no answer,
-                # whether the read returned or the JSON broke off (`_deadline`).
-                with _deadline(end) as watch:
-                    response = watch.closing(self._opener.open(request, timeout=limit))
-                    answer = handle(_Bounded(response, end, MAX_BODY if cap is None else cap))
-                return answer
+                with self._opener.open(request, timeout=limit) as response:
+                    return handle(_Bounded(response, end, MAX_BODY if cap is None else cap))
             except TooLarge as exc:
                 raise too_large(f"{method} {full_path}") from exc
             except urllib.error.HTTPError as exc:

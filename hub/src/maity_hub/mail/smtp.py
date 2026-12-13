@@ -179,7 +179,13 @@ def _connect(port: int) -> socket.socket:
         left = watch.left()
         if left <= 0 or watch.expired:
             raise TimeoutError("the conversation's time is up")
-        sock = socket.socket(family, kind, proto)
+        try:
+            # Inside the attempt: a family this host cannot open (no IPv6) moves on to the
+            # next address, as `socket.create_connection` does.
+            sock = socket.socket(family, kind, proto)
+        except OSError as error:
+            failed = error
+            continue
         watch.hold(sock)
         try:
             sock.settimeout(left)

@@ -727,6 +727,32 @@ def test_addresses_that_never_answer_share_the_conversations_one_deadline(
     assert took < 1.6, took
 
 
+class _NoIPv6(socket.socket):
+    """A host without IPv6: opening an AF_INET6 socket fails, as EAFNOSUPPORT does."""
+
+    def __init__(self, family: int = -1, *args: Any, **kwargs: Any) -> None:
+        if family == socket.AF_INET6:
+            raise OSError(97, "Address family not supported by protocol")
+        super().__init__(family, *args, **kwargs)
+
+
+def test_an_address_family_the_host_cannot_open_moves_on_to_the_next_address(
+    migrated: Engine, smtp_server: list[FakeSmtp], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The name resolves to an IPv6 address first, then the server's IPv4 one, on a host that
+    cannot open IPv6 sockets: the attempt moves on, as `socket.create_connection` does, and
+    the mail is delivered over IPv4."""
+    server = serve(smtp_server, Script())
+    resolved, mail = _resolved_and_mail(migrated, server.port)
+    live = socket.getaddrinfo("127.0.0.1", server.port, type=socket.SOCK_STREAM)
+    six = [(socket.AF_INET6, socket.SOCK_STREAM, 6, "", ("::1", server.port, 0, 0))]
+    monkeypatch.setattr(socket, "getaddrinfo", lambda *_a, **_k: six + live)
+    monkeypatch.setattr(socket, "socket", _NoIPv6)
+    outcome = smtp.send(resolved, mail, timeout=5.0)
+    assert (outcome.ok, outcome.stage) == (True, None)
+    assert server.record.commands[-1] == "QUIT"
+
+
 def test_the_conversations_time_starts_after_the_names_resolution(
     migrated: Engine, smtp_server: list[FakeSmtp], monkeypatch: pytest.MonkeyPatch
 ) -> None:
