@@ -515,7 +515,12 @@ def sweep(
     older than a transaction can be. Returns what it removed, by kind. Without `expiring` it
     leaves the rows alone and only cleans `store`: `copy-to-s3` cleans the bucket that way
     while the hub still serves from the volume, whose own sweep expires the rows. Without
-    `apply` (and without `expiring`) it removes nothing and counts what it would remove."""
+    `apply` (and without `expiring`) it removes nothing and counts what it would remove.
+
+    The tombstoned bytes and the strays are both found from the store's listing, its keys read
+    against their rows `ROWS_PER_LOOK` at a time (`_rows_named`): a pass costs one read per that
+    many blobs the store holds, and the store and the project's lock are asked only for a blob
+    without a row. Tombstones whose bytes are gone, and live rows, cost nothing more."""
     if expiring and not apply:
         raise ValueError("a sweep that expires rows cannot only count")
     done = {"expired": 0, "tombstoned": 0, "orphans": 0}
@@ -532,21 +537,8 @@ def sweep(
             if expiring
             else []
         )
-        tombstoned = conn.execute(
-            select(t.attachment.c.id, t.attachment.c.project_id).where(
-                t.attachment.c.deleted_at.is_not(None)
-            )
-        ).all()
     if expiring:
         done["expired"] = expire(engine, store, candidates, cutoff)
-    for row in tombstoned:  # a tombstone never comes back: its bytes can go without a lock
-        if stop is not None and stop.is_set():
-            return done
-        key = attachment_store.key_of(row.project_id, row.id)
-        if store.age(key, time.time()) is not None:
-            if apply:
-                store.delete(key)
-            done["tombstoned"] += 1
     for project in store.projects():
         # A folder no project has is skipped before its keys are read: its blobs are not the
         # hub's, and one the hub cannot read (`lost+found`, 0700 root) would fail the pass.
@@ -555,12 +547,43 @@ def sweep(
         if known is None:
             _left_alone(project)
             continue
-        for key in store.keys(project):
-            if stop is not None and stop.is_set():
-                return done
-            if remove_stray(engine, store, key, apply=apply):
-                done["orphans"] += 1
+        keys = store.keys(project)
+        for start in range(0, len(keys), ROWS_PER_LOOK):
+            batch = keys[start : start + ROWS_PER_LOOK]
+            rows = _rows_named(engine, batch)
+            for key in batch:
+                if stop is not None and stop.is_set():
+                    return done
+                row = rows.get(key.partition("/")[2])
+                if row is None:
+                    if remove_stray(engine, store, key, apply=apply):
+                        done["orphans"] += 1
+                elif row.deleted_at is not None and row.project_id == project:
+                    # A tombstone never comes back: its bytes can go without a lock.
+                    if apply:
+                        store.delete(key)
+                    done["tombstoned"] += 1
+                # A live row names it: kept, as `remove_stray` keeps it, without its lock.
     return done
+
+
+# The blobs of one project whose rows are read in one statement (`sweep`).
+ROWS_PER_LOOK = 500
+
+
+def _rows_named(engine: Engine, keys: Sequence[str]) -> dict[str, Any]:
+    """The rows the keys name, by attachment id, in one unlocked read. A key whose row is live
+    is kept, a tombstone's bytes go, and only a key without a row goes through `remove_stray`,
+    whose look under the project's lock decides. Keeping a key removes nothing, so a row read
+    here that is deleted before the next pass only leaves its blob to that pass."""
+    ids = [key.partition("/")[2] for key in keys]
+    with engine.connect() as conn:
+        found = conn.execute(
+            select(t.attachment.c.id, t.attachment.c.project_id, t.attachment.c.deleted_at).where(
+                t.attachment.c.id.in_(ids)
+            )
+        ).all()
+    return {row.id: row for row in found}
 
 
 class Worker(worker_runs.SweepWorker):
