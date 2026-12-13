@@ -6361,26 +6361,46 @@ def count_writes(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     return written
 
 
-def test_idle_ticks_write_the_state_files_once(world: Any, monkeypatch: pytest.MonkeyPatch) -> None:
-    """The first save after a start writes every state file; a tick that would write the same
-    text again writes nothing; a change writes actual.json at the next tick."""
+SCRATCH_NAMES = [supervisor.TMP_STALE_FILE, supervisor.TMP_NAMES_FILE]  # every save, in order
+
+
+def settled_actual(sup: supervisor.Supervisor) -> tuple[Path, bytes]:
+    """A running placement settled; actual.json's path and the bytes it holds."""
+    recorded(sup.cfg)
+    sup.update([placement()])
+    settle(sup)
+    path = sup.cfg.state_dir / supervisor.ACTUAL_FILE
+    return path, path.read_bytes()
+
+
+def same_length_edit(data: bytes) -> bytes:
+    """`data` with one byte of the placement id changed: the same length, another text."""
+    edited = data.replace(b"plc-0003", b"plc-0009", 1)
+    assert edited != data and len(edited) == len(data)
+    return edited
+
+
+def test_idle_ticks_write_actual_json_once(world: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Only actual.json is skipped at the end of an idle tick, while the file holds the text
+    that would be written; the two scratch name files are written on every tick, in their
+    order; a change writes actual.json at the next tick."""
     sup, _, reports, _, _ = world
     written = count_writes(monkeypatch)
     recorded(sup.cfg)
     sup.update([placement()])
     settle(sup)
     assert written.count(supervisor.ACTUAL_FILE) >= 1
-    assert supervisor.TMP_NAMES_FILE in written and supervisor.TMP_STALE_FILE in written
     sent = len(reports.sent)
     written.clear()
     sup.tick()
     sup.tick()
-    assert written == []
+    assert written == SCRATCH_NAMES * 2
     assert len(reports.sent) == sent  # nothing to report either: the ticks were idle
     with sup.lock:
         sup.records["plc-0003"].binary = "/elsewhere/stub"  # in actual.json, not in a report
+    written.clear()
     sup.tick()
-    assert written == [supervisor.ACTUAL_FILE]
+    assert written == [supervisor.ACTUAL_FILE, *SCRATCH_NAMES]
     saved = json.loads((sup.cfg.state_dir / supervisor.ACTUAL_FILE).read_text())
     assert saved["plc-0003"]["binary"] == "/elsewhere/stub"
 
@@ -6388,18 +6408,108 @@ def test_idle_ticks_write_the_state_files_once(world: Any, monkeypatch: pytest.M
 def test_a_state_file_removed_between_ticks_is_written_again(
     world: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """An idle tick skips a write only while the file is still the one it wrote."""
     sup, _, _, _, _ = world
-    recorded(sup.cfg)
-    sup.update([placement()])
-    settle(sup)
+    path, before = settled_actual(sup)
     written = count_writes(monkeypatch)
-    path = sup.cfg.state_dir / supervisor.ACTUAL_FILE
-    before = path.read_text()
     path.unlink()
     sup.tick()
-    assert written == [supervisor.ACTUAL_FILE]
-    assert path.read_text() == before
+    assert written == [supervisor.ACTUAL_FILE, *SCRATCH_NAMES]
+    assert path.read_bytes() == before
+
+
+def test_an_in_place_edit_of_the_same_size_and_time_is_repaired(
+    world: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An edit that keeps the inode, the size and the modification time is still seen: the
+    bytes on disk are compared, not what the file looked like after the runner's write."""
+    sup, _, _, _, _ = world
+    path, before = settled_actual(sup)
+    seen = path.stat()
+    with path.open("r+b") as fh:  # the same inode
+        fh.write(same_length_edit(before))
+    os.utime(path, ns=(seen.st_atime_ns, seen.st_mtime_ns))
+    after = path.stat()
+    assert (after.st_ino, after.st_size, after.st_mtime_ns) == \
+        (seen.st_ino, seen.st_size, seen.st_mtime_ns)  # fmt: skip
+    written = count_writes(monkeypatch)
+    sup.tick()
+    assert written == [supervisor.ACTUAL_FILE, *SCRATCH_NAMES]
+    assert path.read_bytes() == before
+
+
+def test_a_file_replaced_right_after_the_runners_write_is_repaired(
+    world: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A replacement between the runner's write and anything it could look at afterwards is
+    not taken for its own file: the next idle tick finds other bytes and writes again."""
+    sup, _, _, _, _ = world
+    path, _ = settled_actual(sup)
+    real = state.save_state
+    swap = [True]
+
+    def replaced(state_dir: Path, data: dict[str, Any], name: str = state.STATE_FILE) -> Path:
+        done = real(state_dir, data, name=name)
+        if swap[0] and name == supervisor.ACTUAL_FILE:  # swapped in at once, atomically
+            other = path.with_name("other.json")
+            other.write_bytes(same_length_edit(path.read_bytes()))
+            other.chmod(0o600)
+            os.replace(other, path)
+        return done
+
+    monkeypatch.setattr(state, "save_state", replaced)
+    with sup.lock:
+        sup.records["plc-0003"].binary = "/elsewhere/stub"
+    sup.tick()
+    assert b"plc-0009" in path.read_bytes()
+    swap[0] = False
+    written = count_writes(monkeypatch)
+    sup.tick()
+    assert written == [supervisor.ACTUAL_FILE, *SCRATCH_NAMES]
+    saved = json.loads(path.read_text())
+    assert "plc-0003" in saved and saved["plc-0003"]["binary"] == "/elsewhere/stub"
+
+
+def test_a_link_in_place_of_actual_json_is_replaced_by_a_file(
+    world: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A link is never followed to the right bytes: it is replaced by a regular file, so the
+    file state.load_state reads is no link (it refuses one); the link's target is left as it
+    was."""
+    sup, _, _, _, _ = world
+    path, before = settled_actual(sup)
+    target = sup.cfg.state_dir / "elsewhere.json"
+    target.write_bytes(before)
+    target.chmod(0o600)
+    path.unlink()
+    path.symlink_to(target)
+    written = count_writes(monkeypatch)
+    sup.tick()
+    assert written == [supervisor.ACTUAL_FILE, *SCRATCH_NAMES]
+    assert not path.is_symlink() and path.is_file()
+    assert path.read_bytes() == before and target.read_bytes() == before
+    assert state.load_state(sup.cfg.state_dir, name=supervisor.ACTUAL_FILE) == json.loads(before)
+
+
+def test_holds_state_text_doubts_lead_to_a_write(tmp_path: Path) -> None:
+    """True only for a regular file of this user's alone that holds exactly the text."""
+    text = state.state_text({"a": 1})
+    assert state.holds_state_text(tmp_path, text, "s.json") is False  # missing
+    state.save_state(tmp_path, {"a": 1}, name="s.json")
+    path = tmp_path / "s.json"
+    assert state.holds_state_text(tmp_path, text, "s.json") is True
+    assert state.holds_state_text(tmp_path, state.state_text({"a": 2}), "s.json") is False
+    path.write_text(text + " ")
+    assert state.holds_state_text(tmp_path, text, "s.json") is False  # longer
+    path.write_text(text)
+    path.chmod(0o644)
+    assert state.holds_state_text(tmp_path, text, "s.json") is False  # others can read it
+    path.chmod(0o600)
+    os.link(path, tmp_path / "hard.json")
+    assert state.holds_state_text(tmp_path, text, "s.json") is False  # another hard link
+    (tmp_path / "hard.json").unlink()
+    assert state.holds_state_text(tmp_path, text, "s.json") is True
+    os.mkfifo(tmp_path / "fifo.json")
+    assert state.holds_state_text(tmp_path, text, "fifo.json") is False  # no wait, no file
 
 
 def test_the_save_before_a_report_is_sent_always_writes(

@@ -1,11 +1,12 @@
 ### Changed
 
-- cli: the runner's tick no longer rewrites `actual.json` and the agy scratch name files when
-  their text is what it last wrote and the file on disk is still that write (same inode, size
-  and modification time), so an idle runner stops writing and syncing them about every five
-  seconds. The first save after a start, every save before a report is sent and every other
-  save still write; a file removed or replaced since is written again at the next tick
-  (tsk-ch70sv61w8f4).
+- cli: the end of the runner's tick no longer rewrites `actual.json` when the file on disk, read
+  without following a link, is a regular file of the runner's user alone that already holds
+  exactly the text it would write, so an idle runner stops writing and syncing it about every
+  five seconds. A file that is missing, a link, no such regular file or holds anything else
+  (an edit or a replacement included) is written at the next tick. Every save before a report
+  is sent and every other save still write, and the agy scratch name files are written on
+  every tick as before (tsk-ch70sv61w8f4).
 - cli: reading the loop's `limit.json` or activity file takes a failed or timed-out read and
   output that is no UTF-8, no JSON or nested too deep as nothing, as before; any other
   exception there is no longer read as "no exit code" and goes to the tick's error log

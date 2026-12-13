@@ -304,8 +304,8 @@ unchanged. The count is kept correct across a reconnect, together:
 - A successful PATCH commits only when no invalidation arrived while it was in
   flight. This guard does not keep the invalidation alive (the captured
   generation does); it keeps a stale, in-flight PATCH's counts out of
-  `advertised_counts` / `advertised_running` / the capabilities write-back, so a
-  PATCH that started before the reconnect never overwrites the live state.
+  `advertised_counts` and the capabilities write-back, so a PATCH that started
+  before the reconnect never overwrites the live state.
 - `capabilities.build` starts every target's `running` at 0, the honest value
   before anything is counted; the supervisor refreshes them.
 

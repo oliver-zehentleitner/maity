@@ -909,6 +909,43 @@ def state_text(data: dict[str, Any]) -> str:
     return json.dumps(data, indent=2, sort_keys=True) + "\n"
 
 
+def holds_state_text(state_dir: Path, text: str, name: str = STATE_FILE) -> bool:
+    """Whether the state file `name` holds exactly `text` now, byte for byte, as `save_state`
+    writes it. Opened without following a link (where the system can) and without waiting,
+    then checked through that descriptor, as `credential_fingerprint` does: a regular file with
+    one link, of this user's, that group and others cannot reach (what `load_state` asks of
+    it). False on any doubt (missing, a link, no regular file, another size, a failed read), so
+    a caller that skips a write on True writes in every other case."""
+    path = state_dir / name
+    want = text.encode("utf-8")
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    flags |= getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_BINARY", 0)
+    try:
+        if path.is_symlink():
+            return False
+        fd = os.open(path, flags)
+    except OSError:
+        return False
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_size != len(want):
+            return False
+        if sys.platform != "win32" and (
+            info.st_uid != os.getuid() or info.st_mode & (stat.S_IRWXG | stat.S_IRWXO)
+        ):
+            return False
+        chunks: list[bytes] = []
+        while chunk := os.read(fd, len(want) + 1 - sum(map(len, chunks))):
+            chunks.append(chunk)
+            if sum(map(len, chunks)) > len(want):
+                return False
+    except OSError:
+        return False
+    finally:
+        os.close(fd)
+    return b"".join(chunks) == want
+
+
 def save_state(state_dir: Path, data: dict[str, Any], name: str = STATE_FILE) -> Path:
     path = state_dir / name
     _atomic_write(path, state_text(data))

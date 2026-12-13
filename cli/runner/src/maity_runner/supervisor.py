@@ -353,15 +353,6 @@ def _activity_read(data: Any, now: float) -> tuple[str, float | None, int] | Non
     return run, min(moment, now), waits
 
 
-def _file_id(path: Path) -> tuple[int, int, int] | None:
-    """The file at `path` as inode, size and modification time; None when it cannot be read."""
-    try:
-        found = path.stat()
-    except OSError:
-        return None
-    return found.st_ino, found.st_size, found.st_mtime_ns
-
-
 def _refuse_constant(name: str) -> Any:
     """`json.loads`'s hook for NaN and the infinities, which no file of the loop holds."""
     raise ValueError(f"not a JSON number: {name}")
@@ -679,9 +670,6 @@ class Supervisor:
     # Held across a snapshot of the records and its write (save), so a `_start` worker's save
     # before its session starts is never overwritten by an older snapshot (the review of #2093).
     records_save_lock: threading.Lock = field(default_factory=threading.Lock)
-    # State file name -> the text this process last wrote to it and the file's `_file_id` right
-    # after, for the end of a tick to skip a write that would change nothing (`_write`).
-    written: dict[str, tuple[str, tuple[int, int, int] | None]] = field(default_factory=dict)
     # What `capabilities.agy_sandbox` answered, per target name and agy binary, for the
     # service's lifetime as the Codex sandbox probe is: after any host change that bears on it
     # (AppArmor or agy's profile, a sysctl, a container's seccomp), restart the runner
@@ -1322,16 +1310,22 @@ class Supervisor:
         }  # fmt: skip
 
     def save(self, if_changed: bool = False) -> None:
-        """Write actual.json and the scratch names. Every save writes, unless `if_changed`
-        (the end of a tick): then a file whose text is what is already on disk is left alone
-        (`_write`)."""
+        """Write actual.json and the scratch names. Every save writes, except actual.json at
+        the end of a tick (`if_changed`): it is left alone when the file on disk, read without
+        following a link, already holds exactly the text that would be written, so an idle
+        runner neither writes nor syncs it every tick. A file that is missing, a link, no
+        regular file of this user's alone, or holds anything else is written; whatever was
+        written or replaced there before is judged by its bytes alone. The scratch names are
+        written on every save."""
         with self.records_save_lock:
             with self.lock:
                 data = {pid: asdict(r) for pid, r in self.records.items()}
-            self._write(ACTUAL_FILE, data, if_changed)
-        self._save_scratch_names(if_changed)
+            text = state.state_text(data)
+            if not (if_changed and state.holds_state_text(self.cfg.state_dir, text, ACTUAL_FILE)):
+                state.save_state(self.cfg.state_dir, data, name=ACTUAL_FILE)
+        self._save_scratch_names()
 
-    def _save_scratch_names(self, if_changed: bool = False) -> None:
+    def _save_scratch_names(self) -> None:
         """Persist the agy `/tmp` scratch leaf names (TMP_NAMES_FILE): written as soon as one is
         chosen or cleared, so a crash never leaves the runner unable to find a leaf to remove.
         `scratch_names_lock` is held across the snapshot and the write, so a concurrent `_start`
@@ -1344,23 +1338,8 @@ class Supervisor:
             # The stale record first: a leaf moved there from the names record must be on disk
             # there before the names record forgets it, so a stop between the two writes loses
             # no leaf (review A1769); it is then in both, and its second removal finds nothing.
-            self._write(TMP_STALE_FILE, stale, if_changed)
-            self._write(TMP_NAMES_FILE, names, if_changed)
-
-    def _write(self, name: str, data: dict[str, Any], if_changed: bool) -> None:
-        """`data` to the state file `name`. With `if_changed`, nothing is written when its text
-        is the one this process last wrote there and the file is still that write (the same
-        inode, size and modification time), so an idle runner neither writes nor syncs it on
-        every tick. A file removed or replaced since, or never written by this process (the
-        first save after a start), is written. The caller holds the lock of that file."""
-        path = self.cfg.state_dir / name
-        text = state.state_text(data)
-        last = self.written.get(name)
-        if if_changed and last is not None and last[1] is not None \
-                and last == (text, _file_id(path)):  # fmt: skip
-            return
-        state.save_state(self.cfg.state_dir, data, name=name)
-        self.written[name] = (text, _file_id(path))
+            state.save_state(self.cfg.state_dir, stale, name=TMP_STALE_FILE)
+            state.save_state(self.cfg.state_dir, names, name=TMP_NAMES_FILE)
 
     # --- the loop --------------------------------------------------------------------------
 
