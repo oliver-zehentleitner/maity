@@ -407,8 +407,10 @@ def _branch_head(
     except forge.NotCoveredError:
         raise
     except forge.ForgeUnavailableError as error:
-        if error.rate_limited or error.status is None:
-            raise  # a spent budget or no answer at all: the read is dropped as a whole
+        if error.rate_limited or error.status is None or error.unanswered:
+            # A spent budget or no whole answer (a cut transfer, a timeout, whatever its head
+            # said): the read is dropped as a whole.
+            raise
         return None, None  # refused (§6.13): null, never `ahead: false`
     return (branch.data.get("head_sha") if branch.data.get("found") else None), branch
 

@@ -876,3 +876,5 @@ def test_only_a_host_that_gives_no_whole_answer_counts_as_not_answering(
     else:
         assert raised.value.unanswered is unanswered
         assert probe._provider_down(raised.value) is unanswered
+        # A 200 head whose body failed is a failed read, never a refusal with a status.
+        assert raised.value.status is None

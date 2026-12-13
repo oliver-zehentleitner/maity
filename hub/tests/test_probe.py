@@ -1324,6 +1324,27 @@ def test_a_refused_branch_reads_as_null_and_a_spent_budget_drops_the_commit_read
     assert dropped.json()["error"]["code"] == "probe_unavailable"
 
 
+@pytest.mark.parametrize("status", [None, 502], ids=["no-status", "server-error-head"])
+def test_a_branch_read_without_a_whole_answer_drops_the_commit_read_and_keeps_the_last(
+    owner: flow.Human, github: FakeGitHub, monkeypatch: pytest.MonkeyPatch, status: int | None
+) -> None:
+    """A branch read that got no whole answer (a cut transfer, a timeout), whatever its head
+    said, is no refusal: the commit read is dropped, never stored with null
+    `branch_head_sha`/`ahead`, and the last answer stays."""
+    monkeypatch.setattr(probe, "FORCED_FLOOR", 0)
+    _commit(github, SHA, [("ci-ok", "success")])
+    github.branch("main", head=OTHER)
+    first = owner.get(f"/projects/maintainer/maity/probe?commit={SHA}").json()
+    assert first["commit"]["branch_head_sha"] == OTHER
+    github.answers["/repos/acme/maity/branches/main"] = forge.ForgeUnavailableError(
+        "the forge did not answer: unavailable", status=status, unanswered=True
+    )
+    dropped = owner.get(f"/projects/maintainer/maity/probe?commit={SHA}&max_age=0")
+    assert dropped.status_code == 503
+    kept = owner.get(f"/projects/maintainer/maity/probe?commit={SHA}").json()
+    assert (kept["commit"]["branch_head_sha"], kept["commit"]["ahead"]) == (OTHER, True)
+
+
 def _checked_card(
     owner: flow.Human, make_client: ClientFactory, migrated: Engine, github: FakeGitHub
 ) -> tuple[Any, str]:
