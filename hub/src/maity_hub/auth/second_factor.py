@@ -726,7 +726,8 @@ def refuse_losing_the_address(conn: Connection, hub: Settings, human_id: str) ->
 def _count_wrong(id_hash: str) -> int:
     """The wrong codes of a second-factor session, this one included: across replicas on
     PostgreSQL (replicas.md 2bd65fec), counted over the current and the previous window of
-    the session's five minutes, which counts at least every wrong code of the session; in
+    the longest second-factor session's life (`SESSION_LIFE`, a mail session's 15 minutes),
+    which counts at least every wrong code of the session; in
     the process exactly, under a lock, so two wrong codes at once both count."""
     window = WRONG_CODES_IN_SESSION.add(id_hash)
     return window.current + window.previous

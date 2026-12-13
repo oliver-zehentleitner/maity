@@ -709,6 +709,14 @@ cluster, and none for a hub run without that ingress. Compressing every
 answer: the pages and writes above. Level 9, Starlette's default: the
 same size for more CPU.
 
+**Updated 2026-12-13 (tsk-dr68ad0te5r9):** since `GET /bootstrap` was built (tsk-x4z69ff785y6,
+#1656, 2026-11-11), `/api/v1/bootstrap` is left uncompressed too (`compression.UNCOMPRESSED`,
+docs/api.md §1.1): its `session` part is the answer of `GET /auth/session`, so it carries the
+session's CSRF token on a read outside `/api/v1/auth/`. The list above and the reason's "every
+place the hub answers a secret is a write or under `/api/v1/auth/`" take it in: the session's
+CSRF token is answered under `/api/v1/auth/` and by `GET /api/v1/bootstrap`, and neither is
+compressed.
+
 ## The dashboard's files are revalidated by an ETag of their content, not `no-store`
 
 **Id:** c6768529-3654-45c7-bd5e-aab3067ce04f

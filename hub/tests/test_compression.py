@@ -204,3 +204,20 @@ def test_each_path_class_keeps_its_compression_and_cache_header(
     assert done.headers["cache-control"] == cache
     if method != "HEAD":
         assert done.text == PROBE_BODY
+
+
+def test_the_asset_patterns_come_from_one_list_each() -> None:
+    """The directories and the landing prefix are named once (`asset_dirs`, `landing_files`);
+    what is derived from them is what was written by hand before."""
+    from maity_hub import compression, landing_files, middleware
+    from maity_hub.routes import seo
+
+    assert compression.OWN_ENCODING == (
+        "/assets/brand/",
+        "/assets/css/",
+        "/assets/js/",
+        "/assets/vendor/",
+    )
+    assert middleware.DASHBOARD_FILES.pattern == r"/assets/(?:brand|css|js|vendor)/.+"
+    assert middleware.LANDING_FILES.pattern == r"/assets/landing/.+"
+    assert seo.LANDING_FILES == landing_files.PREFIX == "/assets/landing/"

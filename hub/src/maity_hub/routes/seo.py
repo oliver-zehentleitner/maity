@@ -17,7 +17,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import Response
 from sqlalchemy import Connection, select
 
-from maity_hub import landing, legal, paths
+from maity_hub import landing, landing_files, legal, paths
 from maity_hub import tables as t
 from maity_hub.deps import engine_of, settings_of
 from maity_hub.errors import not_found
@@ -26,7 +26,7 @@ from maity_hub.views import ts
 router = APIRouter()
 
 CACHE = {"Cache-Control": "public, max-age=3600"}
-LANDING_FILES = "/assets/landing/"
+LANDING_FILES = landing_files.PREFIX
 
 
 def _set_pages(pages: dict[str, Any]) -> list[tuple[str, str]]:

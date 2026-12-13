@@ -428,7 +428,8 @@ every caller now holds the mark. `take` and `place` refuse a count over the limi
 pings at most 10 members per field against 30, an upload counts at most the volume limit). Every `Limiter` now has a
 `name`, its bucket (`<module>.<variable>`). The breakers keep their "shut until" as a row of the
 same table (`set_until`, `until`), `_wrong_in_session` counts the current and the previous window
-of the session's five minutes (at least every wrong code, never fewer), and
+of the longest second-factor session's life (`SESSION_LIFE`, a mail session's 15 minutes; at
+least every wrong code, never fewer), and
 `registration.DROPPED` is a bucket too: the count of refused registrations an admin reads as
 `requests_dropped_last_hour` is the sum over every pod, not the answering pod's. A key that is
 long or holds a NUL (an address paired with a source) is stored as its SHA-256. Each count is

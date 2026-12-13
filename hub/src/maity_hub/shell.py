@@ -31,14 +31,11 @@ from starlette.staticfiles import NotModifiedResponse
 from starlette.types import Receive, Scope, Send
 
 from maity_hub import compression, paths, public_pages, render
+from maity_hub.asset_dirs import ASSET_DIRS
 from maity_hub.auth.caller import raw_path_of
 from maity_hub.errors import error_response
 from maity_hub.frame import Frame, frame_sheets
 
-# The built files the dashboard names under `/assets/` (§16.11): web/'s directories of
-# scripts, stylesheets and brand files, and the vendored libraries (web/vendor/). Everything
-# else in web/ (the page itself, fixtures, tools, the README, context/) is not served as a file.
-ASSET_DIRS = frozenset({"brand", "css", "js", "vendor"})
 SHELL_HEADERS = {
     "Cache-Control": "no-cache",  # small, and it must follow a deploy at once (§16.11)
     "X-Robots-Tag": "noindex",
