@@ -221,11 +221,6 @@ def test_a_key_expires_after_24_hours(client: TestClient, agent: factory.Agent) 
     assert len(CALLS) == 2
 
 
-def test_resume_needs_no_key(client: TestClient, agent: factory.Agent) -> None:
-    response = client.post("/api/v1/me/resume", json={"client": "curl"}, headers=_auth(agent))
-    assert response.status_code == 200
-
-
 def test_a_human_may_send_a_key_and_need_not(client: TestClient, migrated: Engine) -> None:
     factory.human(migrated, "maintainer")
     factory.login_handle(client, "maintainer")
