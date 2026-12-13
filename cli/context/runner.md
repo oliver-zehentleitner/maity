@@ -4395,7 +4395,7 @@ non-directory in that place, and anything else, is left.
 **Type:** decision
 **Status:** active
 **Evidence:** inferred
-**Source:** card tsk-t21af5gdhsnz and its analysis note, 2026-12-07 (two placed clones on agents03 refused `maity report` over a leftover `.git/gc.pid`, one also over an empty `.git/HEAD.lock` that blocked the session's own commit and checkout; the agent's session denies `rm`, so a person removed them on the host each time); the lead's decision on that card, 2026-12-07. That a killed background `git gc --auto` leaves them is inferred from the files and their times, not reproduced. The pinned descriptor and the rename aside: card tsk-r5gcf0bfn7ye, its analysis note and the lead's decision, 2026-12-13 (the two-reads test failed 2 of 2 runs on ext4 and passed on tmpfs)
+**Source:** card tsk-t21af5gdhsnz and its analysis note, 2026-12-07 (two placed clones on agents03 refused `maity report` over a leftover `.git/gc.pid`, one also over an empty `.git/HEAD.lock` that blocked the session's own commit and checkout; the agent's session denies `rm`, so a person removed them on the host each time); the lead's decision on that card, 2026-12-07. That a killed background `git gc --auto` leaves them is inferred from the files and their times, not reproduced. The pinned descriptor and the rename aside: card tsk-r5gcf0bfn7ye, its analysis note and the lead's decision, 2026-12-13 (the two-reads test failed 2 of 2 runs on ext4 and passed on tmpfs); the first review round of #2655 and the lead's decisions on it, 2026-12-13 (the pin as the only judgement, the private directory, O_PATH required, the link-count checks, the same-uid boundary)
 **See:** runner.md#a-placements-leftover-subagent-worktree-is-removed-not-tolerated-and-only-when-it-is-the-clones-own — a01035af-a4c1-4ab7-83a7-91670439fa50 — as of 2026-12-07
 **Revisit when:** a harness keeps a session's background processes alive past its commands, the runner starts running git in an existing clone, another leftover name is seen, or loose objects in placed clones approach the clone check's entry limit
 
@@ -4410,17 +4410,29 @@ own and before a session is spawned, the runner removes only
 with content, a link or any other name. The way to `.git` is opened from
 the configured workspaces root, one directory at a time through its
 parent's descriptor without following a link; when that fails the cleanup
-is skipped, never retried on a plain path. The file removed is always the
-very inode that was judged (tsk-r5gcf0bfn7ye): each entry is sorted by
-lstat, then opened without following a link (O_PATH where there is one)
-and judged by fstat of that descriptor, which pins the inode; it is then
-renamed atomically to a private name `<name>.maity-<16 hex>` in `.git`,
-checked there by fstat again, and only unlinked under that name when it is
-the pinned inode, still regular and still allowed by its size. Otherwise
-it is put back with link, which never replaces a lock a git has made
-meanwhile (`changed`); when it cannot be put back, both files stay and the
-answer says `moved_aside`, which the runner logs and the clone check then
-names until a person removes the private file. The answer comes
+is skipped, never retried on a plain path. The guard never removes an
+entry it did not judge (tsk-r5gcf0bfn7ye). lstat is only a pre-filter for
+a missing entry; the judgement is fstat of a descriptor opened with
+O_PATH|O_NOFOLLOW, which pins the inode, reads nothing and opens no FIFO
+or device for data. A lock with content, a link, a non-regular file or an
+entry with more than one link is kept. The entry is then renamed into a
+private directory `<name>.maity-aside-<16 hex>` made in `.git` with mkdir
+(0700, which fails when the name exists), opened with
+O_DIRECTORY|O_NOFOLLOW and checked to be an empty directory of this user;
+the check by fstat, the unlink and the put-back all go through that
+directory's descriptor, and the directory is removed at the end. An entry
+that is not the pinned inode, or no longer allowed, is put back with
+link, which never replaces a lock a git has made meanwhile (`changed`).
+When it cannot be put back, the directory stays with the entry in it
+(`moved_aside`, also reported at every later start while it exists, and
+the clone check refuses the clone until a person removes it). When the
+pinned descriptor still counts a link after the unlink, the answer says
+`swapped`. When a step of this protection is unavailable or fails, the
+entry is kept; without O_PATH (macOS, BSD) the cleanup is skipped and the
+leftovers stay, as before the cleanup existed. A writer with the guard's
+own rights in `.git` (the agents' user) can still interfere inside the
+private directory; it could change `.git` directly anyway, and the step
+runs when the runner has no session for this placement. The answer comes
 back as fixed codes, and the runner logs only an allowed path, ints and
 those codes; a failure of the step never fails the start. A git process on
 the host outside maity is not detected. The clone check is unchanged and
@@ -4443,8 +4455,11 @@ got its number again, its size was 0 and its mtime fell in the same coarse
 clock tick, and the guard unlinked the new file (the test failed most runs
 on ext4 and passed on tmpfs, which never reuses inode numbers). An unlink
 by name also removes whatever is at the name at that moment. A held
-descriptor stops the reuse on every file system, and the rename makes what
-is removed the object that was checked. A live git whose lock is swapped
+descriptor stops the reuse on every file system, so the judgement is made
+on it and nowhere else; the rename into a directory that mkdir has just
+made can replace nothing, and working relative to that directory's
+descriptor keeps other users' writes in `.git` out of the check and the
+unlink. A live git whose lock is swapped
 in just before the rename finds it gone for that moment: its commit then
 fails with ENOENT and changes nothing, and its lock is never unlinked.
 
@@ -4460,6 +4475,16 @@ fails with ENOENT and changes nothing, and its lock is never unlinked.
   is still unlinked; `st_nlink` on the descriptor shows it only afterwards.
 - Putting an entry back with rename: rename replaces a lock a git has made
   meanwhile; link fails instead, and then both files stay.
+- A private name `<name>.maity-<16 hex>` beside the lock (the first
+  version): rename onto it would replace a file already there, and the
+  check, the unlink and the put-back each looked the name up again.
+- `renameat2` with RENAME_NOREPLACE: not in Python's `os`, and through
+  ctypes it needs a syscall number per architecture; it would not cover
+  the unlink either.
+- A read-only, non-blocking open where O_PATH is missing: that is a data
+  open on a FIFO or a device before its type is known. Such hosts keep
+  their leftovers instead; a metadata-only open on macOS (O_EVTONLY) is
+  left to a follow-up card.
 - Checking whether gc.pid's process is still alive: the pid is from the
   sandbox's pid namespace (seen as `12`), so on the host it names some
   other process.
