@@ -739,7 +739,7 @@ Alternatives for the header phase: unknown.
 **Type:** decision
 **Status:** active
 **Evidence:** inferred
-**Source:** card tsk-pfraffsdrnpb, item 6 (2026-12-13), modelled on the hub's `outbound._Watch` as the coordinator asked; card tsk-fz0e01t64dqp (2026-12-13), the socket lifecycle and one timer per call as the lead ordered, after the review of the earlier pull request; `cli/tests/test_hub_bounded.py` (`test_a_peer_that_sends_its_head_one_byte_at_a_time_ends_at_the_timeout`, `test_endless_chunked_trailers_end_at_the_timeout`, `test_a_body_the_call_s_deadline_cut_at_its_eof_is_no_answer`, `test_a_trailer_loop_the_deadline_ended_at_its_eof_is_no_answer`, `test_a_refusal_s_head_the_deadline_cut_is_no_answer`, `test_addresses_that_never_answer_share_the_call_s_one_deadline`, `test_an_ipv6_address_without_ipv6_moves_on_to_ipv4`, `test_a_socket_is_let_go_of_before_its_real_close_and_a_late_timer_shuts_nothing`, `test_one_timer_per_call`, `test_a_tls_socket_the_deadline_shut_raises_no_value_error`, `test_the_deadline_holds_even_where_a_shut_wakes_no_read`, `test_the_deadline_code_uses_no_descriptor_numbers`, `test_an_https_call_whose_handshake_never_ends_ends_at_the_timeout`)
+**Source:** card tsk-pfraffsdrnpb, item 6 (2026-12-13), modelled on the hub's `outbound._Watch` as the coordinator asked; card tsk-fz0e01t64dqp (2026-12-13), the socket lifecycle and one timer per call as the lead ordered, after the review of the earlier pull request; `cli/tests/test_hub_bounded.py` (`test_a_peer_that_sends_its_head_one_byte_at_a_time_ends_at_the_timeout`, `test_endless_chunked_trailers_end_at_the_timeout`, `test_a_body_the_call_s_deadline_cut_at_its_eof_is_no_answer`, `test_a_trailer_loop_the_deadline_ended_at_its_eof_is_no_answer`, `test_a_refusal_s_head_the_deadline_cut_is_no_answer`, `test_addresses_that_never_answer_share_the_call_s_one_deadline`, `test_an_ipv6_address_without_ipv6_moves_on_to_ipv4`, `test_a_socket_is_let_go_of_before_its_real_close_and_a_late_timer_shuts_nothing`, `test_one_timer_per_call`, `test_a_tls_socket_the_deadline_shut_raises_no_value_error`, `test_the_deadline_holds_even_where_a_shut_wakes_no_read`, `test_every_read_and_write_of_a_held_socket_keeps_to_the_deadline`, `test_the_deadline_code_uses_no_descriptor_numbers`, `test_an_https_call_whose_handshake_never_ends_ends_at_the_timeout`)
 **Revisit when:** the CLI moves off `urllib`/`http.client`; `http.client` stops creating its connection through `HTTPConnection._create_connection`; CPython stops funnelling every real close of a socket through `socket._real_close` (relied on as CPython 3.11 to 3.13 do it; the tests run it on 3.13 here and CI on 3.11 and 3.13; 3.14 and 3.15 not checked), `ssl` stops making its socket through `SSLContext.sslsocket_class`, or `socket.SocketIO` stops reading through `recv_into`
 **See:** credentials.md#a-hub-read-keeps-to-the-calls-timeout-as-a-whole-and-to-a-byte-cap — 05aad1ed-238a-4066-99a8-9efeadf47425 — as of 2026-12-13
 
@@ -762,8 +762,12 @@ under `Connection: close`, `HTTPResponse.close`, and a failed attempt's close), 
 `SSLSocket`'s own. The override lets go of the socket under the deadline's lock first, the
 lock the timer shuts under, so the timer never shuts a socket being closed or closed,
 whoever closes it. `read_body` starts no timer of its own. Each read and write on a held
-socket (`recv_into`, `sendall`) also gets only what is left of the call as its timeout,
-and none once the deadline passed (`_keep_to`). The TLS socket is shut through the plain
+socket (`recv`, `recv_into`, `send`, `sendall`, and TLS `read` and `write`) also gets only
+what is left of the call as its timeout, and none once the deadline passed by the call's
+clock or the timer (`_keep_to`). So a test that moves `time.monotonic` past a call's
+timeout moves it only once the answer is in (the `answered` fixture, keyed off the
+refusal the client built), not on `fake.seen`, which the fake hub fills before it writes
+the answer: moved mid-answer, the deadline rightly cuts it. The TLS socket is shut through the plain
 socket's shutdown, never `SSLSocket.shutdown`, which drops the TLS object the reading
 thread is using.
 
@@ -799,8 +803,10 @@ failed on the reviewer's machine and passed on the coder's: the call's deadline 
 `read_body`'s watchdog fire at the same instant, and when the call's shut the socket first,
 `http.client`'s trailer loop ended at an EOF and returned the answer as whole, since only
 an exception was checked against the deadline. Which timer wins is a race, so the test
-depended on scheduling; `test_endless_trailers_cut_by_the_call_s_deadline_alone_are_no_answer`
-takes the race out; a body read to its EOF that the deadline cut was returned as the text,
+depended on scheduling (that pull request's own fix still had two timers; the trailer and
+body cuts are now tested deterministically by
+`test_a_trailer_loop_the_deadline_ended_at_its_eof_is_no_answer` and
+`test_a_body_the_call_s_deadline_cut_at_its_eof_is_no_answer`); a body read to its EOF that the deadline cut was returned as the text,
 or as "invalid JSON" with `unreached` false. The deadline also held the descriptor's number
 and inode, checked the inode, then shut the number: two steps, while the number could be
 closed and reused in between, and on Windows `os.fstat` has no descriptor to read, so the
@@ -827,7 +833,7 @@ their time.
 - Two timers (the call's and one per body read), even each correct alone: on one socket,
   which shuts first is a race, and each one's outcome must then be handled twice.
 - The per-read time alone, without the timer: it reaches only the reads and writes that
-  pass through `recv_into` and `sendall` of maity's own socket classes; the timer also ends
+  pass through the read and write methods of maity's own socket classes; the timer also ends
   one that does not, for one timer per call.
 
 Accepted: the name's resolution cannot be interrupted, so a resolver that hangs holds the

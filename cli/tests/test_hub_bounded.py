@@ -626,7 +626,7 @@ def test_a_tls_socket_the_deadline_shut_raises_no_value_error() -> None:
         watch.hold(tls)
         watch.expire()
         try:
-            got = tls.read(16)
+            got = ssl.SSLSocket.read(tls, 16)  # the TLS object's own read, past `_keep_to`
         except ValueError as exc:
             pytest.fail(f"the read raised ValueError: {exc}")
         except OSError:
@@ -638,6 +638,30 @@ def test_a_tls_socket_the_deadline_shut_raises_no_value_error() -> None:
         watch.end_call()
         tls.close()
         far.close()
+
+
+def test_every_read_and_write_of_a_held_socket_keeps_to_the_deadline() -> None:
+    """Plain and TLS alike, each way to read or write a held socket refuses past the
+    deadline before it waits: `recv`, `recv_into`, `send`, `sendall`, and TLS `read` and
+    `write`."""
+    tls, far = tls_pair()
+    plain = hub._HeldSocket(socket.AF_INET, socket.SOCK_STREAM)
+    watch = hub._CallDeadline(time.monotonic() + 60)
+    held: list[Any] = [plain, tls]
+    try:
+        for sock in held:
+            sock._held_by = watch
+        watch.expire()
+        ways = (("recv", 1), ("recv_into", bytearray(1)), ("send", b"x"), ("sendall", b"x"))
+        cases = [(sock, name, arg) for sock in held for name, arg in ways]
+        cases += [(tls, "read", 1), (tls, "write", b"x")]
+        for sock, name, arg in cases:
+            with pytest.raises(TimeoutError, match="did not arrive in time"):
+                getattr(sock, name)(arg)
+    finally:
+        watch.end_call()
+        for sock in (*held, far):
+            sock.close()
 
 
 def test_the_deadline_holds_even_where_a_shut_wakes_no_read(

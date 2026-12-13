@@ -202,61 +202,63 @@ def _let_go(sock: Any) -> None:
         watch.release(sock)
 
 
-_GRACE = 0.25  # a read's timeout once the clock is at the deadline and the timer not yet
-
-
 def _keep_to(sock: Any) -> None:
     """Before a read or a write on `sock` during its call: the socket's timeout is what is
-    left of the call, and past the deadline (`expired`, the timer's state, the one every part
-    of the call asks) a TimeoutError. Between the clock reaching the deadline and the timer
-    firing, a read gets `_GRACE`, not a refusal of its own: an answer whose head comes then
-    is still the deadline's to cut, as everywhere else."""
+    left of the call; with nothing left, or past the deadline, a TimeoutError."""
     watch = sock._held_by
     if watch is None or watch._ended:
         return
-    if watch.expired:
-        raise TimeoutError("the answer did not arrive in time")
     left = watch.left()
-    sock.settimeout(left if left > 0 else _GRACE)
+    if left <= 0 or watch.expired:
+        raise TimeoutError("the answer did not arrive in time")
+    sock.settimeout(left)
 
 
-class _HeldSocket(socket.socket):
-    """A socket the call's own connect code makes (`_held_connection`): its real close
-    (`socket.close` once no `makefile` reader is left, so also the one `http.client` makes
-    at an answer's end) lets go of the deadline first, and each read and write keeps to it."""
+class _Held:
+    """What both held socket classes do: the real close (`socket.close` once no `makefile`
+    reader is left, so also the one `http.client` makes at an answer's end, and
+    `SSLSocket`'s own) lets go of the deadline first, and every read and write, the TLS
+    ones included, keeps to it."""
 
+    __slots__ = ()
     _held_by: _CallDeadline | None = None
 
     def _real_close(self, *args: Any) -> None:
         _let_go(self)
         super()._real_close(*args)  # type: ignore[misc]
 
-    def recv_into(self, *args: Any, **kwargs: Any) -> int:
+    def recv(self, *args: Any, **kwargs: Any) -> Any:
         _keep_to(self)
-        return super().recv_into(*args, **kwargs)
+        return super().recv(*args, **kwargs)  # type: ignore[misc]
 
-    def sendall(self, *args: Any, **kwargs: Any) -> None:
+    def recv_into(self, *args: Any, **kwargs: Any) -> Any:
         _keep_to(self)
-        super().sendall(*args, **kwargs)
+        return super().recv_into(*args, **kwargs)  # type: ignore[misc]
+
+    def send(self, *args: Any, **kwargs: Any) -> Any:
+        _keep_to(self)
+        return super().send(*args, **kwargs)  # type: ignore[misc]
+
+    def sendall(self, *args: Any, **kwargs: Any) -> Any:
+        _keep_to(self)
+        return super().sendall(*args, **kwargs)  # type: ignore[misc]
 
 
-class _HeldSSLSocket(ssl.SSLSocket):
+class _HeldSocket(_Held, socket.socket):
+    """A socket the call's own connect code makes (`_held_connection`)."""
+
+
+class _HeldSSLSocket(_Held, ssl.SSLSocket):
     """The TLS socket over a `_HeldSocket` (the connection's own context makes it,
-    `_HeldHTTPS.connect`), the same in its real close, its reads and its writes."""
+    `_HeldHTTPS.connect`), with `read` and `write` kept to the deadline too."""
 
-    _held_by: _CallDeadline | None = None
-
-    def _real_close(self) -> None:
-        _let_go(self)
-        super()._real_close()  # type: ignore[misc]
-
-    def recv_into(self, *args: Any, **kwargs: Any) -> int:
+    def read(self, *args: Any, **kwargs: Any) -> Any:
         _keep_to(self)
-        return super().recv_into(*args, **kwargs)
+        return super().read(*args, **kwargs)
 
-    def sendall(self, *args: Any, **kwargs: Any) -> None:
+    def write(self, *args: Any, **kwargs: Any) -> Any:
         _keep_to(self)
-        super().sendall(*args, **kwargs)
+        return super().write(*args, **kwargs)
 
 
 _calling = threading.local()  # the `_CallDeadline` of the call this thread is making
