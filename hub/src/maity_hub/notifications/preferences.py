@@ -24,12 +24,12 @@ from maity_hub.errors import invalid
 from maity_hub.mail import address as addresses
 from maity_hub.notifications import records, tokens
 from maity_hub.notifications.address import (
+    MAY_NOT_DECIDE,
     change_address,
     held,
     require_current_password,
     require_old_enough,
     row_of,
-    session_forbidden,
 )
 from maity_hub.ratelimit import Attempt
 
@@ -364,7 +364,7 @@ def patch(
         # as for the address (§2.6.5, §2.8.4); a human without one gives the current
         # password, checked as the address change checks it (§18.4).
         if not sessions.good_standing(session, account_status=human.account_status):
-            raise session_forbidden("not_in_good_standing")
+            raise sessions.not_in_good_standing(MAY_NOT_DECIDE)
         # One reading chooses the proof and enforces the factor when it is the one.
         if step_up_if_asked():
             pass
