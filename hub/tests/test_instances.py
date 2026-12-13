@@ -10,8 +10,7 @@ from sqlalchemy import Engine, func, insert, select, text
 from maity_hub import clock
 from maity_hub import tables as t
 from maity_hub.db import migrate
-from maity_hub.ids import new_id, new_instance_id
-from maity_hub.instances import INSTANCE_PATTERN
+from maity_hub.ids import INSTANCE_PATTERN, new_id, new_instance_id
 from tests import factory, flow
 from tests.conftest import ClientFactory
 

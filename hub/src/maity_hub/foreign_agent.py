@@ -542,35 +542,23 @@ def _current(conn: Connection, target: Any, name: str, proposal: dict[str, Any])
 
 def _agent_change(conn: Connection, request: Any, proposal: dict[str, Any]) -> dict[str, Any]:
     """`agent_change` on the request read: every current and proposed value in full, the
-    canonical string of the proposed value and the hash stored with the request."""
+    canonical string of the proposed value and the hash stored with the request. `file`, the
+    one writer, stores both for every field the request shows, and only those."""
     target = conn.execute(
         select(t.membership).where(t.membership.c.id == proposal["target"])
     ).first()
-    stored_canonical = proposal.get("canonical") or {}
-    stored_hash = proposal.get("sha256") or {}
-    present = set(stored_canonical)
-    if not present:
-        present = {key for key in (proposal.get("values") or {}) if key != "role_base"}
-        if (proposal.get("pause") or [False])[0]:
-            present.add("paused")
-    fields = []
-    for name in ORDER:
-        if name not in present:
-            continue
-        proposed = _proposed(proposal, name)
-        canonical = stored_canonical.get(name)
-        digest = stored_hash.get(name)
-        if canonical is None or digest is None:
-            canonical, digest = _hash(proposed)
-        fields.append(
-            {
-                "name": name,
-                "current": _current(conn, target, name, proposal),
-                "proposed": proposed,
-                "canonical": canonical,
-                "sha256": digest,
-            }
-        )
+    canonical, digest = proposal["canonical"], proposal["sha256"]
+    fields = [
+        {
+            "name": name,
+            "current": _current(conn, target, name, proposal),
+            "proposed": _proposed(proposal, name),
+            "canonical": canonical[name],
+            "sha256": digest[name],
+        }
+        for name in ORDER
+        if name in canonical
+    ]
     return {"agent_change": {"fields": fields}}
 
 

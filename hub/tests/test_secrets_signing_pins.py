@@ -1,16 +1,17 @@
 """Fixed vectors for two mappings that must not move by a byte: the id a chat-access request
-gets from its history (`chat_request._request_id`), and the string a signed request signs
-(§2.2, `auth.credentials.canonical_string`). The CLI pins the same strings in
+gets from its history (`chat_request._request_id`, through `ids.derived_id`), and the string a
+signed request signs (§2.2, `auth.credentials.canonical_string`). The CLI pins the same strings in
 cli/tests/test_sign_pins.py, so hub and CLI agree byte for byte."""
 
 from __future__ import annotations
 
+import re
 from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
-from maity_hub import chat_request
+from maity_hub import chat_request, ids, mentions
 from maity_hub.auth import credentials
 
 
@@ -47,6 +48,23 @@ def test_the_chat_access_request_id_is_pinned(
 ) -> None:
     conn: Any = _Closed(_closed(side, asked))
     assert chat_request._request_id(conn, owner, side) == expected
+
+
+@pytest.mark.parametrize(("owner", "side", "asked", "expected"), REQUEST_IDS)
+def test_derived_id_maps_the_seed_as_the_request_id_did(
+    owner: str, side: str, asked: int, expected: str
+) -> None:
+    seed = f"{chat_request.KIND}|{owner}|{side}|{asked}".encode()
+    assert ids.derived_id("request", seed) == expected
+    assert ids.has_shape("request", expected)
+
+
+def test_one_instance_pattern_for_the_hub() -> None:
+    assert ids.INSTANCE_RE == r"[2-9a-hjkmnp-z]{4,5}"
+    assert ids.INSTANCE_PATTERN.pattern == r"[2-9a-hjkmnp-z]{4,5}"
+    assert mentions._SUFFIX.pattern == r"#([2-9a-hjkmnp-z]{4,5})"
+    one = re.compile(ids.INSTANCE_RE.replace("{4,5}", ""))
+    assert "".join(c for c in map(chr, range(128)) if one.fullmatch(c)) == ids.INSTANCE_ALPHABET
 
 
 EMPTY_SHA = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
