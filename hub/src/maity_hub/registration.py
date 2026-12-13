@@ -10,6 +10,7 @@ admin's setting or the operator's environment opens it.
 
 from __future__ import annotations
 
+import threading
 from dataclasses import dataclass, field
 from datetime import timedelta
 from typing import Any
@@ -358,12 +359,22 @@ class Breaker:
     def __init__(self) -> None:
         self._requests = ratelimit.Counter("registration.breaker", 60)
         self._shut = ratelimit.Breaker("registration.breaker.open", 60)
+        # In the process the count, the trip and the answer are one step: a request that
+        # counted within the limit is not refused by a trip of a later one (its own decision
+        # was made). Across replicas each is a statement of its own, as it always was.
+        self._lock = threading.Lock()
 
     def hit(self, limit: int) -> int:
         """Seconds to wait when tripped, else 0, in whole seconds past the shut's end. Across
         replicas on PostgreSQL: the requests of every replica count, and a trip shuts all of
         them (replicas.md 2bd65fec)."""
         moment = self._shut.now()  # before the count, the moment of the trip and the wait
+        if shared_counts.active():
+            return self._decide(limit, moment)
+        with self._lock:
+            return self._decide(limit, moment)
+
+    def _decide(self, limit: int, moment: float) -> int:
         if not shared_counts.fits(self._requests.add("instance"), limit):
             self._shut.trip(moment)
         shut_for = self._shut.shut_for(moment)

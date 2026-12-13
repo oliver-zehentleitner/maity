@@ -180,6 +180,43 @@ def test_wrong_second_factor_codes_at_once_lose_no_count(
     second_factor._forget_wrong("session-race")
 
 
+def test_the_last_slot_of_the_registration_breaker_goes_to_one_request(
+    now: list[float], fresh_breakers: None
+) -> None:
+    """In the process the count, the trip and the answer are one step: with one slot left, the
+    request that took it passes even when the next one trips the breaker before the first has
+    read the shut. The first is held between its count and its read until the second has
+    answered, or for a second when the second cannot run meanwhile."""
+    breaker = registration.Breaker()
+    assert [breaker.hit(3) for _ in range(2)] == [0, 0]  # one slot left
+    first_counted, second_done = threading.Event(), threading.Event()
+    shut_for = breaker._shut.shut_for
+    answers: dict[str, int] = {}
+
+    def held(at: float | None = None) -> float:
+        if threading.current_thread().name == "first":
+            first_counted.set()
+            second_done.wait(timeout=1)
+        return shut_for(at)
+
+    breaker._shut.shut_for = held  # type: ignore[method-assign]
+
+    def first() -> None:
+        answers["first"] = breaker.hit(3)
+
+    def second() -> None:
+        first_counted.wait(timeout=5)
+        answers["second"] = breaker.hit(3)
+        second_done.set()
+
+    threads = [threading.Thread(target=first, name="first"), threading.Thread(target=second)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert answers == {"first": 0, "second": 61}
+
+
 CALL_SITES: list[tuple[str, int, str]] = [
     # (call site, the attempts that pass, the Retry-After of the first refusal)
     ("registration", 3, "61"),
