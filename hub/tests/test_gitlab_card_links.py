@@ -10,7 +10,7 @@ from typing import Any
 import pytest
 from sqlalchemy import Engine, select
 
-from maity_hub import clock, probe
+from maity_hub import clock, forge, probe
 from maity_hub import tables as t
 from maity_hub.board import links
 from tests import flow
@@ -279,6 +279,45 @@ def test_links_are_observed_through_the_projects_own_reads(
     assert {e.payload["forge_url"] for e in observed} == {MR, f"{URL}/-/merge_requests/9", COMMIT}
     assert {e.payload["read_via"] for e in observed} == {"owner_token"}
     assert {e.payload["public"] for e in observed} == {False}  # §17.4.1
+
+
+@pytest.mark.parametrize("commit_first", [True, False], ids=["commit-first", "request-first"])
+def test_the_links_raise_the_worst_failure_whatever_came_first(
+    owner: flow.Human,
+    lab: Lab,
+    migrated: Engine,
+    monkeypatch: pytest.MonkeyPatch,
+    commit_first: bool,
+) -> None:
+    """A commit whose branch read met a server error (a 503 whose body did not decode) and a
+    merge request the host refused (a 403), in either order: the round is given the 503, so
+    the host's other projects sit the round out, never the milder 403 alone."""
+    card = task(owner)
+    link(owner, card, kind="commit", forge_url=COMMIT)
+    link(owner, card, kind="pr", forge_url=MR)
+    runs = links._runs
+    monkeypatch.setattr(  # the order the test wants, whatever `due` gave
+        links, "_runs", lambda rows: sorted(runs(rows), key=lambda run: run[0] != commit_first)
+    )
+    down = forge.ForgeUnavailableError("the forge did not answer: unavailable", status=503)
+    refused = forge.ForgeUnavailableError("the forge answered 403", status=403)
+    order: list[str] = []
+
+    def commits(*_args: Any) -> int:
+        order.append("commit")
+        raise down
+
+    def requests(*_args: Any) -> int:
+        order.append("pr")
+        raise refused
+
+    monkeypatch.setattr(links, "_observe_commits", commits)
+    monkeypatch.setattr(links, "_observe_requests", requests)
+    with pytest.raises(forge.ForgeUnavailableError) as raised:
+        links.observe(migrated, reader(migrated), _project_id(migrated))
+    assert raised.value is down and probe._provider_down(raised.value)
+    # The host down ends the project's reads: after it, nothing more is asked.
+    assert order == (["commit"] if commit_first else ["pr", "commit"])
 
 
 def test_a_merge_request_that_merges_is_observed_again(

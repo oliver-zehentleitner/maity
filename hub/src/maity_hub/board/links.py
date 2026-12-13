@@ -509,8 +509,8 @@ def observe(engine: Engine, fg: forge.Forge, project_id: str) -> int:
         # No source reads it now (none covers it, or the choice had no answer): nothing is
         # asked, as for the probe's other reads; the links stay due.
         return 0
-    # A commit read that is refused (a spent budget) leaves the round's issue and pull
-    # request links still read; the refusal goes to the caller after them.
+    # A run that is refused (a spent budget, one read's refusal) leaves the round's other runs
+    # still read; the refusal goes to the caller after them (`_worse`).
     refused: forge.ForgeUnavailableError | None = None
     reads = 0
     from maity_hub import probe  # the probe reads this module for its links
@@ -520,16 +520,38 @@ def observe(engine: Engine, fg: forge.Forge, project_id: str) -> int:
     for commits, rows in _runs(wanted):
         if probe.share_used():
             break  # the source's share of the round is used: the rest stays due for the next
-        if commits:
-            try:
+        try:
+            if commits:
                 reads += _observe_commits(engine, fg, project, rows)
-            except forge.ForgeUnavailableError as error:
-                refused = refused or error
-            continue
-        reads += _observe_items(engine, fg, project, rows)
+            else:
+                reads += _observe_items(engine, fg, project, rows)
+        except forge.ForgeUnavailableError as error:
+            refused = _worse(refused, error)
+            if probe._provider_down(refused):
+                break  # the forge does not answer: nothing more is asked of it this round
     if refused is not None:
         raise refused
     return reads
+
+
+def _severity(error: forge.ForgeUnavailableError) -> int:
+    """How much of the round a failed read takes out (`probe._Sources.run`): the provider
+    (no answer, a 5xx), then its source (a spent budget), then the project alone."""
+    from maity_hub import probe  # the probe reads this module for its links
+
+    if probe._provider_down(error):
+        return 2
+    return 1 if error.rate_limited else 0
+
+
+def _worse(
+    kept: forge.ForgeUnavailableError | None, error: forge.ForgeUnavailableError
+) -> forge.ForgeUnavailableError:
+    """Of the errors a project's runs met, the one that takes out most, the first on a tie:
+    a later, milder refusal never hides a forge that did not answer."""
+    if kept is None or _severity(error) > _severity(kept):
+        return error
+    return kept
 
 
 def _runs(rows: list[Any]) -> list[tuple[bool, list[Any]]]:
@@ -603,17 +625,19 @@ def _observe_gitlab(engine: Engine, fg: forge.Forge, project: Any) -> int:
     for commits, run in _runs(wanted):
         if probe.share_used():
             break  # the source's share of the round is used: the rest stays due for the next
-        if commits:
-            try:
+        try:
+            if commits:
                 reads += _observe_commits(engine, reader, project, run)
-            except forge.ForgeUnavailableError as error:
-                refused = refused or error
-            continue
-        requests: dict[int, list[Any]] = {}
-        for row in run:
-            if row.kind == "pr":
-                requests.setdefault(row.number, []).append(row)
-        reads += _observe_requests(engine, reader, project, requests)
+            else:
+                requests: dict[int, list[Any]] = {}
+                for row in run:
+                    if row.kind == "pr":
+                        requests.setdefault(row.number, []).append(row)
+                reads += _observe_requests(engine, reader, project, requests)
+        except forge.ForgeUnavailableError as error:
+            refused = _worse(refused, error)  # the worst goes to the round, whatever came first
+            if probe._provider_down(refused):
+                break  # the host does not answer: nothing more is asked of it this round
     if refused is not None:
         raise refused
     return reads
