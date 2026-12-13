@@ -217,18 +217,22 @@ def aside(git: Path) -> list[str]:
     return sorted(path.name for path in git.glob("*.maity-*"))
 
 
-# Pinned with O_PATH where the system has it, and with the plain read-only open otherwise.
-PIN_MODES = [
-    pytest.param(gitleftovers._OPEN_PIN, id="default"),
-    pytest.param(
-        os.O_RDONLY | os.O_NONBLOCK | os.O_NOCTTY | os.O_NOFOLLOW | os.O_CLOEXEC, id="read_only"
-    ),
-]
+def pin_flags(mode: str) -> int:
+    """The open flags for a pin `mode`: the module's own (O_PATH where the system has it), or
+    the plain read-only open used without O_PATH. Read here, not at collection, since the
+    POSIX-only flags do not exist on Windows, where the module is skipped."""
+    if mode == "default":
+        return gitleftovers._OPEN_PIN
+    names = ("O_RDONLY", "O_NONBLOCK", "O_NOCTTY", "O_NOFOLLOW", "O_CLOEXEC")
+    flags = 0
+    for name in names:
+        flags |= getattr(os, name)
+    return flags
 
 
-@pytest.mark.parametrize("pin_mode", PIN_MODES)
+@pytest.mark.parametrize("pin_mode", ["default", "read_only"])
 def test_a_swap_after_the_entry_is_pinned_is_put_back(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, pin_mode: int
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, pin_mode: str
 ) -> None:
     """A live git deletes and recreates its empty lock after the guard has pinned the old one
     and before the rename: what is renamed aside is not the pinned inode (the pin keeps its
@@ -246,7 +250,7 @@ def test_a_swap_after_the_entry_is_pinned_is_put_back(
             new.append((git / "index.lock").stat().st_ino)
         real(src, dst, **fds)
 
-    monkeypatch.setattr(gitleftovers, "_OPEN_PIN", pin_mode)
+    monkeypatch.setattr(gitleftovers, "_OPEN_PIN", pin_flags(pin_mode))
     monkeypatch.setattr(gitleftovers, "_rename", swapping)
     answer = gitleftovers.clear(str(tmp_path), str(repo))
     assert answer == kept_only(".git/index.lock", "changed")
