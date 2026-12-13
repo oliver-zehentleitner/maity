@@ -498,7 +498,9 @@ review round, update your own pull request's body yourself with
 and only of a pull request whose head is your clone's current branch on
 your clone's own repository. Another branch's pull request, one from a
 fork and one of another repository are refused, and so are `--title`,
-`--body` and every other option. The body passes the checks that
+`--body` and every other option. Since the edit takes `--body-file`
+only, and maity refuses `--body-file` on Windows, placed agents on
+Windows cannot use it. The body passes the checks that
 `maity gh pr create` makes: a regular file in your clone (outside its
 `.git`) or in the placement's scratch, at most 65536 bytes, UTF-8 for
 the edit, and no attribution line (a line that starts with "Generated
