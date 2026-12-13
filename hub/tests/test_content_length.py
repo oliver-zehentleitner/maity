@@ -5,11 +5,13 @@ still reads at most its cap."""
 
 from __future__ import annotations
 
+import asyncio
 from typing import Any
 
 import pytest
 from sqlalchemy import Engine
 
+from maity_hub import body as body_reader
 from maity_hub import forge_webhook, net
 from tests import flow
 from tests.conftest import ClientFactory
@@ -143,3 +145,53 @@ def test_an_oversized_body_with_a_signed_length_is_refused_once_the_cap_is_reach
         owner.client, "PATCH", "/api/v1/me", [b"+" + OVER], chunks=[piece] * 8
     )
     assert (status, code, asked) == (413, "payload_too_large", 5)
+
+
+def test_one_piece_over_the_cap_is_refused_as_the_route_refuses_it(owner: flow.Human) -> None:
+    whole = b"x" * (100 * 1024)  # one ASGI message over the 64 KiB cap
+    status, code, asked = _drive(owner.client, "PATCH", "/api/v1/me", [b"+" + OVER], [whole])
+    assert (status, code, asked) == (413, "payload_too_large", 1)
+
+
+class _Kept(bytearray):
+    """The reader's buffer, noting the most it ever held."""
+
+    most = 0
+
+    def __iadd__(self, other: Any) -> _Kept:
+        super().__iadd__(other)
+        _Kept.most = max(_Kept.most, len(self))
+        return self
+
+
+@pytest.mark.parametrize(
+    ("pieces", "kept"),
+    [
+        ([b"x" * 65], 0),  # one piece over the cap
+        ([b"x" * 50, b"x" * 20], 50),  # the second piece would cross it
+        ([b"x" * 64, b"x"], 64),  # the cap is full; one byte more is over it
+    ],
+)
+def test_the_capped_reader_checks_each_piece_before_keeping_it(
+    monkeypatch: pytest.MonkeyPatch, pieces: list[bytes], kept: int
+) -> None:
+    monkeypatch.setattr(body_reader, "bytearray", _Kept, raising=False)
+    _Kept.most = 0
+    sent = iter(pieces)
+
+    async def receive() -> dict[str, object]:
+        piece = next(sent)
+        return {"type": "http.request", "body": piece, "more_body": piece is not pieces[-1]}
+
+    assert asyncio.run(body_reader.read(receive, 64)) is body_reader.TOO_LARGE
+    assert _Kept.most == kept and _Kept.most <= 64
+
+
+def test_the_capped_reader_takes_a_body_of_exactly_the_cap() -> None:
+    pieces = iter([b"x" * 40, b"x" * 24])
+
+    async def receive() -> dict[str, object]:
+        piece = next(pieces)
+        return {"type": "http.request", "body": piece, "more_body": len(piece) == 40}
+
+    assert asyncio.run(body_reader.read(receive, 64)) == b"x" * 64
