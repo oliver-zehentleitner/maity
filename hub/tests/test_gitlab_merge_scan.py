@@ -888,18 +888,21 @@ def test_a_merge_request_hook_queues_the_scan_and_the_delivery_goes_on_its_merge
     assert response.status_code == 202, response.text
     worker = owner.client.app.state.probe  # type: ignore[attr-defined]
     job = worker.jobs.get_nowait()
-    assert job == ("merges", project_id(migrated), UUID, 8)
+    assert job == ("merges", project_id(migrated))
+    waited = worker._taken(job)
+    assert waited == {8: UUID}
     lab.merged(merged_mr(8), merged_mr(9))
     lab.diffs(8, [diff("hub/a.py")])
     lab.diffs(9, [diff("hub/b.py")])
-    assert probe.announce_merges(migrated, worker.fg, *job[1:]) == 2  # as the worker runs it
+    # as the worker runs it
+    assert probe.announce_merges(migrated, worker.fg, job[1], None, None, waited) == 2
     origins = {i["payload"]["merge"]["pr"]: i["payload"]["origin"] for i in items(owner)}
     assert origins == {
         8: {"via": "webhook", "delivery": UUID},
         9: {"via": "probe", "delivery": None},
     }
     # A delivery repeated finds the dedupe key and writes nothing.
-    assert probe.announce_merges(migrated, worker.fg, *job[1:]) == 0
+    assert probe.announce_merges(migrated, worker.fg, job[1], None, None, waited) == 0
 
 
 def test_a_body_claiming_a_merge_gitlab_does_not_list_writes_nothing(
@@ -939,9 +942,11 @@ def test_a_deployment_hook_queues_the_read_and_a_success_is_announced(
     assert response.status_code == 202, response.text
     worker = owner.client.app.state.probe  # type: ignore[attr-defined]
     job = worker.jobs.get_nowait()
-    assert job == ("deploy", project_id(migrated), 11, UUID)
+    assert job == ("deploy", project_id(migrated), 11)
+    delivery = worker._taken(job)
+    assert delivery == UUID
     lab.answers[f"{P}/deployments/11"] = gitlab_deployment()
-    assert probe.announce_deploy(migrated, worker.fg, *job[1:]) is True
+    assert probe.announce_deploy(migrated, worker.fg, job[1], job[2], delivery) is True
     [item] = items(owner)
     payload = item["payload"]
     assert payload["text"] == f"Deployed {SHA[:7]} to production"

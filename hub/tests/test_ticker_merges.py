@@ -916,3 +916,27 @@ def test_a_stewards_narrower_area_does_not_hide_the_wider_areas_owner(
     [truncated] = [i for i in items(owner) if i["payload"].get("paths_truncated")]
     assert reasons(truncated)[team["hub"].id] == ["area_owner:*"]
     assert reasons(truncated)[steward.id] == ["steward"]
+
+
+def test_deliveries_that_wait_for_one_scan_each_stay_on_the_merge_they_named(
+    owner: flow.Human, github: FakeGitHub, migrated: Engine
+) -> None:
+    """Deliveries for one project wait as one merge scan; each merge keeps the delivery that
+    named it, and one no delivery named is the probe's own (17.4 `origin.delivery`)."""
+    enable(owner)
+    for number in (1, 2, 3):
+        merged(github, number, [{"filename": "hub/a.py", "patch": ""}])
+    worker = probe.Worker(migrated, READER)  # never started: the test takes the job itself
+    worker.merges_now(project_id(migrated), "d-one", 1)
+    worker.merges_now(project_id(migrated), "d-three", 3)
+    worker.merges_now(project_id(migrated), "d-again", 1)  # the first stays
+    assert worker.jobs.qsize() == 1
+    job = worker.jobs.get_nowait()
+    assert job is not None
+    worker._do(job)
+    origins = {i["payload"]["merge"]["pr"]: i["payload"]["origin"] for i in items(owner)}
+    assert origins == {
+        1: {"via": "webhook", "delivery": "d-one"},
+        2: {"via": "probe", "delivery": None},
+        3: {"via": "webhook", "delivery": "d-three"},
+    }

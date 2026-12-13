@@ -1,6 +1,8 @@
 """The one transport to GitHub (`forge.request`, §11.1, §11.4): every call of the API counts
 against the budget of its source, the App's calls included, and the OAuth code exchange
-against none; the public reads built on it (`Forge.read_repository`, `Forge.visibility`)."""
+against its client's own; the public reads built on it (`Forge.read_repository`,
+`Forge.visibility`).
+"""
 
 from __future__ import annotations
 
@@ -176,10 +178,15 @@ def test_a_rate_limited_app_answer_carries_retry_at(opener: FakeOpener) -> None:
     assert forge._budgets[APP.source].until >= time.time() + 800
 
 
-def test_the_oauth_exchange_counts_against_no_budget(opener: FakeOpener, taken: list[str]) -> None:
-    """The code exchange on github.com is no read of the API: no budget is asked, and no
-    held budget, the anonymous one included, stops it; the user token's read after it counts
-    against that token."""
+OAUTH = forge.oauth_source_of(APP.client_id)
+
+
+def test_the_oauth_exchange_counts_against_the_clients_own_budget(
+    opener: FakeOpener, taken: list[str]
+) -> None:
+    """The code exchange on github.com is a call of the App's client: it counts against a
+    budget of its own, which no held API budget (the anonymous one, the App's JWT one)
+    stops; the user token's reads after it count against that token."""
     _hold(forge.source_of(None))
     _hold(APP.source)
     found = APP.user_of_code("the-code", "acme")
@@ -189,17 +196,30 @@ def test_the_oauth_exchange_counts_against_no_budget(opener: FakeOpener, taken: 
         f"{API}/user",
         f"{API}/user/memberships/orgs/acme",
     ]
-    assert taken == [forge.source_of(USER), forge.source_of(USER)]
+    assert taken == [OAUTH, forge.source_of(USER), forge.source_of(USER)]
     assert opener.requests[0].get_header("Authorization") is None
     assert opener.requests[0].get_header("X-github-api-version") is None
 
 
-def test_the_oauth_exchange_notes_nothing_in_any_budget(opener: FakeOpener) -> None:
+def test_the_oauth_source_is_its_own() -> None:
+    assert len(OAUTH) == 64 and OAUTH not in (APP.source, forge.source_of(None))
+    assert OAUTH not in (forge.source_of(APP.client_id), forge.app_source_of(APP.client_id))
+    assert forge.source_of("oauth:" + APP.client_id) != OAUTH
+
+
+def test_a_refused_oauth_exchange_holds_its_budget_and_sends_nothing_more(
+    opener: FakeOpener,
+) -> None:
     opener.answers[EXCHANGE] = (429, {"Retry-After": "900"})
     with pytest.raises(forge.ForgeUnavailableError) as raised:
         APP.user_of_code("the-code")
-    assert raised.value.retry_at is None
-    assert forge._budgets == {}
+    assert raised.value.rate_limited and raised.value.retry_at is not None
+    assert forge._budgets[OAUTH].until >= time.time() + 800
+    assert set(forge._budgets) == {OAUTH}, "no API budget learns from the exchange"
+    sent = len(opener.requests)
+    with pytest.raises(forge.ForgeUnavailableError) as again:
+        APP.user_of_code("another-code")
+    assert len(opener.requests) == sent and again.value.rate_limited
 
 
 @pytest.mark.parametrize(

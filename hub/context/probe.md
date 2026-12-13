@@ -251,6 +251,12 @@ the time instead of silently stale data. A budget per project: the limit
 is the source's, and every project of an owner reads with it. Other
 alternatives: unknown.
 
+**Changed on 2026-12-13** (card tsk-pfraffsdrnpb, 6b4691ef): the worker no longer schedules
+its rounds after the operator's token's reset, and a spent budget no longer ends a round: it
+leaves out its own source's projects for the rest of the round, so a source read through an
+App or an owner's token is not held by another source's budget. A read held by its budget
+still fails at once with `retry_at`, as above.
+
 ## The forge's per-token maps drop what says nothing, and keep at most a bound
 
 **Id:** 305001eb-e4bf-4170-aea9-011bec960cef
@@ -391,7 +397,8 @@ chosen for. A read of any other repository goes out without a token
 choice is kept for at most 10 minutes. Its key is everything it depends
 on: the URL, the owner, the confirmation, the owner's links and token,
 and the operator's token. A change of any of them, or a refused read,
-chooses again.
+chooses again. Since 2026-12-13 (cac9016a) a `404` of a ref below the
+repository is no refused read; the repository's own `404` still is.
 
 **Reason:** the same repository URL can be set on projects of different
 namespace owners. A choice keyed by the repository would let one owner's
@@ -987,6 +994,11 @@ the anonymous source (`""`, the probe's reads without a token) would let
 spent anonymous reads stop an owner's link, and its answer would never move
 that budget. It runs once per link, by a person.
 
+**Changed on 2026-12-13** (card tsk-pfraffsdrnpb, cac9016a): the exchange counts against a
+source of the App's client of its own (`forge.oauth_source_of`), which no API source shares,
+so the reasons above against the anonymous source still hold; a refusal that names a wait now
+holds it. The sign-in's calls (`auth/oauth_providers`) keep `source=None`.
+
 **Reason:** the two transports had drifted: `github_app._open` caught
 fewer errors than `Forge._send` until tsk-qtr9myhtysbs, and the App's calls
 skipped the budget. Other modules called `_send` and `_get` directly and so
@@ -1466,10 +1478,10 @@ answers false for every `ForgeUnavailableError`, `NotCoveredError` and
 
 **Id:** f0bb34e7-bbef-453a-ba9f-c54cf310f6df
 **Type:** decision
-**Status:** active
+**Status:** needs-review
 **Evidence:** confirmed
 **Source:** the second review of PR #2613 (card tsk-cwg5rt6v672y): one unreachable or rate-limited GitLab host or token ended `probe.sweep` for every project, and an open report of a failing GitLab project, the oldest in the rereads, would do so every round; the lead's order to fold every point into the round; the shape is the coder's; `hub/tests/test_gitlab_probe.py` (`test_a_gitlab_host_that_does_not_answer_ends_only_its_own_work_in_a_round`)
-**Revisit when:** GitLab gets a budget per host the hub keeps (not per token), or GitHub gets a second source whose failure should not end a round either
+**Revisit when:** GitLab gets a budget per host the hub keeps (not per token), or GitHub gets a second source whose failure should not end a round either — the second triggered 2026-12-13 by card tsk-pfraffsdrnpb (6b4691ef): a spent GitHub budget leaves out only its own source's projects, and every source (on GitLab every host) has a share of a round's time
 **See:** probe.md#a-gitlab-projects-reads-ride-on-its-source-choice-as-a-reader-of-their-own-and-every-github-read-refuses-it — 89993a7e-577e-4669-839d-025d09bfb538 — as of 2026-12-12
 
 In `probe.sweep`, a read that is not answered still ends the round for GitHub: one source
@@ -1537,3 +1549,143 @@ does. Before, it read the row with a plain `SELECT` and only `write_deploy` took
 so a `PATCH` that committed in between was not seen. `write_deploy`'s own `lock_project` in
 the same transaction locks a row the transaction already holds. Rejected: checking again
 inside `write_deploy` (a second copy of the stale check, apart from the merge scan's).
+
+## A ref the forge does not have keeps the chosen reader; the App's OAuth exchange has a budget of its own
+
+**Id:** cac9016a-dee1-4293-bf8d-8b875c25596f
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-pfraffsdrnpb, item 1 (2026-12-13); contract `docs/api.md` §11.4 "When a source covers a repository", "Rate limits"; `hub/tests/test_forge_access.py` (`test_refs_the_forge_does_not_have_keep_the_chosen_reader`), `hub/tests/test_forge_transport.py` (`test_the_oauth_exchange_counts_against_the_clients_own_budget`, `test_a_refused_oauth_exchange_holds_its_budget_and_sends_nothing_more`)
+**Revisit when:** GitHub answers a grant that lost the repository with something else than a `404` of the repository, or the OAuth exchange starts to carry the API's rate limit headers
+**See:** probe.md#a-projects-source-is-chosen-per-project-and-a-grant-is-bound-to-its-repository — a5b07f08-306e-4f33-8643-8b59af50dd71 — as of 2026-12-13
+**See:** probe.md#one-transport-to-github-and-every-call-of-the-api-counts-against-its-sources-budget — ca19bd24-dbe1-410e-a90b-84eb94afc4e2 — as of 2026-12-13
+
+`Forge._call_granted` drops the project's chosen reader (`ForgeAccess.refused`) on a 401, a
+403 that is no rate limit, a redirect, a GraphQL answer without the repository, and a `404`
+of the repository itself (`GET /repos/{r}`); a `404` of anything below it (a branch, a pull
+request, a tag, a commit, a file) is an answer and keeps the choice. A ref read that needs to
+know whether its `404` is an answer asks the repository through `_missing`, whose own `404`
+drops the choice as before, and whose answer is kept `VISIBILITY_SECONDS`.
+
+The App's OAuth code exchange (`GitHubApp.user_of_code`) counts against a source of the App's
+client (`forge.oauth_source_of`, the SHA-256 of `oauth:` and the client id), apart from the
+API's sources by its prefix as `token:` and `app:` are. Its answer carries no rate limit
+headers, so only a refusal that names a wait (a 403 or 429 with `Retry-After`) holds it.
+
+**Reason:** each drop made the next read choose anew, and a choice through the App starts
+with the installation lookup, a JWT call against the one budget every owner's choice shares;
+a run of refs that do not exist cost one such call each. The repository's own `404` is the
+grant's refusal, and it is asked at most every `VISIBILITY_SECONDS`, so a lost grant is still
+seen. The exchange was the one call to GitHub that counted against no budget, so a refusal
+that named a wait was asked again at once.
+
+**Rejected alternatives:**
+- Keeping the choice on every `404`, the repository's too: a removed grant would read on
+  for up to the ten minutes the choice is kept.
+- Counting the exchange against the App's JWT budget: GitHub limits it apart, and a spent
+  exchange would then hold the installation lookups too.
+- The sign-in's calls (`auth/oauth_providers`) on the same source: left as they are (no
+  budget source, e8a52d5a); they are no call of the App.
+
+## A reader's look at a ref the forge does not have stores nothing, unless the project's own reads have it
+
+**Id:** 62880c84-440e-4599-9c90-b1bd88be655b
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-pfraffsdrnpb, item 2 (2026-12-13: "not stored, or expire"; the choice between the two is the coder's); contract `docs/api.md` §11; `hub/tests/test_probe.py` (`test_a_flood_of_unknown_refs_stores_nothing_and_keeps_a_bounded_few`, `test_a_missing_ref_the_project_names_is_stored`)
+**Revisit when:** a second replica's `GET …/probe` should share these answers, or another caller than `GET …/probe` reads refs the project does not name
+
+`probe.observe` and `observe_commit` take `keep_missing`; `GET …/probe` passes `False`. Such a
+read that finds the ref missing stores it only when a `forge_observation` row of that ref is
+there already (a report, the release, a card link, or a read that once found it); otherwise
+the answer goes to `probe._missing`, an ordered map per process of at most `MISSING_KEPT`
+(1024) entries, each read for at most `MISSING_SECONDS` (600 s), keyed by project, repository
+URL, kind and ref. `_young` (the cache and the forced read's floor), `last` with the project,
+and `last_commit` read it where no row is stored; a row stored later for the key drops it.
+A commit's complete answer (`COMMIT_ANSWER`) follows the same rule.
+
+**Reason:** each row is kept for as long as the project exists, so refs nobody's records
+name gained rows without bound. Keeping the answer in the process, rather than not at all,
+keeps the cost of asking again the same as before: a repeated look within `max_age`, and a
+forced one within its 30 s, reads the forge no more often than with a stored row.
+
+**Rejected alternatives:**
+- Expiring such rows by a sweep: a migration-free filter on the JSON `found` across three
+  databases, a write per round, and the rows still grow without bound between two sweeps.
+- Storing nothing and keeping nothing: every repeated look at the same missing ref would
+  read the forge again, the forced read's floor included.
+- Deciding by the report, release and links that name the ref: three reads per look, where
+  the stored row already says that the project reads it.
+
+Accepted: a replica keeps its own answers, so two replicas may each read the same missing
+ref once within the time.
+
+## The probe's queue holds each job once and at most QUEUE_MAX of them
+
+**Id:** 2307f482-be7f-45f3-a7de-0ea856ef8397
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-pfraffsdrnpb, item 3 (2026-12-13); the numbers are the coder's; contract `docs/api.md` §17.4; `hub/tests/test_probe.py` (`test_a_flood_of_webhook_deliveries_waits_as_one_job_per_project_and_deployment`, `test_the_probe_queue_is_bounded`), `hub/tests/test_ticker_merges.py` (`test_deliveries_that_wait_for_one_scan_each_stay_on_the_merge_they_named`)
+**Revisit when:** jobs are left out for a full queue in production, or a delivery needs a read the rounds do not make
+**See:** probe.md#the-probe-runs-in-a-worker-thread-of-the-hub-process-fed-after-each-report-and-on-an-interval — c47037e3-21ee-4f14-8a34-0a9a4eb85d82 — as of 2026-12-13
+
+`probe.Worker` keys every job: a card id (its report), `(LINKS, project)`, `("merges",
+project)`, `("deploy", project, deployment id)`. What a job carries waits in `_pending` under
+its key, and a job asked again while it waits joins it: a merge scan gains the pull request a
+delivery names and that delivery's id, up to `NAMED_KEPT` (64), the first delivery per pull
+request staying; a deployment keeps its first delivery. The key leaves `_pending` when the
+job leaves the queue, so an ask during the read queues a new one. The queue holds at most
+`QUEUE_MAX` (1000); `put_nowait` past it leaves the job out with a warning that names its kind,
+never an id, and the producer never waits. `announce_merges` takes the waiting deliveries
+(`waited`) beside the old `delivery` and `named_pr`. `stop` no longer waits for room: the
+thread also looks at `stopping` after each job.
+
+**Reason:** each delivery and each report queued a job of its own, so the queue had no bound,
+and the same scan or read ran once per delivery. One scan reads every merge since its cursor
+anyway, so the deliveries that waited for it lose nothing but their own scan, and
+`origin.delivery` (§17.4) stays on the merge each named. A job left out is one the rounds make
+anyway (a report without an observation, the merge round, the links), except a deployment's
+read, which nothing else makes; at 1000 waiting jobs that is the accepted loss.
+
+**Rejected alternatives:**
+- A queue that blocks its producers when full: a request would wait on the forge.
+- Dropping the oldest job instead of the new one: `queue.Queue` has no such operation, and
+  the newest is as likely to be made by a round.
+- One merge job per delivery with a bound only: the same scan would still run up to the bound.
+
+## A probe round goes by source: a spent or slow source leaves out only its own projects
+
+**Id:** 6b4691ef-8e84-412f-8afe-85e8e58da0be
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-pfraffsdrnpb, item 4 (2026-12-13); `SOURCE_SECONDS` is the coder's number; contract `docs/api.md` §11.4 "Rate limits"; `hub/tests/test_probe.py` (`test_a_spent_budget_leaves_out_only_its_own_sources_projects`, `test_a_slow_source_takes_its_share_of_a_round_and_no_more`, `test_the_worker_waits_for_no_sources_budget`, `test_a_round_ends_at_the_first_read_the_forge_does_not_answer`)
+**Revisit when:** rounds take longer than their interval because many sources take their share, or GitHub's own outages start to cost a deadline per source
+**See:** probe.md#a-spent-forge-budget-stops-reads-until-its-reset-the-worker-waits-and-starts-each-round-elsewhere — d4a944d2-5e48-45e4-a93b-f528f43705ed — as of 2026-12-13
+**See:** probe.md#a-gitlab-host-that-does-not-answer-leaves-only-its-own-projects-out-of-a-sweeps-round — f0bb34e7-bbef-453a-ba9f-c54cf310f6df — as of 2026-12-13
+
+`probe._Sources` keeps one round's bookkeeping: each project's source (a GitHub reader's token
+by `forge.source_of`, a GitLab project's own token) and its GitLab host. In `sweep` and
+`merge_sweep` a spent budget leaves out its source's projects for the rest of the round, on
+GitHub as on GitLab; a GitLab host that does not answer leaves out its projects; a read
+GitHub does not answer at all still ends the round. Each piece of work is timed on
+`probe._monotonic`, against its GitHub source or its GitLab host; once one took
+`SOURCE_SECONDS` (60 s) in a round, its further work waits for the next round. The visibility
+reads have a share of their own and never end the round. `Worker._after` no longer waits for
+the operator's token's reset: the rounds come at their interval.
+
+**Reason:** the worker reads one source after the other on one thread. A round ended at the
+first spent budget whatever the source, and the next one waited for the operator's token's
+reset, so one source's budget held every project's reads, those read through an App or an
+owner's token included; and a source that answered slowly kept the thread for as long as
+its projects' reads took. Leaving out a source's own projects keeps its budget its own.
+
+**Rejected alternatives:**
+- Waiting for each source's own reset in the worker: the thread would still sleep for one
+  source while others could read; leaving it out of the round asks nothing of it.
+- Ending the round on a slow source: the others would wait for the next round.
+- A thread per source: the reads stay ordered and bounded today; one more thread per owner
+  is more than the problem needs.

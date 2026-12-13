@@ -242,6 +242,46 @@ def test_an_installation_of_another_human_is_never_tried(
     assert raised.value.reason == "private_without_grant"
 
 
+def test_refs_the_forge_does_not_have_keep_the_chosen_reader(
+    owner: flow.Human, migrated: Engine, fake: FakeForge, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A ref that is not there is an answer: the choice stays, and no lookup of the App runs
+    again for it. Only the repository itself missing chooses again."""
+    _link(migrated, owner.id)
+    _confirm(owner)
+    lookups: list[str] = []
+
+    def installation_of(_app: Any, repo: str) -> int | None:
+        lookups.append(repo)
+        return fake.installation
+
+    monkeypatch.setattr(github_app.GitHubApp, "installation_of", installation_of)
+    real_send = fake.send
+    gone = [False]  # the repository itself is no longer there for the grant
+
+    def send(fg: forge.Forge, path: str, query: Any = None) -> Any:
+        if gone[0] or "/branches/nobody-" in path:
+            fake.sent.append((fg.token, path))
+            return None
+        return real_send(fg, path, query)
+
+    monkeypatch.setattr(forge.Forge, "_send", lambda self, path, query=None: send(self, path))
+    base = forge.Forge(OPERATOR, access=forge_access.ForgeAccess(migrated, APP, KEY, OWN))
+    project_id = _project_id(migrated)
+    for n in range(20):
+        reader = base.for_project(project_id)
+        assert reader.via == "app"
+        assert reader.branch(REPO, f"nobody-{n}")["found"] is False
+    assert lookups == [REPO], "one choice for every ref that is not there"
+    assert fake.sent.count(("ghs_installation_7", f"/repos/{REPO}")) == 1  # asked once, kept
+    gone[0] = True
+    monkeypatch.setattr(forge, "_seen", {})  # the repository is asked about again
+    with pytest.raises(forge.ForgeUnavailableError):
+        base.for_project(project_id).branch(REPO, "nobody-gone")
+    base.for_project(project_id)
+    assert lookups == [REPO, REPO], "the repository itself missing chooses again"
+
+
 # --- a repository that turns private, a grant that goes away ------------------------------
 
 

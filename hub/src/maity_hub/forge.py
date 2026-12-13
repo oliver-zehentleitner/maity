@@ -658,6 +658,14 @@ def app_source_of(app_id: str) -> str:
     return hashlib.sha256(b"app:" + app_id.encode()).hexdigest()
 
 
+def oauth_source_of(client_id: str) -> str:
+    """The budget source of an OAuth client's code exchanges on `github.com`: the digest of
+    the client's id inside the text `oauth:`, apart from every token's and App's source. The
+    exchange carries no rate limit headers of the API's, so only a refusal that names a wait
+    (a 403 or 429 with `Retry-After`) holds it; nothing a read of the API spends touches it."""
+    return hashlib.sha256(b"oauth:" + client_id.encode()).hexdigest()
+
+
 def _number(headers: Any, name: str, high: float = COUNT_MAX) -> float | None:
     """A rate limit header as a finite number from 0 to `high`, else None: the forge's
     answer is no authority over what the hub stores, so a value that is not a number, not
@@ -939,9 +947,9 @@ def request(
     forge's error text. Within `bounded`, through `_opener`, which follows no redirect.
 
     `source` is the budget the request counts against (§11.4, `source_of`): while it is
-    spent nothing is sent. None counts against no budget, for the one request that is no
-    read of the API (the OAuth code exchange on `github.com`, which carries no rate limit
-    headers of the API's).
+    spent nothing is sent. The App's OAuth code exchange counts against its client's source
+    (`oauth_source_of`). None counts against no budget: the sign-in's calls
+    (`auth/oauth_providers`), whose one-time token leaves no digest behind.
 
     `status`, when given, is the one success status the caller takes: any other 2xx is
     `ForgeUnavailableError` too, its body unread (the sign-in's code exchange, which §2.11.2
@@ -1318,7 +1326,12 @@ class Forge:
             if refused or isinstance(error, NotCoveredError):
                 self._refused_grant(error)
             raise
-        if found is None or (query is not None and _graphql_refused(found)):
+        if query is not None and _graphql_refused(found):
+            self._refused_grant(None)
+        elif found is None and path.split("?")[0].lower() == f"/repos/{self.repository}":
+            # Only the repository itself missing says the grant no longer reads it. A ref
+            # that is not there (a branch, a pull request, a file) is an answer, and the
+            # choice stays: `_missing` asks the repository when a ref read needs to know.
             self._refused_grant(None)
         return found
 

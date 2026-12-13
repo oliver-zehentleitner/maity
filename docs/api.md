@@ -22963,7 +22963,12 @@ for a public repository of the operator's own namespaces only — is
 §11.4; every grant is read-only, and its permissions are the limit of
 what the project can observe. The hub caches an observation for
 `max_age` seconds (default 60, `0` forces a fresh read) and never writes
-to the forge. Probes, CI status and merge-request reads for a reachable
+to the forge. A ref the forge does not have is stored by this call only
+when the project's own reads (a report, the release, a card link) have
+an observation of it stored; any other such answer is kept by the hub
+process for at most 10 minutes and a bounded number of them, where it
+answers the cache, the 30 seconds of a forced read (§11.4) and
+`details.last` as a stored one does. Probes, CI status and merge-request reads for a reachable
 GitLab are not this section; they are §17.4.1, for a host on the
 operator's list only, with the project's own token: this call answers a
 GitLab project in §11's shape, `forge: "gitlab"`.
@@ -23534,7 +23539,10 @@ their grants stop at once; another owner confirms again.
 
 **When a source covers a repository.** The hub decides it per source,
 on the first read and again on every refresh of the repository (at most
-every 10 minutes, and at once after a refusal):
+every 10 minutes, and at once after a refusal). A ref the forge does not
+have through an owner's grant (a `404` for a branch, a pull request, a
+tag, a commit or a file) is an answer, not a refusal, and keeps the
+choice; only the repository itself not found refreshes it:
 
 - an installation covers it when the forge names, for the repository,
   an installation of the App (`GET /repos/{owner}/{repo}/installation`
@@ -24037,7 +24045,17 @@ spent, answers `probe_unavailable` for that source's projects until the
 forge's reset time, with `details.retry_at`. Since one source serves all
 of an owner's projects, a forced fresh read (`max_age=0`, §11) is made
 at most once per 30 seconds per project and target; within that time
-the cached observation is answered with `fresh: false`.
+the cached observation is answered with `fresh: false`. The App's calls
+count as every other call does: those with its key against the App's
+budget, those with an installation token against that token's, and the
+OAuth code exchange at linking against a budget of the App's client of
+its own, which a refusal that names a wait holds. The probe's background
+rounds go by the same budgets: a spent one leaves out only its own
+source's projects for the round, and a source whose reads take long
+(slow answers, or none within the deadline) is left out of the round
+once its reads took a minute together, so that no source holds up the
+others; the rounds come at their interval whatever any one source's
+reset says.
 
 **A spent budget never reads as an answer.** The probe adds no budget
 of its own for `required_check` or commit links: they read through the
@@ -33328,6 +33346,15 @@ POST /api/v1/projects/{owner}/{slug}/forge/webhook
   `400 invalid`. The forge's delivery id is kept as `origin.delivery`
   when it is at most 64 letters, digits and `-` (else `null`), and only
   on the merge that delivery named.
+- What a delivery queues waits once: the deliveries that name merges of
+  one project wait as one merge scan, each delivery's id still going
+  only on the merge it named (up to 64 per waiting scan; a merge named
+  past them is the probe's own, `origin.delivery: null`), and those of
+  one deployment as one read of it; a report's read waits once per card.
+  The reads a hub process holds waiting are bounded; a verified delivery
+  that finds them full is answered as any other, and its read is left to
+  the probe's interval: merges and reports are read there, a deployment
+  is not.
 - Without a probe (`probe_configured: false`), or with the ticker not
   enabled, a verified delivery is answered `202` and writes nothing: the
   hub announces only what it observed itself. The one exception is a

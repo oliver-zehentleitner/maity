@@ -20,10 +20,13 @@ saw a merge first.
 
 from __future__ import annotations
 
+import contextlib
 import itertools
 import logging
 import queue
 import threading
+import time
+from collections import OrderedDict
 from collections.abc import Callable
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any
@@ -34,6 +37,7 @@ if TYPE_CHECKING:
     from maity_hub.gitlab_probe import Reader
 
 from maity_hub import (
+    bounded,
     clock,
     forge,
     forge_access,
@@ -158,14 +162,19 @@ def observe(
     ref: str,
     max_age: int = MAX_AGE,
     floor: int = 0,
+    keep_missing: bool = True,
 ) -> Observation:
     """The observation of one ref, from the cache when younger than `max_age`.
+
+    `keep_missing=False` (a reader's `GET …/probe`): a ref the forge does not have is stored
+    only where an observation of it is stored already; otherwise it is kept in the process
+    for a while (`_remember`), never in the database.
 
     Raises `forge.ForgeUnavailableError` when the forge must be asked and
     does not answer; the caller decides what the last observation is worth.
     """
     gitlab = _gitlab_of(fg, project)
-    cached = _young(engine, project.id, kind, ref, max_age, floor)
+    cached = _young(engine, project, kind, ref, max_age, floor)
     if cached is not None:
         return cached
     # The time the read started: a slow read that began before a fast one is the
@@ -173,19 +182,73 @@ def observe(
     observed_at = clock.now()
     fg = fg.for_project(project.id)  # the source that covers this project (§11.4)
     data = _read(gitlab or fg, _repository(project, gitlab), kind, ref)
+    if not keep_missing and not data.get("found"):
+        unstored = _unstored(engine, project, kind, ref, observed_at, data)
+        if unstored is not None:
+            return unstored
     return _put(engine, fg, project, kind, ref, observed_at, data)
 
 
-def _young(
-    engine: Engine, project_id: str, kind: str, ref: str, max_age: int, floor: int
+# A ref the forge does not have, read by `GET …/probe` and named by no stored observation (no
+# report, release or link of the project reads it), is not stored: it is kept here, per process,
+# at most MISSING_KEPT of them and each for MISSING_SECONDS, so the cache, the forced read's floor
+# and `details.last` answer as for a stored one while it lasts. Keyed by the repository URL too:
+# a project that names another repository finds none of the old one's.
+MISSING_KEPT = 1024
+MISSING_SECONDS = 600
+_missing: OrderedDict[tuple[str, str, str, str], tuple[datetime, dict[str, Any]]] = OrderedDict()
+_missing_lock = threading.Lock()
+
+
+def _missing_key(project: Any, kind: str, ref: str) -> tuple[str, str, str, str]:
+    return (project.id, project.repository_url or "", kind, ref)
+
+
+def _remembered(project: Any, kind: str, ref: str, seconds: float) -> Observation | None:
+    """A not-found answer kept in the process, when younger than `seconds`."""
+    with _missing_lock:
+        kept = _missing.get(_missing_key(project, kind, ref))
+    if kept is None or clock.now() - kept[0] >= timedelta(seconds=min(seconds, MISSING_SECONDS)):
+        return None
+    return Observation(dict(kept[1]), kept[0], fresh=False)
+
+
+def _remember(
+    project: Any, kind: str, ref: str, observed_at: datetime, data: dict[str, Any]
+) -> None:
+    with _missing_lock:
+        key = _missing_key(project, kind, ref)
+        current = _missing.get(key)
+        if current is None or current[0] <= observed_at:
+            bounded.put(_missing, key, (observed_at, data), MISSING_KEPT)
+
+
+def _unstored(
+    engine: Engine, project: Any, kind: str, ref: str, observed_at: datetime, data: dict[str, Any]
 ) -> Observation | None:
-    """The stored observation when younger than `max_age`, else `None`."""
+    """A not-found answer kept in the process instead of stored, unless the ref has a stored
+    observation (None: the caller stores it as any other)."""
     with engine.connect() as conn:
-        row = _cached(conn, project_id, kind, ref)
+        if _cached(conn, project.id, kind, ref) is not None:
+            return None
+    _remember(project, kind, ref, observed_at, data)
+    return Observation(data, observed_at, fresh=True)
+
+
+def _young(
+    engine: Engine, project: Any, kind: str, ref: str, max_age: int, floor: int
+) -> Observation | None:
+    """The stored observation when younger than `max_age`, else `None`; a not-found answer
+    kept in the process (`_remember`) where none is stored."""
+    with engine.connect() as conn:
+        row = _cached(conn, project.id, kind, ref)
     now = clock.now()
     # `floor`: a reader's forced fresh read (`max_age=0`) still waits FORCED_FLOOR, since
     # one source serves all of an owner's projects and its budget at the forge (§11.4).
-    if row is not None and now - row.observed_at < timedelta(seconds=max(max_age, floor)):
+    seconds = max(max_age, floor)
+    if row is None:
+        return _remembered(project, kind, ref, seconds)
+    if now - row.observed_at < timedelta(seconds=seconds):
         return Observation(dict(row.data), row.observed_at, fresh=False)
     return None
 
@@ -200,6 +263,8 @@ def _put(
     data: dict[str, Any],
 ) -> Observation:
     """Store one read that started at `observed_at`, unless a newer one is stored."""
+    with _missing_lock:  # what is stored from now on answers for the ref
+        _missing.pop(_missing_key(project, kind, ref), None)
     with transaction(engine) as conn:
         lock_project(conn, project.id)  # one writer per project: delete + insert is the upsert
         stored = _cached(conn, project.id, kind, ref)
@@ -278,8 +343,11 @@ def observe_commit(
     sha: str,
     max_age: int = MAX_AGE,
     floor: int = 0,
+    keep_missing: bool = True,
 ) -> CommitObservation:
     """A commit and the default branch's head, one complete read or none (§6.13, §11.4).
+    `keep_missing` as for `observe`: a commit the forge does not have, read for a reader
+    alone, is stored only where the commit has a stored observation.
 
     A spent budget (or a forge that does not answer) on either part raises, so the caller keeps
     the last observation: never `ahead: false` or `missing` from a partial read. A branch the
@@ -289,19 +357,30 @@ def observe_commit(
     after the commit part leaves no stored commit behind that `details.last` or a later
     round could take for a complete observation."""
     gitlab = _gitlab_of(fg, project)
-    commit = _young(engine, project.id, "commit", sha, max_age, floor)
+    commit = _young(engine, project, "commit", sha, max_age, floor)
     if commit is None:
         observed_at = clock.now()
         source = fg.for_project(project.id)  # the source that covers this project (§11.4)
         data = _read(gitlab or source, _repository(project, gitlab), "commit", sha)
         if not data.get("found"):  # nothing more to read: complete as it is
-            commit = _put(engine, source, project, "commit", sha, observed_at, data)
+            unstored = (
+                None
+                if keep_missing
+                else _unstored(engine, project, "commit", sha, observed_at, data)
+            )
+            commit = unstored or _put(engine, source, project, "commit", sha, observed_at, data)
         else:
             head, branch = _branch_head(engine, fg, project, max_age, floor)
             commit = _put(engine, source, project, "commit", sha, observed_at, data)
             return _kept(engine, project, sha, _composed(project, sha, commit, head, branch))
     if not commit.data.get("found"):
         answer = CommitObservation({"sha": sha, "found": False}, commit.observed_at, commit.fresh)
+        if not keep_missing:
+            with engine.connect() as conn:
+                stored = _cached(conn, project.id, COMMIT_ANSWER, sha) is not None
+            if not stored:  # kept as the commit's own read is, in the process
+                _remember(project, COMMIT_ANSWER, sha, answer.observed_at, answer.shown())
+                return answer
         return _kept(engine, project, sha, answer)
     head, branch = _branch_head(engine, fg, project, max_age, floor)
     return _kept(engine, project, sha, _composed(project, sha, commit, head, branch))
@@ -349,6 +428,8 @@ def _kept(engine: Engine, project: Any, sha: str, answer: CommitObservation) -> 
     commit and branch rows alone cannot tell it: a branch the forge refused leaves the older
     branch row in place, which a join would show as a definite `ahead`."""
     data = answer.shown()
+    with _missing_lock:  # what is stored from now on answers for the commit
+        _missing.pop(_missing_key(project, COMMIT_ANSWER, sha), None)
     with engine.connect() as conn:
         stored = _cached(conn, project.id, COMMIT_ANSWER, sha)
     if stored is not None and (
@@ -387,7 +468,8 @@ def last_commit(engine: Engine, project: Any, sha: str) -> CommitObservation | N
     with engine.connect() as conn:
         row = _cached(conn, project.id, COMMIT_ANSWER, sha)
     if row is None:
-        return None
+        kept = _remembered(project, COMMIT_ANSWER, sha, MISSING_SECONDS)
+        return None if kept is None else CommitObservation(kept.data, kept.observed_at, False)
     data = dict(row.data)
     if data.get("found"):
         data["required_check"] = required_check(project, data)
@@ -463,11 +545,16 @@ def _mark_released(conn: Connection, project_id: str, ref: str, observed_at: dat
     )
 
 
-def last(engine: Engine, project_id: str, kind: str, ref: str) -> Observation | None:
-    """The stored observation, however old."""
+def last(
+    engine: Engine, project_id: str, kind: str, ref: str, project: Any = None
+) -> Observation | None:
+    """The stored observation, however old; with `project`, where none is stored, a
+    not-found answer kept in the process (`_remember`) while it lasts."""
     with engine.connect() as conn:
         row = _cached(conn, project_id, kind, ref)
-    return None if row is None else Observation(dict(row.data), row.observed_at, fresh=False)
+    if row is None:
+        return None if project is None else _remembered(project, kind, ref, MISSING_SECONDS)
+    return Observation(dict(row.data), row.observed_at, fresh=False)
 
 
 def _project(engine: Engine, project_id: str) -> Any:
@@ -798,10 +885,11 @@ def sweep(engine: Engine, fg: forge.Forge, stop: worker_runs.Stopping | None = N
     """One round: the visibility of every public page's repository, then every report
     without an observation on an open card or one closed within REPORT_WINDOW, then every
     open release and the links, then the REREAD_PER_ROUND reports of such cards with the oldest
-    observation whose pull request was last seen open. The round ends at the first of those
-    reads the forge does not answer (down or rate-limited: the rest would fail alike) and when
-    `stop` is set. A project no source covers says nothing about the others: only its own work
-    is left out of the round, and its reports use none of the REREAD_PER_ROUND."""
+    observation whose pull request was last seen open. A read GitHub does not answer ends the
+    round (the rest would fail alike), and so does a set `stop`; a spent budget, a GitLab host
+    that does not answer and a source that took its share of the round leave out only their own
+    projects (`_Sources`). A project no source covers says nothing about the others: only its
+    own work is left out of the round, and its reports use none of the REREAD_PER_ROUND."""
     since = clock.now() - REPORT_WINDOW
     with engine.connect() as conn:
         projects = conn.execute(
@@ -826,7 +914,7 @@ def sweep(engine: Engine, fg: forge.Forge, stop: worker_runs.Stopping | None = N
     hosts = forge_access.hosts_of(fg)
     # Every repository the hub reads, and one it no longer reads that still counts as public
     # from an earlier read (a host taken off the list): that one is cleared, asking nothing.
-    visible = _rotated(
+    looked_at: list[str] = _rotated(
         [
             p.id
             for p in visible
@@ -839,16 +927,12 @@ def sweep(engine: Engine, fg: forge.Forge, stop: worker_runs.Stopping | None = N
     # A GitLab project with its token too (§17.4.1): its reports, its release and its card
     # links (merge requests and commits of its own path). Its merges are `merge_sweep`'s.
     observable: set[str] = set()
-    # A GitLab project's host: each is a forge of its own, and each project reads with its
-    # own token and budget, so one that does not answer stops only itself (a spent budget)
-    # or its host (anything else) for the round, never the round of every other project.
-    gitlab_hosts: dict[str, str] = {}
+    sources = _Sources()
     for p in projects:
         chosen = fg.for_project(p.id)
+        sources.note(p.id, chosen)
         if chosen.probes(p.repository_url):
             observable.add(p.id)
-            if chosen.gitlab is not None:
-                gitlab_hosts[p.id] = chosen.gitlab.host
     work: list[tuple[str, Callable[..., Any], tuple[Any, ...]]] = [
         (card.project_id, observe_report, (engine, fg, card.id, MAX_AGE))
         for card in cards
@@ -868,50 +952,28 @@ def sweep(engine: Engine, fg: forge.Forge, stop: worker_runs.Stopping | None = N
     # this round (§16.9): the visibility reads go first, for every project with a public page
     # (also one the hub can no longer read: that is private), and never end the round, since a
     # read the forge does not answer is stored as private.
-    for project_id in visible:
+    for project_id in looked_at:
         if stop is not None and stop.is_set():
             return
-        _guarded(observe_visibility, engine, fg, project_id)
-    not_covered: set[str] = set()
-    down: set[str] = set()  # GitLab hosts that did not answer this round
-
-    def skipped(project_id: str) -> bool:
-        return project_id in not_covered or gitlab_hosts.get(project_id) in down
-
-    def ends_round(project_id: str, failed: list[forge.ForgeUnavailableError]) -> bool:
-        """Whether a read that was not answered ends the round: on GitHub it does (one
-        source of every project, §11.4); on GitLab only that project's work (its token's
-        budget spent) or its host's (anything else) is left out."""
-        host = gitlab_hosts.get(project_id)
-        if host is None:
-            return True
-        if failed and failed[0].rate_limited:
-            not_covered.add(project_id)
-        else:
-            down.add(host)
-        return False
-
+        if sources.skipped(project_id):
+            continue
+        sources.timed(project_id, _guarded, observe_visibility, engine, fg, project_id)
+    sources.reset()  # a visibility read never ends a round, nor holds back the work below
     for owning_project, job, args in work:
         if stop is not None and stop.is_set():
             return
-        if skipped(owning_project):
+        if sources.skipped(owning_project):
             continue
-        failed: list[forge.ForgeUnavailableError] = []
-        answered = _covered(not_covered, owning_project, job, *args, failed=failed)
-        if answered is False and ends_round(owning_project, failed):
+        if sources.run(owning_project, job, *args) is False and sources.ended:
             return
     left = REREAD_PER_ROUND
     for card in seen_open:
         if left == 0 or (stop is not None and stop.is_set()):
             return
-        if skipped(card.project_id):
+        if sources.skipped(card.project_id):
             continue
-        failed = []
-        answered = _covered(
-            not_covered, card.project_id, observe_report, engine, fg, card.id, MAX_AGE,
-            failed=failed,
-        )  # fmt: skip
-        if answered is False and ends_round(card.project_id, failed):
+        answered = sources.run(card.project_id, observe_report, engine, fg, card.id, MAX_AGE)
+        if answered is False and sources.ended:
             return
         left -= 1 if answered else 0
 
@@ -922,6 +984,7 @@ def announce_merges(
     project_id: str,
     delivery: str | None = None,
     named_pr: int | None = None,
+    waited: dict[int, str | None] | None = None,
 ) -> int:
     """§17.4: the pull requests merged into the default branch since the ticker was
     switched on and not announced yet, each with its files and, for a contract file
@@ -935,12 +998,16 @@ def announce_merges(
     to its end; then `scanned_until` moves to the moment that scan began, so later
     rounds stop there. Nothing behind the bound is lost, and rounds stay short.
 
-    A webhook delivery's id goes only on the merge it named (`named_pr`); every other merge
+    A webhook delivery's id goes only on the merge it named (`named_pr`, or `waited`: the
+    deliveries that waited for one scan, by the pull request each named); every other merge
     the same scan finds is the probe's own observation.
 
     A GitLab project with its token (§17.4.1) is scanned the same way through its reader
     (`gitlab_probe.Reader`, the same names and shapes), which asks the grant again before
     every request; its item names the merge request `!<n>`."""
+    deliveries = dict(waited or {})
+    if named_pr is not None:
+        deliveries[named_pr] = delivery
     with engine.connect() as conn:
         project = conn.execute(select(t.project).where(t.project.c.id == project_id)).one()
         scan = ticker.merge_scan(conn, project_id)
@@ -1033,8 +1100,7 @@ def announce_merges(
             # one hour old is still delivered; the cursor moves either way.
             if ticker.missed_merge_too_old(merge.merged_at, clock.now()):
                 continue
-            by = delivery if named_pr is not None and pr["number"] == named_pr else None
-            if ticker.write_merge(conn, current, merge, by):
+            if ticker.write_merge(conn, current, merge, deliveries.get(pr["number"])):
                 written += 1
     with transaction(engine) as conn:
         lock_project(conn, project_id)
@@ -1120,34 +1186,27 @@ def _contract_sections(
 
 def merge_sweep(engine: Engine, fg: forge.Forge, stop: worker_runs.Stopping | None = None) -> None:
     """Every project with the ticker on and an observable repository (§17.4), a GitLab project
-    with its token included (§17.4.1). A scan the forge does not answer ends the round on
-    GitHub, whose one source serves every project; on GitLab it leaves out only that project
-    (its token's budget spent) or its host's projects (anything else), as in `sweep`."""
+    with its token included (§17.4.1). A scan GitHub does not answer ends the round; a spent
+    budget leaves out its source's projects, and a GitLab scan that is not answered that
+    project (its token's budget spent) or its host's projects (anything else), as in `sweep`."""
     with engine.connect() as conn:
         rows = conn.execute(
             select(t.project.c.id, t.project.c.repository_url).where(
                 t.project.c.id.in_(select(t.ticker_source.c.project_id))
             )
         ).all()
-    not_covered: set[str] = set()
-    down: set[str] = set()  # GitLab hosts that did not answer this round
+    sources = _Sources()
     for row in _rotated(sorted(rows, key=lambda r: r.id), "merges"):
         if stop is not None and stop.is_set():
             return
         chosen = fg.for_project(row.id)
         if not chosen.probes(row.repository_url):
             continue
-        host = chosen.gitlab.host if chosen.gitlab is not None else None
-        if host is not None and host in down:
+        sources.note(row.id, chosen)
+        if sources.skipped(row.id):
             continue
-        failed: list[forge.ForgeUnavailableError] = []
-        answered = _covered(not_covered, row.id, announce_merges, engine, fg, row.id, failed=failed)
-        if answered is not False:
-            continue
-        if host is None:
+        if sources.run(row.id, announce_merges, engine, fg, row.id) is False and sources.ended:
             return
-        if not (failed and failed[0].rate_limited):
-            down.add(host)
 
 
 def observe_links(engine: Engine, fg: forge.Forge, project_id: str) -> int:
@@ -1199,15 +1258,95 @@ def _covered(
     return True
 
 
+QUEUE_MAX = 1000  # jobs waiting at once; past it a job is left to the rounds
+NAMED_KEPT = 64  # deliveries one waiting merge scan keeps, by the pull request each names
+
+
+SOURCE_SECONDS = 60.0  # a source's share of one round; past it, its work waits for the next
+_monotonic = time.monotonic  # the round's own clock, which a test steps
+
+
+class _Sources:
+    """One round's reads by source (§11.4), so that one source never holds up the others.
+
+    A GitHub project's source is its reader's token (`forge.source_of`): a spent budget leaves
+    out that source's projects for the rest of the round, while a read GitHub does not answer
+    at all ends the round, since every GitHub source is the one host. A GitLab project reads
+    with a token of its own (a spent budget leaves out the project) on its own host (anything
+    else leaves out the host's projects). Whatever answers, a source (on GitLab: a host) whose
+    reads in this round took SOURCE_SECONDS together is left out for the rest of it: a slow
+    one costs the others at most its share and one read's deadline."""
+
+    def __init__(self) -> None:
+        self.of: dict[str, tuple[str, str | None]] = {}  # project -> (its source, its host)
+        self.not_covered: set[str] = set()  # projects no source covers (`_covered`)
+        self.out: set[str] = set()  # sources and hosts left out for the rest of the round
+        self.spent: dict[str, float] = {}  # seconds each source or host took this round
+        self.ended = False  # GitHub did not answer: the round ends
+
+    def note(self, project_id: str, chosen: forge.Forge) -> None:
+        if chosen.gitlab is not None:
+            self.of[project_id] = (f"gitlab:{project_id}", f"host:{chosen.gitlab.host}")
+        else:
+            self.of[project_id] = (f"github:{forge.source_of(chosen.token)}", None)
+
+    def reset(self) -> None:
+        """A new part of the round: every source has its share again."""
+        self.out.clear()
+        self.spent.clear()
+
+    def skipped(self, project_id: str) -> bool:
+        source, host = self.of.get(project_id, ("", None))
+        return project_id in self.not_covered or source in self.out or host in self.out
+
+    def timed(self, project_id: str, work: Callable[..., Any], *args: Any) -> Any:
+        """`work(*args)`, its time counted against the project's source (or host)."""
+        source, host = self.of.get(project_id, ("", None))
+        started = _monotonic()
+        try:
+            return work(*args)
+        finally:
+            slow = host or source
+            self.spent[slow] = self.spent.get(slow, 0.0) + (_monotonic() - started)
+            if self.spent[slow] >= SOURCE_SECONDS and slow not in self.out:
+                self.out.add(slow)
+                log.warning("probe: a source took its share of the round; the rest waits")
+
+    def run(self, project_id: str, work: Callable[..., Any], *args: Any) -> bool | None:
+        """`_covered` for one project's work, timed; a read not answered leaves out what it
+        says (above), or sets `ended`."""
+        failed: list[forge.ForgeUnavailableError] = []
+        answered: bool | None = self.timed(
+            project_id, lambda: _covered(self.not_covered, project_id, work, *args, failed=failed)
+        )
+        if answered is False:
+            source, host = self.of.get(project_id, ("", None))
+            limited = bool(failed) and failed[0].rate_limited
+            if limited:
+                self.out.add(source)
+            elif host is not None:
+                self.out.add(host)
+            else:
+                self.ended = True
+        return answered
+
+
 class Worker:
-    """A daemon thread: the cards to probe now, and a sweep every `interval` seconds."""
+    """A daemon thread: the cards to probe now, and a sweep every `interval` seconds.
+
+    The queue holds at most QUEUE_MAX jobs, and each job at most once while it waits: a card's
+    report, a project's merge scan, a project's deployment by its id, a project's links. A job
+    asked again while it waits joins the waiting one (a merge scan keeps every named pull
+    request's delivery, up to NAMED_KEPT); one that finds the queue full is left out, and the
+    rounds take it up (reports, merges, links), as they do for a delivery that never came."""
 
     def __init__(self, engine: Engine, fg: forge.Forge, interval: float = INTERVAL) -> None:
         self.engine, self.fg, self.interval = engine, fg, interval
-        # A card id to probe, or ("merges"|"deploy", …) from a verified webhook delivery.
-        self.jobs: queue.Queue[str | tuple[Any, ...] | None] = queue.Queue()
+        # A card id to probe, (LINKS, project), ("merges", project) or ("deploy", project, id);
+        # what it carries waits in `_pending` under the same key.
+        self.jobs: queue.Queue[str | tuple[Any, ...] | None] = queue.Queue(maxsize=QUEUE_MAX)
         self.stopping = threading.Event()
-        self._pending_links: set[str] = set()
+        self._pending: dict[str | tuple[Any, ...], Any] = {}
         self._pending_lock = threading.Lock()
         self.thread = threading.Thread(target=self._run, name="maity-probe", daemon=True)
 
@@ -1216,38 +1355,67 @@ class Worker:
 
     def stop(self) -> None:
         if self.thread.is_alive():
-            self.stopping.set()  # a sweep stops between two reads
-            self.jobs.put(None)
+            self.stopping.set()  # a sweep stops between two reads, the queue after a job
+            with contextlib.suppress(queue.Full):  # a full queue: the job's end looks too
+                self.jobs.put_nowait(None)
             self.thread.join(timeout=forge.TIMEOUT * 3)
+
+    def _offer(
+        self,
+        key: str | tuple[Any, ...],
+        payload: Any = None,
+        join: Callable[[Any], None] | None = None,
+    ) -> None:
+        """Queue `key` unless it waits already (then `join` adds to what it carries); never
+        waits, and leaves a job out when the queue is full."""
+        with self._pending_lock:
+            if key in self._pending:
+                if join is not None:
+                    join(self._pending[key])
+                return
+            self._pending[key] = payload
+        try:
+            self.jobs.put_nowait(key)
+        except queue.Full:
+            with self._pending_lock:
+                self._pending.pop(key, None)
+            log.warning("probe: the queue is full; a %s job waits for the next round", _kind(key))
+
+    def _taken(self, key: str | tuple[Any, ...]) -> Any:
+        """What a job carries, as it leaves the queue: a later ask queues it anew."""
+        with self._pending_lock:
+            return self._pending.pop(key, None)
 
     def report_stored(self, card_id: str) -> None:
         """Called after a report's transaction committed; never waits on the forge."""
-        self.jobs.put(card_id)
+        self._offer(card_id)
 
     def merges_now(self, project_id: str, delivery: str | None, number: int | None) -> None:
         """A verified `pull_request` delivery naming pull request `number`: look for
-        merges now (§17.4)."""
-        self.jobs.put(("merges", project_id, delivery, number))
+        merges now (§17.4). One scan per project waits; each delivery stays on the merge
+        it named (`origin.delivery`)."""
+        named: dict[int, str | None] = {} if number is None else {number: delivery}
+
+        def join(waiting: dict[int, str | None]) -> None:
+            if number is not None and number not in waiting and len(waiting) < NAMED_KEPT:
+                waiting[number] = delivery
+
+        self._offer(("merges", project_id), named, join)
 
     def deploy_now(self, project_id: str, deployment_id: int, delivery: str | None) -> None:
-        """A verified `deployment_status` delivery: read that deployment now (§17.4)."""
-        self.jobs.put(("deploy", project_id, deployment_id, delivery))
+        """A verified `deployment_status` delivery: read that deployment now (§17.4). One read
+        per deployment waits; a second delivery for it adds nothing."""
+        self._offer(("deploy", project_id, deployment_id), delivery)
 
     def links_added(self, project_id: str) -> None:
         """Called after a link was added and committed: read that project's links soon
         (§6.13). One job per project waits at a time, however many links were added."""
-        with self._pending_lock:
-            if project_id in self._pending_links:
-                return
-            self._pending_links.add(project_id)
-        self.jobs.put((LINKS, project_id))
+        self._offer((LINKS, project_id))
 
     def _after(self, seconds: float) -> datetime:
-        """The next round: after the interval, and not before the forge's budget is
-        there again (§11.4); a spent budget would end the round at its first read."""
-        due = clock.now() + timedelta(seconds=seconds)
-        held = self.fg.retry_at()
-        return max(due, held) if held is not None else due
+        """The next round, after the interval. A spent budget holds only its own source's
+        projects in a round (`_Sources`), so no source's reset holds back the others'."""
+        return clock.now() + timedelta(seconds=seconds)
 
     def _claimed(self, name: str, interval: float, work: Callable[..., Any]) -> None:
         """A sweep once per interval across the pods; the jobs below stay on the pod that took
@@ -1275,16 +1443,23 @@ class Worker:
                     self._claimed("probe-sweep", self.interval, sweep)
                     next_sweep = self._after(self.interval)
                 continue
-            if job is None:
+            if job is None or self.stopping.is_set():
                 return
-            if isinstance(job, tuple):
-                if job[0] == LINKS:
-                    with self._pending_lock:
-                        self._pending_links.discard(job[1])
-                    _guarded(observe_links, self.engine, self.fg, job[1])
-                elif job[0] == "merges":
-                    _guarded(announce_merges, self.engine, self.fg, job[1], job[2], job[3])
-                else:
-                    _guarded(announce_deploy, self.engine, self.fg, job[1], job[2], job[3])
-                continue
+            self._do(job)
+
+    def _do(self, job: str | tuple[Any, ...]) -> None:
+        """One job off the queue, with what it carried while it waited."""
+        carried = self._taken(job)
+        if isinstance(job, str):
             _guarded(observe_report, self.engine, self.fg, job, 0)
+        elif job[0] == LINKS:
+            _guarded(observe_links, self.engine, self.fg, job[1])
+        elif job[0] == "merges":
+            _guarded(announce_merges, self.engine, self.fg, job[1], None, None, carried)
+        else:
+            _guarded(announce_deploy, self.engine, self.fg, job[1], job[2], carried)
+
+
+def _kind(key: str | tuple[Any, ...]) -> str:
+    """A job's kind for the log, never its ids."""
+    return "report" if isinstance(key, str) else str(key[0])
