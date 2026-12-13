@@ -202,16 +202,22 @@ def _let_go(sock: Any) -> None:
         watch.release(sock)
 
 
+_GRACE = 0.25  # a read's timeout once the clock is at the deadline and the timer not yet
+
+
 def _keep_to(sock: Any) -> None:
     """Before a read or a write on `sock` during its call: the socket's timeout is what is
-    left of the call; with nothing left, or past the deadline, a TimeoutError."""
+    left of the call, and past the deadline (`expired`, the timer's state, the one every part
+    of the call asks) a TimeoutError. Between the clock reaching the deadline and the timer
+    firing, a read gets `_GRACE`, not a refusal of its own: an answer whose head comes then
+    is still the deadline's to cut, as everywhere else."""
     watch = sock._held_by
     if watch is None or watch._ended:
         return
-    left = watch.left()
-    if left <= 0 or watch.expired:
+    if watch.expired:
         raise TimeoutError("the answer did not arrive in time")
-    sock.settimeout(left)
+    left = watch.left()
+    sock.settimeout(left if left > 0 else _GRACE)
 
 
 class _HeldSocket(socket.socket):
