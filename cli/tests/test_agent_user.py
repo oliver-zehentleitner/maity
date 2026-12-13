@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from maity_runner import capabilities, config, operate, supervisor, targets, tmux
+from maity_runner import capabilities, config, join, operate, supervisor, targets, tmux
 from maity_runner import cli as runner_cli
 from maity_runner.asuser import AsUser
 
@@ -189,11 +189,11 @@ def test_the_join_runs_as_the_agents_user(tmp_path: Path, monkeypatch: pytest.Mo
         seen["argv"], seen["env"], seen["cwd"] = command, kwargs["env"], kwargs["cwd"]
         return subprocess.CompletedProcess(command, 0, "", "")
 
-    monkeypatch.setattr("maity_runner.supervisor.subprocess.run", fake_run)
+    monkeypatch.setattr("maity_runner.join.subprocess.run", fake_run)
     from maity_runner import workspace
 
     place = workspace.Workspace(tmp_path / "c", "maity", "c")
-    assert supervisor.run_join(place, "https://h/join/T", "C", tmp_path, AsUser("maity-agent")) == (
+    assert join.run_join(place, "https://h/join/T", "C", tmp_path, AsUser("maity-agent")) == (
         True, None
     )  # fmt: skip
     argv = seen["argv"]

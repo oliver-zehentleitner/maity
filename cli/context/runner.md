@@ -2123,7 +2123,7 @@ applied to the other runner patterns in tsk-3jzeck5m208a.
 **Source:** card tsk-0tje3vzzedtx (the tester's finding on Python 3.15.2, confirmed on 3.14) and the lead's go on the plan, 2026-11-21
 **Revisit when:** a listing that guards a deny is added to the runner, or pathlib's or `os.stat`'s error handling changes again
 
-`supervisor.other_credentials` and `other_scratches` decide on their
+`private.other_credentials` and `other_scratches` decide on their
 direct side with `asuser.present` (`os.stat`/`os.lstat`), and so does
 `AsUser.exists` on the runner's own side. Only ENOENT, ENOTDIR and
 ELOOP count as nothing there; every other error raises, which refuses
@@ -6655,7 +6655,7 @@ archive errors and ends as `installer_failed` like a damaged archive.
 
 The versions live in `~/.local/share/maity-runner/tools`, not in the
 state directory: the state directory is hidden from every sandboxed
-command (supervisor.private_paths), and Codex's sandbox starts the Codex
+command (private.private_paths), and Codex's sandbox starts the Codex
 binary and its bundled helpers inside the sandbox. In the agent_user
 layout `install` and `update` are refused at load for now: the agents
 run as another OS user, and the runner user's own directory is not
@@ -7254,7 +7254,7 @@ writes and which goes when the placement closes. Within a placement,
 
 Two hardening steps keep the scratch the placement's own:
 - **Other scratches denied.** Every other placement's scratch is listed at
-  the start (`supervisor.other_scratches`) and joins the private paths, as
+  the start (`private.other_scratches`) and joins the private paths, as
   the other clones' credentials do. Claude Code denies them (`denyRead`,
   `denyWrite`). In Codex they stay inside the hidden workspaces root, so
   `outermost` leaves them out of the profile. A listing that cannot be
@@ -8623,7 +8623,7 @@ A sandboxed Claude Code placement with a scratch beside its clone
 (`<root>/<project>/.scratch/<placement id>`) gets its project's whole
 `.scratch` in `denyRead`, and its own scratch in `allowRead` beside
 `allowWrite`. The holder is not in `denyWrite`. The other entries in that
-holder stay listed at the start as before (`supervisor.other_scratches`),
+holder stay listed at the start as before (`private.other_scratches`),
 and another project's `.scratch` is now listed whole instead of entry by
 entry. Both go in `denyRead` and `denyWrite` through the private paths.
 `allowRead` and `allowWrite` name exactly the own scratch, plus the own
@@ -9113,7 +9113,7 @@ cover and when it goes back are in the entry of their own,
 
 **The entries by name stay.** The other clones' `.git/maity`, the other
 scratches and the password holder are still listed at each start
-(`supervisor.other_credentials`, `other_scratches`). They cost nothing,
+(`private.other_credentials`, `other_scratches`). They cost nothing,
 and they stand on their own should the root's deny ever be dropped.
 
 **`allowWrite` is left as it was.** The clone is the session's working
@@ -9632,10 +9632,10 @@ is truthy (an ssh host: the target's `host`, or `not as_user.here` where only
 the user is at hand) and `root.resolve()` otherwise. It is the one place the
 expression is written. Its callers: `scratch_of`, `scratch_holder_of` and
 `locate` in `workspace`; the layout probe, the password file removal, the git
-leftovers cleanup, the scratch holder at a start, `_pg_holder`, the sandbox
-context's `workspaces` and `other_credentials` / `other_scratches` in
-`supervisor`; and the `check` lines for antigravity, codex and Claude Code in
-`commands`. The password holder and its file stay `root / scratchop.PG_HOLDER`
+leftovers cleanup, the scratch holder at a start, `_pg_holder` and the
+sandbox context's `workspaces` in `supervisor`; `other_credentials` /
+`other_scratches` in `private`; and the `check` lines for antigravity, codex
+and Claude Code in `commands`. The password holder and its file stay `root / scratchop.PG_HOLDER`
 at their two callers: the join is not the duplicated part.
 
 **Reason:** the clone's path and the scratch are built under the root as the
