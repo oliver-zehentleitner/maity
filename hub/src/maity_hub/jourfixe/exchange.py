@@ -116,9 +116,7 @@ def _admitted(conn: Connection, round_row: Any) -> list[str]:
     if not round_row.conversation_id:
         return found
     waiting = {
-        member_id(s)
-        for s in group_chats.stays(conn, round_row.conversation_id)
-        if s.waiting
+        member_id(s) for s in group_chats.stays(conn, round_row.conversation_id) if s.waiting
     }
     return [m for m in found if m not in waiting]
 
