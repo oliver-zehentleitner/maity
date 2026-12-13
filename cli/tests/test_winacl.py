@@ -113,12 +113,10 @@ def test_maity_imports_without_the_posix_modules(tmp_path: Path) -> None:
 
 
 def test_the_state_dir_line_fits_the_shell(monkeypatch: pytest.MonkeyPatch) -> None:
-    from maity.commands import join as join_module
-
     monkeypatch.setattr(sys, "platform", "linux")
-    assert join_module._state_dir_line(Path("a b")) == "export MAITY_STATE_DIR='a b'"
+    assert state.state_dir_line(Path("a b")) == "export MAITY_STATE_DIR='a b'"
     monkeypatch.setattr(sys, "platform", "win32")
-    assert join_module._state_dir_line(Path("o'b")) == "$env:MAITY_STATE_DIR = 'o''b'"
+    assert state.state_dir_line(Path("o'b")) == "$env:MAITY_STATE_DIR = 'o''b'"
 
 
 def test_the_runner_refuses_on_windows(
