@@ -412,7 +412,9 @@ without a served member or go — its own call, or any call stored before this r
   `Idempotent-Replayed: true`.
 - A repeat with the same key and a different call — another method, route, project or
   path parameter, or another body — is `idempotency_mismatch`. The project counts by its
-  id, so a call through an alias of the same project (§6.24, §6.25) is the same call.
+  id, so a call through an alias of the same project (§6.24, §6.25) is the same call. A
+  key stored before this rule answers `idempotency_mismatch` on every repeat until it
+  expires (24 hours).
 - A replay passes the same read as a fresh request: since it answers with the resource
   as it is now, the hub first checks that the caller may still read it, as the
   resource's own `GET` would let them (an active membership with `project:read` and the
