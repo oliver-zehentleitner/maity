@@ -1109,7 +1109,8 @@ an owner who is not a member of the project.
 
 A boss of another owner receives the subordinate's `session_paused`
 and nothing else the edge routes. `session_model_changed`,
-`member_not_listening`, `member_availability_changed`, `cover_started`
+`member_not_listening`, `member_not_listening_escalated`,
+`member_availability_changed`, `cover_started`
 and `cover_ended` are not routed there, nor are `holder_stalled` and
 `claim_expired`. A `review_result` is not added for the sender's or
 the author's `reports_to` when that boss is of another owner; a `to`
