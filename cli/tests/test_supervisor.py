@@ -21,6 +21,7 @@ from maity_runner import (
     adapters,
     capabilities,
     config,
+    join,
     scratch,
     serve,
     skills,
@@ -1700,10 +1701,10 @@ def test_run_join_keeps_url_and_code_off_the_command_line(
         line = f"maity: join: code_invalid: wrong\nmaity-error {nonce}: code_invalid\n"
         return subprocess.CompletedProcess(command, 1, "", line)
 
-    monkeypatch.setattr("maity_runner.supervisor.subprocess.run", fake_run)
+    monkeypatch.setattr("maity_runner.join.subprocess.run", fake_run)
     monkeypatch.setenv("MAITY_STATE_DIR", "/elsewhere")
     place = workspace.Workspace(tmp_path / "c", "maity", "c")
-    assert supervisor.run_join(place, "https://h/join/SECRET-TOKEN", "CODE-1234", tmp_path) == (
+    assert join.run_join(place, "https://h/join/SECRET-TOKEN", "CODE-1234", tmp_path) == (
         False, "code_invalid"
     )  # fmt: skip
     assert not any("SECRET-TOKEN" in a or "CODE-1234" in a for a in seen["argv"])
@@ -1748,9 +1749,9 @@ def test_run_join_reports_the_hubs_code_from_the_error_line(
         nonce = kwargs["env"]["MAITY_ERROR_LINE"]
         return subprocess.CompletedProcess(command, 1, "", stderr.replace("{n}", nonce))
 
-    monkeypatch.setattr("maity_runner.supervisor.subprocess.run", fake_run)
+    monkeypatch.setattr("maity_runner.join.subprocess.run", fake_run)
     place = workspace.Workspace(tmp_path / "c", "maity", "c")
-    assert supervisor.run_join(place, "https://h/join/SECRET-TOKEN", "CODE-1234", tmp_path) == (
+    assert join.run_join(place, "https://h/join/SECRET-TOKEN", "CODE-1234", tmp_path) == (
         False, detail
     )  # fmt: skip
 
@@ -1762,7 +1763,7 @@ def test_run_join_against_a_hub(tmp_path: Path, fake: Any) -> None:
     (clone / ".git").mkdir(parents=True)
     place = workspace.Workspace(clone, "maity", "clone")
     url = f"{fake.url}/join/{fakehub.TOKEN}"
-    assert supervisor.run_join(place, url, fakehub.CODE, tmp_path) == (True, None)
+    assert join.run_join(place, url, fakehub.CODE, tmp_path) == (True, None)
     assert place.credential.read_text() == fakehub.CREDENTIAL
     assert state.load_state(place.credential.parent)["member_id"] == "agt-b"
     exchange = [s for s in fake.seen if s.method == "POST"][0]
@@ -3587,9 +3588,9 @@ def test_run_join_reads_the_real_clis_error_line(
     (clone / ".git").mkdir(parents=True)
     place = workspace.Workspace(clone, "maity", "clone")
     url = f"{fake.url}/join/{fakehub.TOKEN}"
-    assert supervisor.run_join(place, url, fakehub.CODE, tmp_path) == (False, detail)
+    assert join.run_join(place, url, fakehub.CODE, tmp_path) == (False, detail)
     fake.join_error = None
-    assert supervisor.run_join(place, url, "WRONG-CODE-0000", tmp_path) == (False, "code_invalid")
+    assert join.run_join(place, url, "WRONG-CODE-0000", tmp_path) == (False, "code_invalid")
 
 
 def test_run_join_imports_nothing_from_the_clone(tmp_path: Path, fake: Any) -> None:
@@ -3604,7 +3605,7 @@ def test_run_join_imports_nothing_from_the_clone(tmp_path: Path, fake: Any) -> N
     runner_dir = tmp_path / "state"
     runner_dir.mkdir()
     url = f"{fake.url}/join/{fakehub.TOKEN}"
-    assert supervisor.run_join(place, url, fakehub.CODE, runner_dir) == (True, None)
+    assert join.run_join(place, url, fakehub.CODE, runner_dir) == (True, None)
     assert not marker.exists()
 
 
