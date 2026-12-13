@@ -380,6 +380,34 @@ def test_an_existing_private_directory_name_keeps_the_entry(
     assert (git / "index.lock.maity-aside-0123456789abcdef").read_text() == "someone's file"
 
 
+def test_a_private_directory_that_cannot_be_opened_is_left_and_reported(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """When the private directory just made cannot be opened and checked, the guard does not
+    know what holds that name now: it removes nothing there, moves nothing, and reports the
+    name as left aside (`moved_aside`) beside the kept entry (review round 2)."""
+    repo = clone(tmp_path)
+    git = repo / ".git"
+    (git / "index.lock").write_bytes(b"")
+    real = gitleftovers._open
+
+    def refusing(name: str, flags: int, *, dir_fd: int) -> int:
+        if ".maity-aside-" in name:
+            raise PermissionError(errno.EACCES, "Permission denied")
+        return real(name, flags, dir_fd=dir_fd)
+
+    monkeypatch.setattr(gitleftovers, "_open", refusing)
+    answer = gitleftovers.clear(str(tmp_path), str(repo))
+    assert answer["removed"] == []
+    assert [(item["path"], item["why"]) for item in answer["kept"]] == [
+        (".git/index.lock", "moved_aside"),
+        (".git/index.lock", "not_removed"),
+    ]
+    assert (git / "index.lock").exists()
+    [left] = aside(git)
+    assert (git / left).is_dir() and not any((git / left).iterdir())
+
+
 def test_a_private_directory_open_to_others_keeps_the_entry(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
