@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
+import queue
 import threading
 import time
 import urllib.request
-from collections import OrderedDict
 from dataclasses import replace
 from datetime import timedelta
 from typing import Any
@@ -1552,7 +1552,6 @@ def test_a_flood_of_unknown_refs_stores_nothing_and_keeps_a_bounded_few(
     nowhere, stores no observation; the process keeps at most MISSING_KEPT of them, each
     answering the cache and `details.last` as a stored one would."""
     monkeypatch.setattr(probe, "MISSING_KEPT", 8)
-    monkeypatch.setattr(probe, "_missing", OrderedDict())
     base = "/projects/maintainer/maity/probe"
     for n in range(40):
         body = owner.get(f"{base}?branch=nobody-{n}&tag=v0.0.{n}&pr={100 + n}").json()
@@ -1637,10 +1636,90 @@ def test_the_probe_queue_is_bounded(
             worker.deploy_now("prj-a", n, None)
     assert worker.jobs.qsize() == 5 and len(worker._pending) == 5
     assert "probe: the queue is full; a report job waits for the next round" in caplog.messages
+    # The rounds read no deployment: the log says it is dropped, not that it waits.
+    assert "probe: the queue is full; a deploy job is dropped" in caplog.messages
+    assert not any("deploy job waits" in m for m in caplog.messages)
     worker.jobs.get_nowait()
     worker._taken("tsk-0")
     worker.report_stored("tsk-late")  # room again
     assert "tsk-late" in worker._pending
+
+
+def test_an_ask_that_meets_a_full_queue_loses_no_job_asked_meanwhile(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A second ask of the same merge scan, made while the first finds the queue full, either
+    joins a job that is on the queue or queues one itself: it never joins one that is then
+    left out. The second ask runs on another thread while the first is inside the queue."""
+    worker = probe.Worker(None, READER)  # type: ignore[arg-type]  # never started
+    real_put = worker.jobs.put_nowait
+    second: list[threading.Thread] = []
+    full_once = [True]
+
+    def put_nowait(item: Any) -> None:
+        if full_once[0]:
+            full_once[0] = False
+            asking = threading.Thread(target=worker.merges_now, args=("prj-a", "d-two", 2))
+            asking.start()
+            asking.join(timeout=0.3)  # it waits for the first ask, or joins its job
+            second.append(asking)
+            raise queue.Full
+        real_put(item)
+
+    monkeypatch.setattr(worker.jobs, "put_nowait", put_nowait)
+    worker.merges_now("prj-a", "d-one", 1)
+    second[0].join(timeout=5)
+    assert worker.jobs.qsize() == 1, "the second ask is on the queue"
+    assert worker._pending[("merges", "prj-a")] == {2: "d-two"}
+
+
+def _missing_pr_then(owner: flow.Human, github: FakeGitHub, ref: str) -> None:
+    """A reader looks first: the answer is kept in the process, nothing stored."""
+    body = owner.get(f"/projects/maintainer/maity/probe?{ref}").json()
+    assert any(v and v.get("found") is False for v in body.values() if isinstance(v, dict))
+
+
+def test_the_releases_read_after_a_readers_look_stores_the_missing_tag(
+    owner: flow.Human, migrated: Engine, github: FakeGitHub
+) -> None:
+    """A reader's look at the release's tag keeps its not-found answer in the process; the
+    release's own read within that time reads the forge and stores it, so the release sees
+    it not found."""
+    release = owner.post(
+        "/projects/maintainer/maity/tasks",
+        {"title": "0.1.0", "kind": "release", "release": {"version": "0.1.0"}},
+    )
+    assert release.status_code in (200, 201), release.text
+    _missing_pr_then(owner, github, "tag=v0.1.0")
+    assert _rows(migrated) == []
+    calls = len(github.calls)
+    probe.observe_release(migrated, READER, _project(migrated).id)
+    assert len(github.calls) > calls, "the project's own read asks the forge"
+    stored = {(row.kind, row.ref): row.data["found"] for row in _rows(migrated)}
+    assert stored[("tag", "v0.1.0")] is False
+
+
+def test_a_commit_links_read_after_a_readers_look_stores_both_rows(
+    owner: flow.Human, migrated: Engine, github: FakeGitHub
+) -> None:
+    """A commit a reader looked at first: a link's read of it stores the commit's row and its
+    complete answer together, never the answer alone."""
+    _missing_pr_then(owner, github, f"commit={OTHER}")
+    probe.observe_commit(migrated, READER, _project(migrated), OTHER)
+    kinds = {row.kind for row in _rows(migrated) if row.ref == OTHER}
+    assert kinds == {"commit", probe.COMMIT_ANSWER}
+
+
+def test_a_reports_read_after_a_readers_look_stores_the_missing_pull_request(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine, github: FakeGitHub
+) -> None:
+    github.branch("agent-b/probe")
+    _, card_id = _reported_card(owner, make_client)  # names pull request 7, which is not there
+    _missing_pr_then(owner, github, "pr=7")
+    assert probe.observe_report(migrated, READER, card_id, probe.MAX_AGE) is True
+    stored = {(row.kind, row.ref): row.data["found"] for row in _rows(migrated)}
+    assert stored[("pr", "7")] is False
+    assert _observed(migrated, card_id)["pr_state"] is None
 
 
 def test_the_worker_waits_for_no_sources_budget(monkeypatch: pytest.MonkeyPatch) -> None:

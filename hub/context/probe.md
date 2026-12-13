@@ -1602,8 +1602,14 @@ read that finds the ref missing stores it only when a `forge_observation` row of
 there already (a report, the release, a card link, or a read that once found it); otherwise
 the answer goes to `probe._missing`, an ordered map per process of at most `MISSING_KEPT`
 (1024) entries, each read for at most `MISSING_SECONDS` (600 s), keyed by project, repository
-URL, kind and ref. `_young` (the cache and the forced read's floor), `last` with the project,
-and `last_commit` read it where no row is stored; a row stored later for the key drops it.
+URL, kind and ref. For a reader's look (`keep_missing=False`) `_young` (the cache and the
+forced read's floor), `last` with the project, and `last_commit` read it where no row is
+stored; a row stored later for the key drops it. The project's own reads (a release, a
+report, a link, `keep_missing=True`) never answer from it: they read the forge and store
+what it says, so what they rest on is always a stored row (first review of #2629: an answer
+from the process skipped the write, the release then read no row of its tag, a commit link
+stored its complete answer without the commit's row, and a report's observation had no row
+behind it).
 A commit's complete answer (`COMMIT_ANSWER`) follows the same rule.
 
 **Reason:** each row is kept for as long as the project exists, so refs nobody's records
@@ -1639,7 +1645,11 @@ delivery names and that delivery's id, up to `NAMED_KEPT` (64), the first delive
 request staying; a deployment keeps its first delivery. The key leaves `_pending` when the
 job leaves the queue, so an ask during the read queues a new one. The queue holds at most
 `QUEUE_MAX` (1000); `put_nowait` past it leaves the job out with a warning that names its kind,
-never an id, and the producer never waits. `announce_merges` takes the waiting deliveries
+never an id (a deployment's says it is dropped, the others that they wait for the next
+round), and the producer never waits. The job is put on the queue and marked waiting in one
+step under `_pending_lock`, so an ask that joins a waiting job always joins one that is on the
+queue (first review of #2629: put outside the lock, a full queue could drop a job another ask
+had just joined). `announce_merges` takes the waiting deliveries
 (`waited`) beside the old `delivery` and `named_pr`. `stop` no longer waits for room: the
 thread also looks at `stopping` after each job.
 

@@ -174,7 +174,7 @@ def observe(
     does not answer; the caller decides what the last observation is worth.
     """
     gitlab = _gitlab_of(fg, project)
-    cached = _young(engine, project, kind, ref, max_age, floor)
+    cached = _young(engine, project, kind, ref, max_age, floor, keep_missing)
     if cached is not None:
         return cached
     # The time the read started: a slow read that began before a fast one is the
@@ -236,10 +236,18 @@ def _unstored(
 
 
 def _young(
-    engine: Engine, project: Any, kind: str, ref: str, max_age: int, floor: int
+    engine: Engine,
+    project: Any,
+    kind: str,
+    ref: str,
+    max_age: int,
+    floor: int,
+    keep_missing: bool,
 ) -> Observation | None:
-    """The stored observation when younger than `max_age`, else `None`; a not-found answer
-    kept in the process (`_remember`) where none is stored."""
+    """The stored observation when younger than `max_age`, else `None`. For a reader's look
+    (`keep_missing=False`) also a not-found answer kept in the process (`_remember`) where
+    none is stored; the project's own reads never answer from it: they read the forge and
+    store what it says, so a release, a link and a report rest on a stored row."""
     with engine.connect() as conn:
         row = _cached(conn, project.id, kind, ref)
     now = clock.now()
@@ -247,7 +255,7 @@ def _young(
     # one source serves all of an owner's projects and its budget at the forge (§11.4).
     seconds = max(max_age, floor)
     if row is None:
-        return _remembered(project, kind, ref, seconds)
+        return None if keep_missing else _remembered(project, kind, ref, seconds)
     if now - row.observed_at < timedelta(seconds=seconds):
         return Observation(dict(row.data), row.observed_at, fresh=False)
     return None
@@ -357,7 +365,7 @@ def observe_commit(
     after the commit part leaves no stored commit behind that `details.last` or a later
     round could take for a complete observation."""
     gitlab = _gitlab_of(fg, project)
-    commit = _young(engine, project, "commit", sha, max_age, floor)
+    commit = _young(engine, project, "commit", sha, max_age, floor, keep_missing)
     if commit is None:
         observed_at = clock.now()
         source = fg.for_project(project.id)  # the source that covers this project (§11.4)
@@ -1373,13 +1381,22 @@ class Worker:
                 if join is not None:
                     join(self._pending[key])
                 return
-            self._pending[key] = payload
-        try:
-            self.jobs.put_nowait(key)
-        except queue.Full:
-            with self._pending_lock:
-                self._pending.pop(key, None)
-            log.warning("probe: the queue is full; a %s job waits for the next round", _kind(key))
+            try:
+                # Queued and marked waiting in one step: an ask that joins it finds a job
+                # that is on the queue, never one about to be left out.
+                self.jobs.put_nowait(key)
+            except queue.Full:
+                full = True
+            else:
+                full = False
+                self._pending[key] = payload
+        if full:
+            if _kind(key) == "deploy":
+                log.warning("probe: the queue is full; a deploy job is dropped")
+            else:
+                log.warning(
+                    "probe: the queue is full; a %s job waits for the next round", _kind(key)
+                )
 
     def _taken(self, key: str | tuple[Any, ...]) -> Any:
         """What a job carries, as it leaves the queue: a later ask queues it anew."""
