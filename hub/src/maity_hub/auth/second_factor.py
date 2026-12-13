@@ -14,13 +14,12 @@ from __future__ import annotations
 import hashlib
 import hmac
 import secrets
-import time
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from sqlalchemy import Connection, delete, false, func, insert, or_, select, true, update
 
-from maity_hub import admin, clock, secretbox, shared_counts, write_guard
+from maity_hub import admin, clock, secretbox, write_guard
 from maity_hub import tables as t
 from maity_hub.auth import mail_factor, passwords, sessions, totp
 from maity_hub.auth.caller import Caller, account_status_of, session_expires_at
@@ -31,7 +30,7 @@ from maity_hub.config import Settings
 from maity_hub.db import xact_lock
 from maity_hub.errors import ApiError, invalid, rate_limited, unauthenticated
 from maity_hub.notifications import records, tokens
-from maity_hub.ratelimit import Attempt, Limiter
+from maity_hub.ratelimit import Attempt, Counter, Limiter
 from maity_hub.text_language import text_language
 
 SECOND_STEP = timedelta(minutes=5)  # a second-factor session's life
@@ -54,10 +53,10 @@ DAILY_LIMIT = "daily_limit"
 UNLOCK_PURPOSE = "second_factor_unlock"
 
 ENROLMENTS_BY_HUMAN = Limiter(5, 60 * 60, name="auth.second_factor.ENROLMENTS_BY_HUMAN")
-# Wrong codes per second-factor session: (count, first seen), pruned once a session's
-# five minutes are over.
-_wrong_in_session: dict[str, tuple[int, float]] = {}
 WRONG_IN_SESSION = "auth.second_factor.wrong_in_session"  # its bucket across replicas
+# Wrong codes per second-factor session, by its hash, over the longest session's life: no
+# session outlives the window, so every wrong code of a live session counts.
+WRONG_CODES_IN_SESSION = Counter(WRONG_IN_SESSION, SESSION_LIFE.total_seconds())
 
 SECRET_FIELD = "second_factor.secret"
 _CROCKFORD = "0123456789abcdefghjkmnpqrstvwxyz"
@@ -727,24 +726,14 @@ def refuse_losing_the_address(conn: Connection, hub: Settings, human_id: str) ->
 def _count_wrong(id_hash: str) -> int:
     """The wrong codes of a second-factor session, this one included: across replicas on
     PostgreSQL (replicas.md 2bd65fec), counted over the current and the previous window of
-    the session's five minutes, which counts at least every wrong code of the session."""
-    if shared_counts.active():
-        window = shared_counts.add(WRONG_IN_SESSION, id_hash, SESSION_LIFE.total_seconds())
-        return window.current + window.previous
-    now = time.monotonic()
-    if len(_wrong_in_session) > 1024:
-        horizon = now - SESSION_LIFE.total_seconds()
-        for key in [k for k, (_, first) in _wrong_in_session.items() if first < horizon]:
-            del _wrong_in_session[key]
-    count, first = _wrong_in_session.get(id_hash, (0, now))
-    _wrong_in_session[id_hash] = (count + 1, first)
-    return count + 1
+    the session's five minutes, which counts at least every wrong code of the session; in
+    the process exactly, under a lock, so two wrong codes at once both count."""
+    window = WRONG_CODES_IN_SESSION.add(id_hash)
+    return window.current + window.previous
 
 
 def _forget_wrong(id_hash: str) -> None:
-    _wrong_in_session.pop(id_hash, None)
-    if shared_counts.active():
-        shared_counts.clear(WRONG_IN_SESSION, id_hash)
+    WRONG_CODES_IN_SESSION.clear(id_hash)
 
 
 def code_invalid() -> ApiError:

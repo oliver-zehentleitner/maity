@@ -484,7 +484,7 @@ def _fresh_process_state(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     from maity_hub import read_limits
 
     read_limits.reset()  # the reads per credential, and the instance's value kept for them
-    device_codes._breaker["until"] = 0.0
+    device_codes.BREAKER.reset()
     # Tests run the availability sweep themselves; a worker's sweep in the middle of a
     # slow test would write to its database unasked.
     availability.INTERVAL = 24 * 3600.0
@@ -494,7 +494,7 @@ def _fresh_process_state(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     jour_fixe_worker.INTERVAL = 24 * 3600.0
     from maity_hub.auth import second_factor
 
-    second_factor._wrong_in_session.clear()
+    second_factor.WRONG_CODES_IN_SESSION.reset()
     caller.NONCES = NonceWindow()
     # Where the database keeps the nonces, every `SWEEP_EVERY`th claim of the process deletes
     # the expired ones (`nonces.first_use`). The count would come from whatever tests ran

@@ -50,8 +50,7 @@ def _fresh() -> Iterator[None]:
         *vars(registration_routes.LIMITS).values(),
     ):
         limiter.reset()
-    registration.BREAKER._at.clear()
-    registration.BREAKER._open_until = 0.0
+    registration.BREAKER.reset()
     yield
 
 

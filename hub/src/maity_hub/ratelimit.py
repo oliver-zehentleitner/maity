@@ -106,11 +106,7 @@ class Limiter:
         """Record `count` attempts at once; 0 when all fit, else the seconds until
         enough have left the window for all of them (none is recorded then). `count`
         is at most the limit: more never fits, and no wait would be true."""
-        if count > self.limit:
-            raise ValueError(f"{self.name}: {count} attempts never fit a limit of {self.limit}")
-        if self._shared():
-            return self._shared_take(key, count)[0]
-        return self._take_at(key, count, time.monotonic())
+        return self.place(key, count)[0]
 
     def _shared_take(
         self, key: str, count: int, at: datetime | None = None
@@ -145,14 +141,22 @@ class Limiter:
         with self._lock:
             self._prune(now)
             hits = self._hits.setdefault(key, deque())
-            while hits and hits[0] <= now - self.window:
-                hits.popleft()
-            over = len(hits) + count - self.limit
-            if over > 0:  # at most len(hits), as `count` is at most the limit
-                return max(1, math.ceil(hits[over - 1] + self.window - now))
+            wait = self._wait_at(hits, count, now)
+            if wait:
+                return wait
             hits.extend([now] * count)
             self._hits.move_to_end(key)
             return 0
+
+    def _wait_at(self, hits: deque[float], count: int, now: float) -> int:
+        """Drop what left the window from `hits`, under the lock; 0 when `count` more fit,
+        else the seconds until enough have left for them."""
+        while hits and hits[0] <= now - self.window:
+            hits.popleft()
+        over = len(hits) + count - self.limit
+        if over > 0:  # at most len(hits), as `count` is at most the limit
+            return max(1, math.ceil(hits[over - 1] + self.window - now))
+        return 0
 
     def place(self, key: str, count: int = 1, *, at: Mark = None) -> tuple[int, Mark]:
         """Like `take`, and the mark of the attempts it recorded (None when refused), for
@@ -218,13 +222,9 @@ class Limiter:
         now = time.monotonic()
         with self._lock:
             hits = self._hits.get(key)
-            if hits is None:
-                return 0
-            while hits and hits[0] <= now - self.window:
-                hits.popleft()
-            if len(hits) >= self.limit:
-                return max(1, math.ceil(hits[0] + self.window - now))
-            return 0
+            # A dry run of `hit`: the process never holds more than the limit (`configure`
+            # forgets what it counted), so the oldest attempt is the one to wait for.
+            return 0 if hits is None else self._wait_at(hits, 1, now)
 
     def _prune(self, now: float) -> int:
         """Forget keys with no attempt inside the window; every new handle or address would
@@ -252,6 +252,108 @@ class Limiter:
             self._hits.clear()
         if self._shared():
             shared_counts.clear(self.name)
+
+
+class Counter:
+    """Events per key over a sliding window, with no limit of its own: the caller reads the
+    count its own way. Across replicas on PostgreSQL in `shared_counts` (two fixed windows,
+    the `Window` that `add` and `read` return); else in this process, exactly, as a `Window`
+    whose `current` is the count and whose `previous` is 0, so `fits`, `estimate()` and
+    `current + previous` all read the same number. `edge_in`: in the process, an event exactly
+    one window old still counts (the registration's dropped requests); else it has left."""
+
+    def __init__(self, name: str, window_seconds: float, *, edge_in: bool = False) -> None:
+        self.name = name  # the bucket the counts share across replicas
+        self.window = window_seconds
+        self.edge_in = edge_in
+        # As `Limiter._hits`: in the order of each key's newest event, the oldest first.
+        self._at: OrderedDict[str, deque[float]] = OrderedDict()
+        self._lock = threading.Lock()
+
+    def add(self, key: str, count: int = 1) -> shared_counts.Window:
+        """Count `count` events now; the counts with them."""
+        if shared_counts.active():
+            return shared_counts.add(self.name, key, self.window, count)
+        now = time.monotonic()
+        with self._lock:
+            while self._at:  # forget the keys whose newest event has left (`Limiter._prune`)
+                first, events = next(iter(self._at.items()))
+                if events and not self._gone(events[-1], now):
+                    break
+                del self._at[first]
+            events = self._at.setdefault(key, deque())
+            events.extend([now] * count)
+            self._at.move_to_end(key)
+            return self._counted(events, now)
+
+    def read(self, key: str) -> shared_counts.Window:
+        """The counts now, counting nothing."""
+        if shared_counts.active():
+            return shared_counts.read(self.name, key, self.window)
+        now = time.monotonic()
+        with self._lock:
+            return self._counted(self._at.get(key, deque()), now)
+
+    def clear(self, key: str) -> None:
+        """Forget one key's events, here and across replicas."""
+        with self._lock:
+            self._at.pop(key, None)
+        if shared_counts.active():
+            shared_counts.clear(self.name, key)
+
+    def reset(self) -> None:
+        """Forget what this process counted (tests)."""
+        with self._lock:
+            self._at.clear()
+
+    def _gone(self, at: float, now: float) -> bool:
+        edge = now - self.window
+        return at < edge if self.edge_in else at <= edge
+
+    def _counted(self, events: deque[float], now: float) -> shared_counts.Window:
+        while events and self._gone(events[0], now):
+            events.popleft()
+        length = shared_counts.ticks(self.window)
+        return shared_counts.Window(len(events), 0, shared_counts.UNTIL_WINDOW, 0, length)
+
+
+class Breaker:
+    """Once tripped, shut for `shut_seconds`: across replicas on PostgreSQL, where a trip on
+    one shuts all of them (`shared_counts.set_until`, epoch seconds), else in this process
+    (the monotonic clock). What trips it, and how a caller rounds the seconds left into its
+    `Retry-After`, are the caller's. A trip never shortens a shut that runs longer."""
+
+    def __init__(self, name: str, shut_seconds: float) -> None:
+        self.name = name  # the bucket of the "shut until" row across replicas
+        self.shut_seconds = shut_seconds
+        self._open_until = 0.0  # in the process: the monotonic moment it opens again
+        self._lock = threading.Lock()
+
+    def now(self) -> float:
+        """The moment `trip` and `shut_for` take, on the clock of the counts in use."""
+        return time.time() if shared_counts.active() else time.monotonic()
+
+    def trip(self, at: float | None = None) -> None:
+        """Shut from `at` (`now()` when None) for `shut_seconds`."""
+        at = self.now() if at is None else at
+        if shared_counts.active():
+            shared_counts.set_until(self.name, "instance", at + self.shut_seconds)
+            return
+        with self._lock:
+            self._open_until = max(self._open_until, at + self.shut_seconds)
+
+    def shut_for(self, at: float | None = None) -> float:
+        """The seconds it stays shut after `at` (`now()` when None); 0 or less when open."""
+        at = self.now() if at is None else at
+        if shared_counts.active():
+            return shared_counts.until(self.name, "instance") - at
+        with self._lock:
+            return self._open_until - at
+
+    def reset(self) -> None:
+        """Open it in this process (tests)."""
+        with self._lock:
+            self._open_until = 0.0
 
 
 class Attempt:

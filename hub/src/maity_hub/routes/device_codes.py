@@ -27,14 +27,13 @@ from maity_hub import (
     moderation,
     paths,
     registration,
-    shared_counts,
     wakeups,
 )
 from maity_hub.auth import anonymous, device_codes, second_factor, sessions, sign_in_settings
 from maity_hub.auth.caller import SESSION_COOKIE, Caller, require_secure_transport
 from maity_hub.deps import AnyCaller, engine_of, origin_of, settings_of, wait_of
 from maity_hub.errors import ApiError, forbidden, humans_only, not_found, rate_limited
-from maity_hub.ratelimit import Limiter
+from maity_hub.ratelimit import Breaker, Limiter
 from maity_hub.routes.auth import end_presented, member_of, pending_answer, set_session_cookies
 
 router = APIRouter(prefix="/auth")
@@ -51,7 +50,9 @@ REDEEM_BY_ADDRESS = Limiter(10, 60, name="routes.device_codes.REDEEM_BY_ADDRESS"
 # not to be "fixed" into a per-source limit (§2.6.4).
 WRONG_CODES = Limiter(60, 60, name="routes.device_codes.WRONG_CODES")
 BREAKER_SECONDS = 60
-_breaker = {"until": 0.0}  # monotonic time until which every redemption is refused
+# Every redemption refused while it is shut; across replicas on PostgreSQL, where a trip on
+# one shuts all of them (replicas.md 2bd65fec).
+BREAKER = Breaker("routes.device_codes.breaker", BREAKER_SECONDS)
 
 
 class Strict(BaseModel):
@@ -217,30 +218,13 @@ def _creator_answer(request: Request, code_id: str, session_hash: str) -> JSONRe
 # --- the new device (B) --------------------------------------------------------------
 
 
-def _breaker_shut_for() -> float:
-    """Seconds the instance-wide breaker still refuses every redemption; across replicas on
-    PostgreSQL, where a trip on one shuts all of them (replicas.md 2bd65fec)."""
-    if shared_counts.active():
-        return shared_counts.until("routes.device_codes.breaker", "instance") - time.time()
-    return _breaker["until"] - time.monotonic()
-
-
-def _trip_breaker() -> None:
-    if shared_counts.active():
-        shared_counts.set_until(
-            "routes.device_codes.breaker", "instance", time.time() + BREAKER_SECONDS
-        )
-        return
-    _breaker["until"] = time.monotonic() + BREAKER_SECONDS
-
-
 @router.post("/device-login")
 def redeem_code(body: Redeem, request: Request) -> JSONResponse:
     anonymous.entry(request)
     _require_enabled(request)
     origin = origin_of(request)
-    tripped = _breaker_shut_for()
-    if tripped > 0:
+    tripped = BREAKER.shut_for()
+    if tripped > 0:  # the seconds left, rounded up (registration's breaker adds one)
         raise rate_limited(max(1, int(tripped + 0.999)))
     wait = REDEEM_BY_ADDRESS.hit(origin.limit_key)
     if wait:
@@ -257,8 +241,9 @@ def redeem_code(body: Redeem, request: Request) -> JSONResponse:
     if redeemed is None:
         WRONG_CODES.hit("instance")
         if WRONG_CODES.blocked("instance"):
-            # 60 wrong codes within a minute: every redemption is refused for a minute.
-            _trip_breaker()
+            # 60 wrong codes within a minute: every redemption is refused for a minute. The
+            # 60th is counted by the limiter and still answered `code_invalid` itself.
+            BREAKER.trip()
         raise device_codes.code_invalid()
     row, pending = redeemed
     response = JSONResponse(
