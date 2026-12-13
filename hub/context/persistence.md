@@ -314,6 +314,41 @@ and the server time's milliseconds engine-dependent.
 PostgreSQL, but MySQL has no zone-aware type and SQLite stores text, so
 the three engines would hand back different kinds of values.
 
+## A written time is read through `clock.parse_rfc3339`, which keeps the `Z` replacement
+
+**Id:** 64760595-31a8-402b-911e-3c143ff80bcf
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** clean-up card tsk-kfpz2m8we8f1 and the lead's decision on it, 2026-12-13; a fuzz run against the code on main
+**Revisit when:** a reader is meant to accept or refuse other forms (then change that reader's pattern, not the helper)
+**See:** persistence.md#timestamps-aware-utc-in-python-naive-utc-with-microseconds-in-the-database — f6041871-9416-4565-b3dc-c5af45c4528b — as of 2026-12-13
+
+The hub reads a time someone wrote (a forge timestamp, a stored JSON
+value, `until` or `since` in a request) in one place:
+`clock.parse_rfc3339`, which is still
+`datetime.fromisoformat(value.replace("Z", "+00:00"))`, and
+`parse_rfc3339_or_none`. Ten modules each had their own copy of that
+expression before. A reader that wants strict RFC 3339 checks its own
+pattern first (`models.RFC3339`, `ktw._RFC3339`, the ticker's suffix
+check).
+
+**Reason:** the clean-up was to change no behaviour. On Python 3.11 and
+later `fromisoformat` reads a trailing `Z` itself, but a `Z` anywhere else
+it reads differently from the replacement. A fuzz over about 110,000
+strings built from date, time, offset and `Z` pieces found 230 inputs
+where the two disagree. Without the replacement `2026-12-13Z12` would be
+read (the `Z` taken as the separator), and `2026-12-13Z`, `2026-12-13ZZ`
+and `2026-12-13Z+02:00` would be refused. `tests/test_rfc3339_parse.py`
+pins each reader's outcome over 29 inputs, and five of its rows fail
+without the replacement.
+
+**Rejected alternative:** plain `datetime.fromisoformat(value)` at each
+site, as the card proposed. It reads more cleanly, but it would widen and
+narrow at once what the seven readers without a pattern accept. It would
+also turn `public_design.when(None)` into a `TypeError` where it used to
+show the value as given.
+
 ## Every PostgreSQL session of the hub runs in UTC, and a time in an SQL expression is typed as its column
 
 **Id:** 5bde7bae-2fc7-4157-a43d-e259a2a85906
