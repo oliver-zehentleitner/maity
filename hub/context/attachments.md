@@ -287,13 +287,17 @@ the folder first also skips one the hub cannot read (`lost+found` on an ext4 vol
 by root), whose listing failed the pass under `local`, and costs one query a pass instead of
 a lookup and a lock for each of its blobs.
 Both the tombstoned bytes and the strays are found from the store's listing: its keys are
-read against their rows 500 at a time in one unlocked SELECT (`ROWS_PER_LOOK`). A key whose
-row is live is kept, a tombstone's bytes go without a lock as before, and only a key without
-a row is asked its age and looked at under the lock. Keeping a key on that read is safe, it
-removes nothing; a row deleted after it leaves its blob to the next pass. Until 2026-12-13
-the pass read every tombstoned row ever and asked the store about each, and took a
-transaction and the lock for every old blob, rows or not: a cost that grew with every
-attachment ever stored (card tsk-29gg66b9ep80).
+looked up against their rows in batches of at most 500 IDs, one unlocked SELECT each
+(`ROWS_PER_LOOK`). A key whose row is live is kept, a tombstone's bytes go without a lock as
+before, and only a key without a row is asked its age and looked at under the lock. Keeping a
+key on that read is safe, it removes nothing; a row deleted after it leaves its blob to the
+next pass. Until 2026-12-13 the pass read every tombstoned row ever and asked the store about
+each, and took a transaction and the lock for every old blob, rows or not (card
+tsk-29gg66b9ep80). What is bounded is that: no store question per tombstone, the store and
+the lock only for a blob without a row, row lookups in batches. What is not: each pass still
+reads a project's whole listing and the whole expired-pending query before its first batch,
+so a pass has no fixed work budget; a paged listing with progress kept across passes is card
+tsk-yvx7j9hhvmec.
 
 **Reason:** the write order of the contract leaves exactly one kind of
 leftover, a blob without a row, and every clean-up that cannot run in the
