@@ -17,9 +17,11 @@ from tests.statements import count_statements, listening
 from tests.test_chat_request import create, other_human, the_request
 
 # A sync of an owner whose agent waits in n chats of one project: with its open request up to
-# date (nothing to write), and with the stored summary stale (written again).
-SYNC_SAME = {1: 10, 3: 14, 5: 18}
-SYNC_STALE = {1: 12, 3: 16, 5: 20}
+# date (nothing to write), and with the stored summary stale (written again), the same for
+# every n. Before the card the summary read each chat's people and the project one by one,
+# who waits twice and the side's handle again for the title: 10, 14, 18 and 12, 16, 20.
+SYNC_SAME = dict.fromkeys((1, 3, 5), 8)
+SYNC_STALE = dict.fromkeys((1, 3, 5), 9)
 
 
 def _sync(engine: Engine, owner: str) -> int:
@@ -76,4 +78,6 @@ def test_the_next_request_id_is_one_read(make_client: ClientFactory, migrated: E
             migrated, lambda: found.append(chat_request._request_id(conn, other.id, owner.id))
         )
     assert len(sent) == 1, sent
+    # The proposals alone, not the closed requests' whole rows with their summaries.
+    assert sent[0].startswith("SELECT request.proposal FROM request "), sent
     assert found[0].startswith("req-")

@@ -416,3 +416,48 @@ Changed on 2026-12-09 (card tsk-e8ftz4fqqada, the maintainer's decision req-mebq
 - Sharing the whole check with `answer` in one helper: `answer` interleaves it with the relayed owner, the holder test and the self-answer check, whose order is the contract's; moving them would change which refusal a caller sees first. The forward repeats the four calls instead, and a change of one is a change of the other.
 - Trusting `_holds` for the asker (the first version): a request filed for a member to a role it holds could be forwarded by the member it was filed for, which `answer` refuses.
 - A guest test alone: it closes the report and leaves a proxy's call or a `humans_only` request forwardable by a holder that cannot answer it.
+
+## A chat request's sync reads the waiting chats' people, the projects and the handles once each, and the next request id reads only the proposals
+
+**Id:** ff52f44a-1065-4340-8041-59d1bd09b032
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the hub clean-up audit tsk-hgnbapyw7hnh, Area 6, finding A6-12, on card tsk-sb4pc3190w20; the lead's go of 2026-12-14 (Maity seq 314990): this finding in a pull request of its own, the statement counts pinned before the change, the collision rule of #1718 kept
+**Revisit when:** an owner's closed chat requests become many enough that reading their proposals for `_request_id` is felt (a per-pair counter, below); the summary needs something per chat that one batched read cannot give
+**See:** requests.md#the-request-to-chat-with-an-owners-agents-is-kept-by-one-sync-that-reads-who-waits-from-the-chats-only-the-held-messages-are-stored-on-it — 6d50f4d0-1786-459a-bcbc-95e4e73b24fc — as of 2026-12-14
+
+`chat_request.sync` ends every `chat_gate.settle`, every entry change and the
+worker's sweep, and it rebuilds the open request's title and summary each
+time to compare them with the stored ones. That build (`_texts`) now reads
+the current stays of all waiting chats in one statement and their agents'
+owners in one (`_rooms`, in chunks of `chunks.CHUNK` ids), the projects' full
+names in one (`namespace.full_names`), and the handles once, the title's
+included. `sync` hands the `_waiting` it has read to the refresh and to a new
+filing, so who waits is read once per sync. `_request_id` selects only the
+`proposal` column of the owner's closed hub-filed requests and still counts
+the pair's (kind and side) in Python, so the id and its collision rule
+(hcrb on #1718) are unchanged; the fixed vectors in
+`hub/tests/test_secrets_signing_pins.py` hold it.
+
+`hub/tests/test_chat_request_statements.py` pins the counts. Measured on
+SQLite before and after, for an agent waiting in 1, 3 and 5 chats: a sync
+with nothing to write 10, 14, 18 → 8 for each; one that writes the summary
+again 12, 16, 20 → 9 for each.
+
+**Reason:** the sync runs on the hottest chat paths and its cost grew by two
+statements per waiting chat, plus a project read and a second read of who
+waits and of the side's handle, all for a summary that is usually unchanged.
+The id's read carried every closed request's whole row, summary included,
+to look at one JSON field.
+
+**Rejected alternatives:**
+- Filter `proposal.kind` and `side` in SQL: JSON tests are spelled
+  differently on SQLite, PostgreSQL and MariaDB, and the count's exactness is
+  what the collision rule rests on, so it stays in Python on the selected
+  column.
+- A per-pair counter column for `_request_id`: a migration, and a second
+  state the closing paths would have to keep in step; the audit named it as
+  the longer road. Left until the history is felt (Revisit when).
+- Store the summary's inputs on the request to skip the rebuild: rejected in
+  the entry under See (a second state of who waits).
