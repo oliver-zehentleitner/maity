@@ -7,16 +7,17 @@ through, the refused card beside an open one."""
 
 from __future__ import annotations
 
+import json
 from collections.abc import Iterator
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
 from sqlalchemy import Engine, select, update
 
-from maity_hub import claim_requests, clock, events, outsiders, probe, public_pages
+from maity_hub import claim_requests, clock, events, outsiders, probe, public_pages, views
 from maity_hub import tables as t
 from tests import factory, flow
 from tests.conftest import ClientFactory
@@ -161,6 +162,49 @@ def test_the_claim_files_one_request_and_takes_nothing(
     assert f"instance:{agent.id}#{agent.instance}" in event.audience
     assert "all" not in event.audience
     assert len(_events(migrated, "task_updated")) == before  # the filing emits none
+
+
+ITEM_KEYS = ["id", "member_id", "instance", "requested_at"]
+
+
+def test_the_request_and_the_cards_item_are_the_same_bytes(
+    agent: flow.Agent, owner: flow.Human, migrated: Engine
+) -> None:
+    """The item `{id, member_id, instance, requested_at}` (§6.4, §6.5) as the request's own view
+    (`claim_requests.view`: the claim's answer, the events) and the card's list
+    (`views._claim_requests`) build it: the same keys in the same order and the same text, the
+    time to the second with a `Z`. The column `instance` is NOT NULL; a request filed without
+    an instance stores `""` (`file`), served as it is."""
+    card = _card(owner)
+    filed = _requested(agent, card)
+    assert list(filed) == ITEM_KEYS
+    at = datetime(2026, 12, 1, 9, 30, 5, 987654, tzinfo=UTC)
+    c = t.claim_request.c
+    with migrated.begin() as conn:
+        conn.execute(update(t.claim_request).where(c.id == filed["id"]).values(requested_at=at))
+    for instance in (agent.instance, ""):
+        with migrated.begin() as conn:
+            conn.execute(
+                update(t.claim_request).where(c.id == filed["id"]).values(instance=instance)
+            )
+        expected = json.dumps(
+            {
+                "id": filed["id"],
+                "member_id": agent.id,
+                "instance": instance,
+                "requested_at": "2026-12-01T09:30:05Z",
+            }
+        )
+        with migrated.connect() as conn:
+            row = conn.execute(select(t.claim_request).where(c.id == filed["id"])).one()
+            own = claim_requests.view(conn, row)
+            [listed] = views._claim_requests(conn, [card])[card]
+        for item in (own, listed):
+            assert list(item) == ITEM_KEYS
+            assert json.dumps(item) == expected
+        [shown] = owner.get(f"{TASKS}/{card}").json()["claim_requests"]
+        assert list(shown) == [*ITEM_KEYS, "can_confirm"]
+        assert json.dumps(shown) == expected[:-1] + ', "can_confirm": true}'
 
 
 def test_the_same_agent_gets_its_request_again_and_another_agent_waits(

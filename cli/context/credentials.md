@@ -224,8 +224,13 @@ the state directory's entry.
 
 `maity-runner` refuses on Windows and points to WSL. Every other command works
 there. `pwd` is imported inside each function that uses it (in
-`runner/config.py`, `runner/commands.py`, `runner/asuser.py` and
-`runner/install.py`), because `maity.cli` imports the runner's parser and every command would die on start.
+`maity_runner/config.py`, `maity_runner/asuser.py` and
+`maity_runner/install.py`, under `cli/runner/src/`), because
+`maity_runner.cli` imports them (`config` itself, the others through
+`commands`) to build its parser before it refuses, and would die on import
+instead of saying why. `maity.cli` imports no part of
+the `maity_runner` package; the agents' side it keeps,
+`maity/runner/internal.py`, imports `pwd` inside its function the same way.
 
 **Reason:** the runner needs more than `pwd`, `fcntl` and `killpg`: `tmux` for
 the agents' sessions, `systemd` for the service, OS users for the separation.
