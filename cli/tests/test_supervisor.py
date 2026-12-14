@@ -5698,6 +5698,45 @@ def test_the_copies_running_sessions_started_with_are_never_swapped_under_them(
     assert asked == [{other, earlier}]
 
 
+@pytest.mark.parametrize(
+    ("state_", "known", "expected"),
+    [("running", False, None), ("stopping", False, None), ("running", True, set()),
+     ("starting", False, set())],
+)  # fmt: skip
+def test_a_running_session_whose_copy_is_unknown_holds_every_copy(
+    world: Any, monkeypatch: pytest.MonkeyPatch, state_: str, known: bool, expected: object
+) -> None:
+    """The review of #2669: a session adopted after the state directory was made anew runs
+    with `skill_key` None and its copy unknown; while it runs `ensure` is passed None, so no
+    copy is replaced, as `gc --skills` keeps every copy then. A record whose start set the field
+    (`skill_known`) is known, and a `starting` one has no session yet."""
+    sup, _, _, _, _ = world
+    sup.records["plc-0009"] = supervisor.Record(state=state_, skill_known=known)
+    asked: list[object] = []
+    copy: Path = sup.cfg.skills_dir / "keep-the-why" / KTW["commit"] / "plugin"
+
+    def ensure(*args: Any) -> Path:
+        asked.append(args[-1])
+        return copy
+
+    monkeypatch.setattr(skills, "ensure", ensure)
+    sup._skill(placement(keep_the_why=KTW), sup.targets["local"])
+    assert asked == [expected]
+
+
+def test_an_adopted_session_is_unknown_and_a_started_one_known(
+    world: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sup, _, _, _, _ = world
+    recorded(sup.cfg)
+    copy: Path = sup.cfg.skills_dir / "keep-the-why" / KTW["commit"] / "plugin"
+    monkeypatch.setattr(skills, "ensure", lambda *_: copy)
+    sup.update([placement(keep_the_why=KTW)])
+    settle(sup)
+    assert sup.records["plc-0003"].skill_known is True
+    assert supervisor.Record().skill_known is False  # a record from before, or adopted anew
+
+
 def test_the_copy_a_session_starts_with_is_saved_before_it_starts(
     world: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:

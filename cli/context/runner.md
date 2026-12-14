@@ -7874,7 +7874,7 @@ removes them on the runner hosts.
 **Type:** decision
 **Status:** active
 **Evidence:** confirmed
-**Source:** card tsk-xn6m7cx4ft16 (found in tsk-p955hzehqdkk) and the lead's order for it: the pins first on the unchanged code, then the fix, an atomic replace with a crash and a Windows fallback, and the lead's question whether a running session can hold an unrecorded copy (answered yes; such a copy is not replaced); `cli/runner/src/maity_runner/skills.py` (`ensure`, `_install`, `_swap`, `_anchors_lock`), `supervisor.py` (`_skill`); tests in `cli/tests/test_skills.py`, `cli/tests/test_supervisor.py`
+**Source:** card tsk-xn6m7cx4ft16 (found in tsk-p955hzehqdkk) and the lead's order for it: the pins first on the unchanged code, then the fix, an atomic replace with a crash and a Windows fallback, and the lead's question whether a running session can hold an unrecorded copy (answered yes; such a copy is not replaced); the two reviews of PR 2669 and the lead's fix order on them (retain before any rename, the skills directory through a descriptor, adopted sessions with an unknown copy, the commit checked); `cli/runner/src/maity_runner/skills.py` (`ensure`, `_holder`, `_put`, `_swap`, `_kept`, `_anchors_lock`), `supervisor.py` (`_skill`, `Record.skill_known`); tests in `cli/tests/test_skills.py`, `cli/tests/test_supervisor.py`
 **See:** runner.md#the-runner-delivers-the-keep-the-why-skill-at-the-commit-the-hub-names-as-a-per-session-plugin — 0e5f69e1-dfac-4cc6-9673-40006c22d697 — as of 2026-12-14
 **Revisit when:** a recorded copy may change under the runner for a reason other than tampering (then a recorded copy needs a way to be replaced too); the runner runs on Windows with its own skills directory; two runner processes share one skills directory
 
@@ -7893,12 +7893,32 @@ copy with a record is handed out as it is or refused, never fetched for
 or replaced: the record is what says the runner fetched it, and a
 recorded copy that changed is tampering to report, not to paper over.
 The replace takes nothing on trust from the old copy: what is handed out
-is the fresh fetch, checked and recorded as a first fetch is.
+is the fresh fetch, checked and recorded as a first fetch is. Whatever is
+at the copy's name, an empty directory included, is looked at before any
+rename: a recorded one is checked against its record and handed out or
+refused at once, with no fetch (a missing manifest included), and an
+unrecorded one is kept, refused or swapped aside, never renamed over (a
+rename onto an empty directory succeeds on POSIX, so "try the rename
+first" would replace an empty copy without a look). The commit is
+checked to be 40 hex before anything is made from it.
 
-**The swap.** The fresh copy is staged in the fetch's own `.fetch-`
-directory, on the copy's filesystem, as for a first fetch. The old copy
-is renamed aside into that directory, the staged one renamed into place,
-and the aside one removed with the directory. There is no single atomic
+**The skills directory through a descriptor.** `skills_dir/keep-the-why`
+is opened without following a link (`_holder`), as `gc --skills` opens it
+(`remove_unused`); a link or anything but a directory there is
+Unavailable, on the recorded path and the fetch path alike. Every look,
+write, rename and removal in it goes through that descriptor (`dir_fd`,
+skillop's `_write_into`, `_verify_staged` and `_remove_tree`), so none
+lands anywhere else, as the supervisor's resolution of the copy assumes.
+The fetch itself runs in a private temporary directory, and only the
+checked files are written into the skills directory. Where the platform
+has no descriptor calls (Windows, where the runner's service does not
+run), no copy is kept and nothing is written. The directories above
+`keep-the-why` may be links (a linked home), as before.
+
+**The swap.** The fresh copy is staged in a `.fetch-` directory beside
+the copy, on its filesystem. The old copy is renamed aside (to
+`<staging>-aside`), the staged one renamed into place, and the aside one
+removed. There is no single atomic
 exchange of two directories in Python's standard library
 (`renameat2(RENAME_EXCHANGE)` is Linux only, through ctypes), so two
 renames it is. What a failure leaves:
@@ -7933,17 +7953,25 @@ the `gc` rule "named by an active placement": the starting placement
 names its own copy, and agents of one project share a commit, so that
 rule would keep the fix from ever applying. A copy that is only named
 has no session reading it. The main case still works: a state directory
-made anew has no records either, so nothing holds the copy. Sessions the
-runner lost track of with their records (a state directory replaced under
-running sessions) are not seen; that is the residual risk.
+made anew has no records either, so nothing holds the copy. A session the
+runner adopts there (still running from before, found again by its
+backend) has a record whose copy is unknown: `Record.skill_known` is set
+only by a start of this runner, so while such a session runs (`running`
+or `stopping`) the supervisor passes None and nothing is replaced, as
+`gc --skills` keeps every copy while a running session's copy is unknown
+(the review of #2669). The replace then waits until those sessions have
+been restarted. A `starting` record has no session yet and holds nothing.
+Sessions the runner cannot see at all (a state directory replaced so that
+their backend is lost too) are not covered; that is the residual risk.
 
 **Concurrency.** Start tasks run in threads of one runner. The install,
 the swap and the record run under the module's lock (made reentrant,
 since the record takes it too), and the record is read again under it:
 the second of two starts finds the first one's fresh copy in place and
 keeps it, so one start swaps. Two runner processes sharing one skills
-directory are not covered; each runner has its own state and skills
-directory by default.
+directory are not covered (a first put is a rename onto a name seen free
+under the lock, which another process could fill in between); each runner
+has its own state and skills directory by default.
 
 **Rejected alternatives:**
 - Removing the old copy, then renaming the new one in: a crash between
@@ -7954,6 +7982,9 @@ directory by default.
   (the security leg of the review of #2056).
 - Having `gc --skills` remove an unrecorded copy a placement names: the
   start that needs it would still fail until gc ran, by hand.
+- Staging in a temporary directory made by path inside the skills
+  directory, as before the review of #2669: that path, and its removal,
+  follow a link at `keep-the-why`.
 
 ## The start prompt names the Keep the Why confirmation; the runner never confirms for the agent
 
