@@ -17473,7 +17473,9 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
         const first = pnSeqs();
         pnReads.length = 0;
         pnEarlier().focus(); pnEarlier().click(); await pnSettle();
+        // The button's state is read now: the second press below disables this very button.
         const once = { reads: pnReads.filter((p) => p.endsWith("&limit=50")), seqs: pnSeqs(), button: pnEarlier(), at: document.activeElement };
+        once.enabled = !!once.button && !once.button.disabled;
         pnEarlier().focus(); pnEarlier().click(); await pnSettle();
         const twice = { seqs: pnSeqs(), button: pnEarlier(), at: document.activeElement };
         expect(first.length === 50 && first[0] === "71" && JSON.stringify(once.reads) === JSON.stringify([pnPath[id] + "?before=71&limit=50"])
@@ -17482,7 +17484,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
         if (kind === "direct") {
           expect(once.at === document.body && twice.at === document.body, "pane (direct, today): after Show earlier messages the focus falls to the page, its button drawn anew");
         } else {
-          expect(once.at === once.button && !once.button.disabled && twice.at === pnOl(),
+          expect(once.at === once.button && once.enabled && twice.at === pnOl(),
             "pane (" + kind + "): after Show earlier messages the focus is on the new button, on the list once nothing earlier is left");
         }
       };
@@ -17676,12 +17678,14 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       const li450 = pnLi(450);
       pnReads.length = 0;
       await pnNudge();
+      // Read right after that refresh, before the next two run.
       const now450 = pnLi(450);
+      const removed450 = !!now450 && !!now450.querySelector(".msg-redacted");
       await pnNudge(); await pnNudge();
       const befores = pnReads.filter((p) => p.includes("?before=") && p.endsWith("&limit=200")).map((p) => /before=(\d+)/.exec(p)[1]);
       expect(drawn.length === 250 && drawn[0] === "201" && JSON.stringify(befores) === JSON.stringify(["451", "251", "451"]),
         "pane (" + kind + ", Chats): each refresh reads one page of what is shown, walking back, then from the newest again " + JSON.stringify([drawn.length, befores]));
-      expect(now450 && now450.querySelector(".msg-redacted") && (kind === "direct" ? now450 === li450 : now450 !== li450),
+      expect(removed450 && (kind === "direct" ? now450 === li450 : now450 !== li450),
         "pane (" + kind + ", Chats" + (kind === "direct" ? ", today): a removal elsewhere is put in place on the refresh" : ", today): a removal elsewhere draws the list anew on the refresh"));
     }
     win.Maity.api.get = pnGet; win.Maity.api.getAll = pnGetAll; win.Maity.api.post = pnPost;
