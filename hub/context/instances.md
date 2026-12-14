@@ -738,3 +738,35 @@ later `last_seen_at` is the session that was in use.
 - Prefer an open session outright in the shared read: a behaviour change for the digest, which then
   never reports `session_ended` for an open session that started before an ended one; that only
   happens after a hub clock steps back, and was left as it is.
+
+## One mention resolver for both chat kinds; which memberships an instance mention may name stays a parameter
+
+**Id:** fe98514b-2699-48f8-8491-3b27e30c560f
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-s8ss5vewfjg8 (audit tsk-hgnbapyw7hnh), the lead's order to keep any difference between the two copies explicit or report it; code reading at 571af8f4; `hub/tests/test_mention_routes.py` (`test_an_instance_attached_only_elsewhere`); docs/api.md §8.6, §9.5, §6.17
+**See:** instances.md#an-instance-mention-resolves-to-any-live-instance-a-paused-one-included-a-malformed-suffix-is-a-boundary-a-well-formed-unknown-id-voids-the-mention — c0e6530a-5ee3-4f19-bad7-739619f7d468 — as of 2026-12-14
+**Revisit when:** §9.5 says which project's instances a cross-project chat's instance mention names, or a cross-project chat gets a project of its own
+
+`mentions.resolve` and `cross_chats._resolve` each read their members (a project's active
+members, a cross-project chat's current participants) and hand them to one core,
+`mentions.resolve_among`, which holds §8.6's rule once: aliases, the human with that current
+handle first, `ambiguous_mention`, instances and their successors through one
+`mentions.known_instances`, and the caps. One `mentions.charge(conn, limiter, key, count)` counts
+pings on a membership's budget and on a cross-project chat owner's. The two copies differed in one
+rule, and it is kept as the core's `memberships` argument: a project's text names an instance of
+the agent's membership in that project (the membership ids it read), a cross-project chat one of
+any of the agent's active memberships (a select of them, so no statement is added).
+
+**Reason:** a change to the mention rule had to be made twice and nothing held the copies equal.
+The instance scope was not unified because the copies answered differently on the same input and
+the card asked for no behaviour change; the cross-project chat is no project's, so "this
+project's memberships" has no meaning there, and whether it should name only one project's
+instances is the contract's to say.
+
+**Rejected alternatives:**
+- Pass `{member_id: membership ids}` read in Python for the cross-project chat as well: one more
+  statement on every cross-project post that names an instance.
+- Narrow the cross-project chat to one project's memberships (or widen the group chat to all): a
+  behaviour change a clean-up does not make.

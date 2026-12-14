@@ -13,13 +13,12 @@ from datetime import datetime
 from typing import Any
 
 from sqlalchemy import and_, func, insert, or_, select, update
-from sqlalchemy.orm import aliased
 
 from maity_hub import clock, mentions, namespace, paging
 from maity_hub import tables as t
 from maity_hub.auth.caller import Caller, attachment_in, in_attachment
-from maity_hub.errors import ApiError, invalid, not_found, rate_limited
-from maity_hub.events import Actor, emit, on_rollback
+from maity_hub.errors import ApiError, invalid, not_found
+from maity_hub.events import Actor, emit
 from maity_hub.ids import new_id
 from maity_hub.mentions import PING_WINDOW, PINGS_PER_WINDOW, global_name
 from maity_hub.policy import CLOSED_STATES
@@ -802,19 +801,17 @@ def _charge(conn: Any, caller: Caller, count: int, project: str | None) -> None:
     if count <= 0:
         return
     if caller.kind == "human":
-        key = caller.principal_id
-        wait, mark = OWNER_PINGS.place(key, count)
-        if wait:
-            raise rate_limited(wait)
-        on_rollback(conn, lambda: OWNER_PINGS.release(key, mark, count))
+        mentions.charge(conn, OWNER_PINGS, caller.principal_id, count)
         return
     from maity_hub import attached
 
-    mentions.charge(conn, attached.one(conn, caller, project).membership_id, count)
+    membership_id = attached.one(conn, caller, project).membership_id
+    mentions.charge(conn, mentions.PINGS, membership_id, count)
 
 
 def _resolve(conn: Any, chat_id: str, text: str) -> list[dict[str, Any]]:
-    """Mentions of current participants only (§8.6, §9.5). Anyone else stays text."""
+    """Mentions of current participants only (§8.6, §9.5), by the rule of
+    `mentions.resolve_among`. Anyone else stays text, and so does `@all` (§9.5)."""
     found = mentions.candidates(text)
     if not found:
         return []
@@ -825,114 +822,28 @@ def _resolve(conn: Any, chat_id: str, text: str) -> list[dict[str, Any]]:
     aliased = handles.aliases(
         conn, [*people, *(p["owner_id"] for p in people.values() if p.get("owner_id"))]
     )
-    humans = {p["handle"]: p["member_id"] for p in people.values() if p["kind"] == "human"}
     members = []
     for person in people.values():
-        names = {person["handle"], *aliased.get(person["member_id"], [])}
-        names.discard(None)
+        names = {person["handle"], *aliased.get(person["member_id"], [])} - {None}
         if person["kind"] == "agent":
             owners = {person["name"].split("/", 1)[0], *aliased.get(person["owner_id"], [])}
-            members.append((person, names, owners))
+            shown = person["name"]
         else:
-            members.append((person, names, set()))
-
-    def matches(candidate: Any) -> list[dict[str, Any]]:
-        hit = []
-        for person, names, owners in members:
-            if candidate.handle not in names:
-                continue
-            if candidate.owner is not None and (
-                person["kind"] != "agent" or candidate.owner not in owners
-            ):
-                continue
-            hit.append(person)
-        return hit
-
-    resolved: dict[tuple[str | None, str], dict[str, Any] | None] = {}
-    shared: dict[str, list[str]] = {}
-    for candidate in sorted(found, key=lambda c: c.handle):
-        hit = matches(candidate)
-        first = [
-            p
-            for p in hit
-            if p["kind"] == "human" and humans.get(candidate.handle) == p["member_id"]
-        ]
-        pick: list[dict[str, Any]] | None
-        pick = hit if len(hit) <= 1 else (first if len(first) == 1 else None)
-        if pick is None:
-            key = (
-                candidate.handle
-                if candidate.owner is None
-                else f"{candidate.owner}/{candidate.handle}"
-            )
-            shared[key] = sorted(p["name"] if p["kind"] == "agent" else p["handle"] for p in hit)
-            continue
-        resolved[(candidate.owner, candidate.handle)] = pick[0] if pick else None
-    if shared:
-        raise ApiError(
-            400,
-            "invalid",
-            "a short handle names more than one member: use the global name",
-            {"fields": {"body": "ambiguous_mention"}, "mentions": shared},
+            owners, shown = set(), person["handle"]
+        member = mentions.Member(
+            person["member_id"], person["kind"] == "human", person["handle"], shown, names, owners
         )
-    agents = {p["member_id"] for p in people.values() if p["kind"] == "agent"}
-    known = _known_instances(conn, agents, {c.instance for c in found if c.instance})
-    stored = []
-    for candidate in found:
-        named = resolved.get((candidate.owner, candidate.handle))
-        if named is None:
-            continue
-        if candidate.instance is not None and (named["member_id"], candidate.instance) not in known:
-            continue
-        stored.append(
-            {
-                "member_id": named["member_id"],
-                "handle": named["handle"],
-                "name": named.get("name"),
-                "instance": candidate.instance,
-                "group": None,  # `@all` stays text in a cross-project chat (§9.5)
-                "field": "body",
-                "offset": candidate.offset,
-                "length": candidate.length,
-            }
+        members.append(member)
+    agents = [p["member_id"] for p in people.values() if p["kind"] == "agent"]
+    # An instance of any of the agent's active memberships: the chat is no project's (§9.5).
+    memberships = (
+        select(t.membership.c.id).where(
+            t.membership.c.agent_id.in_(agents), t.membership.c.active.is_(True)
         )
-    if (
-        len({m["member_id"] for m in stored}) > mentions.MAX_MEMBERS
-        or len(stored) > mentions.MAX_OCCURRENCES
-    ):
-        raise invalid({"body": "too_many_mentions"}, "too many mentions in one text")
-    return stored
-
-
-def _known_instances(conn: Any, agent_ids: set[str], wanted: set[str]) -> set[tuple[str, str]]:
-    if not agent_ids or not wanted:
-        return set()
-    from maity_hub import instances  # instances imports what this module's imports import
-
-    a = t.instance_attachment
-    successor = aliased(t.credential)
-    successor_in = aliased(a)
-    replaced = (
-        select(successor.c.id)
-        .join(successor_in, successor_in.c.credential_id == successor.c.id)
-        .where(
-            successor_in.c.membership_id == a.c.membership_id,
-            successor.c.replaces == t.credential.c.instance,
-        )
-        .exists()
+        if agents
+        else None
     )
-    rows = conn.execute(
-        select(t.membership.c.agent_id, t.credential.c.instance)
-        .select_from(instances.credential_join())
-        .join(t.membership, t.membership.c.id == a.c.membership_id)
-        .where(
-            t.membership.c.agent_id.in_(agent_ids),
-            t.membership.c.active.is_(True),
-            t.credential.c.instance.in_(wanted),
-            or_(instances.attached_now(), replaced),
-        )
-    )
-    return {(r.agent_id, r.instance) for r in rows}
+    return mentions.resolve_among(conn, found, members, "body", memberships)
 
 
 def _author_actor(conn: Any, caller: Caller, project_id: str) -> Actor:

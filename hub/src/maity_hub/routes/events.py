@@ -874,7 +874,7 @@ def post_message(
                 for s in current
                 if not s.waiting and not (s.agent_id and s.trust == OUTSIDE)
             }
-        mentions.charge(conn, mine.id, len(charged - {me}))
+        mentions.charge(conn, mentions.PINGS, mine.id, len(charged - {me}))
         # An instance mention wakes the instance it comes down to, a successor when the one
         # named was replaced (§8.2, §8.6): `events.wakes` reads that token, not the written id.
         audience = list(
@@ -913,7 +913,7 @@ def post_message(
                 reached = token in audience  # a dormant instance is reached by its token alone
             if not reached:
                 pinged[token] = m["member_id"]
-        mentions.charge(conn, mine.id, len({m for m in pinged.values() if m != me}))
+        mentions.charge(conn, mentions.PINGS, mine.id, len({m for m in pinged.values() if m != me}))
         audience = list(dict.fromkeys([*audience, *pinged]))
     # The card's own flow stays open (§9.6, "The work channel stays open"): an update's
     # watchers by a watch of their own, a review result's author and two leads (§8.4). `to`
