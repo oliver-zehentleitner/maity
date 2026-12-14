@@ -970,6 +970,14 @@ def claude_settings(ctx: Context) -> dict[str, Any]:
         # version that predates exec form runs it too; `|| exit 2` refuses on any version
         # when the hook cannot start or fails.
         words = ctx.as_user.runner_module("plaincall")
+        if ctx.as_user.here:
+            # The hint for a usual UUID command, which the rules refuse without naming
+            # `maity uuid`; never for a line with a program the grant allows, which that rule
+            # decides (plaincall.uuid_command). Only for the runner's own hook: an ssh host's
+            # `maity` may not know the arguments (python_tools_dirs).
+            words += ["--uuid-hint"]
+            for program in config.allowed_programs(ctx.grant):
+                words += ["--granted", program]
         if python_tools_dirs(ctx):
             # What the hook holds a python3 tool line to: this clone, its tool directories, and
             # the paths the session may write besides it, where no accepted python3 may lie: the

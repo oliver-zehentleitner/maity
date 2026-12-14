@@ -91,16 +91,71 @@ def test_without_hook_arguments_a_uuid_command_is_left_to_the_permission_rules(
 
 
 @pytest.mark.parametrize("command", UUID_COMMANDS)
-def test_a_uuid_command_is_left_to_the_permission_rules(
+def test_a_uuid_command_is_refused_with_one_line_naming_maity_uuid(
     tmp_path: Path,
     command: str,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """The runner's own hook: it prints nothing and leaves the call to the `dontAsk` rules,
-    which refuse it without naming another way."""
+    """The runner's own hook: the `dontAsk` rules refuse such a call without naming another
+    way, so the hook refuses it first, with the way that works here."""
     args = hook_args(adapters.claude_settings(context(tmp_path, sandbox=True)))
-    assert run_hook(args, command, monkeypatch, capsys) == (0, "")
+    assert run_hook(args, command, monkeypatch, capsys) == (2, plaincall.UUID_HINT + "\n")
+
+
+def test_the_hint_is_one_line_that_names_maity_uuid_and_its_count() -> None:
+    assert "\n" not in plaincall.UUID_HINT
+    assert "`maity uuid`" in plaincall.UUID_HINT and "`-n N`" in plaincall.UUID_HINT
+
+
+@pytest.mark.parametrize(
+    "command",
+    ["maity uuid; uuidgen", "uuidgen > maity.txt; maity uuid", "TZ=UTC maity uuid | uuidgen"],
+)
+def test_a_line_refused_for_its_maity_call_keeps_that_reason(command: str) -> None:
+    reason = plaincall.refusal(bash(command), granted=frozenset())
+    assert reason is not None and reason != plaincall.UUID_HINT
+
+
+def test_a_line_the_split_does_not_read_is_no_uuid_command() -> None:
+    """Such a line keeps the reason it had (the hook does not read it to the end)."""
+    assert not plaincall.uuid_command("uuidgen 'x", frozenset())
+    assert plaincall.refusal(bash("uuidgen 'x"), granted=frozenset()) == plaincall.RUNNER_REFUSED
+
+
+def test_the_runner_passes_each_program_the_grant_allows_once() -> None:
+    grant = config.RepositoryGrant(allow=("make test", "make lint", "/usr/bin/Node *", "env X"))
+    assert config.allowed_programs(grant) == ("make", "node")  # env: no rule (plain_command)
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["--granted", "make"],  # without --uuid-hint
+        ["--uuid-hint", "--granted"],
+        ["--uuid-hint", "--granted", "Make"],
+        ["--uuid-hint", "--granted", "a b"],
+        ["--uuid-hint", "--granted", ""],
+        ["--uuid-hint", "--clone"],
+        ["--uuid-hint", "--other", "x"],
+    ],
+)
+def test_the_hook_refuses_every_call_on_hint_arguments_it_cannot_read(
+    args: list[str], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    with pytest.raises(ValueError):
+        plaincall._options(args)
+    assert run_hook(args, "ls", monkeypatch, capsys) == (2, plaincall.FAILED + "\n")
+
+
+def test_the_hint_arguments_and_the_python_tools_arguments_read_together() -> None:
+    tools, granted = plaincall._options(
+        ["--uuid-hint", "--granted", "make", "--clone", "/c", "--python-tools", "tools"]
+    )
+    assert granted == frozenset({"make"})
+    assert tools == plaincall.PythonTools(clone=Path("/c"), dirs=("tools",))
+    assert plaincall._options([]) == (None, None)
+    assert plaincall._options(["--uuid-hint"]) == (None, frozenset())
 
 
 @pytest.mark.parametrize("command", NOT_UUID_COMMANDS)

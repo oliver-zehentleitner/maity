@@ -44,6 +44,11 @@ With a repository grant's `python_tools` (the runner passes `--clone`, `--python
 `python3 <dir>/<name>.py` and plain arguments from the clone's root, the script reached
 through no link, and `python3` outside every path the session may write (`python_tool`).
 
+With `--uuid-hint` (the runner passes it with `--granted` for each program the grant allows),
+a usual UUID command that the permission rules refuse anyway is refused with one line that
+names `maity uuid` (`uuid_command`, `UUID_HINT`); a line with a program the grant allows is
+left to the rules as before.
+
 It reads Claude Code's PreToolUse input on stdin and refuses with exit 2 and the reason on
 stderr. Input it cannot read is refused too, and so is a call the hook fails on, arguments it
 cannot read included.
@@ -1402,6 +1407,81 @@ ODD_REFUSED = (
 )
 
 
+# The one line a usual UUID command is refused with (`uuid_command`), where the runner asks for
+# it (`--uuid-hint`): the permission rules refuse such a command too, without naming the way
+# that works here (cli/context/runner.md).
+UUID_HINT = (
+    "For a Keep the Why Id, run `maity uuid` (`-n N` for several): uuidgen, the kernel's "
+    "uuid file, /dev/urandom and python3 or node one-liners do not run here."
+)
+
+# What `uuid_command` looks for: the kernel's generator and the random device, the programs
+# that read the generator, python's and node's options that run the next word as code.
+_UUID_FILE = "/proc/sys/kernel/random/uuid"
+_URANDOM = "/dev/urandom"
+_UUID_FILE_READERS = frozenset(("cat", "head", "tail"))
+_PYTHON = re.compile(r"python(?:3(?:\.[0-9]+)?)?")
+_NODE_EVAL = frozenset(("-e", "--eval", "-p", "--print"))
+_NODE_UUID = re.compile(r"randomUUID|crypto")
+# A word that assigns a variable before the command (`LC_ALL=C uuidgen`).
+_ANY_ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\+?=")
+# A program name the runner passes with `--granted` (config.allowed_programs).
+_GRANTED = re.compile(r"[a-z0-9_.+-]{1,128}")
+
+
+def _program(word: str) -> str:
+    """A word as the program it names: its last path part, lowercased."""
+    return word.rsplit("/", 1)[-1].lower()
+
+
+def _simple_commands(line: str) -> list[list[str]]:
+    """The line's simple commands: its words (`_split`) between the shell's operators, the
+    assignments before each command left out, so that each starts with its program. A
+    substitution's `(` counts as an operator, so `$(uuidgen)` is a command of its own."""
+    commands: list[list[str]] = []
+    end = 0
+    for text, _, at, written in _split(line):
+        if not commands or any(c in _SEPARATORS for c in line[end:at]):
+            commands.append([])
+        if commands[-1] or not _ANY_ASSIGNMENT.match(written):
+            commands[-1].append(text)
+        end = at + len(written)
+    return [words for words in commands if words]
+
+
+def uuid_command(command: str, granted: frozenset[str]) -> bool:
+    """Whether the line runs a usual UUID command: `uuidgen`, `cat`, `head` or `tail` of the
+    kernel's uuid file, `od` on a line that names /dev/urandom, `python3 -c` (python, python3.N)
+    with code that names uuid, or `node -e`/`-p` with code that names randomUUID or crypto. Only
+    as the program of a simple command (`_simple_commands`), so a line that only mentions one
+    (`git grep uuidgen`) is not one. Never for a line in which any word names a program the grant
+    allows (`granted`): that rule decides, as before (cli/context/runner.md). A line the split
+    does not read is not one either."""
+    try:
+        commands = _simple_commands(command)
+    except _Unreadable:
+        return False
+    words = [word for simple in commands for word in simple]
+    if any(_program(word) in granted for word in words):
+        return False
+    for program, *rest in commands:
+        name = _program(program)
+        if name == "uuidgen":
+            return True
+        if name in _UUID_FILE_READERS and _UUID_FILE in rest:
+            return True
+        if name == "od" and _URANDOM in words:
+            return True
+        if _PYTHON.fullmatch(name) and "-c" in rest:
+            if any("uuid" in word.lower() for word in rest[rest.index("-c") + 1 :]):
+                return True
+        if name == "node":
+            at = next((k for k, word in enumerate(rest) if word in _NODE_EVAL), None)
+            if at is not None and any(_NODE_UUID.search(word) for word in rest[at + 1 :]):
+                return True
+    return False
+
+
 @dataclass(frozen=True)
 class PythonTools:
     """What the runner gave the hook for `python_tools` (config.RepositoryGrant): the clone,
@@ -1515,12 +1595,16 @@ def python_tool(command: str, cwd: object, tools: PythonTools) -> str | None:
     return None
 
 
-def refusal(payload: object, tools: PythonTools | None = None) -> str | None:
+def refusal(
+    payload: object, tools: PythonTools | None = None, granted: frozenset[str] | None = None
+) -> str | None:
     """The reason to refuse the tool call in Claude Code's PreToolUse input, or None. A line
     that names `maity` and holds a control character or a space the shell does not split at
     (`odd_spacing`) is refused when nothing else refuses it, so a line refused before keeps
     its reason. With `tools`, a line that could match a `python_tools` rule is held to its
-    exact form as well (`python_tool`)."""
+    exact form as well (`python_tool`). With `granted` (the programs the grant allows), a
+    usual UUID command that nothing else refuses is refused with the way that works here
+    (`uuid_command`, `UUID_HINT`)."""
     if not isinstance(payload, dict):
         return "the hook's input is not a JSON object"
     tool_input = payload.get("tool_input")
@@ -1539,7 +1623,35 @@ def refusal(payload: object, tools: PythonTools | None = None) -> str | None:
             reason = ODD_REFUSED
         elif _placement(command) != "held":  # a plain maity call runs no python3
             reason = python_tool(command, payload.get("cwd"), tools)
+    if reason is None and granted is not None and uuid_command(command, granted):
+        reason = UUID_HINT
     return reason
+
+
+def _options(args: Sequence[str]) -> tuple[PythonTools | None, frozenset[str] | None]:
+    """The runner's arguments: `--uuid-hint`, with `--granted <program>` for each program the
+    grant allows (repeatable, config.allowed_programs), then those of `_tools`. The programs
+    are None without `--uuid-hint`: the hook then answers no UUID command. A `--granted`
+    without `--uuid-hint`, or a value that is no program name, raises: the hook fails and the
+    call is refused."""
+    rest: list[str] = []
+    granted: list[str] = []
+    hint = False
+    words = list(args)
+    while words:
+        flag = words.pop(0)
+        if flag == "--uuid-hint":
+            hint = True
+        elif flag == "--granted":
+            if not words or not _GRANTED.fullmatch(words[0]):
+                raise ValueError("--granted needs a program name")
+            granted.append(words.pop(0))
+        else:
+            rest += [flag, *words[:1]]
+            words = words[1:]
+    if granted and not hint:
+        raise ValueError("--granted without --uuid-hint")
+    return _tools(rest), frozenset(granted) if hint else None
 
 
 def _tools(args: Sequence[str]) -> PythonTools | None:
@@ -1596,12 +1708,12 @@ def main(args: Sequence[str] | None = None) -> int:
     while it reads the input or decides refuses the call, whatever it is, and so does a
     reason it cannot print."""
     try:
-        tools = _tools(sys.argv[1:] if args is None else args)
+        tools, granted = _options(sys.argv[1:] if args is None else args)
         try:
             payload = json.loads(sys.stdin.buffer.read())
         except (ValueError, OSError, RecursionError):
             payload = None
-        reason = refusal(payload, tools)
+        reason = refusal(payload, tools, granted)
     except BaseException:  # noqa: BLE001 - a call the hook fails on is refused, not let through
         reason = FAILED
     if reason is None:
