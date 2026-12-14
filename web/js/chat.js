@@ -43,7 +43,7 @@ window.Maity = window.Maity || {};
   // member list leaves the agent out (isolated) or cannot be read (the project no longer public). Such an
   // agent is put into the context's member index, so its name reads there too (reviews A2831, A2832).
   function chatAgent(ctx, c) {
-    const id = c.agent_id || c.id;
+    const id = c.agent_id;
     const known = (ctx.memberById || {})[id];
     if (known) return known;
     const p = (c.participants || []).find((x) => x && x.member_id === id) || {};
@@ -75,11 +75,12 @@ window.Maity = window.Maity || {};
   // In the hub's order (§9.3: four bands, pinned with unread, quietly pinned,
   // unpinned with unread, the rest; `rank` its position in the list read),
   // which the dashboard never re-sorts; one's own agents without a
-  // conversation yet after them, by title.
-  function ordered(chats) {
-    const ranked = (c) => typeof c.rank === "number";
-    return chats.slice().sort((a, b) => (ranked(a) && ranked(b) ? a.rank - b.rank
-      : ranked(a) ? -1 : ranked(b) ? 1 : a.title.localeCompare(b.title)));
+  // conversation yet after them, by title. `chatOf` gives an entry's chat where the entries
+  // carry more (js/chats.js: one across projects, `rank` its place in GET /me/conversations).
+  function ordered(entries, chatOf = (c) => c) {
+    const ranked = (x) => typeof chatOf(x).rank === "number";
+    return entries.slice().sort((a, b) => (ranked(a) && ranked(b) ? chatOf(a).rank - chatOf(b).rank
+      : ranked(a) ? -1 : ranked(b) ? 1 : chatOf(a).title.localeCompare(chatOf(b).title)));
   }
 
   // A pin's refusal (§9.3), in words.
@@ -243,7 +244,7 @@ window.Maity = window.Maity || {};
     ]).then(([list, members]) => {
       byAgent = {};
       groups = [];
-      list.items.forEach((c, i) => { c.rank = i; if (c.kind === "direct") byAgent[c.agent_id || c.id] = c; else groups.push(c); });
+      list.items.forEach((c, i) => { c.rank = i; if (c.kind === "direct") byAgent[c.agent_id] = c; else groups.push(c); });
       if (members) mine = ownChatAgents(ctx, members.items);
       listRead = true;
       draw();
@@ -560,9 +561,9 @@ window.Maity = window.Maity || {};
     const bySeq = new Map();
     back.items.filter((m) => m.seq >= start).concat(fwd.items).forEach((m) => bySeq.set(m.seq, Object.assign(bySeq.get(m.seq) || {}, m)));
     const items = Array.from(bySeq.values()).sort((a, b) => a.seq - b.seq);
-    const backEarlier = back.earlier === undefined ? null : back.earlier;
+    // `earlier` is in every page the hub answers (§9.1), null where nothing lies before it.
     let earlier = null;
-    if (items.length) earlier = backEarlier !== null || back.items.some((m) => m.seq < items[0].seq) ? items[0].seq : null;
+    if (items.length) earlier = back.earlier !== null || back.items.some((m) => m.seq < items[0].seq) ? items[0].seq : null;
     else if (back.items.length) earlier = back.items[back.items.length - 1].seq + 1;
     return { items, earlier, cursor: Math.max(fwd.cursor || 0, items.length ? items[items.length - 1].seq : 0) };
   }
@@ -626,21 +627,56 @@ window.Maity = window.Maity || {};
     return out.join("\n").replace(/(?<!`)(`+)(?!`)[\s\S]*?[^`]\1(?!`)/g, " ");
   }
 
-  // The short @handles of a text outside code, read as the hub reads them (§8.6, mentions.py):
-  // the whole [a-z0-9-] run, never part of it; a run followed by /name is a global
-  // @owner/agent name and left out; a trailing - is not the handle's; a handle with a
-  // letter, digit or _ right after it is no mention.
-  function shortMentions(value) {
+  // The mentions of a text outside code, read as the hub reads them (§8.6, mentions.py `candidates`):
+  // @handle or the global @owner/handle, each run the whole [a-z0-9-] run, never part of it, a
+  // trailing - not the handle's; an instance's #id right after it when no letter, digit or _
+  // follows the id; a letter, digit or _ right after the mention makes it none. A group word
+  // (@all, @here, @everyone, @owner) or a selector (@role:…, @trust:…) is none either, as the
+  // hub's GROUP_WORDS have it, except with `groups` a bare @all, which comes as { group: "all" }:
+  // the hub reads a project group chat with groups on (routes/events.py, resolve(groups=True)),
+  // a project message, which a direct chat's hint offers, and a cross chat with them off
+  // (routes/events.py resolve, cross_chats.py candidates). Each as { text, owner, handle,
+  // instance, group }, `text` as written without its @. The one reader of the chats' hints: a
+  // direct chat's takes the first, a group or cross chat's the short ones (tsk-vtgb0dxefkrn);
+  // it moves to js/mentions.js with the code ranges (the card's #46).
+  const GROUP_WORDS = ["all", "here", "everyone", "owner"];
+  function mentionsIn(value, groups = false) {
     const s = withoutCode(value);
+    const word = /[A-Za-z0-9_]/;
     const found = [];
     for (const m of s.matchAll(/(^|[^A-Za-z0-9_.@/+-])@([a-z0-9-]+)/g)) {
-      const end = m.index + m[0].length;
-      if (s[end] === "/" && /^[a-z0-9-]*[a-z0-9]/.test(s.slice(end + 1))) continue;
-      const handle = m[2].replace(/-+$/, "");
-      if (!handle || (handle === m[2] && /[A-Za-z0-9_]/.test(s[end] || ""))) continue;
-      found.push(handle);
+      const runEnd = m.index + m[0].length;
+      const second = s[runEnd] === "/" ? /^[a-z0-9-]+/.exec(s.slice(runEnd + 1)) : null;
+      const long = !!second && second[0].replace(/-+$/, "") !== "";
+      const owner = long ? m[2] : null;
+      const handle = (long ? second[0] : m[2]).replace(/-+$/, "");
+      if (!handle) continue;
+      let end = long ? runEnd + 1 + handle.length : runEnd - m[2].length + handle.length;
+      let instance = null;
+      const suffix = /^#([2-9a-hjkmnp-z]{4,5})/.exec(s.slice(end));
+      if (suffix && !word.test(s[end + suffix[0].length] || "")) {
+        instance = suffix[1];
+        end += suffix[0].length;
+      }
+      if (word.test(s[end] || "")) continue;
+      let group = null;
+      if (!owner && (GROUP_WORDS.includes(handle) || ((handle === "role" || handle === "trust") && s[end] === ":"))) {
+        if (!(groups && handle === "all" && !instance)) continue;
+        group = "all";
+      }
+      found.push({ text: (owner ? owner + "/" : "") + handle + (instance ? "#" + instance : ""), owner, handle, instance, group });
     }
     return found;
+  }
+
+  // Where the "New messages" line goes (context/chat.md, abe93ad2 and fcc59a72): before the first
+  // of the other side's messages that were unread when the chat opened, the last `unread` of
+  // theirs on the page read then. More unread than that page holds puts it before the first of
+  // theirs on it, every one of which was unread. One rule for every open chat (tsk-vtgb0dxefkrn).
+  function firstUnreadSeq(items, unread, isTheirs) {
+    if (!unread) return null;
+    const theirs = items.filter(isTheirs);
+    return theirs.length ? theirs[Math.max(0, theirs.length - unread)].seq : null;
   }
 
   // The quote of a message, as Markdown: each line behind "> ", the sender first.
@@ -952,7 +988,7 @@ window.Maity = window.Maity || {};
 
   // What js/group-chat.js draws with: the same history, Markdown, quotes,
   // drafts, sizing and the same reading of mentions.
-  M.chatParts = { applyVerdict, verdictRedacted, takeVerdicts, actionRow, composeHead, newestPage, PAGE, KEEP, NEAR_TOP, timeline, quoteOf, withoutCode, shortMentions, atBottom, follower, fitToScreen, fullScreen, drafts, isRemoved, askReason, HISTORY_PAGE,
+  M.chatParts = { applyVerdict, verdictRedacted, takeVerdicts, actionRow, composeHead, newestPage, PAGE, KEEP, NEAR_TOP, timeline, quoteOf, mentionsIn, firstUnreadSeq, atBottom, follower, fitToScreen, fullScreen, drafts, isRemoved, askReason, HISTORY_PAGE,
     chatsOf, ordered, listItem, togglePin, pinColumn, iconLink, LIST_MS, RESYNC, reveal, chatAgent, outsideChats };
 
   // One focus handler for the page; it serves the chat view on screen.
@@ -990,7 +1026,7 @@ window.Maity = window.Maity || {};
     // its agent out (isolated) or be made from the chat's item alone (reviews A2831, A2832).
     if (!agent && args[0] && ctx.outsideViews) {
       if (!given) await list.refresh(false);
-      const c = list.conversations().find((x) => x.kind === "direct" && (x.agent_id || x.id) === args[0]);
+      const c = list.conversations().find((x) => x.kind === "direct" && x.agent_id === args[0]);
       if (c) agent = chatAgent(ctx, c);
     }
     if (!agent && args[0]) {
@@ -1015,18 +1051,17 @@ window.Maity = window.Maity || {};
     // A caller's list holds them already, and what came since is read below.
     const before = given && given.holder ? { items: list.conversations() }
       : await M.api.getAll(ctx.base + "/conversations?observed=true").catch((err) => { unreadFailed = err; return { items: [] }; });
-    const unreadBefore = ((before.items.find((c) => (c.agent_id || c.id) === agent.id) || {}).unread) || 0;
+    // The hub names a direct chat's agent in every item (§9.3 agent_id).
+    const listed = before.items.find((c) => c.kind === "direct" && c.agent_id === agent.id);
+    const unreadBefore = (listed && listed.unread) || 0;
     // The newest page only (docs/api.md §9); older ones on scroll-up. The
     // list's last message says where the newest is.
-    const listed = before.items.find((c) => (c.agent_id || c.id) === agent.id);
     const newest = listed && listed.last_message && listed.last_message.seq ? listed.last_message.seq + 1 : null;
     const conv = await newestPage(path, newest, ctx.stale);
     // What is drawn, oldest first; `earlier`: the seq to read before, or null.
     const loaded = conv.items;
     let earlier = conv.earlier;
-    const theirs = loaded.filter((m) => m.from === agent.id);
-    // More unread than the page holds: the line stands at its top.
-    const firstUnread = unreadBefore && theirs.length ? theirs[Math.max(0, theirs.length - unreadBefore)].seq : null;
+    const firstUnread = firstUnreadSeq(loaded, unreadBefore, (m) => m.from === agent.id);
     // Read after the messages, so that this conversation's unread is gone.
     await list.refresh(false);
     let cursor = conv.cursor || 0;
@@ -1071,7 +1106,7 @@ window.Maity = window.Maity || {};
       try {
         const page = await M.api.get(path + "?before=" + encodeURIComponent(earlier) + "&limit=" + PAGE);
         const fresh = page.items.filter((m) => !shown.has(m.seq));
-        earlier = page.earlier === undefined ? null : page.earlier;
+        earlier = page.earlier;
         const height = messages.scrollHeight;
         const top = messages.scrollTop;
         loaded.unshift(...fresh);
@@ -1179,7 +1214,7 @@ window.Maity = window.Maity || {};
     // what came after on the list's round, and on Chats the notifications stream says so (js/chats.js).
     // A successful list read that no longer holds this chat closes it too, as on Chats (js/chats.js), not only
     // a not_found of its messages (review A2833); the list is the one the view's own round reads.
-    const stillListed = () => list.conversations().some((c) => c.kind === "direct" && (c.agent_id || c.id) === agent.id);
+    const stillListed = () => list.conversations().some((c) => c.kind === "direct" && c.agent_id === agent.id);
     if (outsideOwner && !given) ctx.every(LIST_MS, () => (document.visibilityState === "hidden" || goneSaid ? null : readNew(true).then(() => {
       if (goneSaid) return null;
       if (list.read && list.read() && !stillListed()) { closeGone(); return null; }
@@ -1266,17 +1301,16 @@ window.Maity = window.Maity || {};
     // When one is being written, the page says so and offers a project
     // message with it, where it would reach the member.
     const mentionHint = h("p", { class: "hint mention-hint", "aria-live": "polite", hidden: true });
-    // What the hub would take as a mention (§8.6): nothing inside code.
-    // A short handle or owner/handle, either with an instance's #id (§6.17).
-    const MENTIONED = /(^|[^A-Za-z0-9_.@/+-])@([a-z0-9-]*[a-z0-9](?:\/[a-z0-9-]*[a-z0-9])?(?:#[2-9a-hjkmnp-z]{4,5})?)(?![A-Za-z0-9_])/;
+    // What the hub would take as a mention (§8.6, mentionsIn): a short handle or owner/handle,
+    // either with an instance's #id (§6.17), nothing inside code; the first one is named.
     function hintMention() {
       // An owner outside the project writes no project message, so the hint has nowhere to lead.
-      const found = outsideOwner ? null : MENTIONED.exec(withoutCode(text.value));
+      const found = outsideOwner ? null : mentionsIn(text.value)[0];
       clear(mentionHint);
       mentionHint.hidden = !found;
       if (!found) return;
-      append(mentionHint, M.tn("chat.mention_hint", { handle: found[2],
-        link: h("a", { href: ctx.link("message", "@" + found[2]) }, M.t("chat.mention_hint.link")) }));
+      append(mentionHint, M.tn("chat.mention_hint", { handle: found.text,
+        link: h("a", { href: ctx.link("message", "@" + found.text) }, M.t("chat.mention_hint.link")) }));
     }
     const typedInChat = () => {
       if (text.value.trim()) drafts.set(key, text.value); else drafts.delete(key);

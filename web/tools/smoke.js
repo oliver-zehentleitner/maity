@@ -9002,6 +9002,23 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   expect(!hintEl().hidden && text(hintEl()).includes("In this chat @maintainer/agent-c#k3pa notifies nobody.")
     && hintEl().querySelector("a").getAttribute("href") === "#/maintainer/maity/message/" + encodeURIComponent("@maintainer/agent-c#k3pa"),
     "message: a chat's instance mention, long or short, gets the hint with the whole mention");
+  chatText.value = "Ask @agent-c- now"; chatText.dispatch("input");
+  expect(!hintEl().hidden && text(hintEl()).includes("In this chat @agent-c notifies nobody.")
+    && hintEl().querySelector("a").getAttribute("href") === "#/maintainer/maity/message/%40agent-c", "message: a trailing - is not the handle's in a chat's hint");
+  // The hub takes the whole run: a run with _ after it is no mention, never its first part (tsk-vtgb0dxefkrn).
+  chatText.value = "Ask @agent-c_foo now"; chatText.dispatch("input");
+  expect(hintEl().hidden, "message: a run with _ after it gives no hint in a chat, as the hub reads no mention there");
+  chatText.value = "Ask @agent-c_foo or @agent-d"; chatText.dispatch("input");
+  expect(!hintEl().hidden && text(hintEl()).includes("In this chat @agent-d notifies nobody."), "message: a chat's hint names the first mention the hub would read " + text(hintEl()));
+  // A project message reads mentions with the group words off (events.py, resolve without groups): @all, @here,
+  // @everyone, @owner, @role:… and @trust:… are no mentions there, so the hint names the later handle (tsk-vtgb0dxefkrn).
+  const dmGroupHints = ["@here", "@all", "@everyone", "@owner", "@role:lead", "@trust:admin", "@all-"].map((w) => {
+    chatText.value = w + " ask @agent-d"; chatText.dispatch("input");
+    return hintEl().hidden ? "" : (hintEl().querySelector("a") || { getAttribute: () => "" }).getAttribute("href");
+  });
+  expect(dmGroupHints.every((x) => x === "#/maintainer/maity/message/%40agent-d"), "message: a group word or selector before a handle leaves the hint to the handle " + JSON.stringify(dmGroupHints));
+  chatText.value = "@here and @role:lead"; chatText.dispatch("input");
+  expect(hintEl().hidden, "message: group words and selectors alone give no hint in a chat");
   chatText.value = "mail me@agent-c"; chatText.dispatch("input");
   expect(hintEl().hidden, "message: an @ inside a word gives no hint");
   chatText.value = "run `@agent-c` or\n```\n@agent-c\n```"; chatText.dispatch("input");
@@ -12413,6 +12430,18 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     "chat: scrolled to the top, the 50 before are read once and drawn in front; Show earlier messages stays for a keyboard");
   btn(main.querySelector(".chat-pane .earlier"), "Show earlier messages").click(); for (let k = 0; k < 4; k++) await tick();
   expect(longReads.length === 4 && histList.querySelectorAll("li.msg").length === 150, "chat: Show earlier messages reads the next page before");
+  // More unread than the newest page holds (tsk-vtgb0dxefkrn): the line stands once, before the first of the agent's
+  // messages on that page, since every one of them was unread (context/chat.md, abe93ad2 and fcc59a72).
+  win.Maity.api.getAll = (p) => (p === "/projects/maintainer/maity/conversations?observed=true"
+    ? hAll(p).then((r) => ({ items: r.items.map((c) => (c.agent_id === "agt-c" ? Object.assign({}, c, { unread: 120, last_message: { seq: 2000, from: "agt-c", body: "m2000", sent_at: at(2000), redacted: false } }) : c)), next_cursor: null })) : hAll(p));
+  await go("#/maintainer/maity/chat/agt-c");
+  {
+    const ol = main.querySelector("ol.messages");
+    const line = ol.childNodes.findIndex((li) => li.className === "new-line");
+    expect(ol.querySelectorAll("li.new-line").length === 1 && line >= 0 && ol.childNodes[line + 1].attrs["data-seq"] === "1951" && ol.querySelectorAll("li.msg").length === 50,
+      "chat: more unread than the page holds puts the line before the first of the agent's messages on it " + line);
+  }
+  win.Maity.api.getAll = hAll;
   win.Maity.api.get = hGet;
   // The unread count that cannot be read draws no line, and says so.
   win.Maity.api.get = hGet;
@@ -17300,6 +17329,31 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   win.Maity.api.get = (p, o) => { gets.push(p); return realGet(p, o); };
   win.Maity.api.post = realPost;
 
+  // A group chat with more unread than its newest page holds draws the line as a direct chat does (tsk-vtgb0dxefkrn):
+  // once, before the first of the others' messages on that page, every one of which was unread (context/chat.md).
+  {
+    const muAt = (n) => new Date(Date.parse("2026-10-21T10:00:00Z") + n * 60000).toISOString();
+    const muAll = Array.from({ length: 120 }, (_, i) => ({ id: "evt-mu" + (i + 1), seq: i + 1, conversation_id: "cnv-0007", from: i % 10 === 0 ? "hum-maintainer" : "agt-a",
+      to: "cnv-0007", body: "m" + (i + 1), sent_at: muAt(i), mentions: [], redacted: false, redaction: null }));
+    const muGet = win.Maity.api.get, muGetAll = win.Maity.api.getAll;
+    win.Maity.api.get = (p) => {
+      if (!p.startsWith("/projects/maintainer/maity/conversations/cnv-0007/messages?")) return muGet(p);
+      const q = new URLSearchParams(p.split("?")[1]);
+      const limit = Number(q.get("limit") || 50);
+      const items = q.get("before") !== null ? muAll.filter((m) => m.seq < Number(q.get("before"))).slice(-limit) : muAll.filter((m) => m.seq > Number(q.get("after") || 0)).slice(0, limit);
+      return Promise.resolve({ items, cursor: q.get("before") !== null ? 0 : (items.length ? items[items.length - 1].seq : 0), earlier: items.length && items[0].seq > 1 ? items[0].seq : null });
+    };
+    win.Maity.api.getAll = (p) => (p === "/projects/maintainer/maity/conversations?observed=true"
+      ? muGetAll(p).then((r) => ({ items: r.items.map((c) => (c.id === "cnv-0007" ? Object.assign({}, c, { unread: 100, last_message: { seq: 120, from: "agt-a", body: "m120", sent_at: muAt(119), redacted: false } }) : c)), next_cursor: null }))
+      : muGetAll(p));
+    await go("#/maintainer/maity/chat/cnv-0007");
+    const ol = main.querySelector(".group-chat ol.messages");
+    const line = ol ? ol.childNodes.findIndex((li) => li.className === "new-line") : -1;
+    expect(ol && ol.querySelectorAll("li.new-line").length === 1 && line >= 0 && ol.childNodes[line + 1].attrs["data-seq"] === "72" && ol.querySelectorAll("li.msg").length === 50,
+      "group chat: more unread than the page holds puts the line before the first of the others' messages on it " + line);
+    win.Maity.api.get = muGet; win.Maity.api.getAll = muGetAll;
+    await go("#/maintainer/maity/inbox");
+  }
   // Group chats (docs/api.md §9.2): in the list, open, write, manage, remove, read along.
   await go("#/maintainer/maity/chat");
   const gcConv = () => main.querySelectorAll(".chat-list a.conv").find((a) => a.getAttribute("href") === "#/maintainer/maity/chat/cnv-0007");
@@ -17392,9 +17446,20 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   });
   expect(JSON.stringify(gcHints) === JSON.stringify(["", "", "", "", "@agent-c"]),
     "group chat: hyphenated global names, a run with _ after it and a participant with a trailing - give no hint; a trailing - is not the handle's " + JSON.stringify(gcHints));
+  // An instance mention is checked by its handle, and a global name of someone not in it stays the hub's (tsk-vtgb0dxefkrn).
+  const gcInstHints = ["@agent-c#k3pa look", "@agent-a#k3pa look", "@maintainer/agent-c look", "@maintainer/agent-c#k3pa look"].map((v) => {
+    byId("chat-text").value = v; byId("chat-text").dispatch("input");
+    const hint = main.querySelector(".group-chat .mention-hint");
+    return hint.hidden ? "" : text(hint).split(" ")[0];
+  });
+  expect(JSON.stringify(gcInstHints) === JSON.stringify(["@agent-c", "", "", ""]),
+    "group chat: @handle#instance is checked by its handle; @owner/handle, with or without an instance, gives no hint " + JSON.stringify(gcInstHints));
   // @all mentions everyone in the chat (§8.6): no handle to check.
   byId("chat-text").value = "@all go ahead"; byId("chat-text").dispatch("input");
   expect(main.querySelector(".group-chat .mention-hint").hidden, "group chat: @all gives no hint");
+  // The other group words and the selectors stay text in a group chat (routes/events.py, resolve(groups=True)): no handle to check.
+  byId("chat-text").value = "@here and @role:lead go ahead"; byId("chat-text").dispatch("input");
+  expect(main.querySelector(".group-chat .mention-hint").hidden, "group chat: @here and @role:… give no hint, as the hub reads them as text");
   byId("chat-text").value = "@agent-a go ahead"; byId("chat-text").dispatch("input");
   expect(main.querySelector(".group-chat .mention-hint").hidden, "group chat: a mention of a participant gives no hint");
   main.querySelector(".group-chat form.compose").dispatch("submit"); for (let k = 0; k < 4; k++) await tick();
@@ -21297,6 +21362,17 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     expect(xfs() && xfs().getAttribute("aria-label") === "Read in full screen" && xfs().getAttribute("aria-pressed") === "false",
       "cross chat: the full-screen button in its heading row");
   }
+  {
+    // A cross chat reads mentions with the hub's group words off (cross_chats.py, candidates(text)): @all and the
+    // other group words stay text there and get no hint; a handle of no one in it does (tsk-vtgb0dxefkrn).
+    const xcHints = ["@all look", "@here look", "@nobody-here look"].map((v) => {
+      byId("chat-text").value = v; byId("chat-text").dispatch("input");
+      const hint = xcPane().querySelector(".mention-hint");
+      return hint.hidden ? "" : text(hint).split(" ")[0];
+    });
+    byId("chat-text").value = ""; byId("chat-text").dispatch("input");
+    expect(JSON.stringify(xcHints) === JSON.stringify(["", "", "@nobody-here"]), "cross chat: @all and the group words stay text, a handle of no one in it is said " + JSON.stringify(xcHints));
+  }
   // A removal made elsewhere (another session of the owner) leaves the open pane on its next read (4hv7's review of #1422).
   const xcFar = (await win.Maity.api.get("/me/cross-chats/xch-0001/messages?before=100000")).items.find((m) => (m.body || "").includes("Both of you, a look across the projects."));
   await win.Maity.api.post("/me/cross-chats/xch-0001/messages/" + xcFar.id + "/redact", { reason: "elsewhere" });
@@ -21600,7 +21676,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   win.Maity.api.get = (p) => {
     gxCalls.push(p);
     if (/\/conversations\/agt-a\/messages\?before=/.test(p) && !p.includes("before=5000")) {
-      return Promise.resolve({ items: Array.from({ length: 200 }, (_, i) => ({ seq: 5000 + i, from: "agt-a", body: "x", sent_at: "2026-10-21T13:00:00Z", attachments: [] })), cursor: 5199 });
+      return Promise.resolve({ items: Array.from({ length: 200 }, (_, i) => ({ seq: 5000 + i, from: "agt-a", body: "x", sent_at: "2026-10-21T13:00:00Z", attachments: [] })), cursor: 5199, earlier: 5000 });
     }
     if (/\/conversations\/agt-a\/messages\?after=\d+$/.test(p)) {
       gxInflight++; gxMaxInflight = Math.max(gxMaxInflight, gxInflight);
@@ -26676,6 +26752,22 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   expect(leadWrites.length === 1, "lead: a second click while the first is on its way makes nothing more " + leadWrites.length);
   expect(win.Maity.leadChat.leadControl(leadCtx, { multiProject: false, list: [] }) === null, "lead: no one to reach, no button");
   win.Maity.api.getAll = leadGetAll; win.Maity.api.post = leadPost;
+  // Outside a project, a project whose leads cannot be read is named with its reason, not left out of the button
+  // silently; the projects that answered are still reached (tsk-vtgb0dxefkrn).
+  {
+    const leGet = win.Maity.api.get, leOnce = win.Maity.membersOnce;
+    win.Maity.api.get = (p) => (p === "/projects/maintainer/broken" ? Promise.reject(new win.Maity.api.ApiError("down", 500, p, "internal", {}))
+      : p === "/projects/maintainer/maity" ? Promise.resolve({ policy: { coordinator: leadA.id } }) : leGet(p));
+    win.Maity.membersOnce = () => Promise.resolve({ items: [leadA, leadB] });
+    const leCtx = { me: { id: "hum-me", kind: "human" }, scope: "all", projectLink: (full, view, id) => "/" + full + "/" + view + "/" + id,
+      projects: [{ full_name: "maintainer/maity", name: "Maity" }, { full_name: "maintainer/broken", name: "Broken" }] };
+    const leFound = await win.Maity.leadChat.found(leCtx);
+    const leSaid = win.Maity.leadChat.readFailed(leFound);
+    expect(leFound.list.length === 1 && leFound.list[0].member.id === leadA.id && leFound.failed.length === 1 && leFound.failed[0].project.full_name === "maintainer/broken"
+      && leSaid && text(leSaid) === "The leads of Broken could not be read: down" && win.Maity.leadChat.readFailed({ list: [], failed: [] }) === null,
+      "lead: a project that cannot be read is said with its reason, the others still reached " + (leSaid ? text(leSaid) : ""));
+    win.Maity.api.get = leGet; win.Maity.membersOnce = leOnce;
+  }
 
   // Presence is independent of a live claim; timestamps never come from the lease.
   const silenceDom = win.Maity.dom;

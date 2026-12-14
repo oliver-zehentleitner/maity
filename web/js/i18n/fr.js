@@ -2614,6 +2614,7 @@ window.MAITY_I18N["fr"] = {
   "lead.menu": "Parler au responsable",
   "lead.open_failed": "Impossible d'ouvrir la discussion : {reason}",
   "lead.proxy": "{name} (votre proxy)",
+  "lead.read_failed": "Impossible de lire les responsables de {projects} : {reason}",
   "lead.talk_to": "Parler au responsable : {name}",
   "legal.earlier": "Précédentes : {versions}",
   "legal.imprint": "Mentions légales",

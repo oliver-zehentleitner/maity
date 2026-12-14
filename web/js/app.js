@@ -2775,6 +2775,9 @@ window.Maity = window.Maity || {};
     if (!chat || !ctx.chatFound || !M.leadChat) return;
     const lead = M.leadChat.leadControl(ctx, ctx.chatFound);
     if (lead) me.insertBefore(lead, chat);
+    // A project whose leads could not be read is said, not left out of the button silently.
+    const failed = M.leadChat.readFailed(ctx.chatFound);
+    if (failed) document.getElementById("header").appendChild(failed);
     leadOnChats();
   }
   // On a phone the header has no room for the Lead button (the maintainer, tsk-m9ew7v609fq0):
@@ -2946,8 +2949,8 @@ window.Maity = window.Maity || {};
     const block = header.querySelector(".project-state");
     if (block) { scrollCue(block); showFocused(block); }
     // Whom the Lead button reaches: known at once in a project, read for every project outside one.
-    // A failed lookup draws no button, as where it reaches no one: found() already takes a project
-    // it cannot read as one without leads, so only a fault of its own is let go here.
+    // A failed lookup draws no button, as where it reaches no one: found() keeps a project it cannot
+    // read as one without leads and names it (renderLead), so only a fault of its own is let go here.
     header.chatCtx = ctx;
     if (M.leadChat) {
       M.leadChat.found(ctx).then((f) => {

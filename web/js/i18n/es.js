@@ -2614,6 +2614,7 @@ window.MAITY_I18N["es"] = {
   "lead.menu": "Hablar con el responsable",
   "lead.open_failed": "No se pudo abrir el chat: {reason}",
   "lead.proxy": "{name} (tu proxy)",
+  "lead.read_failed": "No se pudieron leer los responsables de {projects}: {reason}",
   "lead.talk_to": "Hablar con el responsable: {name}",
   "legal.earlier": "Anteriores: {versions}",
   "legal.imprint": "Aviso legal",
