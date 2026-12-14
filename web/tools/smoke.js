@@ -19940,10 +19940,36 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     btn(ovPart("overview-links"), "Set the repository").click(); win.onhashchange(); for (let k = 0; k < 6; k++) await tick();
     expect(onSettings() && main.all().some((e) => e.id === "project-panel") && byId("repo-url"), "overview: Set the repository opens the Settings tab at the repository");
     expect(document.activeElement === byId("repo-url"), "overview: Set the repository puts the focus in the repository field");
+    // Once drawn, the address is the Settings tab's own, so a reload or a save drawn again focuses nothing
+    // (tsk-d71wpe521wts pins it before the field to focus travels in the route).
+    expect(win.location.hash === "#/maintainer/maity/settings", "overview: after Set the repository the address is Settings itself " + win.location.hash);
     document.activeElement = undefined;
     await go("#/maintainer/maity/overview/project"); await go("#/maintainer/maity/settings"); for (let k = 0; k < 6; k++) await tick();
     expect(onSettings() && byId("repo-url") && document.activeElement !== byId("repo-url"),
       "overview: the focus asked for is taken once; Settings opened again focuses no field");
+    // Only a listed field takes the focus (tsk-d71wpe521wts review): an empty value is none, though a
+    // browser's input without an id has id "" (each input made here starts with one, as there), and
+    // another field's id focuses nothing; the address is stripped all the same, on Mine too.
+    const fcMake = document.createElement;
+    document.createElement = (tag) => { const el = fcMake(tag); if (String(tag).toLowerCase() === "input") el.id = ""; return el; };
+    try {
+      for (const fcAsk of ["focus=", "focus", "focus=state-note"]) {
+        await go("#/maintainer/maity/overview/project");
+        const fcAt = document.activeElement;
+        await go("#/maintainer/maity/settings?" + fcAsk); for (let k = 0; k < 6; k++) await tick();
+        const fcBare = main.querySelectorAll("input").some((e) => e.id === "");
+        expect(onSettings() && byId("state-note") && fcBare && document.activeElement === fcAt && win.location.hash === "#/maintainer/maity/settings",
+          "settings: ?" + fcAsk + " focuses no field, an input with id \"\" there, and the address is Settings itself "
+            + JSON.stringify([fcBare, document.activeElement === fcAt, document.activeElement && document.activeElement.id, win.location.hash]));
+      }
+    } finally {
+      document.createElement = fcMake;
+    }
+    await go("#/maintainer/maity/overview/project");
+    const fcMineAt = document.activeElement;
+    await go("#/maintainer/maity/settings/mine?focus=repo-url"); for (let k = 0; k < 6; k++) await tick();
+    expect(win.location.hash === "#/maintainer/maity/settings/mine" && document.activeElement === fcMineAt,
+      "settings: Mine strips the focus asked for from the address too " + win.location.hash);
   } finally {
     focusFollows = false; document.activeElement = undefined;
   }
@@ -20608,6 +20634,10 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     && btn(ktForm(), "Change").getAttribute("disabled") !== null && text(ktForm()).includes("no memory provider"),
     "keep the why: under no memory provider the choice is disabled and says why");
   expect(!kdForm(), "keep the why: under no memory provider the personal settings are not offered");
+  // The steward's setting is left out the same way, with nothing in its place (tsk-d71wpe521wts pins it before the
+  // select, reason and save forms become one helper).
+  expect(!main.querySelector("form.steward-writes-form") && !byId("steward-writes-select") && !byId("steward-writes-reason"),
+    "keep the why: under no memory provider the steward setting is not offered");
   win.Maity.api.get = ktGet; win.Maity.api.patch = ktPatch;
   // The Settings forms that are one select, a reason and a save, pinned alike before they become one helper
   // (tsk-k1qt4bt2hpgf): each sends nothing while its select is unchanged; changed, an empty reason takes the focus and
@@ -22850,8 +22880,22 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       projects: x.projects.map((y) => (y.slug === "maity" ? Object.assign({}, y, { trust: "admin" }) : y)) })) : msGet(p));
     await go("#/maintainer/maity/inbox"); await go("#/maintainer/maity/settings/mine"); for (let k = 0; k < 6; k++) await tick();
     const agentTabs = msTabs();
+    const agentLedTo = win.location.hash;
+    // On Way of working it reads the memory provider and changes nothing: a section with the provider and the
+    // read-only hint, no select, reason or button, and no policy form beside it (tsk-d71wpe521wts pins it before the
+    // select, reason and save forms become one helper).
+    await go("#/maintainer/maity/settings/work"); for (let k = 0; k < 6; k++) await tick();
+    const agentMemory = main.querySelector(".memory-panel");
+    const agentMemoryRead = [win.location.hash, agentMemory ? agentMemory.tagName : null, agentMemory ? text(agentMemory) : "",
+      !!byId("memory-provider"), !!byId("memory-reason"), agentMemory ? agentMemory.querySelectorAll("button").length : -1,
+      main.querySelectorAll("form").map((f) => f.className)];
     win.Maity.api.get = msGet;
-    expect(!/Mine=/.test(agentTabs) && /^General=#\/maintainer\/maity\/settings\*,/.test(agentTabs) && win.location.hash === "#/maintainer/maity/settings",
+    expect(agentMemoryRead[0] === "#/maintainer/maity/settings/work" && agentMemoryRead[1] === "SECTION"
+      && agentMemoryRead[2].includes(win.Maity.t("memory.hint.read")) && agentMemoryRead[2].includes(win.Maity.t("memory.title"))
+      && !agentMemoryRead[3] && !agentMemoryRead[4] && agentMemoryRead[5] === 0
+      && !agentMemoryRead[6].some((c) => /memory-panel|ktw-policy-form|ktw-defaults-form|steward-writes-form|done-authority-form/.test(c)),
+    "settings: an admin agent reads the memory provider on Way of working, with no select, reason or save, and no policy form " + JSON.stringify(agentMemoryRead));
+    expect(!/Mine=/.test(agentTabs) && /^General=#\/maintainer\/maity\/settings\*,/.test(agentTabs) && agentLedTo === "#/maintainer/maity/settings",
       "settings: an admin agent sees no Mine; its address leads to General " + agentTabs);
     // An agent neither admin nor owner: the project's row offers it no Settings (NAV's `when`, the
     // same on the one page), so a typed address is the page-not-found page, never an empty one.
