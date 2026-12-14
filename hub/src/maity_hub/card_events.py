@@ -1,5 +1,6 @@
 """What every card write shares (docs/api.md §6.4, §8.2): who reads a card's events, the
-parent's `children` announcement after a child's change, and the columns every close sets.
+one emitter of `task_updated`, the parent's `children` announcement after a child's change,
+and the columns every close sets.
 
 The card routes (`routes/tasks.py`), the merge's own close (`merged`) and moderation's
 removal call these; `routes/tasks.py` imports `audience` back, so its importers keep it there.
@@ -8,7 +9,7 @@ Nothing here imports a route, so a domain module may import this one at its top.
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from datetime import datetime
 from typing import Any
 
@@ -57,6 +58,40 @@ def audience(conn: Connection, card: Any, *extra: Party) -> list[str]:
     return members
 
 
+def emit_task_updated(
+    conn: Connection,
+    project_id: str,
+    card: Any,
+    payload: dict[str, Any],
+    *,
+    actor: Actor | None = None,
+    parties: Sequence[Party] = (),
+    extra_audience: Sequence[str] = (),
+    readers: list[str] | None = None,
+) -> int:
+    """The `task_updated` of a change to `card` (§8.2), with `payload` exactly as the caller
+    built it: its keys, their order and their values are the caller's, nothing is added or
+    dropped here. Returns the event's `seq` (`history.stamp`).
+
+    The audience is the card's own (`audience`) with `parties` among its parties, before the
+    contract's watchers; `extra_audience` tokens follow it, each once. `readers` is an audience
+    the caller already read, where it reads the audience at another point of its write. The
+    subject is the card."""
+    if readers is None:
+        readers = audience(conn, card, *parties)
+    if extra_audience:
+        readers = list(dict.fromkeys([*readers, *extra_audience]))
+    return emit(
+        conn,
+        project_id,
+        "task_updated",
+        readers,
+        payload,
+        actor=actor,
+        subject=("task", card.id),
+    )
+
+
 def touch_parents(
     conn: Connection,
     project_state: str,
@@ -82,11 +117,10 @@ def touch_parents(
         else:
             readers = audience(conn, parent)
             children = children_counts(conn, [parent_id])[parent_id]
-        emit(
+        emit_task_updated(
             conn,
             project_id if project_id is not None else parent.project_id,
-            "task_updated",
-            readers,
+            parent,
             {
                 "id": parent_id,
                 "fields": ["children"],
@@ -95,7 +129,7 @@ def touch_parents(
                 "project_state": project_state,
             },
             actor=actor,
-            subject=("task", parent_id),
+            readers=readers,
         )
 
 

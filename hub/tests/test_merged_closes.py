@@ -289,8 +289,11 @@ def test_the_auto_close_shares_its_moment_keeps_the_writer_and_tells_the_parent_
     """The hub's own close (§6.15): `closed_at` is its `updated_at`, the card keeps the
     credential of the write before it, and the parent hears its counts after the reconcile,
     from nobody, with its own card's audience."""
+    from sqlalchemy import func
+
     from maity_hub import takeovers
     from maity_hub.routes.tasks import audience
+    from tests.test_card_close_paths import stepping
 
     _policy(owner, done_authority="holder", merged_closes="auto")
     github.pull(7, merged=True)
@@ -303,17 +306,16 @@ def test_the_auto_close_shares_its_moment_keeps_the_writer_and_tells_the_parent_
     assert stored.status_code == 200, stored.text
     with migrated.connect() as conn:
         written = conn.execute(select(t.card).where(t.card.c.id == child["id"])).one()
-        before = conn.execute(
-            select(t.event.c.seq).order_by(t.event.c.seq.desc()).limit(1)
-        ).scalar_one()
+        before = conn.execute(select(func.max(t.event.c.seq))).scalar_one()
     seen: list[int] = []
     real = takeovers.reconcile
 
     def watching(conn: Any, *args: Any, **kwargs: Any) -> Any:
-        seen.append(conn.execute(select(t.event.c.seq).order_by(t.event.c.seq.desc())).first()[0])
+        seen.append(conn.execute(select(func.max(t.event.c.seq))).scalar_one())
         return real(conn, *args, **kwargs)
 
     monkeypatch.setattr(takeovers, "reconcile", watching)
+    stepping()  # two reads of the clock never agree: `closed_at == updated_at` is one read
     probe.observe_report(migrated, READER, child["id"])
     with migrated.connect() as conn:
         after = list(

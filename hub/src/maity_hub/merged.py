@@ -327,8 +327,6 @@ def _holder_may_close(conn: Connection, card: Any, project: Any) -> bool:
 
 
 def _tell(conn: Connection, card_id: str, merge_sha: str | None) -> None:
-    from maity_hub.routes.tasks import audience as card_audience
-
     card = conn.execute(select(t.card).where(t.card.c.id == card_id)).one()
     project = conn.execute(select(t.project).where(t.project.c.id == card.project_id)).one()
     authority = project.done_authority
@@ -368,11 +366,10 @@ def _tell(conn: Connection, card_id: str, merge_sha: str | None) -> None:
     conn.execute(update(t.card).where(t.card.c.id == card.id).values(merge_told=True))
     if closed:
         after = conn.execute(select(t.card).where(t.card.c.id == card.id)).one()
-        emit(
+        card_events.emit_task_updated(
             conn,
             card.project_id,
-            "task_updated",
-            card_audience(conn, after),
+            after,
             {
                 "id": card.id,
                 "status": "done",
@@ -380,7 +377,6 @@ def _tell(conn: Connection, card_id: str, merge_sha: str | None) -> None:
                 "history": [],  # the auto-close writes no history entry (§6.15)
                 "project_state": project.state,
             },
-            subject=("task", card.id),
         )
         takeovers.reconcile(conn, card.id, None, decided=False)  # §6.19: holder done
         if card.parent is not None:
