@@ -607,68 +607,6 @@ window.Maity = window.Maity || {};
     };
   }
 
-  // A text with its fenced blocks and code spans blanked out, as the hub
-  // reads it for mentions (docs/api.md §8.6).
-  function withoutCode(value) {
-    const out = [];
-    let fence = null;
-    for (const line of value.split("\n")) {
-      const open = /^(`{3,}|~{3,})/.exec(line);
-      if (fence) {
-        if (open && open[1][0] === fence[0] && open[1].length >= fence.length && !line.slice(open[1].length).trim()) fence = null;
-        out.push("");
-      } else if (open) {
-        fence = open[1];
-        out.push("");
-      } else {
-        out.push(line);
-      }
-    }
-    return out.join("\n").replace(/(?<!`)(`+)(?!`)[\s\S]*?[^`]\1(?!`)/g, " ");
-  }
-
-  // The mentions of a text outside code, read as the hub reads them (§8.6, mentions.py `candidates`):
-  // @handle or the global @owner/handle, each run the whole [a-z0-9-] run, never part of it, a
-  // trailing - not the handle's; an instance's #id right after it when no letter, digit or _
-  // follows the id; a letter, digit or _ right after the mention makes it none. A group word
-  // (@all, @here, @everyone, @owner) or a selector (@role:…, @trust:…) is none either, as the
-  // hub's GROUP_WORDS have it, except with `groups` a bare @all, which comes as { group: "all" }:
-  // the hub reads a project group chat with groups on (routes/events.py, resolve(groups=True)),
-  // a project message, which a direct chat's hint offers, and a cross chat with them off
-  // (routes/events.py resolve, cross_chats.py candidates). Each as { text, owner, handle,
-  // instance, group }, `text` as written without its @. The one reader of the chats' hints: a
-  // direct chat's takes the first, a group or cross chat's the short ones (tsk-vtgb0dxefkrn);
-  // it moves to js/mentions.js with the code ranges (the card's #46).
-  const GROUP_WORDS = ["all", "here", "everyone", "owner"];
-  function mentionsIn(value, groups = false) {
-    const s = withoutCode(value);
-    const word = /[A-Za-z0-9_]/;
-    const found = [];
-    for (const m of s.matchAll(/(^|[^A-Za-z0-9_.@/+-])@([a-z0-9-]+)/g)) {
-      const runEnd = m.index + m[0].length;
-      const second = s[runEnd] === "/" ? /^[a-z0-9-]+/.exec(s.slice(runEnd + 1)) : null;
-      const long = !!second && second[0].replace(/-+$/, "") !== "";
-      const owner = long ? m[2] : null;
-      const handle = (long ? second[0] : m[2]).replace(/-+$/, "");
-      if (!handle) continue;
-      let end = long ? runEnd + 1 + handle.length : runEnd - m[2].length + handle.length;
-      let instance = null;
-      const suffix = /^#([2-9a-hjkmnp-z]{4,5})/.exec(s.slice(end));
-      if (suffix && !word.test(s[end + suffix[0].length] || "")) {
-        instance = suffix[1];
-        end += suffix[0].length;
-      }
-      if (word.test(s[end] || "")) continue;
-      let group = null;
-      if (!owner && (GROUP_WORDS.includes(handle) || ((handle === "role" || handle === "trust") && s[end] === ":"))) {
-        if (!(groups && handle === "all" && !instance)) continue;
-        group = "all";
-      }
-      found.push({ text: (owner ? owner + "/" : "") + handle + (instance ? "#" + instance : ""), owner, handle, instance, group });
-    }
-    return found;
-  }
-
   // Where the "New messages" line goes (context/chat.md, abe93ad2 and fcc59a72): before the first
   // of the other side's messages that were unread when the chat opened, the last `unread` of
   // theirs on the page read then. More unread than that page holds puts it before the first of
@@ -987,8 +925,8 @@ window.Maity = window.Maity || {};
   }
 
   // What js/group-chat.js draws with: the same history, Markdown, quotes,
-  // drafts, sizing and the same reading of mentions.
-  M.chatParts = { applyVerdict, verdictRedacted, takeVerdicts, actionRow, composeHead, newestPage, PAGE, KEEP, NEAR_TOP, timeline, quoteOf, mentionsIn, firstUnreadSeq, atBottom, follower, fitToScreen, fullScreen, drafts, isRemoved, askReason, HISTORY_PAGE,
+  // drafts and sizing; mentions are read by js/mentions.js (M.mentionsIn).
+  M.chatParts = { applyVerdict, verdictRedacted, takeVerdicts, actionRow, composeHead, newestPage, PAGE, KEEP, NEAR_TOP, timeline, quoteOf, firstUnreadSeq, atBottom, follower, fitToScreen, fullScreen, drafts, isRemoved, askReason, HISTORY_PAGE,
     chatsOf, ordered, listItem, togglePin, pinColumn, iconLink, LIST_MS, RESYNC, reveal, chatAgent, outsideChats };
 
   // One focus handler for the page; it serves the chat view on screen.
@@ -1301,11 +1239,11 @@ window.Maity = window.Maity || {};
     // When one is being written, the page says so and offers a project
     // message with it, where it would reach the member.
     const mentionHint = h("p", { class: "hint mention-hint", "aria-live": "polite", hidden: true });
-    // What the hub would take as a mention (§8.6, mentionsIn): a short handle or owner/handle,
+    // What the hub would take as a mention (§8.6, M.mentionsIn): a short handle or owner/handle,
     // either with an instance's #id (§6.17), nothing inside code; the first one is named.
     function hintMention() {
       // An owner outside the project writes no project message, so the hint has nowhere to lead.
-      const found = outsideOwner ? null : mentionsIn(text.value)[0];
+      const found = outsideOwner ? null : M.mentionsIn(text.value)[0];
       clear(mentionHint);
       mentionHint.hidden = !found;
       if (!found) return;

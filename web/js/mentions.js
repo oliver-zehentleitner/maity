@@ -10,82 +10,157 @@ window.Maity = window.Maity || {};
   const { h, append, clear } = M.dom;
 
   const SHOWN = 8;
+  // The letters of an agent instance's id (§6.17, hub/src/maity_hub/ids.py INSTANCE_RE), written
+  // once for every pattern that holds one: a mention's #id, the picker's typed #, and
+  // M.mentionPattern.INSTANCE, which js/member-ref.js tests an id with (tsk-z35f1csb31jx).
+  const ID_LETTERS = "[2-9a-hjkmnp-z]";
+  M.mentionPattern = { INSTANCE: new RegExp("^" + ID_LETTERS + "{4,5}$") };
   // An @ that starts a mention: at the start or after a character that is
   // none of [A-Za-z0-9_.@/+-] (§8.6), followed by what is typed so far.
   // One "/" may follow: the long form owner/handle (§8.6). A "#" after the
   // handle starts an agent instance's id (§6.17): the picker then offers
   // that agent's instances (the maintainer, tsk-bczgjkfpw1wg).
-  const TYPED = /(^|[^A-Za-z0-9_.@/+-])@([a-z0-9-]*(?:\/[a-z0-9-]*)?)(?:#([2-9a-hjkmnp-z]*))?$/;
+  const TYPED = new RegExp("(^|[^A-Za-z0-9_.@/+-])@([a-z0-9-]*(?:/[a-z0-9-]*)?)(?:#(" + ID_LETTERS + "*))?$");
   let serial = 0;
 
-  // The code in a text as §8.6 reads it: fenced blocks (a line starting
-  // with three or more backticks or tildes, to its closing fence or the
-  // end) and inline spans (a run of n backticks to the next run of exactly
-  // n). An unclosed run is plain text. Ranges are [start, end) in the
-  // text's UTF-16 indices, as a caret counts. The fence rule is the hub's
-  // (hub/src/maity_hub/mentions.py `_fenced`): a line that starts with the
-  // opening fence's character at least as many times closes it, whatever
-  // follows on that line (tsk-qd6wha3y97xt).
+  // A mention as hub/src/maity_hub/mentions.py scans one (§8.6): what may not stand right before
+  // its @, the run of [a-z0-9-] after it, an instance's #id right after the name, what may not
+  // stand right after it, the group words. Sticky, so a scan reads at an index without a slice.
+  const NOT_BEFORE = /[A-Za-z0-9_.@/+-]/;
+  const NOT_AFTER = /[A-Za-z0-9_]/;
+  const RUN = /[a-z0-9-]+/y;
+  const SUFFIX = new RegExp("#(" + ID_LETTERS + "{4,5})", "y");
+  const FENCE = /(`{3,}|~{3,})/y;
+  const GROUP_WORDS = ["all", "here", "everyone", "owner"];
+  const stick = (re, text, at) => { re.lastIndex = at; return re.exec(text); };
+
+  // The code in a text as the hub reads it for mentions (§8.6, mentions.py `code_ranges`): fenced
+  // blocks, from a line that starts with three or more backticks or tildes (no indent) to the
+  // next line that starts with the same character at least as often, whatever follows on it
+  // (tsk-qd6wha3y97xt), or the end; then, outside them, inline spans, a run of n backticks to
+  // the next run of exactly n, an unclosed run plain text. Lines end at "\n" alone, a "\r"
+  // before it is the line's. [start, end) in UTF-16 indices, as a caret counts, in order.
+  // One pass each (tsk-z35f1csb31jx): every run's closer is found from a table built once
+  // per stretch between blocks, where a search from each run grew with the square of the runs.
+  // js/markdown.js draws fences by CommonMark instead (context/rendering.md, 854c8122).
   function codeRanges(text) {
-    const ranges = [];
-    const plain = [];
-    let at = 0;
-    let fence = null;
-    let segment = 0;
-    text.split("\n").forEach((line, i, lines) => {
-      const end = at + line.length + (i < lines.length - 1 ? 1 : 0);
-      const run = /^(`{3,}|~{3,})/.exec(line);
-      if (fence) {
-        if (run && run[1][0] === fence.ch && run[1].length >= fence.n) { ranges.push([fence.start, end]); fence = null; segment = end; }
-      } else if (run) {
-        if (at > segment) plain.push([segment, at]);
-        fence = { ch: run[1][0], n: run[1].length, start: at };
+    const blocks = [];
+    let open = null;
+    for (let at = 0; at < text.length;) {
+      const nl = text.indexOf("\n", at);
+      const end = nl < 0 ? text.length : nl + 1;
+      const run = stick(FENCE, text, at);
+      if (!open) {
+        if (run) open = { ch: run[1][0], n: run[1].length, start: at };
+      } else if (run && run[1][0] === open.ch && run[1].length >= open.n) {
+        blocks.push([open.start, end]);
+        open = null;
       }
       at = end;
-    });
-    if (fence) ranges.push([fence.start, text.length]);
-    else if (text.length > segment) plain.push([segment, text.length]);
-    plain.forEach(([from, to]) => {
-      const part = text.slice(from, to);
-      const runs = [...part.matchAll(/`+/g)].map((m) => ({ i: m.index, n: m[0].length }));
-      for (let k = 0; k < runs.length; k += 1) {
-        const close = runs.findIndex((r, j) => j > k && r.n === runs[k].n);
-        if (close < 0) continue;
-        ranges.push([from + runs[k].i, from + runs[close].i + runs[close].n]);
-        k = close;
+    }
+    if (open) blocks.push([open.start, text.length]);
+    const ticks = [];
+    for (const m of text.matchAll(/`+/g)) ticks.push({ i: m.index, n: m[0].length });
+    const ranges = [];
+    let t = 0;
+    blocks.concat([null]).forEach((block) => {
+      const stop = block ? block[0] : text.length;
+      const runs = [];
+      for (; t < ticks.length && ticks[t].i < stop; t += 1) runs.push(ticks[t]);
+      // next[k]: the index of the next run as long as run k, -1 for none.
+      const next = new Array(runs.length);
+      const seen = new Map();
+      for (let k = runs.length - 1; k >= 0; k -= 1) {
+        next[k] = seen.has(runs[k].n) ? seen.get(runs[k].n) : -1;
+        seen.set(runs[k].n, k);
       }
+      for (let k = 0; k < runs.length;) {
+        if (next[k] < 0) { k += 1; continue; }
+        const close = runs[next[k]];
+        ranges.push([runs[k].i, close.i + close.n]);
+        k = next[k] + 1;
+      }
+      if (!block) return;
+      ranges.push(block);
+      while (t < ticks.length && ticks[t].i < block[1]) t += 1;
     });
     return ranges;
   }
   const inCode = (text, caret) => codeRanges(text).some(([a, b]) => caret > a && caret < b + 1 && caret <= b);
   M.mentionCode = codeRanges;
 
-  // The group word @all of a project group chat as the hub scans it (§8.6,
-  // hub/src/maity_hub/mentions.py `candidates`): one whole candidate, the
-  // run of [a-z0-9-] after the @ with a trailing "-" not part of it, no long
-  // form (@all/agent-b) and no instance (@all#wqe2), the usual boundaries,
-  // nothing inside code. Answers the UTF-16 index of each such @, in order.
-  function allAt(text) {
+  // A text with its code blanked: every character in a code range but a line end turned into a
+  // space, so every index stays where it was (§8.6).
+  M.mentionWithoutCode = function (text) {
+    let out = "";
+    let at = 0;
+    codeRanges(text).forEach(([a, b]) => {
+      out += text.slice(at, a) + text.slice(a, b).replace(/[^\n]/g, " ");
+      at = b;
+    });
+    return out + text.slice(at);
+  };
+
+  // Every mention the hub's `candidates` takes, before any member is looked up (§8.6): an @
+  // after a boundary, the whole run of [a-z0-9-] after it with a trailing "-" not part of it, or
+  // the global name owner/handle judged whole (a boundary missing after it makes it no mention,
+  // never a short one); an instance's #id right after the name when a boundary follows the id;
+  // a letter, digit or _ right after the mention makes it none. A group word (@all, @here,
+  // @everyone, @owner) or a selector (@role:…, @trust:…) is none either, except with `groups`
+  // a bare @all, which comes with group "all" (a project group chat, routes/events.py
+  // resolve(groups=True)). Nothing inside code. Each as { at, end, owner, handle, instance,
+  // group }: `at` the @'s UTF-16 index, `end` the mention's. The one scanner of the hints, the
+  // @all of a group chat and the fixture hub (js/api.js).
+  function candidates(text, groups) {
     const code = codeRanges(text);
     const found = [];
-    const word = /[A-Za-z0-9_]/;
+    let c = 0;
     for (let at = text.indexOf("@"); at >= 0; at = text.indexOf("@", at + 1)) {
-      if (at > 0 && /[A-Za-z0-9_.@/+-]/.test(text[at - 1])) continue;
-      const run = /^[a-z0-9-]+/.exec(text.slice(at + 1));
-      if (!run || run[0].replace(/-+$/, "") !== "all") continue;
-      const end = at + 1 + run[0].length;
-      const second = text[end] === "/" ? /^[a-z0-9-]+/.exec(text.slice(end + 1)) : null;
-      if (second && second[0].replace(/-+$/, "")) continue; // a long form
-      const after = at + 4;
-      const suffix = /^#[2-9a-hjkmnp-z]{4,5}/.exec(text.slice(after));
-      if (suffix && !word.test(text[after + suffix[0].length] || "")) continue; // an instance
-      if (word.test(text[after] || "")) continue;
-      if (code.some(([a, b]) => at >= a && at < b)) continue;
-      found.push(at);
+      if (at > 0 && NOT_BEFORE.test(text[at - 1])) continue;
+      const run = stick(RUN, text, at + 1);
+      if (!run) continue;
+      const runEnd = at + 1 + run[0].length;
+      let owner = null;
+      let handle = run[0].replace(/-+$/, "");
+      let end = at + 1 + handle.length;
+      const second = text[runEnd] === "/" ? stick(RUN, text, runEnd + 1) : null;
+      if (second && second[0].replace(/-+$/, "")) {
+        owner = run[0];
+        handle = second[0].replace(/-+$/, "");
+        end = runEnd + 1 + handle.length;
+      }
+      if (!handle) continue;
+      let instance = null;
+      const suffix = stick(SUFFIX, text, end);
+      if (suffix && !NOT_AFTER.test(text[end + suffix[0].length] || "")) {
+        instance = suffix[1];
+        end += suffix[0].length;
+      }
+      if (NOT_AFTER.test(text[end] || "")) continue;
+      let group = null;
+      if (owner === null && (GROUP_WORDS.includes(handle) || ((handle === "role" || handle === "trust") && text[end] === ":"))) {
+        if (!(groups && handle === "all" && instance === null)) continue;
+        group = "all";
+      }
+      while (c < code.length && code[c][1] <= at) c += 1;
+      if (c < code.length && code[c][0] <= at) continue;
+      found.push({ at, end, owner, handle, instance, group });
     }
     return found;
   }
-  M.mentionAll = allAt;
+  M.mentionCandidates = (text, groups) => candidates(String(text), !!groups);
+
+  // The mentions of a text for the chats' hints, `groups` as above: a project group chat reads
+  // with them on; a project message, which a direct chat's hint offers, and a cross chat
+  // (cross_chats.py candidates) with them off. Each as { text, owner, handle, instance, group },
+  // `text` as written without its @. A direct chat's hint takes the first, a group or cross
+  // chat's the short ones (tsk-vtgb0dxefkrn).
+  M.mentionsIn = (value, groups) => candidates(String(value), !!groups).map((x) => ({
+    text: (x.owner ? x.owner + "/" : "") + x.handle + (x.instance ? "#" + x.instance : ""),
+    owner: x.owner, handle: x.handle, instance: x.instance, group: x.group }));
+
+  // The UTF-16 index of each @all a project group chat takes as its group word (§8.6), in order.
+  M.mentionAll = (text) => candidates(String(text), true).filter((x) => x.group).map((x) => x.at);
 
   // Attaches the picker to a textarea; loadMembers() answers the project's
   // members once, when the first @ is typed. selfId is left out.

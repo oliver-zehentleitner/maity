@@ -154,11 +154,11 @@ window.Maity = window.Maity || {};
     const groupOk = !!M.groupChat && !M.trust.guest(ctx) && ctx.project.state !== "archived";
     return groupOk ? ctx.link("chat", "new") + "?with=" + encodeURIComponent(m.id) : null;
   }
-  const INSTANCE = /^[2-9a-hjkmnp-z]{4,5}$/; // an instance id (§6.17)
+  // An instance id (§6.17) as js/mentions.js writes its letters once; read when called, as that file loads after this one.
   function instanceOf(x) {
     const src = typeof x === "string" ? { instance: x } : x;
     const iid = src && src.instance;
-    return typeof iid === "string" && INSTANCE.test(iid) ? { id: iid, harness: src.harness, model: src.model } : null;
+    return typeof iid === "string" && M.mentionPattern.INSTANCE.test(iid) ? { id: iid, harness: src.harness, model: src.model } : null;
   }
   function instanceTitle(inst) {
     const said = [inst.harness, inst.model].filter((x) => typeof x === "string" && x);

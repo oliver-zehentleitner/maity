@@ -395,7 +395,7 @@ window.Maity = window.Maity || {};
       // words are off, as the hub reads a cross chat (cross_chats.py, candidates): @all stays text, no hint.
       hintMention = () => {
         const handles = new Set(view.participants.map((p) => p.handle));
-        const outside = parts.mentionsIn(text.value).filter((x) => !x.owner && !handles.has(x.handle)).map((x) => x.handle);
+        const outside = M.mentionsIn(text.value).filter((x) => !x.owner && !handles.has(x.handle)).map((x) => x.handle);
         clear(hint);
         hint.hidden = !outside.length;
         if (outside.length) append(hint, M.t("group.compose.outside", { handle: outside[0] }));

@@ -1445,17 +1445,32 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     ["~~~\n@a\n~~~ then\n@b", [[0, 16]]], ["`a\n```\nb\n```\nc`", [[3, 13]]], ["x\r\n~~~\r\n@a\r\n~~~\r\n@b", [[3, 17]]],
     ["`a`@b `c`", [[0, 3], [6, 9]]], ["@a`b` x", [[2, 5]]]];
   expect(!fenceWrong(crTable).length, "mentions: the code-range finder answers the hub's ranges for every case of the table " + JSON.stringify(fenceWrong(crTable)));
+  // In order, as the hub's sorted list; and the same table blanked: each range's characters but "\n" a space, every index kept.
+  const crOrder = crTable.filter(([t, want]) => CR(t) !== JSON.stringify(want)).map(([t]) => [t, CR(t)]);
+  expect(!crOrder.length, "mentions: the code ranges come in order " + JSON.stringify(crOrder));
+  const blanked = (t, ranges) => ranges.reduceRight((s, [a, b]) => s.slice(0, a) + s.slice(a, b).replace(/[^\n]/g, " ") + s.slice(b), t);
+  const woWrong = crTable.filter(([t, want]) => win.Maity.mentionWithoutCode(t) !== blanked(t, want)).map(([t]) => [t, win.Maity.mentionWithoutCode(t)]);
+  expect(!woWrong.length && win.Maity.mentionWithoutCode("x `@a` @b\n```\n@c\n```") === "x      @b\n   \n  \n   ",
+    "mentions: a text without its code keeps every index, code blanked to spaces, line ends kept " + JSON.stringify(woWrong));
+  // One pass (tsk-z35f1csb31jx): sixty thousand backtick runs after an unmatched double run, which a closer searched
+  // from the start for every run took seconds over, pair in well under a second.
+  const crMany = "x ``y " + "`a".repeat(60001);
+  const crStarted = Date.now();
+  const crManyRanges = win.Maity.mentionCode(crMany);
+  const crTook = Date.now() - crStarted;
+  expect(crManyRanges.length === 30000 && JSON.stringify(crManyRanges[0]) === "[6,9]" && JSON.stringify(crManyRanges[29999]) === "[120002,120005]" && crTook < 1000,
+    "mentions: many backtick runs pair in one pass " + JSON.stringify([crManyRanges.length, crManyRanges[29999], crTook]));
   // The mentions the chats' hints read (mentionsIn) over code, each case's handles what the hub's candidates answers.
   const miTable = [["", []], ["```\n@a\n```\n@b", ["b"]], ["```\r\n@a\r\n```\r\n`b` @c", ["c"]], ["\u{1F600} `x` @a", ["a"]],
     ["`@a` @b ``@c`` @d", ["b", "d"]], ["@a `x` @b\n```\n@c\n```\n@d `@e", ["a", "b", "d", "e"]], ["\u{1F600} `@a` @b", ["b"]],
     ["x\r\n~~~\r\n@a\r\n~~~\r\n@b", ["b"]], ["`a`@b `c`", ["b"]], ["@a`b` x", ["a"]]];
-  const miOf = (t) => win.Maity.chatParts.mentionsIn(t).map((x) => x.text);
+  const miOf = (t) => win.Maity.mentionsIn(t).map((x) => x.text);
   const miWrong = miTable.filter(([t, want]) => JSON.stringify(miOf(t)) !== JSON.stringify(want)).map(([t]) => [t, miOf(t)]);
   expect(!miWrong.length, "mentions: the chats' hints read the mentions outside code as the hub does " + JSON.stringify(miWrong));
-  // Today the hints' reader keeps a fence open past a closing line with text after it, and pairs a backtick before a
-  // fenced block with one after it; the hub does neither, so both texts hold a mention for it.
-  expect(JSON.stringify(miOf("~~~\nx\n~~~ then\n@agent-c")) === "[]" && JSON.stringify(miOf("`a\n```\nb\n```\n@x c`")) === "[]",
-    "mentions: the hints' reader keeps a fence open past a closing line with text, and pairs backticks across a fenced block "
+  // The hints' reader closes a fence on a closing line with text after it, and pairs no backtick before a fenced block
+  // with one after it, as the hub: both texts hold a mention (until tsk-z35f1csb31jx it read neither).
+  expect(JSON.stringify(miOf("~~~\nx\n~~~ then\n@agent-c")) === JSON.stringify(["agent-c"]) && JSON.stringify(miOf("`a\n```\nb\n```\n@x c`")) === JSON.stringify(["x"]),
+    "mentions: the hints' reader closes a fence on a closing line with text, and pairs no backticks across a fenced block, as the hub "
     + JSON.stringify([miOf("~~~\nx\n~~~ then\n@agent-c"), miOf("`a\n```\nb\n```\n@x c`")]));
   // The group word as the hub scans it, the cases of hub/tests/test_chat_at_all.py (§8.6, A3104).
   const allCases = [["@all release is tagged", [0]], ["ping @all.", [5]], ["(@all) and @all again", [1, 11]], ["@all-", [0]],
@@ -9046,9 +9061,10 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   expect(hintEl().hidden, "message: an @ inside a word gives no hint");
   chatText.value = "run `@agent-c` or\n```\n@agent-c\n```"; chatText.dispatch("input");
   expect(hintEl().hidden, "message: an @name in code gives no hint, as the hub skips code");
-  // A fence closed by a line with text after it: today the hint's reader keeps it open, so the @name after it gives no hint.
+  // A fence closed by a line with text after it, as the hub closes one: the @name after it is a mention (tsk-z35f1csb31jx).
   chatText.value = "~~~\nx\n~~~ then\nAsk @agent-c"; chatText.dispatch("input");
-  expect(hintEl().hidden, "message: after a fence closed by a line with text after it, no hint yet " + text(hintEl()));
+  expect(!hintEl().hidden && text(hintEl()).includes("In this chat @agent-c notifies nobody."),
+    "message: after a fence closed by a line with text after it, the hint names the @name " + text(hintEl()));
   chatText.value = ""; chatText.dispatch("input");
   // Opened from a chat with the @name in it.
   await go("#/maintainer/maity/message/" + encodeURIComponent("@agent-c"));
