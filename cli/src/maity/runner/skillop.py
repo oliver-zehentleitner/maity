@@ -220,7 +220,9 @@ def payload(copy: Path, key: str, parent: int | None = None) -> str:
                 raise ValueError
         except (ValueError, KeyError, TypeError):
             raise Mismatch(f"{copy / MANIFEST} is not a manifest the runner wrote") from None
+        _check_names(names)  # as `put` checks them, before any file is opened (tsk-6y750whjf96m)
         files: dict[str, str] = {}
+        total = 0
         for name in names:
             parts = PurePosixPath(name).parts
             parent = fd
@@ -229,15 +231,34 @@ def payload(copy: Path, key: str, parent: int | None = None) -> str:
                 for part in parts[:-1]:
                     parent = _dir_at(parent, part, copy / name)
                     opened.append(parent)
-                data = _read_at(parent, parts[-1], MAX_BYTES, copy / name, MAX_BYTES)
+                limit = MAX_BYTES + MANIFEST_MAX - total
+                data = _read_at(parent, parts[-1], limit, copy / name, MAX_BYTES)
             finally:
                 for held in opened:
                     os.close(held)
+            total += len(data)
             files[name] = base64.b64encode(data).decode("ascii")
     finally:
         os.close(fd)
     document = {"key": key, "manifest": base64.b64encode(raw).decode("ascii"), "files": files}
     return json.dumps(document)
+
+
+def _check_names(names: Sequence[str]) -> None:
+    """The file names of a manifest, as the runner writes them: at least one and no more than
+    the skill's files and plugin.json, each below `plugin/`, written plainly (no empty, `.` or
+    `..` part, not absolute, no NUL), none in a `.git` path; Mismatch otherwise. One check for
+    the document the runner sends (`payload`) and the one the agents' side takes (`_decoded`)."""
+    if not names:
+        raise Mismatch("the skill's payload holds no files")
+    if len(names) > MAX_FILES + 1:
+        raise Mismatch("the skill has too many files")
+    for name in sorted(names):
+        parts = PurePosixPath(name).parts
+        if ("\0" in name or len(parts) < 2 or parts[0] != PLUGIN
+                or name != PurePosixPath(*parts).as_posix()
+                or any(p in ("", ".", "..") or p.startswith(".git") for p in parts)):  # fmt: skip
+            raise Mismatch(f"the skill holds a path the runner does not write: {name[:200]}")
 
 
 def _decoded(document: Mapping[str, Any]) -> tuple[str, bytes, dict[str, Any], dict[str, bytes]]:
@@ -265,18 +286,10 @@ def _decoded(document: Mapping[str, Any]) -> tuple[str, bytes, dict[str, Any], d
         raise Mismatch("the skill's key is not the one of its source and commit")
     if set(named) != set(sent):
         raise Mismatch("the skill's payload does not hold exactly the files its manifest names")
-    if not named:
-        raise Mismatch("the skill's payload holds no files")
-    if len(named) > MAX_FILES + 1:
-        raise Mismatch("the skill has too many files")
+    _check_names([str(name) for name in named])
     files: dict[str, bytes] = {}
     total = 0
     for name, encoded in sorted(sent.items()):
-        parts = PurePosixPath(name).parts
-        if ("\0" in name or len(parts) < 2 or parts[0] != PLUGIN
-                or name != PurePosixPath(*parts).as_posix()
-                or any(p in ("", ".", "..") or p.startswith(".git") for p in parts)):  # fmt: skip
-            raise Mismatch(f"the skill holds a path the runner does not write: {name[:200]}")
         try:
             data = base64.b64decode(str(encoded), validate=True)
         except (ValueError, binascii.Error):

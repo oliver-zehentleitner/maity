@@ -604,6 +604,37 @@ def test_a_link_where_the_copies_are_kept_is_never_read_by_verify_check_or_gc(
     assert (tmp_path / "elsewhere" / KEY / skills.MANIFEST).is_file()
 
 
+@pytest.mark.parametrize("where", ["up", "absolute"])
+def test_a_document_holds_only_files_a_manifest_names_inside_the_copy(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, where: str
+) -> None:
+    # tsk-6y750whjf96m: the manifest's names are checked as `put` checks them on the agents'
+    # side (below plugin/, no `.`, `..` or empty part, not absolute) before any file is read, so
+    # a manifest that names a file beside the copy sends nothing of it.
+    root = runner_copy(tmp_path / "runner", tmp_path / "state")
+    copy = root.parent
+    outside = tmp_path / "outside.md"
+    outside.write_text(SENTINEL)
+    name = "../../../outside.md" if where == "up" else str(outside)
+    manifest = json.loads((copy / skills.MANIFEST).read_text())
+    manifest["files"][name] = skills._sha256(outside)
+    (copy / skills.MANIFEST).write_text(json.dumps(manifest))
+    real = skillop._read_at
+    read: list[str] = []
+
+    def reading(fd: int | None, at: str, *args: Any) -> bytes:
+        read.append(at)
+        return real(fd, at, *args)
+
+    monkeypatch.setattr(skillop, "_read_at", reading)
+    sends: list[Any] = [lambda: skillop.payload(copy, KEY), lambda: skills.payload(copy)]
+    for send in sends:
+        read.clear()
+        with pytest.raises(skillop.Mismatch, match="does not write") as caught:
+            send()
+        assert read == [skills.MANIFEST] and "sentinel" not in str(caught.value)
+
+
 def test_deliver_sends_nothing_when_the_copies_directory_turned_into_a_link(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
