@@ -350,15 +350,8 @@ def may_withdraw(conn: Connection, row: Any, mine: Membership) -> bool | None:
     return True if mine.principal_id in owners or mine.principal_id == row.to_human else None
 
 
-def _addressee_only(conn: Connection, request: Any, mine: Any) -> str | None:
-    return None
-
-
 proposals.register(
     KIND,
     settle,
-    proposals.Answerer(
-        refusal="only the human this consent is addressed to answers it",
-        predicate=_addressee_only,
-    ),
+    proposals.Answerer(refusal="only the human this consent is addressed to answers it"),
 )

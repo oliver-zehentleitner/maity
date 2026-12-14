@@ -681,16 +681,11 @@ def _view(conn: Connection, request: Any, proposal: dict[str, Any]) -> dict[str,
     }
 
 
-def _owner_only(conn: Connection, request: Any, mine: Any) -> str | None:
-    return None
-
-
 proposals.register(
     KIND,
     settle,
     proposals.Answerer(
         refusal="only the owner of the waiting agents answers this",
-        predicate=_owner_only,
         reply_required=True,
     ),
     view=_view,

@@ -367,7 +367,7 @@ def open_service(cfg: config.Config, runner_state: dict[str, Any]) -> Service:
                 log(f"target {target.name}: unreachable ({exc})")
     else:
         path = capabilities.agent_path(cfg, os.environ.get("PATH", ""))
-        as_user = supervisor.agents_user(cfg)
+        as_user = cfg.as_user()
         probes = {
             h.id: capabilities.probe(h, path, as_user, cfg.tools_dir)
             for h in cfg.harnesses.values()
@@ -395,7 +395,7 @@ def open_service(cfg: config.Config, runner_state: dict[str, Any]) -> Service:
             probes,
             service.advertised,
             capabilities.agent_path(cfg, os.environ.get("PATH", "")),
-            supervisor.agents_user(cfg),
+            cfg.as_user(),
             sessions_on=sup.sessions_on,
             advertise=sup.advertise_now,
             sandbox=sup.targets["local"].sandbox if "local" in sup.targets else {},

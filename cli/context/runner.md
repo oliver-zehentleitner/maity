@@ -10444,3 +10444,45 @@ next `open`, showed the hub `open` twice.
   `waiting`'s time, 30 s behind the `open` already read.
 - Starting without checking that the earlier file was removed (round 1):
   a start could read the prior run's file.
+
+## Who runs the agents' commands is one rule, `config.Local.as_user()`
+
+**Id:** 6b3888b8-27a4-41c6-b36f-91d87d424ee2
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-es92hh4pk6tc (the runner's repeated small helpers); pins in `cli/tests/test_runner_small_helpers.py` taken on the code before the change
+**Revisit when:** agents run as one OS user per agent, or `config.parse` starts to accept the `agent_user` layout without a user
+
+`config.Local.as_user()` answers who runs the agents' commands: the
+agents' user in the `agent_user` layout, the runner's own user otherwise.
+`Config.as_user()` asks it, and gives the runner's own user without a
+local backend. The supervisor, `serve`, `check`, the operator's commands,
+the local target and the advertised capabilities all read it there;
+`supervisor.agents_user`, `operate._as_user` and `check`'s own copy are
+gone. The `agent_user` layout with an empty user, which `parse` refuses
+and so only a `Local` built in code can have, is the runner's own user
+(`AsUser(None)`), as `check` read it; the other readers had named an
+empty user (`AsUser("")`), which ran directly all the same but advertised
+`runner_separate: true` with no user to be separate as.
+
+The same change drops the `is_dir()` guard before `state.load_state`:
+`load_state` already reads a missing file, a missing state directory
+and a file in the directory's place as empty. A state directory that is
+a dangling link, which the guard had read as no state, is now refused,
+as a link at the state directory that leads somewhere always was.
+
+**Reason:** the rule was written out four times with one condition and
+once with another; one place to read it keeps them from drifting again.
+The empty user goes to the runner's own user because that is what
+`AsUser` does with it anyway, and the advertisement should say so.
+
+**Rejected alternatives:**
+- Keeping `AsUser("")` for the empty user, as four of the five readers
+  had it: it differs from `AsUser(None)` only in what it advertises,
+  and there it claimed a separation that does not exist.
+- Keeping `supervisor.agents_user` as the shared function: the rule
+  belongs to the backend's configuration, which `check` reads without
+  a supervisor.
+- Keeping the `is_dir()` guard: it repeated what `load_state` does, and
+  read a dangling link as absence where `load_state` refuses links.

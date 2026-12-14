@@ -20,7 +20,7 @@ from . import capabilities, config
 from .asuser import SSH_UNREACHABLE, AsUser, Ssh, Unreachable, shell_join
 from .tmux import Tmux, attach_words
 
-LOGS = "logs"
+LOGS = "logs"  # the pane logs, under the agents' files directory
 AGENT_FILES = ".maity-runner"  # under the remote user's home on an ssh host
 # ssh's ControlPath must fit a Unix socket path on the runner's host: adapters.SOCKET_PATH_MAX.
 CONTROL_SUFFIX = 17  # `.` + 16 random characters: ssh binds the master's socket under this first
@@ -110,7 +110,7 @@ def local(
     """The `local` target of the local backend (both layouts); `backend` replaces its tmux
     server (tests, and `stop-all`'s own)."""
     assert cfg.local is not None  # noqa: S101 - config.parse guarantees it for kind = local
-    as_user = AsUser(cfg.local.agent_user if cfg.local.layout == "agent_user" else None)
+    as_user = cfg.local.as_user()
     path = capabilities.agent_path(cfg, os.environ.get("PATH", ""))
     tools = {h: capabilities.sandbox_available(cfg.harnesses[h], path, as_user, cfg.tools_dir)
              for h in cfg.harnesses}  # fmt: skip

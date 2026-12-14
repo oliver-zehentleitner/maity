@@ -22,7 +22,7 @@ from bisect import bisect_right
 from collections.abc import Iterable
 from typing import Any, NamedTuple
 
-from sqlalchemy import Connection, or_, select
+from sqlalchemy import Connection, Select, or_, select
 from sqlalchemy.orm import aliased
 
 from maity_hub import instances
@@ -189,10 +189,17 @@ def resolve(
     if not text:
         return []
     scanned = candidates(text, groups=groups)
-    everyone = [c for c in scanned if c.group is not None]
-    found = [c for c in scanned if c.group is None]
-    if not found:
-        return _capped([_group_entry(c, field) for c in everyone], field)
+    if all(c.group is not None for c in scanned):  # nothing names a member: no member read
+        return resolve_among(conn, scanned, [], field, None)
+    members, memberships = _project_members(conn, project_id, reader, among)
+    return resolve_among(conn, scanned, members, field, memberships or None)
+
+
+def _project_members(
+    conn: Connection, project_id: str, reader: Any, among: set[str] | None
+) -> tuple[list[Member], list[int]]:
+    """The project's active members a mention may name (`resolve`), and the membership rows of
+    the agents among them, where their instances are looked up."""
     visible = _visible_to(conn, project_id, reader)
     if visible is not None:
         among = visible if among is None else among & visible
@@ -221,47 +228,58 @@ def resolve(
     aliased = handle_book.aliases(
         conn, [r.agent_id or r.human_id for r in rows] + [r.owner_id for r in rows if r.owner_id]
     )
-    memberships: dict[str, int] = {}  # agent member id -> membership row id
-    members: list[_Candidate] = []
-    current_human: dict[str, str] = {}  # a human's current handle -> member id
+    memberships: list[int] = []  # the agents' membership rows
+    members: list[Member] = []
     for row in rows:
         member_id = row.agent_id or row.human_id
         if row.agent_id:
-            memberships[row.agent_id] = row.id
+            memberships.append(row.id)
             shown = global_name(row.owner_handle, row.agent_handle)
             owners = {row.owner_handle, *aliased[row.owner_id]}
             names = {row.agent_handle, *aliased[member_id]}
-            members.append(_Candidate(member_id, False, row.agent_handle, shown, names, owners))
+            members.append(Member(member_id, False, row.agent_handle, shown, names, owners))
         else:
-            current_human[row.human_handle] = member_id
             names = {row.human_handle, *aliased[member_id]}
             members.append(
-                _Candidate(member_id, True, row.human_handle, row.human_handle, names, set())
+                Member(member_id, True, row.human_handle, row.human_handle, names, set())
             )
+    return members, memberships
 
-    def matches(c: Any) -> list[tuple[str, bool, str]]:
-        """(member id, is human, shown name) of the members the candidate could mean."""
-        return [
-            (m.member_id, m.human, m.shown)
+
+def resolve_among(
+    conn: Connection,
+    scanned: list[Candidate],
+    members: list[Member],
+    field: str,
+    memberships: Iterable[int] | Select[Any] | None,
+) -> list[dict[str, Any]]:
+    """The mentions of one text field among `members`, whoever read them (a project's members,
+    a cross-project chat's participants), oldest offset first: §8.6's rule once, for every
+    text a mention is resolved in. `scanned` is what `candidates` found, `@all` entries
+    included. `memberships` are the membership ids (a list, or a select of them) where a named
+    instance must be one of the agent's, None for none; an instance mention of no such
+    membership stays text. `invalid` for a short handle more than one member answers to
+    (`ambiguous_mention`) and past the caps (`_capped`)."""
+    everyone = [c for c in scanned if c.group is not None]
+    found = [c for c in scanned if c.group is None]
+    current_human = {m.handle: m.member_id for m in members if m.human}  # current handles only
+    resolved: dict[tuple[str | None, str], Member | None] = {}
+    shared: dict[str, list[str]] = {}
+    for c in sorted(found, key=lambda c: c.handle):
+        could = [
+            m
             for m in members
             if c.handle in m.names and (c.owner is None or (not m.human and c.owner in m.owners))
         ]
-
-    resolved: dict[tuple[str | None, str], tuple[str, str] | None] = {}
-    shared: dict[str, list[str]] = {}
-    for c in sorted(found, key=lambda c: c.handle):
-        candidates_of = matches(c)
         # Several candidates are refused, unless exactly one is a human whose current handle
         # it is: then that human comes first (§8.6).
-        first = [m for m in candidates_of if m[1] and current_human.get(c.handle) == m[0]]
-        pick = candidates_of if len(candidates_of) <= 1 else (first if len(first) == 1 else None)
+        first = [m for m in could if m.human and current_human.get(c.handle) == m.member_id]
+        pick = could if len(could) <= 1 else (first if len(first) == 1 else None)
         if pick is None:
-            if c.owner is None:
-                shared[c.handle] = sorted(name for _, _, name in candidates_of)
-            else:
-                shared[f"{c.owner}/{c.handle}"] = sorted(name for _, _, name in candidates_of)
+            key = c.handle if c.owner is None else f"{c.owner}/{c.handle}"
+            shared[key] = sorted(m.shown for m in could)
             continue
-        resolved[(c.owner, c.handle)] = (pick[0][0], pick[0][2]) if pick else None
+        resolved[(c.owner, c.handle)] = pick[0] if pick else None
     if shared:
         raise ApiError(
             400,
@@ -269,25 +287,22 @@ def resolve(
             "a short handle names more than one member: use the global name",
             {"fields": {field: "ambiguous_mention"}, "mentions": shared},
         )
-    known = _known_instances(conn, memberships, {c.instance for c in found if c.instance})
-    handle_of = {m.member_id: m.handle for m in members}
+    known = known_instances(conn, memberships, {c.instance for c in found if c.instance})
     mentions = []
     for c in found:
-        named: tuple[str, str | None] | None = None
-        hit = resolved.get((c.owner, c.handle))
-        if hit is not None:
-            named = (
-                hit[0],
-                None if hit[0] in current_human.values() else hit[1],
-            )  # a human has no global name
-        if named is not None and c.instance is not None and (named[0], c.instance) not in known:
+        named = resolved.get((c.owner, c.handle))
+        if (
+            named is not None
+            and c.instance is not None
+            and (named.member_id, c.instance) not in known
+        ):
             named = None  # never an instance of that member: the whole text stays text
         if named is not None:
             mentions.append(
                 {
-                    "member_id": named[0],
-                    "handle": handle_of[named[0]],  # now, also where the text names an alias
-                    "name": named[1],
+                    "member_id": named.member_id,
+                    "handle": named.handle,  # now, also where the text names an alias
+                    "name": None if named.human else named.shown,  # a human has no global name
                     "instance": c.instance,  # null: the team (§8.6)
                     "group": None,
                     "field": field,
@@ -354,8 +369,8 @@ def _visible_to(conn: Connection, project_id: str, reader: Any) -> set[str] | No
     return {p.principal for p in shown.values() if p.shown} | {reader.principal_id}
 
 
-class _Candidate(NamedTuple):
-    """A member of the project a mention could mean (§8.6)."""
+class Member(NamedTuple):
+    """A member a mention could mean (§8.6), as `resolve_among` takes it."""
 
     member_id: str
     human: bool
@@ -365,17 +380,15 @@ class _Candidate(NamedTuple):
     owners: set[str]  # an agent's owner's handle and aliases: the first half of its long form
 
 
-def _known_instances(
-    conn: Connection, memberships: dict[str, int], wanted: set[str]
+def known_instances(
+    conn: Connection, memberships: Iterable[int] | Select[Any] | None, wanted: set[str]
 ) -> set[tuple[str, str]]:
-    """(member id, instance id) of the wanted ids that name an instance of these agent
-    members: one with a credential not revoked, or a replaced one, whose mention pings its
-    successor (§6.17, §8.2). A revoked instance nobody replaced is no instance here."""
-    if not wanted or not memberships:
+    """(agent id, instance id) of the wanted ids that name an instance of an agent through
+    one of these memberships: one attached with a credential not revoked, or a replaced one,
+    whose mention pings its successor (§6.17, §8.2). A revoked instance nobody replaced is no
+    instance here."""
+    if not wanted or memberships is None:
         return set()
-    from maity_hub import instances  # instances imports what this module's callers import
-
-    by_row = {row_id: member_id for member_id, row_id in memberships.items()}
     a = t.instance_attachment
     successor = aliased(t.credential)
     successor_in = aliased(a)
@@ -389,15 +402,18 @@ def _known_instances(
         .exists()
     )
     rows = conn.execute(
-        select(a.c.membership_id, t.credential.c.instance)
+        select(t.membership.c.agent_id, t.credential.c.instance)
         .select_from(instances.credential_join())
+        .join(t.membership, t.membership.c.id == a.c.membership_id)
         .where(
-            a.c.membership_id.in_(list(by_row)),
+            a.c.membership_id.in_(
+                memberships if isinstance(memberships, Select) else list(memberships)
+            ),
             t.credential.c.instance.in_(wanted),
             or_(instances.attached_now(), replaced),
         )
     )
-    return {(by_row[r.membership_id], r.instance) for r in rows}
+    return {(r.agent_id, r.instance) for r in rows}
 
 
 def tokens(
@@ -442,14 +458,15 @@ def members(mentions: list[dict[str, Any]]) -> list[str]:
 PINGS = Limiter(PINGS_PER_WINDOW, PING_WINDOW, name="mentions.PINGS")
 
 
-def charge(conn: Connection, membership_id: int, count: int) -> None:
-    """Count `count` pings of one write, or refuse the whole write with `rate_limited`
-    and the seconds until all of them fit. A write that does not commit (a retry, a
-    later error) gives them back."""
+def charge(conn: Connection, limiter: Limiter, key: str | int, count: int) -> None:
+    """Count `count` pings of one write against `key` (a membership's id on `PINGS`, a
+    cross-project chat's owner on its own limiter, §9.5), or refuse the whole write with
+    `rate_limited` and the seconds until all of them fit. A write that does not commit (a
+    retry, a later error) gives them back."""
     if count <= 0:
         return
-    key = str(membership_id)
-    wait, mark = PINGS.place(key, count)
+    name = str(key)
+    wait, mark = limiter.place(name, count)
     if wait:
         raise rate_limited(wait)
-    on_rollback(conn, lambda: PINGS.release(key, mark, count))
+    on_rollback(conn, lambda: limiter.release(name, mark, count))

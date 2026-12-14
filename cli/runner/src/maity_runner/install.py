@@ -41,6 +41,7 @@ from maity import hub, state
 from maity.stamp import stamp
 
 from . import config
+from .tomltext import toml_str as toml_str  # re-exported: `pair` and the tests take it here
 
 SERVICE = "maity-runner"
 USER = "maity-runner"
@@ -142,20 +143,6 @@ class Host:
 def _as_runner(host: Host, argv: Sequence[str]) -> list[str]:
     """`maity-runner argv` as the service user, with its own HOME."""
     return ["runuser", "-u", USER, "--", "env", f"HOME={HOME}", *host.runner(), *argv]
-
-
-def toml_str(text: str) -> str:
-    """A TOML basic string. Not `json.dumps`: it writes a character outside the BMP as a
-    surrogate pair, which TOML refuses. `runner pair`'s starter configuration takes it too."""
-    out = []
-    for ch in text:
-        if ch in ('"', "\\"):
-            out.append("\\" + ch)
-        elif ord(ch) < 0x20 or ord(ch) == 0x7F:
-            out.append(f"\\u{ord(ch):04x}")
-        else:
-            out.append(ch)
-    return '"' + "".join(out) + '"'
 
 
 def starter_config(url: str) -> str:
@@ -922,6 +909,15 @@ def _halt(args: argparse.Namespace, what: str) -> None:
 
 
 def _code(args: argparse.Namespace) -> str:
+    return pairing_code(
+        args, "the pairing code is empty (--code or --code-file; none is needed once paired)"
+    )
+
+
+def pairing_code(args: argparse.Namespace, empty: str) -> str:
+    """The code from `--code`, or from `--code-file` (stdin with `-`), stripped. Refused for a
+    file that cannot be read as UTF-8, and with `empty` for an empty code. `install` and `pair`
+    both read it here."""
     try:
         if args.code_file == "-":
             text = sys.stdin.read()
@@ -933,7 +929,5 @@ def _code(args: argparse.Namespace) -> str:
         raise Refused(f"--code-file {args.code_file}: cannot be read ({exc})") from None
     code = text.strip()
     if not code:
-        raise Refused(
-            "the pairing code is empty (--code or --code-file; none is needed once paired)"
-        )
+        raise Refused(empty)
     return code

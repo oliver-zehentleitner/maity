@@ -26,6 +26,9 @@ from maity.names import FULL_NAME as FULL_NAME
 from maity.names import SLUG as SLUG
 from maity.runner.restart import Restart as Restart
 
+from .asuser import REMOTE_PATH as REMOTE_PATH
+from .asuser import AsUser
+
 DEFAULT_PATH = Path("~/.config/maity-runner/runner.toml")
 # The configuration `maity-runner install` writes (install.CONFIG): named when the default is
 # missing, never read in its place.
@@ -125,6 +128,11 @@ class Local:
     # each one's hash-locked requirements/dev.txt (venvs.py; cli/context/runner.md).
     clone_venvs: tuple[str, ...] = ()
 
+    def as_user(self) -> AsUser:
+        """Who runs the agents' commands: their own user in the agent_user layout, else (and
+        for an empty user, which `parse` refuses) the runner's own user."""
+        return AsUser(self.agent_user if self.layout == "agent_user" and self.agent_user else None)
+
 
 @dataclass(frozen=True)
 class SshHost:
@@ -220,6 +228,11 @@ class Config:
     # The dev venvs the runner builds for its coders' clones (`clone_venvs`, venvs.py): beside
     # state_dir too, a session reads its own and writes nothing there.
     venvs_dir: Path = Path(DEFAULT_VENVS_DIR).expanduser()
+
+    def as_user(self) -> AsUser:
+        """Who runs the agents' commands on this machine (Local.as_user); the runner's own user
+        without a local backend."""
+        return self.local.as_user() if self.local is not None else AsUser()
 
 
 # --- reading ---------------------------------------------------------------------------------
@@ -771,7 +784,6 @@ HOST_ADDRESS = re.compile(
     r"^[A-Za-z0-9][A-Za-z0-9.:-]{0,252}$"
 )  # a name or an address, never an option
 REMOTE_USER = re.compile(r"^[a-z_][a-z0-9_-]{0,31}$")
-REMOTE_PATH = re.compile(r"^/[A-Za-z0-9._/-]*$")
 
 
 def _ssh(table: _Reader, problems: list[str]) -> Ssh:
