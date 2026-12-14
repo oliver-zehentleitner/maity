@@ -23930,6 +23930,28 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   win.Maity.api.get = sesGet;
   await go("#/account/security/sessions"); for (let k = 0; k < 6; k++) await tick();
   expect(main.querySelector(".address-change") && !sesBox().querySelector(".address-change-unread"), "sessions: read again, the held change is shown and the line is gone");
+  // When the alerts read fails first and the sessions read fails on a later tick, the section says the sessions reason,
+  // as it did when the sessions were read before the alerts, and neither failure is left unhandled.
+  const sesLateThrown = [];
+  const sesLateOnThrown = (err) => { sesLateThrown.push(String((err && err.message) || err)); };
+  process.on("unhandledRejection", sesLateOnThrown);
+  const sesLateStarted = new Set();
+  win.Maity.api.get = (p) => {
+    if (p === "/me/notifications?limit=0") { sesLateStarted.add("alerts"); return Promise.reject(new win.Maity.api.ApiError("alerts failed", 500, p, "unavailable", {})); }
+    if (p === "/auth/sessions?ended=true") {
+      sesLateStarted.add("sessions");
+      return new Promise((resolve, reject) => { setTimeout(() => reject(new win.Maity.api.ApiError("sessions failed", 503, p, "unavailable", {})), 60); });
+    }
+    return sesGet(p);
+  };
+  await go("#/account/security/sessions"); for (let k = 0; k < 12; k++) await tick();
+  await new Promise((r) => setTimeout(r, 0)); await tick();
+  process.removeListener("unhandledRejection", sesLateOnThrown);
+  const sesLateText = text(sesBox());
+  expect(sesLateStarted.has("alerts") && sesLateStarted.has("sessions") && sesLateText.includes("Could not read your sessions: sessions failed") && !sesLateText.includes("alerts failed"),
+    "sessions: alerts failing first and the sessions later, the sessions reason is shown " + JSON.stringify(sesLateText));
+  expect(sesLateThrown.length === 0, "sessions: neither failed read is left unhandled " + JSON.stringify(sesLateThrown));
+  win.Maity.api.get = sesGet;
   await go("#/account/security/sessions"); for (let k = 0; k < 6; k++) await tick();
   // This was me, from a confirmed older session: the mock confirms the sign-in.
   const sesPosts = [];

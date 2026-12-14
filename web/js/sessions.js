@@ -63,13 +63,20 @@ window.Maity = window.Maity || {};
   // apart: a failed read is kept as `settingsError`, so the held change is said to be unreadable
   // rather than left out (§2.6.3).
   async function load() {
+    // Started together. Each outcome is kept apart as soon as its read starts, so no read that fails
+    // while another is still pending is left unhandled, and the order they settle in does not decide
+    // which failure is said: as when the sessions were read first, a failed sessions read is said
+    // before a failed alerts read. A failed settings read is kept as `settingsError`.
+    const settled = (read) => read.then((value) => ({ value, error: null }), (error) => ({ value: null, error }));
     const [listed, alerts, settings] = await Promise.all([
-      M.api.get("/auth/sessions?ended=true"),
-      unreadAlerts(),
-      M.api.get("/me/notification-settings").then((answer) => ({ answer, error: null }), (error) => ({ answer: null, error })),
+      settled(M.api.get("/auth/sessions?ended=true")),
+      settled(unreadAlerts()),
+      settled(M.api.get("/me/notification-settings")),
     ]);
-    const sessions = listed.items;
-    return { sessions, alerts, settings: settings.answer, settingsError: settings.error, current: sessions.find((s) => s.current) || null };
+    if (listed.error) throw listed.error;
+    if (alerts.error) throw alerts.error;
+    const sessions = listed.value.items;
+    return { sessions, alerts: alerts.value, settings: settings.value, settingsError: settings.error, current: sessions.find((s) => s.current) || null };
   }
 
   // Times as instants, on the hub's clock (M.api.now carries its offset).
@@ -243,7 +250,7 @@ window.Maity = window.Maity || {};
   function addressChange(cur, sessions, settings, settingsError, act, stepSlot) {
     if (settingsError) {
       return h("p", { class: "send-status failed address-change-unread", role: "status" },
-        M.t("sessions.address.read_failed", { reason: settingsError.message }));
+        M.t("sessions.address.read_failed", { reason: (settingsError && settingsError.message) || String(settingsError) }));
     }
     const held = settings && settings.email && settings.email.address_change;
     if (!held) return null;

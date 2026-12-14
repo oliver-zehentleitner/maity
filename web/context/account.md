@@ -779,6 +779,8 @@ change is waiting, with the hub's reason. It is no button and no retry of
 its own: the next draw reads again, and shows the block if there is one.
 When the sessions or the alerts cannot be read, the section still says
 so as before and shows nothing else.
+When both of them fail, the sessions' reason is the one said, whichever
+of the two fails first.
 
 **Reason:** approving or rejecting a held change is a security decision
 (§2.6.3), and the section is the one place to make it. A failed read
@@ -791,6 +793,16 @@ reads do not depend on each other, so they run together; the settings
 read is the only one whose failure is kept apart, since the sessions and
 alerts are what the whole section stands on.
 
+Reading them together changed which failure a person sees when the
+sessions and the alerts both fail: a combined wait reports whichever
+fails first, and the serial reads had always read the sessions first, so
+their reason was the one said. Each outcome is now kept apart from the
+moment its read starts, and the sessions' failure is chosen before the
+alerts' is looked at, so the text a person sees does not depend on which
+answer arrives first. Keeping each outcome apart from the start also
+means a read that fails while another is still pending is never left
+without a handler.
+
 **Rejected alternatives:**
 - Keeping the block out on a failed read (the first version): the page
   said "none" where it meant "unknown".
@@ -799,6 +811,10 @@ alerts are what the whole section stands on.
   them most when something else is not answering.
 - A message in the status line at the bottom: it goes with the next
   action and is not where the block would have been.
+- Letting the first failure decide when the sessions and the alerts both
+  fail (the combined wait as first written): the order the hub answers in
+  is not something a person can see, and the same page could say a
+  different reason for the same two failures.
 - A retry on a timer or a button: the section already redraws after every
   action and each minute where it needs to; a second path to the same read
   adds a state to test for no gain.
