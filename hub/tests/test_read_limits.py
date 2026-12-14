@@ -28,22 +28,31 @@ from tests.test_runners import call, paired
 API = "/api/v1"
 PROJECT = "/projects/maintainer/maity"
 LOW = 60  # the lowest value the setting takes, so a test reaches it quickly
-# A window's start, after the process started: a signed call's timestamp is refused before
-# that (auth/caller.py `PROCESS_STARTED`), and the hub's clock is what the window counts in.
-BASE = float((int(time.time()) // 60 + 2) * 60)
+
+
+def window_start() -> float:
+    """A window's start for a test that freezes the hub's clock: the minute after next, counted
+    from now or from the process's start, whichever is later. A signed call's timestamp is
+    refused before the nonces were known (auth/caller.py `PROCESS_STARTED`; on PostgreSQL the
+    `nonce_epoch`, which conftest sets an hour back), and the hub's clock is what the window
+    counts in. Taken when the test runs, never at import: a slow shard ran a test 70 minutes
+    after collection, and a base taken then lay before the epoch."""
+    after = max(int(time.time()), auth_caller.PROCESS_STARTED)
+    return float((after // 60 + 2) * 60)
 
 
 class Moment:
-    """The hub's clock, at `BASE` plus the seconds a test moves it to."""
+    """The hub's clock, at the window's start plus the seconds a test moves it to."""
 
     def __init__(self) -> None:
-        self.at = BASE
+        self.base = window_start()
+        self.at = self.base
 
     def __call__(self) -> datetime:
         return datetime.fromtimestamp(self.at, UTC)
 
     def to(self, seconds: float) -> None:
-        self.at = BASE + seconds
+        self.at = self.base + seconds
 
 
 @pytest.fixture
@@ -176,12 +185,12 @@ def _at(seconds: float) -> datetime:
 
 
 def test_the_counter_lets_an_exact_fit_through_at_the_edge() -> None:
-    counter = read_limits.ReadCounter()
+    counter, base = read_limits.ReadCounter(), window_start()
     for n in range(LOW):
-        assert counter.take("k", LOW, set(), _at(BASE + 30)) == 0, n
+        assert counter.take("k", LOW, set(), _at(base + 30)) == 0, n
     for n in range(20):  # 20 s into the next window: 40 of the previous 60 still weigh
-        assert counter.take("k", LOW, set(), _at(BASE + 80)) == 0, n
-    assert counter.take("k", LOW, set(), _at(BASE + 80)) > 0
+        assert counter.take("k", LOW, set(), _at(base + 80)) == 0, n
+    assert counter.take("k", LOW, set(), _at(base + 80)) > 0
 
 
 def test_a_moment_is_counted_in_exact_ticks_also_past_2100() -> None:

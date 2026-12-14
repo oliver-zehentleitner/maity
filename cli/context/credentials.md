@@ -98,7 +98,7 @@ it inherits, which is why the list lives on the directory.
 **Type:** decision
 **Status:** active
 **Evidence:** inferred
-**Source:** card tsk-dv24gngs9qaa, PRs #1089 and #1097, their reviews and the lead's ruling on stdin; the Windows 11 machine test (tsk-mfsxyznpfzrj), fixed on card tsk-yetyn5sctbdc; `cli/src/maity/cli.py` `_utf8_streams`, `_stdin_text`, `_read_text_file`
+**Source:** card tsk-dv24gngs9qaa, PRs #1089 and #1097, their reviews and the lead's ruling on stdin; the Windows 11 machine test (tsk-mfsxyznpfzrj), fixed on card tsk-yetyn5sctbdc; `cli/src/maity/exitmap.py` `utf8_streams` (in `cli.py` as `_utf8_streams` until tsk-j7f8dfd7ehfw), `_stdin_text`, `_read_text_file`
 **Revisit when:** the oldest supported Python has UTF-8 mode on by default (PEP 686, 3.15)
 
 On Windows `main` sets stdin, stdout and stderr to UTF-8 before anything is read
@@ -132,7 +132,7 @@ is worse than a refusal, because nobody sees it until a human reads the message.
   would have to know.
 - `backslashreplace` on stdin: never stops, but sends `Gr\xfc\xdfe` to the hub.
 - Reading files as `utf-8-sig`: drops the mark from files only. Stdin would
-  need the stream reconfigured, which `_utf8_streams` does on Windows alone,
+  need the stream reconfigured, which `utf8_streams` does on Windows alone,
   so one `removeprefix` in both readers is the one rule for every platform.
 
 ## Another user's file is refused without a fix command, with the way out and who else reaches it
@@ -222,10 +222,15 @@ the state directory's entry.
 **Revisit when:** someone needs a native runner on Windows
 **See:** credentials.md — 116c5330-8dab-42ed-af06-74b6f02cee89 — as of 2026-11-03
 
-`maity runner` refuses on Windows and points to WSL. Every other command works
+`maity-runner` refuses on Windows and points to WSL. Every other command works
 there. `pwd` is imported inside each function that uses it (in
-`runner/config.py`, `runner/commands.py`, `runner/asuser.py` and
-`runner/install.py`), because `maity.cli` imports the runner's parser and every command would die on start.
+`maity_runner/config.py`, `maity_runner/asuser.py` and
+`maity_runner/install.py`, under `cli/runner/src/`), because
+`maity_runner.cli` imports them (`config` itself, the others through
+`commands`) to build its parser before it refuses, and would die on import
+instead of saying why. `maity.cli` imports no part of
+the `maity_runner` package; the agents' side it keeps,
+`maity/runner/internal.py`, imports `pwd` inside its function the same way.
 
 **Reason:** the runner needs more than `pwd`, `fcntl` and `killpg`: `tmux` for
 the agents' sessions, `systemd` for the service, OS users for the separation.
@@ -854,7 +859,7 @@ the call, and once it returns with nothing left no address is tried.
 **See:** https://github.com/oliver-zehentleitner/maity — a749f1eb-f54f-4549-8113-2abee4e2d666 — as of 2026-10-22
 **Revisit when:** a deployment needs its join host more than one level below the public host
 
-`maity join` and `maity runner pair` keep the `Maity-Hub` header only
+`maity join` and `maity-runner pair` keep the `Maity-Hub` header only
 when its host equals the join or pair URL's host, or is that host minus
 its first label and still contains a dot (`join.maity.team` →
 `maity.team`). Grandparents and a single-label parent (`team`) are refused.

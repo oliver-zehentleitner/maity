@@ -644,7 +644,7 @@ def launch(ctx: Context) -> Launch:
     # clone's real .git: a `.git/commondir` the agent writes from the sandbox redirects
     # nothing. The agent can unset it for its own commands, which stay in the sandbox.
     env = {
-        "MAITY_PLACEMENT": ctx.placement["id"],
+        clonecheck.PLACEMENT_ENV: ctx.placement["id"],
         # The agent's `maity resume` sends it, and the hub answers a supervised session
         # (§15.11): no `maity wait`, a narrower wake set. Only where the loop wakes the
         # harness: an interactive session told not to wait would miss every later event.
@@ -1242,7 +1242,7 @@ def codex_home(ctx: Context) -> Path:
     home (bwrap mounts over it), and then Codex runs no command at all, so `maity resume`
     never starts (card tsk-hv7jbgy75zjt). Without a scratch (no workspaces root to carve, or
     one that could not be made) it stays in the runner's directory as before, where the
-    sandbox hides it; `maity runner check` verifies from the local configuration that Codex is
+    sandbox hides it; `maity-runner check` verifies from the local configuration that Codex is
     given a scratch and the workspaces root is outside the state directory, but does not catch
     a runtime fall-back to no scratch."""
     return codex_home_of(ctx.scratch, ctx.agent_dir)
@@ -1311,7 +1311,7 @@ def codex_config(ctx: Context) -> str:
         # restart reads. Read also keeps the home reachable (not hidden), so the helper stays
         # readable and runnable. The same single source builds the launch env's CODEX_HOME, so
         # the two never drift. Omitted when there is no scratch to carve: CODEX_HOME then stays
-        # in the runner's directory, which this profile hides, and `maity runner check` verifies
+        # in the runner's directory, which this profile hides, and `maity-runner check` verifies
         # the configuration before a placement starts (Codex is given a scratch, the workspaces
         # root is outside the state directory), though a runtime fall-back to no scratch is
         # beyond what it catches.
@@ -1459,7 +1459,7 @@ def _opencode(ctx: Context, env: dict[str, str]) -> Launch:
     # .opencode/ directories bring agents, commands and plugins.
     env = {**env, "OPENCODE_DISABLE_PROJECT_CONFIG": "1", "OPENCODE_CONFIG": str(path)}
     prompt = START_PROMPT + _sandbox_prompt(ctx)
-    # The flags here are the ones `maity runner check` probes for (capabilities.OPENCODE_FLAGS).
+    # The flags here are the ones `maity-runner check` probes for (capabilities.OPENCODE_FLAGS).
     if ctx.placement.get("mode") == "interactive":
         # `--standalone`: without it 2.3's TUI attaches to the user's shared background service
         # (`opencode serve --service`), which has its own configuration, so neither
@@ -1515,7 +1515,7 @@ AGY_COMMAND_LEFT_OUT = "agy does not match a command grant the way Claude Code d
 @dataclass(frozen=True)
 class AgyGrants:
     """The command grants mapped for agy: every one is left out with why. agy gets no
-    `command(...)` allow from them; `maity runner check` names those it leaves out."""
+    `command(...)` allow from them; `maity-runner check` names those it leaves out."""
 
     left_out: tuple[tuple[str, str], ...] = ()
 
@@ -1531,7 +1531,7 @@ def agy_grants(rules: Sequence[str]) -> AgyGrants:
     """agy reads the invoked command from a line, stepping over a leading environment
     assignment or command wrapper, before it compares any `command(...)` rule, so a rule
     cannot say what Claude Code's grant says. Neither an exact entry (`a b`) nor a ` *` prefix
-    entry (`a b *`) is given to agy: each is left out, named by `maity runner check`, and runs
+    entry (`a b *`) is given to agy: each is left out, named by `maity-runner check`, and runs
     in agy's sandbox like every unlisted command. An entry with another `*` (`a *.py`,
     `npm run test:*`) is left out without a word, since a rule word is matched on its own, so
     no rule says what it says. agy therefore gets no `command(...)` allow from a grant's
@@ -1560,7 +1560,7 @@ def antigravity_settings(ctx: Context) -> dict[str, Any]:
     skill; no `write_file` allow.
     A grant's `allow` command list is not given to agy (agy_grants):
     agy does not match a `command(...)` rule the way Claude Code does, so each such entry is
-    left out and runs in agy's sandbox, named by `maity runner check`.
+    left out and runs in agy's sandbox, named by `maity-runner check`.
 
     Denied: the clone's credential (`.git/maity`), writing what makes git run something
     (GIT_PROTECTED), the other clones' credentials, the runner's private paths and writing the

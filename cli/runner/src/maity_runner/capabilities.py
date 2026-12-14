@@ -295,7 +295,7 @@ def unchecked_warning(
     harness: config.Harness, version: str | None, tools_dir: Path | None
 ) -> str | None:
     """`unchecked` with the way back, for a version above the checked one under
-    `track = "checked"`; the one text `maity runner check`, an ssh host's check and the
+    `track = "checked"`; the one text `maity-runner check`, an ssh host's check and the
     runner's start log give. `tools_dir` is None where the runner manages no tool (an ssh
     host): there the way back is to install the checked version by hand."""
     warning = unchecked(harness.id, version, harness.track)
@@ -622,7 +622,7 @@ def apparmor_profiles(as_user: AsUser = RUNNER) -> tuple[set[str], bool] | None:
 # The flags the opencode adapter passes (adapters._opencode), by the command that must take
 # them: the TUI (no subcommand) for an interactive placement, `run` for a supervised one.
 # OpenCode 2.3 dropped `--model` from the TUI, and every interactive start exited on it; its
-# `run` has no `--dir` (tsk-daa6e0gfncg0). `maity runner check` reads each command's `--help`
+# `run` has no `--dir` (tsk-daa6e0gfncg0). `maity-runner check` reads each command's `--help`
 # for these, so the next such change shows before a start (cli/context/runner.md, the opencode
 # model fail-closed).
 OPENCODE_FLAGS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
@@ -634,7 +634,7 @@ OPENCODE_FLAGS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
 def opencode_missing_flags(
     binary: str, path: str, modes: tuple[str, ...], as_user: AsUser = RUNNER
 ) -> dict[str, tuple[str, ...] | None]:
-    """A diagnostic for `maity runner check`: per mode of `modes`, the OPENCODE_FLAGS its
+    """A diagnostic for `maity-runner check`: per mode of `modes`, the OPENCODE_FLAGS its
     command's `--help` does not name, as the agents' user; None where the help could not be
     read (a failed or timed-out call). It starts no session and needs no sign-in."""
     missing: dict[str, tuple[str, ...] | None] = {}
@@ -664,7 +664,7 @@ def opencode_missing_flags(
 # every capability to what bwrap starts: the nested step then fails ("write /proc/self/setgroups
 # ... caller must provide CAP_SYS_ADMIN") and so does every sandboxed command, a subagent's
 # included, while the session itself starts. Checking bwrap and socat alone says nothing about
-# it, so `maity runner check` starts the same nesting once (cli/context/runner.md).
+# it, so `maity-runner check` starts the same nesting once (cli/context/runner.md).
 CLAUDE_NESTED_USERNS = ("--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc",
                         "--unshare-user", "--unshare-pid", "--")  # fmt: skip
 # The refusal itself: unshare could create the inner namespace but not map the user in it.
@@ -684,7 +684,7 @@ class NestedUserns:
 
 
 def claude_nested_userns(path: str, as_user: AsUser = RUNNER) -> NestedUserns:
-    """A diagnostic for `maity runner check`, Linux only: whether a user namespace with the
+    """A diagnostic for `maity-runner check`, Linux only: whether a user namespace with the
     user mapped starts inside bubblewrap, as the agents' user, with their PATH and every
     command by its absolute path. It never changes a capability."""
     found = {name: which(name, path, as_user) for name in ("bwrap", "unshare", "true")}
@@ -828,7 +828,7 @@ def claude_seccomp_line(found: ClaudeSeccomp) -> str:
 
 
 # The static preflight above sees what the host gives the seccomp step, not whether Claude Code
-# hands its built-in helper in. `maity runner check` (never a placement start: it spends one
+# hands its built-in helper in. `maity-runner check` (never a placement start: it spends one
 # small prompt on the agents' Claude login) therefore runs the installed Claude Code once
 # headless, with the sandbox on as a placement has it (socket blocking on, no
 # allowAllUnixSockets) and the sandbox runtime's debug log on, and reads its standard error
@@ -858,7 +858,7 @@ class SocketProbe:
 
 
 def claude_socket_probe(binary: str, path: str, as_user: AsUser = RUNNER) -> SocketProbe:
-    """One headless Claude Code run as the agents' user, Linux only, for `maity runner check`:
+    """One headless Claude Code run as the agents' user, Linux only, for `maity-runner check`:
     whether its sandbox applies the seccomp filter that blocks Unix sockets. Never at a start."""
     argv = [binary, "--setting-sources", "user",
             "--settings", json.dumps(SOCKET_PROBE_SETTINGS, separators=(",", ":")),

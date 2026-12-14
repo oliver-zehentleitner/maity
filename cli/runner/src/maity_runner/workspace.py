@@ -40,7 +40,6 @@ from maity.runner.folder import Folder as Folder
 from maity.runner.folder import Refused as Refused
 from maity.runner.folder import listed as listed
 from maity.runner.scratchop import SCRATCH as SCRATCH  # defined there: it runs with `-I`
-from maity.runner.scratchop import SCRATCH_ID as SCRATCH_ID
 from maity.runner.scratchop import TMP_LEAF as TMP_LEAF
 from maity.runner.scratchop import TOKEN as TOKEN
 
@@ -172,7 +171,7 @@ def scratch_of(
     which a host whose `maity` has no holder op keeps, and which is still measured and removed
     where a placement made it. Not resolved: what is there is the agents' to write, and the
     runner reaches it only from the root down (scratchop)."""
-    if not (TOKEN.fullmatch(project) and SCRATCH_ID.fullmatch(placement_id)):
+    if not (TOKEN.fullmatch(project) and clonecheck.PLACEMENT_ID.fullmatch(placement_id)):
         raise Refused("workspace_in_use", "workspace_unrecorded")
     base = agents_root(root, host)
     if former:

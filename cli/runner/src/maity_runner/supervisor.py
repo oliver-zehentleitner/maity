@@ -127,7 +127,7 @@ REPLY_WITHIN_MINUTES = 10
 TYPED_TRIES, TYPED_PAUSE = 10, 0.2  # up to 2 s for the nudge's line to show in the pane
 NUDGE_CAP = 3  # nudges answered in a row without a `maity wait`: the next quiet spell ends it
 NUDGE_LINE = (
-    "maity runner: you have not been listening for a while: no `maity wait` ran and nothing "
+    "maity-runner: you have not been listening for a while: no `maity wait` ran and nothing "
     "changed on this screen. Run `maity resume` if you lost track, then go back to your wait "
     "loop."
 )
@@ -156,7 +156,6 @@ CAUSE_WORDS = {
 }
 LIMIT_BACKOFF = 15 * 60.0  # reset_unknown: 15 min, doubling ...
 LIMIT_BACKOFF_MAX = 2 * 3600.0  # ... up to 2 h
-PLACEMENT_ID = clonecheck.PLACEMENT_ID  # one pattern, beside clonecheck.placement_id
 HARNESS_ID = re.compile(r"^[a-z0-9-]{1,40}$")
 
 
@@ -168,7 +167,7 @@ def valid(p: Any) -> bool:
     generation = p.get("generation")
     return (
         isinstance(p.get("id"), str)
-        and PLACEMENT_ID.fullmatch(p["id"]) is not None
+        and clonecheck.PLACEMENT_ID.fullmatch(p["id"]) is not None
         and isinstance(p.get("project"), str)
         and workspace.FULL_NAME.fullmatch(p["project"]) is not None
         and isinstance(p.get("project_id"), str)
@@ -358,7 +357,7 @@ class Record:
     nudges: int = 0  # nudges answered since a `maity wait` was last seen
     unsent: bool = False  # the nudge's line is typed but did not show yet: Enter waits for it
     left_typed: bool = False  # a dropped nudge's line may still sit in the input: not again
-    # The sizes of its clone and its scratch as last measured (§15.5), for `maity runner
+    # The sizes of its clone and its scratch as last measured (§15.5), for `maity-runner
     # status`; None until measured or where there is none.
     clone_bytes: int | None = None
     scratch_bytes: int | None = None
@@ -1198,7 +1197,8 @@ class Supervisor:
         good = [
             p for p in placements
             if isinstance(p, dict) and isinstance(p.get("id"), str)
-            and PLACEMENT_ID.fullmatch(p["id"]) is not None and p.get("active") is False
+            and clonecheck.PLACEMENT_ID.fullmatch(p["id"]) is not None
+            and p.get("active") is False
             and isinstance(p.get("project_id"), str)
             and workspace.TOKEN.fullmatch(p["project_id"]) is not None
         ]  # fmt: skip
@@ -1567,7 +1567,7 @@ class Supervisor:
         """The closed placement's test cluster password file removed from the holder on
         `target` (its name only, never through a link); False when it could not be, so the
         sweep tries again. The password itself is never logged."""
-        if not workspace.SCRATCH_ID.fullmatch(p["id"]):
+        if not clonecheck.PLACEMENT_ID.fullmatch(p["id"]):
             return True
         root = workspace.agents_root(target.workspaces, target.host)
         leaf = root / scratchop.PG_HOLDER / p["id"]
@@ -1586,7 +1586,7 @@ class Supervisor:
 
     def _measure(self, desired: list[dict[str, Any]], now: float) -> None:
         """The sizes of each placement's clone and scratch on its target, at most every
-        SIZE_EVERY after a success, or SIZE_RETRY after a failure, for `maity runner
+        SIZE_EVERY after a success, or SIZE_RETRY after a failure, for `maity-runner
         status` (§15.5); never sent to the hub. A failed measure does not set sized_at
         and does not clear the last good size. A scratch that is missing is not a failed
         measure, only one that could not be measured is (scratch.Measured)."""
@@ -1829,7 +1829,7 @@ class Supervisor:
             return 0
         if self.cfg.limits.require_local_approval and pid not in approved(self.cfg.state_dir):
             Supervisor._wait_after_exit(rec)
-            rec.enter(now, "pending", "awaiting_operator")  # §7.1: `maity runner approve`
+            rec.enter(now, "pending", "awaiting_operator")  # §7.1: `maity-runner approve`
             return 0
         # A restart at retry_at takes the slot it kept: it never waits for capacity (§15.7).
         own = rec.state == "rate_limited"
@@ -3820,7 +3820,7 @@ def local_backend(cfg: config.Config) -> Tmux:
 
 
 def approved(state_dir: Path) -> dict[str, Any]:
-    """Placements the operator approved on this host (`maity runner approve`)."""
+    """Placements the operator approved on this host (`maity-runner approve`)."""
     return state.load_state(state_dir, name=APPROVED_FILE) if state_dir.is_dir() else {}
 
 

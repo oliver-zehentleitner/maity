@@ -101,7 +101,7 @@ class ToolState:
     failed: list[str] = field(default_factory=list)
     # The version a cap (`track = "checked"`) held the last check at, when the vendor's newest
     # (`latest`) was later; None otherwise. Local only (the keeper's log), never sent to the
-    # hub: `latest` keeps its meaning there (§15.16). `maity runner tools` and its rollback
+    # hub: `latest` keeps its meaning there (§15.16). `maity-runner tools` and its rollback
     # work it out again from the active `track` (`hold`), so a switch counts at once.
     held: str | None = None
 
@@ -111,7 +111,7 @@ LOCK_FILE = "lock"
 
 
 class Busy(Exception):
-    """Another process (the runner's install, or `maity runner tools rollback`) holds the
+    """Another process (the runner's install, or `maity-runner tools rollback`) holds the
     tool's lock."""
 
 

@@ -32,6 +32,7 @@ collect_ignore = (
         "test_gitignore_placeholders.py",
         "test_health_activity.py",
         "test_operate.py",
+        "test_procstat.py",
         "test_python_tools.py",
         "test_runner.py",
         "test_runner_install.py",

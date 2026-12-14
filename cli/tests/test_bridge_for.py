@@ -24,10 +24,12 @@ SERVED = {
 
 
 def test_the_for_line_comes_after_the_on_request_line_before_the_body_hash() -> None:
-    both = sign.canonical_string("get", "/api/v1/x", "", "17", "n", b"", "req-1", "agt-s")
+    both = sign.canonical_string(
+        "get", "/api/v1/x", "", "17", "n", b"", on_request="req-1", for_member="agt-s"
+    )
     lines = both.split("\n")
     assert lines[6:8] == ["req-1", "for:agt-s"] and len(lines) == 9
-    alone = sign.canonical_string("get", "/api/v1/x", "", "17", "n", b"", None, "agt-s")
+    alone = sign.canonical_string("get", "/api/v1/x", "", "17", "n", b"", for_member="agt-s")
     assert alone.split("\n")[6] == "for:agt-s"
     plain = sign.canonical_string("get", "/api/v1/x", "", "17", "n", b"")
     assert len(plain.split("\n")) == 7
