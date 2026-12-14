@@ -575,6 +575,83 @@ def test_the_summary_quotes_values_in_full_until_the_cap_and_the_go_applies_them
     assert _row(migrated, lent).reports_to == sibling.membership_id
 
 
+def _attachment(engine: Engine, membership_id: int, **values: Any) -> None:
+    with engine.begin() as conn:
+        conn.execute(
+            update(t.instance_attachment)
+            .where(t.instance_attachment.c.membership_id == membership_id)
+            .values(**values)
+        )
+
+
+def test_the_summary_names_each_current_value_as_the_member_and_its_instance_have_it(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine
+) -> None:
+    """The current side of each summary line: a plain field, the policy with its defaults,
+    the member's pause, one instance's pause and one instance's rest."""
+    friend = flow.human(make_client, migrated, "friend")
+    lent = factory.agent(migrated, _project(migrated), friend.id)
+    with migrated.begin() as conn:
+        conn.execute(
+            update(t.membership)
+            .where(t.membership.c.id == lent.membership_id)
+            .values(paused_reason="quota", paused_since=clock.now(), paused_by=friend.id)
+        )
+    fields = put(
+        owner,
+        lent.agent_id,
+        role="reviewer",
+        availability_policy={"grace_minutes": 30},
+        paused={"reason": "later"},
+    )
+    assert fields.status_code == 202, fields.text
+    lines = fields.json()["summary"].splitlines()[1:-1]
+    assert lines == [
+        "- role: coder → reviewer",
+        "- paused: quota → later",
+        '- availability_policy: {"grace_minutes":15,"on_unavailable":"wait","substitutes":[]}'
+        ' → {"grace_minutes":30,"on_unavailable":"wait","substitutes":[]}',
+    ]
+    _attachment(migrated, lent.membership_id, paused_reason="held", paused_since=clock.now())
+    one = put(owner, lent.agent_id, paused=None, instance=lent.instance)
+    assert one.status_code == 202, one.text
+    assert one.json()["summary"].splitlines()[1:-1] == ["- paused: held → null"]
+    rest = put(owner, lent.agent_id, dormant=True, instance=lent.instance)
+    assert rest.status_code == 202, rest.text
+    assert rest.json()["summary"].splitlines()[1:-1] == [
+        f"- dormant (instance {lent.instance}): awake → dormant"
+    ]
+    _attachment(migrated, lent.membership_id, dormant_since=clock.now())
+    wake = put(owner, lent.agent_id, dormant=False, instance=lent.instance)
+    assert wake.status_code == 202, wake.text
+    assert wake.json()["summary"].splitlines()[1:-1] == [
+        f"- dormant (instance {lent.instance}): dormant → awake"
+    ]
+
+
+def test_a_go_on_the_rest_of_an_instance_revoked_meanwhile_changes_nothing(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine
+) -> None:
+    friend = flow.human(make_client, migrated, "friend")
+    lent = factory.agent(migrated, _project(migrated), friend.id)
+    asked = put(owner, lent.agent_id, dormant=True, instance=lent.instance)
+    assert asked.status_code == 202, asked.text
+    with migrated.begin() as conn:
+        conn.execute(
+            update(t.credential)
+            .where(t.credential.c.id == lent.credential_id)
+            .values(revoked_at=clock.now())
+        )
+    assert answer(friend, asked.json()["id"], "go").status_code == 200
+    with migrated.connect() as conn:
+        rested = conn.execute(
+            select(t.instance_attachment.c.dormant_since).where(
+                t.instance_attachment.c.membership_id == lent.membership_id
+            )
+        ).scalar_one()
+    assert rested is None
+
+
 def test_a_bad_number_token_or_a_lone_surrogate_is_refused_before_a_request_is_filed(
     owner: flow.Human, make_client: ClientFactory, migrated: Engine
 ) -> None:
