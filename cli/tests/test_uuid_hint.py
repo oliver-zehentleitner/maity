@@ -157,14 +157,14 @@ def test_the_hint_is_one_line_that_names_maity_uuid_and_its_count() -> None:
     ["maity uuid; uuidgen", "uuidgen > maity.txt; maity uuid", "TZ=UTC maity uuid | uuidgen"],
 )
 def test_a_line_refused_for_its_maity_call_keeps_that_reason(command: str) -> None:
-    reason = plaincall.refusal(bash(command), granted=frozenset())
+    reason = plaincall.refusal(bash(command), hint=True)
     assert reason is not None and reason != plaincall.UUID_HINT
 
 
 def test_a_line_the_split_does_not_read_is_no_uuid_command() -> None:
     """Such a line keeps the reason it had (the hook does not read it to the end)."""
-    assert not plaincall.uuid_command("uuidgen 'x", frozenset())
-    assert plaincall.refusal(bash("uuidgen 'x"), granted=frozenset()) == plaincall.RUNNER_REFUSED
+    assert not plaincall.uuid_command("uuidgen 'x")
+    assert plaincall.refusal(bash("uuidgen 'x"), hint=True) == plaincall.RUNNER_REFUSED
 
 
 LONG_LINES = [
@@ -184,7 +184,7 @@ def test_the_hint_reads_a_long_line_in_linear_time(line: str) -> None:
     """Every command's words are read once: a long line of commands, options or assignments
     takes well under a second (a whole-line scan per command was quadratic)."""
     start = time.monotonic()
-    plaincall.uuid_command(line, frozenset({"make"}))
+    plaincall.uuid_command(line)
     assert time.monotonic() - start < 1.0
 
 
@@ -194,101 +194,95 @@ def test_the_runner_passes_each_program_the_grant_allows_once() -> None:
 
 
 @pytest.mark.parametrize(
-    "args",
+    "allow",
     [
-        ["--granted", "make"],  # without --uuid-hint
-        ["--uuid-hint", "--granted"],
-        ["--uuid-hint", "--granted", "Make"],
-        ["--uuid-hint", "--granted", "a b"],
-        ["--uuid-hint", "--granted", ""],
-        ["--uuid-hint", "--granted", "a/b"],
-        ["--uuid-hint", "--granted", "make", "--granted", "\N{LATIN SMALL LETTER E WITH ACUTE}"],
+        ("uuidgen",),
+        ("uuidgen -r",),
+        ("/usr/bin/uuidgen",),
+        ("UUIDGEN.EXE",),
+        ("uuidgen.sh",),  # unsure whether it is the program: no hint
+        ("cat *",),
+        ("/bin/cat README.md",),
+        ("head -n 1 *",),
+        ("tail *",),
+        ("make test", "Tail.cmd *"),
     ],
 )
-def test_a_hint_argument_the_hook_cannot_read_turns_the_hint_off_and_refuses_nothing(
-    args: list[str], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    """Without the hint the hook answers as before it, so nothing is let through that was
-    refused, and no call is refused for an argument the runner should not have passed."""
-    assert plaincall._options(args) == (None, None)
-    assert run_hook(args, "uuidgen", monkeypatch, capsys) == (0, "")
-    assert run_hook(args, "ls", monkeypatch, capsys) == (0, "")
-    assert run_hook(args, "maity a | x", monkeypatch, capsys) == (2, plaincall.REFUSED + "\n")
-
-
-@pytest.mark.parametrize("args", [["--uuid-hint", "--clone"], ["--uuid-hint", "--other", "x"]])
-def test_other_arguments_the_hook_cannot_read_still_refuse_every_call(
-    args: list[str], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    """The python_tools arguments keep their rule (test_python_tools.py)."""
-    with pytest.raises(ValueError):
-        plaincall._options(args)
-    assert run_hook(args, "ls", monkeypatch, capsys) == (2, plaincall.FAILED + "\n")
-
-
-# Program names a grant accepts (config.plain_command): long, upper case, digits, dots, plus,
-# underscores, hyphens, a path, a Windows extension.
-ODD_PROGRAMS = [
-    "A" * 300,
-    "b" * 129,
-    "Py3.12-Tool_X+",
-    "./bin/run.sh",
-    "/opt/x/BIN/Mk.EXE",
-    "-dash",
-    "0",
-    "a.b.c",
-    "c++",
-]
-
-
-@pytest.mark.parametrize("program", ODD_PROGRAMS)
-def test_every_program_name_the_grant_accepts_reaches_the_hook_and_is_read(
+def test_no_hint_when_the_grant_may_allow_one_of_its_programs(
     tmp_path: Path,
-    program: str,
+    allow: tuple[str, ...],
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    grant = config.RepositoryGrant(allow=(f"{program} --flag", "make test"))
-    assert config.plain_command(f"{program} --flag")
-    ctx = context(tmp_path, sandbox=True, grant=grant)
-    args = hook_args(adapters.claude_settings(ctx))
-    names = config.allowed_programs(grant)
-    assert args == ["--uuid-hint", *[w for n in names for w in ("--granted", n)]]
-    assert all(plaincall.GRANTED_NAME.fullmatch(name) for name in names)
-    assert plaincall._options(args) == (None, frozenset(names))
-    assert run_hook(args, "uuidgen", monkeypatch, capsys) == (2, plaincall.UUID_HINT + "\n")
-    assert run_hook(args, f"{program} -c 'uuid'; uuidgen", monkeypatch, capsys) == (0, "")
-
-
-def test_every_name_allowed_programs_can_give_is_in_the_hooks_grammar() -> None:
-    """config.allowed_programs gives the last path part of `_PROGRAM`, lowercased, so every
-    character it can hold is one GRANTED_NAME takes."""
-    alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_./+-"
-    for c in alphabet:
-        for word in (c, f"x{c}y", f"{c}{c}"):
-            grant = config.RepositoryGrant(allow=(word,))
-            for name in config.allowed_programs(grant):
-                assert plaincall.GRANTED_NAME.fullmatch(name), (word, name)
-
-
-def test_a_name_outside_the_hooks_grammar_turns_the_hint_off_at_the_runner(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Never reached with config.allowed_programs as it is; held so that a later change to
-    either grammar leaves out the hint, not a granted program."""
-    monkeypatch.setattr(config, "allowed_programs", lambda grant: ("make", "Bad Name"))
-    args = hook_args(adapters.claude_settings(context(tmp_path, sandbox=True)))
+    """The runner leaves `--uuid-hint` off, so the hook answers as before the hint."""
+    grant = config.RepositoryGrant(allow=allow)
+    assert not adapters.uuid_hint(grant)
+    args = hook_args(adapters.claude_settings(context(tmp_path, sandbox=True, grant=grant)))
     assert args == []
+    for command in UUID_COMMANDS:
+        assert run_hook(args, command, monkeypatch, capsys) == (0, "")
 
 
-def test_the_hint_arguments_and_the_python_tools_arguments_read_together() -> None:
-    tools, granted = plaincall._options(
-        ["--uuid-hint", "--granted", "make", "--clone", "/c", "--python-tools", "tools"]
+@pytest.mark.parametrize(
+    "allow",
+    [
+        (),
+        ("make test",),
+        ("python3 *", "node *", "od *", "catalog *", "uuidgenx", "headless *", "tailwind *"),
+    ],
+)
+def test_the_hint_when_the_grant_allows_none_of_its_programs(
+    tmp_path: Path, allow: tuple[str, ...]
+) -> None:
+    grant = config.RepositoryGrant(allow=allow)
+    assert adapters.uuid_hint(grant)
+    args = hook_args(adapters.claude_settings(context(tmp_path, sandbox=True, grant=grant)))
+    assert args == ["--uuid-hint"]
+
+
+def test_a_long_grant_adds_nothing_to_the_hooks_command_line_but_the_flag(
+    tmp_path: Path,
+) -> None:
+    """The hook's command line does not grow with the grant: a grant of many long programs
+    gives the same one flag as an empty one."""
+    allow = tuple(f"{'p' * 200}{k} --x" for k in range(2000))
+    grant = config.RepositoryGrant(allow=allow)
+    big = adapters.claude_settings(context(tmp_path / "big", sandbox=True, grant=grant))
+    empty = adapters.claude_settings(
+        context(tmp_path / "empty", sandbox=True, grant=config.RepositoryGrant())
     )
-    assert granted == frozenset({"make"})
-    assert tools == plaincall.PythonTools(clone=Path("/c"), dirs=("tools",))
-    assert plaincall._options([]) == (None, None)
-    assert plaincall._options(["--uuid-hint"]) == (None, frozenset())
+    assert hook_args(big) == hook_args(empty) == ["--uuid-hint"]
+
+
+def test_the_hooks_options_read_as_before_with_and_without_the_flag() -> None:
+    tools = ["--clone", "/c", "--python-tools", "tools", "--writable", "/w"]
+    expected = plaincall.PythonTools(clone=Path("/c"), dirs=("tools",), writable=(Path("/w"),))
+    assert plaincall._options(tools) == (expected, False)
+    assert plaincall._options(["--uuid-hint", *tools]) == (expected, True)
+    assert plaincall._options([*tools, "--uuid-hint"]) == (expected, True)
+    assert plaincall._options([]) == (None, False)
+    assert plaincall._options(["--uuid-hint"]) == (None, True)
+
+
+def test_without_the_flag_the_hook_answers_as_before_the_hint(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    for command in UUID_COMMANDS + NOT_UUID_COMMANDS:
+        assert run_hook([], command, monkeypatch, capsys) == (0, "")
+    assert run_hook([], "maity a | x", monkeypatch, capsys) == (2, plaincall.REFUSED + "\n")
+
+
+@pytest.mark.parametrize(
+    "args", [["--uuid-hint", "--clone"], ["--uuid-hint", "--other", "x"], ["--granted", "x"]]
+)
+def test_other_arguments_the_hook_cannot_read_still_refuse_every_call(
+    args: list[str], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The python_tools arguments keep their rule (test_python_tools.py); the runner passes no
+    other argument (`--granted` is none any more)."""
+    with pytest.raises(ValueError):
+        plaincall._options(args)
+    assert run_hook(args, "ls", monkeypatch, capsys) == (2, plaincall.FAILED + "\n")
 
 
 @pytest.mark.parametrize("command", NOT_UUID_COMMANDS)

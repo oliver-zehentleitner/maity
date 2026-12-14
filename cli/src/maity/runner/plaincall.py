@@ -44,11 +44,11 @@ With a repository grant's `python_tools` (the runner passes `--clone`, `--python
 `python3 <dir>/<name>.py` and plain arguments from the clone's root, the script reached
 through no link, and `python3` outside every path the session may write (`python_tool`).
 
-With `--uuid-hint` (the runner passes it with `--granted` for each program the grant allows),
-`uuidgen` or a `cat`, `head` or `tail` of the kernel's uuid file, which the permission rules
-refuse anyway, is refused with one line that names `maity uuid` (`uuid_command`,
-`UUID_HINT`); a line with a program the grant allows, or with a redirection, a heredoc or a
-`#`, is left to the rules as before.
+With `--uuid-hint` (the runner passes it only when its grant allows none of `uuidgen`, `cat`,
+`head` and `tail`), `uuidgen` or a `cat`, `head` or `tail` of the kernel's uuid file, which the
+permission rules refuse anyway, is refused with one line that names `maity uuid`
+(`uuid_command`, `UUID_HINT`); a line with a redirection, a heredoc or a `#` is left to the
+rules as before. Without it the hook answers as before the hint.
 
 It reads Claude Code's PreToolUse input on stdin and refuses with exit 2 and the reason on
 stderr. Input it cannot read is refused too, and so is a call the hook fails on, arguments it
@@ -1426,10 +1426,9 @@ _ANY_ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\+?=")
 # a redirection (whose target is no command) or a heredoc (whose body is no command), and a
 # comment. A line that holds one, quoted or not, gets no hint (`uuid_command`).
 _NO_HINT = frozenset("<>#")
-# Every program name the grant can name, as the runner passes it with `--granted`: the one
-# grammar of both ends. config.allowed_programs gives the names (`_PROGRAM` of config.py with
-# its last path part taken, lowercased), and the runner passes them only when each matches this.
-GRANTED_NAME = re.compile(r"[a-z0-9_.+-]+")
+# The programs of the two forms: the runner passes `--uuid-hint` only when its grant allows
+# none of them (adapters.claude_settings), so the hook needs no list of what is granted.
+UUID_PROGRAMS = frozenset(("uuidgen", *_UUID_FILE_READERS))
 
 
 def _program(word: str) -> str:
@@ -1459,25 +1458,19 @@ def _runs_uuid(name: str, rest: list[str]) -> bool:
     return name == "uuidgen" or (name in _UUID_FILE_READERS and _UUID_FILE in rest)
 
 
-def uuid_command(command: str, granted: frozenset[str]) -> bool:
+def uuid_command(command: str) -> bool:
     """Whether the line runs `uuidgen` (by any path), or `cat`, `head` or `tail` of the
     kernel's uuid file, as the program of one of its simple commands (`_simple_commands`,
     `_runs_uuid`), so a line that only mentions one (`git grep uuidgen`) is not one. Never for a
-    line in which any word names a program the grant allows (`granted`): that rule decides, as
-    before. Never for a line that holds a redirection, a heredoc or a `#` (`_NO_HINT`), nor for
-    one the split does not read. A hook that misreads a line refuses a call, so each doubt
-    reads as no UUID command, and other UUID sources (python, node, /dev/urandom) are not
-    looked for (cli/context/runner.md). Each word is read once: linear in the line."""
+    line that holds a redirection, a heredoc or a `#` (`_NO_HINT`), nor for one the split does
+    not read. A hook that misreads a line refuses a call, so each doubt reads as no UUID
+    command, and other UUID sources (python, node, /dev/urandom) are not looked for
+    (cli/context/runner.md). Each word is read once: linear in the line."""
     if any(c in _NO_HINT for c in command):
         return False
     try:
         commands = _simple_commands(command)
     except _Unreadable:
-        return False
-    # Each word by its program name, also without a last `.…` (the grant drops a Windows
-    # extension, config._program_name): a granted program counts however it is spelled.
-    names = {_program(word) for simple in commands for word in simple}
-    if any(n in granted or n.rsplit(".", 1)[0] in granted for n in names):
         return False
     return any(_runs_uuid(_program(program), rest) for program, *rest in commands)
 
@@ -1595,16 +1588,14 @@ def python_tool(command: str, cwd: object, tools: PythonTools) -> str | None:
     return None
 
 
-def refusal(
-    payload: object, tools: PythonTools | None = None, granted: frozenset[str] | None = None
-) -> str | None:
+def refusal(payload: object, tools: PythonTools | None = None, hint: bool = False) -> str | None:
     """The reason to refuse the tool call in Claude Code's PreToolUse input, or None. A line
     that names `maity` and holds a control character or a space the shell does not split at
     (`odd_spacing`) is refused when nothing else refuses it, so a line refused before keeps
     its reason. With `tools`, a line that could match a `python_tools` rule is held to its
-    exact form as well (`python_tool`). With `granted` (the programs the grant allows), a
-    usual UUID command that nothing else refuses is refused with the way that works here
-    (`uuid_command`, `UUID_HINT`)."""
+    exact form as well (`python_tool`). With `hint`, a UUID command of the two forms that
+    nothing else refuses is refused with the way that works here (`uuid_command`,
+    `UUID_HINT`)."""
     if not isinstance(payload, dict):
         return "the hook's input is not a JSON object"
     tool_input = payload.get("tool_input")
@@ -1623,35 +1614,16 @@ def refusal(
             reason = ODD_REFUSED
         elif _placement(command) != "held":  # a plain maity call runs no python3
             reason = python_tool(command, payload.get("cwd"), tools)
-    if reason is None and granted is not None and uuid_command(command, granted):
+    if reason is None and hint and uuid_command(command):
         reason = UUID_HINT
     return reason
 
 
-def _options(args: Sequence[str]) -> tuple[PythonTools | None, frozenset[str] | None]:
-    """The runner's arguments: `--uuid-hint`, with `--granted <program>` for each program the
-    grant allows (repeatable, config.allowed_programs, `GRANTED_NAME`), then those of `_tools`.
-    The programs are None without `--uuid-hint`, and also when a `--granted` has no value or one
-    that is no program name: the hook then answers no UUID command, as before the hint, and
-    decides every other call as before. A hint argument it cannot read never refuses a call:
-    without the hint nothing is refused that was not refused before. `_tools` still raises
-    for its own arguments."""
-    rest: list[str] = []
-    granted: list[str] = []
-    hint, readable = False, True
-    words = list(args)
-    while words:
-        flag = words.pop(0)
-        if flag == "--uuid-hint":
-            hint = True
-        elif flag == "--granted":
-            value = words.pop(0) if words else ""
-            readable = readable and GRANTED_NAME.fullmatch(value) is not None
-            granted.append(value)
-        else:
-            rest += [flag, *words[:1]]
-            words = words[1:]
-    return _tools(rest), frozenset(granted) if hint and readable else None
+def _options(args: Sequence[str]) -> tuple[PythonTools | None, bool]:
+    """The runner's arguments: whether it passed `--uuid-hint`, a flag that takes no value, and
+    the others read by `_tools` as before. No value of those can be `--uuid-hint`: they are
+    absolute paths and plain relative directories."""
+    return _tools([a for a in args if a != "--uuid-hint"]), "--uuid-hint" in args
 
 
 def _tools(args: Sequence[str]) -> PythonTools | None:
@@ -1708,12 +1680,12 @@ def main(args: Sequence[str] | None = None) -> int:
     while it reads the input or decides refuses the call, whatever it is, and so does a
     reason it cannot print."""
     try:
-        tools, granted = _options(sys.argv[1:] if args is None else args)
+        tools, hint = _options(sys.argv[1:] if args is None else args)
         try:
             payload = json.loads(sys.stdin.buffer.read())
         except (ValueError, OSError, RecursionError):
             payload = None
-        reason = refusal(payload, tools, granted)
+        reason = refusal(payload, tools, hint)
     except BaseException:  # noqa: BLE001 - a call the hook fails on is refused, not let through
         reason = FAILED
     if reason is None:

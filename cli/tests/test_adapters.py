@@ -517,8 +517,8 @@ def test_under_the_sandbox_every_tool_call_passes_the_plain_call_hook(tmp_path: 
     # The runner's own interpreter and module, isolated from the session's environment.
     module = [sys.executable, "-I", "-m", "maity.runner.plaincall"]
     # A hook that cannot start or fails refuses the call on any version, not only with onFailure.
-    # The UUID hint, with the programs the grant allows (plaincall.uuid_command).
-    hint = ["--uuid-hint", "--granted", "make"]
+    # The UUID hint: the grant (`make test`) allows none of its programs (adapters.uuid_hint).
+    hint = ["--uuid-hint"]
     assert shlex.split(hook["command"]) == [*module, *hint, "||", "exit", "2"]
     assert "args" not in hook  # shell form: also runs on a version without exec form
     remote = Ssh(name="b", address="b.lan", login="m", known_hosts=tmp_path / "k")
