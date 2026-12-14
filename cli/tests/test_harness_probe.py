@@ -301,6 +301,22 @@ def test_which_as_the_agents_user_that_sudo_refuses_is_none(
     assert capabilities.which("tool-a", "/usr/bin", AsUser("agents")) is None
 
 
+FAILED_ROWS = subprocess.CompletedProcess([], 1, "tool-a\t/opt/bin/tool-a\n", "sh: broken\n")
+
+
+def test_a_lookup_that_exits_non_zero_reads_its_rows(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Today a lookup that exits non-zero (not ssh's 255) still reads the rows it printed, as
+    the agents' user and on an ssh host. Pinned so a change is seen."""
+    monkeypatch.setattr(AsUser, "run", lambda self, *a, **kw: FAILED_ROWS)
+    monkeypatch.setattr(Ssh, "run", lambda self, *a, **kw: FAILED_ROWS)
+    agents, host = AsUser("agents"), Ssh(name="h")
+    assert capabilities.which_paths(agents, ["tool-a"], "/usr/bin") == {"tool-a": "/opt/bin/tool-a"}
+    assert capabilities.which_paths(host, ["tool-a"], "/usr/bin") == {"tool-a": "/opt/bin/tool-a"}
+    assert capabilities.which("tool-a", "/usr/bin", agents) == "/opt/bin/tool-a"
+    probes, _, _ = remote(cast(Host, host), {"tool-a": harness("tool-a")}, "/usr/bin")
+    assert probes["tool-a"].path == "/opt/bin/tool-a"
+
+
 def test_which_with_an_ssh_host_looks_here(bin_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Today `which` asks the agents' user's name, which an ssh host has none of: it looks on the
     runner's own machine. Kept as it is, pinned so a change is seen."""
