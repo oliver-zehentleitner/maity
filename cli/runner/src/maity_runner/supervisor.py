@@ -1223,8 +1223,6 @@ class Supervisor:
     # --- persistence -----------------------------------------------------------------------
 
     def load(self) -> None:
-        if not self.cfg.state_dir.is_dir():
-            return
         for pid, data in state.load_state(self.cfg.state_dir, name=ACTUAL_FILE).items():
             if isinstance(data, dict):
                 known = {k: v for k, v in data.items() if k in Record.__dataclass_fields__}
