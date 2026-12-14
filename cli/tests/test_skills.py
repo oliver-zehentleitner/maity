@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import stat
 import subprocess
 import threading
@@ -261,7 +262,7 @@ def test_an_unrecorded_copy_a_running_session_may_read_is_not_replaced(
     busy = {"b" * 40, copy.name} if in_use == "named" else None
     with pytest.raises(skills.Unavailable, match="not replaced: a running session may be reading"):
         skills.ensure(tmp_path / "skills", tmp_path / "fresh", SOURCE, commit, busy)
-    assert [Path(d).name for _, d in calls] == [copy.name]  # the first put only, refused
+    assert calls == []  # nothing renamed onto it or aside
     assert _snapshot(copy) == before
     assert not (tmp_path / "fresh" / skills.ANCHORS).exists()
     assert sorted(p.name for p in copy.parent.iterdir()) == [copy.name]
@@ -272,20 +273,31 @@ def test_an_unrecorded_copy_a_running_session_may_read_is_not_replaced(
 
 
 def _fail_rename(
-    monkeypatch: pytest.MonkeyPatch, when: Callable[[Path, Path], bool]
+    monkeypatch: pytest.MonkeyPatch, when: Callable[[str, str], bool]
 ) -> list[tuple[str, str]]:
-    """os.rename raising PermissionError for the call `when(src, dst)` picks; the calls made."""
+    """os.rename raising PermissionError for the call `when(src, dst)` picks (the names in the
+    skills directory, as `ensure` renames them through its descriptor); the calls made."""
     real = os.rename
     calls: list[tuple[str, str]] = []
 
-    def rename(src: str | os.PathLike[str], dst: str | os.PathLike[str]) -> None:
+    def rename(
+        src: str | os.PathLike[str],
+        dst: str | os.PathLike[str],
+        *,
+        src_dir_fd: int | None = None,
+        dst_dir_fd: int | None = None,
+    ) -> None:
         calls.append((os.fspath(src), os.fspath(dst)))
-        if when(Path(src), Path(dst)):
+        if when(os.fspath(src), os.fspath(dst)):
             raise PermissionError(13, "in use", os.fspath(src))
-        real(src, dst)
+        real(src, dst, src_dir_fd=src_dir_fd, dst_dir_fd=dst_dir_fd)
 
     monkeypatch.setattr(os, "rename", rename)
     return calls
+
+
+def _staged(name: str) -> bool:
+    return name.startswith(".fetch-") and not name.endswith("-aside")
 
 
 def test_a_swap_whose_second_rename_fails_puts_the_old_copy_back(
@@ -296,10 +308,12 @@ def test_a_swap_whose_second_rename_fails_puts_the_old_copy_back(
     commit = _git(local, "rev-parse", "HEAD")
     copy = _older_copy(tmp_path / "skills", tmp_path / "state", commit, monkeypatch)
     before = _snapshot(copy)
-    calls = _fail_rename(monkeypatch, lambda s, d: s.name == "copy" and not d.exists())
+    calls = _fail_rename(monkeypatch, lambda s, d: _staged(s) and d == copy.name)
     with pytest.raises(skills.Unavailable, match="cannot put the skill's new copy"):
         skills.ensure(tmp_path / "skills", tmp_path / "fresh", SOURCE, commit, in_use=())
-    assert [Path(d).name for _, d in calls] == [copy.name, "aside", copy.name, copy.name]
+    (aside, first), (stage, second), (back, third) = calls  # aside, the failed one, put back
+    assert (aside, first.endswith("-aside")) == (copy.name, True)
+    assert (_staged(stage), second, back, third) == (True, copy.name, first, copy.name)
     assert _snapshot(copy) == before
     assert not (tmp_path / "fresh" / skills.ANCHORS).exists()
     assert sorted(p.name for p in copy.parent.iterdir()) == [copy.name]
@@ -313,7 +327,7 @@ def test_a_copy_that_cannot_be_set_aside_stays_and_is_unavailable(
     commit = _git(local, "rev-parse", "HEAD")
     copy = _older_copy(tmp_path / "skills", tmp_path / "state", commit, monkeypatch)
     before = _snapshot(copy)
-    _fail_rename(monkeypatch, lambda s, d: d.name == "aside")
+    _fail_rename(monkeypatch, lambda s, d: d.endswith("-aside"))
     with pytest.raises(skills.Unavailable, match="cannot set the skill's old copy .* aside"):
         skills.ensure(tmp_path / "skills", tmp_path / "fresh", SOURCE, commit, in_use=())
     assert _snapshot(copy) == before
@@ -392,11 +406,106 @@ def test_two_starts_at_once_swap_an_unrecorded_copy_once(
     for thread in threads:
         thread.join()
     assert found == [copy / skills.PLUGIN] * 2
-    assert sum(1 for _, d in calls if Path(d).name == "aside") == 1
+    assert sum(1 for _, d in calls if d.endswith("-aside")) == 1
     digest = skills.verify(copy, SOURCE, commit)
     name = skills.key(SOURCE, commit)
     assert json.loads((tmp_path / "fresh" / skills.ANCHORS).read_text()) == {name: digest}
     assert sorted(p.name for p in copy.parent.iterdir()) == [name]
+
+
+def _no_fetch(monkeypatch: pytest.MonkeyPatch) -> None:
+    def refuse(*_: object) -> None:
+        raise AssertionError("fetched")
+
+    monkeypatch.setattr(skills, "_fetch", refuse)
+
+
+@pytest.mark.parametrize("damage", ["emptied", "no manifest", "rewritten"])
+def test_a_recorded_copy_that_fails_its_record_is_refused_at_once_and_left(
+    tmp_path: Path, local: Path, monkeypatch: pytest.MonkeyPatch, damage: str
+) -> None:
+    # The review of #2669: a recorded copy, even an empty directory or one without its
+    # manifest, is refused without a fetch and never renamed over.
+    commit = _git(local, "rev-parse", "HEAD")
+    root = skills.ensure(tmp_path / "skills", tmp_path / "state", SOURCE, commit)
+    copy = root.parent
+    if damage == "emptied":
+        shutil.rmtree(copy)
+        copy.mkdir()
+    elif damage == "no manifest":
+        (copy / skills.MANIFEST).unlink()
+    else:
+        meta = root / ".claude-plugin" / "plugin.json"
+        os.chmod(meta, 0o644)
+        meta.write_text("{}\n")
+        manifest = json.loads((copy / skills.MANIFEST).read_text())
+        manifest["files"]["plugin/.claude-plugin/plugin.json"] = skills._sha256(meta)
+        os.chmod(copy / skills.MANIFEST, 0o644)
+        (copy / skills.MANIFEST).write_text(json.dumps(manifest))
+    before = _snapshot(copy)
+    _no_fetch(monkeypatch)
+    calls = _fail_rename(monkeypatch, lambda s, d: False)
+    with pytest.raises(skills.Unavailable):
+        skills.ensure(tmp_path / "skills", tmp_path / "state", SOURCE, commit, in_use=())
+    assert calls == [] and _snapshot(copy) == before
+
+
+@pytest.mark.parametrize("in_use", ["named", None])
+def test_an_empty_unrecorded_copy_in_use_is_not_renamed_over(
+    tmp_path: Path, local: Path, monkeypatch: pytest.MonkeyPatch, in_use: str | None
+) -> None:
+    # A rename onto an empty directory succeeds on POSIX: an empty copy a running session may
+    # be reading stays as it is; one nothing holds is replaced.
+    commit = _git(local, "rev-parse", "HEAD")
+    name = skills.key(SOURCE, commit)
+    copy = tmp_path / "skills" / skills.NAME / name
+    copy.mkdir(parents=True)
+    inode = copy.stat().st_ino
+    calls = _fail_rename(monkeypatch, lambda s, d: False)
+    with pytest.raises(skills.Unavailable, match="not replaced: a running session"):
+        skills.ensure(tmp_path / "skills", tmp_path / "state", SOURCE, commit,
+                      {name} if in_use else None)  # fmt: skip
+    assert calls == [] and copy.stat().st_ino == inode and list(copy.iterdir()) == []
+    assert not (tmp_path / "state" / skills.ANCHORS).exists()
+    root = skills.ensure(tmp_path / "skills", tmp_path / "state", SOURCE, commit, in_use=())
+    assert (root / "skills" / skills.NAME / "SKILL.md").is_file()
+
+
+def _tree(top: Path) -> dict[str, bytes | None]:
+    return {
+        p.relative_to(top).as_posix(): (p.read_bytes() if p.is_file() else None)
+        for p in sorted(top.rglob("*"))
+    }
+
+
+@pytest.mark.parametrize("recorded", [False, True])
+def test_a_link_where_the_copies_are_kept_is_refused_and_nothing_behind_it_changes(
+    tmp_path: Path, local: Path, recorded: bool
+) -> None:
+    # The review of #2669: `<skills_dir>/keep-the-why` as a link to another directory that
+    # holds a directory of the copy's name; neither path renames, writes or removes anything
+    # there, as the supervisor's resolution of the copy assumes.
+    commit = _git(local, "rev-parse", "HEAD")
+    name = skills.key(SOURCE, commit)
+    elsewhere = tmp_path / "elsewhere"
+    (elsewhere / name).mkdir(parents=True)
+    (elsewhere / name / "kept.txt").write_text("stays\n")
+    (tmp_path / "skills").mkdir()
+    (tmp_path / "skills" / skills.NAME).symlink_to(elsewhere)
+    if recorded:
+        state.save_state(tmp_path / "state", {name: "0" * 64}, name=skills.ANCHORS)
+    before = _tree(elsewhere)
+    with pytest.raises(skills.Unavailable, match="not a plain directory"):
+        skills.ensure(tmp_path / "skills", tmp_path / "state", SOURCE, commit, in_use=())
+    assert _tree(elsewhere) == before
+    assert (tmp_path / "skills" / skills.NAME).is_symlink()
+
+
+def test_a_commit_that_is_not_40_hex_is_refused_before_anything_is_made(tmp_path: Path) -> None:
+    for commit in ("A" * 40, "a" * 39, "../" + "a" * 37, "a" * 40 + "\n"):
+        with pytest.raises(skills.Unavailable, match="not a 40-hex commit"):
+            skills.ensure(tmp_path / "skills", tmp_path / "state", SOURCE, commit, in_use=())
+    assert not (tmp_path / "skills").exists()
 
 
 def test_a_record_that_cannot_be_written_is_unavailable_not_a_crash(
