@@ -26578,6 +26578,15 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
         && exCard("maintainer/maity") && exHref(exCard("maintainer/maity")) === "/maintainer/maity/inbox" && text(exCard("maintainer/maity").querySelector(".explore-mark")) === "member"
         && !main.querySelector(".tab-star"),
         "explore: a card per project, a member's to its inbox and marked so, another's to its Overview; no star on a card");
+      // A member's card shows its project's logo, as /me's projects carry it; another's a monogram (tsk-ng5zc4nnrqjk,
+      // before the context's projectViews goes).
+      {
+        const exMark = (full) => (exCard(full) ? exCard(full).querySelector(".project-mark") : null);
+        const exLogo = exMark("maintainer/maity"), exMono = exMark("stranger/tool");
+        expect(exLogo && exLogo.tagName === "IMG" && exLogo.getAttribute("src") === "fixtures/maity/logo.png"
+          && exMono && exMono.tagName === "SPAN" && /\bmonogram\b/.test(exMono.getAttribute("class") || ""),
+          "explore: a member's card shows its project's logo, another's a monogram " + JSON.stringify([exLogo && exLogo.tagName, exMono && exMono.tagName]));
+      }
       // A project one is no member of opens from Explore as the dashed tab; its star reads nothing more than the view did and sends PATCH /me.
       otPatches.length = 0;
       const exViewFrom = viAll.length;
