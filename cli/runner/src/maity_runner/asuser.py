@@ -754,7 +754,10 @@ class Ssh(AsUser):
         raise OSError(f"{self.name}: a /tmp scratch is not made on an ssh host")
 
     def home(self) -> Path:
-        done = self.run(["printenv", "HOME"])
+        try:
+            done = self.run(["printenv", "HOME"])
+        except subprocess.TimeoutExpired:  # an OSError for the callers, as tmux's sessions
+            raise Unreachable(f"cannot reach {self.name}: no answer within the timeout") from None
         if done.returncode == SSH_UNREACHABLE:
             raise Unreachable(f"cannot reach {self.name}: {done.stderr.strip()[:200]}")
         home = done.stdout.strip()
