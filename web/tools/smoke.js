@@ -28842,7 +28842,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   // fails says so in its own place and the rest stand; the paths read on open; the whole site's file reads on open
   // and again for a download; the reports and the maintenance changes paged by the hub's cursor; the two tab rows.
   {
-    const AP_SITE_OPEN = [2, 2, 2, 2, 1];
+    const AP_SITE_OPEN = [1, 1, 1, 1, 1];
     const apGet = win.Maity.api.get, apView = win.Maity.views.instanceAdmin;
     const apReads = [];
     const apIds = ["statistics", "users", "limits", "reports", "mail-settings", "registration", "sign-in", "pages", "maintenance", "instance-information"];
