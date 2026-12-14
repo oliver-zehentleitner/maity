@@ -77,22 +77,7 @@ def owners(conn: Connection, target: Any, boss: Any) -> tuple[str, str] | None:
 
 def open_pair(conn: Connection, target_id: int, *, besides: str | None = None) -> list[Any]:
     """The open requests of a member's cross-owner edge, oldest first."""
-    rows = conn.execute(
-        select(t.request)
-        .where(
-            t.request.c.status == "open",
-            t.request.c.proposal.is_not(None),
-            t.request.c.personal.is_(True),
-        )
-        .order_by(t.request.c.created_at, t.request.c.id)
-    ).all()
-    return [
-        r
-        for r in rows
-        if (r.proposal or {}).get("kind") == KIND
-        and (r.proposal or {}).get("target") == target_id
-        and r.id != besides
-    ]
+    return [r for r in proposals.open_of_kind(conn, KIND, target_id) if r.id != besides]
 
 
 def withdraw_for_member(
@@ -102,19 +87,8 @@ def withdraw_for_member(
     does an owner that is no member any more (`owner_not_member`, §6.2)."""
     from maity_hub.routes.requests import close_request
 
-    rows = conn.execute(
-        select(t.request)
-        .where(
-            t.request.c.status == "open",
-            t.request.c.proposal.is_not(None),
-            t.request.c.personal.is_(True),
-        )
-        .order_by(t.request.c.created_at, t.request.c.id)
-    ).all()
-    for row in rows:
-        proposal = row.proposal or {}
-        if proposal.get("kind") == KIND and member_id in (proposal["target"], proposal["boss"]):
-            close_request(conn, row.id, "withdrawn", actor, reason=reason)
+    for row in proposals.open_of_kind(conn, KIND, member_id, ("target", "boss")):
+        close_request(conn, row.id, "withdrawn", actor, reason=reason)
 
 
 def join_waits(conn: Connection, row: Any) -> bool:
