@@ -1483,7 +1483,8 @@ window.Maity = window.Maity || {};
       };
     }
 
-    let byId = {};
+    // The cards by id, with no other keys: an id names a card only if it is one of them (tsk-4t267a0r0272).
+    let byId = Object.create(null);
     // The opened card's panel (js/card-panel.js), beside or above the columns.
     let panel = null;
     // The opened card as read: one closed outside the board's window is in no list.

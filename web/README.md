@@ -2310,11 +2310,12 @@ web/
 ├── js/orgs.js                  organisations under the account: /account/orgs (§6.26)
 ├── js/person.js                a person or an organisation at /<handle> (§6.27)
 ├── js/runners.js               the runners: pair, list, rename, revoke, remove
-├── js/admin-parts.js           /admin: the paged list and the row of section buttons the sections share
+├── js/admin-parts.js           /admin: the settings form, the paged list and the row of section buttons the sections share
 ├── js/admin-users.js           /admin Users: the humans of this hub
 ├── js/admin-reports.js         /admin Reports: abuse reports and their resolution (§16.8)
 ├── js/admin-limits.js          /admin Limits: the caps per person, project and hub (§16.5)
 ├── js/admin-sign-in.js         /admin Sign-in: the ways into this hub (§2.6.6)
+├── js/admin-mail.js            /admin Mail settings: the outgoing mail, its limits, the test mail (§16.2, §16.3)
 ├── js/statistics.js            /admin Statistics: the instance's counts, never a name (§16.6)
 ├── js/json-io.js               import and export of an admin setting as JSON
 ├── js/landing.js               /admin Pages: the landing page, its variants and campaigns, the legal pages (§16.7)
@@ -2322,7 +2323,7 @@ web/
 ├── js/site-chrome.js           the landing's header and footer around the pages without a session (§16.7.5)
 ├── js/site-io.js               /admin Pages: the whole site as one JSON (maity-site/1)
 ├── js/admin-registration.js    /admin Registration: the mode, the allowlist, approval, the terms, the waiting accounts
-├── js/instance-admin.js        /admin: the sections, one at a time, mail settings and instance information
+├── js/instance-admin.js        /admin: the sections, one at a time, and the instance information
 ├── js/project-runners.js       Settings → Runners: allow and detach
 ├── fixtures/         me.json, auth-session.json, agents.json, <slug>/ per endpoint, fixtures.js
 ├── tools/check.py    make check

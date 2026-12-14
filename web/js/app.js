@@ -1712,10 +1712,9 @@ window.Maity = window.Maity || {};
     const scoped = scopeOf(ctx.scope);
     const mayConfigure = ctx.scope === "project" && (ctx.canAdmin || ctx.isOwner);
     // Views lead to the project's Settings tab too (the overview's Set the
-    // repository), at the repository field.
+    // repository), at the repository field, which the address names.
     ctx.openSettings = mayConfigure ? () => {
-      M.projectSettings.focusOn("repo-url");
-      M.route.go(projectLink(ctx.slug, "settings"));
+      M.route.go(M.projectSettings.focusLink(projectLink(ctx.slug, "settings"), "repo-url"));
     } : null;
     // Settings: the hub's and one's own; the project's are its tab.
     const settings = M.menuButton({
