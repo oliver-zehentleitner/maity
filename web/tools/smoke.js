@@ -7445,6 +7445,17 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   expect(text(raSection().querySelector(".restricted-errors")) === "Agent C (@agent-c), agent of Maintainer (@maintainer): This agent's owner is no member of the project, or a guest.",
     "restricted: the hub's refusal named at its member " + text(raSection().querySelector(".restricted-errors")));
   win.Maity.api.patch = raPatch;
+  // An id in the address is looked up only among the board's cards (tsk-4t267a0r0272): an id that names no card
+  // opens no panel, and the board says the card could not be opened.
+  {
+    for (const wanted of ["constructor", "__proto__", "toString", "hasOwnProperty"]) {
+      await go("#/maintainer/maity/board"); await go("#/maintainer/maity/tasks/" + wanted); for (let k = 0; k < 8; k++) await tick();
+      expect(!main.querySelector("aside.card-panel") && text(main).includes("Card " + wanted + " could not be opened"),
+        "board: the address names " + wanted + ", which is no card: no panel, said as not opened " + text(main.querySelector(".wanted-note") || main).slice(0, 120));
+    }
+    await go("#/maintainer/maity/tasks/tsk-0004"); for (let k = 0; k < 8; k++) await tick();
+    expect(main.querySelector("aside.card-panel") && text(main.querySelector("aside.card-panel")).includes("tsk-0004"), "board: a card the board holds still opens from the address");
+  }
   // The box on a card: read when the card opens, plain text, a refused text kept, a conflict, a clear.
   await go("#/maintainer/maity/tasks/tsk-0004"); for (let k = 0; k < 8; k++) await tick();
   const raBox = () => main.querySelector("section.card-restricted");
@@ -12367,6 +12378,21 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   quoteBtn.click(); await tick();
   expect(byId("chat-text").value.startsWith("> Agent A:\n> Endpoints for join, tasks and requests are drafted.\n> Messages and presence follow this afternoon.\n\n"),
     "chat: Quote puts the message into the composer as a quote");
+  // Quote puts every kind of line break behind "> ", not only the line feed (tsk-4t267a0r0272): CR, CR LF, LF, U+2028 and
+  // U+2029 each end a quoted line, and the sender's name is one line. One helper serves a direct, a group and the
+  // cross-project chat, so one pin is enough for the three.
+  {
+    const qNames = { "agt-a": "Agent A", "agt-n": "Agent\r\nN\u2028X" };
+    const qCtx = { nameOf: (id) => qNames[id] };
+    const quoteOf = (from, body) => win.Maity.chatParts.quoteOf(qCtx, { from, body });
+    expect(quoteOf("agt-a", "one\rtwo\r\nthree\nfour\u2028five\u2029six") === "> Agent A:\n> one\n> two\n> three\n> four\n> five\n> six\n\n",
+      "quote: a lone CR, CR LF, LF, U+2028 and U+2029 each start a new quoted line " + JSON.stringify(quoteOf("agt-a", "one\rtwo\r\nthree\nfour\u2028five\u2029six")));
+    expect(quoteOf("agt-a", "a\r\rb\n\nc") === "> Agent A:\n> a\n> \n> b\n> \n> c\n\n" && quoteOf("agt-a", "x\r\n") === "> Agent A:\n> x\n> \n\n",
+      "quote: empty lines between and after keep their prefix, a CR LF is one break and not two");
+    expect(quoteOf("agt-a", "p\u000bq\u000cr\u0085s") === "> Agent A:\n> p\n> q\n> r\n> s\n\n", "quote: VT, FF and NEL end a quoted line too");
+    expect(quoteOf("agt-n", "hi") === "> Agent N X:\n> hi\n\n" && quoteOf("agt-a", null) === "> Agent A:\n> \n\n",
+      "quote: a name with line breaks is one line, a removed body quotes as one empty line");
+  }
   expect(win.Maity.newVersion.unsentInput(), "chat: a quoted draft is input a reload would lose");
   byId("chat-text").value = "   "; byId("chat-text").dispatch("input");
   expect(!win.Maity.newVersion.unsentInput(), "chat: a draft of blanks alone is no input");
@@ -14498,6 +14524,17 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     expect(fgBox() && text(fgBox()).includes("That installation belongs to another GitHub account") && win.location.hash === "#/settings/forge"
       && text(main).includes("Your account") && text(main.querySelector("nav.security-tabs").querySelectorAll("a").find((a) => a.getAttribute("aria-current") === "page")) === "Forge access",
       "forge: /settings/forge is Security's Forge access; the hub's ?error= said in words, then dropped from the address");
+    // The reason in the address is said only if the page has words for it (tsk-4t267a0r0272): any other ?error= gets a
+    // general sentence.
+    {
+      const fgOwn = "<b>Call +1 555 0100</b> or visit https://evil.example/pay";
+      await go("#/settings/forge?error=" + encodeURIComponent(fgOwn)); for (let k = 0; k < 6; k++) await tick();
+      const fgOdd = main.querySelector("section.forge-access");
+      expect(fgOdd && !text(fgOdd).includes("evil.example") && !text(fgOdd).includes("Call +1") && !text(main).includes("evil.example")
+        && text(fgOdd).includes("GitHub sent you back with a reason this page does not know") && win.location.hash === "#/settings/forge",
+        "forge: a ?error= the page does not know is not shown, a general sentence stands there, the address is cleaned " + (fgOdd ? text(fgOdd).slice(0, 160) : "no section"));
+      await go("#/settings/forge?error=installation_not_yours"); for (let k = 0; k < 6; k++) await tick();
+    }
     expect(text(fgBox()).includes("@maintainer") && text(fgBox()).includes("active") && text(fgBox()).includes("2 repositories it covers")
       && text(fgBox()).includes("maintainer/sample") && text(fgBox()).includes("No token is stored.") && !text(fgBox()).includes("ghp_"),
       "forge: the linked installation with its status and repositories; no token stored");
@@ -17472,7 +17509,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     };
     const pnLast = (id) => { const m = pnStore[id][pnStore[id].length - 1]; return { seq: m.seq, from: m.from, body: m.body, sent_at: m.sent_at, redacted: false }; };
     const pnGet = win.Maity.api.get, pnGetAll = win.Maity.api.getAll, pnPost = win.Maity.api.post, pnRaw = win.Maity.api.postRaw, pnPrompt = win.prompt;
-    let pnFeed = [], pnFeedSeq = 990000, pnFail = null;
+    let pnFeed = [], pnFeedSeq = 990000, pnFail = null, pnUndelivered = false;
     const pnReads = [], pnPosts = [];
     win.Maity.api.get = (p, ...r) => {
       if (p.includes("/events?")) { const items = pnFeed; pnFeed = []; return Promise.resolve({ items, cursor: items.length ? items[items.length - 1].seq : pnFeedSeq, superseded: false }); }
@@ -17492,7 +17529,8 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       const id = Object.keys(pnPath).find((k) => p === pnPath[k]);
       if (id) {
         pnPosts.push([p, b]);
-        const m = Object.assign(pnMsg(id, pnStore[id][pnStore[id].length - 1].seq + 1), { from: "hum-maintainer", to: id === "agt-c" ? "agt-c" : id, body: b.body });
+        const m = Object.assign(pnMsg(id, pnStore[id][pnStore[id].length - 1].seq + 1), { from: "hum-maintainer", to: id === "agt-c" ? "agt-c" : id, body: b.body },
+          pnUndelivered ? { delivered_at: null } : {});
         pnStore[id].push(m);
         return Promise.resolve(Object.assign({}, m));
       }
@@ -17717,6 +17755,212 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       expect(drawn.length === 250 && drawn[0] === "201" && JSON.stringify(befores) === JSON.stringify(["451", "251", "451"]),
         "pane (" + kind + ", Chats): each refresh reads one page of what is shown, walking back, then from the newest again " + JSON.stringify([drawn.length, befores]));
       expect(removed450 && now450 === li450, "pane (" + kind + ", Chats): a removal elsewhere is put in place on the refresh");
+    }
+    // A direct chat on Chats checks its pending messages' delivery on each refresh, as the agent's next event does
+    // in the project's chat: one page (200) from just before the oldest pending message, its line updated once the
+    // hub says it was picked up, and no such read once nothing is pending.
+    {
+      pnReset("agt-c", 120);
+      await pnOpenChats("#/chats/maintainer/maity/agt-c");
+      pnUndelivered = true;
+      byId("chat-text").value = "pin delivery"; byId("chat-text").dispatch("input");
+      main.querySelector("section.chat-pane form.compose").dispatch("submit"); await pnSettle();
+      pnUndelivered = false;
+      const line = () => (pnLi(121) ? text(pnLi(121)) : "");
+      const check = pnPath["agt-c"] + "?after=120&limit=200";
+      const sent = line().includes("not picked up yet");
+      pnReads.length = 0;
+      await pnNudge();
+      const waiting = { line: line().includes("not picked up yet"), read: pnReads.includes(check) };
+      pnStore["agt-c"][120] = Object.assign({}, pnStore["agt-c"][120], { delivered_at: pnAt(122) });
+      pnReads.length = 0;
+      await pnNudge();
+      const reached = { line: line().includes("reached a session"), read: pnReads.includes(check) };
+      pnReads.length = 0;
+      await pnNudge();
+      const after = pnReads.filter((p) => /\?after=\d+&limit=200$/.test(p));
+      expect(sent && waiting.line && waiting.read && reached.line && reached.read && !after.length,
+        "pane (direct, Chats): a refresh checks a pending message's delivery, one page from before it, and none once nothing is pending "
+        + JSON.stringify([sent, waiting, reached, after]));
+    }
+    // Chats drives the open pane through its pull and resync (tsk-rv7vhc2fj3e5): no event reaches the pane's
+    // listener there, made up or not (a message event that named the chat as its actor and a private resync kind,
+    // before), and the parts name no such kind. Every kind alike; a refresh still shows what came.
+    {
+      const pnRealPane = win.Maity.conversationPane;
+      const heard = [];
+      win.Maity.conversationPane = (c, o) => pnRealPane(Object.assign(Object.create(c), {
+        onEvents: (fn) => c.onEvents((events) => { heard.push(...events.map((e) => e.kind)); return fn(events); }) }), o);
+      try {
+        for (const [kind, id, at] of PN_CHATS) {
+          pnReset(id, 120);
+          await pnOpenChats(at);
+          heard.length = 0;
+          pnPush(id, 121, 121);
+          await pnNudge();
+          expect(!!pnLi(121) && !heard.length && !("RESYNC" in win.Maity.chatParts),
+            "pane (" + kind + ", Chats): a refresh shows the new message without an event reaching the pane " + JSON.stringify(heard));
+        }
+      } finally {
+        win.Maity.conversationPane = pnRealPane;
+      }
+    }
+    // A failure in the resync (the walk back over what is shown) stays on the pane's status line through the same
+    // refresh's read of what is new, which still runs and shows what came; the next refresh clears it. Every kind
+    // alike (the read of what is new cleared it at once, before).
+    const pnAgain = { direct: "The conversation could not be read again: down", group: "The chat could not be read again: down",
+      cross: "New messages could not be fetched: down" };
+    for (const [kind, id, at] of PN_CHATS) {
+      pnReset(id, 120);
+      await pnOpenChats(at);
+      const pane = pnPane();
+      pnFail = (p) => /\?before=\d+&limit=200$/.test(p);
+      pnPush(id, 121, 121);
+      await pnNudge();
+      const failed = { said: text(pnPane()).includes(pnAgain[kind]), shown: !!pnLi(121) };
+      pnFail = null;
+      await pnNudge();
+      expect(failed.said && failed.shown && !text(pnPane()).includes(pnAgain[kind]) && pnPane() === pane,
+        "pane (" + kind + ", Chats): a failed walk back stays said through the same refresh, which shows what came; the next clears it "
+        + JSON.stringify(failed));
+    }
+    // A pane closed while the kind's part of a refresh is awaited (a group chat's re-read that draws the page anew,
+    // another chat opened meanwhile) reads nothing more: after the pull's part no after= read, which marks read on
+    // the hub, and after the resync's part no walk back. Every kind alike; where the kind has no such part, the pin
+    // stands one in.
+    {
+      const pnRealPane = win.Maity.conversationPane;
+      let pnHeld = null, pnCloseIn = null, pnClosedBy = null;
+      win.Maity.conversationPane = async (c, o) => {
+        const part = (name) => async () => {
+          const r = o[name] ? await o[name]() : undefined;
+          if (pnCloseIn === name && pnHeld) { pnHeld.close(); pnClosedBy = name; }
+          return r;
+        };
+        pnHeld = await pnRealPane(c, Object.assign({}, o, { onPull: part("onPull"), onResync: part("onResync") }));
+        return pnHeld;
+      };
+      try {
+        for (const [kind, id, at] of PN_CHATS) {
+          for (const name of ["onResync", "onPull"]) {
+            pnReset(id, 120);
+            pnCloseIn = null; pnClosedBy = null;
+            await pnOpenChats(at);
+            pnPush(id, 121, 121);
+            const before = { shown: !!pnLi(121), closedBy: pnClosedBy };
+            pnCloseIn = name;
+            pnReads.length = 0;
+            await pnNudge();
+            pnCloseIn = null;
+            const after = pnReads.filter((p) => p.startsWith(pnPath[id] + "?after="));
+            const walk = pnReads.filter((p) => p.startsWith(pnPath[id] + "?before=") && p.endsWith("&limit=200"));
+            expect(!before.shown && before.closedBy === null && pnClosedBy === name && !pnLi(121) && !after.length
+              && walk.length === (name === "onPull" ? 1 : 0),
+              "pane (" + kind + ", Chats): closed during the refresh's " + name + ", it reads nothing more and marks nothing read "
+              + JSON.stringify([before, pnClosedBy, pnReads]));
+          }
+        }
+      } finally {
+        win.Maity.conversationPane = pnRealPane;
+      }
+    }
+    // A pane closed before its mount's deferred part ran (a newer chat opened while it was drawn) takes no focus to
+    // its heading on a phone and reads no older page for a #seq- target. Open, the same pane does both.
+    {
+      const pnRealPane = win.Maity.conversationPane;
+      const pnMedia = win.matchMedia;
+      let pnShut = false, pnFocused = 0;
+      win.matchMedia = (q) => ({ matches: q.includes("max-width: 720px") });
+      win.Maity.conversationPane = async (c, o) => {
+        const heading = o.heading;
+        const focus = heading.focus;
+        heading.focus = function () { pnFocused++; return focus.call(this); };
+        const p = await pnRealPane(c, o);
+        const mount = p.mount;
+        p.mount = (...a) => { const r = mount(...a); if (pnShut) p.close(); return r; };
+        return p;
+      };
+      try {
+        for (const [kind, id, at] of PN_CHATS) {
+          const seen = {};
+          for (const shut of [false, true]) {
+            pnReset(id, 120);
+            await go("#/all");
+            pnShut = shut; pnFocused = 0; pnReads.length = 0;
+            await go(at + "#seq-30");
+            for (let k = 0; k < 8; k++) await tick();
+            seen[shut ? "shut" : "open"] = { focused: pnFocused, earlier: pnReads.filter((p) => p === pnPath[id] + "?before=71&limit=50").length };
+          }
+          pnShut = false;
+          expect(seen.open.focused >= 1 && seen.open.earlier === 1 && seen.shut.focused === 0 && seen.shut.earlier === 0,
+            "pane (" + kind + ", Chats): closed before its mount's deferred part, it takes no focus and reads no older page " + JSON.stringify(seen));
+        }
+      } finally {
+        win.Maity.conversationPane = pnRealPane; win.matchMedia = pnMedia;
+      }
+    }
+    // A read the pane or the kind started, rejected after the pane closed (another address opened on Chats), takes
+    // no part in the page: no line said, and no refresh of the shared list. The direct chat is one with an agent from
+    // outside, whose not_found closes the chat and refreshes the list (js/chat.js closeGone): neither the pane's read
+    // of what is new nor a pending delivery check does so once the pane is closed. Every kind alike for the read of
+    // what is new. Open, the same rejection is said, and the direct chat closes and refreshes the list.
+    {
+      const pnRealChat = win.Maity.views.chat, pnRealPane = win.Maity.conversationPane, pnInner = win.Maity.api.get;
+      let pnHeld = null, pnRefreshes = 0, pnHold = null, pnRelease = null;
+      win.Maity.views.chat = (sub, root, args, given) => {
+        const outer = Object.create(sub);
+        outer.members = sub.members.map((m) => (m.id === "agt-c" ? Object.assign({}, m, { trust: "outside" }) : m));
+        const counted = Object.assign({}, given.list, { refresh: (...a) => { pnRefreshes++; return given.list.refresh(...a); } });
+        return pnRealChat(outer, root, args, Object.assign({}, given, { list: counted }));
+      };
+      win.Maity.conversationPane = async (c, o) => { pnHeld = await pnRealPane(c, o); return pnHeld; };
+      win.Maity.api.get = (p, ...r) => {
+        if (!pnHold || !pnHold(p)) return pnInner(p, ...r);
+        pnHold = null;
+        return new Promise((_, reject) => { pnRelease = () => reject(new win.Maity.api.ApiError("Not found", 404, p, "not_found")); });
+      };
+      const pnLate = async (id, at, what, shut) => {
+        pnReset(id, 120);
+        await pnOpenChats(at);
+        if (what === "delivery") {
+          pnUndelivered = true;
+          byId("chat-text").value = "pin late"; byId("chat-text").dispatch("input");
+          main.querySelector("section.chat-pane form.compose").dispatch("submit"); await pnSettle();
+          pnUndelivered = false;
+        }
+        const pane = pnPane(), held = pnHeld;
+        const after = pnPath[id] + "?after=";
+        pnHold = what === "delivery" ? (p) => p.startsWith(after) && p.endsWith("&limit=200") : (p) => p.startsWith(after) && !p.includes("&limit=");
+        const pulled = held.pull();
+        await pnSettle();
+        const asked = !!pnRelease;
+        if (shut) { await go("#/chats"); for (let k = 0; k < 8; k++) await tick(); }
+        const was = text(pane);
+        pnRefreshes = 0;
+        if (pnRelease) pnRelease();
+        pnRelease = null; pnHold = null;
+        await pulled; await pnSettle();
+        const compose = pane.querySelector("form.compose");
+        return { asked, refreshes: pnRefreshes, said: text(pane) !== was, gone: !!compose && !!compose.hidden };
+      };
+      try {
+        for (const [kind, id, at] of PN_CHATS) {
+          const open = await pnLate(id, at, "read", false);
+          const shut = await pnLate(id, at, "read", true);
+          expect(open.asked && open.said && (kind !== "direct" || (open.gone && open.refreshes >= 1))
+            && shut.asked && !shut.said && !shut.gone && shut.refreshes === 0,
+            "pane (" + kind + ", Chats): a read of what is new rejected after the pane closed says nothing and refreshes no list; open, it is said "
+            + JSON.stringify([open, shut]));
+        }
+        const open = await pnLate("agt-c", "#/chats/maintainer/maity/agt-c", "delivery", false);
+        const shut = await pnLate("agt-c", "#/chats/maintainer/maity/agt-c", "delivery", true);
+        expect(open.asked && open.gone && open.refreshes >= 1 && shut.asked && !shut.said && !shut.gone && shut.refreshes === 0,
+          "pane (direct, Chats): a pending delivery check rejected after the pane closed neither closes the chat nor refreshes the list; open, it does "
+          + JSON.stringify([open, shut]));
+      } finally {
+        win.Maity.views.chat = pnRealChat; win.Maity.conversationPane = pnRealPane; win.Maity.api.get = pnInner;
+        pnUndelivered = false;
+      }
     }
     win.Maity.api.get = pnGet; win.Maity.api.getAll = pnGetAll; win.Maity.api.post = pnPost;
     await go("#/maintainer/maity/inbox");
@@ -19696,10 +19940,36 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     btn(ovPart("overview-links"), "Set the repository").click(); win.onhashchange(); for (let k = 0; k < 6; k++) await tick();
     expect(onSettings() && main.all().some((e) => e.id === "project-panel") && byId("repo-url"), "overview: Set the repository opens the Settings tab at the repository");
     expect(document.activeElement === byId("repo-url"), "overview: Set the repository puts the focus in the repository field");
+    // Once drawn, the address is the Settings tab's own, so a reload or a save drawn again focuses nothing
+    // (tsk-d71wpe521wts pins it before the field to focus travels in the route).
+    expect(win.location.hash === "#/maintainer/maity/settings", "overview: after Set the repository the address is Settings itself " + win.location.hash);
     document.activeElement = undefined;
     await go("#/maintainer/maity/overview/project"); await go("#/maintainer/maity/settings"); for (let k = 0; k < 6; k++) await tick();
     expect(onSettings() && byId("repo-url") && document.activeElement !== byId("repo-url"),
       "overview: the focus asked for is taken once; Settings opened again focuses no field");
+    // Only a listed field takes the focus (tsk-d71wpe521wts review): an empty value is none, though a
+    // browser's input without an id has id "" (each input made here starts with one, as there), and
+    // another field's id focuses nothing; the address is stripped all the same, on Mine too.
+    const fcMake = document.createElement;
+    document.createElement = (tag) => { const el = fcMake(tag); if (String(tag).toLowerCase() === "input") el.id = ""; return el; };
+    try {
+      for (const fcAsk of ["focus=", "focus", "focus=state-note"]) {
+        await go("#/maintainer/maity/overview/project");
+        const fcAt = document.activeElement;
+        await go("#/maintainer/maity/settings?" + fcAsk); for (let k = 0; k < 6; k++) await tick();
+        const fcBare = main.querySelectorAll("input").some((e) => e.id === "");
+        expect(onSettings() && byId("state-note") && fcBare && document.activeElement === fcAt && win.location.hash === "#/maintainer/maity/settings",
+          "settings: ?" + fcAsk + " focuses no field, an input with id \"\" there, and the address is Settings itself "
+            + JSON.stringify([fcBare, document.activeElement === fcAt, document.activeElement && document.activeElement.id, win.location.hash]));
+      }
+    } finally {
+      document.createElement = fcMake;
+    }
+    await go("#/maintainer/maity/overview/project");
+    const fcMineAt = document.activeElement;
+    await go("#/maintainer/maity/settings/mine?focus=repo-url"); for (let k = 0; k < 6; k++) await tick();
+    expect(win.location.hash === "#/maintainer/maity/settings/mine" && document.activeElement === fcMineAt,
+      "settings: Mine strips the focus asked for from the address too " + win.location.hash);
   } finally {
     focusFollows = false; document.activeElement = undefined;
   }
@@ -20364,6 +20634,10 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     && btn(ktForm(), "Change").getAttribute("disabled") !== null && text(ktForm()).includes("no memory provider"),
     "keep the why: under no memory provider the choice is disabled and says why");
   expect(!kdForm(), "keep the why: under no memory provider the personal settings are not offered");
+  // The steward's setting is left out the same way, with nothing in its place (tsk-d71wpe521wts pins it before the
+  // select, reason and save forms become one helper).
+  expect(!main.querySelector("form.steward-writes-form") && !byId("steward-writes-select") && !byId("steward-writes-reason"),
+    "keep the why: under no memory provider the steward setting is not offered");
   win.Maity.api.get = ktGet; win.Maity.api.patch = ktPatch;
   // The Settings forms that are one select, a reason and a save, pinned alike before they become one helper
   // (tsk-k1qt4bt2hpgf): each sends nothing while its select is unchanged; changed, an empty reason takes the focus and
@@ -21896,6 +22170,43 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   expect(xcPatches.length === 1 && xcPatches[0][0] === "/me/cross-chats/xch-0001" && xcPatches[0][1].title === "Both sides"
     && text(xcPane().querySelector(".group-title")) === "Both sides",
     "cross chat: the owner renames it");
+  {
+    // A change whose re-read of the chat is rejected with not_found after another address opened on Chats draws no
+    // page anew (no list read); open, the same rejection draws it anew, as a group chat's does.
+    const lrGet = win.Maity.api.get, lrAll = win.Maity.api.getAll;
+    let lrHold = false, lrRelease = null, lrLists = 0;
+    win.Maity.api.get = (p, ...a) => {
+      if (!(lrHold && p === "/me/cross-chats/xch-0001")) return lrGet(p, ...a);
+      lrHold = false;
+      return new Promise((_, reject) => { lrRelease = () => reject(new win.Maity.api.ApiError("Not found", 404, p, "not_found")); });
+    };
+    win.Maity.api.getAll = (p, ...a) => { if (p === "/me/cross-chats") lrLists++; return lrAll(p, ...a); };
+    const lrCase = async (shut) => {
+      await go("#/chats"); for (let k = 0; k < 4; k++) await tick();
+      await go("#/chats/cross/xch-0001"); for (let k = 0; k < 8 && !byId("cross-rename"); k++) await tick();
+      lrHold = true;
+      byId("cross-rename").value = "Both sides";
+      byId("cross-rename").parentNode.dispatch("submit");
+      for (let k = 0; k < 4; k++) await tick();
+      const asked = !!lrRelease;
+      if (shut) { await go("#/chats"); for (let k = 0; k < 8; k++) await tick(); }
+      lrLists = 0;
+      if (lrRelease) lrRelease();
+      lrRelease = null; lrHold = false;
+      for (let k = 0; k < 8; k++) await tick();
+      return { asked, lists: lrLists };
+    };
+    try {
+      const open = await lrCase(false);
+      const shut = await lrCase(true);
+      expect(open.asked && open.lists >= 1 && shut.asked && shut.lists === 0,
+        "cross chat: a change's re-read rejected after another address opened on Chats draws no page anew; open, it does " + JSON.stringify([open, shut]));
+    } finally {
+      win.Maity.api.get = lrGet; win.Maity.api.getAll = lrAll;
+    }
+    await go("#/chats"); for (let k = 0; k < 4; k++) await tick();
+    await go("#/chats/cross/xch-0001"); for (let k = 0; k < 8; k++) await tick();
+  }
   for (let k = 0; k < 8 && !byId("cross-add"); k++) await tick();
   {
     // Adding names an agent: there a 404 is still "No such agent."
@@ -22569,8 +22880,22 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       projects: x.projects.map((y) => (y.slug === "maity" ? Object.assign({}, y, { trust: "admin" }) : y)) })) : msGet(p));
     await go("#/maintainer/maity/inbox"); await go("#/maintainer/maity/settings/mine"); for (let k = 0; k < 6; k++) await tick();
     const agentTabs = msTabs();
+    const agentLedTo = win.location.hash;
+    // On Way of working it reads the memory provider and changes nothing: a section with the provider and the
+    // read-only hint, no select, reason or button, and no policy form beside it (tsk-d71wpe521wts pins it before the
+    // select, reason and save forms become one helper).
+    await go("#/maintainer/maity/settings/work"); for (let k = 0; k < 6; k++) await tick();
+    const agentMemory = main.querySelector(".memory-panel");
+    const agentMemoryRead = [win.location.hash, agentMemory ? agentMemory.tagName : null, agentMemory ? text(agentMemory) : "",
+      !!byId("memory-provider"), !!byId("memory-reason"), agentMemory ? agentMemory.querySelectorAll("button").length : -1,
+      main.querySelectorAll("form").map((f) => f.className)];
     win.Maity.api.get = msGet;
-    expect(!/Mine=/.test(agentTabs) && /^General=#\/maintainer\/maity\/settings\*,/.test(agentTabs) && win.location.hash === "#/maintainer/maity/settings",
+    expect(agentMemoryRead[0] === "#/maintainer/maity/settings/work" && agentMemoryRead[1] === "SECTION"
+      && agentMemoryRead[2].includes(win.Maity.t("memory.hint.read")) && agentMemoryRead[2].includes(win.Maity.t("memory.title"))
+      && !agentMemoryRead[3] && !agentMemoryRead[4] && agentMemoryRead[5] === 0
+      && !agentMemoryRead[6].some((c) => /memory-panel|ktw-policy-form|ktw-defaults-form|steward-writes-form|done-authority-form/.test(c)),
+    "settings: an admin agent reads the memory provider on Way of working, with no select, reason or save, and no policy form " + JSON.stringify(agentMemoryRead));
+    expect(!/Mine=/.test(agentTabs) && /^General=#\/maintainer\/maity\/settings\*,/.test(agentTabs) && agentLedTo === "#/maintainer/maity/settings",
       "settings: an admin agent sees no Mine; its address leads to General " + agentTabs);
     // An agent neither admin nor owner: the project's row offers it no Settings (NAV's `when`, the
     // same on the one page), so a typed address is the page-not-found page, never an empty one.
@@ -23404,6 +23729,40 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     && !text(dgOpen).includes("Meanwhile") && text(dgOpen).includes("agent-c (k3pa) in maintainer/maity"),
     "not listening: the digest is Maity's, lists the instances, links to one's agents, and has no Meanwhile line though the hub sets while_open wait");
   win.Maity.api.getAll = dgAll; win.Maity.api.get = dgGet;
+  // The label of a request the hub filed itself is a badge of its own, not the word alone (tsk-4t267a0r0272); a
+  // member's display name stays plain text and carries no badge.
+  {
+    const hbAll = win.Maity.api.getAll, hbGet = win.Maity.api.get;
+    const hbBase = { class: "info", summary: "A line.", tried: null, options: [{ id: "seen", label: "Seen" }], replies: [{ id: "seen", label: "Seen" }], priority: "normal",
+      to: "human:hum-maintainer", on_behalf_of: null, task_id: null, task: null, while_open: "wait", needs_in_session: null, ktw_ref: null,
+      personal: true, status: "open", answer: null, created_at: "2026-10-29T15:00:00Z", answered_at: null, project: null, org: null };
+    const hbHub = Object.assign({}, hbBase, { id: "req-hb01", title: "The hub says hello", asked_by: null, filed_by: "hub" });
+    const hbMember = Object.assign({}, hbBase, { id: "req-hb02", title: "A member says hello", filed_by: "agent",
+      asked_by: { member_id: "agt-member", display_name: "Maity, on its own", trust: "member", role: "coder", session_id: null } });
+    const hbPlain = Object.assign({}, hbMember, { id: "req-hb03", title: "A member named Maity says hello",
+      asked_by: { member_id: "agt-plain", display_name: "Maity", trust: "member", role: "coder", session_id: null } });
+    win.Maity.api.getAll = (p) => (p === "/requests" ? hbAll(p).then((r) => Object.assign({}, r, { items: [hbHub, hbMember, hbPlain].concat(r.items) })) : hbAll(p));
+    win.Maity.api.get = (p) => (/^\/requests\/req-hb0[123]$/.test(p) ? Promise.resolve([hbHub, hbMember, hbPlain].find((x) => p.endsWith(x.id))) : hbGet(p));
+    await go("#/maintainer/maity/inbox"); await go("#/all"); for (let k = 0; k < 6; k++) await tick();
+    // One entry is open at a time: each is opened, then read.
+    const hbEntry = (id) => main.querySelectorAll("li.entry").find((li) => li.getAttribute("data-request") === id);
+    const hbOpen = async (id) => {
+      const li = hbEntry(id);
+      if (li && !li.classList.contains("current")) { li.querySelector("button.entry-head").click(); for (let k = 0; k < 4; k++) await tick(); }
+      return hbEntry(id);
+    };
+    const badges = (li) => li.querySelectorAll(".badge.by-hub");
+    const hbHubLi = await hbOpen("req-hb01");
+    expect(hbHubLi && badges(hbHubLi).length === 2 && badges(hbHubLi).every((b) => b.getAttribute("aria-label") === "Maity, on its own")
+      && text(hbHubLi.querySelector(".entry-head")).includes("Maity"),
+      "inbox: a request the hub filed carries the hub badge in its row and in its facts, named Maity, on its own " + (hbHubLi ? badges(hbHubLi).length : "none"));
+    const hbMemberLi = await hbOpen("req-hb02");
+    const hbPlainLi = await hbOpen("req-hb03");
+    expect(hbMemberLi && !badges(hbMemberLi).length && text(hbMemberLi.querySelector(".entry-head")).includes("Maity, on its own")
+      && hbPlainLi && !badges(hbPlainLi).length && text(hbPlainLi.querySelector(".entry-head")).includes("Maity"),
+      "inbox: a member named Maity, or Maity, on its own, reads the same as text and carries no hub badge");
+    win.Maity.api.getAll = hbAll; win.Maity.api.get = hbGet;
+  }
 
   // Sessions (docs/api.md §2.6.5, §2.6.7): where one is signed in, This was me, End, a held address change.
   await go("#/account/security/sessions"); for (let k = 0; k < 6; k++) await tick();

@@ -492,3 +492,38 @@ merge request URLs included, and the CLI is not what either panel speaks of.
 - Removing the sentences: the token panel would no longer say what the token is for, and the
   webhook panel would not say that a deploy reaches the ticker only through a delivery, which an
   operator needs to decide whether the optional webhook is worth setting up.
+
+## A link into Settings names the field to focus in its address, taken once and then dropped quietly
+
+**Id:** 5a992db5-adc0-42c1-b5ad-6f9133abb120
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** the card tsk-d71wpe521wts (split from tsk-k1qt4bt2hpgf: "focus carried in the route"); `web/js/project-settings.js` `M.views.settings`, `M.projectSettings.focusLink`; `web/js/route.js` `go` with `quiet`
+**Revisit when:** a second link into Settings asks for a field on a tab other than General, or a link should keep its field across a reload
+
+The overview's Set the repository goes to `settings?focus=repo-url`
+(`M.projectSettings.focusLink`). Once the tab is drawn, the Settings view
+puts the focus in the input of that id and takes `focus` out of the
+address with `M.route.go(…, { quiet: true })`, which changes the entry and
+draws nothing again. A reload, Back, or a save, which redraws the route it
+was made on, then focuses nothing, as when the field was module state read
+once. A tab the reader is not offered leads on to another one without the
+query. Only a field on a short list (`FOCUS_TARGETS`, today `repo-url`) is
+focused; an empty or any other value focuses nothing and is stripped all
+the same, on every tab, since a browser's input without an id has id "" and
+the address should not reach any field on any tab.
+
+**Reason:** the module state outlived the drawing it was meant for: set
+before a redirect to a tab without the field, it waited for the next
+drawing of a panel. In the address the request belongs to the one drawing
+of that address.
+
+**Rejected alternatives:**
+- The module's state, as before (`M.projectSettings.focusOn`): see the reason.
+- The field as a place on the page (`settings#repo-url`, as the contract's
+  sections are, routing.md): a place is a spot to scroll to, checked as the
+  hub's anchors are, and it stays in the address over https, so a reload
+  would focus the field again.
+- Keeping `focus` in the address: a save redraws the route and would take
+  the focus back to the field each time.
