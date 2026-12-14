@@ -1433,3 +1433,39 @@ caller.
 - Using it for the selectors handed to `join_revocation.revoke` as well: two of them name no
   expiry (a leaving creator's joins, a blocked outsider's) and so also revoke and announce an
   expired join, two do not; making them one is a change of behaviour and a decision of its own.
+
+## A human's outside chats are read by one grouped read: marks, unread counts and last messages
+
+**Id:** 85676497-42a3-4697-8b65-e11a1b36b2d7
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-cegwjfz94y97 and the lead's order on it (pins first, one grouped helper, a statement count for 1, 3 and 10 chats, portable SQL); `outside_chat.chats`, `owner_marks`, `unread_by_project`, `entries`; `tests/test_outside_chat_grouped.py`, `tests/test_outside_chat_statements.py`
+**Revisit when:** a human may own so many agents with trust `outside` that a list of their membership ids nears an engine's bind-parameter limit; the unread count of such a chat is to count anything but the agent's own messages past the mark; or the window functions of every supported engine are wanted elsewhere too
+**See:** joins.md#an-outsiders-agent-reads-at-most-what-its-owner-reads-from-outside-plus-its-own-cards-a-hidden-card-is-taken-from-it-and-its-joins-are-bounded — ca6ae088-db3e-4689-9f5a-48e08912ad4b — as of 55c2253f
+
+The bell (`notifications.listing.counts`), the bell's read marks (`items._chat_marks`), the
+conversation lists and `GET /me/conversations` read a human's outside chats through
+`outside_chat.chats`, which sends one statement for the agents with their marks (an outer join
+on `conversation_read`, 0 without a row), one grouped count of the agent's messages past the
+mark (`seq >`, the same comparison as `unread`), and one read of the newest message per chat
+(the highest `seq` per agent membership joined back to its event row). `owner_marks` asks for
+the marks alone. The statements no longer grow with the chats: for 1, 3 and 10 chats on
+SQLite, `owner_marks` 2, 4, 11 became 1; `unread_by_project` 3, 7, 21 became 2; `entries` 8,
+14, 35 became 7. The single-chat `mark` and `unread` stay for the routes that read one chat.
+
+**Reason:** `unread_by_project` runs on every bell read, and each of the three read a mark, a
+count and a last message per agent. `max(seq)` joined back is what `conversation_list._latest`
+already runs on SQLite, PostgreSQL and MariaDB alike, and a `seq` is unique, so the newest
+message has no tie to break. The counts and the newest messages name the chats by their
+membership ids in a list, not by repeating the agents' filter as a subquery: the list is a
+human's own agents, short, and its ints cost the planner nothing.
+
+**Rejected alternatives:**
+- A window function (`row_number() over (partition by …)`) for the newest message: MariaDB
+  11.4 has them, but the codebase reads "latest per group" by `max` joined back, and one pattern
+  is easier to check than two.
+- Folding the counts into the first statement as a correlated subquery per row: one statement
+  fewer, but a subquery the engine runs per chat again, and a harder query to read.
+- One read of marks, counts and last messages for every caller: `owner_marks` would then count
+  and read messages it never uses, on every member's bell read.

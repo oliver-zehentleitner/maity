@@ -89,6 +89,10 @@ def _agents(
     is no active member of, with the project row's id: the outside chats they have. With
     `members_too` also those in projects the human is a member of, where the human's read mark
     of the chat stays on the agent's membership all the same (`reader`)."""
+    return list(conn.execute(_agents_query(human_id, project_ids, members_too)).all())
+
+
+def _agents_query(human_id: str, project_ids: list[str] | None, members_too: bool) -> Any:
     m = t.membership.c
     own = t.membership.alias("own")
     member = (
@@ -115,7 +119,80 @@ def _agents(
         query = query.where(~member)
     if project_ids is not None:
         query = query.where(m.project_id.in_(project_ids))
-    return list(conn.execute(query).all())
+    return query
+
+
+@dataclass(frozen=True)
+class Chat:
+    """One outside chat of a human, as `chats` reads it: the agent's membership row, the
+    human's read mark (0 without one), the agent's messages past it, the newest message."""
+
+    agent: Any
+    mark: int
+    unread: int = 0
+    last: Any = None
+
+
+def chats(
+    conn: Connection,
+    human_id: str,
+    project_ids: list[str] | None = None,
+    *,
+    members_too: bool = False,
+    unread: bool = True,
+    last: bool = False,
+) -> list[Chat]:
+    """The human's outside chats as `_agents` lists them, in its order, each with its mark,
+    with `unread` the agent's messages past it (as `unread` counts them) and with `last` the
+    newest message (as `entries` shows it): a statement each, however many chats
+    (tsk-cegwjfz94y97). The counts and the newest messages are grouped by the agent's
+    membership; the newest is the highest seq joined back to its row, as
+    `conversation_list._latest` reads it, which every engine runs alike."""
+    m, e, r = t.membership.c, t.event.c, t.conversation_read.c
+    on_mark = and_(r.reader == m.id, r.conversation_id == m.agent_id)
+    seen = func.coalesce(r.last_seq, 0)
+    rows = conn.execute(
+        _agents_query(human_id, project_ids, members_too)
+        .outerjoin(t.conversation_read, on_mark)
+        .add_columns(seen.label("owner_mark"))
+    ).all()
+    if not rows:
+        return []
+    ids = [row.id for row in rows]
+    in_chat = and_(
+        e.project_id == m.project_id, e.conversation_id == m.agent_id, e.kind == "message"
+    )
+    counts: dict[int, int] = {}
+    if unread:
+        counted = (
+            select(m.id, func.count())
+            .select_from(
+                t.membership.join(t.event, and_(in_chat, e.actor_membership == m.id)).outerjoin(
+                    t.conversation_read, on_mark
+                )
+            )
+            .where(m.id.in_(ids), e.seq > seen)
+            .group_by(m.id)
+        )
+        counts = {int(member): int(n) for member, n in conn.execute(counted)}
+    lasts: dict[int, Any] = {}
+    if last:
+        newest = (
+            select(m.id.label("chat_of"), func.max(e.seq).label("seq"))
+            .select_from(t.membership.join(t.event, in_chat))
+            .where(m.id.in_(ids))
+            .group_by(m.id)
+            .subquery()
+        )
+        lasts = {
+            int(row.chat_of): row
+            for row in conn.execute(
+                select(t.event, newest.c.chat_of).join(newest, e.seq == newest.c.seq)
+            )
+        }
+    return [
+        Chat(row, int(row.owner_mark), counts.get(row.id, 0), lasts.get(row.id)) for row in rows
+    ]
 
 
 def owner_reads(conn: Connection, project_id: str, human_id: str, conversation_id: str) -> bool:
@@ -137,8 +214,8 @@ def owner_marks(
     """Per `(project id, conversation id)` of the human's outside chats, member of the project
     or not, how far the human has read it: the mark on the agent's membership (`reader`)."""
     return {
-        (row.project_id, row.agent_id): mark(conn, row.id, row.agent_id)
-        for row in _agents(conn, human_id, project_ids, members_too=True)
+        (chat.agent.project_id, chat.agent.agent_id): chat.mark
+        for chat in chats(conn, human_id, project_ids, members_too=True, unread=False)
     }
 
 
@@ -208,8 +285,8 @@ def unread_by_project(conn: Connection, human_id: str) -> dict[str, int]:
     """Per project id the unread messages of the human's outside chats, in projects they are
     no member of: what `counts.chat` and `totals.unread` add for them (§9.3, §18.2)."""
     totals: dict[str, int] = {}
-    for row in _agents(conn, human_id):
-        totals[row.project_id] = totals.get(row.project_id, 0) + unread(conn, row)
+    for chat in chats(conn, human_id):
+        totals[chat.agent.project_id] = totals.get(chat.agent.project_id, 0) + chat.unread
     return totals
 
 
@@ -222,23 +299,14 @@ def entries(
     from maity_hub import chat_meat_proxy, conversation_list, group_chats
     from maity_hub.views import ts
 
-    agents = _agents(conn, human_id, project_ids)
-    if not agents:
+    found_chats = chats(conn, human_id, project_ids, last=True)
+    if not found_chats:
         return []
-    people = group_chats.people(conn, [a.id for a in agents])
+    people = group_chats.people(conn, [c.agent.id for c in found_chats])
     owner = person(conn, human_id)
     found = []
-    for agent in agents:
-        last = conn.execute(
-            select(t.event)
-            .where(
-                t.event.c.project_id == agent.project_id,
-                t.event.c.kind == "message",
-                t.event.c.conversation_id == agent.agent_id,
-            )
-            .order_by(t.event.c.seq.desc())
-            .limit(1)
-        ).first()
+    for chat in found_chats:
+        agent, last = chat.agent, chat.last
         sender = None
         if last is not None:  # else the owner's, who may have written it as a member then
             sender = agent.agent_id if last.actor_membership == agent.id else human_id
@@ -255,7 +323,7 @@ def entries(
                 "access": "party",
                 "closed_at": None,
                 "last_message_at": ts(last.at) if last is not None else None,
-                "unread": unread(conn, agent),
+                "unread": chat.unread,
                 "mentions_unread": 0,
                 "last_message": conversation_list.preview(last, sender),
                 "_activity": last.at if last is not None else agent.joined_at,
@@ -296,7 +364,9 @@ def record_live(conn: Connection, human_id: str, data: dict[str, Any]) -> Any:
 
 __all__ = [
     "RECORD",
+    "Chat",
     "OwnerParty",
+    "chats",
     "entries",
     "is_outside",
     "mark",
