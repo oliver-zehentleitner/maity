@@ -8,7 +8,6 @@ the instance; a member id alone addresses the team.
 
 from __future__ import annotations
 
-import re
 from collections.abc import Collection, Container, Iterable, Mapping, Sequence
 from datetime import datetime
 from typing import Any, Literal
@@ -32,12 +31,11 @@ from maity_hub.access import Membership, member_row, membership
 from maity_hub.auth.caller import Caller
 from maity_hub.errors import ApiError, invalid, not_found
 from maity_hub.events import Actor, emit, lock_project
-from maity_hub.ids import new_instance_id
+from maity_hub.ids import INSTANCE_PATTERN, new_instance_id
 from maity_hub.models import Strict
 from maity_hub.scopes import tokens_of
 from maity_hub.seen import ONLINE, latest_call, presence_by_age
 
-INSTANCE_PATTERN = re.compile(r"[2-9a-hjkmnp-z]{4,5}")
 BOUND = 1000  # the hub's bound of `max_instances`; its ceiling is in ceilings.py (§6.31)
 
 # What an instance has per project, on its `instance_attachment` row (§6.17): the

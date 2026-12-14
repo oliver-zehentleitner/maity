@@ -74,7 +74,7 @@ from maity_hub.deps import AnyCaller, HumanCaller, engine_of, origin_of, setting
 from maity_hub.errors import ApiError, forbidden, humans_only, invalid, not_found, rate_limited
 from maity_hub.events import Actor, emit, lock_project, newest_seq
 from maity_hub.frame import frame_inputs
-from maity_hub.ids import new_id
+from maity_hub.ids import INSTANCE_PATTERN, new_id
 from maity_hub.member_agents import agents_held, open_joins
 from maity_hub.models import HANDLE_PATTERN, GitIdentity, Name, Strict, markdown, title
 from maity_hub.namespace import ProjectRoute
@@ -733,7 +733,7 @@ def _check_instance(conn: Connection, body: JoinCreate, existing: Any, caller_id
     if body.new_instance and body.replaces is not None:
         raise invalid({"instance": "one_of"}, "new_instance or replaces, not both")
     if body.replaces is not None:
-        if not instances.INSTANCE_PATTERN.fullmatch(body.replaces):
+        if not INSTANCE_PATTERN.fullmatch(body.replaces):
             raise invalid({"replaces": "not_an_instance"})
         instances.require_active(conn, existing, body.replaces, "replaces")
         return

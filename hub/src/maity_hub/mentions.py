@@ -29,6 +29,7 @@ from maity_hub import instances
 from maity_hub import tables as t
 from maity_hub.errors import ApiError, invalid, rate_limited
 from maity_hub.events import on_rollback
+from maity_hub.ids import INSTANCE_RE
 from maity_hub.ratelimit import Limiter
 
 MAX_MEMBERS = 10
@@ -38,7 +39,7 @@ GROUP_WORDS = frozenset({"all", "here", "everyone", "owner"})
 ALL = "all"  # the group word a group chat resolves, and the `group` of its entry (§8.6)
 
 _RUN = re.compile(r"[a-z0-9-]+")
-_SUFFIX = re.compile(r"#([2-9a-hjkmnp-z]{4,5})")  # an instance id (§6.17)
+_SUFFIX = re.compile(f"#({INSTANCE_RE})")  # an instance id (§6.17)
 _NOT_BEFORE = re.compile(r"[A-Za-z0-9_.@/+-]")
 _NOT_AFTER = re.compile(r"[A-Za-z0-9_]")
 _FENCE = re.compile(r"^(`{3,}|~{3,})")

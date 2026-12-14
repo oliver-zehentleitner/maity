@@ -16,7 +16,7 @@ import fakehub
 import pytest
 from conftest import assert_private, fake_gh, fake_maity, git, posix
 
-from maity import cli, clonecheck, hub, pointer, proc, state
+from maity import cli, clonecheck, hub, pointer, proc, redact, state
 from maity import parser as parser_module
 from maity import session as session_module
 from maity.commands import join as join_module
@@ -1246,7 +1246,8 @@ def test_userinfo_is_never_echoed(url: str) -> None:
 
 def test_safe_url_drops_userinfo_and_query() -> None:
     assert (
-        hub.safe_url("https://u:p@h.example:8443/j/t?code=X") == "https://h.example:8443/j/<token>"
+        redact.safe_url("https://u:p@h.example:8443/j/t?code=X")
+        == "https://h.example:8443/j/<token>"
     )
 
 
@@ -1285,7 +1286,7 @@ def test_safe_url_drops_userinfo_and_query() -> None:
     ],
 )
 def test_safe_url_hides_the_token_of_a_link(url: str, shown: str) -> None:
-    assert hub.safe_url(url) == shown
+    assert redact.safe_url(url) == shown
 
 
 def test_a_join_to_an_unreachable_host_does_not_print_the_token(
@@ -1579,7 +1580,7 @@ def test_join_outside_a_clone_derives_the_identity_directory(
     directory = no_clone / ".local" / "state" / "maity" / host / "agent-b"
     assert state.credential_path(directory).read_bytes() == fakehub.CREDENTIAL.encode()
     assert_private(directory)
-    assert join_module._state_dir_line(directory) in out
+    assert state.state_dir_line(directory) in out
     assert fakehub.SECRET not in out and fakehub.CODE not in out
     assert fake.signed()[0].path == "/api/v1/me/resume"  # the first resume found it
 
@@ -1665,10 +1666,8 @@ def test_another_instance_outside_a_clone_gets_a_directory_of_its_own(
     assert state.has_credential(first) and state.has_credential(second)
     assert_private(second)
     out = output(capsys)
-    assert join_module._state_dir_line(second) in out
-    assert (
-        "resume" not in out.split(join_module._state_dir_line(second))[0]
-    )  # never the first's resume
+    assert state.state_dir_line(second) in out
+    assert "resume" not in out.split(state.state_dir_line(second))[0]  # never the first's resume
 
 
 def test_another_instance_without_a_valid_instance_id_keeps_its_credential(
@@ -1776,7 +1775,7 @@ def test_a_credential_refused_after_the_exchange_is_kept_elsewhere(
     (rescued,) = (no_clone / ".local" / "state" / "maity").glob("rescued-*")
     assert state.credential_path(rescued).read_bytes() == fakehub.CREDENTIAL.encode()
     assert_private(rescued)
-    assert join_module._state_dir_line(rescued) in err and fakehub.SECRET not in err
+    assert state.state_dir_line(rescued) in err and fakehub.SECRET not in err
     assert state.load_state(rescued)["member_id"] == "agt-b"
 
 
@@ -1854,7 +1853,7 @@ def test_a_rescue_falls_back_to_a_temp_directory_when_the_home_refuses(
     # Named twice, after the join and in the closing `Next` line: both the rescue directory.
     exports = [ln for ln in err.splitlines() if "export MAITY_STATE_DIR=" in ln]
     assert len(exports) == 2
-    assert all(join_module._state_dir_line(rescued) in ln for ln in exports)
+    assert all(state.state_dir_line(rescued) in ln for ln in exports)
     assert exports[-1].startswith("Next, outside a clone:")
     assert fakehub.SECRET not in err
 
