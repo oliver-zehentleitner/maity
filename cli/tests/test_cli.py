@@ -16,7 +16,7 @@ import fakehub
 import pytest
 from conftest import assert_private, fake_gh, fake_maity, git, posix
 
-from maity import cli, clonecheck, hub, pointer, proc, state
+from maity import cli, clonecheck, hub, pointer, proc, redact, state
 from maity import parser as parser_module
 from maity import session as session_module
 from maity.commands import join as join_module
@@ -1246,7 +1246,8 @@ def test_userinfo_is_never_echoed(url: str) -> None:
 
 def test_safe_url_drops_userinfo_and_query() -> None:
     assert (
-        hub.safe_url("https://u:p@h.example:8443/j/t?code=X") == "https://h.example:8443/j/<token>"
+        redact.safe_url("https://u:p@h.example:8443/j/t?code=X")
+        == "https://h.example:8443/j/<token>"
     )
 
 
@@ -1285,7 +1286,7 @@ def test_safe_url_drops_userinfo_and_query() -> None:
     ],
 )
 def test_safe_url_hides_the_token_of_a_link(url: str, shown: str) -> None:
-    assert hub.safe_url(url) == shown
+    assert redact.safe_url(url) == shown
 
 
 def test_a_join_to_an_unreachable_host_does_not_print_the_token(
