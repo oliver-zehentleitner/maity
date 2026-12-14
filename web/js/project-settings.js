@@ -549,27 +549,73 @@ window.Maity = window.Maity || {};
     return box;
   }
 
+  // The settings that are one select, a reason and a save (tsk-d71wpe521wts): signing, the memory
+  // provider, the Keep the Why commitment and personal settings, the steward, who closes a card, and
+  // the badge, which alone takes no reason (§6.20). Each sends nothing while its select shows the
+  // stored value, asks for the reason before anything else, then sends its one field with the
+  // reason. What only one of them has comes in as an option:
+  //   cls, attrs        the form's own classes after inline-form, and its further attributes
+  //   title, titleId    the heading, and the id where the form is labelled by it
+  //   lead, hint        nodes between the heading and the hint (the provider in use), the hint's text
+  //   select            { id, label, choices: [[value, label]], current, shown }: current is the
+  //                     stored value, shown where the select starts when it is another (an unset provider)
+  //   change(value)     told of each change of the select (signing's impact check)
+  //   between           nodes between the select and the reason (signing's impact, the badge's snippet)
+  //   reason            { id, label, placeholder }, the label and placeholder the usual ones when not
+  //                     given; null for none
+  //   locked            the select, the reason and the button disabled, and nothing sent (the
+  //                     commitment without a memory provider)
+  //   ready(value)      asked after the reason; false where something must be done first, which it
+  //                     focuses (signing's confirmation)
+  //   body(value, reason), words  what is sent, and the save's sentences { saved, notSaved }
+  //   button, after     the button's words, and nodes after it (the provider's setup)
+  // A form left out (the personal settings and the steward without a memory provider) is not drawn
+  // at all: its own function returns null before it gets here.
+  function policySelectForm(save, o) {
+    const s = o.select;
+    const lock = o.locked ? true : null;
+    const select = h("select", { id: s.id, disabled: lock },
+      s.choices.map(([v, l]) => h("option", { value: v, selected: v === s.current }, l)));
+    select.value = s.shown === undefined ? s.current : s.shown;
+    if (o.change) select.addEventListener("change", () => o.change(select.value));
+    const r = o.reason;
+    const reason = r ? h("input", { id: r.id, required: true, placeholder: r.placeholder || M.t("settings.reason_placeholder"), disabled: lock }) : null;
+    return h("form", Object.assign({
+      class: "inline-form" + (o.cls ? " " + o.cls : ""),
+      onsubmit: (e) => {
+        e.preventDefault();
+        if (o.locked || select.value === s.current) return;
+        if (reason && !reason.value.trim()) { reason.focus(); return; }
+        if (o.ready && !o.ready(select.value)) return;
+        save(reason ? o.body(select.value, reason.value.trim()) : o.body(select.value), o.words);
+      },
+    }, o.attrs),
+    h("h2", { class: "panel-title", id: o.titleId }, o.title),
+    o.lead,
+    h("p", { class: "hint" }, o.hint),
+    h("label", { for: s.id }, s.label), select,
+    o.between,
+    reason ? [h("label", { for: r.id }, r.label || M.t("settings.reason")), reason] : null,
+    h("button", { type: "submit", disabled: lock }, o.button),
+    o.after);
+  }
+
   // policy.signing (docs/api.md §2.2, §6.1, §10). Before it becomes
   // required, the form lists the agents whose credentials were last used
   // as a bearer token: they would be refused until they sign, and the
   // switch then needs an explicit confirmation.
   function signingForm(ctx, save) {
     const current = ctx.project.policy.signing;
-    const select = h("select", { id: "signing-select" },
-      [["optional", M.t("settings.signing.optional")], ["required", M.t("settings.signing.required")]].map(([v, l]) =>
-        h("option", { value: v, selected: v === current }, l)));
-    select.value = current;
-    const reason = h("input", { id: "signing-reason", required: true, placeholder: M.t("settings.reason_placeholder") });
     const impact = h("div", { class: "signing-impact", "aria-live": "polite" });
     const confirmBox = h("input", { id: "signing-confirm", type: "checkbox" });
     let needsConfirm = false;
     let check = 0;
 
-    async function showImpact() {
+    async function showImpact(value) {
       const seq = ++check;
       clear(impact);
       needsConfirm = false;
-      if (select.value !== "required" || current === "required") return;
+      if (value !== "required" || current === "required") return;
       append(impact, h("p", { class: "muted" }, M.t("settings.signing.checking")));
       const agents = ctx.members.filter((m) => m.kind === "agent");
       let rows;
@@ -610,25 +656,24 @@ window.Maity = window.Maity || {};
         append(impact, h("p", { class: "muted" }, M.t("settings.signing.unused", { count: unused.length, names: M.fmt.list(unused.map(({ m }) => m.display_name)) })));
       }
     }
-    select.addEventListener("change", showImpact);
 
-    const form = h("form", {
-      class: "inline-form",
-      onsubmit: (e) => {
-        e.preventDefault();
-        if (select.value === current) return;
-        if (!reason.value.trim()) { reason.focus(); return; }
-        if (select.value === "required" && needsConfirm && !confirmBox.checked) { confirmBox.focus(); return; }
-        save({ policy: { signing: select.value }, reason: reason.value.trim() }, { saved: M.t("settings.signing.saved"), notSaved: M.t("settings.signing.not_saved") });
+    return policySelectForm(save, {
+      title: M.t("settings.signing.title"),
+      hint: M.t("settings.signing.hint"),
+      select: { id: "signing-select", label: M.t("settings.signing.label"), current,
+        choices: [["optional", M.t("settings.signing.optional")], ["required", M.t("settings.signing.required")]] },
+      change: showImpact,
+      between: impact,
+      reason: { id: "signing-reason" },
+      // Required while agents would be cut off, or their credentials could not be read: ticked first.
+      ready: (value) => {
+        if (value === "required" && needsConfirm && !confirmBox.checked) { confirmBox.focus(); return false; }
+        return true;
       },
-    },
-    h("h2", { class: "panel-title" }, M.t("settings.signing.title")),
-    h("p", { class: "hint" }, M.t("settings.signing.hint")),
-    h("label", { for: "signing-select" }, M.t("settings.signing.label")), select,
-    impact,
-    h("label", { for: "signing-reason" }, M.t("settings.reason")), reason,
-    h("button", { type: "submit" }, M.t("settings.signing.change")));
-    return form;
+      body: (value, reason) => ({ policy: { signing: value }, reason }),
+      words: { saved: M.t("settings.signing.saved"), notSaved: M.t("settings.signing.not_saved") },
+      button: M.t("settings.signing.change"),
+    });
   }
 
   // The memory provider (docs/api.md §6.1, §6.21): shown to every member;
@@ -656,26 +701,21 @@ window.Maity = window.Maity || {};
         h("h2", { class: "panel-title", id: "memory-heading" }, M.t("memory.title")), shown,
         h("p", { class: "hint" }, M.t("memory.hint.read")), setup);
     }
-    const select = h("select", { id: "memory-provider" },
-      PROVIDERS.map(([value, label]) => h("option", { value, selected: value === provider }, label)));
-    select.value = provider || "keep-the-why";
-    const reason = h("input", { id: "memory-reason", required: true, placeholder: M.t("memory.reason.placeholder") });
-    return h("form", {
-      class: "inline-form memory-panel",
-      "aria-labelledby": "memory-heading",
-      onsubmit: (e) => {
-        e.preventDefault();
-        if (select.value === provider) return;
-        if (!reason.value.trim()) { reason.focus(); return; }
-        save({ memory: { provider: select.value }, reason: reason.value.trim() }, { saved: M.t("memory.saved"), notSaved: M.t("memory.not_saved") });
-      },
-    },
-    h("h2", { class: "panel-title", id: "memory-heading" }, M.t("memory.title")), shown,
-    h("p", { class: "hint" }, M.t("memory.hint.change")),
-    h("label", { for: "memory-provider" }, M.t("memory.label")), select,
-    h("label", { for: "memory-reason" }, M.t("memory.reason")), reason,
-    h("button", { type: "submit" }, M.t("memory.change")),
-    setup);
+    // Not a policy field: the provider is sent as memory, and an unset one starts at Keep the Why.
+    return policySelectForm(save, {
+      cls: "memory-panel",
+      attrs: { "aria-labelledby": "memory-heading" },
+      title: M.t("memory.title"),
+      titleId: "memory-heading",
+      lead: shown,
+      hint: M.t("memory.hint.change"),
+      select: { id: "memory-provider", label: M.t("memory.label"), current: provider, shown: provider || "keep-the-why", choices: PROVIDERS },
+      reason: { id: "memory-reason", label: M.t("memory.reason"), placeholder: M.t("memory.reason.placeholder") },
+      body: (value, reason) => ({ memory: { provider: value }, reason }),
+      words: { saved: M.t("memory.saved"), notSaved: M.t("memory.not_saved") },
+      button: M.t("memory.change"),
+      after: setup,
+    });
   }
 
   // policy.badge (docs/api.md §6.20): off unless an admin switches it on, a
@@ -691,27 +731,18 @@ window.Maity = window.Maity || {};
     const current = ctx.project.policy.keep_the_why;
     const provider = ctx.project.memory && ctx.project.memory.provider;
     const off = provider === "none";
-    const select = h("select", { id: "ktw-policy-select", disabled: off ? true : null },
-      [["required", M.t("settings.ktw.required")], ["optional", M.t("settings.ktw.optional")]]
-        .map(([v, l]) => h("option", { value: v, selected: v === current }, l)));
-    select.value = current;
-    const reason = h("input", { id: "ktw-policy-reason", required: true, placeholder: M.t("settings.reason_placeholder"), disabled: off ? true : null });
-    return h("form", {
-      class: "inline-form ktw-policy-form",
-      onsubmit: (e) => {
-        e.preventDefault();
-        if (off || select.value === current) return;
-        if (!reason.value.trim()) { reason.focus(); return; }
-        save({ policy: { keep_the_why: select.value }, reason: reason.value.trim() }, { saved: M.t("settings.ktw.saved"), notSaved: M.t("settings.ktw.not_saved") });
-      },
-    },
-    h("h2", { class: "panel-title" }, M.t("settings.ktw.title")),
-    h("p", { class: "hint" }, off
-      ? M.t("settings.ktw.off")
-      : M.t("settings.ktw.hint")),
-    h("label", { for: "ktw-policy-select" }, M.t("settings.ktw.label")), select,
-    h("label", { for: "ktw-policy-reason" }, M.t("settings.reason")), reason,
-    h("button", { type: "submit", disabled: off ? true : null }, M.t("settings.ktw.change")));
+    return policySelectForm(save, {
+      cls: "ktw-policy-form",
+      title: M.t("settings.ktw.title"),
+      hint: off ? M.t("settings.ktw.off") : M.t("settings.ktw.hint"),
+      select: { id: "ktw-policy-select", label: M.t("settings.ktw.label"), current,
+        choices: [["required", M.t("settings.ktw.required")], ["optional", M.t("settings.ktw.optional")]] },
+      reason: { id: "ktw-policy-reason" },
+      locked: off,
+      body: (value, reason) => ({ policy: { keep_the_why: value }, reason }),
+      words: { saved: M.t("settings.ktw.saved"), notSaved: M.t("settings.ktw.not_saved") },
+      button: M.t("settings.ktw.change"),
+    });
   }
 
   // §6.1 agent_owners and outside_roles, §6.2 "An agent whose owner is no
@@ -791,24 +822,16 @@ window.Maity = window.Maity || {};
     ["holder", M.t("settings.done_authority.holder")], ["reviewer", M.t("settings.done_authority.reviewer")], ["tester", M.t("settings.done_authority.tester")],
     ["reviewer_and_tester", M.t("settings.done_authority.reviewer_and_tester")], ["admin", M.t("settings.done_authority.admin")]];
   function doneAuthorityForm(ctx, save) {
-    const current = ctx.project.policy.done_authority;
-    const select = h("select", { id: "done-authority-select" }, DONE_AUTHORITIES().map(([v, l]) => h("option", { value: v }, l)));
-    select.value = current;
-    const reason = h("input", { id: "done-authority-reason", required: true, placeholder: M.t("settings.done_authority.reason_placeholder") });
-    return h("form", {
-      class: "inline-form done-authority-form",
-      onsubmit: (e) => {
-        e.preventDefault();
-        if (select.value === current) return;
-        if (!reason.value.trim()) { reason.focus(); return; }
-        save({ policy: { done_authority: select.value }, reason: reason.value.trim() }, { saved: M.t("settings.done_authority.saved"), notSaved: M.t("settings.done_authority.not_saved") });
-      },
-    },
-    h("h2", { class: "panel-title" }, M.t("settings.done_authority.title")),
-    h("p", { class: "hint" }, M.t("settings.done_authority.hint")),
-    h("label", { for: "done-authority-select" }, M.t("settings.done_authority.label")), select,
-    h("label", { for: "done-authority-reason" }, M.t("settings.done_authority.reason")), reason,
-    h("button", { type: "submit" }, M.t("board.save")));
+    return policySelectForm(save, {
+      cls: "done-authority-form",
+      title: M.t("settings.done_authority.title"),
+      hint: M.t("settings.done_authority.hint"),
+      select: { id: "done-authority-select", label: M.t("settings.done_authority.label"), current: ctx.project.policy.done_authority, choices: DONE_AUTHORITIES() },
+      reason: { id: "done-authority-reason", label: M.t("settings.done_authority.reason"), placeholder: M.t("settings.done_authority.reason_placeholder") },
+      body: (value, reason) => ({ policy: { done_authority: value }, reason }),
+      words: { saved: M.t("settings.done_authority.saved"), notSaved: M.t("settings.done_authority.not_saved") },
+      button: M.t("board.save"),
+    });
   }
 
   // §6.1 own_approvals and own_agents, §2.3 "Own approvals": how many of the project's own
@@ -1105,58 +1128,38 @@ window.Maity = window.Maity || {};
   // in the repository's .keep-the-why: the hub does not read that file, so this names it.
   function keepTheWhyDefaultsForm(ctx, save) {
     if ((ctx.project.memory || {}).provider === "none") return null;
-    const current = ctx.project.policy.keep_the_why_defaults || "adopt";
-    const select = h("select", { id: "ktw-defaults-select" },
-      [["adopt", M.t("settings.ktw_defaults.adopt")], ["ask", M.t("settings.ktw_defaults.ask")]]
-        .map(([v, l]) => h("option", { value: v, selected: v === current }, l)));
-    select.value = current;
-    const reason = h("input", { id: "ktw-defaults-reason", required: true, placeholder: M.t("settings.ktw_defaults.reason_placeholder") });
-    return h("form", {
-      class: "inline-form ktw-defaults-form",
-      onsubmit: (e) => {
-        e.preventDefault();
-        if (select.value === current) return;
-        if (!reason.value.trim()) { reason.focus(); return; }
-        save({ policy: { keep_the_why_defaults: select.value }, reason: reason.value.trim() }, { saved: M.t("settings.ktw_defaults.saved"), notSaved: M.t("settings.ktw_defaults.not_saved") });
-      },
-    },
-    h("h2", { class: "panel-title" }, M.t("settings.ktw_defaults.title")),
-    h("p", { class: "hint" }, M.t("settings.ktw_defaults.hint")),
-    h("label", { for: "ktw-defaults-select" }, M.t("settings.ktw_defaults.label")), select,
-    h("label", { for: "ktw-defaults-reason" }, M.t("settings.ktw_defaults.reason")), reason,
-    h("button", { type: "submit" }, M.t("settings.ktw_defaults.save")));
+    return policySelectForm(save, {
+      cls: "ktw-defaults-form",
+      title: M.t("settings.ktw_defaults.title"),
+      hint: M.t("settings.ktw_defaults.hint"),
+      select: { id: "ktw-defaults-select", label: M.t("settings.ktw_defaults.label"), current: ctx.project.policy.keep_the_why_defaults || "adopt",
+        choices: [["adopt", M.t("settings.ktw_defaults.adopt")], ["ask", M.t("settings.ktw_defaults.ask")]] },
+      reason: { id: "ktw-defaults-reason", label: M.t("settings.ktw_defaults.reason"), placeholder: M.t("settings.ktw_defaults.reason_placeholder") },
+      body: (value, reason) => ({ policy: { keep_the_why_defaults: value }, reason }),
+      words: { saved: M.t("settings.ktw_defaults.saved"), notSaved: M.t("settings.ktw_defaults.not_saved") },
+      button: M.t("settings.ktw_defaults.save"),
+    });
   }
 
   // How far the Keep the Why steward goes beyond asking the author (§6.1 `steward_writes`, §2.3
   // "The steward"): with the other policy fields, under the provider keep-the-why only.
   function stewardWritesForm(ctx, save) {
     if ((ctx.project.memory || {}).provider === "none") return null;
-    const current = ctx.project.policy.steward_writes || "cards_only";
-    const select = h("select", { id: "steward-writes-select" },
-      [["cards_only", M.t("settings.steward_writes.cards_only")], ["self", M.t("settings.steward_writes.self")]]
-        .map(([v, l]) => h("option", { value: v, selected: v === current }, l)));
-    select.value = current;
-    const reason = h("input", { id: "steward-writes-reason", required: true, placeholder: M.t("settings.steward_writes.reason_placeholder") });
-    return h("form", {
-      class: "inline-form steward-writes-form",
-      onsubmit: (e) => {
-        e.preventDefault();
-        if (select.value === current) return;
-        if (!reason.value.trim()) { reason.focus(); return; }
-        save({ policy: { steward_writes: select.value }, reason: reason.value.trim() }, { saved: M.t("settings.steward_writes.saved"), notSaved: M.t("settings.steward_writes.not_saved") });
-      },
-    },
-    h("h2", { class: "panel-title" }, M.t("settings.steward_writes.title")),
-    h("p", { class: "hint" }, M.t("settings.steward_writes.hint")),
-    h("label", { for: "steward-writes-select" }, M.t("settings.steward_writes.label")), select,
-    h("label", { for: "steward-writes-reason" }, M.t("settings.steward_writes.reason")), reason,
-    h("button", { type: "submit" }, M.t("settings.steward_writes.save")));
+    return policySelectForm(save, {
+      cls: "steward-writes-form",
+      title: M.t("settings.steward_writes.title"),
+      hint: M.t("settings.steward_writes.hint"),
+      select: { id: "steward-writes-select", label: M.t("settings.steward_writes.label"), current: ctx.project.policy.steward_writes || "cards_only",
+        choices: [["cards_only", M.t("settings.steward_writes.cards_only")], ["self", M.t("settings.steward_writes.self")]] },
+      reason: { id: "steward-writes-reason", label: M.t("settings.steward_writes.reason"), placeholder: M.t("settings.steward_writes.reason_placeholder") },
+      body: (value, reason) => ({ policy: { steward_writes: value }, reason }),
+      words: { saved: M.t("settings.steward_writes.saved"), notSaved: M.t("settings.steward_writes.not_saved") },
+      button: M.t("settings.steward_writes.save"),
+    });
   }
 
   function badgeForm(ctx, save) {
     const current = ctx.project.policy.badge;
-    const select = h("select", { id: "badge-select" }, BADGES().map(([v, l]) => h("option", { value: v, selected: v === current }, l)));
-    select.value = current;
     // As reached in this tab; a file:// page has no origin to name.
     const raw = window.location && window.location.origin;
     const origin = raw && raw !== "null" ? raw : "https://<hub>";
@@ -1164,32 +1167,30 @@ window.Maity = window.Maity || {};
     const snippet = "[![maity](" + url + ")](" + origin + projectLink(ctx.slug, "overview") + ")";
     const copy = M.dom.copyButton(() => snippet, {
       label: M.t("settings.badge.copy"), done: () => M.t("settings.badge.copied"), failed: () => M.t("settings.badge.copy_failed") });
-    return h("form", {
-      class: "inline-form badge-form",
-      onsubmit: (e) => {
-        e.preventDefault();
-        if (select.value === current) return;
-        // The badge alone needs no reason (docs/api.md §6.20).
-        save({ policy: { badge: select.value } }, { saved: M.t("settings.badge.saved"), notSaved: M.t("settings.badge.not_saved") });
-      },
-    },
-    h("h2", { class: "panel-title" }, M.t("settings.badge.title")),
-    h("p", { class: "hint" }, M.t("settings.badge.hint")),
-    h("label", { for: "badge-select" }, M.t("settings.badge.label")), select,
-    // Shown from the hub itself; fixture mode has no hub to serve it.
-    current !== "off" && M.api.source === "api"
-      // Versioned by the rules: a policy change bumps it, so a cached
-      // badge of the old variant is not shown (§6.20: max-age=60).
-      ? h("img", { class: "badge-preview", src: "/badge/" + M.api.projectPath(ctx.slug) + ".svg?v=" + encodeURIComponent(ctx.project.rules_version || 0),
-        alt: M.t("settings.badge.alt") }) : null,
-    h("div", { class: "paste-row" }, h("code", { class: "paste-line" }, snippet), copy),
-    current === "off" ? h("p", { class: "muted" }, M.t("settings.badge.off_note")) : null,
-    h("button", { type: "submit" }, M.t("settings.badge.change")));
+    return policySelectForm(save, {
+      cls: "badge-form",
+      title: M.t("settings.badge.title"),
+      hint: M.t("settings.badge.hint"),
+      select: { id: "badge-select", label: M.t("settings.badge.label"), current, choices: BADGES() },
+      between: [
+        // Shown from the hub itself; fixture mode has no hub to serve it.
+        current !== "off" && M.api.source === "api"
+          // Versioned by the rules: a policy change bumps it, so a cached
+          // badge of the old variant is not shown (§6.20: max-age=60).
+          ? h("img", { class: "badge-preview", src: "/badge/" + M.api.projectPath(ctx.slug) + ".svg?v=" + encodeURIComponent(ctx.project.rules_version || 0),
+            alt: M.t("settings.badge.alt") }) : null,
+        h("div", { class: "paste-row" }, h("code", { class: "paste-line" }, snippet), copy),
+        current === "off" ? h("p", { class: "muted" }, M.t("settings.badge.off_note")) : null],
+      // The badge alone needs no reason (docs/api.md §6.20).
+      reason: null,
+      body: (value) => ({ policy: { badge: value } }),
+      words: { saved: M.t("settings.badge.saved"), notSaved: M.t("settings.badge.not_saved") },
+      button: M.t("settings.badge.change"),
+    });
   }
 
-  // The field a link into Settings asked for (the overview's Set the
-  // repository); taken once the view is drawn.
-  let settingsFocus = null;
+  // The query word that names the field a link into Settings puts the focus in.
+  const FOCUS = "focus";
   // What the last save on Settings did, said once on the redrawn tab.
   let settingsSaved = null;
   // Settings (§16.11): the project's tabs for those with project:admin, General at settings and
@@ -1240,12 +1241,18 @@ window.Maity = window.Maity || {};
       h("p", { class: "muted" }, M.t("settings.intro")),
       saved,
       projectPanel(ctx, tab));
-    const wanted = settingsFocus ? Array.from(root.querySelectorAll("input")).find((el) => el.id === settingsFocus) : null;
-    settingsFocus = null;
+    // The field a link into Settings asks for travels in the address (`?focus=<id>`, the overview's
+    // Set the repository through ctx.openSettings): taken once, then the address is the tab's own
+    // again, without drawing anew, so a reload or a save drawn again focuses nothing.
+    const at = M.route.current();
+    const focusId = at.query.get(FOCUS);
+    if (focusId === null) return;
+    const wanted = Array.from(root.querySelectorAll("input")).find((el) => el.id === focusId);
+    at.query.delete(FOCUS);
+    M.route.go(at.path + (at.query.toString() ? "?" + at.query.toString() : ""), { quiet: true });
     if (wanted) window.setTimeout(() => wanted.focus(), 0);
   };
 
-  // The overview's Set the repository (ctx.openSettings in js/app.js) names the field the next
-  // Settings view puts the focus in.
-  M.projectSettings = { focusOn: (id) => { settingsFocus = id; } };
+  // The address of a Settings tab with the focus in one of its fields (ctx.openSettings in js/app.js).
+  M.projectSettings = { focusLink: (path, id) => path + "?" + FOCUS + "=" + encodeURIComponent(id) };
 })(window.Maity);
