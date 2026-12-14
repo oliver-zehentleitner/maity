@@ -74,7 +74,8 @@ PRESPLIT_ANY = re.compile(r'^ExecStart=.*\bmaity"? +"?runner"? +"?serve\b', re.M
 
 def _dir_flags() -> int:
     """A directory, opened without following a link. POSIX only, like everything that calls
-    it: the CLI imports this module on Windows too, which has neither flag."""
+    it: maity_runner.cli loads this module on Windows before its refusal, and Windows has
+    neither flag."""
     return os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
 
 
@@ -117,7 +118,7 @@ class Host:
         return self.path(Path("/run/systemd/system")).is_dir()
 
     def user(self, name: str) -> User | None:
-        import pwd  # POSIX only; the CLI imports this module on Windows too
+        import pwd  # POSIX only: maity_runner.cli loads this module before its Windows refusal
 
         try:
             entry = pwd.getpwnam(name)
