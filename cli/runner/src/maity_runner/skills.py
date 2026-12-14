@@ -655,23 +655,24 @@ def remove_unused(skills_dir: Path, keep: set[str], failed: list[str] | None = N
     link there), and each entry is removed as skillop removes the agents' copies: a link or
     file unlinked, never entered, a directory with the owner's access restored on every level
     (the review of #2093). An entry that cannot be removed goes into `failed`, and the others
-    are still removed, so the caller can forget exactly the ones that went."""
+    are still removed, so the caller can forget exactly the ones that went. The listing and the
+    removal hold `_locked`, as a start's look and rename do, so a copy a start is swapping is
+    not removed under it (tsk-6y750whjf96m)."""
     removed: list[str] = []
     try:
-        parent = os.open(skills_dir / NAME, skillop.FOLDER | skillop.NOFOLLOW)
+        with _opened(skills_dir / NAME, missing=True) as parent, _locked(parent):
+            for name in sorted(os.listdir(parent)):
+                if name in keep or not (KEY.fullmatch(name) or name.startswith(".fetch-")):
+                    continue
+                try:
+                    skillop._remove_tree(parent, name)
+                except OSError as exc:
+                    if failed is not None:
+                        failed.append(f"{name} ({exc})")
+                    continue
+                removed.append(name)
     except FileNotFoundError:
-        return removed
-    try:
-        for name in sorted(os.listdir(parent)):
-            if name in keep or not (KEY.fullmatch(name) or name.startswith(".fetch-")):
-                continue
-            try:
-                skillop._remove_tree(parent, name)
-            except OSError as exc:
-                if failed is not None:
-                    failed.append(f"{name} ({exc})")
-                continue
-            removed.append(name)
-    finally:
-        os.close(parent)
+        pass
+    except Unavailable as exc:  # a link or no directory there: an OSError for `gc`, as before
+        raise OSError(str(exc)) from None
     return removed

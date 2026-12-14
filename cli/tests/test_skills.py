@@ -802,6 +802,30 @@ def test_gc_removes_only_copies_no_placement_names(tmp_path: Path) -> None:
 
 
 @posix
+def test_gc_waits_for_a_start_that_holds_the_copies_directory(tmp_path: Path) -> None:
+    # tsk-6y750whjf96m: gc takes the same lock as a start's look and rename (`_locked`), so a
+    # `.fetch-` directory a start is swapping through stays until that start is done. The start
+    # is a second open description of the directory here, as another runner process would be.
+    import fcntl
+
+    parent = tmp_path / "keep-the-why"
+    (parent / ".fetch-swapping").mkdir(parents=True)
+    removed: list[str] = []
+    other = os.open(parent, os.O_RDONLY | os.O_DIRECTORY)
+    fcntl.flock(other, fcntl.LOCK_EX)
+    thread = threading.Thread(target=lambda: removed.extend(skills.remove_unused(tmp_path, set())))
+    thread.start()
+    try:
+        thread.join(0.5)
+        assert thread.is_alive() and (parent / ".fetch-swapping").is_dir()
+    finally:
+        fcntl.flock(other, fcntl.LOCK_UN)
+        os.close(other)
+        thread.join(30)
+    assert removed == [".fetch-swapping"] and list(parent.iterdir()) == []
+
+
+@posix
 def test_gc_never_follows_a_link_where_the_copies_are_kept(tmp_path: Path) -> None:
     # The review of #2093 (kduz): a link at <skills_dir>/keep-the-why is refused, not followed.
     elsewhere = tmp_path / "elsewhere"

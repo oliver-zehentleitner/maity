@@ -7921,7 +7921,11 @@ take (`copies`) open `keep-the-why` without following a link (`_opened`)
 and the copy relative to it, so a link there makes them Unavailable as it
 makes a start, and nothing it points to is read; `check` warns, and `gc`
 lists nothing there. A missing `keep-the-why` is still no copy for
-`copies`. skills.py and skillop.py are in the win32 typecheck; skillop's
+`copies`. The document reads only the names its manifest lists that pass
+the agents' side's own check of them (`skillop._check_names`, one helper
+for `payload` and `_decoded`: below `plugin/`, no empty, `.` or `..`
+part, not absolute, no `.git` path, within the file count), checked
+before any file is opened, and within the byte bound as a whole. skills.py and skillop.py are in the win32 typecheck; skillop's
 POSIX-only calls (`fwalk`, `fchmod`, `getuid`) sit behind a
 `sys.platform` check that raises, never reached there.
 
@@ -7992,7 +7996,10 @@ configurations run as one user (two hubs, `--config`) share it with two
 the open `keep-the-why` directory itself (`_locked`, tsk-6y750whjf96m):
 the look at the name and the rename onto it are one step for both
 processes, and a copy the other one put in between is looked at (kept,
-refused or swapped as above), never renamed over. The directory, not a
+refused or swapped as above), never renamed over. `gc --skills`
+(`remove_unused`) lists and removes under the same lock, so a `.fetch-`
+or aside directory of a start in mid-swap is not removed under it. The
+directory, not a
 lock file: nothing new appears beside the copies, and `gc` and `check`
 see the same entries. Only the fetch runs outside it, so it is held for
 file operations alone. Without the lock the worst case was small: a
