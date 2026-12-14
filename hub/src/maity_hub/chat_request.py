@@ -34,7 +34,6 @@ with the gate on, and sends no agent out of a chat.
 
 from __future__ import annotations
 
-import hashlib
 from collections import defaultdict
 from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
@@ -54,7 +53,7 @@ from maity_hub import (
 )
 from maity_hub import tables as t
 from maity_hub.errors import invalid
-from maity_hub.ids import CROCKFORD, PREFIXES
+from maity_hub.ids import derived_id
 from maity_hub.notifications import records
 from maity_hub.views import handles_of
 
@@ -170,9 +169,7 @@ def _request_id(conn: Connection, owner: str, side: str) -> str:
         for row in conn.execute(closed).all()
         if (row.proposal or {}).get("kind") == KIND and row.proposal.get("side") == side
     )
-    digest = hashlib.sha256(f"{KIND}|{owner}|{side}|{asked}".encode()).digest()
-    tail = "".join(CROCKFORD[b % len(CROCKFORD)] for b in digest[:12])
-    return f"{PREFIXES['request']}-{tail}"
+    return derived_id("request", f"{KIND}|{owner}|{side}|{asked}".encode())
 
 
 def _held_agents(proposal: dict[str, Any]) -> list[str]:

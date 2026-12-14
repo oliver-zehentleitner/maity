@@ -63,7 +63,7 @@ from maity_hub.types import (
 )
 
 ID = 40  # length of a hub-generated id
-INSTANCE = 5  # an agent instance id, `[2-9a-hjkmnp-z]{4,5}` (§6.17)
+INSTANCE = 5  # an agent instance id, at most 5 characters: `ids.INSTANCE_RE` (§6.17)
 HANDLE = 64
 TITLE = 200  # characters, docs/api.md §1.7
 BRIDGE_PURPOSE = 200  # characters, docs/api.md §2.3 ("The bridge")

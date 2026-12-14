@@ -48,6 +48,7 @@ from maity_hub.auth.caller import Caller
 from maity_hub.config import Settings
 from maity_hub.deps import AnyCaller, EventsCaller, engine_of, settings_of, wait_of
 from maity_hub.errors import ApiError, forbidden, humans_only, invalid, not_found
+from maity_hub.ids import INSTANCE_PATTERN
 from maity_hub.models import Strict, Written, markdown
 from maity_hub.namespace import ProjectRoute
 from maity_hub.scopes import OUTSIDE
@@ -787,7 +788,7 @@ def post_message(
             # address in a message's `to` is; the whole team still reads it (§9.1, §8.2).
             if me != parties[1]:
                 raise invalid({"to_instance": "human_only"}, "only the human names an instance")
-            if not instances.INSTANCE_PATTERN.fullmatch(body.to_instance):
+            if not INSTANCE_PATTERN.fullmatch(body.to_instance):
                 raise invalid({"to_instance": "not_an_instance"})
             target = instances.addressed(
                 conn, agent.id, parties[0], body.to_instance, "to_instance"
