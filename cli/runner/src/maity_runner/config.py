@@ -734,7 +734,7 @@ def _no_glob(value: Any) -> str | None:
 def home_of(user: str) -> Path:
     """A user's home directory; `/home/<user>` when this host does not know the user (the
     check reports that separately)."""
-    import pwd  # POSIX only, and every maity command imports this module
+    import pwd  # POSIX only: maity_runner.cli loads this module before its Windows refusal
 
     try:
         return Path(pwd.getpwnam(user).pw_dir)

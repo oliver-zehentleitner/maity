@@ -185,7 +185,7 @@ class AsUser:
     def home(self) -> Path:
         if self.direct:
             return Path.home()
-        import pwd  # POSIX only, and every maity command imports this module
+        import pwd  # POSIX only: maity_runner.cli loads this module before its Windows refusal
 
         return Path(pwd.getpwnam(str(self.user)).pw_dir)
 
@@ -198,7 +198,7 @@ class AsUser:
             if getuid is None:
                 raise OSError("this system has no uid; no /tmp scratch here")
             return int(getuid())
-        import pwd  # POSIX only, and every maity command imports this module
+        import pwd  # POSIX only: maity_runner.cli loads this module before its Windows refusal
 
         try:
             return pwd.getpwnam(str(self.user)).pw_uid
