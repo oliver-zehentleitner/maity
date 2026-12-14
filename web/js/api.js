@@ -2720,6 +2720,42 @@ window.Maity = window.Maity || {};
       last_message: last ? { seq: last.seq, from: last.from, body: last.redacted ? null : [...(last.body || "")].slice(0, 200).join(""), sent_at: last.sent_at, redacted: !!last.redacted } : null,
     };
   }
+  // Where nothing is a mention, as hub/src/maity_hub/mentions.py `code_ranges` reads a text:
+  // fenced blocks, from a line that starts with three or more backticks or tildes to the next
+  // line that starts with the same character at least as often (whatever follows on it) or the
+  // end, then inline spans outside them, a backtick run closing at the next run of the same
+  // length. [start, end) in UTF-16 indices, as the scanner's @ positions count. The fixture's
+  // own copy: the @ picker's (js/mentions.js) closes a fence differently.
+  function fixtureCodeRanges(text) {
+    const blocks = [];
+    let position = 0;
+    let opening = null;
+    (text.match(/[^\n]*\n|[^\n]+$/g) || []).forEach((line) => {
+      const fence = /^(`{3,}|~{3,})/.exec(line);
+      if (opening === null) {
+        if (fence) opening = { ch: fence[1][0], n: fence[1].length, start: position };
+      } else if (fence && fence[1][0] === opening.ch && fence[1].length >= opening.n) {
+        blocks.push([opening.start, position + line.length]);
+        opening = null;
+      }
+      position += line.length;
+    });
+    if (opening !== null) blocks.push([opening.start, text.length]);
+    const ranges = blocks.slice();
+    let cursor = 0;
+    blocks.concat([[text.length, text.length]]).forEach(([start, end]) => {
+      const runs = [...text.slice(cursor, start).matchAll(/`+/g)].map((r) => ({ s: cursor + r.index, e: cursor + r.index + r[0].length, n: r[0].length }));
+      for (let i = 0; i < runs.length;) {
+        let closer = -1;
+        for (let j = i + 1; j < runs.length && closer < 0; j++) if (runs[j].n === runs[i].n) closer = j;
+        if (closer < 0) { i += 1; continue; }
+        ranges.push([runs[i].s, runs[closer].e]);
+        i = closer + 1;
+      }
+      cursor = end;
+    });
+    return ranges.sort((a, b) => a[0] - b[0]);
+  }
   // §8.6, one scanner for every text the fixture hub resolves, as
   // hub/src/maity_hub/mentions.py `candidates` scans: an @ after a boundary, the run of
   // [a-z0-9-] after it with a trailing "-" not part of it, or the global name owner/handle
@@ -2728,7 +2764,7 @@ window.Maity = window.Maity || {};
   // word, nothing inside code. `at` is the @'s UTF-16 index, as the code ranges count;
   // `offset` and `length` count code points, as the hub stores them.
   function mentionCandidates(text) {
-    const code = M.mentionCode ? M.mentionCode(text) : [];
+    const code = fixtureCodeRanges(text);
     const word = /[A-Za-z0-9_]/;
     const runAt = (i) => { const r = /^[a-z0-9-]+/.exec(text.slice(i)); return r ? r[0] : null; };
     const found = [];
