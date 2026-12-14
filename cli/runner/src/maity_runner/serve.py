@@ -336,6 +336,25 @@ def hold_lock(state_dir: Path) -> Any:
     return handle
 
 
+def connect_hosts(
+    cfg: config.Config, hosts: list[targets.Target], say: Callable[[str], None]
+) -> None:
+    """Each ssh host reached once before the first hello, so what is advertised is what the
+    hosts have; one that does not answer is advertised unreachable. A harness a host has
+    unavailable is logged with its reason, as the local target's is."""
+    for target in hosts:
+        try:
+            target.connect(cfg.harnesses)
+            target.reachable = True
+        except OSError as exc:
+            say(f"target {target.name}: unreachable ({exc})")
+            continue
+        for harness_id, found in target.probes.items():
+            if not found.available:
+                say(f"target {target.name}: harness {harness_id} is advertised as "
+                    f"unavailable ({found.reason})")  # fmt: skip
+
+
 def open_service(cfg: config.Config, runner_state: dict[str, Any]) -> Service:
     """The service for `cfg`; Fatal when the state directory cannot be used."""
     base = hub.hub_base(cfg.hub_url)
@@ -356,15 +375,8 @@ def open_service(cfg: config.Config, runner_state: dict[str, Any]) -> Service:
     probes: dict[str, capabilities.Probe] = {}
     found_targets = None
     if cfg.backend == "ssh":
-        # Each host is reached once before the first hello, so what is advertised is what
-        # the hosts have; one that does not answer is advertised unreachable.
         found_targets = targets.build(cfg, probes)
-        for target in found_targets:
-            try:
-                target.connect(cfg.harnesses)
-                target.reachable = True
-            except OSError as exc:
-                log(f"target {target.name}: unreachable ({exc})")
+        connect_hosts(cfg, found_targets, log)
     else:
         path = capabilities.agent_path(cfg, os.environ.get("PATH", ""))
         as_user = cfg.as_user()
