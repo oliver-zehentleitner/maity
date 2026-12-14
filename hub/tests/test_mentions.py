@@ -423,12 +423,12 @@ def test_pings_are_rate_limited(make_client: ClientFactory, owner: flow.Human) -
 
 def test_a_write_that_does_not_commit_gives_its_pings_back(migrated: Engine) -> None:
     with pytest.raises(RuntimeError), events.transaction(migrated) as conn:
-        mentions.charge(conn, 7, mentions.PINGS_PER_WINDOW)
+        mentions.charge(conn, mentions.PINGS, 7, mentions.PINGS_PER_WINDOW)
         raise RuntimeError("a later failure")
     with events.transaction(migrated) as conn:
-        mentions.charge(conn, 7, mentions.PINGS_PER_WINDOW)  # the whole budget is there
+        mentions.charge(conn, mentions.PINGS, 7, mentions.PINGS_PER_WINDOW)  # the whole budget
     with pytest.raises(ApiError), events.transaction(migrated) as conn:
-        mentions.charge(conn, 7, 1)
+        mentions.charge(conn, mentions.PINGS, 7, 1)
 
 
 def test_retry_after_waits_for_room_for_every_ping(
