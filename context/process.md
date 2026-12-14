@@ -3756,50 +3756,57 @@ another 8-bit encoding is read as UTF-8, so an invisible character written in th
 encoding's own bytes is not seen; an allowlisted file may hold more of its listed
 characters.
 
-## Dependabot: action updates once a month in one grouped pull request; no pip version updates, only security updates
+## Dependabot updates the pinned actions once a month in one grouped pull request; the pip locks stay with pip-audit
 
 **Id:** 21b58c4f-fa1b-4404-96d3-3beb79071086
 **Type:** decision
 **Status:** active
 **Evidence:** inferred
-**Source:** the team lead's chosen variant for card tsk-vg3v6am802q5, point 3, 2026-12-14; the review of #2702 and the lead's decision on it, 2026-12-14 (GitHub's list of dependency graph ecosystems: GitHub Actions alerts only for actions referenced by a semantic version); `.github/dependabot.yml`
-**Revisit when:** the grouped action pull request sits unreviewed past the next month, a lock moves to `uv.lock`, the repository setting for security updates is decided, GitHub starts raising alerts for actions pinned by commit SHA, or the follow-up advisory check for the pins (card tsk-byjeqf2fk29v) lands
+**Source:** the team lead's chosen variant for card tsk-vg3v6am802q5, point 3, 2026-12-14; the reviews of #2702 and the lead's decisions on them, 2026-12-14 (GitHub's list of dependency graph ecosystems: GitHub Actions alerts only for actions referenced by a semantic version; the pip entry dropped; the keep-the-why action ignored); `.github/dependabot.yml`, `.github/workflows/audit.yml`, `tools/ktw_pin.py`
+**Revisit when:** the grouped action pull request sits unreviewed past the next month, the locks move to a format Dependabot reads, GitHub starts raising alerts for actions pinned by commit SHA, or the follow-up advisory check for the pins (card tsk-byjeqf2fk29v) lands
 
-`.github/dependabot.yml` has two entries. `github-actions` on `/` (which reads
+`.github/dependabot.yml` has one entry. `github-actions` on `/` (which reads
 `.github/workflows/`) runs monthly, with every update in one group and at most one
-pull request open. `pip` names the four directories that hold the hashed locks
-(`hub/requirements`, `cli/requirements`, `tools/requirements`,
-`web/requirements`) with `open-pull-requests-limit: 0`: no version-update pull
-requests. Only Dependabot security updates are left for those locks. They are a
-repository setting, not part of the file, and the lead raises that setting with
-the owner. The ecosystem is `pip`, not `uv`: the locks are requirements files
-written by `uv pip compile` through each package's `make lock`, and the
-repository has no `uv.lock`.
+pull request open. It ignores `oliver-zehentleitner/keep-the-why`: ktw-lint.yml
+pins that linter action to a `lint-v<schema>` tag, and `tools/ktw_pin.py`, run in
+ci.yml's changelog job, holds the tag to `.keep-the-why`'s `context-schema`. A
+bump of it inside the group would fail that check and so ci-ok for the whole
+group. It stays a manual bump made together with the schema. There is no `pip`
+entry. The hashed locks in `hub/`, `cli/`, `tools/` and `web/requirements/` are
+covered by the `pip-audit` job in `.github/workflows/audit.yml`. That job runs
+on every pull request, on every push to main and daily, over every lock.
 
 **Reason:** the card asks for advisories against the pinned actions and the
-locked packages to show up. For the locked packages, security updates do that.
-For the actions, they cannot: GitHub raises advisory alerts for an action only
-when it is referenced by a semantic version, and every action here is pinned by
-commit SHA. So the monthly grouped update is what keeps the pins from falling
-behind a fixed release, and the lead accepts that narrower coverage for now. The
-cost to keep down is review time, because every
-pull request needs approvals on its exact head. One grouped action pull request a
-month adds one item to the queue. The pip locks already move through `make lock`
-and the lock checks, and pip-audit in the audit workflow already flags advisories,
-so routine version bumps from a bot would only add pull requests for the review
-queue.
+locked packages to show up. For the actions, GitHub raises advisory alerts only
+when an action is referenced by a semantic version, and every action here is
+pinned by commit SHA. So the monthly grouped update is the way a fixed release
+reaches the pins, and the lead accepts that narrower coverage for now. The cost
+to keep down is review time, because every pull request needs approvals on its
+exact head; one grouped action pull request a month adds one item to the queue.
+For the locks, pip-audit already reports advisories, and a pip entry would add
+nothing that works (below).
 
-**Rejected alternatives** (inferred, none written on the card):
+**Rejected alternatives** (the first two inferred, none written on the card):
 - A pull request per action, or weekly: more pull requests in the queue for the
   same updates.
 - pip version updates on: a pull request per locked package, each one also
   needing the lock checks' `make lock` agreement.
+- A pip entry with security updates only (`open-pull-requests-limit: 0`), the
+  first version of #2702. Dropped after its review. Dependabot's pip support
+  would not recognise these locks: their names carry no "requirements", several
+  have no `.in` file beside them because they are compiled from the
+  `pyproject.toml` one directory up, and `hub/requirements/runtime.txt` would be
+  read as a Python-version file. The dependency graph does not parse these
+  names either, so the repository's security updates would not cover the locks.
+  Any pip pull request from Dependabot would also fail the lock checks:
+  `tools/lock_check.py` recompiles with uv, hashes and constraints.
 
-**Known gap:** no advisory alert fires for an action pinned by SHA. A fixed release
-of a pinned action reaches the pins with the next monthly update at the latest,
-and nothing points out the advisory itself. An advisory check for the pins is a
-follow-up, card tsk-byjeqf2fk29v.
+**Known gap:** no advisory alert fires for an action pinned by SHA. The monthly
+update is a chance for a fixed release to reach the pins, not a deadline: an open
+update pull request, CI or the review can hold it back longer. Nothing points out
+the advisory itself. An advisory check for the pins is a follow-up, card
+tsk-byjeqf2fk29v.
 
 **Known gap:** `/` does not read the composite actions in `.github/actions/`. They
-use no outside action today; one that does needs `/.github/actions/*` added to the
-entry.
+use no outside action today. Once one does, the entry's `directory:` becomes
+`directories:` listing `/` and `/.github/actions/*`.
