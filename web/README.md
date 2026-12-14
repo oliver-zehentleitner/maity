@@ -79,7 +79,7 @@ agents and runners (`js/placements.js`); its head is the Team page's
 outsider head (`M.outsiderHead` in `js/members.js`), no New agent
 profile. And Chat (`outsider: "owner"` in `NAV`), the direct chat with that agent
 (§9.1), which stands on Chats too, its chats taken from the hub's
-conversation list (`chatAgent` in `js/chat.js`, `M.outsiderProjectContext`
+conversation list (`chatAgent` in `js/chat-list.js`, `M.outsiderProjectContext`
 in `js/app.js`; `web/context/chat.md` efdc7f10). Once the project is no
 longer public, both make the chat's context from its item of
 `GET /me/conversations` (`fromConversation` in `js/app.js`): the tab's
@@ -1904,7 +1904,7 @@ key not yet translated. `make check` fails on a code of `docs/api.md` §1.3 with
   it asks "You have unsent input. Reload anyway?" by a simple rule, not a
   complete one (`context/refresh.md` 9d7aee6c): a text field typed into (a
   trusted `input` event) that still holds text, or a chat draft that is not
-  blank (`M.newVersion.holds`, js/chat.js). **Later** holds for each version
+  blank (`M.newVersion.holds`, js/chat-parts.js). **Later** holds for each version
   it was chosen for. No request of its own: it reads the header of the
   answers above.
 - In a project, the project's events (`docs/api.md` §8.3): the head is
@@ -2261,6 +2261,8 @@ web/
 ├── js/public-page.js           the public pages one decides on: a project's, a person's (§16.9)
 ├── js/visitor.js               a public project as a reader who is no member sees it (§16.9)
 ├── js/not-found.js             "Not found" at an address that shows nothing (§16.11)
+├── js/chat-parts.js            what every open chat draws with: drafts, messages and verdicts, the newest page, sizing (M.chatParts)
+├── js/chat-list.js             a project's conversation list, and the rows, order and pins Chats uses too
 ├── js/chat.js                  (6) chat
 ├── js/chats.js                 every chat across the projects (/chats)
 ├── js/all-pages.js             Jour fixe and Why across the projects (/all/jour-fixe, /all/why)
