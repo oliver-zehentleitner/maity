@@ -9,6 +9,7 @@ import hmac
 import secrets
 import time
 from datetime import UTC, datetime
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -21,6 +22,7 @@ from maity_hub.auth import caller, credentials, nonces
 from maity_hub.auth.caller import RequestFacts
 from maity_hub.ids import new_id
 from tests import factory, flow
+from tests import test_read_limits as read_limits_tests
 from tests.conftest import ClientFactory
 from tests.test_read_limits import window_start
 from tests.test_runners import paired
@@ -157,6 +159,30 @@ def test_a_signed_call_at_the_base_passes_however_late_the_test_runs(
         conn.execute(insert(t.nonce_epoch).values(id=nonces.EPOCH_ID, since=late))
     start = window_start()
     assert start > late.timestamp() and start % 60 == 0
+    clock.set_source(lambda: datetime.fromtimestamp(start + 30, UTC))  # conftest resets it
+    got = make_client().get(f"{API}/me", headers=_sign(agent, "GET", f"{API}/me"))
+    assert got.status_code == 200, got.text
+
+
+def test_the_base_follows_the_wall_clock_past_an_early_process_start(
+    agent: factory.Agent,
+    make_client: ClientFactory,
+    migrated: Engine,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """On a long-lived process the database's epoch (conftest: its now minus an hour) moves
+    past `caller.PROCESS_STARTED`. The process start stays early here and only the wall clock
+    `window_start` reads moves on, 70 minutes, with the epoch an hour behind it: a base taken
+    from the process start alone would lie before both."""
+    late = int(time.time()) + 70 * 60
+    monkeypatch.setattr(read_limits_tests, "time", SimpleNamespace(time=lambda: float(late)))
+    with migrated.begin() as conn:
+        conn.execute(delete(t.nonce_epoch))
+        since = datetime.fromtimestamp(late - 60 * 60, UTC)
+        conn.execute(insert(t.nonce_epoch).values(id=nonces.EPOCH_ID, since=since))
+    assert since.timestamp() > caller.PROCESS_STARTED  # the process start stays early
+    start = window_start()
+    assert start > late and start % 60 == 0
     clock.set_source(lambda: datetime.fromtimestamp(start + 30, UTC))  # conftest resets it
     got = make_client().get(f"{API}/me", headers=_sign(agent, "GET", f"{API}/me"))
     assert got.status_code == 200, got.text
