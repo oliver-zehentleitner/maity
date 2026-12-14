@@ -52,7 +52,11 @@ if "--report" in args and os.environ.get("FAKE_WRITE", "1") == "1":
 sys.exit(int(os.environ["FAKE_STATUS"]))
 """
 # The first line of a text the workflow's own token wrote, read as a run id (the report job's `first`).
-FIRST = r'select(.user.id == 41898282 and .user.type == "Bot") | (.body // "") | split("\n")[0] | capture("^<!-- action-advisory-run: (?<at>[0-9TZ:-]+) (?<id>[0-9]+) -->$") | "\(.at) \(.id)"'
+FIRST = (
+    r'select(.user.id == 41898282 and .user.type == "Bot") | ((.body // "") | split("\n") | .[0] // "") | rtrimstr("\r")'
+    r' | capture("^<!-- action-advisory-run: (?<at>[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z) (?<id>[0-9]+) -->$")'
+    r' | "\(.at) \(.id)"'
+)
 BOT = {"login": "github-actions[bot]", "id": 41898282, "type": "Bot"}
 
 # A stateful stand-in for GitHub's issues, kept in the JSON file FAKE_STATE across calls and runs. Each
@@ -79,12 +83,52 @@ def bot(x):
     user = x.get("user") or {}
     return user.get("id") == 41898282 and user.get("type") == "Bot"
 
-def marker(x):
-    m = re.fullmatch(r"<!-- action-advisory-run: ([0-9TZ:-]+) ([0-9]+) -->", (x.get("body") or "").split("\\n")[0])
+def marker(x):  # what FIRST prints for one text, if anything
+    line = (x.get("body") or "").split("\\n")[0]
+    line = line[:-1] if line.endswith("\\r") else line
+    m = re.fullmatch(r"<!-- action-advisory-run: ([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z) ([0-9]+) -->", line)
     return "%s %s" % m.groups() if m and bot(x) else None
+
+# FAKE_FAIL names a read that answers like a 502: run, open, closed, body, comments, or comments-page2 (a
+# failure after the first page, which here holds one comment, has been printed).
+FAIL = os.environ.get("FAKE_FAIL", "")
+
+def failed(what):
+    if FAIL == what:
+        sys.stderr.write("HTTP 502: Bad Gateway\\n"); sys.exit(1)
 
 def find(number):
     return [i for i in issues if str(i["number"]) == str(number)][0]
+
+from urllib.parse import parse_qs, urlsplit
+read =[a for a in args if a != "--paginate"]
+if read[:1] == ["api"] and len(read) == 4 and read[2] == "--jq" and not read[1].startswith("-"):
+    url = urlsplit(read[1]); where, query, flt = url.path, parse_qs(url.query), read[3]
+    if re.fullmatch(re.escape(R) + "actions/runs/[0-9]+", where) and flt == ".run_started_at":
+        failed("run"); print(state["runs"][where.rsplit("/", 1)[1]]); sys.exit(0)
+    if where == R + "issues" and flt == LOOKUP and query.get("labels") == ["action-advisory"]:
+        wanted = query["state"][0]
+        failed(wanted)
+        by = query.get("sort", ["created"])[0]
+        key = (lambda i: -i["number"]) if by == "created" else (lambda i: -i["updated"])  # created: newest first
+        for i in sorted(issues, key=key):
+            if i["state"] == wanted and bot(i):
+                print(i["number"])
+        sys.exit(0)
+    if re.fullmatch(re.escape(R) + "issues/[0-9]+", where) and flt == FIRST:
+        failed("body")
+        found = marker(find(where.rsplit("/", 1)[1]))
+        if found:
+            print(found)
+        sys.exit(0)
+    if re.fullmatch(re.escape(R) + "issues/[0-9]+/comments", where) and flt == ".[] | " + FIRST:
+        failed("comments")
+        for n, c in enumerate(find(where.split("/")[-2])["comments"]):
+            if n >= 1:
+                failed("comments-page2")
+            if marker(c):
+                print(marker(c))
+        sys.exit(0)
 
 def touch(issue):
     state["clock"] += 1
@@ -93,28 +137,6 @@ def touch(issue):
 def value(flag):
     return args[args.index(flag) + 1]
 
-if len(args) == 4 and args[0] == "api" and re.fullmatch(re.escape(R) + "actions/runs/[0-9]+", args[1]) and args[2:] == ["--jq", ".run_started_at"]:
-    print(state["runs"][args[1].rsplit("/", 1)[1]]); sys.exit(0)
-if args[:3] == ["api", "--paginate", R + "issues?labels=action-advisory&state=open&per_page=100"] and args[3:] == ["--jq", LOOKUP]:
-    for i in sorted(issues, key=lambda i: -i["number"]):  # GitHub's default: newest first
-        if i["state"] == "open" and bot(i):
-            print(i["number"])
-    sys.exit(0)
-if args[:2] == ["api", R + "issues?labels=action-advisory&state=closed&sort=updated&direction=desc&per_page=100"] and args[2:] == ["--jq", LOOKUP]:
-    for i in sorted(issues, key=lambda i: -i["updated"]):
-        if i["state"] == "closed" and bot(i):
-            print(i["number"])
-    sys.exit(0)
-if len(args) == 4 and args[0] == "api" and re.fullmatch(re.escape(R) + "issues/[0-9]+", args[1]) and args[2:] == ["--jq", FIRST]:
-    found = marker(find(args[1].rsplit("/", 1)[1]))
-    if found:
-        print(found)
-    sys.exit(0)
-if len(args) == 5 and args[:2] == ["api", "--paginate"] and re.fullmatch(re.escape(R) + "issues/[0-9]+/comments", args[2]) and args[3:] == ["--jq", ".[] | " + FIRST]:
-    for c in find(args[2].split("/")[-2])["comments"]:
-        if marker(c):
-            print(marker(c))
-    sys.exit(0)
 if args[:2] == ["issue", "comment"]:
     issue = find(args[2]); issue["comments"].append({"user": BOT, "body": value("--body")}); touch(issue); save(); sys.exit(0)
 if args[:2] == ["issue", "close"]:
@@ -165,10 +187,11 @@ class Issues:
         shutil.rmtree(self.dir, ignore_errors=True)
 
 
-def report_run(script: str, store: Issues, status: str, run_id: int, report: str = "## report") -> tuple[int, list[list[str]], str]:
-    """One report job against the store: (exit code, gh calls, stdout)."""
+def report_run(script: str, store: Issues, status: str, run_id: int, report: str = "## report",
+               fail: str = "") -> tuple[int, list[list[str]], str]:
+    """One report job against the store: (exit code, gh calls, stdout); `fail` names a read that fails."""
     env = {"STATUS": status, "REPORT": report, "SHA": "a" * 40, "RUN_ID": str(run_id),
-           "RUN_URL": "https://example/run/%d" % run_id, **store.env()}
+           "RUN_URL": "https://example/run/%d" % run_id, "FAKE_FAIL": fail, **store.env()}
     code, _, calls, stdout = run_script(script, {"gh": FAKE_GH}, env)
     return code, calls, stdout
 
@@ -200,7 +223,7 @@ def run_script(script: str, shims: dict[str, str], env: dict[str, str]) -> tuple
         done = subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", str(tmp / "s.sh")],
                               cwd=tmp, env=full, capture_output=True, text=True, timeout=60)
         log = (tmp / "calls").read_text(encoding="utf-8").splitlines() if (tmp / "calls").exists() else []
-        return done.returncode, outputs(tmp / "output"), [json.loads(line) for line in log], done.stdout
+        return done.returncode, outputs(tmp / "output"), [json.loads(line) for line in log], done.stdout + done.stderr
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
@@ -531,6 +554,48 @@ class StaleRuns(unittest.TestCase):
         self.assertEqual([(i["number"], i["state"]) for i in self.issues()], [(7, "closed"), (8, "open")])
         self.assertTrue(self.issues()[1]["body"].startswith(mark(102, "The advisory check")))
 
+    def seed(self, *issues: dict[str, Any]) -> None:
+        self.store.path.write_text(json.dumps({**self.store.state(), "issues": list(issues)}), encoding="utf-8")
+
+    def assert_nothing_written(self, run: int, status: str, fail: str, read: str) -> None:
+        before = self.store.state()["issues"]
+        code, calls, stdout = report_run(self.script, self.store, status, run, fail=fail)
+        self.assertNotEqual(code, 0, stdout)
+        self.assertEqual(writes(calls), [])
+        self.assertEqual(self.store.state()["issues"], before)
+        self.assertIn("::error::the advisory report wrote nothing: %s failed" % read, stdout)
+
+    def test_a_failed_read_writes_nothing_on_the_open_issue_path(self) -> None:
+        # issue 7, red from run 102, with two comments; the older green run 101 must not close it on a 502
+        comments = (dict(user=BOT, body=mark(102, "red")), dict(user=BOT, body=mark(102, "red again")))
+        for fail, read in (("run", "reading this run's run_started_at"), ("open", "reading the open action-advisory issues"),
+                           ("body", "reading issue 7"), ("comments", "reading the comments of issue 7"),
+                           ("comments-page2", "reading the comments of issue 7")):
+            with self.subTest(fail=fail):
+                self.seed(issue(7, body=mark(102), comments=comments))
+                self.assert_nothing_written(101, "0", fail, read)
+
+    def test_a_failed_read_writes_nothing_on_the_closed_issue_path(self) -> None:
+        # issue 7 closed by the green run 102; the older red run 101 must neither note nor open on a 502
+        comments = (dict(user=BOT, body=mark(100, "red")), dict(user=BOT, body=mark(102, "Clean again")))
+        for fail, read in (("closed", "reading the closed action-advisory issues"), ("body", "reading issue 7"),
+                           ("comments", "reading the comments of issue 7"), ("comments-page2", "reading the comments of issue 7")):
+            with self.subTest(fail=fail):
+                self.seed(issue(7, state="closed", body=mark(100), comments=comments))
+                self.assert_nothing_written(101, "1", fail, read)
+
+    def test_a_crlf_marker_counts_and_a_loose_one_does_not(self) -> None:
+        # a web edit of the bot's text sends CRLF: the marker still holds
+        self.seed(issue(7, body=mark(102).replace("\n", "\r\n")))
+        code, _, out = report_run(self.script, self.store, "0", 101)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.issues()[0]["state"], "open")
+        # a marker whose time is not a strict UTC time counts for nothing, nor does an empty bot text
+        loose = "<!-- action-advisory-run: 2999 129 -->\nx"
+        self.seed(issue(7, body=mark(100), comments=(dict(user=BOT, body=loose), dict(user=BOT, body=""), dict(user=BOT, body=None))))
+        self.assertEqual(self.run_id(101, "0")[0], 0)
+        self.assertEqual(self.issues()[0]["state"], "closed")
+
     def test_the_marker_filter_reads_only_the_bots_first_line(self) -> None:
         jq = shutil.which("jq")
         if not jq:
@@ -541,11 +606,19 @@ class StaleRuns(unittest.TestCase):
             {"user": {"login": "github-actions[bot]", "id": 99, "type": "Bot"}, "body": mark(129)},
             {"user": None, "body": mark(129)},
             {"user": BOT, "body": "text first\n" + mark(129)},
-            {"user": BOT, "body": None},
+            {"user": BOT, "body": None},  # jq: "" | split("\n") is [], so .[0] is null: capture must not see it
+            {"user": BOT, "body": ""},
+            {"user": BOT, "body": "<!-- action-advisory-run: 2999 129 -->"},  # not a strict UTC time
             {"user": BOT, "body": mark(102) + "\n" + mark(129)},
+            {"user": BOT, "body": mark(103, "web edit").replace("\n", "\r\n")},  # CRLF from a web edit
         ]
         done = subprocess.run([jq, "-r", ".[] | " + FIRST], input=json.dumps(comments), capture_output=True, text=True, check=True)
-        self.assertEqual(done.stdout.splitlines(), ["%s 101" % started(101), "%s 102" % started(102)])
+        self.assertEqual(done.stdout.splitlines(), ["%s 101" % started(101), "%s 102" % started(102), "%s 103" % started(103)])
+        # the issue lookup and an empty page
+        for flt in (FIRST, ".[] | " + FIRST):
+            empty = subprocess.run([jq, "-r", flt], input="[]" if flt.startswith(".[]") else json.dumps({"user": BOT, "body": None}),
+                                   capture_output=True, text=True, check=True)
+            self.assertEqual(empty.stdout, "")
 
     def test_the_script_reads_markers_with_that_filter(self) -> None:
         # the stand-in answers only this exact filter; this pins the script to it without jq

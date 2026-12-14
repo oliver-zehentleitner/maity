@@ -3873,7 +3873,8 @@ pull request passes `--changed-from HEAD^1`: the checkout is its merge commit,
 fetched two deep, and its first parent is the base as it is now. It fails on
 exit 1 and warns on 2 and 3. A push, or a start by hand off main, fails on
 anything but 0. The exit code and the report go out as job outputs.
-`action-advisories-report`, with `issues: write` only, runs on the clock or a
+`action-advisories-report`, with `issues: write` and `actions: read` (for its own
+run's start time, below) and nothing else, runs on the clock or a
 start by hand on main, after the check whatever its result. On those runs the
 check job ends green whatever its exit code: GitHub hands no later job the
 outputs of a job that failed, so a red check job would leave the report job
@@ -3897,16 +3898,28 @@ result. Every body and comment the job writes therefore starts with a marker lin
 `<!-- action-advisory-run: <run_started_at> <run_id> -->`. `run_started_at` is
 read from the REST run object (`actions/runs/<id>`, hence `actions: read`); no
 context value holds it. The job reads the open issue's body and the workflow's
-own comments (user 41898282 of type Bot, the marker on the first line only,
-every page). When the newest marker sorts after its own (by start time, then run
-id), the run is superseded. It neither closes nor comments its report, and adds
-only a comment naming itself and the newer run, then locks. A red run with no
-open issue looks at the newest closed issue of the bot in the same way. If a newer
-green closed that issue, the superseded note goes on it and it stays closed;
-nothing is reopened or created. The note goes there and not nowhere, so the
-record of why this run's red changed nothing sits with the result that stands. The
-run keeps its own red or green either way. A review of #2708 found the first
-order bug: run 102 red opened the issue, then run 101 green closed it.
+own comments (user 41898282 of type Bot, every page). A marker counts only on a
+text's first line, one CR dropped (a web edit sends CRLF), and only with a
+strict UTC time. When the newest marker sorts after its own (by start time, then
+run id), the run is superseded. It neither closes nor comments its report, and
+adds only a comment naming itself and the newer run, then locks. A red run with
+no open issue looks the same way at the newest closed bot issue by creation, so
+that a person's comment on an older closed issue does not move it ahead. If a
+newer green closed that issue, the superseded note goes on it and it stays
+closed; nothing is reopened or created. The note goes there and not nowhere, so
+the record of why this run's red changed nothing sits with the result that
+stands. The run keeps its own red or green either way. A review of #2708 found
+the first order bug: run 102 red opened the issue, then run 101 green closed it.
+
+Every read a write depends on comes first, each into a variable of its own with
+its exit status checked, under `set -euo pipefail`: this run's start time, the
+open issues, the closed ones, the issue's body, and its comments (every page). A
+read that fails ends the job red before any write, with an `::error::` line
+naming it. The version before read the body and comments in one group ending in
+a `printf` and called it inside an `if`, where errexit does not apply. So a 502
+on either read left the run taking itself for the newest, and an older green
+closed a newer red issue. The fifth review round of #2708 showed it with the
+stand-in gh.
 
 The first version let the check job fail on a red daily run; its outputs were
 then empty and every red issue would have said "ended without a result",
@@ -3966,9 +3979,13 @@ follows the checks' finish. When the newer of the two is dropped, the older one
 writes its result, and the next run's report corrects it.
 
 **Known gap:** a re-run starts again with a new `run_started_at` under the same
-run id, so it counts as newer than runs that started before it. That is meant:
-its check read the advisories later. The marker on someone else's issue with the
-label does not count, nor does one below a bot text's first line.
+run id, so it counts as newer than runs that started before it. "Re-run all
+jobs" runs the check again too, so that is right. "Re-run failed jobs" after a
+red run re-runs only the report job, which failed on purpose; the check job
+passed. That attempt has a new `run_started_at` but attempt 1's check outputs,
+so it can supersede a run that started in between with older findings. The next
+run's report corrects it. The marker on someone else's issue with the label does
+not count, nor does one below a bot text's first line.
 
 **Known gap:** a red daily run shows as a failed `action-advisories-report`, not
 a failed check job. The check job's log and summary are still where the findings
