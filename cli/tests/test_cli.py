@@ -386,6 +386,34 @@ def test_join_refuses_when_already_joined(
     assert not fake.seen
 
 
+def test_join_refusal_line_for_another_instance_doubles_every_single_quote_on_windows(
+    joined: Path,
+    fake: fakehub.FakeHub,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """The line for another instance in a state home whose path holds a space, an ASCII
+    apostrophe and each typographic single quote, built as on Windows: the join itself runs
+    on this system, only the line is made with Windows' rule (tsk-hpk1yat6apze)."""
+    name = "O'Brien ‘a’ ‚b‛"
+    doubled = "O''Brien ‘‘a’’ ‚‚b‛‛"
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / name))
+    real = state.state_dir_example
+
+    def as_windows(*names: str) -> str:
+        with monkeypatch.context() as patch:
+            patch.setattr(sys, "platform", "win32")
+            return real(*names)
+
+    monkeypatch.setattr(state, "state_dir_example", as_windows)
+    argv = ["join", f"{fake.url}/join/{fakehub.TOKEN}", "--code", "C"]
+    assert cli.main(argv) == session_module.EXIT_ERROR
+    line = tmp_path.resolve() / doubled / "maity" / "<agent-handle>-<name>"
+    assert f"(`$env:MAITY_STATE_DIR = '{line}'`); " in output(capsys)
+    assert not fake.seen
+
+
 def test_join_refuses_plain_http(clone: Path, capsys: pytest.CaptureFixture[str]) -> None:
     assert (
         cli.main(["join", "http://hub.example/join/abc", "--code", "C"])
