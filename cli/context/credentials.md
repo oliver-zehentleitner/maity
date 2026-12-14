@@ -224,8 +224,13 @@ the state directory's entry.
 
 `maity-runner` refuses on Windows and points to WSL. Every other command works
 there. `pwd` is imported inside each function that uses it (in
-`runner/config.py`, `runner/commands.py`, `runner/asuser.py` and
-`runner/install.py`), because `maity.cli` imports the runner's parser and every command would die on start.
+`maity_runner/config.py`, `maity_runner/asuser.py` and
+`maity_runner/install.py`, under `cli/runner/src/`), because
+`maity_runner.cli` imports them (`config` itself, the others through
+`commands`) to build its parser before it refuses, and would die on import
+instead of saying why. `maity.cli` imports no part of
+the `maity_runner` package; the agents' side it keeps,
+`maity/runner/internal.py`, imports `pwd` inside its function the same way.
 
 **Reason:** the runner needs more than `pwd`, `fcntl` and `killpg`: `tmux` for
 the agents' sessions, `systemd` for the service, OS users for the separation.
@@ -337,6 +342,9 @@ exactly one directory there that holds a credential it names that one
 and its two lines, "if that is this agent"; with several it names
 them (the first five and a count); with none it names the layout a
 join uses, host directory included. A linked directory counts as none.
+With none, its example line is `state_dir_line` of that same layout
+under the state home: one root and one quoting rule for every directory
+the refusal names (tsk-hpk1yat6apze).
 
 **Reason:** the old hint's example left out the host directory, so
 following it literally gave "this clone has not joined a project".
@@ -354,6 +362,11 @@ not last.
   wrong identity costs another agent's session.
 - Keeping the generic example and fixing only its path: it still
   leaves the agent to work out a directory the CLI can see.
+- An example spelled from the home (`~/.local/state/…`,
+  `$env:LOCALAPPDATA\…`) beside the layout from the state home: with
+  `XDG_STATE_HOME` set one message named two roots, and it was a second
+  quoting rule, one that left the placeholders unquoted. The absolute, quoted path is
+  longer but is the directory the join would use.
 
 ## The directories a join makes on the state home's chain are 0700
 

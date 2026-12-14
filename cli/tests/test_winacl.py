@@ -119,6 +119,15 @@ def test_the_state_dir_line_fits_the_shell(monkeypatch: pytest.MonkeyPatch) -> N
     assert state.state_dir_line(Path("o'b")) == "$env:MAITY_STATE_DIR = 'o''b'"
 
 
+def test_the_powershell_line_doubles_every_single_quote(monkeypatch: pytest.MonkeyPatch) -> None:
+    """PowerShell ends a single-quoted string at the typographic single quotes too (U+2018,
+    U+2019, U+201A, U+201B), so each is doubled like the ASCII one (tsk-hpk1yat6apze)."""
+    monkeypatch.setattr(sys, "platform", "win32")
+    name = "O'Brien ‘a’ ‚b‛"
+    doubled = "O''Brien ‘‘a’’ ‚‚b‛‛"
+    assert state.state_dir_line(Path(name)) == f"$env:MAITY_STATE_DIR = '{doubled}'"
+
+
 def test_the_runner_refuses_on_windows(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -233,11 +242,16 @@ def test_a_secret_someone_else_can_reach_is_not_used(tmp_path: Path) -> None:
         state.secret_once(path)
 
 
-def test_the_example_line_fits_the_shell(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(sys, "platform", "linux")
-    assert state.state_dir_example("a") == "export MAITY_STATE_DIR=~/.local/state/maity/a"
-    monkeypatch.setattr(sys, "platform", "win32")
-    assert state.state_dir_example("a") == '$env:MAITY_STATE_DIR = "$env:LOCALAPPDATA\\maity\\a"'
+def test_the_example_line_is_the_state_dir_line_under_the_state_home(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One root and one quoting rule in each shell (tsk-hpk1yat6apze): the example named
+    `~/.local/state` even where XDG_STATE_HOME put the state home elsewhere."""
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
+    under = tmp_path.resolve() / "maity" / "a"
+    for platform in ("linux", "win32"):
+        monkeypatch.setattr(sys, "platform", platform)
+        assert state.state_dir_example("a") == state.state_dir_line(under)
 
 
 def test_a_pipe_on_windows_speaks_utf8(monkeypatch: pytest.MonkeyPatch) -> None:
