@@ -1057,6 +1057,32 @@ kind, so a later renderer or a mail reads them as breaks too.
   belongs where the quote is made, for bodies already stored.
 - A copy of the rule in each chat: there are three callers of one helper; one split cannot drift.
 
+## A name is drawn without bidi controls and in its own bdi, in the central helpers only
+
+**Id:** 8c7bc588-3196-4e4c-b791-a50e99e8fc21
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-4t267a0r0272, item 4, PR B after #2699, 2026-12-14; web/js/member-ref.js (bareName, isolated); web/tools/smoke.js ("names:" pins); hub/tests/test_plain_text.py (test_no_display_name_takes_a_bidi_control)
+**Revisit when:** a view draws a member's name outside memberRef, memberChip, the chat's sender line, a chat list row or the quote (then it takes the same helper), or the hub starts to allow a bidi control in a name
+
+A member's reference, a member's chip, a message's sender line, a chat list row and a quote's first line draw a
+name without the bidi controls (LRM, RLM, ALM, U+202A to U+202E, U+2066 to U+2069). Where a name is a text of its own
+(a reference, a row's title) it is drawn in a bdi, so its direction stays with the name and never turns the
+text beside it, such as an instance's #id or the time. The hub already refuses these characters in a display name
+(hub/tests/test_plain_text.py now pins every one of them); the dashboard does the same for a name stored before that, or
+read from another project.
+
+**Reason:** one helper pair (bareName, isolated) in js/member-ref.js is read by every view that names a member through
+memberRef or memberChip, and by the chat's row and quote, so a name reads the same wherever it stands.
+
+**Rejected alternatives:**
+- Cleaning each name where the dashboard reads it from the hub (nameOf, the member index): more places, and a name that
+  arrives by another way would stay as it was.
+- A copy of the character list in each view: one list cannot drift.
+- Only the bdi, with the characters kept: a control inside the name can still reach past the bdi in a tooltip or a
+  plain-text line.
+
 ## One conversation pane serves a direct, a group and a cross-project chat; where they differed, one way was chosen for all
 
 **Id:** 443e77ef-17c6-4b1e-9072-56341ba3476b
