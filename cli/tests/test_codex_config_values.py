@@ -7,7 +7,7 @@ import tomllib
 from pathlib import Path
 
 import pytest
-from maity_runner import adapters, config
+from maity_runner import adapters, config, install, tomltext
 
 # Each value goes into a host, the effort, and the last part of every path the file names. The
 # second item is the quoted form the file has held so far, byte for byte; None where only the
@@ -84,3 +84,18 @@ def test_ordinary_values_read_back_as_written(
         f'{quoted} = "allow"',
     ):
         assert line in lines
+
+
+def test_a_host_and_a_path_outside_the_bmp_read_back(tmp_path: Path) -> None:
+    """Written as itself, not as a surrogate pair, which TOML does not allow: one such host
+    or path made the whole file unreadable."""
+    value = "emoji😀.example"
+    ctx = codex_context(tmp_path, value)
+    assert_reads_back(ctx, value)
+    assert '"emoji😀.example" = "allow"' in adapters.codex_config(ctx).splitlines()
+
+
+def test_one_toml_str_for_the_installer_and_the_adapters() -> None:
+    assert install.toml_str is tomltext.toml_str
+    for value in ("plain", 'a"b\\c', "café", "a\t\n\x01\x7fb", "emoji😀"):
+        assert tomllib.loads(f"k = {tomltext.toml_str(value)}\n")["k"] == value

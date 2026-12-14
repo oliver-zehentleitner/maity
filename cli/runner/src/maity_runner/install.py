@@ -41,6 +41,7 @@ from maity import hub, state
 from maity.stamp import stamp
 
 from . import config
+from .tomltext import toml_str as toml_str  # re-exported: `pair` and the tests take it here
 
 SERVICE = "maity-runner"
 USER = "maity-runner"
@@ -142,20 +143,6 @@ class Host:
 def _as_runner(host: Host, argv: Sequence[str]) -> list[str]:
     """`maity-runner argv` as the service user, with its own HOME."""
     return ["runuser", "-u", USER, "--", "env", f"HOME={HOME}", *host.runner(), *argv]
-
-
-def toml_str(text: str) -> str:
-    """A TOML basic string. Not `json.dumps`: it writes a character outside the BMP as a
-    surrogate pair, which TOML refuses. `runner pair`'s starter configuration takes it too."""
-    out = []
-    for ch in text:
-        if ch in ('"', "\\"):
-            out.append("\\" + ch)
-        elif ord(ch) < 0x20 or ord(ch) == 0x7F:
-            out.append(f"\\u{ord(ch):04x}")
-        else:
-            out.append(ch)
-    return '"' + "".join(out) + '"'
 
 
 def starter_config(url: str) -> str:
