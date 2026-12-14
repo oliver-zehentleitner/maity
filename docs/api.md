@@ -31245,7 +31245,9 @@ from the hub's catalogue in `language`.
   alphabetically (§16.7), each with its name in its own language, and
   `[]` when the page has only one, as the landing page shows the switch
   from two. A page links each language to itself with `?lang=<tag>`. A
-  page with languages of its own, a legal page, lists those instead.
+  page with languages of its own, a legal page, lists those instead, in
+  the same order: the legal pages' default language first, then
+  alphabetically.
 - **`/login`, `/register` and the legal pages** carry
   `?lang=<language>` in every link of the model, as §16.7.4 says for the
   landing page's links. A `href` the operator wrote (a call to action, an
