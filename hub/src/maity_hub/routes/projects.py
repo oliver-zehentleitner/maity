@@ -712,12 +712,12 @@ def _apply_policy(
         if not policy.LEASE_MIN <= change.lease_seconds <= policy.LEASE_MAX:
             errors["policy.lease_seconds"] = "out_of_range"
         proposed["lease_seconds"] = change.lease_seconds
-    # The project's row, read once for the checks that need it: the ceilings and the roles
-    # of outsiders' agents.
+    # The project's row, read once for the checks that need it: the ceilings, the roles of
+    # outsiders' agents and the stored `own_agents` list. Nothing below writes it.
     needs_row = (change.max_placements, change.member_agents_max, change.outside_roles)
     project = (
         conn.execute(select(t.project).where(t.project.c.id == project_id)).one()
-        if any(value is not None for value in needs_row)
+        if any(value is not None for value in needs_row) or "own_agents" in change.model_fields_set
         else None
     )
     ceiling_hit: list[int] = []
@@ -752,43 +752,29 @@ def _apply_policy(
         proposed["outside_roles"] = roles
     if "own_approvals" in change.model_fields_set:
         count = change.own_approvals
-        # An integer from 1 to the column's width; a bool is no number here (§6.1).
-        if (
-            isinstance(count, bool)
-            or not isinstance(count, int)
-            or not 1 <= count <= policy.OWN_APPROVALS_MAX
-        ):
+        # An integer from 1 to the column's width (§6.1).
+        if not _int_in(count, 1, policy.OWN_APPROVALS_MAX):
             errors["own_approvals"] = "out_of_range"  # named plain, as outside_roles (§6.1)
         else:
             proposed["own_approvals"] = count
     if "own_agents" in change.model_fields_set:
-        found = conn.execute(select(t.project).where(t.project.c.id == project_id)).one()
-        checked = _checked_own_agents(conn, found, change.own_agents)
+        checked = _checked_own_agents(conn, project, change.own_agents)
         if isinstance(checked, str) and checked not in policy.OWN_AGENTS:
             errors["own_agents"] = checked
         else:
             proposed["own_agents"] = checked
     if "outside_claims_max" in change.model_fields_set:
         cap = change.outside_claims_max
-        # `null` (no cap) or an integer from 1 to the column's width; a bool is no number (§6.1).
-        if cap is not None and (
-            isinstance(cap, bool)
-            or not isinstance(cap, int)
-            or not 1 <= cap <= policy.OUTSIDE_CLAIMS_MAX_MAX
-        ):
+        # `null` (no cap) or an integer from 1 to the column's width (§6.1).
+        if cap is not None and not _int_in(cap, 1, policy.OUTSIDE_CLAIMS_MAX_MAX):
             errors["outside_claims_max"] = "out_of_range"  # named plain, as own_approvals
         else:
             proposed["outside_claims_max"] = cap
     if "outside_claim_requests_open_max" in change.model_fields_set:
         waiting = change.outside_claim_requests_open_max
-        # An integer from 1 to 100, never null; a bool is no number (§6.1).
-        if (
-            isinstance(waiting, bool)
-            or not isinstance(waiting, int)
-            or not policy.OUTSIDE_CLAIM_REQUESTS_OPEN_MIN
-            <= waiting
-            <= policy.OUTSIDE_CLAIM_REQUESTS_OPEN_MAX
-        ):
+        # An integer from 1 to 100, never null (§6.1).
+        low, high = policy.OUTSIDE_CLAIM_REQUESTS_OPEN_MIN, policy.OUTSIDE_CLAIM_REQUESTS_OPEN_MAX
+        if not _int_in(waiting, low, high):
             errors["outside_claim_requests_open_max"] = "out_of_range"  # plain, as the cap above
         else:
             proposed["outside_claim_requests_open_max"] = waiting
@@ -839,6 +825,11 @@ def _apply_policy(
             raise ceilings.above_ceiling(errors, ceiling_hit[0])
         raise invalid(errors)
     return proposed
+
+
+def _int_in(value: Any, low: int, high: int) -> bool:
+    """An integer from `low` to `high`; a bool is no number here (§6.1)."""
+    return isinstance(value, int) and not isinstance(value, bool) and low <= value <= high
 
 
 def _check_bound(

@@ -18,7 +18,7 @@ from typing import Any, cast
 import pytest
 from sqlalchemy import Engine, select, update
 
-from maity_hub import clock, instances, policy
+from maity_hub import agent_owners, clock, instances, policy
 from maity_hub import tables as t
 from maity_hub.errors import ApiError
 from maity_hub.jourfixe import circle
@@ -65,15 +65,23 @@ def _human(human_id: str | None, bridge: Any = None) -> Any:
 
 
 def test_joins_owns_answers_the_owner_alone(migrated: Engine, world: World) -> None:
-    """An outsider's `takes_over` (`joins._owns`): the owner of the profile, deleted or not;
-    another human and an unknown id are not. One statement each."""
+    """An outsider's `takes_over` (formerly `joins._owns(conn, agent, owner)`, now
+    `agent_owners.owns(conn, owner, agent)` at that site): the owner of the profile, deleted
+    or not; another human and an unknown id are not. One statement each; none for a None."""
+
+    def owns(agent_id: str, owner_id: str) -> bool:
+        return agent_owners.owns(conn, owner_id, agent_id)
+
     with migrated.connect() as conn:
-        assert joins._owns(conn, world.live, world.owner)
-        assert joins._owns(conn, world.deleted, world.owner)
-        assert not joins._owns(conn, world.live, world.other)
-        assert not joins._owns(conn, world.theirs, world.owner)
-        assert not joins._owns(conn, UNKNOWN, world.owner)
-        assert count_statements(migrated, lambda: joins._owns(conn, world.live, world.owner)) == 1
+        assert owns(world.live, world.owner)
+        assert owns(world.deleted, world.owner)
+        assert not owns(world.live, world.other)
+        assert not owns(world.theirs, world.owner)
+        assert not owns(UNKNOWN, world.owner)
+        assert count_statements(migrated, lambda: owns(world.live, world.owner)) == 1
+        assert not agent_owners.owns(conn, None, world.live)
+        assert not agent_owners.owns(conn, world.owner, None)
+        assert count_statements(migrated, lambda: agent_owners.owns(conn, None, world.live)) == 0
 
 
 def _named(agent_id: str) -> Any:

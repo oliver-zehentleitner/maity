@@ -893,7 +893,7 @@ def owns_agent(conn: Connection, caller: Caller, target: Any) -> bool:
         return False
     from maity_hub import agent_owners  # views -> instances -> agent_owners -> views
 
-    return bool(agent_owners.owner_of(conn, target.agent_id) == caller.human_id)
+    return agent_owners.owns(conn, caller.human_id, target.agent_id)
 
 
 def _require_profile_owner(conn: Connection, caller: Caller, target: Any) -> None:
