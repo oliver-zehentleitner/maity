@@ -422,9 +422,12 @@ def sync(conn: Connection, owner: str) -> None:
     if pending is not None:
         pending.add(owner)
         return
-    waiting = _waiting(conn, owner)
     seen = _open(conn, owner)
     open_ = _open(conn, owner, lock="skip")
+    # Who waits is read after the requests are selected and locked, and the texts are built from
+    # it: a rename or a change of the waiting that committed before is in them, not the state
+    # of an earlier read (a clean-up of the reads must not change what the request says).
+    waiting = _waiting(conn, owner)
     for side in sorted(set(waiting) | set(seen)):
         if side in seen and side not in open_ and _still_open(conn, seen[side].id):
             continue  # another transaction holds it (an answer, a held message) and syncs after
@@ -527,12 +530,13 @@ def _ensure(
     """Make sure the pair has an open request: None when this call filed it with `held`, else
     the open request it found, its row locked (waited for, never skipped, so a held message is
     never lost). A collision (`_file` returns None) means another transaction filed that id and
-    has committed: it is read again, open or closed, with the latest rows."""
-    for _ in range(FILE_ATTEMPTS):
+    has committed: it is read again, open or closed, with the latest rows, and so is who waits
+    (`waiting`, the caller's read after its locks, serves the first attempt only)."""
+    for attempt in range(FILE_ATTEMPTS):
         row = _open(conn, owner, lock="wait").get(side)
         if row is not None:
             return row
-        if _file(conn, owner, side, held, waiting) is not None:
+        if _file(conn, owner, side, held, waiting if attempt == 0 else None) is not None:
             return None
     # Not expected to happen (see FILE_ATTEMPTS): the whole transaction rolls back and the call
     # answers 500 `internal`, so nothing is half written and the caller may send it again.

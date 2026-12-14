@@ -433,8 +433,11 @@ time to compare them with the stored ones. That build (`_texts`) now reads
 the current stays of all waiting chats in one statement and their agents'
 owners in one (`_rooms`, in chunks of `chunks.CHUNK` ids), the projects' full
 names in one (`namespace.full_names`), and the handles once, the title's
-included. `sync` hands the `_waiting` it has read to the refresh and to a new
-filing, so who waits is read once per sync. `_request_id` selects only the
+included. `sync` reads `_waiting` once, after it has selected and locked the
+open requests, and hands it to the refresh and to a new filing, so who waits is
+read once per sync and a rename or a change of the waiting that committed
+before the read is in the text, as when each build read it itself. A filing
+that collides (`_ensure`) builds its next attempt from a fresh read. `_request_id` selects only the
 `proposal` column of the owner's closed hub-filed requests and still counts
 the pair's (kind and side) in Python, so the id and its collision rule
 (hcrb on #1718) are unchanged; the fixed vectors in
@@ -452,6 +455,13 @@ The id's read carried every closed request's whole row, summary included,
 to look at one JSON field.
 
 **Rejected alternatives:**
+- Read `_waiting` first and keep it for the build (the first version): a
+  rename or a change of who waits that commits between that read and the
+  request locks left the old title or list in the summary, which the build
+  that read it itself never did (review of #2715, Codex); the read now
+  follows the locks, and a filing retry reads again
+  (`test_a_rename_after_the_requests_are_locked_is_in_the_refreshed_summary`,
+  `test_a_filing_that_collides_reads_who_waits_again`).
 - Filter `proposal.kind` and `side` in SQL: JSON tests are spelled
   differently on SQLite, PostgreSQL and MariaDB, and the count's exactness is
   what the collision rule rests on, so it stays in Python on the selected
