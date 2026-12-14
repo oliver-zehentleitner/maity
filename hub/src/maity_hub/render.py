@@ -28,6 +28,7 @@ from urllib.parse import quote
 from maity_hub import catalog, landing_files
 from maity_hub.frame import (
     STYLE,
+    Frame,
     FrameInputs,
     _button,
     _carry_language,
@@ -397,6 +398,43 @@ def with_hero_cta(html: str, model: dict[str, Any]) -> str:
     return html.replace(_EMPTY_CTA_SLOT, filled)
 
 
+def stored_page_frame(
+    page_lang: str,
+    *,
+    inputs: FrameInputs,
+    lang: str | None,
+    accept_language: str | None,
+    query: str,
+    in_shell_at: str | None = None,
+) -> tuple[dict[str, Any], Frame]:
+    """The frame's model and the frame around a stored page in `page_lang`, in the visitor's
+    language (`?lang`, else the reader's): the one place both ways of serving a stored page
+    build it. `?as=public` (`stored_in_frame`): the landing page's header and footer with its
+    theme switch and script. Inside the app shell (`in_shell_at`, the page's path;
+    `public_pages._shell_frame`, tsk-d0ktrdakakhp): the theme switch visible and disabled
+    without `landing.js`, which the shell must not load; Sign in comes back to this page;
+    the footer's language links start with its path, since the shell's `<base href="/assets/">`
+    would lead a bare query into `/assets/`; and header and footer carry the ids
+    `js/site-chrome.js` draws them under and `data-served-path` of this page, so a later
+    drawing can rewrite the route's links if the chrome read fails after a move. `query` is
+    the state the footer's language links keep."""
+    model = _model(inputs, lang, accept_language)
+    if in_shell_at is None:
+        return model, public_frame(model, page_lang, theme=True, query=query)
+    frame = public_frame(
+        model,
+        page_lang,
+        theme=True,
+        theme_script=False,
+        query=query,
+        base=in_shell_at,
+        attributes=[("data-served-path", in_shell_at)],
+        sign_in_next=in_shell_at,
+        site_ids=True,
+    )
+    return model, frame
+
+
 def stored_in_frame(
     stored: str,
     *,
@@ -421,8 +459,9 @@ def stored_in_frame(
     if found is None or tagged is None:
         return None
     page_lang = unescape(tagged["lang"])
-    model = _model(inputs, lang, accept_language)
-    frame = public_frame(model, page_lang, theme=True, query=query)
+    model, frame = stored_page_frame(
+        page_lang, inputs=inputs, lang=lang, accept_language=accept_language, query=query
+    )
     # The stored head parts are already escaped; only the title passes `_document`'s escape.
     head = (found["meta"] or "") + found["canonical"] + (found["robots"] or "") + frame.head
     main = with_hero_cta(framed_main(found["main"]), model)
