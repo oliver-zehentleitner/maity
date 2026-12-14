@@ -4,7 +4,11 @@
 # most one open at a time, so the review queue gets one small pull request a
 # month instead of one per action. Directory "/" reads .github/workflows/; the
 # composite actions in .github/actions/ use no outside action today (one that
-# does needs "/.github/actions/*" added here).
+# does needs "/.github/actions/*" added here). GitHub raises no advisory alert
+# for an action pinned by commit SHA, which is how every action here is pinned:
+# the monthly update is what brings a fixed release in, at the latest a month
+# after it is out. An advisory check for the pins is a follow-up, card
+# tsk-byjeqf2fk29v.
 #
 # pip: version-update pull requests are off (open-pull-requests-limit: 0); the
 # locks change through each package's `make lock`, and the audit workflow runs

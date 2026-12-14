@@ -3762,8 +3762,8 @@ characters.
 **Type:** decision
 **Status:** active
 **Evidence:** inferred
-**Source:** the team lead's chosen variant for card tsk-vg3v6am802q5, point 3, 2026-12-14; `.github/dependabot.yml`
-**Revisit when:** the grouped action pull request sits unreviewed past the next month, a lock moves to `uv.lock`, or the repository setting for security updates is decided
+**Source:** the team lead's chosen variant for card tsk-vg3v6am802q5, point 3, 2026-12-14; the review of #2702 and the lead's decision on it, 2026-12-14 (GitHub's list of dependency graph ecosystems: GitHub Actions alerts only for actions referenced by a semantic version); `.github/dependabot.yml`
+**Revisit when:** the grouped action pull request sits unreviewed past the next month, a lock moves to `uv.lock`, the repository setting for security updates is decided, GitHub starts raising alerts for actions pinned by commit SHA, or the follow-up advisory check for the pins (card tsk-byjeqf2fk29v) lands
 
 `.github/dependabot.yml` has two entries. `github-actions` on `/` (which reads
 `.github/workflows/`) runs monthly, with every update in one group and at most one
@@ -3776,8 +3776,13 @@ the owner. The ecosystem is `pip`, not `uv`: the locks are requirements files
 written by `uv pip compile` through each package's `make lock`, and the
 repository has no `uv.lock`.
 
-**Reason:** the card asks for advisories against the pinned action SHAs and the
-locked packages to show up. The cost to keep down is review time, because every
+**Reason:** the card asks for advisories against the pinned actions and the
+locked packages to show up. For the locked packages, security updates do that.
+For the actions, they cannot: GitHub raises advisory alerts for an action only
+when it is referenced by a semantic version, and every action here is pinned by
+commit SHA. So the monthly grouped update is what keeps the pins from falling
+behind a fixed release, and the lead accepts that narrower coverage for now. The
+cost to keep down is review time, because every
 pull request needs approvals on its exact head. One grouped action pull request a
 month adds one item to the queue. The pip locks already move through `make lock`
 and the lock checks, and pip-audit in the audit workflow already flags advisories,
@@ -3789,6 +3794,11 @@ queue.
   same updates.
 - pip version updates on: a pull request per locked package, each one also
   needing the lock checks' `make lock` agreement.
+
+**Known gap:** no advisory alert fires for an action pinned by SHA. A fixed release
+of a pinned action reaches the pins with the next monthly update at the latest,
+and nothing points out the advisory itself. An advisory check for the pins is a
+follow-up, card tsk-byjeqf2fk29v.
 
 **Known gap:** `/` does not read the composite actions in `.github/actions/`. They
 use no outside action today; one that does needs `/.github/actions/*` added to the
