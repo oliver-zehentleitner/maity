@@ -14,7 +14,7 @@ from sqlalchemy.exc import NoResultFound
 from maity_hub import agent_owners, clock, events
 from maity_hub import tables as t
 from maity_hub.errors import ApiError
-from tests import factory, flow
+from tests import factory, flow, statements
 from tests.conftest import ClientFactory
 
 PROJECT = "/projects/maintainer/maity"
@@ -950,3 +950,40 @@ def test_an_agent_without_a_profile_raises_where_its_owner_is_asked(
     assert policy() is None
     _agent_set(migrated, "agt-nobody", role="designer", role_base="designer")
     assert policy() == "outside_owner"
+
+
+def test_the_agents_at_work_are_read_once_not_per_agent(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine
+) -> None:
+    """`check_policy` reads the agents at work and their owners in statements that do not grow
+    with their number, and so does `reconcile` for the agents of owners who are members (an
+    outsider's agent goes on to `fall_back`, which reads it again under the lock)."""
+    friend = _friend(make_client, migrated, member=False)
+    project_id = _project(migrated)
+    assert _set(owner, agent_owners="anyone").status_code == 200
+
+    def costs() -> tuple[int, int]:
+        def policy() -> None:
+            with migrated.connect() as conn:
+                project = conn.execute(select(t.project)).one()
+                assert agent_owners.check_policy(conn, project, ["coder"]) is None
+
+        def passes() -> None:
+            with events.transaction(migrated) as conn:
+                agent_owners.reconcile(conn, project_id, runners=False)
+
+        return (
+            statements.count_statements(migrated, policy),
+            statements.count_statements(migrated, passes),
+        )
+
+    factory.agent(migrated, project_id, owner.id)
+    factory.agent(migrated, project_id, friend.id)
+    policy_once, pass_once = costs()
+    for _ in range(4):
+        factory.agent(migrated, project_id, owner.id)
+    policy_more, pass_more = costs()
+    assert pass_more == pass_once
+    for _ in range(4):
+        factory.agent(migrated, project_id, friend.id)
+    assert costs()[0] == policy_once == policy_more
