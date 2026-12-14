@@ -2587,6 +2587,7 @@
   "lead.menu": "Talk to the lead",
   "lead.open_failed": "Could not open the chat: {reason}",
   "lead.proxy": "{name} (your proxy)",
+  "lead.read_failed": "The leads of {projects} could not be read: {reason}",
   "lead.talk_to": "Talk to the lead: {name}",
   "legal.earlier": "Earlier: {versions}",
   "legal.imprint": "Imprint",

@@ -108,7 +108,6 @@ TMP_NAMES_FILE = "tmp_scratch.json"
 # retried at every start and at the close, so a failed removal orphans nothing (review A1769).
 TMP_STALE_FILE = "tmp_scratch_stale.json"
 APPROVED_FILE = "approved.json"
-LOGS = "logs"
 ADVERTISE_EVERY = 60.0  # at most one PATCH /runner for a changed `running` per this
 SIZE_EVERY = 600.0  # a placement's clone and scratch are measured at most this often
 # After a failed measure, wait this long before retrying. TICK is 5 s and
@@ -1224,8 +1223,6 @@ class Supervisor:
     # --- persistence -----------------------------------------------------------------------
 
     def load(self) -> None:
-        if not self.cfg.state_dir.is_dir():
-            return
         for pid, data in state.load_state(self.cfg.state_dir, name=ACTUAL_FILE).items():
             if isinstance(data, dict):
                 known = {k: v for k, v in data.items() if k in Record.__dataclass_fields__}
@@ -3833,12 +3830,6 @@ def scratch_layout(scratch: Path | None) -> str | None:
     return "former" if holder == scratch.parent else "holder"
 
 
-def agents_user(cfg: config.Config) -> AsUser:
-    """Who runs the agents' commands on this machine: their user in the agent_user layout."""
-    local = cfg.local
-    return AsUser(local.agent_user if local and local.layout == "agent_user" else None)
-
-
 def local_backend(cfg: config.Config) -> Tmux:
     """The tmux server of `cfg`'s local backend (also for `stop-all`, without the hub)."""
     backend = targets.local(cfg, {}).backend
@@ -3848,7 +3839,7 @@ def local_backend(cfg: config.Config) -> Tmux:
 
 def approved(state_dir: Path) -> dict[str, Any]:
     """Placements the operator approved on this host (`maity-runner approve`)."""
-    return state.load_state(state_dir, name=APPROVED_FILE) if state_dir.is_dir() else {}
+    return state.load_state(state_dir, name=APPROVED_FILE)
 
 
 def build(cfg: config.Config, client: hub.Client | None, log: Log,

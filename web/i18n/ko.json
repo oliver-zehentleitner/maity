@@ -2539,6 +2539,7 @@
   "lead.menu": "리드와 대화",
   "lead.open_failed": "채팅을 열지 못했어요: {reason}",
   "lead.proxy": "{name} (내 Proxy)",
+  "lead.read_failed": "{projects}의 리드를 읽지 못했어요: {reason}",
   "lead.talk_to": "리드와 대화: {name}",
   "legal.earlier": "이전 버전: {versions}",
   "legal.imprint": "운영자 정보",

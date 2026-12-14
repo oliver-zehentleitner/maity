@@ -183,8 +183,8 @@ window.Maity = window.Maity || {};
     let earlier = first.earlier;
     let cursor = first.cursor || 0;
     if (list.refresh) list.refresh(false);
-    const theirs = all.filter((m) => m.from !== ctx.me.id);
-    const firstUnread = unreadBefore && theirs.length >= unreadBefore ? theirs[theirs.length - unreadBefore].seq : null;
+    // The rule of every open chat (js/chat.js firstUnreadSeq): more unread than the page holds puts the line at its first.
+    const firstUnread = parts.firstUnreadSeq(all, unreadBefore, (m) => m.from !== ctx.me.id);
 
     async function redact(msg) {
       const reason = parts.askReason(M.t("group.redact.ask"));
@@ -235,7 +235,7 @@ window.Maity = window.Maity || {};
       try {
         const page = await M.api.get(path + "?before=" + encodeURIComponent(earlier) + "&limit=" + EARLIER_PAGE);
         const fresh = page.items.filter((m) => !all.some((x) => x.seq === m.seq));
-        earlier = page.earlier === undefined ? null : page.earlier;
+        earlier = page.earlier;
         const height = messages.scrollHeight;
         const top = messages.scrollTop;
         all.unshift(...fresh);
@@ -391,10 +391,11 @@ window.Maity = window.Maity || {};
       text = h("textarea", { id: "chat-text", rows: "3", placeholder: M.t("group.compose.placeholder") });
       text.value = parts.drafts.get(key) || "";
       const hint = h("p", { class: "hint mention-hint", "aria-live": "polite", hidden: true });
-      // A short @handle only: a global name (@owner/agent) is not checked here, the hub resolves it.
+      // A short @handle only: a global name (@owner/agent) is not checked here, the hub resolves it. The group
+      // words are off, as the hub reads a cross chat (cross_chats.py, candidates): @all stays text, no hint.
       hintMention = () => {
         const handles = new Set(view.participants.map((p) => p.handle));
-        const outside = parts.shortMentions(text.value).filter((hd) => !handles.has(hd));
+        const outside = M.mentionsIn(text.value).filter((x) => !x.owner && !handles.has(x.handle)).map((x) => x.handle);
         clear(hint);
         hint.hidden = !outside.length;
         if (outside.length) append(hint, M.t("group.compose.outside", { handle: outside[0] }));

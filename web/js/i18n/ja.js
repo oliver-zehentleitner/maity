@@ -2567,6 +2567,7 @@ window.MAITY_I18N["ja"] = {
   "lead.menu": "リードと話す",
   "lead.open_failed": "チャットを開けませんでした: {reason}",
   "lead.proxy": "{name} (あなたのプロキシ)",
+  "lead.read_failed": "{projects} のリードを読み込めませんでした: {reason}",
   "lead.talk_to": "リードと話す: {name}",
   "legal.earlier": "以前のバージョン: {versions}",
   "legal.imprint": "運営者情報",

@@ -57,15 +57,10 @@ class Refused(Exception):
 
 
 def _code(args: argparse.Namespace) -> str:
-    if args.code_file is not None:
-        source = sys.stdin if args.code_file == "-" else None
-        text = source.read() if source else Path(args.code_file).read_text(encoding="utf-8")
-    else:
-        text = args.code or ""
-    code = text.strip()
-    if not code:
-        raise Refused("the pairing code is empty")
-    return code
+    try:
+        return install.pairing_code(args, "the pairing code is empty")
+    except install.Refused as exc:
+        raise Refused(str(exc)) from None
 
 
 def _hub_table(path: Path) -> tuple[str, Path]:
@@ -394,12 +389,8 @@ def _check_agent_path(report: Report, local: config.Local) -> None:
     missing finds nothing, and the harness checks say what is then not found."""
     if not local.agent_path:
         return
-    home = (
-        config.home_of(local.agent_user)
-        if local.layout == "agent_user" and local.agent_user
-        else Path(os.path.expanduser("~"))
-    )
-    as_user = _local_agents_user(local)
+    as_user = local.as_user()
+    home = config.home_of(as_user.user) if as_user.user else Path(os.path.expanduser("~"))
     if not _reaches(as_user):
         return  # the sudo error is said by _check_agent_user
     for entry in local.agent_path.split(os.pathsep):
@@ -432,11 +423,6 @@ def _reaches(as_user: AsUser) -> bool:
         return False
 
 
-def _local_agents_user(local: config.Local) -> AsUser:
-    """The agents' user of a local backend (supervisor.agents_user, from the backend alone)."""
-    return AsUser(local.agent_user if local.layout == "agent_user" and local.agent_user else None)
-
-
 def _seen(as_user: AsUser, path: Path, kind: str = "-e") -> bool | None:
     """Whether `path` exists as the agents' user sees it (review A2159/A2160 of #2125): through
     sudo in the agent_user layout, by stat on the runner's own side. None where this user
@@ -457,14 +443,9 @@ def _check_grant_programs(report: Report, cfg: config.Config, agent_path: str) -
     local = cfg.local
     if local is None:
         return
-    agents_home = (
-        config.home_of(local.agent_user)
-        if local.layout == "agent_user" and local.agent_user
-        else Path(os.path.expanduser("~"))
-    )
-    agents = local.agent_user if local.layout == "agent_user" and local.agent_user else None
-    who = agents or getpass.getuser()
-    as_user = supervisor.agents_user(cfg)
+    as_user = local.as_user()
+    agents_home = config.home_of(as_user.user) if as_user.user else Path(os.path.expanduser("~"))
+    who = as_user.user or getpass.getuser()
     reaches = _reaches(as_user)  # without sudo, the agents' side is not looked at at all
     for name, grant in cfg.repositories.items():
         for rule in grant.allow:
@@ -546,8 +527,9 @@ def _check_local(report: Report, local: config.Local) -> None:
         report.error("tmux is not installed; the local backend runs every agent in tmux")
     else:
         report.ok("tmux found")
-    _check_session_shell(report, _local_agents_user(local))
-    if local.layout == "agent_user" and local.agent_user:
+    as_user = local.as_user()
+    _check_session_shell(report, as_user)
+    if not as_user.direct:
         _check_agent_user(report, local)
         return
     workspaces = local.workspaces
@@ -1491,7 +1473,7 @@ def _check_hub(report: Report, cfg: config.Config) -> None:
         report.error(f"hub: {exc}")
         return
     report.ok(f"hub {base} answers")
-    paired = state.load_state(cfg.state_dir, name=STATE_FILE) if cfg.state_dir.is_dir() else {}
+    paired = state.load_state(cfg.state_dir, name=STATE_FILE)
     if paired.get("hub") and paired["hub"] != base:
         report.error(
             f"the credential in {cfg.state_dir} was issued by {safe_url(paired['hub'])}, "
@@ -1533,20 +1515,20 @@ def cmd_check(args: argparse.Namespace) -> int:
             report.ok("maity found on agent_path")
         _check_grant_programs(report, cfg, agent_path)
         binaries = {}
+        as_user = cfg.local.as_user()
         for harness in cfg.harnesses.values():
             binaries[harness.id] = _check_harness(
-                report, harness, agent_path, supervisor.agents_user(cfg), cfg.tools_dir,
-                cfg.local.layout, cfg.state_dir,
+                report, harness, agent_path, as_user, cfg.tools_dir, cfg.local.layout,
+                cfg.state_dir,
             )  # fmt: skip
         _check_managed_beside_unsandboxed(report, cfg)
         if "antigravity" in cfg.harnesses:
-            _check_agy_workspaces(report, cfg.local.workspaces, supervisor.agents_user(cfg))
+            _check_agy_workspaces(report, cfg.local.workspaces, as_user)
         if "codex" in cfg.harnesses:
-            _check_codex_home(report, cfg, supervisor.agents_user(cfg))
+            _check_codex_home(report, cfg, as_user)
         if "claude-code" in cfg.harnesses:
-            _check_claude_root(report, cfg, supervisor.agents_user(cfg), agent_path,
-                               binaries.get("claude-code"))  # fmt: skip
-            _check_leftover_worktrees(report, cfg, supervisor.agents_user(cfg))
+            _check_claude_root(report, cfg, as_user, agent_path, binaries.get("claude-code"))
+            _check_leftover_worktrees(report, cfg, as_user)
     if not args.offline:
         _check_hub(report, cfg)
     report.print()
@@ -1635,18 +1617,12 @@ def cmd_tools(args: argparse.Namespace) -> int:
 def cmd_status(args: argparse.Namespace) -> int:
     """The local view, from the state directory only; never contacts the hub."""
     cfg = config.load(config.path_of(args.config))
-    paired = state.load_state(cfg.state_dir, name=STATE_FILE) if cfg.state_dir.is_dir() else {}
-    current = (
-        state.load_state(cfg.state_dir, name=serve.STATUS_FILE) if cfg.state_dir.is_dir() else {}
-    )
+    paired = state.load_state(cfg.state_dir, name=STATE_FILE)
+    current = state.load_state(cfg.state_dir, name=serve.STATUS_FILE)
     running = _alive(current.get("pid"))
     # The supervisor's own record of each placement: its state and, while one runs, the
     # line to attach to its session (the agents keep running without the service).
-    actual = (
-        state.load_state(cfg.state_dir, name=supervisor.ACTUAL_FILE)
-        if cfg.state_dir.is_dir()
-        else {}
-    )
+    actual = state.load_state(cfg.state_dir, name=supervisor.ACTUAL_FILE)
     placements = []
     for placement in current.get("placements") or []:
         if not isinstance(placement, dict):
@@ -1905,8 +1881,10 @@ def add_parser(rsub: Any, fmt: type[argparse.HelpFormatter]) -> None:
     r = runner_cmd(
         "logs",
         "an agent's session output, from this host",
-        "Print a placement's log (<state_dir>/logs/<placement>.log); the placement is named by "
-        "its id or by the agent's handle. Logs stay on the runner; the hub never sees them.",
+        "Print a placement's log (logs/<placement>.log in the agents' files directory: the "
+        "state directory in the single layout, ~/.maity-runner of the agents' user in the "
+        "agent_user layout and on an ssh host); the placement is named by its id or by the "
+        "agent's handle. Logs stay on the runner; the hub never sees them.",
     )
     r.add_argument("which", help="the placement id, or the agent's handle")
     r.add_argument("--follow", action="store_true", help="keep printing what is appended")

@@ -203,8 +203,8 @@ missing picture.
 **Type:** decision
 **Status:** active
 **Evidence:** confirmed
-**Source:** the maintainer's chat feedback (Markdown with code blocks and a copy button, no raw HTML), relayed by the coordinator, 2026-10-22; the dashboard's implementation, 2026-10-22; card tsk-qzvb0c0abm3a (bounded work per line, 2026-11-04)
-**Revisit when:** messages need tables or images, or another view wants Markdown beyond what the renderer covers
+**Source:** the maintainer's chat feedback (Markdown with code blocks and a copy button, no raw HTML), relayed by the coordinator, 2026-10-22; the dashboard's implementation, 2026-10-22; card tsk-qzvb0c0abm3a (bounded work per line, 2026-11-04); card tsk-z35f1csb31jx (mentions read code by the hub's rule, one finder in js/mentions.js, the renderer as it is), 2026-12-14
+**Revisit when:** messages need tables or images, or another view wants Markdown beyond what the renderer covers, or the hub reads fences for mentions as CommonMark does
 
 A chat message is drawn as Markdown by `js/markdown.js`: paragraphs
 with their line breaks, headings (a line of strong text, not a page
@@ -231,6 +231,20 @@ line's end was read again from every `[`; such a target's brackets stay
 text, and the address inside them is a bare link. Nodes are appended
 one by one, since spreading a long line's thousands of them into one
 `push` overflowed the call stack.
+
+What counts as code for a mention is read elsewhere, by the hub's rule:
+`js/mentions.js` alone finds it (`M.mentionCode`, for the @ picker, the
+chats' hints and the fixture hub), and there a fence opens only at a
+line's first character and closes on any line that starts with its
+character at least as often, text after it or not, as
+`hub/src/maity_hub/mentions.py` reads it (card tsk-z35f1csb31jx). The
+renderer keeps CommonMark's three spaces in, no backtick in a backtick
+fence's info string and a closing line of fence characters alone, since
+it draws what people pasted, and a
+mention the hub stored inside what the renderer draws as code is
+restored there as written (4315382f). Making the renderer follow the
+hub would draw an indented fence as text; making the mention reader
+follow the renderer would hint at mentions the hub never stores.
 
 **Reason:** what people paste into a chat with an agent is code, commands
 and short lists; a dozen rules cover that. Building nodes keeps the rule

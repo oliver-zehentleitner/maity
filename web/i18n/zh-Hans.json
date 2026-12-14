@@ -2539,6 +2539,7 @@
   "lead.menu": "与负责人交谈",
   "lead.open_failed": "无法打开聊天：{reason}",
   "lead.proxy": "{name}（你的 proxy）",
+  "lead.read_failed": "无法读取 {projects} 的负责人：{reason}",
   "lead.talk_to": "与负责人交谈：{name}",
   "legal.earlier": "更早的：{versions}",
   "legal.imprint": "运营者信息",

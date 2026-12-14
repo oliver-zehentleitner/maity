@@ -2614,6 +2614,7 @@ window.MAITY_I18N["nl"] = {
   "lead.menu": "Met de lead praten",
   "lead.open_failed": "De chat kon niet worden geopend: {reason}",
   "lead.proxy": "{name} (jouw proxy)",
+  "lead.read_failed": "De leads van {projects} konden niet worden gelezen: {reason}",
   "lead.talk_to": "Met de lead praten: {name}",
   "legal.earlier": "Eerder: {versions}",
   "legal.imprint": "Colofon",

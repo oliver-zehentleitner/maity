@@ -352,5 +352,5 @@ window.Maity = window.Maity || {};
     return box;
   }
 
-  M.jourFixeSeries = { settingsPart, participation, scheduleText, circleText, isPrivate, keeps, mayStart, handle };
+  M.jourFixeSeries = { settingsPart, participation, scheduleText, circleText, isPrivate, mayStart, handle };
 })(window.Maity);
