@@ -69,7 +69,7 @@ def participants_now(conn: Connection, round_rows: list[Any]) -> dict[str, set[s
         return {}
     project_ids = {r.project_id for r in round_rows}
     active = {
-        (r.project_id, r.agent_id or r.human_id)
+        (r.project_id, member_id(r))
         for r in conn.execute(
             select(
                 t.membership.c.project_id, t.membership.c.agent_id, t.membership.c.human_id
