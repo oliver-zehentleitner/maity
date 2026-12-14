@@ -89,7 +89,8 @@ GIT_NAMES = ("PATH", "HOME", "LANG", "https_proxy", "HTTPS_PROXY", "http_proxy",
              "all_proxy", "ALL_PROXY", "no_proxy", "NO_PROXY", "SSL_CERT_FILE", "SSL_CERT_DIR",
              "GIT_SSL_CAINFO", "GIT_SSL_CAPATH")  # fmt: skip
 PIP_NAMES = ("PATH", "HOME", "LANG", "https_proxy", "HTTPS_PROXY", "http_proxy", "HTTP_PROXY",
-             "no_proxy", "NO_PROXY", "SSL_CERT_FILE", "SSL_CERT_DIR")  # fmt: skip
+             "all_proxy", "ALL_PROXY", "no_proxy", "NO_PROXY", "SSL_CERT_FILE",
+             "SSL_CERT_DIR")  # fmt: skip
 
 
 @pytest.fixture
@@ -182,18 +183,20 @@ def _venv_layout(argv: list[str]) -> subprocess.CompletedProcess[bytes]:
     return subprocess.CompletedProcess(argv, 0, b"", b"")
 
 
-def test_venv_and_pip_pass_exactly_their_list_without_all_proxy_today(
+def test_venv_and_pip_pass_exactly_the_network_list_with_all_proxy(
     tmp_path: Path, parent: dict[str, str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Today pip's list has no all_proxy or ALL_PROXY, which the fetch for its lock keeps; and
-    neither GIT_SSL_CAINFO nor GIT_SSL_CAPATH, which only git reads."""
+    """pip's list is the fetch's for its lock, all_proxy and ALL_PROXY included (they were
+    missing before tsk-x4vdrp4452x0); less GIT_SSL_CAINFO and GIT_SSL_CAPATH, which only git
+    reads."""
     run = Recorder(_venv_layout)
     monkeypatch.setattr(subprocess, "run", run)
     _build(tmp_path)
     [(make, make_env), (pip, pip_env)] = run.calls
     assert make[1:3] == ["-m", "venv"] and pip[1:4] == ["-m", "pip", "install"]
     assert make_env == pip_env == _pip_env(parent, PIP_NAMES)
-    assert not {"all_proxy", "ALL_PROXY"} & set(pip_env)
+    assert {"all_proxy", "ALL_PROXY"} <= set(pip_env)
+    assert not {"GIT_SSL_CAINFO", "GIT_SSL_CAPATH"} & set(pip_env)
 
 
 # The line a failed call leaves: the last line of what it wrote to stderr, stripped as a whole,
