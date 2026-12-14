@@ -65,6 +65,7 @@ from maity_hub.scopes import (
 from maity_hub.views import (
     credential_view,
     human_paused,
+    member_id,
     member_view,
     member_views,
     principal_id,
@@ -637,8 +638,8 @@ def members_body(
     )
     by_id = {r.id: v for r, v in zip(rows, views, strict=True)}
     counted = instance_counts.manages(rows, by_id, by_id)
-    for member_id, view in by_id.items():
-        view["manages"] = counted[member_id]
+    for membership_id, view in by_id.items():
+        view["manages"] = counted[membership_id]
     if outside:
         views = [
             v if r.id == own else outside_member_view(v, r, named, picture=pictures.get(r.id))
@@ -885,9 +886,9 @@ def _cards_on_the_way(conn: Connection, target: Any) -> bool:
     # Only what the running cover's end would give back (`cover.gives_back`): a card the
     # substitute touched, one closed since, or one no longer with the substitute stays where
     # it is (§2.3, §6.12).
-    principal, since = str(target.agent_id or target.human_id), clock.rfc3339(target.cover_since)
+    principal, since = str(member_id(target)), clock.rfc3339(target.cover_since)
     members_by_principal = {
-        str(m.agent_id or m.human_id): m.id
+        str(member_id(m)): m.id
         for m in conn.execute(
             select(t.membership).where(t.membership.c.project_id == target.project_id)
         )
@@ -1720,9 +1721,7 @@ def apply_remove(conn: Connection, change: Change, target: Any) -> None:
     from maity_hub import onboarding
     from maity_hub.routes.requests import return_held_by, withdraw_owners_round
 
-    onboarding.member_removed(
-        conn, change.project.id, target.agent_id or target.human_id, change.actor
-    )
+    onboarding.member_removed(conn, change.project.id, member_id(target), change.actor)
     foreign_agent.withdraw_open(conn, target.id, change.actor, "member_removed")
     cross_owner.withdraw_for_member(conn, target.id, change.actor)  # §6.2 "Pending"
     from maity_hub import briefing_firewall
@@ -1763,9 +1762,7 @@ def apply_remove(conn: Connection, change: Change, target: Any) -> None:
         .values(active=None, removed_at=now, changed_via=change.via)
     )
     removed = conn.execute(select(t.membership).where(t.membership.c.id == target.id)).one()
-    cards.drop_signatures(
-        conn, change.project.id, removed.agent_id or removed.human_id, change.actor
-    )
+    cards.drop_signatures(conn, change.project.id, member_id(removed), change.actor)
     view = member_view(conn, removed)  # to everyone: never the briefing
     # Leaving: the actor is the member. A removal's actor is someone else, and that
     # event stays broadcast-only apart from the tokens every `member_updated` gains.

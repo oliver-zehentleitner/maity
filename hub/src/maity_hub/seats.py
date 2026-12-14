@@ -19,6 +19,7 @@ from maity_hub import tables as t
 from maity_hub.events import Actor, emit
 from maity_hub.restricted import SEATED_TRUSTS
 from maity_hub.scopes import counts_as, in_admin_team
+from maity_hub.views import member_id
 
 REASON = "member_removed"
 DEMOTED = "member_demoted"
@@ -27,7 +28,7 @@ DEMOTED = "member_demoted"
 def reset(conn: Connection, project_id: str, removed: Any, actor: Actor | None) -> None:
     """Reset the seats `removed` (its membership row, already inactive) held."""
     _reset(conn, project_id, removed, actor, REASON, arbiter=True, coordinator=True)
-    principal = removed.agent_id or removed.human_id
+    principal = member_id(removed)
     deciders = _deciders(conn, project_id)
     availability.drop_substitute(conn, project_id, principal, deciders, actor)
 
@@ -131,7 +132,7 @@ def _reset(
     substitute: bool = True,
     review_lead: bool = True,
 ) -> None:
-    principal = member.agent_id or member.human_id
+    principal = member_id(member)
     project = conn.execute(select(t.project).where(t.project.c.id == project_id)).one()
     deciders = _deciders(conn, project_id)
     new = policy.of(project)

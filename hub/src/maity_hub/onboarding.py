@@ -51,8 +51,9 @@ def members(conn: Connection, project_id: str) -> list[Any]:
 
 
 def principal(row: Any) -> str:
-    value: str = row.agent_id or row.human_id
-    return value
+    from maity_hub.views import member_id  # views reads this module for its fields
+
+    return member_id(row)
 
 
 def name(row: Any) -> dict[str, str]:
