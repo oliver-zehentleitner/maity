@@ -72,21 +72,7 @@ window.Maity = window.Maity || {};
     const q = h("input", { id: "users-q", type: "search", maxlength: "64", autocomplete: "off", spellcheck: "false" });
     // No filter by disabled accounts: the hub lists none (an account is not disabled before the
     // accounts design, §16.1), so the choice would only ever show an empty list or all of them.
-    let rows = [];
-    let next = null;
-    let seq = 0;
-    // A cursor belongs to the filter it was read with (docs/api.md §1.4):
-    // the next page asks with that filter, never with what is typed since.
-    let shownFilter = null;
-
     const filterNow = () => ({ q: q.value.trim() });
-    const query = (filter, cursor) => {
-      const p = new URLSearchParams();
-      if (filter.q) p.set("q", filter.q);
-      p.set("limit", String(PAGE));
-      if (cursor) p.set("cursor", cursor);
-      return "/admin/users?" + p.toString();
-    };
 
     // One form at a time; it stays when the list below it is searched or paged.
     const resetBox = h("div");
@@ -112,7 +98,7 @@ window.Maity = window.Maity || {};
       return [h("span", { class: "user-email" }, user.email), " ", copy];
     }
 
-    function draw() {
+    function draw(rows, { next }) {
       const n = rows.length;
       const col = {
         name: M.t("users.column.name"), email: M.t("users.column.email"), admin: M.t("users.column.admin"), status: M.t("users.column.status"), created: M.t("users.column.created"),
@@ -140,49 +126,37 @@ window.Maity = window.Maity || {};
               h("td", { role: "cell", "data-label": M.t("users.reset.column") }, u.id === ctx.me.id
                 ? h("span", { class: "muted" }, M.t("users.reset.own"))
                 : resetButton(u))))))) : null);
-      clear(more);
-      if (next) append(more, h("button", { type: "button", onclick: () => load(shownFilter, next) }, M.t("users.load_more")));
     }
 
-    // A newer search wins over an older answer still on its way.
-    async function load(filter, cursor) {
-      const mine = ++seq;
-      status.busy(cursor ? M.t("users.loading_more") : M.t("users.loading"));
-      try {
-        const page = await M.api.get(query(filter, cursor));
-        if (mine !== seq) return;
-        const before = cursor ? rows.length : 0;
-        rows = cursor ? rows.concat(page.items) : page.items;
-        next = page.next_cursor || null;
-        shownFilter = filter;
-        draw();
+    // Paged by the hub's cursor; a newer search wins over an older answer still on its way (js/admin-parts.js).
+    const list = M.pagedList({
+      path: "/admin/users", params: (filter) => ({ q: filter.q }), limit: PAGE, draw,
+      more: { into: more, label: () => M.t("users.load_more") },
+      busy: (cursor) => status.busy(cursor ? M.t("users.loading_more") : M.t("users.loading")),
+      done: (cursor, before) => {
         status.done();
         // Load more is gone or redrawn: the focus goes to the first new row.
-        if (cursor && rows.length > before) {
+        if (cursor && list.items.length > before) {
           const first = box.querySelectorAll("tbody tr")[before];
           if (first) first.querySelector("th").focus();
         }
-      } catch (err) {
-        if (mine !== seq) return;
-        status.fail(M.t("users.read_failed"), err);
-      }
-    }
+      },
+      failed: (err) => status.fail(M.t("users.read_failed"), err),
+    });
 
-    // Any change of the filter ends paging of the old one at once.
-    const changed = () => { next = null; clear(more); };
     let timer = null;
     q.addEventListener("input", () => {
-      changed();
+      list.stop();
       window.clearTimeout(timer);
-      timer = window.setTimeout(() => load(filterNow(), null), SEARCH_MS);
+      timer = window.setTimeout(() => list.read(filterNow()), SEARCH_MS);
     });
 
     append(root, h("h2", null, M.t("users.title")),
       h("p", { class: "muted" }, M.t("users.intro")),
-      h("form", { class: "users-filter", role: "search", onsubmit: (e) => { e.preventDefault(); changed(); load(filterNow(), null); } },
+      h("form", { class: "admin-filter", role: "search", onsubmit: (e) => { e.preventDefault(); list.stop(); list.read(filterNow()); } },
         h("label", { for: "users-q" }, M.t("users.search")), q),
       status.el, box, more, resetBox);
-    await load(filterNow(), null);
+    await list.read(filterNow());
   }
 
   M.adminUsers = { section };
