@@ -12,7 +12,7 @@ from sqlalchemy.dialects.mysql import pymysql as mysql_pymysql
 
 from maity_hub import availability, clock, events, isolation, longpoll, views
 from maity_hub import tables as t
-from tests import factory, flow
+from tests import factory, flow, statements
 from tests.conftest import ClientFactory
 from tests.test_claims import _claim
 from tests.test_tasks import _report, task
@@ -409,6 +409,30 @@ def test_the_release_tells_the_state_the_database_holds_not_the_row_passed_in(
         isolation.tell_released(conn, released, None, stale)
     told = _status_told(migrated, before, list(moved))
     assert sorted(told) == sorted((card_id, after, "launch") for card_id, after in moved.items())
+
+
+def test_the_release_reads_the_project_state_once_not_per_card(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine
+) -> None:
+    """`tell_released` reads the project's state once for all the cards it moves, not once
+    per card (tsk-5whysgm79amz item 10)."""
+    agent = flow.agent(make_client, owner)
+    agent.resume()
+    moved, _ = _held_cards(owner, agent)
+    membership, project_id = _row(migrated, agent.id).id, _project(migrated)
+    reads: list[str] = []
+
+    def heard(conn: Any, cursor: Any, statement: str, *_: Any) -> None:
+        if " ".join(statement.split()).startswith("SELECT project.state FROM project"):
+            reads.append(statement)
+
+    with events.transaction(migrated) as conn:
+        project = events.lock_project(conn, project_id)
+        released = isolation.release_claims(conn, membership)
+        assert sorted(released.moved) == sorted(moved)
+        with statements.listening(migrated, heard, async_engines=False):
+            isolation.tell_released(conn, released, None, project)
+    assert len(reads) == 1
 
 
 def test_the_agent_leaves_its_group_chats_and_is_not_put_back(
