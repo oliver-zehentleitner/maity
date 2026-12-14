@@ -22,14 +22,12 @@ from maity_hub.auth.caller import RequestFacts
 from maity_hub.ids import new_id
 from tests import factory, flow
 from tests.conftest import ClientFactory
+from tests.test_read_limits import window_start
 from tests.test_runners import paired
 
 API = "/api/v1"
 PROJECT = "/projects/maintainer/maity"
 LOW = 60  # the lowest read limit the setting takes (tests/test_read_limits.py)
-# A minute's start after the process started, as tests/test_read_limits.py takes it: a signed
-# call's timestamp is refused before the process started (`caller.PROCESS_STARTED`).
-BASE = float((int(time.time()) // 60 + 2) * 60)
 
 
 def _sign(
@@ -125,7 +123,8 @@ def test_an_isolated_agents_refused_request_keeps_its_nonce_spent(
 def test_a_rate_limited_request_keeps_its_nonce_spent(
     agent: factory.Agent, make_client: ClientFactory
 ) -> None:
-    moment = [BASE + 30]
+    base = window_start()  # when the test runs, after the nonces were known
+    moment = [base + 30]
     clock.set_source(lambda: datetime.fromtimestamp(moment[0], UTC))  # conftest resets it
     client = make_client(max_reads_per_minute=LOW)
     bearer = {"Authorization": f"Bearer {agent.value}"}
@@ -135,7 +134,7 @@ def test_a_rate_limited_request_keeps_its_nonce_spent(
     headers = _sign(agent, "GET", f"{API}/me")
     refused = client.get(f"{API}/me", headers=headers)
     assert (refused.status_code, _code(refused)) == (429, "rate_limited"), refused.text
-    moment[0] = BASE + 150  # two windows on, nothing counts; within the timestamp's window
+    moment[0] = base + 150  # two windows on, nothing counts; within the timestamp's window
     _reused(client.get(f"{API}/me", headers=headers))
     assert client.get(f"{API}/me", headers=_sign(agent, "GET", f"{API}/me")).status_code == 200
 
@@ -156,7 +155,8 @@ def test_a_signed_call_at_the_base_passes_however_late_the_test_runs(
     with migrated.begin() as conn:
         conn.execute(delete(t.nonce_epoch))
         conn.execute(insert(t.nonce_epoch).values(id=nonces.EPOCH_ID, since=late))
-    start = BASE
+    start = window_start()
+    assert start > late.timestamp() and start % 60 == 0
     clock.set_source(lambda: datetime.fromtimestamp(start + 30, UTC))  # conftest resets it
     got = make_client().get(f"{API}/me", headers=_sign(agent, "GET", f"{API}/me"))
     assert got.status_code == 200, got.text
