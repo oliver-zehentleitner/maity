@@ -39,6 +39,7 @@ class Host:
     unreachable: bool = False
     hang: tuple[str, ...] = ()
     calls: list[Call] = dataclasses.field(default_factory=list)
+    here: bool = False  # as an ssh host
 
     def run(
         self,
@@ -436,6 +437,111 @@ def test_check_keeps_the_rows_that_arrived_before_the_connection_failed(
     assert capabilities.which_paths(target.as_user, ["tmux", "git"], path, partial=True) == {
         "tmux": "/usr/bin/tmux"
     }
+
+
+def _answers(monkeypatch: pytest.MonkeyPatch, answer: Any) -> Ssh:
+    monkeypatch.setattr(Ssh, "run", lambda self, argv, *a, **kw: answer(list(argv), kw))
+    return Ssh(name="h", address="h.lan", login="maity")
+
+
+def test_a_lookup_cut_short_keeps_only_its_complete_rows(monkeypatch: pytest.MonkeyPatch) -> None:
+    """With `partial`, a last line without its newline may hold half a path: it is left out,
+    after ssh's 255 and after a host that stops answering alike."""
+    rows = "tmux\t/usr/bin/tmux\ngit\t/usr/bi"
+
+    def lost(argv: list[str], kw: Any) -> Any:
+        return subprocess.CompletedProcess(argv, 255, rows, "lost\n")
+
+    def slow(argv: list[str], kw: Any) -> Any:
+        raise subprocess.TimeoutExpired(argv, kw["timeout"], output=rows)
+
+    for answer in (lost, slow):
+        host = _answers(monkeypatch, answer)
+        found = capabilities.which_paths(host, ["tmux", "git"], "/usr/bin", partial=True)
+        assert found == {"tmux": "/usr/bin/tmux"}
+
+
+def test_which_with_a_slow_host_finds_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Given more time than ssh's own ConnectTimeout (15 s), then nothing found; never the
+    timeout itself."""
+    seen: list[float] = []
+
+    def slow(argv: list[str], kw: Any) -> Any:
+        seen.append(kw["timeout"])
+        raise subprocess.TimeoutExpired(argv, kw["timeout"])
+
+    host = _answers(monkeypatch, slow)
+    assert capabilities.which("unshare", capabilities.SYSTEM_PATH, host) is None
+    assert seen == [asuser.TIMEOUT] and seen[0] > 15
+    with pytest.raises(Unreachable, match="no answer within the timeout"):
+        capabilities.which_paths(host, ["unshare"], capabilities.SYSTEM_PATH)
+
+
+def test_a_timeout_here_through_sudo_is_raised_as_it_was(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The local agents' user: the callers that handle a sudo timeout still see it."""
+
+    def slow(self: AsUser, argv: Sequence[str], *a: Any, **kw: Any) -> Any:
+        raise subprocess.TimeoutExpired(list(argv), kw.get("timeout", 0))
+
+    monkeypatch.setattr(AsUser, "run", slow)
+    with pytest.raises(subprocess.TimeoutExpired):
+        capabilities.which("tool-a", "/usr/bin", AsUser("agents"))
+
+
+CONNECT_STEPS = ["home", "maity", "lookup", "version", "trial"]
+
+
+@pytest.mark.parametrize("step", CONNECT_STEPS)
+def test_a_timeout_on_any_ssh_call_of_connect_never_escapes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, step: str
+) -> None:
+    """The home, the `maity` lookup and the probe's lookup: the host is unreachable; the
+    version: `version_failed`; the trial: the sandbox off. Never TimeoutExpired."""
+    path = tmp_path / "runner.toml"
+    codex = '\n[harness.codex]\nmodes = ["supervised"]\n'
+    path.write_text(SSH_CONFIG.format(root=tmp_path) + codex)
+    (tmp_path / "st").mkdir(mode=0o700)
+    cfg = config.load(path)
+
+    def kind(argv: list[str]) -> str:
+        if argv == ["printenv", "HOME"]:
+            return "home"
+        if argv[:3] == ["sh", "-c", capabilities.WHICH]:
+            return "maity" if argv[4:] == ["maity"] else "lookup"
+        return "version" if argv[-1] == "--version" else "trial"
+
+    def answer(argv: list[str], kw: Any) -> Any:
+        if kind(argv) == step:
+            raise subprocess.TimeoutExpired(argv, kw.get("timeout", asuser.TIMEOUT))
+        out = {
+            "home": "/home/maity\n",
+            "maity": "maity\t/usr/bin/maity\n",
+            "lookup": "".join(f"{n}\t/usr/bin/{n}\n" for n in argv[4:]),
+            "version": "codex-cli 0.156.1\n",
+            "trial": "",
+        }[kind(argv)]
+        return subprocess.CompletedProcess(argv, 0, out, "")
+
+    monkeypatch.setattr(Ssh, "run", lambda self, argv, *a, **kw: answer(list(argv), kw))
+    host = targets.ssh_hosts(cfg)[1]
+    said: list[str] = []
+    serve.connect_hosts(cfg, [host], said.append)
+    if step in ("home", "maity", "lookup"):
+        assert not host.reachable
+        assert said == [
+            (
+                "target build-2: unreachable (cannot reach build-2: no answer within the timeout)"
+                if step == "home"
+                else "target build-2: unreachable (no answer within the timeout)"
+            )
+        ]
+    elif step == "version":
+        assert host.reachable and host.probes["codex"].reason == "version_failed"
+        assert said == ["target build-2: harness codex is advertised as unavailable "
+                        "(version_failed)"]  # fmt: skip
+    else:
+        assert host.reachable and host.probes["codex"].available
+        assert host.sandbox["codex"] is False and said == []
 
 
 # --- the Codex sandbox trial --------------------------------------------------------------------

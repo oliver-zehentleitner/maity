@@ -10523,12 +10523,23 @@ between the copies is kept, each at its call site:
   none is configured;
 - `which` here as the runner's own user (`as_user.direct`) is Python's
   `shutil.which`; as the agents' user and for an ssh host it is the
-  `WHICH` template on that side, so the host check's agy and nested user
-  namespace probes find `unshare` and `bwrap` on the host.
+  `WHICH` template on that side, so the host check's agy probe
+  (`_check_antigravity`, `agy_sandbox`) finds `unshare` on the host. On a
+  host it waits `asuser.TIMEOUT` (60 s), as every other lookup there:
+  ssh's own `ConnectTimeout` is 15 s, so the 10 s of a lookup through
+  sudo would end a slow handshake as a failure.
 
 A lookup that exits non-zero, other than ssh's 255, finds nothing: a
 failed lookup is not read. ssh's 255 raises `Unreachable`, or with
-`partial` (the host check alone) keeps the rows that arrived.
+`partial` (the host check alone) keeps the rows that arrived, complete
+lines only (a last line without its newline may hold half a path).
+
+No ssh call of `Target.connect` lets a timeout through: the home, the
+`maity` lookup and the probe's lookup raise `Unreachable` ("no answer
+within the timeout", as `Tmux.sessions` does), which every caller
+handles as an unreachable host; `--version` is `version_failed` and the
+trial off. A timeout through sudo here is raised as it was, for the
+callers that handle it (`check`'s grant programs).
 
 **Reason:** the version reading, the lookup's parsing and the sandbox
 rules had drifted apart once already (the ssh copy had its own tools and

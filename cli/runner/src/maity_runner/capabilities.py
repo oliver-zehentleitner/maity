@@ -389,7 +389,7 @@ def probe(
     try:
         return version_of(as_user if as_user.user else FROM_HOME, found, agent_path,
                           VERSION_TIMEOUT)  # fmt: skip
-    except (proc.ToolError, subprocess.TimeoutExpired):  # an ssh host's probe catches none
+    except (proc.ToolError, subprocess.TimeoutExpired):  # as an ssh host's (probe_remote)
         return Probe(found, None, "version_failed")
 
 
@@ -481,26 +481,46 @@ def which_paths(
     partial: bool = False,
 ) -> dict[str, str]:
     """Each of `names` with where `path` finds it on the agents' side ("" for nowhere), in one
-    call of the fixed WHICH template. Unreachable when ssh fails (its exit 255); with
-    `partial`, the rows that arrived before it failed instead (the host check's lines). Any
-    other non-zero exit finds nothing: a lookup that failed is not read."""
-    done = as_user.run(["sh", "-c", WHICH, "sh", *names], env={"PATH": path}, timeout=timeout)
+    call of the fixed WHICH template. Unreachable when ssh fails (its exit 255) or an ssh host
+    does not answer in time; with `partial`, the complete rows that arrived before instead
+    (the host check's lines). Any other non-zero exit finds nothing: a lookup that failed is
+    not read. A timeout here (sudo) is raised as it is, for the callers that handle it."""
+    try:
+        done = as_user.run(["sh", "-c", WHICH, "sh", *names], env={"PATH": path},
+                           timeout=timeout)  # fmt: skip
+    except subprocess.TimeoutExpired as exc:
+        if as_user.here:
+            raise
+        if partial:
+            return _rows(exc.stdout if isinstance(exc.stdout, str) else "", complete=False)
+        raise asuser.Unreachable("no answer within the timeout") from None
     if done.returncode == asuser.SSH_UNREACHABLE and not partial:
         raise asuser.Unreachable(done.stderr.strip()[:200])
     if done.returncode not in (0, asuser.SSH_UNREACHABLE):
         return {}
-    return dict(line.split("\t", 1) for line in done.stdout.splitlines() if "\t" in line)
+    return _rows(done.stdout, complete=done.returncode == 0)
+
+
+def _rows(stdout: str, complete: bool) -> dict[str, str]:
+    """The lookup's rows; from output cut short, only the lines that ended (a last line without
+    its newline may hold half a path)."""
+    if not complete:
+        stdout = stdout[: stdout.rfind("\n") + 1]
+    return dict(line.split("\t", 1) for line in stdout.splitlines() if "\t" in line)
 
 
 def which(name: str, path: str | None, as_user: AsUser = RUNNER) -> str | None:
     """`name` on the agents' PATH as the agents' user finds it, on the agents' side (an ssh
     host's own, through it): a binary under that user's home, or one only it may run, is
-    found the way its sessions find it."""
+    found the way its sessions find it. An ssh host is given the time of every other lookup
+    there (`asuser.TIMEOUT`, above ssh's own ConnectTimeout); one that does not answer, or
+    not in time, finds nothing."""
     if as_user.direct:
         return shutil.which(name, path=path)
+    timeout = VERSION_TIMEOUT if as_user.here else asuser.TIMEOUT
     try:
-        found = which_paths(as_user, [name], path or "", VERSION_TIMEOUT)
-    except asuser.Unreachable:  # an exit of 255 through sudo: not found, as before
+        found = which_paths(as_user, [name], path or "", timeout)
+    except asuser.Unreachable:  # ssh's 255 or no answer in time; 255 through sudo too
         return None
     return found.get(name, "").strip() or None
 
