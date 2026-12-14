@@ -112,6 +112,34 @@ def live_account(conn: Connection, human_id: str) -> bool:
     )
 
 
+def _signs(trust: str, role_base: str, kind: str) -> bool:
+    """Whether trust and role give the standing a signature needs (§6.4): `tasks:review` or
+    `tasks:test`, or for a human trust `owner`, which gives a human every scope."""
+    return (kind == "human" and trust == "owner") or any(
+        scopes.has_scope(trust, role_base, kind, scope) for scope in SIGNING_SCOPES
+    )
+
+
+def _standing_row(
+    conn: Connection, project: Any, principal: str, kind: str | None, isolated: bool = False
+) -> Any:
+    """The principal's membership row in the project that is active and not removed, and
+    unless `isolated` not isolated either; None without one. `kind` says where the principal
+    is read: `human` its `human_id`, `agent` its `agent_id`, None either column. A NULL
+    `active` (a removed row) never stands."""
+    m = t.membership.c
+    if kind == "human":
+        who = m.human_id == principal
+    elif kind == "agent":
+        who = m.agent_id == principal
+    else:
+        who = (m.agent_id == principal) | (m.human_id == principal)
+    where = [m.project_id == project.id, who, m.active.is_(True), m.removed_at.is_(None)]
+    if not isolated:
+        where.append(m.isolated_since.is_(None))
+    return conn.execute(select(m.id, m.trust, m.role_base).where(*where)).first()
+
+
 def signer_when_posted(conn: Connection, project: Any, row: Any, bridged: bool) -> bool:
     """What the hub records on a `review_result` when it stores it (`event.review_signer`):
     whether its author stood as a signer at that moment, on the membership `row` it posted
@@ -123,10 +151,7 @@ def signer_when_posted(conn: Connection, project: Any, row: Any, bridged: bool) 
     if row.active is not True:
         return False
     kind = "human" if row.human_id is not None else "agent"
-    if not (
-        (kind == "human" and row.trust == "owner")
-        or any(scopes.has_scope(row.trust, row.role_base, kind, s) for s in SIGNING_SCOPES)
-    ):
+    if not _signs(row.trust, row.role_base, kind):
         return False
     if kind == "human":
         return live_account(conn, str(row.human_id))
@@ -143,20 +168,10 @@ def signer_when_posted(conn: Connection, project: Any, row: Any, bridged: bool) 
 def _human_of_the_project(conn: Connection, project: Any, human_id: str) -> bool:
     """A human member, not isolated, whose trust and role give `tasks:review` or `tasks:test`
     (trust `owner` gives every scope), the standing a signature in `approvals` needs (§6.4)."""
-    row = conn.execute(
-        select(t.membership.c.trust, t.membership.c.role_base).where(
-            t.membership.c.project_id == project.id,
-            t.membership.c.human_id == human_id,
-            t.membership.c.active.is_(True),
-            t.membership.c.removed_at.is_(None),
-            t.membership.c.isolated_since.is_(None),
-        )
-    ).first()
+    row = _standing_row(conn, project, human_id, "human")
     if row is None or not live_account(conn, human_id):
         return False
-    return row.trust == "owner" or any(
-        scopes.has_scope(row.trust, row.role_base, "human", scope) for scope in SIGNING_SCOPES
-    )
+    return _signs(row.trust, row.role_base, "human")
 
 
 def _own_agent(conn: Connection, project: Any, agent_id: str, excluded: set[str]) -> bool:
@@ -169,19 +184,8 @@ def _own_agent(conn: Connection, project: Any, agent_id: str, excluded: set[str]
     owner = agent_owners.owner_of(conn, agent_id)
     if owner is None or owner in excluded:
         return False
-    standing = conn.execute(
-        select(t.membership.c.trust, t.membership.c.role_base).where(
-            t.membership.c.project_id == project.id,
-            t.membership.c.agent_id == agent_id,
-            t.membership.c.active.is_(True),
-            t.membership.c.removed_at.is_(None),
-            t.membership.c.isolated_since.is_(None),
-        )
-    ).first()
-    if standing is None or not any(
-        scopes.has_scope(standing.trust, standing.role_base, "agent", scope)
-        for scope in SIGNING_SCOPES
-    ):
+    standing = _standing_row(conn, project, agent_id, "agent")
+    if standing is None or not _signs(standing.trust, standing.role_base, "agent"):
         return False
     setting = policy.own_agents(project)
     owner_row = conn.execute(
@@ -201,17 +205,10 @@ def _own_agent(conn: Connection, project: Any, agent_id: str, excluded: set[str]
 
 
 def _current_row(conn: Connection, project: Any, principal: str) -> int | None:
-    """The principal's active membership row in the project, if any."""
-    m = t.membership.c
-    found = conn.execute(
-        select(m.id).where(
-            m.project_id == project.id,
-            (m.agent_id == principal) | (m.human_id == principal),
-            m.active.is_(True),
-            m.removed_at.is_(None),
-        )
-    ).scalar()
-    return int(found) if found is not None else None
+    """The principal's active membership row in the project, if any, isolated or not: an
+    isolated author's `approve` is refused by its standing, not here."""
+    found = _standing_row(conn, project, principal, None, isolated=True)
+    return int(found.id) if found is not None else None
 
 
 def _review_approvers(conn: Connection, card: Any, project: Any, head: str) -> dict[str, str]:

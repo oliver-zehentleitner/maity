@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any
 
 from maity import hub, proc, state, textsafe
+from maity.redact import safe_url
 from maity.runner import worktree
 
 from . import (
@@ -105,7 +106,7 @@ def cmd_pair(args: argparse.Namespace) -> int:
         configured, state_dir = _hub_table(path)
         if hub.hub_base(configured) != base:
             raise Refused(
-                f"{path} is the configuration of the runner for {hub.safe_url(configured)}; "
+                f"{path} is the configuration of the runner for {safe_url(configured)}; "
                 "name a new one with --config to pair with another hub"
             )
     else:
@@ -1493,7 +1494,7 @@ def _check_hub(report: Report, cfg: config.Config) -> None:
     paired = state.load_state(cfg.state_dir, name=STATE_FILE) if cfg.state_dir.is_dir() else {}
     if paired.get("hub") and paired["hub"] != base:
         report.error(
-            f"the credential in {cfg.state_dir} was issued by {hub.safe_url(paired['hub'])}, "
+            f"the credential in {cfg.state_dir} was issued by {safe_url(paired['hub'])}, "
             f"not by {base}"
         )
 

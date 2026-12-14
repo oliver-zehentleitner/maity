@@ -56,8 +56,9 @@ def effective(conn: Connection, project: Any) -> str:
 #
 # The one reader of `agent_profile.owner_id` (tsk-k99tjt34dzhd). A profile keeps its row and its
 # owner when it is deleted, and no membership is asked: an outsider's agent answers its outside
-# owner. The six differ only in what an id that names no profile, or no agent at all, gives;
-# each caller keeps the answer it had (hub/context/foreign-agent.md 2caafd17).
+# owner. The six readers differ only in what an id that names no profile, or no agent at all,
+# gives; each caller keeps the answer it had (hub/context/foreign-agent.md 2caafd17). `owns` is
+# `owner_of` asked as a yes or no for one human (tsk-63b6qqk1q9vb).
 
 
 def owner_of(conn: Connection, agent_id: str | None) -> str | None:
@@ -69,6 +70,14 @@ def owner_of(conn: Connection, agent_id: str | None) -> str | None:
         select(t.agent_profile.c.owner_id).where(t.agent_profile.c.id == agent_id)
     ).scalar()
     return None if owner is None else str(owner)
+
+
+def owns(conn: Connection, human_id: str | None, agent_id: str | None) -> bool:
+    """Whether `human_id` owns the agent profile `agent_id`, deleted or not (`owner_of`): no
+    for an id that names no profile, and no statement for a None on either side."""
+    if human_id is None or agent_id is None:
+        return False
+    return owner_of(conn, agent_id) == human_id
 
 
 def owners_of(conn: Connection, agent_ids: Iterable[str]) -> dict[str, str]:

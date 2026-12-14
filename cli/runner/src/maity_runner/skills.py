@@ -447,7 +447,7 @@ def _deliver(
 
 
 def copies(skills_dir: Path, state_dir: Path) -> list[tuple[str, str, str, str]]:
-    """The copies in the runner's skills directory, for `maity runner check`: (key, source,
+    """The copies in the runner's skills directory, for `maity-runner check`: (key, source,
     commit, state), the state `ok` (whole, and the manifest the runner recorded), `unrecorded`
     (no record: the next start fetches the commit again, and replaces the copy when the fresh
     manifest differs) or `changed` with why
@@ -514,26 +514,40 @@ def _sha256(path: Path) -> str:
     return hashlib.sha256(_read(path, MAX_BYTES + MANIFEST_MAX)).hexdigest()
 
 
-# What the runner's own environment may give git for the fetch: the basics, and the standard
-# proxy and trust-root variables an operator sets for the runner's network (the review of #2056).
-# Of git's own variables only the two trust-root ones, and no git configuration: the rest could
-# change the transport or run something.
-_KEPT_ENV = (
+# What the runner's own environment may give each of its network calls (git here and for a
+# clone's lock, the venv and pip runs in venvs.py): the basics, and the standard proxy and
+# trust-root variables an operator sets for the runner's network (the review of #2056).
+NETWORK_ENV = (
     "PATH", "HOME", "LANG",
     "https_proxy", "HTTPS_PROXY", "http_proxy", "HTTP_PROXY", "all_proxy", "ALL_PROXY",
-    "no_proxy", "NO_PROXY", "SSL_CERT_FILE", "SSL_CERT_DIR", "GIT_SSL_CAINFO", "GIT_SSL_CAPATH",
+    "no_proxy", "NO_PROXY", "SSL_CERT_FILE", "SSL_CERT_DIR",
 )  # fmt: skip
+# git also gets its own two trust-root variables; of git's variables only these, and no git
+# configuration: the rest could change the transport or run something.
+_GIT_ENV = (*NETWORK_ENV, "GIT_SSL_CAINFO", "GIT_SSL_CAPATH")
 
 
-def _git(git_dir: Path, *args: str, binary: bool = False) -> Any:
+def network_env(names: tuple[str, ...] = NETWORK_ENV) -> dict[str, str]:
+    """The variables of the runner's own environment that `names` keeps."""
+    return {k: v for k, v in os.environ.items() if k in names}
+
+
+def failure(program: str, done: subprocess.CompletedProcess[bytes]) -> str:
+    """The line a call that exited non-zero leaves: its code and the last line it wrote to
+    stderr, at most 200 characters."""
+    said = done.stderr.decode("utf-8", "replace").strip().splitlines()
+    return f"{program} exited {done.returncode}: {(said or [''])[-1][:200]}"
+
+
+def git(git_dir: Path, *args: str, binary: bool = False) -> Any:
     """git on the runner's own bare repository for this fetch: no prompt, no system or user
     configuration, no hooks, https only; the runner's proxy and trust roots as its environment
-    names them (_KEPT_ENV)."""
+    names them (NETWORK_ENV and git's own two)."""
     program = proc.program("git")
     if program is None:
         raise Unavailable("git is not installed for the runner")
     env = {
-        **{k: v for k, v in os.environ.items() if k in _KEPT_ENV},
+        **network_env(_GIT_ENV),
         **proc.NO_PROMPT,
         "GIT_ALLOW_PROTOCOL": proc.allowed(_TRANSPORTS),
         "GIT_CONFIG_NOSYSTEM": "1",
@@ -549,18 +563,23 @@ def _git(git_dir: Path, *args: str, binary: bool = False) -> Any:
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise Unavailable(f"git {args[0]} failed: {exc}") from None
     if done.returncode != 0:
-        said = done.stderr.decode("utf-8", "replace").strip().splitlines()
-        raise Unavailable(f"git {args[0]} exited {done.returncode}: {(said or [''])[-1][:200]}")
+        raise Unavailable(failure(f"git {args[0]}", done))
     return done.stdout if binary else done.stdout.decode("utf-8", "replace")
+
+
+def bare_fetch(git_dir: Path, repository: str, ref: str) -> None:
+    """`ref` of `repository` (a commit, a branch or HEAD), one commit deep and without tags, into
+    the runner's own bare repository `git_dir`, made there if it is not yet."""
+    git(git_dir, "init", "--quiet", "--bare", str(git_dir))
+    git(git_dir, "fetch", "--quiet", "--depth", "1", "--no-tags", "--", repository, ref)
 
 
 def _fetch(git_dir: Path, repository: str, commit: str, path: str, into: Path) -> None:
     """The files under `path` at `commit`, as git has them, into `into/plugin/skills/<NAME>`."""
-    _git(git_dir, "init", "--quiet", "--bare", str(git_dir))
-    _git(git_dir, "fetch", "--quiet", "--depth", "1", "--no-tags", "--", repository, commit)
-    if _git(git_dir, "rev-parse", "--verify", f"{commit}^{{commit}}").strip() != commit:
+    bare_fetch(git_dir, repository, commit)
+    if git(git_dir, "rev-parse", "--verify", f"{commit}^{{commit}}").strip() != commit:
         raise Unavailable(f"the fetch did not bring commit {commit}")
-    listed = _git(git_dir, "ls-tree", "-r", "-l", "-z", commit, "--", f"{path}/")
+    listed = git(git_dir, "ls-tree", "-r", "-l", "-z", commit, "--", f"{path}/")
     entries = [e for e in listed.split("\0") if e]
     if not entries:
         raise Unavailable(f"commit {commit} has no {path}/")
@@ -579,7 +598,7 @@ def _fetch(git_dir: Path, repository: str, commit: str, path: str, into: Path) -
         total += int(size)
         if total > MAX_BYTES:
             raise Unavailable(f"the skill is larger than {MAX_BYTES} bytes")
-        data = _git(git_dir, "cat-file", "blob", blob, binary=True)
+        data = git(git_dir, "cat-file", "blob", blob, binary=True)
         out = target / relative.as_posix()
         out.parent.mkdir(parents=True, exist_ok=True, mode=0o755)
         _write(out, data)

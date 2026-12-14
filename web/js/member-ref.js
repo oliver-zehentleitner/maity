@@ -138,8 +138,8 @@ window.Maity = window.Maity || {};
     return suffix ? h("span", { class: "member-ref-instance" }, ref, suffix) : ref;
   }
   // Whether the project's views open for this reader (js/trust.js `opensViews`), so a name links
-  // into them; where trust.js is not loaded, a reader from outside gets no link, as before.
-  const opensViews = (ctx) => (M.trust ? M.trust.opensViews(ctx) : !ctx.outsider);
+  // into them. Every page that draws a member reference loads trust.js (index.html).
+  const opensViews = (ctx) => M.trust.opensViews(ctx);
   // Where an instance's #id leads: its member's page, Sessions, with it chosen.
   const instanceHref = (ctx, memberId, instanceId) => ctx.link("team", memberId, "sessions", instanceId);
   // Where a member's Chat leads, one rule for Team's rows and a member's page (tsk-3jt5w07yskb6):
@@ -181,9 +181,9 @@ window.Maity = window.Maity || {};
     const handle = handleOf(ctx, m) || m.handle || id;
     // An outsider reads no presence (§2.3): where none came, no dot and no presence word, never
     // "offline" (a read-along's own agents, /observe, still carry theirs).
-    const outside = M.trust ? M.trust.outsider(ctx) : !!ctx.outsider;
+    const outside = M.trust.outsider(ctx);
     const presence = m.presence || (outside ? null : "offline");
-    const said = [m.display_name || handle, M.trust ? M.trust.words(m) : m.role, Object.hasOwn(KIND_WORDS, m.kind) ? KIND_WORDS[m.kind]() : m.kind,
+    const said = [m.display_name || handle, M.trust.words(m),Object.hasOwn(KIND_WORDS, m.kind) ? KIND_WORDS[m.kind]() : m.kind,
       presence ? (Object.hasOwn(PRESENCE_WORDS, presence) ? PRESENCE_WORDS[presence]() : presence) : null].filter(Boolean).join(" · ");
     const face = [
       h("span", { class: "chip-avatar " + (m.kind === "agent" ? "agent" : "human") }, M.avatar ? M.avatar(m, 22) : null,

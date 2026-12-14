@@ -366,10 +366,9 @@ def _owner_from_outside(conn: Connection, row: Any, caller: Caller) -> bool:
     (`agent_id`, `trust`), whose trust is `outside`: what the owner calls of §2.3 check."""
     if row.trust != OUTSIDE or row.agent_id is None:
         return False
-    if caller.kind != "human" or caller.bridge is not None or caller.human_id is None:
+    if caller.kind != "human" or caller.bridge is not None:
         return False
-    owner = agent_owners.owner_of(conn, row.agent_id)
-    return owner is not None and owner == caller.human_id
+    return agent_owners.owns(conn, caller.human_id, row.agent_id)
 
 
 def _sees_credential_replay(conn: Connection, key: str, caller: Caller) -> bool:

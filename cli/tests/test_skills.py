@@ -79,8 +79,9 @@ def test_the_named_commit_is_fetched_as_a_plugin_of_plain_read_only_files(
     assert not (root / "README.md").exists() and not (skill / "README.md").exists()
     plugin = json.loads((root / ".claude-plugin" / "plugin.json").read_text())
     assert (plugin["name"], plugin["version"]) == ("keep-the-why", commit[:12])
-    # The package's name since the split (tsk-p955hzehqdkk); a copy an older runner wrote with
-    # the former text is replaced when unrecorded and kept when recorded (tsk-xn6m7cx4ft16).
+    # What the harness shows for the plugin, in full: the package's name since the split
+    # (tsk-p955hzehqdkk). A copy an older runner wrote with the former text is replaced when
+    # unrecorded and kept when recorded (tsk-xn6m7cx4ft16).
     assert plugin["description"] == (
         f"Keep the Why, delivered by maity-runner from {SOURCE} at {commit}"
     )
@@ -705,7 +706,7 @@ def test_the_fetch_keeps_the_runners_proxy_and_trust_roots_and_nothing_else_of_g
     }.items():  # fmt: skip
         monkeypatch.setenv(name, value)
     monkeypatch.setattr(subprocess, "run", run)
-    skills._git(tmp_path / "git", "fetch")
+    skills.git(tmp_path / "git", "fetch")
     assert seen["HTTPS_PROXY"] == "http://proxy.example:3128" and seen["NO_PROXY"] == "localhost"
     assert seen["SSL_CERT_FILE"] == seen["GIT_SSL_CAINFO"] == "/etc/ssl/ca.pem"
     assert "GIT_CONFIG_PARAMETERS" not in seen

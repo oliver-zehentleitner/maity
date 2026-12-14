@@ -4,7 +4,7 @@ TOML, read with `tomllib`. Unknown
 keys are refused, like unknown fields in the API, so a typo fails at `check` instead of
 silently meaning a default. Keys left out take the defaults below; `~` is expanded in paths.
 What a runner may do at all — projects, repositories, harnesses, how many agents — is this
-file, and the hub cannot widen it. Every default is listed by `maity runner check --explain`.
+file, and the hub cannot widen it. Every default is listed by `maity-runner check --explain`.
 """
 
 from __future__ import annotations
@@ -27,7 +27,7 @@ from maity.names import SLUG as SLUG
 from maity.runner.restart import Restart as Restart
 
 DEFAULT_PATH = Path("~/.config/maity-runner/runner.toml")
-# The configuration `maity runner install` writes (install.CONFIG): named when the default is
+# The configuration `maity-runner install` writes (install.CONFIG): named when the default is
 # missing, never read in its place.
 SERVICE_PATH = Path("/etc/maity-runner/runner.toml")
 DEFAULT_STATE_DIR = "~/.local/state/maity-runner"
@@ -181,7 +181,7 @@ class RepositoryGrant:
     # and reads CI through `maity gh`; only together with `pull_requests` (cli/context/runner.md).
     lead: bool = False
     # `allow` entries for gh, which no session runs any more: left out of `allow`, named by
-    # `maity runner check`, never a reason to stop the runner or its other placements.
+    # `maity-runner check`, never a reason to stop the runner or its other placements.
     refused: tuple[str, ...] = ()
     # Directories of the clone (PYTHON_TOOLS_DIR) whose `<name>.py` scripts a sandboxed Claude
     # Code session may run as `python3 <dir>/<name>.py …` from the clone's root, held to that
@@ -734,7 +734,7 @@ def _no_glob(value: Any) -> str | None:
 def home_of(user: str) -> Path:
     """A user's home directory; `/home/<user>` when this host does not know the user (the
     check reports that separately)."""
-    import pwd  # POSIX only, and every maity command imports this module
+    import pwd  # POSIX only: maity_runner.cli loads this module before its Windows refusal
 
     try:
         return Path(pwd.getpwnam(user).pw_dir)

@@ -14,7 +14,7 @@ from typing import Any
 import pytest
 from sqlalchemy import Engine, select, update
 
-from maity_hub import clock, events, forge, merged, probe
+from maity_hub import clock, events, forge, merged, own_approvals, probe
 from maity_hub import tables as t
 from maity_hub.config import Settings
 from tests import factory, flow
@@ -1047,8 +1047,8 @@ def test_an_agent_without_a_profile_counts_as_an_outsider(
         changed = SimpleNamespace(
             claim_holder=None, report={**card.report, "reported_by": "agt-gone"}
         )
-        assert merged.outsiders_work(conn, changed, project)
-        assert not merged.outsiders_work(conn, card, project)
+        assert own_approvals.outsiders_work(conn, changed, project)
+        assert not own_approvals.outsiders_work(conn, card, project)
 
 
 # --- the reported pull request, who may close, a done report on a blocked card (§6.6) -----------

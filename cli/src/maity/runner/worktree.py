@@ -109,7 +109,7 @@ def clears_a_leftover(repo: str) -> bool:
 def registrations(repo: str) -> tuple[int, int] | None:
     """How many `.git/worktrees/<name>` registrations a placement-start prune would clear and
     how many it would leave, read-only, by the same no-follow reads and scope rules as
-    `prune_orphans`; None where this system cannot open them that way. `maity runner check`
+    `prune_orphans`; None where this system cannot open them that way. `maity-runner check`
     names a left one as needing a person: it keeps maity refusing git after the start."""
     root = Path(repo)
     if not supported():
