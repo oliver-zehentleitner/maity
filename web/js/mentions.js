@@ -22,7 +22,10 @@ window.Maity = window.Maity || {};
   // with three or more backticks or tildes, to its closing fence or the
   // end) and inline spans (a run of n backticks to the next run of exactly
   // n). An unclosed run is plain text. Ranges are [start, end) in the
-  // text's UTF-16 indices, as a caret counts.
+  // text's UTF-16 indices, as a caret counts. The fence rule is the hub's
+  // (hub/src/maity_hub/mentions.py `_fenced`): a line that starts with the
+  // opening fence's character at least as many times closes it, whatever
+  // follows on that line (tsk-qd6wha3y97xt).
   function codeRanges(text) {
     const ranges = [];
     const plain = [];
@@ -31,15 +34,12 @@ window.Maity = window.Maity || {};
     let segment = 0;
     text.split("\n").forEach((line, i, lines) => {
       const end = at + line.length + (i < lines.length - 1 ? 1 : 0);
+      const run = /^(`{3,}|~{3,})/.exec(line);
       if (fence) {
-        const close = new RegExp("^" + (fence.ch === "`" ? "`" : "~") + "{" + fence.n + ",}\\s*$");
-        if (close.test(line)) { ranges.push([fence.start, end]); fence = null; segment = end; }
-      } else {
-        const open = /^(`{3,}|~{3,})/.exec(line);
-        if (open) {
-          if (at > segment) plain.push([segment, at]);
-          fence = { ch: open[1][0], n: open[1].length, start: at };
-        }
+        if (run && run[1][0] === fence.ch && run[1].length >= fence.n) { ranges.push([fence.start, end]); fence = null; segment = end; }
+      } else if (run) {
+        if (at > segment) plain.push([segment, at]);
+        fence = { ch: run[1][0], n: run[1].length, start: at };
       }
       at = end;
     });
