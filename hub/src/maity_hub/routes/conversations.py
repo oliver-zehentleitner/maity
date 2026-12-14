@@ -1126,13 +1126,11 @@ def _verdict(
             current = group_chats.stays(conn, group.id)
             audience = group_chats.audience(current)  # a waiting agent reads none (§9.6)
             conversation = {"id": group.id, "kind": "group", "title": group.title}
-            sides = chat_gate.sides_of(conn, current)
         else:  # a cross-project chat's id is none of this project's: not_found (§9.5)
             # An owner outside: only its own agent's chat with trust `outside` (§9.1).
             _, owner = _party(conn, mine, conversation_id, hidden=True)
             audience = [f"member:{conversation_id}", f"member:{owner.human_id}"]
             conversation = {"id": conversation_id, "kind": "direct", "title": None}
-            sides = [owner.human_id]
         row = conn.execute(
             _messages(mine.project.id, conversation_id, getattr(mine, "row", None)).where(
                 t.event.c.seq == seq
@@ -1149,7 +1147,7 @@ def _verdict(
         value = body.value if body is not None else None
         sentence = body.sentence if body is not None else None
         if sentence is not None:  # a text of its author in that chat (§9.6)
-            chat_gate.boundary(conn, mine.project.id, human_id, sentence, sides)
+            chat_gate.boundary(conn, mine.project.id, sentence)
         actor = caller.nonmember_actor() if isinstance(mine, Outsider) else caller.actor(mine.id)
         chat_verdicts.change(
             conn,

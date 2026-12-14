@@ -15,19 +15,23 @@ from maity_hub import conversation_list, cross_chats
 from maity_hub.routes import cross_chats as cross_routes
 from tests import flow
 from tests.conftest import ClientFactory
-from tests.statements import count_answer, count_statements
+from tests.statements import count_answer, count_statements, listening
 from tests.test_cross_chats import create as create_cross
 from tests.test_group_chats import BASE, create, say
 
-# A group-chat post by its owner, the route's own statements (not the sign-in's).
-GROUP_POST = 33
-# The cross-chat list of n chats (a page of n), for the owner and for an agent in them.
-CROSS_LIST = {1: 10, 3: 14, 6: 20}
+# A group-chat post by its owner, the route's own statements (not the sign-in's). Before the
+# card it read the chat's sides for chat_gate.boundary, which uses none: 33.
+GROUP_POST = 31
+# The cross-chat list of a page of n chats, for the owner and for an agent in them: the same
+# for every n. Before the card it read each chat's stays twice: 10, 14 and 20 for 1, 3, 6.
+CROSS_LIST = dict.fromkeys((1, 3, 6), 9)
 # Whether the caller reads a cross chat (the routes' access check, an idempotent replay's),
-# and the owner's rename of one, the route's own statements.
-SEES_CHAT = 6
-RENAME = 17
-# The participant rooms' entries of the conversation list, for 1 and 4 rooms with a mention.
+# and the owner's rename of one, the route's own statements. Before the card the check built
+# the whole view (people and projects): 6, and the rename 17.
+SEES_CHAT = 2
+RENAME = 13
+# The participant rooms' entries of the conversation list, for 1 and 4 rooms with a mention;
+# the count did not change with the card, which reads only the mentions of the messages.
 GROUP_ENTRIES = 18
 
 
@@ -98,8 +102,8 @@ def test_the_cross_chat_access_check_builds_no_view(
     make_client: ClientFactory, migrated: Engine
 ) -> None:
     people, [chat] = _cross(make_client, migrated, 1)
-    owner = SimpleNamespace(kind="human", human_id=people.owner.id, agent_id=None)
-    stranger = SimpleNamespace(kind="human", human_id="hum-nobody", agent_id=None)
+    owner: Any = SimpleNamespace(kind="human", human_id=people.owner.id, agent_id=None)
+    stranger: Any = SimpleNamespace(kind="human", human_id="hum-nobody", agent_id=None)
     with migrated.connect() as conn:
         conn.execute(select(1))
         seen, sees = count_answer(
@@ -115,6 +119,18 @@ def test_the_cross_chat_access_check_builds_no_view(
     assert answer.status_code == 200, answer.text
     assert answer.json()["title"] == "New" and len(answer.json()["participants"]) == 3
     assert renamed == RENAME
+
+
+def _sent(engine: Engine, call: Any) -> list[str]:
+    """The statements `call` sends, upper-cased."""
+    sent: list[str] = []
+
+    def heard(_conn: Any, _cursor: Any, statement: str, *_: Any) -> None:
+        sent.append(statement.upper())
+
+    with listening(engine, heard):
+        call()
+    return sent
 
 
 def test_the_mention_count_costs_the_same_for_more_rooms(
@@ -140,6 +156,7 @@ def test_the_mention_count_costs_the_same_for_more_rooms(
             assert other.status_code == 201, other.text
             rooms.append(room["id"])
         assert count_statements(migrated, entries) == GROUP_ENTRIES, size
+        assert not [s for s in _sent(migrated, entries) if " LIKE " in s], "a text match"
         found = entries()
         assert sorted(e["id"] for e in found) == sorted(rooms)
         assert [(e["unread"], e["mentions_unread"]) for e in found] == [(2, 1)] * size

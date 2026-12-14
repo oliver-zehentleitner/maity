@@ -1061,3 +1061,67 @@ stays on the participants listed, so the count stays a simple bound.
   rendering needs the offset of each occurrence, and a flag has none.
 - `@all` in a cross-project group chat too: left open for the contract
   review, for the routing reason above.
+
+## The hot chat paths read only what they use: no sides for the empty content check, one stays read per cross-chat page, the access check without the view, mentions as a projection
+
+**Id:** 93afbd31-9100-42aa-a6e0-2e036b588044
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the hub clean-up audit tsk-hgnbapyw7hnh, Area 6, findings A6-6, A6-7, A6-8 and A6-17, on card tsk-sb4pc3190w20; the lead's go of 2026-12-14 (Maity seq 314990): drop the no-op arguments, `chat_gate.boundary(conn, project_id, body)` stays the single entry point, the author need not be kept, the statement counts pinned before the change, the per-member mention table left out with no card for it now
+**Revisit when:** the content check (tsk-5xqzz2scmebr) is built and needs the author or the sides of a chat; the group-chat mention count is to stop reading the unread messages (the per-member mention table); a cross-chat page may hold more than 200 chats
+**See:** chat.md#an-agents-owner-decides-who-chats-with-it-once-per-side — 57bb158d-e8a4-4ef5-961a-53d1e4e648b1 — as of 2026-12-14
+
+Four paths that run on every group-chat post, every cross-chat list and
+agent resume, every cross-chat write and every conversation list read
+only what they use:
+
+- `chat_gate.boundary` takes the connection, the project and the text, and
+  nothing else. A group-chat post, a verdict's sentence and a message in
+  a jour fixe round's thread no longer read the chat's sides
+  (`chat_gate.sides_of`, gone: the carriers, the cross-owner pairs and the
+  owners) nor, in the round's thread, the author's member id, for a hook
+  that checks nothing yet. The hook stays the one point every stored chat
+  text passes (§9.6); the content check, when it comes, reads what it
+  needs from there.
+- The cross-chat list and the resume packet read the current stays of a
+  page's chats in one statement (`cross_chats.stays_of`) and hand each chat
+  its own to the item, instead of reading them twice per chat.
+- The cross-chat routes decide not_found with `cross_chats.may_read`, the
+  stays and the access rule `view` uses, and build the view only for
+  the answer. An idempotent replay's check does the same.
+- The mention count of the group chats in the conversation list reads
+  `payload["mentions"]` as a JSON projection, as `chat_unread` does, instead
+  of the whole payload behind a text match on it.
+
+`hub/tests/test_chat_hot_path_statements.py` and the thread test in
+`hub/tests/test_jour_fixe_exchange.py` pin the counts. Measured on SQLite
+before and after: a group-chat post 33 → 31 statements, a round-thread
+message 10 → 7, the cross-chat list 10/14/20 for 1/3/6 chats → 9 for
+each, the access check 6 → 2, a rename 17 → 13; the conversation list's
+group entries stay at 18.
+
+**Reason:** these are the hub's hottest chat routes, and each read
+named here was paid on every call for a value nobody used (the sides,
+the author), read twice (the stays) or built whole to be thrown away
+(the view). The lead's rule for the card was to pin the counts first,
+so the saving is measured and a later change cannot quietly bring the
+reads back.
+
+**Rejected alternatives:**
+- Keep the hook's arguments, or hand it what the caller has at hand (the
+  author's membership, the stays) so the check could compute the sides
+  later: the audit's other option. The check is not specified, so which
+  inputs it needs is not known; the lead dropped the arguments, the
+  author included.
+- Filter the mentions in SQL (a JSON condition on the payload): the
+  three engines (SQLite, PostgreSQL, MariaDB) spell JSON tests
+  differently, and the projection alone works alike on all of them.
+- Keep the text match as a prefilter on the projection: it is still a
+  cast and a scan of text per row in the database, and the ids it
+  matched could stand in other fields. Without it the read returns every
+  unread message by others in the caller's rooms, but only its seq, chat,
+  redaction flag, mentions and audience; the bound is the unread count,
+  as for the unread number beside it.
+- A per-member mention row for group chats, as cross chats keep: a
+  schema change, left out by the lead (no card for it now).

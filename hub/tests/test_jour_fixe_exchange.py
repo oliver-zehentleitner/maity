@@ -472,8 +472,8 @@ def test_an_ended_right_stops_further_steps_and_the_report(round_: Round) -> Non
 
 # The statements of one message in the round's thread: the chat, its stays and the write, with
 # no read of the author or the chat's sides for a content check that does not exist yet
-# (tsk-sb4pc3190w20; chat_gate.boundary).
-THREAD_POST = 10
+# (tsk-sb4pc3190w20; chat_gate.boundary). With those reads it was 10.
+THREAD_POST = 7
 
 
 def test_a_message_in_the_thread_reads_only_what_it_writes(round_: Round) -> None:
