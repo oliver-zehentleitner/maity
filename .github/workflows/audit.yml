@@ -156,7 +156,8 @@ jobs:
     if: always() && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'))
     # One writer at a time: two runs that both read "no open issue" would open two, or a close could land
     # between another run's read and its comment. Queued, never cancelled in progress. GitHub keeps one
-    # waiting job per group, so a third run displaces the waiting one; the newest result is the one kept.
+    # waiting job per group, so a third run displaces the waiting one. The queue follows the order the
+    # checks finish in, not the runs' order: the start-order marker in the script keeps an older result out.
     concurrency:
       group: action-advisory-issue
       cancel-in-progress: false
@@ -164,6 +165,8 @@ jobs:
     timeout-minutes: 5  # a few gh calls
     permissions:
       issues: write
+      actions: read  # this run's run_started_at, which no context holds
+
     defaults:
       run:
         working-directory: .
@@ -174,31 +177,70 @@ jobs:
           STATUS: ${{ needs.action-advisories.outputs.status }}
           REPORT: ${{ needs.action-advisories.outputs.report }}
           SHA: ${{ github.sha }}
+          RUN_ID: ${{ github.run_id }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           nums="$(gh api --paginate "repos/$GITHUB_REPOSITORY/issues?labels=action-advisory&state=open&per_page=100" --jq '.[] | select(.user.id == 41898282 and .user.type == "Bot") | select(.pull_request == null) | .number')"
           num="${nums%%$'\n'*}"
-          if [ "$STATUS" = 0 ]; then
-            if [ -n "$num" ]; then
-              gh issue close "$num" --repo "$GITHUB_REPOSITORY" --comment "Clean again at $SHA ($RUN_URL)."
-              gh api --method PUT "repos/$GITHUB_REPOSITORY/issues/$num/lock" --silent
-            fi
-            exit 0
+          # Report jobs queue in the order their checks finish, not the order of their runs, so an older run
+          # may come after a newer one. Every text written here starts with a marker line holding the run's
+          # start order: run_started_at (UTC, from the REST run object: no context holds it) and run_id. A run
+          # older than the newest marker on the issue changes nothing there: no close, no reopen, no new
+          # issue, no report; it only comments that it was superseded, and locks. Only the workflow's own
+          # text counts: the body and comments by user 41898282 of type Bot, the marker on their first line.
+          export LC_ALL=C  # the order of sort below: the timestamps compare as text
+          started="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID" --jq '.run_started_at')"
+          if ! [[ "$started" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]]; then
+            echo "::error::this run's run_started_at is not a UTC time: $started"; exit 1
           fi
+          mine="$started $RUN_ID"
+          marker="<!-- action-advisory-run: $mine -->"
+          first='select(.user.id == 41898282 and .user.type == "Bot") | (.body // "") | split("\n")[0] | capture("^<!-- action-advisory-run: (?<at>[0-9TZ:-]+) (?<id>[0-9]+) -->$") | "\(.at) \(.id)"'
+          newest=""
+          superseded() {  # whether issue $1 holds the text of a run that started after this one; sets newest
+            newest="$({ gh api "repos/$GITHUB_REPOSITORY/issues/$1" --jq "$first"; gh api --paginate "repos/$GITHUB_REPOSITORY/issues/$1/comments" --jq ".[] | $first"; printf '%s\n' "$mine"; } | sort -k1,1 -k2,2n | tail -n 1)"
+            [ "$newest" != "$mine" ]
+          }
+          note() {  # the only write of a superseded run: a comment on issue $1, then the lock
+            echo "issue $1 holds the result of run ${newest#* } (started ${newest% *}), newer than this run: not applying this one"
+            gh issue comment "$1" --repo "$GITHUB_REPOSITORY" --body "$(printf '%s\nSuperseded: run %s (started %s, %s) finished after run %s (started %s), whose result stands; this run %s and is not applied.' "$marker" "$RUN_ID" "$started" "$RUN_URL" "${newest#* }" "${newest% *}" "$how")"
+            gh api --method PUT "repos/$GITHUB_REPOSITORY/issues/$1/lock" --silent
+          }
           case "$STATUS" in
+            0) how="is clean" ;;
             1|3) how="has findings" ;;
             2) how="could not run, so the pins are not known to be clean" ;;
             *) how="could not run: the check job ended without a result (a failed step, its timeout or a cancel)"; REPORT="" ;;
           esac
-          text="$(printf 'The advisory check of the pinned actions %s at %s (%s).\n\n%s' "$how" "$SHA" "$RUN_URL" "$REPORT")"
-          if [ -n "$num" ]; then
-            gh issue comment "$num" --repo "$GITHUB_REPOSITORY" --body "$text"
+          if [ -n "$num" ] && superseded "$num"; then
+            note "$num"
+          elif [ "$STATUS" = 0 ]; then
+            if [ -n "$num" ]; then
+              gh issue close "$num" --repo "$GITHUB_REPOSITORY" --comment "$(printf '%s\nClean again at %s (%s).' "$marker" "$SHA" "$RUN_URL")"
+              gh api --method PUT "repos/$GITHUB_REPOSITORY/issues/$num/lock" --silent
+            fi
           else
-            gh label create action-advisory --repo "$GITHUB_REPOSITORY" --color B60205 --description "the advisory check of the pinned actions is red" 2>/dev/null || true
-            num="$(gh issue create --repo "$GITHUB_REPOSITORY" --label action-advisory --title "The advisory check of the pinned actions is red" --body "$text")"
-            num="${num##*/}"  # gh prints the new issue's URL
+            text="$(printf '%s\nThe advisory check of the pinned actions %s at %s (%s).\n\n%s' "$marker" "$how" "$SHA" "$RUN_URL" "$REPORT")"
+            if [ -n "$num" ]; then
+              gh issue comment "$num" --repo "$GITHUB_REPOSITORY" --body "$text"
+              gh api --method PUT "repos/$GITHUB_REPOSITORY/issues/$num/lock" --silent
+            else
+              # No open issue. When the newest closed one holds a newer run (a green that closed it after this
+              # red started), this red is stale: the note goes there, the issue stays closed, none is opened.
+              closed="$(gh api "repos/$GITHUB_REPOSITORY/issues?labels=action-advisory&state=closed&sort=updated&direction=desc&per_page=100" --jq '.[] | select(.user.id == 41898282 and .user.type == "Bot") | select(.pull_request == null) | .number')"
+              closed="${closed%%$'\n'*}"
+              if [ -n "$closed" ] && superseded "$closed"; then
+                note "$closed"
+              else
+                gh label create action-advisory --repo "$GITHUB_REPOSITORY" --color B60205 --description "the advisory check of the pinned actions is red" 2>/dev/null || true
+                num="$(gh issue create --repo "$GITHUB_REPOSITORY" --label action-advisory --title "The advisory check of the pinned actions is red" --body "$text")"
+                num="${num##*/}"  # gh prints the new issue's URL
+                gh api --method PUT "repos/$GITHUB_REPOSITORY/issues/$num/lock" --silent
+              fi
+            fi
           fi
-          gh api --method PUT "repos/$GITHUB_REPOSITORY/issues/$num/lock" --silent
-          # the check job ended green so its outputs reach this job; the run's red is this job's
-          echo "::error::the advisory check of the pinned actions $how (issue $num)"
-          exit 1
+          # the run keeps its own result, applied or superseded: the check job ended green so its outputs reach
+          # this job, and a red run's red is this job's
+          if [ "$STATUS" != 0 ]; then
+            echo "::error::the advisory check of the pinned actions $how"; exit 1
+          fi

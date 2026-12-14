@@ -3890,6 +3890,24 @@ another run's read and its comment. The report put in the issue
 is cut at 60,000 characters (GitHub's limit is 65,536); the run's log has all of
 it.
 
+The group serialises the report jobs in the order their checks finish, not the
+order of their runs. So an older run (a slow start by hand, say) can report after
+a newer one, and would close or overwrite the newer run's state with a stale
+result. Every body and comment the job writes therefore starts with a marker line,
+`<!-- action-advisory-run: <run_started_at> <run_id> -->`. `run_started_at` is
+read from the REST run object (`actions/runs/<id>`, hence `actions: read`); no
+context value holds it. The job reads the open issue's body and the workflow's
+own comments (user 41898282 of type Bot, the marker on the first line only,
+every page). When the newest marker sorts after its own (by start time, then run
+id), the run is superseded. It neither closes nor comments its report, and adds
+only a comment naming itself and the newer run, then locks. A red run with no
+open issue looks at the newest closed issue of the bot in the same way. If a newer
+green closed that issue, the superseded note goes on it and it stays closed;
+nothing is reopened or created. The note goes there and not nowhere, so the
+record of why this run's red changed nothing sits with the result that stands. The
+run keeps its own red or green either way. A review of #2708 found the first
+order bug: run 102 red opened the issue, then run 101 green closed it.
+
 The first version let the check job fail on a red daily run; its outputs were
 then empty and every red issue would have said "ended without a result",
 without the findings. A review of #2708 found it, and a test now runs both jobs
@@ -3943,7 +3961,14 @@ red shows in the run list only until the next daily run reports it.
 
 **Known gap:** GitHub keeps one waiting job per concurrency group, so when three
 runs reach the report job together, the middle one's report is dropped. The
-newest one is kept, which is the one that matters.
+waiting job a later one displaces need not be the older run, since the queue
+follows the checks' finish. When the newer of the two is dropped, the older one
+writes its result, and the next run's report corrects it.
+
+**Known gap:** a re-run starts again with a new `run_started_at` under the same
+run id, so it counts as newer than runs that started before it. That is meant:
+its check read the advisories later. The marker on someone else's issue with the
+label does not count, nor does one below a bot text's first line.
 
 **Known gap:** a red daily run shows as a failed `action-advisories-report`, not
 a failed check job. The check job's log and summary are still where the findings

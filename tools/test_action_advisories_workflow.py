@@ -51,19 +51,133 @@ if "--report" in args and os.environ.get("FAKE_WRITE", "1") == "1":
     open(args[args.index("--report") + 1], "w").write("## report\\n\\nexit %s\\n" % os.environ["FAKE_STATUS"])
 sys.exit(int(os.environ["FAKE_STATUS"]))
 """
+# The first line of a text the workflow's own token wrote, read as a run id (the report job's `first`).
+FIRST = r'select(.user.id == 41898282 and .user.type == "Bot") | (.body // "") | split("\n")[0] | capture("^<!-- action-advisory-run: (?<at>[0-9TZ:-]+) (?<id>[0-9]+) -->$") | "\(.at) \(.id)"'
+BOT = {"login": "github-actions[bot]", "id": 41898282, "type": "Bot"}
+
+# A stateful stand-in for GitHub's issues, kept in the JSON file FAKE_STATE across calls and runs. Each
+# read answers what its --jq filter would print, and only for the exact filter the report job uses
+# (FAKE_LOOKUP, FAKE_FIRST): another filter fails (97) rather than pass unseen. Writes change the state.
 FAKE_GH = """\
-import json, os, sys
+import json, os, re, sys
 args = sys.argv[1:]
 with open(os.environ["FAKE_LOG"], "a") as f:
     f.write(json.dumps(["gh"] + args) + "\\n")
-if args[:2] == ["api", "--paginate"] and args[2].startswith("repos/example/repository/issues?"):
-    print(os.environ.get("FAKE_OPEN", "")); sys.exit(0)
-if args[:2] == ["issue", "create"]:
-    print("https://github.com/example/repository/issues/7"); sys.exit(0)
-if args[:2] in (["issue", "comment"], ["issue", "close"], ["label", "create"]) or args[:3] == ["api", "--method", "PUT"]:
+path = os.environ["FAKE_STATE"]
+with open(path) as f:
+    state = json.load(f)
+R = "repos/example/repository/"
+LOOKUP, FIRST = os.environ["FAKE_LOOKUP"], os.environ["FAKE_FIRST"]
+BOT = {"login": "github-actions[bot]", "id": 41898282, "type": "Bot"}
+issues = state["issues"]
+
+def save():
+    with open(path, "w") as f:
+        json.dump(state, f)
+
+def bot(x):
+    user = x.get("user") or {}
+    return user.get("id") == 41898282 and user.get("type") == "Bot"
+
+def marker(x):
+    m = re.fullmatch(r"<!-- action-advisory-run: ([0-9TZ:-]+) ([0-9]+) -->", (x.get("body") or "").split("\\n")[0])
+    return "%s %s" % m.groups() if m and bot(x) else None
+
+def find(number):
+    return [i for i in issues if str(i["number"]) == str(number)][0]
+
+def touch(issue):
+    state["clock"] += 1
+    issue["updated"] = state["clock"]
+
+def value(flag):
+    return args[args.index(flag) + 1]
+
+if len(args) == 4 and args[0] == "api" and re.fullmatch(re.escape(R) + "actions/runs/[0-9]+", args[1]) and args[2:] == ["--jq", ".run_started_at"]:
+    print(state["runs"][args[1].rsplit("/", 1)[1]]); sys.exit(0)
+if args[:3] == ["api", "--paginate", R + "issues?labels=action-advisory&state=open&per_page=100"] and args[3:] == ["--jq", LOOKUP]:
+    for i in sorted(issues, key=lambda i: -i["number"]):  # GitHub's default: newest first
+        if i["state"] == "open" and bot(i):
+            print(i["number"])
     sys.exit(0)
+if args[:2] == ["api", R + "issues?labels=action-advisory&state=closed&sort=updated&direction=desc&per_page=100"] and args[2:] == ["--jq", LOOKUP]:
+    for i in sorted(issues, key=lambda i: -i["updated"]):
+        if i["state"] == "closed" and bot(i):
+            print(i["number"])
+    sys.exit(0)
+if len(args) == 4 and args[0] == "api" and re.fullmatch(re.escape(R) + "issues/[0-9]+", args[1]) and args[2:] == ["--jq", FIRST]:
+    found = marker(find(args[1].rsplit("/", 1)[1]))
+    if found:
+        print(found)
+    sys.exit(0)
+if len(args) == 5 and args[:2] == ["api", "--paginate"] and re.fullmatch(re.escape(R) + "issues/[0-9]+/comments", args[2]) and args[3:] == ["--jq", ".[] | " + FIRST]:
+    for c in find(args[2].split("/")[-2])["comments"]:
+        if marker(c):
+            print(marker(c))
+    sys.exit(0)
+if args[:2] == ["issue", "comment"]:
+    issue = find(args[2]); issue["comments"].append({"user": BOT, "body": value("--body")}); touch(issue); save(); sys.exit(0)
+if args[:2] == ["issue", "close"]:
+    issue = find(args[2]); issue["state"] = "closed"; issue["comments"].append({"user": BOT, "body": value("--comment")})
+    touch(issue); save(); sys.exit(0)
+if args[:2] == ["issue", "create"]:
+    state["next"] = max([state["next"]] + [i["number"] + 1 for i in issues])
+    issue = {"number": state["next"], "state": "open", "user": BOT, "body": value("--body"), "comments": [], "locked": False, "updated": 0}
+    state["next"] += 1; issues.append(issue); touch(issue); save()
+    print("https://github.com/example/repository/issues/%d" % issue["number"]); sys.exit(0)
+if args[:2] == ["label", "create"]:
+    sys.exit(0)
+if args[:3] == ["api", "--method", "PUT"] and re.fullmatch(re.escape(R) + "issues/[0-9]+/lock", args[3]):
+    find(args[3].split("/")[-2])["locked"] = True; save(); sys.exit(0)
 sys.exit(97)
 """
+
+
+def issue(number: int, state: str = "open", body: str = "", comments: tuple[dict[str, Any], ...] = (), user: Any = BOT) -> dict[str, Any]:
+    return {"number": number, "state": state, "user": user, "body": body, "comments": list(comments), "locked": True, "updated": number}
+
+
+def started(run: int) -> str:
+    """A run's run_started_at: runs start in the order of their ids, a minute apart."""
+    return "2026-12-14T%02d:%02d:00Z" % divmod(run, 60)
+
+
+def mark(run: int, text: str = "x") -> str:
+    return "<!-- action-advisory-run: %s %d -->\n%s" % (started(run), run, text)
+
+
+class Issues:
+    """The stand-in's issue store for one test: a temporary JSON file, seeded with `issues`."""
+
+    def __init__(self, *issues: dict[str, Any]) -> None:
+        self.dir = Path(tempfile.mkdtemp())
+        self.path = self.dir / "state.json"
+        runs = {str(n): started(n) for n in range(90, 130)}
+        self.path.write_text(json.dumps({"issues": list(issues), "clock": 1000, "next": 7, "runs": runs}), encoding="utf-8")
+
+    def state(self) -> dict[str, Any]:
+        return json.loads(self.path.read_text(encoding="utf-8"))
+
+    def env(self) -> dict[str, str]:
+        return {"FAKE_STATE": str(self.path), "FAKE_LOOKUP": OURS, "FAKE_FIRST": FIRST}
+
+    def close(self) -> None:
+        shutil.rmtree(self.dir, ignore_errors=True)
+
+
+def report_run(script: str, store: Issues, status: str, run_id: int, report: str = "## report") -> tuple[int, list[list[str]], str]:
+    """One report job against the store: (exit code, gh calls, stdout)."""
+    env = {"STATUS": status, "REPORT": report, "SHA": "a" * 40, "RUN_ID": str(run_id),
+           "RUN_URL": "https://example/run/%d" % run_id, **store.env()}
+    code, _, calls, stdout = run_script(script, {"gh": FAKE_GH}, env)
+    return code, calls, stdout
+
+
+WRITES = (["gh", "issue", "comment"], ["gh", "issue", "close"], ["gh", "issue", "create"])
+
+
+def writes(calls: list[list[str]]) -> list[list[str]]:
+    return [c for c in calls if c[:3] in WRITES or c[:4] == ["gh", "api", "--method", "PUT"]]
 
 
 def run_script(script: str, shims: dict[str, str], env: dict[str, str]) -> tuple[int, list[tuple[str, str]], list[list[str]], str]:
@@ -118,7 +232,8 @@ class Shape(unittest.TestCase):
             if name != REPORT:
                 self.assertNotIn("issues", job.get("permissions") or {}, name)
         report = self.jobs[REPORT]
-        self.assertEqual(report["permissions"], {"issues": "write"})
+        # actions: read for this run's run_started_at alone
+        self.assertEqual(report["permissions"], {"issues": "write", "actions": "read"})
         self.assertEqual(report["if"], REPORT_IF)
         self.assertEqual(report["needs"], CHECK)
         # it runs none of the repository's code: no checkout, no action at all
@@ -223,9 +338,11 @@ def run_daily(event: str, status: int, check: str, report: str) -> tuple[bool, l
     check_code, out, _, _ = run_check(check, event, status)
     if check_code != 0:
         out = {}
-    env = {"STATUS": out.get("status", ""), "REPORT": out.get("report", ""), "SHA": "a" * 40,
-           "RUN_URL": "https://example/run", "FAKE_OPEN": ""}
-    report_code, _, calls, _ = run_script(report, {"gh": FAKE_GH}, env)
+    store = Issues()
+    try:
+        report_code, calls, _ = report_run(report, store, out.get("status", ""), 100, out.get("report", ""))
+    finally:
+        store.close()
     return check_code != 0 or report_code != 0, calls
 
 
@@ -245,7 +362,7 @@ class ReportingRun(unittest.TestCase):
             with self.subTest(event=event, status=0):
                 red, calls = run_daily(event, 0, check, report)
                 self.assertFalse(red)
-                self.assertEqual(len(calls), 1)  # the read only: no issue open, nothing to close
+                self.assertEqual(writes(calls), [])  # reads only: no issue open, nothing to close
 
     def test_the_model_drops_a_failed_jobs_outputs(self) -> None:
         # counter-check of run_daily: a check step that fails on findings loses the report
@@ -263,9 +380,13 @@ class IssueReport(unittest.TestCase):
         self.script = report_script()
 
     def run_report(self, status: str, open_issue: str, script: str | None = None) -> tuple[int, list[list[str]]]:
-        env = {"STATUS": status, "REPORT": "## report", "SHA": "a" * 40, "RUN_URL": "https://example/run", "FAKE_OPEN": open_issue}
-        code, _, calls, _ = run_script(script or self.script, {"gh": FAKE_GH}, env)
-        return code, calls
+        """One run (id 110) against an open issue 5 written by run 100, or none when open_issue is empty."""
+        store = Issues(*([issue(5, body=mark(100))] if open_issue else []))
+        try:
+            code, calls, _ = report_run(script or self.script, store, status, 110)
+            return code, calls
+        finally:
+            store.close()
 
     def test_the_issue_is_found_over_rest_by_the_bots_id_and_type(self) -> None:
         self.assertEqual(self.script.count(FIND), 1)
@@ -291,7 +412,7 @@ class IssueReport(unittest.TestCase):
 
     def test_red_writes_and_locks_every_time_and_says_why(self) -> None:
         for status, words in (("1", "has findings"), ("2", "could not run"), ("", "ended without a result")):
-            for open_issue, num, write in (("", "7", ["gh", "issue", "create"]), ("5\n9", "5", ["gh", "issue", "comment", "5"])):
+            for open_issue, num, write in (("", "7", ["gh", "issue", "create"]), ("5", "5", ["gh", "issue", "comment", "5"])):
                 with self.subTest(status=status, open_issue=open_issue):
                     code, calls = self.run_report(status, open_issue)
                     self.assertEqual(code, 1, calls)  # written, locked, and the run red
@@ -304,24 +425,133 @@ class IssueReport(unittest.TestCase):
                     self.assertIn(words, body)
                     self.assertIn("a" * 40, body)
                     self.assertEqual("## report" in body, status != "")
+                    self.assertTrue(body.startswith(mark(110, "")), body)  # the run's marker, first line
 
     def test_green_closes_with_a_comment_and_locks_and_writes_nothing_without_an_issue(self) -> None:
         code, calls = self.run_report("0", "5")
         self.assertEqual(code, 0)
-        self.assertEqual([c[:3] for c in calls[1:]], [["gh", "issue", "close"], ["gh", "api", "--method"]])
-        self.assertIn("--comment", calls[1])
-        self.assertEqual(" ".join(calls[2]), LOCK % "5")
+        done = writes(calls)
+        self.assertEqual([c[:3] for c in done], [["gh", "issue", "close"], ["gh", "api", "--method"]])
+        self.assertTrue(done[0][done[0].index("--comment") + 1].startswith(mark(110, "")))
+        self.assertEqual(" ".join(done[1]), LOCK % "5")
         code, calls = self.run_report("0", "")
-        self.assertEqual((code, len(calls)), (0, 1))
+        self.assertEqual((code, writes(calls)), (0, []))
 
     def test_the_lock_check_is_red_without_the_lock(self) -> None:
         line = 'gh api --method PUT "repos/$GITHUB_REPOSITORY/issues/$num/lock" --silent\n'
-        self.assertEqual(self.script.count(line), 2)
+        self.assertEqual(self.script.count(line), 3)
         unlocked = self.script.replace(line, ":\n")
         _, calls = self.run_report("1", "5", unlocked)
         self.assertFalse(any(" ".join(c) == LOCK % "5" for c in calls))
         _, calls = self.run_report("0", "5", unlocked)
         self.assertFalse(any(" ".join(c) == LOCK % "5" for c in calls))
+
+
+class StaleRuns(unittest.TestCase):
+    """Report jobs queue in the order their checks finish, so an older run can report after a newer one.
+    The script and the stand-in's store run whole sequences; the store answers each read as the report
+    job's jq filter would, and only for that exact filter."""
+
+    def setUp(self) -> None:
+        self.script = report_script()
+        self.store = Issues()
+
+    def tearDown(self) -> None:
+        self.store.close()
+
+    def run_id(self, run: int, status: str) -> tuple[int, list[list[str]]]:
+        code, calls, _ = report_run(self.script, self.store, status, run)
+        return code, calls
+
+    def issues(self) -> list[dict[str, Any]]:
+        return self.store.state()["issues"]
+
+    def test_an_older_green_does_not_close_a_newer_red(self) -> None:
+        # the reproduction: run 102 red opens issue 7, then run 101 green reports
+        self.assertEqual(self.run_id(102, "1")[0], 1)
+        self.assertEqual([(i["number"], i["state"]) for i in self.issues()], [(7, "open")])
+        code, calls = self.run_id(101, "0")
+        self.assertEqual(code, 0)  # the run keeps its own result
+        self.assertEqual([(i["number"], i["state"]) for i in self.issues()], [(7, "open")])
+        self.assertFalse(any(c[:3] == ["gh", "issue", "close"] for c in calls))
+        note = self.issues()[0]["comments"][-1]["body"]
+        self.assertTrue(note.startswith(mark(101, "Superseded: run 101")), note)
+        self.assertIn("after run 102 (started %s)" % started(102), note)
+        self.assertEqual(" ".join(writes(calls)[-1]), LOCK % 7)
+
+    def test_an_older_red_does_not_reopen_or_recreate_after_a_newer_green_closed(self) -> None:
+        # the mirror: issue 7 open from run 100, run 102 green closes it, then run 101 red reports
+        self.store.path.write_text(json.dumps({**self.store.state(), "issues": [issue(7, body=mark(100))]}), encoding="utf-8")
+        self.assertEqual(self.run_id(102, "0")[0], 0)
+        self.assertEqual(self.issues()[0]["state"], "closed")
+        code, calls = self.run_id(101, "1")
+        self.assertEqual(code, 1)  # its own red, still
+        self.assertEqual([(i["number"], i["state"]) for i in self.issues()], [(7, "closed")])
+        self.assertFalse(any(c[:3] == ["gh", "issue", "create"] for c in calls))
+        self.assertTrue(self.issues()[0]["comments"][-1]["body"].startswith(mark(101, "Superseded:")))
+        self.assertEqual(" ".join(writes(calls)[-1]), LOCK % 7)
+
+    def test_an_older_red_does_not_report_on_an_issue_a_newer_run_wrote(self) -> None:
+        self.assertEqual(self.run_id(103, "2")[0], 1)
+        self.assertEqual(self.run_id(101, "1")[0], 1)
+        comments = self.issues()[0]["comments"]
+        self.assertEqual(len(comments), 1)
+        self.assertNotIn("## report", comments[0]["body"])
+        self.assertIn("Superseded", comments[0]["body"])
+
+    def test_newer_results_write_as_before(self) -> None:
+        self.assertEqual(self.run_id(101, "1")[0], 1)  # opens 7
+        self.assertEqual(self.run_id(102, "1")[0], 1)  # comments
+        self.assertEqual(self.run_id(103, "0")[0], 0)  # closes
+        self.assertEqual(self.run_id(104, "1")[0], 1)  # a new issue: 7 holds 103's close only by itself
+        states = [(i["number"], i["state"]) for i in self.issues()]
+        self.assertEqual(states, [(7, "closed"), (8, "open")])
+        first, second = self.issues()
+        self.assertTrue(first["body"].startswith(mark(101, "The advisory check")))
+        self.assertEqual([c["body"].split("\n")[0] for c in first["comments"]], [mark(102, "").rstrip("\n"), mark(103, "").rstrip("\n")])
+        self.assertTrue(second["body"].startswith(mark(104, "The advisory check")))
+        self.assertTrue(all("Superseded" not in c["body"] for c in first["comments"]))
+
+    def test_markers_of_others_count_for_nothing(self) -> None:
+        # issue 7 by run 100; a person, a user whose login reads as the bot's and another bot each write a
+        # marker of a far newer run, and a bot comment carries one below its first line only
+        fakes = [
+            {"user": {"login": "someone", "id": 7, "type": "User"}, "body": mark(129)},
+            {"user": {"login": "github-actions", "id": 123, "type": "User"}, "body": mark(129)},
+            {"user": {"login": "github-actions[bot]", "id": 99, "type": "Bot"}, "body": mark(129)},
+            {"user": None, "body": mark(129)},
+            {"user": BOT, "body": "text first\n" + mark(129)},
+        ]
+        self.store.path.write_text(json.dumps({**self.store.state(), "issues": [issue(7, body=mark(100), comments=tuple(fakes))]}), encoding="utf-8")
+        self.assertEqual(self.run_id(101, "0")[0], 0)
+        self.assertEqual(self.issues()[0]["state"], "closed")
+        self.assertTrue(self.issues()[0]["comments"][-1]["body"].startswith(mark(101, "Clean again")))
+        # and a red run 102 after it: the fakes' run 129 does not stop it either
+        self.assertEqual(self.run_id(102, "1")[0], 1)
+        self.assertEqual([(i["number"], i["state"]) for i in self.issues()], [(7, "closed"), (8, "open")])
+        self.assertTrue(self.issues()[1]["body"].startswith(mark(102, "The advisory check")))
+
+    def test_the_marker_filter_reads_only_the_bots_first_line(self) -> None:
+        jq = shutil.which("jq")
+        if not jq:
+            self.skipTest("jq is not installed (GitHub's hosted runners have it)")
+        comments = [
+            {"user": BOT, "body": mark(101, "report")},
+            {"user": {"login": "someone", "id": 7, "type": "User"}, "body": mark(129)},
+            {"user": {"login": "github-actions[bot]", "id": 99, "type": "Bot"}, "body": mark(129)},
+            {"user": None, "body": mark(129)},
+            {"user": BOT, "body": "text first\n" + mark(129)},
+            {"user": BOT, "body": None},
+            {"user": BOT, "body": mark(102) + "\n" + mark(129)},
+        ]
+        done = subprocess.run([jq, "-r", ".[] | " + FIRST], input=json.dumps(comments), capture_output=True, text=True, check=True)
+        self.assertEqual(done.stdout.splitlines(), ["%s 101" % started(101), "%s 102" % started(102)])
+
+    def test_the_script_reads_markers_with_that_filter(self) -> None:
+        # the stand-in answers only this exact filter; this pins the script to it without jq
+        self.assertEqual(self.script.count("first='%s'" % FIRST), 1)
+        self.assertEqual(self.script.count('--jq "$first"'), 1)
+        self.assertEqual(self.script.count('--jq ".[] | $first"'), 1)
 
 
 if __name__ == "__main__":
