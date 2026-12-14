@@ -603,8 +603,9 @@ points git at another directory's configuration. It can also register a
 nested repository of its own as a submodule, whose configuration git
 reads for a plain `status`. Every agent session therefore gets
 `GIT_COMMON_DIR=<clone>/.git` and, through `GIT_CONFIG_COUNT`,
-`core.fsmonitor=false`, `diff.ignoreSubmodules=all` and `gc.auto=0`
-(no background gc that the session's end would kill mid-run, leaving
+`core.fsmonitor=false`, `diff.ignoreSubmodules=all`, `gc.auto=0` and
+`maintenance.auto=false` (no background gc or `git maintenance run
+--auto` that the session's end would kill mid-run, leaving
 `.git/gc.pid` and an empty lock; the runner removes such leftovers at
 the placement's next start, see docs/runners.md). With those, the
 harness's own git calls, which run outside its sandbox, use the clone's
