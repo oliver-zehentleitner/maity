@@ -65,7 +65,7 @@ window.Maity = window.Maity || {};
       const known = (ctx.projects || []).find((p) => p.full_name === full);
       const name = (known && known.name) || full;
       return h("span", { class: "msg-project", title: name },
-        M.projectMark(full, name, (ctx.projectViews || {})[full], "small"),
+        M.projectMark(full, name, known, "small"),
         h("span", { class: "visually-hidden" }, (i ? ", " : "") + name));
     }));
   }
@@ -164,7 +164,7 @@ window.Maity = window.Maity || {};
       if (!person || person.kind !== "agent") return [];
       return (person.projects || []).map((full) => {
         const known = (ctx.projects || []).find((p) => p.full_name === full);
-        return { slug: full, name: (known && known.name) || full, view: (ctx.projectViews || {})[full] };
+        return { slug: full, name: (known && known.name) || full, view: known };
       });
     };
     const item = list.crossItem ? list.crossItem(id) : null;
