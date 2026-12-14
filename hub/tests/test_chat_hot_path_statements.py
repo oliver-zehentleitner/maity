@@ -19,9 +19,16 @@ from tests.statements import count_answer, count_statements, listening
 from tests.test_cross_chats import create as create_cross
 from tests.test_group_chats import BASE, create, say
 
+# What each engine sends beyond the others, for the counts that include a write: SQLite's
+# transaction start is a statement of its own (`BEGIN IMMEDIATE`, `db._sqlite_begin_immediate`)
+# and PostgreSQL announces an event with `pg_notify` (`events.emit`, at the post and once
+# more at its commit) and reads the poster's owner for it; MariaDB sends neither. A count a
+# call cannot make the same on all three is pinned for each (`_pinned`); the lists' (below)
+# is the same on every engine, after a warm-up query, and so is pinned once.
+#
 # A group-chat post by its owner, the route's own statements (not the sign-in's). Before the
-# card it read the chat's sides for chat_gate.boundary, which uses none: 33.
-GROUP_POST = 31
+# card it read the chat's sides for chat_gate.boundary, which uses none: 2 more on each engine.
+GROUP_POST = {"sqlite": 31, "postgresql": 33, "mariadb": 30}
 # The cross-chat list of a page of n chats, for the owner and for an agent in them: the same
 # for every n. Before the card it read each chat's stays twice: 10, 14 and 20 for 1, 3, 6.
 CROSS_LIST = dict.fromkeys((1, 3, 6), 9)
@@ -29,10 +36,16 @@ CROSS_LIST = dict.fromkeys((1, 3, 6), 9)
 # and the owner's rename of one, the route's own statements. Before the card the check built
 # the whole view (people and projects): 6, and the rename 17.
 SEES_CHAT = 2
-RENAME = 13
+RENAME = {"sqlite": 13, "postgresql": 12, "mariadb": 12}
 # The participant rooms' entries of the conversation list, for 1 and 4 rooms with a mention;
-# the count did not change with the card, which reads only the mentions of the messages.
-GROUP_ENTRIES = 18
+# the count did not change with the card, which reads only the mentions of the messages. The
+# same on every engine once the connection has begun its transaction (a warm-up query).
+GROUP_ENTRIES = 17
+
+
+def _pinned(engine: Engine, counts: dict[str, int]) -> int:
+    """The count pinned for `engine`'s dialect."""
+    return counts[engine.dialect.name]
 
 
 def _owner(make_client: ClientFactory, engine: Engine) -> flow.Human:
@@ -55,7 +68,7 @@ def test_a_group_chat_post_reads_no_sides_it_does_not_use(
         )
         assert answer.status_code == 201, answer.text
         counted.append(seen)
-    assert counted == [GROUP_POST, GROUP_POST]
+    assert counted == [_pinned(migrated, GROUP_POST)] * 2
 
 
 def _cross(make_client: ClientFactory, engine: Engine, chats: int) -> tuple[Any, list[Any]]:
@@ -118,7 +131,7 @@ def test_the_cross_chat_access_check_builds_no_view(
     )
     assert answer.status_code == 200, answer.text
     assert answer.json()["title"] == "New" and len(answer.json()["participants"]) == 3
-    assert renamed == RENAME
+    assert renamed == _pinned(migrated, RENAME)
 
 
 def _sent(engine: Engine, call: Any) -> list[str]:
@@ -140,10 +153,14 @@ def test_the_mention_count_costs_the_same_for_more_rooms(
     agents = [flow.agent(make_client, owner) for _ in range(2)]
     rooms: list[str] = []
 
-    def entries() -> Any:
+    def entries(conn: Any) -> Any:
+        return conversation_list.group_entries(
+            conn, conversation_list.memberships(conn, owner.id), False
+        )
+
+    def sent_by_entries() -> list[str]:
         with migrated.connect() as conn:
-            mines = conversation_list.memberships(conn, owner.id)
-            return conversation_list.group_entries(conn, mines, False)
+            return _sent(migrated, lambda: entries(conn))
 
     for size in (1, 4):
         while len(rooms) < size:
@@ -155,8 +172,10 @@ def test_the_mention_count_costs_the_same_for_more_rooms(
             other = agents[1].post(f"{BASE}/{room['id']}/messages", {"body": "no mention"})
             assert other.status_code == 201, other.text
             rooms.append(room["id"])
-        assert count_statements(migrated, entries) == GROUP_ENTRIES, size
-        assert not [s for s in _sent(migrated, entries) if " LIKE " in s], "a text match"
-        found = entries()
+        with migrated.connect() as conn:
+            conn.execute(select(1))  # the transaction's own BEGIN, as in `_listed`: not counted
+            assert count_statements(migrated, lambda: entries(conn)) == GROUP_ENTRIES, size
+            found = entries(conn)
+        assert not [s for s in sent_by_entries() if " LIKE " in s], "a text match"
         assert sorted(e["id"] for e in found) == sorted(rooms)
         assert [(e["unread"], e["mentions_unread"]) for e in found] == [(2, 1)] * size

@@ -1095,11 +1095,15 @@ only what they use:
   of the whole payload behind a text match on it.
 
 `hub/tests/test_chat_hot_path_statements.py` and the thread test in
-`hub/tests/test_jour_fixe_exchange.py` pin the counts. Measured on SQLite
+`hub/tests/test_jour_fixe_exchange.py` pin the counts. A count that includes a write
+is pinned per engine: SQLite sends its transaction start as a statement of its own
+(`BEGIN IMMEDIATE`), PostgreSQL sends `pg_notify` (twice for a post) and one more read, MariaDB
+sends neither; the lists' counts are the same on all three once the connection has begun its
+transaction. Measured on SQLite (the others differ by those statements)
 before and after: a group-chat post 33 → 31 statements, a round-thread
 message 10 → 7, the cross-chat list 10/14/20 for 1/3/6 chats → 9 for
 each, the access check 6 → 2, a rename 17 → 13; the conversation list's
-group entries stay at 18.
+group entries stay at 17 (18 with SQLite's transaction start).
 
 **Reason:** these are the hub's hottest chat routes, and each read
 named here was paid on every call for a value nobody used (the sides,
@@ -1120,7 +1124,7 @@ reads back.
 - Keep the text match as a prefilter on the projection: it is still a
   cast and a scan of text per row in the database, and the ids it
   matched could stand in other fields. Without it the read returns every
-  unread message by others in the caller's rooms, but only its seq, chat,
+  unread message by others in the caller's rooms, but only its project, chat,
   redaction flag, mentions and audience; the bound is the unread count,
   as for the unread number beside it.
 - A per-member mention row for group chats, as cross chats keep: a

@@ -472,8 +472,10 @@ def test_an_ended_right_stops_further_steps_and_the_report(round_: Round) -> Non
 
 # The statements of one message in the round's thread: the chat, its stays and the write, with
 # no read of the author or the chat's sides for a content check that does not exist yet
-# (tsk-sb4pc3190w20; chat_gate.boundary). With those reads it was 10.
-THREAD_POST = 7
+# (tsk-sb4pc3190w20; chat_gate.boundary). With those reads it was 10. The transaction is open
+# before the count, so SQLite's `BEGIN IMMEDIATE` is not in it; PostgreSQL's `pg_notify` of the
+# event (`events.emit`) is.
+THREAD_POST = {"sqlite": 7, "postgresql": 8, "mariadb": 7}
 
 
 def test_a_message_in_the_thread_reads_only_what_it_writes(round_: Round) -> None:
@@ -491,4 +493,4 @@ def test_a_message_in_the_thread_reads_only_what_it_writes(round_: Round) -> Non
             )
 
         counted = count_statements(round_.engine, post)
-    assert counted == THREAD_POST
+    assert counted == THREAD_POST[round_.engine.dialect.name]
