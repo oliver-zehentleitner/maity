@@ -10,7 +10,9 @@
 - runner: two runner configurations run as one user share the skills directory; a start now
   waits for the other one while it looks at a copy's name and renames onto it, so a copy the
   other one put meanwhile is never renamed over, and `gc --skills` waits for a start that is
-  putting or swapping a copy (tsk-6y750whjf96m).
+  putting or swapping a copy. `gc --skills` forgets a removed copy in the same step that
+  removes it, so a copy a start put and recorded again meanwhile keeps its record
+  (tsk-6y750whjf96m).
 - runner: no Keep the Why copy is replaced while a session whose placement is gone is still
   ending, and `gc --skills` keeps every copy while a running session found after the state
   directory was made anew has no known copy (tsk-6y750whjf96m).

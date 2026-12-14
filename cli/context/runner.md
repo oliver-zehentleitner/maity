@@ -7998,7 +7998,11 @@ the look at the name and the rename onto it are one step for both
 processes, and a copy the other one put in between is looked at (kept,
 refused or swapped as above), never renamed over. `gc --skills`
 (`remove_unused`) lists and removes under the same lock, so a `.fetch-`
-or aside directory of a start in mid-swap is not removed under it. The
+or aside directory of a start in mid-swap is not removed under it; it
+also forgets the records of the copies it removed (`forget`) before it
+lets the lock go, so a start that puts and records one of them again
+right after keeps its record (forgetting after the lock would drop it,
+and the copy would then not be delivered). The
 directory, not a
 lock file: nothing new appears beside the copies, and `gc` and `check`
 see the same entries. Only the fetch runs outside it, so it is held for

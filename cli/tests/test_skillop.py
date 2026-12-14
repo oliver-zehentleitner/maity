@@ -771,6 +771,51 @@ def test_gc_skills_goes_on_past_a_copy_it_cannot_remove_and_forgets_only_what_we
     assert f"not removed: {stuck}" in out and f"{gone}: removed" in out
 
 
+def test_gc_forgets_a_removed_copy_in_the_step_that_removes_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # tsk-6y750whjf96m: a start of the same commit that puts and records the copy again right
+    # after gc removed it keeps its record. The start waits for gc's lock as `ensure` does, and
+    # gc's forgetting is held up until that start has recorded, if it can record at all.
+    import threading
+
+    from maity_runner import operate
+
+    runner_copy(tmp_path / "runner", tmp_path / "state")
+    parent = tmp_path / "runner" / skills.NAME
+    recorded = threading.Event()
+
+    def start() -> None:
+        fd = os.open(parent, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            with skills._locked(fd):
+                (parent / KEY).mkdir(exist_ok=True)
+                skills._record(tmp_path / "state", KEY, "1" * 64)
+        finally:
+            os.close(fd)
+        recorded.set()
+
+    thread = threading.Thread(target=start)
+    real_remove, real_forget = skillop._remove_tree, skills.forget
+
+    def remove_tree(at: int, name: str) -> None:
+        real_remove(at, name)
+        if name == KEY:
+            thread.start()
+
+    def forget(state_dir: Path, names: set[str]) -> None:
+        recorded.wait(1)
+        real_forget(state_dir, names)
+
+    monkeypatch.setattr(skillop, "_remove_tree", remove_tree)
+    monkeypatch.setattr(skills, "forget", forget)
+    monkeypatch.setattr(operate, "_skills_running", lambda cfg: set())
+    operate._collect_skills(_cfg(tmp_path), set(), remove=True)
+    thread.join(30)
+    assert skills._anchors(tmp_path / "state") == {KEY: "1" * 64}
+    assert (parent / KEY).is_dir()
+
+
 def test_gc_skills_keeps_everything_when_the_hubs_list_is_partial(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

@@ -429,12 +429,10 @@ def _collect_skills(cfg: config.Config, named: set[str] | None, remove: bool) ->
         return
     failed: list[str] = []
     removed: list[str] = []
-    try:
-        removed = skills.remove_unused(cfg.skills_dir, keep, failed)
+    try:  # the records of exactly the ones that went are forgotten in the same step
+        removed = skills.remove_unused(cfg.skills_dir, keep, failed, cfg.state_dir)
     except OSError as exc:  # a link, or no directory, where the copies are kept
         failed.append(f"{cfg.skills_dir / skills.NAME} ({exc})")
-    finally:
-        skills.forget(cfg.state_dir, set(removed))  # exactly the ones that went
     for name in removed:
         if skills.KEY.fullmatch(name):
             print(f"skills   {cfg.skills_dir / skills.NAME / name}: removed")

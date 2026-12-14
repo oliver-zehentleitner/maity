@@ -649,28 +649,35 @@ def forget(state_dir: Path, names: set[str]) -> None:
             state.save_state(state_dir, kept, name=ANCHORS)
 
 
-def remove_unused(skills_dir: Path, keep: set[str], failed: list[str] | None = None) -> list[str]:
+def remove_unused(
+    skills_dir: Path, keep: set[str], failed: list[str] | None = None, state_dir: Path | None = None
+) -> list[str]:
     """The cached copies (`key`) and `.fetch-` leftovers not in `keep`, removed; returns them.
     For `gc`. The directory holding them is opened without following a link (OSError for a
     link there), and each entry is removed as skillop removes the agents' copies: a link or
     file unlinked, never entered, a directory with the owner's access restored on every level
     (the review of #2093). An entry that cannot be removed goes into `failed`, and the others
-    are still removed, so the caller can forget exactly the ones that went. The listing and the
-    removal hold `_locked`, as a start's look and rename do, so a copy a start is swapping is
-    not removed under it (tsk-6y750whjf96m)."""
+    are still removed. The listing and the removal hold `_locked`, as a start's look and rename
+    do, so a copy a start is swapping is not removed under it; with `state_dir`, the records of
+    exactly the ones that went are forgotten (`forget`) before the lock is let go, so a start
+    that puts and records one of them again right after keeps its record (tsk-6y750whjf96m)."""
     removed: list[str] = []
     try:
         with _opened(skills_dir / NAME, missing=True) as parent, _locked(parent):
-            for name in sorted(os.listdir(parent)):
-                if name in keep or not (KEY.fullmatch(name) or name.startswith(".fetch-")):
-                    continue
-                try:
-                    skillop._remove_tree(parent, name)
-                except OSError as exc:
-                    if failed is not None:
-                        failed.append(f"{name} ({exc})")
-                    continue
-                removed.append(name)
+            try:
+                for name in sorted(os.listdir(parent)):
+                    if name in keep or not (KEY.fullmatch(name) or name.startswith(".fetch-")):
+                        continue
+                    try:
+                        skillop._remove_tree(parent, name)
+                    except OSError as exc:
+                        if failed is not None:
+                            failed.append(f"{name} ({exc})")
+                        continue
+                    removed.append(name)
+            finally:
+                if state_dir is not None:  # under the same lock: a start records only after
+                    forget(state_dir, set(removed))
     except FileNotFoundError:
         pass
     except Unavailable as exc:  # a link or no directory there: an OSError for `gc`, as before
