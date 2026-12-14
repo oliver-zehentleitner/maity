@@ -4907,6 +4907,7 @@ window.MAITY_I18N["ko"] = {
   "sessions.address.asked_from_unconfirmed": "{when} {device}, {ip}에서 요청되었으며 확인되지 않았습니다.",
   "sessions.address.change": "로그인 주소를 {address}(으)로 변경",
   "sessions.address.confirmed_only": "확인된 세션만 결정할 수 있습니다.",
+  "sessions.address.read_failed": "주소 변경이 결정을 기다리고 있는지 확인하지 못했습니다: {reason}",
   "sessions.address.reject": "거부",
   "sessions.address.rejected": "거부했습니다.",
   "sessions.address.rejecting": "거부하는 중…",

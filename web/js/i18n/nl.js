@@ -5027,6 +5027,7 @@ window.MAITY_I18N["nl"] = {
   "sessions.address.asked_from_unconfirmed": "aangevraagd {when} vanaf {device}, {ip}, niet bevestigd.",
   "sessions.address.change": "Het loginadres wijzigen in {address}",
   "sessions.address.confirmed_only": "Alleen een bevestigde sessie kan dit beslissen.",
+  "sessions.address.read_failed": "Kon niet nagaan of een adreswijziging op jouw beslissing wacht: {reason}",
   "sessions.address.reject": "Afwijzen",
   "sessions.address.rejected": "Afgewezen.",
   "sessions.address.rejecting": "Afwijzen…",
