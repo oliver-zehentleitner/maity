@@ -3811,14 +3811,14 @@ tsk-byjeqf2fk29v; it is the entry below.
 use no outside action today. Once one does, the entry's `directory:` becomes
 `directories:` listing `/` and `/.github/actions/*`.
 
-## The pinned actions are checked against the advisory database by a check of our own; a pull request fails only on pin lines it touches, the daily run reports to one locked issue
+## The pinned actions are checked against the advisory database by a check of our own; a pull request fails only on pins its tree adds, the daily run reports to one locked issue
 
 **Id:** 7370c5c8-313d-41f7-987b-076a1833891e
 **Type:** decision
 **Status:** active
 **Evidence:** inferred
-**Source:** card tsk-byjeqf2fk29v and the design the team lead approved for it, 2026-12-14; the implementer's choices where the card left them open (the diff base, how the report reaches the issue job, a push to main); `tools/action_advisories.py`, `tools/test_action_advisories.py`, `tools/test_action_advisories_workflow.py`, `.github/workflows/audit.yml`
-**Revisit when:** GitHub raises advisory alerts for actions pinned by SHA, the advisory API changes its `affects` or range format, the daily issue fills with findings nobody acts on, or pull requests are held by a finding on a line they only moved
+**Source:** card tsk-byjeqf2fk29v and the design the team lead approved for it, 2026-12-14; the implementer's choices where the card left them open (the base, how the report reaches the issue job, a push to main); the reviews of #2708, rounds 1 and 2, and the lead's change to comparing trees in round 2, 2026-12-14; `tools/action_advisories.py`, `tools/test_action_advisories.py`, `tools/test_action_advisories_workflow.py`, `.github/workflows/audit.yml`
+**Revisit when:** GitHub raises advisory alerts for actions pinned by SHA, the advisory API changes its `affects` or range format, the daily issue fills with findings nobody acts on, or pull requests are held by a finding on a pin they did not add (a copy of a line already there counts as added)
 **See:** process.md#dependabot-updates-the-pinned-actions-once-a-month-in-one-grouped-pull-request-the-pip-locks-stay-with-pip-audit — 21b58c4f-fa1b-4404-96d3-3beb79071086 — as of 2026-12-14
 
 `tools/action_advisories.py` (standard library only) reads every
@@ -3836,6 +3836,18 @@ exit 2, never clean. A redirect is followed only within `api.github.com`,
 because urllib would carry the token's header to any host. Exit 0 clean, 1
 findings (with `--changed-from`: on a touched pin), 3 findings on untouched pins
 only.
+
+With `--changed-from REV` the tool reads the files from git's trees of HEAD and
+REV: names from `git ls-tree -r -z`, contents from `git cat-file --batch`, as
+bytes. A pin is touched when it is not present in the base tree, counted by its
+identity (path, action, ref and comment tag): HEAD holding more pins of an
+identity than REV makes every pin of that identity touched. So a new or changed
+pin, a second copy of an existing line, and every pin of a renamed or new file are
+touched. A pin whose line only moved is not. Every file, from git or from the work
+tree, is decoded as UTF-8 (surrogateescape, as Python names files) and split on
+LF only, with one CR before it dropped, so line numbers are git's. A `uses:` after
+a lone CR, U+0085, U+2028 or U+2029 inside such a line is still read, at that
+line's number.
 
 audit.yml has two jobs for it. `action-advisories` runs on every pull request,
 push to main, the daily clock and a start by hand, with `contents: read` only. A
@@ -3875,11 +3887,19 @@ repository cannot write there, and nobody else's issue with the label is taken
 for the workflow's.
 
 **Rejected alternatives:**
-- The pull request's `base.sha` as the diff base, which the card named: on the
-  merge commit the diff `base.sha..HEAD` also counts every pin main changed after
-  the branch point as touched, and `base.sha` is not in a two-deep clone. HEAD^1
-  is the pull request's own change against main as it is, as ci.yml's
-  invisible-unicode job diffs.
+- The pull request's `base.sha` as the base, which the card named: on the merge
+  commit it also counts every pin main changed after the branch point as touched,
+  and `base.sha` is not in a two-deep clone. HEAD^1 is main as the pull request
+  merges into it, as ci.yml's invisible-unicode job diffs.
+- Parsing `git diff --unified=0` for the changed lines, the first version. The
+  review found two ways past it, each leaving a touched pin untouched and the pull
+  request green. First, git quotes a name holding a `"` or `\` and still ends its
+  `+++ ` line with a tab, so the parser lost the file. Second, git counts lines on
+  LF only, while Python's text mode and `splitlines()` also break on a lone CR and
+  other characters, which shifted the parser's line numbers past git's. An earlier
+  round had already found an added line starting with `++ ` read as a file header.
+  Each fix left the next mismatch of quoting, tabs or line ends. Comparing the
+  pins of the two trees reads no diff format at all.
 - The report as an artifact, or the tool run again in the report job: an
   artifact needs an upload and a download action more; a second run doubles the
   calls and can disagree with the first. A job output holds the few kilobytes.
@@ -3916,3 +3936,8 @@ are.
 the pins to the strict YAML reader's, for the files that reader parses.
 
 **Known gap:** without a token, 60 requests an hour; a run makes about 50.
+
+**Known gap:** a pull request that adds a copy of a vulnerable pin is held for
+every copy of it, the old ones included, since the copies cannot be told apart. A symbolic link under `.github/workflows/` is read
+through in the work tree (the daily run) but skipped in git's tree (a pull
+request).

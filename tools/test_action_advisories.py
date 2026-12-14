@@ -157,7 +157,8 @@ class Pins(unittest.TestCase):
         self.assertIsNotNone(aa.version_of(ktw.pop() or ""))
         # Counter-check: every line that starts a `uses:` key, outside ./ and docker://, is a pin.
         loose = re.compile(r"""(?m)^[ -]*uses:[ \t]*["']?(?![ \t"']|\./|docker://)""")
-        lines = sum(len(loose.findall(path.read_text(encoding="utf-8"))) for path in aa.files(aa.ROOT))
+        # bytes, as the tool reads them: text mode would turn a lone CR into a line break (re's ^ is LF only)
+        lines = sum(len(loose.findall(aa.decode(path.read_bytes()))) for path in aa.files(aa.ROOT))
         self.assertEqual(len(pins), lines)
         self.assertGreaterEqual(len(pins), 60)
         # And every `uses` value the strict YAML reader finds is one, in each file it reads (it refuses
@@ -491,65 +492,35 @@ class PathSegments(unittest.TestCase):
                     aa.tag_commit(FakeApi(api), "o/r", "v1")
 
 
-DIFF = """\
-diff --git a/.github/workflows/a.yml b/.github/workflows/a.yml
---- a/.github/workflows/a.yml
-+++ b/.github/workflows/a.yml
-@@ -4 +4 @@ jobs:
--      - uses: o/r@old # v1.2.2
-+      - uses: o/r@new # v1.2.3
-@@ -9,0 +10,2 @@
-+      - run: a
-+      - run: b
-@@ -20,3 +21,0 @@
--gone
-diff --git a/.github/workflows/old.yml b/.github/workflows/old.yml
---- a/.github/workflows/old.yml
-+++ /dev/null
-@@ -1,3 +0,0 @@
--x
-"""
+W = ".github/workflows/w.yml"
 
 
 class Touched(unittest.TestCase):
-    def test_changed_lines(self) -> None:
-        self.assertEqual(aa.changed_lines(DIFF), {(".github/workflows/a.yml", n) for n in (4, 10, 11)})
+    def test_lines_are_split_on_lf_only(self) -> None:
+        mixed = "b\rc\x0bd\x0ce\x1cf\x85g\N{LINE SEPARATOR}h\N{PARAGRAPH SEPARATOR}i"
+        self.assertEqual(aa.lf_lines("a\r\n" + mixed + "\nj"), ["a", mixed, "j"])
+        self.assertEqual(aa.lf_lines("a\n\n"), ["a", ""])
+        self.assertEqual(aa.lf_lines(""), [])
+        # a `uses:` after another break inside a line is found, at git's line
+        pins, _ = aa.parse_pins("w.yml", "x: 1\r  - uses: o/r@%s # v1\nb\N{LINE SEPARATOR}  - uses: o/q@%s # v2\r\n" % (A, B))
+        self.assertEqual([(p.line, p.action, p.tag) for p in pins], [(1, "o/r", "v1"), (2, "o/q", "v2")])
 
-    def test_an_added_line_that_reads_like_a_file_header_is_body(self) -> None:
-        # added lines whose text starts with `++ `, above a later changed pin in the same file
-        diff = (
-            "diff --git a/.github/workflows/a.yml b/.github/workflows/a.yml\n"
-            "--- a/.github/workflows/a.yml\n+++ b/.github/workflows/a.yml\n"
-            "@@ -2,0 +3,3 @@\n"
-            "+++ b/.github/workflows/other.yml\n"
-            "+++ foo\n"
-            "+--- a/x\n"
-            "@@ -9 +12 @@\n"
-            "-      - uses: o/r@old # v1\n+      - uses: o/r@new # v2\n"
-        )
-        self.assertEqual(aa.changed_lines(diff), {(".github/workflows/a.yml", n) for n in (3, 4, 5, 12)})
-
-    def test_a_quoted_file_name(self) -> None:
-        diff = (
-            'diff --git "a/.github/workflows/\\303\\244 x.yml" "b/.github/workflows/\\303\\244 x.yml"\n'
-            '--- "a/.github/workflows/\\303\\244 x.yml"\n+++ "b/.github/workflows/\\303\\244 x.yml"\n'
-            "@@ -4 +4 @@\n-a\n+b\n"
-        )
-        self.assertEqual(aa.changed_lines(diff), {(".github/workflows/ä x.yml", 4)})
-        self.assertEqual(aa.diff_path('"b/a\\tb\\"c"'), 'a\tb"c')
-        self.assertIsNone(aa.diff_path("/dev/null"))
-        self.assertEqual(aa.diff_path("b/a x.yml\t"), "a x.yml")  # git's tab after a name with a space
+    def test_identities_count_copies(self) -> None:
+        base = {W: WORKFLOW.replace("      - name: x\n        uses: o/r@%s # v1.2.3\n" % A, "")}
+        self.assertEqual(aa.touched_identities({W: WORKFLOW}, base), {(W, "o/r", A, "v1.2.3")})
+        self.assertEqual(aa.touched_identities({W: WORKFLOW}, {W: WORKFLOW}), set())
+        self.assertEqual(aa.touched_identities(base, {W: WORKFLOW}), set())  # a removed copy touches nothing
 
     def test_touched_and_untouched_findings(self) -> None:
         root = tree({"w.yml": WORKFLOW})
         try:
             api = clean_api()
             api[aa.advisories_url("o/r", "1.2.3")] = [advisory(GHSA1, "< 1.2.4")]
-            touched = aa.check(root, FakeApi(api), {(".github/workflows/w.yml", 6)})
-            self.assertEqual([(f.pin.line, f.touched) for f in touched.findings], [(4, False), (6, True)])
+            touched = aa.check(root, FakeApi(api), {(W, "o/r", A, "v1.2.3")})
+            self.assertEqual([(f.pin.line, f.touched) for f in touched.findings], [(4, True), (6, True)])
             self.assertEqual(touched.exit_code(), aa.FINDINGS)
             self.assertIn("(touched)", aa.report(touched))
-            untouched = aa.check(root, FakeApi(api), {(".github/workflows/w.yml", 5)})
+            untouched = aa.check(root, FakeApi(api), {(W, "o/r", B, "v1.2.3")})
             self.assertEqual(untouched.exit_code(), aa.UNTOUCHED_ONLY)
             self.assertIn("(not touched by this change)", aa.report(untouched))
             self.assertTrue(all(line.startswith("::warning ") for line in aa.annotations(untouched)))
@@ -582,10 +553,10 @@ class Touched(unittest.TestCase):
             self.assertIn("### The check could not run", aa.report(result))
             # pull request: an error beside untouched findings is 2, beside a touched one 1
             self.assertEqual(aa.check(root, FakeApi(both), set()).exit_code(), aa.COULD_NOT_RUN)
-            self.assertEqual(aa.check(root, FakeApi(both), {(".github/workflows/w.yml", 4)}).exit_code(), aa.FINDINGS)
+            self.assertEqual(aa.check(root, FakeApi(both), {(W, "o/r", A, "v1.2.3")}).exit_code(), aa.FINDINGS)
             # a finding the file alone gives (a bare SHA in the composite action) needs no API
             (root / q).write_text("runs:\n  steps:\n    - uses: o/q@%s\n" % B, encoding="utf-8")
-            self.assertEqual(aa.check(root, FakeApi(api), {(q, 3)}).exit_code(), aa.FINDINGS)
+            self.assertEqual(aa.check(root, FakeApi(api), {(q, "o/q", B, None)}).exit_code(), aa.FINDINGS)
             self.assertEqual(aa.check(root, FakeApi(api), set()).exit_code(), aa.UNTOUCHED_ONLY)
         finally:
             shutil.rmtree(root)
@@ -619,13 +590,14 @@ class Main(unittest.TestCase):
             report = root / "report.md"
             code, out = self.run_main(root, ["--changed-from", base, "--report", str(report)], api)
             self.assertEqual(code, aa.FINDINGS, out)
+            # line 4 is the changed one; line 6 is the same pin, now held twice where the base held it once
             self.assertIn("::error file=.github/workflows/w.yml,line=4::", out)
-            self.assertIn("::warning file=.github/workflows/w.yml,line=6::", out)
+            self.assertIn("::error file=.github/workflows/w.yml,line=6::", out)
             self.assertEqual(report.read_text(encoding="utf-8") + "\n", out.split("::")[0])
             # a base git does not know: could not run, nothing called clean
             code, out = self.run_main(root, ["--changed-from", "f" * 40], api)
             self.assertEqual(code, aa.COULD_NOT_RUN)
-            self.assertIn("git diff", out)
+            self.assertIn("git ls-tree", out)
             # daily
             self.assertEqual(self.run_main(root, [], api)[0], aa.FINDINGS)
             self.assertEqual(self.run_main(root, [], clean_api())[0], aa.CLEAN)
@@ -649,6 +621,113 @@ class Main(unittest.TestCase):
             self.assertIn("(touched)", out)
         finally:
             shutil.rmtree(root)
+
+
+def git(root: Path, *args: str) -> str:
+    env = {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.com", "GIT_COMMITTER_NAME": "t",
+           "GIT_COMMITTER_EMAIL": "t@example.com", "HOME": str(root), "PATH": "/usr/bin:/bin"}
+    done = subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True, env=env, check=True)
+    return done.stdout.strip()
+
+
+ONE = "jobs:\n  a:\n    steps:\n      - uses: o/r@%s # v1.2.3\n" % A  # the pin on line 4
+
+
+@unittest.skipUnless(shutil.which("git"), "git is not installed")
+class TreeCompare(unittest.TestCase):
+    """--changed-from through real git: the base commit holds `base`, HEAD holds `head` (name -> bytes,
+    under .github/workflows/; None deletes). The result is every finding's (file, line, touched)."""
+
+    def run_case(self, base: dict[str, bytes], head: dict[str, bytes | None]) -> tuple[int, list[tuple[str, int, bool]]]:
+        root = Path(tempfile.mkdtemp())
+        try:
+            folder = root / ".github/workflows"
+            folder.mkdir(parents=True)
+            git(root, "init", "-q")
+            for name, data in base.items():
+                (folder / name).write_bytes(data)
+            git(root, "add", "-A")
+            git(root, "commit", "-q", "--allow-empty", "-m", "base")
+            rev = git(root, "rev-parse", "HEAD")
+            for name, content in head.items():
+                if content is None:
+                    (folder / name).unlink()
+                else:
+                    (folder / name).write_bytes(content)
+            git(root, "add", "-A")
+            git(root, "commit", "-q", "--allow-empty", "-m", "head")
+            # every pin of o/r and o/q has an advisory, so every pin is a finding
+            api: dict[str, Any] = {}
+            for repo, sha in (("o/r", A), ("o/r", B), ("o/q", A), ("o/q", B)):
+                for tag, version in (("v1.2.3", "1.2.3"), ("v1.2.4", "1.2.4")):
+                    api[refs_url(repo, tag)] = [ref(tag, sha)] if sha == A else [ref(tag, A)]
+                    api[aa.advisories_url(repo, version)] = [advisory(GHSA1, "< 9", name=repo)]
+                api[aa.advisories_url(repo, None)] = []
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                code = aa.main(["--changed-from", rev], fetch=FakeApi(api), root=root)
+            # what the run says, from its annotations alone: an error on a touched pin, a warning on another
+            marks = re.findall(r"(?m)^::(error|warning) file=\.github/workflows/(.*?),line=(\d+)::", out.getvalue())
+            return code, sorted({(name, int(line), level == "error") for level, name, line in marks})
+        finally:
+            shutil.rmtree(root)
+
+    def test_an_added_pin(self) -> None:
+        added = ONE + "      - uses: o/q@%s # v1.2.3\n" % A
+        self.assertEqual(self.run_case({"w.yml": ONE.encode()}, {"w.yml": added.encode()}),
+                         (aa.FINDINGS, [("w.yml", 4, False), ("w.yml", 5, True)]))
+
+    def test_a_changed_sha_and_a_changed_comment(self) -> None:
+        for new in (ONE.replace(A, B), ONE.replace("v1.2.3", "v1.2.4")):
+            with self.subTest(new=new):
+                code, seen = self.run_case({"w.yml": ONE.encode()}, {"w.yml": new.encode()})
+                self.assertEqual(code, aa.FINDINGS)
+                self.assertIn(("w.yml", 4, True), seen)
+
+    def test_a_moved_line_is_untouched(self) -> None:
+        moved = ONE.replace("    steps:\n", "    env:\n      X: 1\n    steps:\n")
+        self.assertEqual(self.run_case({"w.yml": ONE.encode()}, {"w.yml": moved.encode()}),
+                         (aa.UNTOUCHED_ONLY, [("w.yml", 6, False)]))
+
+    def test_a_copy_of_a_line_is_touched(self) -> None:
+        twice = ONE + "      - uses: o/r@%s # v1.2.3\n" % A
+        self.assertEqual(self.run_case({"w.yml": ONE.encode()}, {"w.yml": twice.encode()}),
+                         (aa.FINDINGS, [("w.yml", 4, True), ("w.yml", 5, True)]))
+
+    def test_a_renamed_and_a_deleted_file(self) -> None:
+        self.assertEqual(self.run_case({"w.yml": ONE.encode()}, {"w.yml": None, "x.yml": ONE.encode()}),
+                         (aa.FINDINGS, [("x.yml", 4, True)]))
+        self.assertEqual(self.run_case({"w.yml": ONE.encode(), "d.yml": ONE.encode()}, {"d.yml": None}),
+                         (aa.UNTOUCHED_ONLY, [("w.yml", 4, False)]))
+
+    def test_names_with_a_space_and_a_quote_or_a_backslash(self) -> None:
+        # git quotes such a name in a diff and ends its `+++ ` line with a tab (the round 2 finding)
+        for name in ('a "b.yml', "a \\b.yml", "\u00e4 x.yml"):
+            with self.subTest(name=name):
+                code, seen = self.run_case({name: ONE.encode()}, {name: ONE.replace(A, B).encode()})
+                self.assertEqual((code, seen), (aa.FINDINGS, [(name, 4, True)]))
+
+    def test_a_lone_cr_above_a_touched_pin(self) -> None:
+        # one line for git, two for str.splitlines and universal newlines (the round 2 finding)
+        old = ONE.replace("  a:\n", "  a:\r    x: 1\n")
+        new = old.replace(A, B)
+        self.assertEqual(self.run_case({"w.yml": old.encode()}, {"w.yml": new.encode()}),
+                         (aa.FINDINGS, [("w.yml", 4, True)]))
+
+    def test_other_breaks_in_a_line(self) -> None:
+        for mark in ("\u2028", "\x85", "\x0c", "\x1e"):
+            with self.subTest(mark=repr(mark)):
+                old = ONE.replace("  a:\n", "  a: # %s note\n" % mark)
+                code, seen = self.run_case({"w.yml": old.encode()}, {"w.yml": old.replace(A, B).encode()})
+                self.assertEqual((code, seen), (aa.FINDINGS, [("w.yml", 4, True)]))
+
+    def test_crlf(self) -> None:
+        crlf = ONE.replace("\n", "\r\n")
+        self.assertEqual(self.run_case({"w.yml": crlf.encode()}, {"w.yml": crlf.replace(A, B).encode()}),
+                         (aa.FINDINGS, [("w.yml", 4, True)]))
+        # unchanged CRLF lines stay untouched, and the tag carries no CR
+        self.assertEqual(self.run_case({"w.yml": crlf.encode()}, {"w.yml": crlf.encode(), "x.yml": b"x: 1\n"}),
+                         (aa.UNTOUCHED_ONLY, [("w.yml", 4, False)]))
 
 
 if __name__ == "__main__":

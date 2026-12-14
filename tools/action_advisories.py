@@ -24,8 +24,13 @@ never a clean result.
 
     python3 tools/action_advisories.py [--changed-from REV] [--report FILE]
 
-`--changed-from REV` (a pull request; ci passes the merge commit's first parent, HEAD^1) sorts the
-findings into pins on lines the diff REV..HEAD adds or changes ("touched") and all others.
+`--changed-from REV` (a pull request; ci passes the merge commit's first parent, HEAD^1) reads the
+files from git's trees of HEAD and REV, not the work tree and no diff, and sorts the findings: a pin
+is "touched" when HEAD holds more pins of its identity (file, action, ref, comment tag) than REV
+does. A moved line is untouched; a second copy of a line, a renamed file and a new file are touched.
+
+Every file is read as bytes, decoded as UTF-8 (surrogateescape, as Python names files) and split
+on LF only, one CR before it dropped: line numbers are git's.
 
 Exit codes:
     0  clean
@@ -49,6 +54,7 @@ import sys
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections import Counter
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -76,7 +82,8 @@ VERSION = re.compile(r"^(\d+(?:\.\d+)*)(?:-([0-9A-Za-z.-]+))?$")
 CONSTRAINT = re.compile(r"^(<=|>=|<|>|=)?\s*v?(\S+)$")
 GHSA = re.compile(r"^GHSA(?:-[23456789cfghjmpqrvwx]{4}){3}$")
 SEVERITIES = {"low", "medium", "moderate", "high", "critical", "unknown"}
-HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
+# The files read, by their path from the repository root: the work tree's and git's trees alike.
+WANTED = re.compile(r"^\.github/(?:workflows/[^/]+\.ya?ml|actions/[^/]+/action\.ya?ml)$")
 
 # fetch(url) -> (decoded JSON, URL of the next page or None); raises CheckError.
 Fetch = Callable[[str], "tuple[Any, str | None]"]
@@ -123,17 +130,32 @@ class Result:
 
 
 def files(root: Path) -> list[Path]:
-    found = set()
-    for pattern in (".github/workflows/*.yml", ".github/workflows/*.yaml", ".github/actions/*/action.yml", ".github/actions/*/action.yaml"):
-        found |= set(root.glob(pattern))
-    return sorted(found)
+    found = {*root.glob(".github/workflows/*"), *root.glob(".github/actions/*/*")}
+    return sorted(p for p in found if p.is_file() and WANTED.match(p.relative_to(root).as_posix()))
+
+
+def lf_lines(text: str) -> list[str]:
+    """The lines of a text as git counts them: split on LF only, one CR before it dropped (CRLF).
+
+    str.splitlines and universal newlines also split on a lone CR, VT, FF, U+001C-U+001E, U+0085,
+    U+2028 and U+2029, which would put the line numbers past git's."""
+    lines = text.split("\n")
+    if lines and lines[-1] == "":
+        lines.pop()
+    return [line[:-1] if line.endswith("\r") else line for line in lines]
+
+
+# What a YAML reader may also take for a line break inside one of git's lines: a lone CR (YAML 1.2),
+# and U+0085, U+2028, U+2029 (YAML 1.1). A `uses:` after one is still found, at git's line.
+OTHER_BREAKS = re.compile("[\r\x85\N{LINE SEPARATOR}\N{PARAGRAPH SEPARATOR}]")
 
 
 def parse_pins(name: str, text: str) -> tuple[list[Pin], list[Finding]]:
-    """The outside pins of one file, and the findings their form alone gives."""
+    """The outside pins of one file, and the findings their form alone gives, by git's line numbers."""
     pins: list[Pin] = []
     findings: list[Finding] = []
-    for number, line in enumerate(text.splitlines(), 1):
+    segments = ((number, part) for number, line in enumerate(lf_lines(text), 1) for part in OTHER_BREAKS.split(line))
+    for number, line in segments:
         match = USES.match(line)
         if not match:
             continue
@@ -167,79 +189,87 @@ def is_tag(word: str) -> bool:
     return bool(TAG.match(word)) and not any(part in ("", ".", "..") for part in word.split("/"))
 
 
-def read_pins(root: Path) -> tuple[list[Pin], list[Finding]]:
+def decode(data: bytes) -> str:
+    """A file's bytes as text: UTF-8, surrogateescape as Python names files, so nothing fails or shifts."""
+    return data.decode("utf-8", errors="surrogateescape")
+
+
+def parse_texts(texts: dict[str, str]) -> tuple[list[Pin], list[Finding]]:
     pins: list[Pin] = []
     findings: list[Finding] = []
-    for path in files(root):
-        found, problems = parse_pins(path.relative_to(root).as_posix(), path.read_text(encoding="utf-8"))
+    for name in sorted(texts):
+        found, problems = parse_pins(name, texts[name])
         pins += found
         findings += problems
     return pins, findings
 
 
-# --- the diff ----------------------------------------------------------------------------------
+def read_pins(root: Path) -> tuple[list[Pin], list[Finding]]:
+    """The work tree's pins (the run without --changed-from), read as bytes: no newline translation."""
+    return parse_texts({path.relative_to(root).as_posix(): decode(path.read_bytes()) for path in files(root)})
 
 
-def changed_lines(diff: str) -> set[tuple[str, int]]:
-    """(file, line) of every line a `git diff --unified=0` adds or changes, on the new side.
+# --- touched: HEAD's tree against the base's ---------------------------------------------------
 
-    A file's header runs from its `diff --git` line to its first `@@`; only there is `+++ ` the
-    file name. In a hunk, an added line whose text starts with `++ ` reads `+++ ` too."""
-    changed: set[tuple[str, int]] = set()
-    current: str | None = None
-    in_header = False
-    for line in diff.splitlines():
-        if line.startswith("diff --git "):
-            in_header, current = True, None
-        elif in_header and line.startswith("+++ "):
-            current = diff_path(line[4:])  # None for /dev/null: a deleted file
-        elif line.startswith("@@"):  # a hunk body line starts with +, -, space or backslash, never @
-            in_header = False
-            match = HUNK.match(line)
-            if not match:
-                raise CheckError("an unreadable hunk header in the diff: %r" % line[:80])
-            if current is not None:
-                start, count = int(match.group(1)), int(match.group(2) if match.group(2) is not None else 1)
-                changed |= {(current, n) for n in range(start, start + count)}
-    return changed
+def identity(pin: Pin) -> tuple[str, str, str, str | None]:
+    return (pin.file, pin.action, pin.ref, pin.tag)
 
 
-def diff_path(target: str) -> str | None:
-    """The path of a `+++ ` line: `b/<path>`, or git's C-quoted `"b/<path>"`; None for /dev/null.
-
-    git ends the line with a tab when an unquoted name holds a space."""
-    if target.endswith("\t") and not target.startswith('"'):
-        target = target[:-1]
-    if target.startswith('"') and target.endswith('"') and len(target) >= 2:
-        raw, out, i = target[1:-1], bytearray(), 0
-        escapes = {"n": 10, "t": 9, '"': 34, "\\": 92, "a": 7, "b": 8, "f": 12, "r": 13, "v": 11}
-        while i < len(raw):
-            if raw[i] == "\\" and re.match(r"[0-7]{3}", raw[i + 1 : i + 4]):
-                out.append(int(raw[i + 1 : i + 4], 8))
-                i += 4
-            elif raw[i] == "\\" and raw[i + 1 : i + 2] in escapes:
-                out.append(escapes[raw[i + 1]])
-                i += 2
-            else:
-                out += raw[i].encode("utf-8")
-                i += 1
-        target = out.decode("utf-8", errors="replace")
-    return target[2:] if target.startswith("b/") else None
+def identities(pins: list[Pin], findings: list[Finding]) -> Counter[tuple[str, str, str, str | None]]:
+    """Every `uses:` line once: the pins, and the references only a finding holds (no owner/repo)."""
+    lines = {(p.file, p.line): p for p in pins} | {(f.pin.file, f.pin.line): f.pin for f in findings}
+    return Counter(identity(p) for p in lines.values())
 
 
-def git_changed_lines(root: Path, base: str) -> set[tuple[str, int]]:
-    # quotepath off: a non-ASCII name comes as it is (diff_path still reads a quoted one)
-    args = ["git", "-C", str(root), "-c", "core.quotepath=false", "diff", "--unified=0", "--no-color", "--no-ext-diff",
-            "--no-renames", base, "HEAD", "--", ".github"]
+def touched_identities(head: dict[str, str], base: dict[str, str]) -> set[tuple[str, str, str, str | None]]:
+    """The identities HEAD holds more often than the base: added, changed, copied or renamed pins."""
+    more = identities(*parse_texts(head)) - identities(*parse_texts(base))
+    return set(more)
+
+
+def git(root: Path, args: list[str], stdin: bytes | None = None) -> bytes:
     # the repository at root, not one a GIT_DIR or GIT_OBJECT_DIRECTORY of a hook or a harness names
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
     try:
-        done = subprocess.run(args, capture_output=True, text=True, timeout=60, env=env)
+        done = subprocess.run(["git", "-C", str(root), *args], input=stdin, capture_output=True, timeout=60, env=env)
     except (OSError, subprocess.TimeoutExpired) as error:
-        raise CheckError("git diff could not run: %s" % error) from error
+        raise CheckError("git %s could not run: %s" % (args[0], error)) from error
     if done.returncode != 0:
-        raise CheckError("git diff %s HEAD failed: %s" % (base, done.stderr.strip()[:200]))
-    return changed_lines(done.stdout)
+        stderr = done.stderr.decode("utf-8", errors="replace").strip()[:200]
+        raise CheckError("git %s failed: %s" % (" ".join(args[:6]), stderr))
+    return done.stdout
+
+
+def git_tree(root: Path, rev: str) -> dict[str, str]:
+    """The wanted files of a commit's tree, path to text, read as bytes from git (NUL-separated names)."""
+    listing = git(root, ["ls-tree", "-r", "-z", "--full-tree", rev, "--", ".github/workflows", ".github/actions"])
+    entries: list[tuple[str, str]] = []
+    for record in listing.split(b"\0"):
+        if not record:
+            continue
+        meta, tab, raw = record.partition(b"\t")
+        fields = meta.split(b" ")
+        if not tab or len(fields) != 3:
+            raise CheckError("an unreadable git ls-tree entry: %r" % record[:80])
+        mode, kind, sha = fields
+        path = decode(raw)
+        # a symbolic link (120000) is a blob holding its target's name, not a workflow
+        if kind == b"blob" and mode != b"120000" and WANTED.match(path):
+            entries.append((path, sha.decode("ascii")))
+    if not entries:
+        return {}
+    data = git(root, ["cat-file", "--batch"], b"".join(b"%s\n" % sha.encode("ascii") for _, sha in entries))
+    texts: dict[str, str] = {}
+    at = 0
+    for path, sha in entries:
+        end = data.find(b"\n", at)
+        header = data[at:end].split(b" ") if end >= 0 else []
+        if len(header) != 3 or header[0].decode("ascii", "replace") != sha or header[1] != b"blob" or not header[2].isdigit():
+            raise CheckError("an unreadable git cat-file answer for %s" % sha)
+        size = int(header[2])
+        texts[path] = decode(data[end + 1 : end + 1 + size])
+        at = end + 1 + size + 1  # the object, then git's own LF
+    return texts
 
 
 # --- versions and ranges -----------------------------------------------------------------------
@@ -479,9 +509,12 @@ def clean(value: str, limit: int = 120) -> str:
 # --- the check ---------------------------------------------------------------------------------
 
 
-def check(root: Path, fetch: Fetch, changed: set[tuple[str, int]] | None) -> Result:
-    pins, findings = read_pins(root)
-    result = Result(pins=pins, findings=findings, classified=changed is not None)
+def check(root: Path, fetch: Fetch, touched: set[tuple[str, str, str, str | None]] | None,
+          texts: dict[str, str] | None = None) -> Result:
+    """The check of the work tree's pins, or of `texts` (path to text) when given; with `touched`
+    (the identities touched_identities gives) each finding is sorted into touched or not."""
+    pins, findings = read_pins(root) if texts is None else parse_texts(texts)
+    result = Result(pins=pins, findings=findings, classified=touched is not None)
     seen: dict[tuple[str, str, str, str], tuple[list[tuple[str, str]], str | None]] = {}
     for pin in pins:
         if not SHA.match(pin.ref) or pin.tag is None:
@@ -493,9 +526,9 @@ def check(root: Path, fetch: Fetch, changed: set[tuple[str, int]] | None) -> Res
         result.findings += [Finding(pin, kind, detail) for kind, detail in problems]
         if error and error not in result.errors:
             result.errors.append(error)
-    if changed is not None:
+    if touched is not None:
         for finding in result.findings:
-            finding.touched = (finding.pin.file, finding.pin.line) in changed
+            finding.touched = identity(finding.pin) in touched
     result.findings.sort(key=lambda f: (f.pin.file, f.pin.line, f.kind, f.detail))
     return result
 
@@ -576,14 +609,15 @@ def escape_property(text: str) -> str:
 def annotations(result: Result) -> Iterable[str]:
     for f in result.findings:
         level = "error" if f.touched or not result.classified else "warning"
-        yield "::%s file=%s,line=%d::%s" % (level, escape_property(f.pin.file), f.pin.line, escape_data("%s %s: %s" % (f.pin.action, f.kind, f.detail)))
+        name = f.pin.file.encode("utf-8", errors="surrogateescape").decode("utf-8", errors="replace")  # printable
+        yield "::%s file=%s,line=%d::%s" % (level, escape_property(name), f.pin.line, escape_data("%s %s: %s" % (f.pin.action, f.kind, f.detail)))
     for error in result.errors:
         yield "::warning::%s" % escape_data("advisory check could not run: %s" % error)
 
 
 def main(argv: list[str] | None = None, fetch: Fetch | None = None, root: Path = ROOT) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    parser.add_argument("--changed-from", metavar="REV", help="classify findings by the lines REV..HEAD adds or changes")
+    parser.add_argument("--changed-from", metavar="REV", help="check HEAD's tree; touched: pins HEAD holds more often than REV")
     parser.add_argument("--report", type=Path, help="write the markdown report here")
     parser.add_argument("--timeout", type=float, default=20.0, help="seconds per request (default 20)")
     args = parser.parse_args(argv)
@@ -592,18 +626,21 @@ def main(argv: list[str] | None = None, fetch: Fetch | None = None, root: Path =
         if not token:
             print("no GH_TOKEN or GITHUB_TOKEN: unauthenticated, 60 requests an hour", file=sys.stderr)
         fetch = urllib_fetch(token, args.timeout)
-    changed: set[tuple[str, int]] | None = None
+    touched: set[tuple[str, str, str, str | None]] | None = None
+    texts: dict[str, str] | None = None
     early_error = None
     if args.changed_from:
         try:
-            changed = git_changed_lines(root, args.changed_from)
+            # both sides from git's trees, so they are read the same way
+            texts = git_tree(root, "HEAD")
+            touched = touched_identities(texts, git_tree(root, args.changed_from))
         except CheckError as error:
             early_error = str(error)
     if early_error is not None:
-        # without the diff no finding can be sorted: nothing is called clean
+        # without both trees no finding can be sorted: nothing is called clean
         result = Result(pins=read_pins(root)[0], errors=[clean(early_error, 300)], classified=True)
     else:
-        result = check(root, fetch, changed)
+        result = check(root, fetch, touched, texts)
     text = report(result)
     print(text)
     for line in annotations(result):

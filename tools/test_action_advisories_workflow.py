@@ -2,11 +2,14 @@
 
 - `action-advisories` reads only (`contents: read`), runs tools/action_advisories.py, and hands its exit
   code and report to the next job as outputs. Its script is run against a stand-in for python: a pull
-  request fails on exit 1 alone and warns on 2 and 3, every other run fails on anything but 0.
+  request fails on exit 1 alone and warns on 2 and 3; a push, or a start by hand off main, fails on
+  anything but 0; on the clock or a start by hand on main it ends green whatever the exit code, since
+  GitHub hands a failed job's outputs to no later job, and the report job turns the run red.
 - `action-advisories-report` alone holds `issues: write`, runs only on the clock or a start by hand on
-  main, finds the open issue through the REST API by the author's id and type (github-actions[bot],
-  user 41898282 of type Bot), and locks the issue on every write. Its script is run against a stand-in
-  for gh.
+  main, one at a time (its concurrency group), finds the open issue through the REST API by the
+  author's id and type (github-actions[bot], user 41898282 of type Bot), locks the issue on every
+  write, and fails when the status is not 0. Its script is run against a stand-in for gh, and a whole
+  reporting run is run with a failed job's outputs dropped.
 - No run script in audit.yml has a `${{ }}` in it: every value comes in through env.
 
 Standard library only (jq optional):

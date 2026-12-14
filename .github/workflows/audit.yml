@@ -19,7 +19,7 @@ name: audit
 # The outside actions pinned by commit SHA against the GitHub Advisory Database
 # (action-advisories, tools/action_advisories.py), at the same times: GitHub
 # raises no advisory alert for an action pinned by SHA. A pull request fails only
-# for a finding on a pin line it adds or changes; the daily run reports to one
+# for a finding on a pin it adds or changes; the daily run reports to one
 # issue labelled action-advisory (context/process.md, the entry on the advisory
 # check for the pinned actions).
 on:
@@ -98,14 +98,14 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # a pull request's merge commit and its first parent, the base its pin lines are diffed against
+          # a pull request's merge commit and its first parent, the base tree its pins are compared with
           fetch-depth: 2
           persist-credentials: false
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
           python-version: "3.12"
-      # Exit codes (tools/action_advisories.py): 0 clean, 1 findings (on a pull request: on a pin line it
-      # touches), 2 the check could not run, 3 findings on untouched pins only. A pull request fails on 1 and
+      # Exit codes (tools/action_advisories.py): 0 clean, 1 findings (on a pull request: on a pin it adds
+      # or changes), 2 the check could not run, 3 findings on untouched pins only. A pull request fails on 1 and
       # only warns on 2 and 3: an advisory published for a pin it does not change, or GitHub's API being
       # down, is not its fault and goes to the daily issue. A push fails on anything but 0. A run that
       # reports (REPORTS: the clock, or a start by hand on main) ends green here whatever the exit code:
