@@ -273,7 +273,8 @@ def test_the_ssh_probe_looks_every_binary_up_in_one_call(bin_dir: Path) -> None:
     harnesses = {"tool-a": harness("tool-a"), "tool-b": harness("tool-b", "bee")}
     remote(host, harnesses, str(bin_dir))
     lookup = [c for c in host.calls if c.argv[:2] == ["sh", "-c"]]
-    assert lookup == [Call(["sh", "-c", targets.WHICH, "sh", "bee", "bwrap", "socat", "tool-a"],
+    names = ["bee", "bwrap", "socat", "tool-a"]
+    assert lookup == [Call(["sh", "-c", capabilities.WHICH, "sh", *names],
                            {"PATH": str(bin_dir)}, None, asuser.TIMEOUT)]  # fmt: skip
 
 
