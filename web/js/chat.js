@@ -57,7 +57,7 @@ window.Maity = window.Maity || {};
       await list.refresh(false);
       const group = list.groups().find((g) => g.id === args[0]);
       // A pane drawn into Chats' holder is fitted by Chats, in its own layout.
-      if (group) { await M.groupChat.open(ctx, root, layout, list, group, { fit: holder ? null : layout }); return; }
+      if (group) return M.groupChat.open(ctx, root, layout, list, group, { fit: holder ? null : layout });
     }
     if (!agent) {
       if (args[0]) append(layout, h("p", { class: "error", role: "alert" }, M.t("chat.no_such", { id: args[0] })));
@@ -164,6 +164,8 @@ window.Maity = window.Maity || {};
       },
       gone: (err) => { if (!closedBy(err)) return false; closeGone(); return true; },
       roundLast: async (events) => { if (events.some((e) => e.actor && e.actor.member_id === agent.id)) await checkDelivery(); },
+      // On Chats, which holds no feed, each pull checks the delivery of what is pending (none: no read).
+      onPull: () => checkDelivery(),
     });
     if (unreadFailed) pane.pollStatus.fail(M.t("chat.read_failed.unread"), unreadFailed);
 
@@ -221,5 +223,7 @@ window.Maity = window.Maity || {};
           : M.t("chat.session.none")),
         target ? h("span", { class: "chat-instance" }, h("label", { for: "chat-instance" }, M.t("chat.instance.label")), target,
           h("span", { class: "visually-hidden", id: "chat-instance-hint" }, M.t("chat.instance.hint"))) : null));
+    // The open pane, for a caller that drives it (js/chats.js: pull, resync, close).
+    return pane;
   };
 })(window.Maity);

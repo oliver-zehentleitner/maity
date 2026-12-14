@@ -17697,6 +17697,47 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
         "pane (direct, Chats): a refresh checks a pending message's delivery, one page from before it, and none once nothing is pending "
         + JSON.stringify([sent, waiting, reached, after]));
     }
+    // Chats drives the open pane through its pull and resync (tsk-rv7vhc2fj3e5): no event reaches the pane's
+    // listener there, made up or not (a message event that named the chat as its actor and a private resync kind,
+    // before), and the parts name no such kind. Every kind alike; a refresh still shows what came.
+    {
+      const pnRealPane = win.Maity.conversationPane;
+      const heard = [];
+      win.Maity.conversationPane = (c, o) => pnRealPane(Object.assign(Object.create(c), {
+        onEvents: (fn) => c.onEvents((events) => { heard.push(...events.map((e) => e.kind)); return fn(events); }) }), o);
+      try {
+        for (const [kind, id, at] of PN_CHATS) {
+          pnReset(id, 120);
+          await pnOpenChats(at);
+          heard.length = 0;
+          pnPush(id, 121, 121);
+          await pnNudge();
+          expect(!!pnLi(121) && !heard.length && !("RESYNC" in win.Maity.chatParts),
+            "pane (" + kind + ", Chats): a refresh shows the new message without an event reaching the pane " + JSON.stringify(heard));
+        }
+      } finally {
+        win.Maity.conversationPane = pnRealPane;
+      }
+    }
+    // A failure in the resync (the walk back over what is shown) stays on the pane's status line through the same
+    // refresh's read of what is new, which still runs and shows what came; the next refresh clears it. Every kind
+    // alike (the read of what is new cleared it at once, before).
+    const pnAgain = { direct: "The conversation could not be read again: down", group: "The chat could not be read again: down",
+      cross: "New messages could not be fetched: down" };
+    for (const [kind, id, at] of PN_CHATS) {
+      pnReset(id, 120);
+      await pnOpenChats(at);
+      const pane = pnPane();
+      pnFail = (p) => /\?before=\d+&limit=200$/.test(p);
+      pnPush(id, 121, 121);
+      await pnNudge();
+      const failed = { said: text(pnPane()).includes(pnAgain[kind]), shown: !!pnLi(121) };
+      pnFail = null;
+      await pnNudge();
+      expect(failed.said && failed.shown && !text(pnPane()).includes(pnAgain[kind]) && pnPane() === pane,
+        "pane (" + kind + ", Chats): a failed walk back stays said through the same refresh, which shows what came; the next clears it "
+        + JSON.stringify(failed));
+    }
     win.Maity.api.get = pnGet; win.Maity.api.getAll = pnGetAll; win.Maity.api.post = pnPost;
     await go("#/maintainer/maity/inbox");
   }

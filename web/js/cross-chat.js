@@ -217,12 +217,11 @@ window.Maity = window.Maity || {};
         words: { send: M.t("group.compose.send"), sending: M.t("group.compose.sending"), failed: M.t("group.compose.failed") },
         said: (err) => said(err),
       },
-      // A cross chat has no feed (§9.5): Chats nudges the pane, which reads what is new and walks
-      // back over what is shown for a removal made elsewhere (another session of the owner). Before
+      // A cross chat has no feed (§9.5): Chats drives the pane, which walks back over what is shown
+      // for a removal made elsewhere (another session of the owner) and reads what is new. Before
       // what is new, the chat itself is read again: its people and title drawn in place, a change of
       // access or of closed draws the page anew.
-      roundLast: async (events) => {
-        if (!events.some((e) => e.kind === "message" || e.kind === P.RESYNC)) return true;
+      onPull: async () => {
         let again;
         try {
           again = await M.api.get(base);
@@ -360,6 +359,8 @@ window.Maity = window.Maity || {};
       agentList = [];
       pollStatus.fail((reason) => M.t("agents.project.read_failed", { reason }), err);
     });
+    // The open pane, for Chats to drive (js/chats.js: pull, resync, close).
+    return pane;
   }
 
   M.crossChat = { create, open };

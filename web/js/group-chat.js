@@ -192,14 +192,15 @@ window.Maity = window.Maity || {};
         words: { send: M.t("group.compose.send"), sending: M.t("group.compose.sending"), failed: M.t("group.compose.failed"), uploading: M.t("group.compose.uploading") },
         said,
       },
-      // A change of the chat (people, title) is drawn in place. The global chat (js/chats.js) holds no
-      // feed: the chat itself is read again before the pane walks back over its newest page.
+      // A change of the chat (people, title) is drawn in place.
       roundFirst: async (events) => {
         if (events.some((e) => /^conversation_/.test(e.kind) && ((e.subject && e.subject.id === id) || (e.payload && e.payload.id === id)))) {
           refreshView();
         }
-        if (events.some((e) => e.kind === P.RESYNC)) await refreshView();
       },
+      // The global chat (js/chats.js) holds no feed: on its resync the chat itself is read again before
+      // the pane walks back over its newest page.
+      onResync: () => refreshView(),
     });
     const { status, pollStatus } = pane;
 
@@ -367,6 +368,8 @@ window.Maity = window.Maity || {};
     } else if (observer) {
       ctx.every(P.LIST_MS, () => pane.readNew(true));
     }
+    // The open pane, for a caller that drives it (js/chats.js: pull, resync, close).
+    return pane;
   }
 
   M.groupChat = { create, open };
