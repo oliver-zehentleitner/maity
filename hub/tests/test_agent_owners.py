@@ -811,6 +811,28 @@ def test_is_outside_asks_the_owners_active_membership_alone(
     }
 
 
+def test_is_outside_answers_a_row_read_for_its_project_from_the_row(
+    owner: flow.Human, migrated: Engine
+) -> None:
+    """A row `_agents_at_work` read for the project carries the answer: `is_outside` sends no
+    statement for it and answers as for the membership row alone (tsk-5whysgm79amz)."""
+    agents = _agents_of(migrated, _owners(migrated))
+    alone = {agent: _row(migrated, agent) for agent in agents.values()}
+    with migrated.connect() as conn:
+        project = conn.execute(select(t.project)).one()
+        rows = agent_owners._agents_at_work(conn, project.id)
+        assert {row.agent_id for row in rows} == set(alone)
+        carried: dict[str, bool] = {}
+
+        def read() -> None:
+            for row in rows:
+                carried[row.agent_id] = agent_owners.is_outside(conn, project, row)
+
+        assert statements.count_statements(migrated, read, async_engines=False) == 0
+        asked = {agent: agent_owners.is_outside(conn, project, row) for agent, row in alone.items()}
+    assert carried == asked
+
+
 def test_reconcile_isolates_the_outsiders_at_work_in_membership_order(
     owner: flow.Human, migrated: Engine
 ) -> None:
