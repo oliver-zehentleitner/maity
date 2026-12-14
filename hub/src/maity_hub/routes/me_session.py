@@ -986,7 +986,7 @@ def _requests_block(conn: Connection, mine: Membership, cursor: int) -> dict[str
         and r.status == "open"
         and not inbox.is_asker(r, mine)
         and inbox.may_answer(conn, r, mine)
-        and (inbox.addressed_to(conn, r, mine) or mine.may("requests:answer"))
+        and (inbox.addressed_to(r, mine) or mine.may("requests:answer"))
     ]
     # Bounded like the rest of the packet (§5.2): an admin may answer everything open.
     return {

@@ -716,7 +716,7 @@ def resume_packet(conn: Any, agent_id: str) -> list[dict[str, Any]]:
     ]
 
 
-def _message(row: Any, *, show_reason: bool) -> dict[str, Any]:
+def message_view(row: Any, *, show_reason: bool) -> dict[str, Any]:
     mark = row.redaction if row.redacted else None
     if isinstance(mark, dict) and not show_reason:
         mark = {**mark, "reason": None}
@@ -734,10 +734,6 @@ def _message(row: Any, *, show_reason: bool) -> dict[str, Any]:
         "redacted": bool(row.redacted),
         "redaction": mark,
     }
-
-
-def message_view(row: Any, *, show_reason: bool) -> dict[str, Any]:
-    return _message(row, show_reason=show_reason)
 
 
 def messages(
@@ -787,7 +783,7 @@ def messages(
         earlier = int(rows[0].seq) if older is not None else None
     show = reader_id == chat.owner_id
     return {
-        "items": [_message(row, show_reason=show) for row in rows],
+        "items": [message_view(row, show_reason=show) for row in rows],
         "cursor": cursor,
         "earlier": earlier,
     }
@@ -1032,7 +1028,7 @@ def post(
     row = conn.execute(
         select(t.cross_chat_message).where(t.cross_chat_message.c.id == message_id)
     ).one()
-    return _message(row, show_reason=reader == chat.owner_id)
+    return message_view(row, show_reason=reader == chat.owner_id)
 
 
 def message_row(conn: Any, chat_id: str, message_id: str) -> Any:
@@ -1065,7 +1061,7 @@ def redact(conn: Any, chat: Any, row: Any, reason: str, by: str) -> dict[str, An
     updated = conn.execute(
         select(t.cross_chat_message).where(t.cross_chat_message.c.id == row.id)
     ).one()
-    return _message(updated, show_reason=True)
+    return message_view(updated, show_reason=True)
 
 
 def _current_chats(conn: Any, member_id: str, *, owner_id: str | None = None) -> list[Any]:
@@ -1124,13 +1120,6 @@ def isolation_settled(conn: Any, agent_id: str, by: str | None) -> None:
     profile_left(conn, agent_id, by, "membership_isolated")
 
 
-def owner_changed(conn: Any, agent_id: str, old_owner_id: str) -> None:
-    """The profile leaves every cross-project group chat of its old owner. It is not
-    added to a chat of the new owner. No route changes an owner yet: the change that
-    does calls this, as it moves the not-listening digest (§5.3, §9.5)."""
-    profile_left(conn, agent_id, None, "owner_changed", owner_id=old_owner_id)
-
-
 def remove_owned(conn: Any, human_id: str) -> None:
     """The owner's account is gone: the chats go with it (§2.9, §9.5)."""
     ids = list(
@@ -1169,7 +1158,7 @@ def export_of(conn: Any, human_id: str) -> list[dict[str, Any]]:
                 "created_at": ts(chat.created_at),
                 "closed_at": ts(chat.closed_at),
                 "closed_reason": chat.closed_reason,
-                "messages": [_message(row, show_reason=True) for row in rows],
+                "messages": [message_view(row, show_reason=True) for row in rows],
             }
         )
     return found

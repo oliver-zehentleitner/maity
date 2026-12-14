@@ -775,7 +775,7 @@ def _request_concerns(look: Lookup, request: Any, mine: Membership, row: Any) ->
     admin after another admin claimed it, no longer; an answer or a withdrawal of a
     request they asked."""
     if row.kind in ADDRESSED:
-        return inbox.addressed_to(look.conn, request, mine)
+        return inbox.addressed_to(request, mine)
     return inbox.is_asker(request, mine)
 
 

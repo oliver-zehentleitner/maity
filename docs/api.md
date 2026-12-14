@@ -9192,8 +9192,9 @@ of names anyone, it says beforehand that the member will read
 the project's restricted texts, with `cards_with_text` where the human
 may read it.
 
-**An owner change under `nobody_except`.** A listed agent leaves the
-set when its profile's owner changes: in the same change the hub takes
+**An owner change under `nobody_except`.** Not built yet: comes with the
+owner-change feature. A listed agent is to leave the set when its profile's
+owner changes: in the same change the hub takes
 the agent's id off `members` of every project whose setting is
 `nobody_except`, so the set is closed to it by default and a new owner
 the admin did not confirm never reads through it. An admin lists it
@@ -21971,11 +21972,11 @@ when the owner reads a closed chat they have left.
   whose last active membership ends, or whose profile is deleted,
   leaves every such chat with `reason: membership_removed`. One
   membership ending while another remains does not. When the profile's
-  owner changes, the profile leaves every cross-project group chat of
-  its old owner with `reason: owner_changed`, the same change that
+  owner changes, the profile is to leave every cross-project group chat
+  of its old owner with `reason: owner_changed`, the same change that
   moves its not-listening digest (§5.3) and refiles the old owner's
-  notices (§7, §6.23, §15.7). It is not added to a chat of the new
-  owner. Isolation is the
+  notices (§7, §6.23, §15.7); it is not added to a chat of the new
+  owner. Not built yet: comes with the owner-change feature. Isolation is the
   project group chat's rule (§6.2), applied here per membership: an
   isolated membership is not woken and its credential is `forbidden`
   (`isolated`) on these routes, as on its project, `GET /me` and the
