@@ -2236,7 +2236,8 @@ web/
 ├── js/lead-chat.js             the header's Lead button and whom it reaches
 ├── js/maintenance.js           the maintenance window (§16.12): the banner above the header, the full page while it runs
 ├── js/new-version.js           a new deploy under an open page (Maity-Web-Version, §1.1)
-├── js/app.js                   the shell: sign-in page, project switcher, header, navigation, router, the Settings view, the refresh loop, the failure page
+├── js/app.js                   the shell: sign-in page, project switcher, header, navigation, router, the refresh loop, the failure page
+├── js/project-settings.js      a project's Settings view (§16.11): its sub-tabs and the forms of every section
 ├── js/product-line.js          the product line at the end of every page (§16.13)
 ├── js/waiting.js               All notifications (/notifications): paged, Mark read, Mark all read
 ├── js/inbox.js                 (1) inbox, per project and across all
