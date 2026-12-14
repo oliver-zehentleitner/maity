@@ -9,7 +9,7 @@ from typing import Any
 import pytest
 from sqlalchemy import Engine, select, update
 
-from maity_hub import clock, jcs
+from maity_hub import clock, jcs, proposals
 from maity_hub import tables as t
 from tests import factory, flow
 from tests.conftest import ClientFactory
@@ -185,6 +185,53 @@ def test_removing_the_agent_withdraws_the_request(
     assert owner.delete(f"{PROJECT}/members/{lent}").status_code == 200
     [row] = [r for r in _requests(migrated) if r.id == request_id]
     assert row.status == "withdrawn" and row.withdraw_reason == "member_removed"
+
+
+def test_the_request_of_the_same_agent_in_another_project_is_left_alone(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine
+) -> None:
+    """A further PATCH and the removal end the open request of that membership only: the
+    same agent's request in another project stays open until its own member moves."""
+    friend = flow.human(make_client, migrated, "friend")
+    first = _project(migrated)
+    second = str(flow.project(owner, "second")["id"])
+    lent = factory.agent(migrated, first, friend.id).agent_id
+    factory.membership(migrated, second, "coder", agent_id=lent)
+    elsewhere = "/projects/maintainer/second"
+    here = put(owner, lent, role="reviewer")
+    there = owner.patch(f"{elsewhere}/members/{lent}", {"role": "reviewer"})
+    assert here.status_code == 202 and there.status_code == 202, (here.text, there.text)
+    here_id, there_id = here.json()["id"], there.json()["id"]
+    newer = put(owner, lent, areas=["web/"])
+    assert newer.status_code == 202, newer.text
+    rows = {r.id: r for r in _requests(migrated)}
+    assert (rows[here_id].status, rows[here_id].withdraw_reason) == ("withdrawn", "superseded")
+    assert rows[there_id].status == "open"
+    assert owner.delete(f"{elsewhere}/members/{lent}").status_code == 200
+    rows = {r.id: r for r in _requests(migrated)}
+    assert (rows[there_id].status, rows[there_id].withdraw_reason) == (
+        "withdrawn",
+        "member_removed",
+    )
+    assert rows[newer.json()["id"]].status == "open"  # the first project's newer request
+
+
+def test_the_open_requests_of_a_member_are_read_in_its_project_only(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine
+) -> None:
+    """`proposals.open_of_kind` reads the member's project, not the whole hub: a request of
+    another project is not read, even one that named the same membership."""
+    friend = flow.human(make_client, migrated, "friend")
+    lent = _lent(migrated, friend)
+    second = str(flow.project(owner, "second")["id"])
+    asked = put(owner, lent, role="reviewer")
+    assert asked.status_code == 202, asked.text
+    [filed] = _requests(migrated)
+    stray = {**filed._asdict(), "id": "req-strayelsewhere", "project_id": second}
+    with migrated.begin() as conn:
+        conn.execute(t.request.insert().values(stray))
+        found = proposals.open_of_kind(conn, "foreign_agent_change", filed.proposal["target"])
+    assert [r.id for r in found] == [filed.id]
 
 
 def test_a_pause_of_another_owners_agent_waits_and_a_reports_to_follows_its_own_path(

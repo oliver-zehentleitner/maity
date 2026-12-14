@@ -208,6 +208,31 @@ def test_removing_either_member_withdraws_the_requests(
         assert request.status == "withdrawn" and request.withdraw_reason == "member_removed"
 
 
+def test_a_pair_of_the_same_agent_in_another_project_is_left_alone(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine
+) -> None:
+    """The removal and a further PATCH of `reports_to` end the open pair of that membership
+    only: the same agent's pair in another project stays open until its own member moves."""
+    friend = flow.human(make_client, migrated, "friend")
+    first = _project(migrated)
+    second = str(flow.project(owner, "second")["id"])
+    lent = factory.agent(migrated, first, friend.id).agent_id
+    factory.membership(migrated, second, "coder", agent_id=lent)
+    elsewhere = "/projects/maintainer/second"
+    here = put(owner, lent, reports_to=owner.id)
+    there = owner.patch(f"{elsewhere}/members/{lent}", {"reports_to": owner.id})
+    assert here.status_code == 202 and there.status_code == 202, (here.text, there.text)
+    here_id, there_id = here.json()["id"], there.json()["id"]
+    assert owner.delete(f"{PROJECT}/members/{lent}").status_code == 200
+    gone = _status(migrated, here_id)
+    assert (gone.status, gone.withdraw_reason) == ("withdrawn", "member_removed")
+    assert _status(migrated, there_id).status == "open"
+    cleared = owner.patch(f"{elsewhere}/members/{lent}", {"reports_to": None})
+    assert cleared.status_code == 202, cleared.text
+    ended = _status(migrated, there_id)
+    assert (ended.status, ended.withdraw_reason) == ("withdrawn", "superseded")
+
+
 @pytest.mark.parametrize("asker", ["project_owner", "subordinates_owner"])
 @pytest.mark.parametrize("deleted", ["subordinates_owner", "boss_owner"])
 def test_deleting_the_account_on_either_side_withdraws_the_open_pair(

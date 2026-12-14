@@ -124,22 +124,8 @@ def reject_tokens(raw: bytes) -> None:
 
 
 def open_for(conn: Connection, target_id: int, besides: str | None = None) -> list[Any]:
-    rows = conn.execute(
-        select(t.request)
-        .where(
-            t.request.c.status == "open",
-            t.request.c.proposal.is_not(None),
-            t.request.c.personal.is_(True),
-        )
-        .order_by(t.request.c.created_at, t.request.c.id)
-    ).all()
-    return [
-        r
-        for r in rows
-        if (r.proposal or {}).get("kind") == KIND
-        and (r.proposal or {}).get("target") == target_id
-        and r.id != besides
-    ]
+    """The open requests for the member, oldest first."""
+    return [r for r in proposals.open_of_kind(conn, KIND, target_id) if r.id != besides]
 
 
 def withdraw_open(conn: Connection, target_id: int, actor: Actor | None, reason: str) -> None:
