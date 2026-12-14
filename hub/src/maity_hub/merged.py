@@ -60,9 +60,19 @@ AUTHORITY = {
 AUTO_UNDER = {"holder": True, "admin": False}
 
 
+# What the probe adds to a stored report (§6.6); everything else is the agent's.
+PROBE_FIELDS = ("observed", "mismatch")
+
+
+def as_sent(report: dict[str, Any]) -> dict[str, Any]:
+    """The report as the agent sent it, without what the probe added: two reports differ in
+    their time. The probe compares these dicts (`probe._core`), `report_key` digests one."""
+    return {k: v for k, v in report.items() if k not in PROBE_FIELDS}
+
+
 def report_key(report: dict[str, Any]) -> str:
     """The report as the agent sent it, as a digest: two reports differ in their time."""
-    core = {k: v for k, v in report.items() if k not in ("observed", "mismatch")}
+    core = as_sent(report)
     return hashlib.sha256(json.dumps(core, sort_keys=True, default=str).encode()).hexdigest()
 
 

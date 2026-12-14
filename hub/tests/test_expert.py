@@ -301,7 +301,7 @@ def test_a_claim_in_flight_takes_no_card_once_its_member_became_an_expert(
         pytest.skip("SQLite serialises the two transactions; the race needs PostgreSQL")
     coder = flow.agent(make_client, owner)
     card = _card(owner).json()["id"]
-    reached, release = _paused(monkeypatch, "_locked")
+    reached, release = _paused(monkeypatch, "locked_membership")
     claim = _in_thread(lambda: coder.post(f"{PROJECT}/tasks/{card}/claim", {}))
     try:
         assert reached.wait(10), "the claim never reached the lock"

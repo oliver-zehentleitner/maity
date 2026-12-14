@@ -67,6 +67,7 @@ from maity_hub.views import (
     human_paused,
     paused,
     principal_id,
+    principal_ids,
     task_view,
     task_views,
 )
@@ -235,7 +236,7 @@ idempotency.register(
 )
 
 
-def _locked(conn: Connection, mine: Membership) -> Membership:
+def locked_membership(conn: Connection, mine: Membership) -> Membership:
     """The caller's membership with the project row and its own row as read under the
     project lock. A role change takes the same lock (`members._check_no_cards_for_expert`),
     so a scope checked on what this returns holds until the write commits (§2.3 "The
@@ -294,7 +295,7 @@ def _card(conn: Connection, card_id: str) -> Any:
     return conn.execute(select(t.card).where(t.card.c.id == card_id)).one()
 
 
-def _project_card(conn: Connection, mine: Membership | access.OutsideReader, card_id: str) -> Any:
+def project_card(conn: Connection, mine: Membership | access.OutsideReader, card_id: str) -> Any:
     query = select(t.card).where(t.card.c.id == card_id, t.card.c.project_id == mine.project.id)
     if access.reads_from_outside(mine):
         from maity_hub import public_cards  # the public pages' modules, as `access` reads them
@@ -314,7 +315,7 @@ def of_read_card(query: Any, mine: Membership | access.OutsideReader, card_id: A
     """`query`, of what belongs to the card the column `card_id` names (its history, its
     notes), for `mine`: for an outsider it reads nothing once the card is one the outsider
     does not read, decided in that statement (`public_cards.outside_card`), not only when
-    `_project_card` read the card before it (READ COMMITTED)."""
+    `project_card` read the card before it (READ COMMITTED)."""
     if not access.reads_from_outside(mine):
         return query
     from maity_hub import public_cards  # the public pages' modules, as `access` reads them
@@ -340,10 +341,21 @@ def audience(conn: Connection, card: Any, *extra: Party) -> list[str]:
         (card.claim_holder, card.claim_instance),
         *extra,
     ]
+    pairs = [party if isinstance(party, tuple) else (party, None) for party in parties]
+    # One query for every party's member id. When a row is missing, the parties are read one
+    # by one in their order, so the `LookupError` names the first missing one, as it always has.
+    wanted = [membership_id for membership_id, _ in pairs]
+    try:
+        principals = principal_ids(conn, wanted)
+    except LookupError:
+        principals = {}
+        for membership_id in wanted:
+            principal = principal_id(conn, membership_id)
+            if principal is not None and membership_id is not None:
+                principals[membership_id] = principal
     members: list[str] = []
-    for party in parties:
-        membership_id, instance = party if isinstance(party, tuple) else (party, None)
-        principal = principal_id(conn, membership_id)
+    for membership_id, instance in pairs:
+        principal = principals[membership_id] if membership_id is not None else None
         token = instances.token(principal, instance) if principal else None
         if token and token not in members:
             members.append(token)
@@ -1122,7 +1134,7 @@ def get_task(slug: str, card_id: str, request: Request, caller: AnyCaller) -> JS
     with read_transaction(engine_of(request)) as conn:
         mine = access.reader(conn, caller, slug)
         mine.require("project:read")
-        views = task_views(conn, [_project_card(conn, mine, card_id)], fg, mine)
+        views = task_views(conn, [project_card(conn, mine, card_id)], fg, mine)
         if not views:  # an outsider's card hidden since it was read (`outside_views`)
             raise not_found()
         return JSONResponse(views[0])
@@ -1258,7 +1270,7 @@ def create_card(
         raise invalid({"contract": "contracts_only"})
     _check_label(body.label)
     _check_area(body.area)
-    mine = _locked(conn, mine)
+    mine = locked_membership(conn, mine)
     mine.require("tasks:write")  # again, on the row read under the lock
     _check_visible_edges(conn, mine, body)
     _check_needs(mine.project, body.needs)
@@ -1433,14 +1445,14 @@ def patch_task(
         if given != {"contract"}:
             mine.require("tasks:write")
         mine.require("project:read")
-        mine = _locked(conn, mine)
+        mine = locked_membership(conn, mine)
         if given != {"contract"}:
             mine.require("tasks:write")  # again, on the row read under the lock
         # Schema-invalid bodies keep their 400 `invalid` first; before every other check of a
         # schema-valid body: never a trust-`outside` caller's (§6.4).
         open_to_outsiders = _open_to_outsiders(mine, given, body.open_to_outsiders)
         _refuse_outside_assignment(mine, given)  # as `open_to_outsiders`, before the card
-        card = _project_card(conn, mine, card_id)
+        card = project_card(conn, mine, card_id)
         new_assignee: int | None = None
         if "assigned_to" in given and body.assigned_to:
             new_assignee = _target_id(conn, mine, body.assigned_to, "assigned_to")
@@ -1992,12 +2004,12 @@ def claim(
     def action(conn: Connection) -> idempotency.Outcome:
         mine = membership(conn, caller, slug)
         mine.require("tasks:write")
-        mine = _locked(conn, mine)
+        mine = locked_membership(conn, mine)
         # Again on the row read under the lock: a role change to expert that committed
         # since the first read leaves no `tasks:write` (§2.3 "The expert").
         mine.require("tasks:write")
         state = _require_open_project(mine, body.reason)
-        card = _project_card(conn, mine, card_id)
+        card = project_card(conn, mine, card_id)
         holder_id = mine.id
         holder_row = mine.row
         instance = mine.instance
@@ -2148,8 +2160,8 @@ def _claim_request_call(
         mine = membership(conn, caller, slug)  # an outsider, a non-member: not_found
         if not mine.may("project:read"):
             raise not_found()
-        mine = _locked(conn, mine)
-        card = _project_card(conn, mine, card_id)
+        mine = locked_membership(conn, mine)
+        card = project_card(conn, mine, card_id)
         claim_requests.refuse_confirmer(conn, mine, card)
         try:
             with conn.begin_nested():  # a failed re-check: declined under this lock
@@ -2330,7 +2342,7 @@ def _already_claimed(conn: Connection, card: Any) -> ApiError:
     if card.claim_holder is None:  # not held after all: it left `open` some other way
         return cards.invalid_transition(card.status, "in_progress")
     holder = principal_id(conn, card.claim_holder)
-    expired = card.lease_until is not None and card.lease_until <= clock.now()
+    expired = _lease_expired(card)
     return ApiError(
         409,
         "already_claimed",
@@ -2386,8 +2398,8 @@ def release(slug: str, card_id: str, request: Request, caller: AnyCaller) -> JSO
 
     def action(conn: Connection) -> idempotency.Outcome:
         mine = membership(conn, caller, slug)
-        mine = _locked(conn, mine)
-        card = _project_card(conn, mine, card_id)
+        mine = locked_membership(conn, mine)
+        card = project_card(conn, mine, card_id)
         if card.claim_holder is None:
             raise ApiError(409, "not_holder", "the card is not claimed")
         takes = not cards.holds(mine, card)
@@ -2480,9 +2492,9 @@ def move(
         mine = membership(conn, caller, slug)
         mine.require("tasks:admin")
         # The column as it is when the move runs, under the project's lock (§6.4).
-        mine = _locked(conn, mine)
+        mine = locked_membership(conn, mine)
         require_open(mine.project.state)
-        card = _project_card(conn, mine, card_id)
+        card = project_card(conn, mine, card_id)
         column = sorted(
             conn.execute(
                 select(t.card).where(
@@ -2498,7 +2510,7 @@ def move(
             neighbour_id = body.before or body.after
             assert neighbour_id is not None
             field = "before" if body.before is not None else "after"
-            neighbour = _project_card(conn, mine, neighbour_id)  # not_found when missing
+            neighbour = project_card(conn, mine, neighbour_id)  # not_found when missing
             if neighbour.id == card.id or neighbour.status != card.status:
                 raise invalid({field: "not_in_this_column"}, "a neighbour in the same column")
             index = others.index(neighbour.id) + (1 if field == "after" else 0)
@@ -2534,8 +2546,8 @@ def assign(
 
     def action(conn: Connection) -> idempotency.Outcome:
         mine = membership(conn, caller, slug)
-        mine = _locked(conn, mine)
-        card = _project_card(conn, mine, card_id)
+        mine = locked_membership(conn, mine)
+        card = project_card(conn, mine, card_id)
         assignee = _target_id(conn, mine, body.assignee, "assignee")
         if card.claim_holder not in (None, assignee):
             # Before the scope: no agent, whatever its role, assigns it away (§2.3).
@@ -2763,7 +2775,7 @@ def _holder_card(conn: Connection, mine: Membership, card_id: str) -> Any:
     # The holder's writes are work: a member whose role took `tasks:write` away, an expert,
     # neither checkpoints nor reports (§2.3 "The expert").
     mine.require("tasks:write")
-    card = _project_card(conn, mine, card_id)
+    card = project_card(conn, mine, card_id)
     if cards.sibling_holds(mine, card):
         raise _not_holder(card)
     if not cards.holds(mine, card):
@@ -2781,7 +2793,7 @@ def checkpoint(
 
     def action(conn: Connection) -> idempotency.Outcome:
         mine = membership(conn, caller, slug)
-        mine = _locked(conn, mine)
+        mine = locked_membership(conn, mine)
         card = _holder_card(conn, mine, card_id)
         cover.touch(conn, card, mine.principal_id)
         now = clock.now()
@@ -2833,11 +2845,11 @@ def report(
 
     def action(conn: Connection) -> idempotency.Outcome:
         mine = membership(conn, caller, slug)
-        mine = _locked(conn, mine)
+        mine = locked_membership(conn, mine)
         # First: an expert reports nothing, also on a card that is done or cancelled (§6.4).
         mine.require("tasks:write")
         _check_why(body, mine.project)
-        card = _project_card(conn, mine, card_id)
+        card = project_card(conn, mine, card_id)
         already_done = card.status == "done"
         reopening = False
         if already_done:
@@ -3131,8 +3143,8 @@ def tick_checklist(
 
     def action(conn: Connection) -> idempotency.Outcome:
         mine = membership(conn, caller, slug)
-        mine = _locked(conn, mine)
-        card = _project_card(conn, mine, card_id)
+        mine = locked_membership(conn, mine)
+        card = project_card(conn, mine, card_id)
         if card.kind != "release":
             raise not_found()
         if not (cards.holds(mine, card) or mine.may("releases:write")):
