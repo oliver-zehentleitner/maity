@@ -24534,6 +24534,18 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     const xcH = main.querySelector(".cross-chat .group-title");
     expect(xcOne && xcH && text(xcH) === cleanT && xcH.querySelector("bdi") && !hasBidi(main.querySelector(".cross-chat").getAttribute("aria-label")),
       "names: a cross-project chat's heading shows its title without bidi controls, in a bdi " + JSON.stringify([!!xcOne, xcH && text(xcH)]));
+    // A direct chat's pane names its agent without bidi controls, as the group and cross-project panes do.
+    const agList = live["maity/agents.json"];
+    const agFind = (o) => { if (!o || typeof o !== "object") return null; if (o.id === "agt-a" && "display_name" in o) return o; for (const v of Object.values(o)) { const f = agFind(v); if (f) return f; } return null; };
+    const agA = (live["maity/members.json"].items || []).find((x) => x.id === "agt-a");
+    const agWas = agA && agA.display_name;
+    if (agA) agA.display_name = dirtyT;
+    // Members are kept while one stays in the project, so the project is left and opened again.
+    await go("#/all"); await go("#/maintainer/maity/chat/agt-a"); for (let k = 0; k < 8; k++) await tick();
+    const dcPane = main.querySelector("section.chat-pane");
+    expect(agA && dcPane && dcPane.getAttribute("aria-label") === "Chat with " + cleanT,
+      "names: a direct chat's pane names its agent without bidi controls " + JSON.stringify([!!agA, dcPane && dcPane.getAttribute("aria-label")]));
+    if (agA) agA.display_name = agWas;
     gcView.title = gcWas;
     if (xcOne) xcOne.title = xcWas;
     await go("#/maintainer/maity/inbox");

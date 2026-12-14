@@ -291,6 +291,8 @@ def test_no_group_or_cross_chat_title_takes_a_bidi_control(
     assert fields(refused) == {"title": "control_character"}
     kept = owner.patch(f"/me/cross-chats/{cross.json()['id']}", {"title": "Across مرحبا"})
     assert (kept.status_code, kept.json()["title"]) == (200, "Across مرحبا")
+    cleared = owner.patch(f"/me/cross-chats/{cross.json()['id']}", {"title": None})
+    assert (cleared.status_code, cleared.json()["title"]) == (200, None)
 
 
 # --- invitation notes and the invitation page -------------------------------------------------

@@ -596,6 +596,7 @@ Latin) passes.
 | An item of a role rule's `checklist` (§6.1) | one | `details.fields["settings.role_rules.<role>.checklist"]: "multiline"` |
 | A card's restricted text (§6.4) | several; a carriage return is stored as a line feed first | `details.fields.text: "control_character"` |
 | A milestone's `title` (§6.33; not built yet) | one | `details.fields.title: "control_character"` |
+| A group chat's and a cross-project chat's `title` (§9.2, §9.5): 1 to 200 characters, one line of plain text under the name rule (`plain_name`), checked when the chat is made or renamed; `null` or none gives no title, and on a rename `null` clears it; a title stored before this rule is returned unchanged | one | `details.fields.title: "control_character"` |
 
 A value stored before the rule is kept as it is and shown as it is in
 JSON. Where the hub puts a project's name into a text or Markdown line
@@ -21326,9 +21327,9 @@ else. The rules:
 
 | Endpoint | Caller | Notes |
 |---|---|---|
-| `POST /projects/{owner}/{slug}/conversations` | a human member, not a guest (`forbidden`, `details.scope: "events:post"`, §2.3) | `{title?, participants: [member ids]}`; `201` with the conversation; emits `conversation_created` |
+| `POST /projects/{owner}/{slug}/conversations` | a human member, not a guest (`forbidden`, `details.scope: "events:post"`, §2.3) | `{title?, participants: [member ids]}`; `201` with the conversation; emits `conversation_created`. A `title` is one line of plain text as a name (§1.7.1): one the rule refuses is `400 invalid`, `details.fields.title: "control_character"`. |
 | `GET /projects/{owner}/{slug}/conversations/{id}` | a participant; the owner of an agent participant | the conversation view below |
-| `PATCH /projects/{owner}/{slug}/conversations/{id}` | the creator while a participant; a human participant with `members:admin` | `{title}` (`null` clears it); emits `conversation_updated` |
+| `PATCH /projects/{owner}/{slug}/conversations/{id}` | the creator while a participant; a human participant with `members:admin` | `{title}` (`null` clears it); emits `conversation_updated`. A `title` is one line of plain text as a name (§1.7.1): one the rule refuses is `400 invalid`, `details.fields.title: "control_character"`. |
 | `POST /projects/{owner}/{slug}/conversations/{id}/participants` | as `PATCH` | `{member_id}` (`wake` not built, below); `200` with the conversation; emits `conversation_updated` |
 | `PATCH /projects/{owner}/{slug}/conversations/{id}/participants/{member_id}` (not built: a participant's `wake` keeps its default) | as the chat's `PATCH`; an agent participant for itself; the owner of an agent participant for it | `{wake}`, `mentions` or `all`, for an agent participant only (a human: `invalid`, `details.fields.wake: "humans_wake_on_all"`); `200` with the conversation; emits `conversation_updated` with `changed.participants_changed`; `all` for an agent of another owner than the caller only by the agent itself or its owner (a manager of the chat: `forbidden`, `details.reason: "owner_sets_wake"`) |
 | `PUT, DELETE /projects/{owner}/{slug}/conversations/{id}/pin` | a human participant or observer | pins or unpins the conversation for the caller (§9.3); `204`; no event |
@@ -21873,10 +21874,10 @@ and reads every message.
 
 | Endpoint | Caller | Notes |
 |---|---|---|
-| `POST /me/cross-chats` | the owning human | `{title?, participants: [profile ids]}`; `201` with the conversation. An agent is `forbidden` (`humans_only`) |
+| `POST /me/cross-chats` | the owning human | `{title?, participants: [profile ids]}`; `201` with the conversation. An agent is `forbidden` (`humans_only`). A `title` is one line of plain text as a name (§1.7.1): one the rule refuses is `400 invalid`, `details.fields.title: "control_character"`. |
 | `GET /me/cross-chats` | the owning human; an agent | the caller's chats, below |
 | `GET /me/cross-chats/{id}` | the owner, including after they have left a closed chat; a current participant | the conversation view. Anyone else gets `not_found` |
-| `PATCH /me/cross-chats/{id}` | the owner | `{title}` (`null` clears it). An agent is `forbidden` (`humans_only`) |
+| `PATCH /me/cross-chats/{id}` | the owner | `{title}` (`null` clears it). An agent is `forbidden` (`humans_only`). A `title` is one line of plain text as a name (§1.7.1): one the rule refuses is `400 invalid`, `details.fields.title: "control_character"`. |
 | `POST /me/cross-chats/{id}/participants` | the owner | `{member_id}` only — no `wake`. `200` with the conversation. An agent is `forbidden` (`humans_only`), for itself too |
 | `DELETE /me/cross-chats/{id}/participants/{member_id}` | the owner, for anyone; a participant agent for itself | `200` with the participation `{conversation_id, member_id, joined_at, left_at, by, reason}` |
 | `GET /me/cross-chats/{id}/messages` | the owner, including after they have left a closed chat; a current participant | `after=<seq>` or `before=<seq>`, `limit`; the window and the history below |
