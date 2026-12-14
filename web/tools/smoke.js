@@ -23952,6 +23952,34 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     "sessions: alerts failing first and the sessions later, the sessions reason is shown " + JSON.stringify(sesLateText));
   expect(sesLateThrown.length === 0, "sessions: neither failed read is left unhandled " + JSON.stringify(sesLateThrown));
   win.Maity.api.get = sesGet;
+  // A read that failed is said as soon as it is known: a settings read that never answers does not keep the
+  // section waiting once the sessions, or the alerts, are known to have failed.
+  const sesPendThrown = [];
+  const sesPendOnThrown = (err) => { sesPendThrown.push(String((err && err.message) || err)); };
+  process.on("unhandledRejection", sesPendOnThrown);
+  let sesPendSettings = 0;
+  const sesNever = () => { sesPendSettings++; return new Promise(() => {}); };
+  win.Maity.api.get = (p) => {
+    if (p === "/auth/sessions?ended=true") return Promise.reject(new win.Maity.api.ApiError("sessions failed", 503, p, "unavailable", {}));
+    if (p === "/me/notification-settings") return sesNever();
+    return sesGet(p);
+  };
+  await go("#/account/security/sessions"); for (let k = 0; k < 8; k++) await tick();
+  expect(sesPendSettings > 0 && text(sesBox()).includes("Could not read your sessions: sessions failed"),
+    "sessions: the sessions failing while the settings never answer, the sessions reason is shown " + JSON.stringify(text(sesBox())));
+  sesPendSettings = 0;
+  win.Maity.api.get = (p) => {
+    if (p === "/me/notifications?limit=0") return Promise.reject(new win.Maity.api.ApiError("alerts failed", 500, p, "unavailable", {}));
+    if (p === "/me/notification-settings") return sesNever();
+    return sesGet(p);
+  };
+  await go("#/account/security/sessions"); for (let k = 0; k < 8; k++) await tick();
+  expect(sesPendSettings > 0 && text(sesBox()).includes("Could not read your sessions: alerts failed"),
+    "sessions: the alerts failing while the settings never answer, the alerts reason is shown " + JSON.stringify(text(sesBox())));
+  await new Promise((r) => setTimeout(r, 0)); await tick();
+  process.removeListener("unhandledRejection", sesPendOnThrown);
+  expect(sesPendThrown.length === 0, "sessions: no failed read is left unhandled while the settings are pending " + JSON.stringify(sesPendThrown));
+  win.Maity.api.get = sesGet;
   await go("#/account/security/sessions"); for (let k = 0; k < 6; k++) await tick();
   // This was me, from a confirmed older session: the mock confirms the sign-in.
   const sesPosts = [];

@@ -781,6 +781,8 @@ When the sessions or the alerts cannot be read, the section still says
 so as before and shows nothing else.
 When both of them fail, the sessions' reason is the one said, whichever
 of the two fails first.
+A failed sessions or alerts read is said as soon as it is known, even
+while the settings read is still waiting for its answer.
 
 **Reason:** approving or rejecting a held change is a security decision
 (§2.6.3), and the section is the one place to make it. A failed read
@@ -803,6 +805,18 @@ answer arrives first. Keeping each outcome apart from the start also
 means a read that fails while another is still pending is never left
 without a handler.
 
+Waiting for all three answers together had a second cost: a failure of
+the sessions or of the alerts was known, yet the page kept loading until
+the settings answered too, and a settings read that never answered left
+the page loading with no message. The three reads are still started
+together, but their outcomes are awaited and checked one after another,
+sessions, then alerts, then settings, the order the reads had before.
+A failure of the sessions or the alerts is therefore said as soon as it
+is known, and the settings are waited for only when both succeeded, as
+when the reads were made one after another. The outcome of each read is
+told apart by an explicit flag, not by whether its error is truthy, so a
+rejection that carries nothing is still a failure.
+
 **Rejected alternatives:**
 - Keeping the block out on a failed read (the first version): the page
   said "none" where it meant "unknown".
@@ -815,6 +829,10 @@ without a handler.
   fail (the combined wait as first written): the order the hub answers in
   is not something a person can see, and the same page could say a
   different reason for the same two failures.
+- Waiting for all three answers together and then choosing which failure
+  to say (the second version): the choice was right, but a known failure
+  waited for the settings read, which the page does not need once the
+  sessions or the alerts have failed.
 - A retry on a timer or a button: the section already redraws after every
   action and each minute where it needs to; a second path to the same read
   adds a state to test for no gain.

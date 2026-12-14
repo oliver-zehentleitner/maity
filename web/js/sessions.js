@@ -64,19 +64,24 @@ window.Maity = window.Maity || {};
   // rather than left out (§2.6.3).
   async function load() {
     // Started together. Each outcome is kept apart as soon as its read starts, so no read that fails
-    // while another is still pending is left unhandled, and the order they settle in does not decide
-    // which failure is said: as when the sessions were read first, a failed sessions read is said
-    // before a failed alerts read. A failed settings read is kept as `settingsError`.
-    const settled = (read) => read.then((value) => ({ value, error: null }), (error) => ({ value: null, error }));
-    const [listed, alerts, settings] = await Promise.all([
-      settled(M.api.get("/auth/sessions?ended=true")),
-      settled(unreadAlerts()),
-      settled(M.api.get("/me/notification-settings")),
-    ]);
-    if (listed.error) throw listed.error;
-    if (alerts.error) throw alerts.error;
+    // while another is still pending is left unhandled. The outcomes are then awaited and checked one
+    // after another, in the order the reads were made before they ran together: the sessions, then
+    // the alerts, then the settings. A failed sessions read is said before a failed alerts read,
+    // whichever of them fails first, and a failed sessions or alerts read is said as soon as it is
+    // known, without waiting for a later read that may be slow or never answer. A failed settings
+    // read is kept as `settingsError`.
+    const settled = (read) => read.then((value) => ({ ok: true, value }), (error) => ({ ok: false, error }));
+    const listedRead = settled(M.api.get("/auth/sessions?ended=true"));
+    const alertsRead = settled(unreadAlerts());
+    const settingsRead = settled(M.api.get("/me/notification-settings"));
+    const listed = await listedRead;
+    if (!listed.ok) throw listed.error;
+    const alerts = await alertsRead;
+    if (!alerts.ok) throw alerts.error;
+    const settings = await settingsRead;
     const sessions = listed.value.items;
-    return { sessions, alerts: alerts.value, settings: settings.value, settingsError: settings.error, current: sessions.find((s) => s.current) || null };
+    return { sessions, alerts: alerts.value, settings: settings.ok ? settings.value : null, settingsError: settings.ok ? null : settings.error,
+      current: sessions.find((s) => s.current) || null };
   }
 
   // Times as instants, on the hub's clock (M.api.now carries its offset).
