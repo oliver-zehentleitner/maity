@@ -28838,6 +28838,113 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   }
   await go("#/all");
 
+  // The admin area's parts (tsk-4e7ctx876pqg): the view resolves with every section drawn, a section whose read
+  // fails says so in its own place and the rest stand; the paths read on open; the whole site's file reads on open
+  // and again for a download; the reports and the maintenance changes paged by the hub's cursor; the two tab rows.
+  {
+    const AP_SITE_OPEN = [2, 2, 2, 2, 1];
+    const apGet = win.Maity.api.get, apView = win.Maity.views.instanceAdmin;
+    const apReads = [];
+    const apIds = ["statistics", "users", "limits", "reports", "mail-settings", "registration", "sign-in", "pages", "maintenance", "instance-information"];
+    const apSections = () => main.querySelectorAll(".admin-section");
+    let apAtResolve = null;
+    win.Maity.views.instanceAdmin = (c, r, w) => apView(c, r, w).then((v) => {
+      const at = (id) => r.all().find((e) => e.id === "admin-" + id);
+      apAtResolve = { info: !!(at("instance-information") && at("instance-information").querySelector("dl.instance-info")),
+        changes: !!(at("maintenance") && at("maintenance").querySelector("ul.maintenance-change-list")),
+        users: !!(at("users") && at("users").querySelector("table.users")), limits: at("limits") ? text(at("limits")) : "" };
+      return v;
+    });
+    win.Maity.api.get = (p, o) => {
+      apReads.push(p);
+      if (p === "/admin/settings/limits") return Promise.reject(new win.Maity.api.ApiError("x", 500, p, "internal", {}));
+      if (p === "/health") return new Promise((done) => setTimeout(done, 120)).then(() => apGet(p, o));
+      return apGet(p, o);
+    };
+    await go("#/admin"); for (let k = 0; k < 16; k++) await tick();
+    win.Maity.views.instanceAdmin = apView;
+    expect(apAtResolve && apAtResolve.info && apAtResolve.changes && apAtResolve.users && apAtResolve.limits.includes("could not be read"),
+      "admin: the view resolves once every section is drawn, a slow one too, and a failed read is said in its section " + JSON.stringify(apAtResolve));
+    expect(JSON.stringify(apSections().map((x) => x.id)) === JSON.stringify(apIds.map((k) => "admin-" + k))
+      && main.querySelector("nav.admin-nav").querySelectorAll("button").length === apIds.length && main.querySelectorAll("nav.admin-nav").filter((n) => !n.className.includes("admin-subnav")).length === 1
+      && text(apSections().find((x) => x.id === "admin-users")).includes("Users") && !!main.querySelector("dl.instance-info"),
+      "admin: a section whose read fails leaves the others drawn, every section in its place and the row of buttons whole " + JSON.stringify(apSections().map((x) => x.id)));
+    const apOnOpen = ["/admin/statistics?days=30", "/admin/users?limit=50", "/admin/settings/limits", "/admin/reports?status=open&limit=50", "/admin/settings/mail",
+      "/admin/settings/registration", "/admin/settings/sign-in", "/admin/maintenance", "/admin/maintenance/changes?limit=50", "/health", "/admin/instance",
+      "/admin/settings/site-values", "/admin/settings/landing", "/admin/settings/legal", "/admin/settings/auth-pages"];
+    expect(apOnOpen.every((p) => apReads.includes(p)), "admin: every section's read is made on open " + JSON.stringify(apOnOpen.filter((p) => !apReads.includes(p))));
+    // The whole site's file reads the settings again for a download: an edit saved since in another section is in it.
+    const apCount = (p) => apReads.filter((x) => x === p).length;
+    const apSite = ["/admin/settings/landing", "/admin/settings/legal", "/admin/settings/registration", "/admin/settings/auth-pages", "/admin/settings/site-values"];
+    const apOpenCounts = apSite.map(apCount);
+    expect(JSON.stringify(apOpenCounts) === JSON.stringify(AP_SITE_OPEN), "admin: the whole site's file reads on open " + JSON.stringify(apOpenCounts));
+    const apSave = win.Maity.yourData && win.Maity.yourData.save;
+    let apSaved = null;
+    if (win.Maity.yourData) win.Maity.yourData.save = (name, body) => { apSaved = [name, body]; };
+    btn(main.all().find((e) => e.id === "admin-whole-site"), "Download as a file").click(); for (let k = 0; k < 6; k++) await tick();
+    if (win.Maity.yourData) win.Maity.yourData.save = apSave;
+    expect(apSite.every((p, i) => apCount(p) === apOpenCounts[i] + 1) && (!win.Maity.yourData || (apSaved && apSaved[0] === "maity-site.json" && JSON.parse(apSaved[1]).format === "maity-site/1")),
+      "admin: a download of the whole site's file reads every part again " + JSON.stringify(apSite.map(apCount)));
+    // The two tab rows: one pressed, its section alone shown.
+    btn(main.querySelector("nav.admin-nav"), "Pages").click(); await tick();
+    btn(main.querySelector("nav.admin-subnav"), "Legal pages").click(); await tick();
+    const apSub = main.querySelectorAll("section.admin-subsection");
+    const apPressed = (nav) => main.querySelector(nav).querySelectorAll("button").filter((b) => b.getAttribute("aria-pressed") === "true").map((b) => b.textContent);
+    expect(JSON.stringify(apPressed("nav.admin-nav")) === JSON.stringify(["Pages"]) && JSON.stringify(apPressed("nav.admin-subnav")) === JSON.stringify(["Legal pages"])
+      && JSON.stringify(apSub.map((s) => [s.id, !!s.hidden])) === JSON.stringify([["admin-landing-page", true], ["admin-legal-pages", false], ["admin-sign-in-page", true], ["admin-sign-up-page", true]])
+      && apSections().filter((x) => !x.hidden).map((x) => x.id).join() === "admin-pages"
+      && main.querySelector("nav.admin-subnav").querySelectorAll("button").map((b) => b.getAttribute("aria-controls")).join() === apSub.map((s) => s.id).join(),
+      "admin: both rows of buttons press one and show its section alone " + JSON.stringify(apSub.map((s) => [s.id, !!s.hidden])));
+    // Reports and the maintenance changes, a page at a time by the hub's cursor; a filter changed meanwhile drops the older answer.
+    const apAll = (await apGet("/admin/reports?status=all&limit=50")).items;
+    const apRp = (status, type, cursor) => {
+      if (status === "open" && !cursor) return { items: apAll.slice(0, 1), next_cursor: "rp-2" };
+      if (status === "open") return { items: apAll.slice(1, 2), next_cursor: null };
+      if (status === "all") return { items: apAll, next_cursor: null };
+      return { items: apAll.slice(-1), next_cursor: null };
+    };
+    const apMt = (cursor) => ({ items: [{ action: cursor ? "cancelled" : "created", at: "2026-11-20T10:00:00Z",
+      window: { from: "2026-11-21T10:00:00Z", until: "2026-11-21T11:00:00Z", text: cursor ? "second page" : "first page" } }], next_cursor: cursor ? null : "mt-2" });
+    let apSlow = null;
+    win.Maity.api.get = (p, o) => {
+      apReads.push(p);
+      const u = new URL("http://x" + p);
+      if (u.pathname === "/admin/reports") {
+        const page = apRp(u.searchParams.get("status"), u.searchParams.get("type"), u.searchParams.get("cursor"));
+        return u.searchParams.get("status") === apSlow ? new Promise((done) => setTimeout(done, 150)).then(() => page) : Promise.resolve(page);
+      }
+      if (u.pathname === "/admin/maintenance/changes") return Promise.resolve(apMt(u.searchParams.get("cursor")));
+      return apGet(p, o);
+    };
+    await go("#/admin/reports"); for (let k = 0; k < 10; k++) await tick();
+    const apRpSection = () => apSections().find((x) => x.id === "admin-reports");
+    const apRpItems = () => apRpSection().querySelectorAll("li.report-item").map((li) => li.getAttribute("data-report"));
+    expect(JSON.stringify(apRpItems()) === JSON.stringify([apAll[0].id]) && btn(apRpSection(), "Load more"), "reports: the first page with Load more " + JSON.stringify(apRpItems()));
+    btn(apRpSection(), "Load more").click(); for (let k = 0; k < 6; k++) await tick();
+    expect(JSON.stringify(apRpItems()) === JSON.stringify([apAll[0].id, apAll[1].id]) && !btn(apRpSection(), "Load more")
+      && apReads.includes("/admin/reports?status=open&limit=50&cursor=rp-2"),
+      "reports: Load more reads the next page by its cursor and the filter it was read with, added below, no Load more after the last " + JSON.stringify(apRpItems()));
+    apRpSection().querySelectorAll("li.report-item")[0].querySelector("button").click(); for (let k = 0; k < 6; k++) await tick();
+    const apHadOpen = !!apRpSection().querySelector("section.report-open");
+    apSlow = "all";
+    byId("reports-status").value = "all"; byId("reports-status").dispatch("change"); await tick();
+    byId("reports-status").value = "resolved"; byId("reports-status").dispatch("change"); for (let k = 0; k < 14; k++) await tick();
+    expect(apHadOpen && !apRpSection().querySelector("section.report-open") && JSON.stringify(apRpItems()) === JSON.stringify([apAll[apAll.length - 1].id]),
+      "reports: a change of filter closes the open report, and an older answer that arrives later is dropped " + JSON.stringify(apRpItems()));
+    expect(apRpSection().querySelector(".admin-filter") || apRpSection().querySelector(".users-filter"), "reports: the filter row is drawn");
+    await go("#/admin/maintenance"); for (let k = 0; k < 10; k++) await tick();
+    const apMtSection = () => apSections().find((x) => x.id === "admin-maintenance");
+    const apMtList = () => apMtSection().querySelectorAll("ul.maintenance-change-list li").map((li) => text(li));
+    expect(apMtList().length === 1 && apMtList()[0].includes("first page") && apMtSection().querySelector("button.more"),
+      "maintenance: the changes' first page with Load more " + JSON.stringify(apMtList()));
+    apMtSection().querySelector("button.more").click(); for (let k = 0; k < 6; k++) await tick();
+    expect(apMtList().length === 2 && apMtList()[1].includes("second page") && !apMtSection().querySelector("button.more")
+      && apReads.includes("/admin/maintenance/changes?limit=50&cursor=mt-2"),
+      "maintenance: Load more adds the next page by its cursor, no Load more after the last " + JSON.stringify(apMtList()));
+    win.Maity.api.get = apGet;
+    await go("#/admin"); for (let k = 0; k < 10; k++) await tick();
+  }
+
   // Unified instance administration: source-aware mail editing and isolated capabilities.
   const adminGet = win.Maity.api.get, adminPatch = win.Maity.api.patch, adminPost = win.Maity.api.post;
   const adminWrites = [], adminReads = [];
