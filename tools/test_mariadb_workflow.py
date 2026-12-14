@@ -17,6 +17,10 @@ on a commit of main and on one outside it, and on each of its automatic paths: t
 must end in a nonzero status with no `sha` output, a commit of main in exactly one `sha` output,
 the checked one.
 
+It also holds the report job's ci-red issue: the close decision reads only the body and comments the
+workflow's own token wrote (its jq filter run on a sample where jq is installed), and a red run locks
+the issue it opened or commented on (the script run against a stand-in for gh).
+
 What it does not cover: a checkout made another way than an `actions/checkout` step (a `git
 clone` or `git fetch` in a run script, another action that fetches code). Those are for review.
 
@@ -372,11 +376,17 @@ def outputs(path: Path) -> list[tuple[str, str]]:
 
 def run_decide(script: str, hand: bool, head: str, extra: dict[str, str] | None = None) -> tuple[int, list[tuple[str, str]], str]:
     """Run the script as GitHub's `shell: bash` does; (status, outputs, call log)."""
+    env = {"FAKE_HEAD": head, "FAKE_MAIN": "%s %s" % (ON_MAIN, BASE), **(extra or {})}
+    return run_bash(script, hand, (("git", FAKE_GIT), ("gh", FAKE_GH)), env)
+
+
+def run_bash(script: str, hand: bool, shims: tuple[tuple[str, str], ...], extra: dict[str, str]) -> tuple[int, list[tuple[str, str]], str]:
+    """Run a step's script as GitHub's `shell: bash` does, with the given stand-ins first on PATH."""
     tmp = Path(tempfile.mkdtemp())
     try:
         bin_dir = tmp / "bin"
         bin_dir.mkdir()
-        for name, body in (("git", FAKE_GIT), ("gh", FAKE_GH)):
+        for name, body in shims:
             shim = bin_dir / name
             shim.write_text("#!%s\n%s" % (sys.executable, body), encoding="utf-8")
             shim.chmod(0o755)
@@ -390,9 +400,7 @@ def run_decide(script: str, hand: bool, head: str, extra: dict[str, str] | None 
             "GITHUB_REPOSITORY": "example/repository",
             "GITHUB_OUTPUT": str(tmp / "output"),
             "FAKE_LOG": str(tmp / "calls"),
-            "FAKE_HEAD": head,
-            "FAKE_MAIN": "%s %s" % (ON_MAIN, BASE),
-            **(extra or {}),
+            **extra,
         }
         done = subprocess.run(
             ["bash", "--noprofile", "--norc", "-eo", "pipefail", str(tmp / "d.sh")],
@@ -423,6 +431,108 @@ def decision_problems(script: str) -> list[str]:
         if shas != [ON_MAIN]:
             problems.append("%s: sha outputs %r, not the checked commit once" % (what, shas))
     return problems
+
+
+# The ci-red issue. The close decision reads the `red at <sha>` lines of the issue, so it reads only the text the
+# workflow's own token wrote: gh's JSON (GraphQL) names that account `github-actions`, the REST API
+# `github-actions[bot]`. A red run locks the issue it opened or commented on.
+OURS = 'def ours: .author.login == "github-actions" or .author.login == "github-actions[bot]"; '
+READ_FILTER = OURS + '[(select(ours) | .body), (.comments[] | select(ours) | .body)] | join("\\n")'
+READ = "gh issue view \"$num\" --repo \"$GITHUB_REPOSITORY\" --json author,body,comments --jq '%s'" % READ_FILTER
+LOCK = "gh api --method PUT repos/example/repository/issues/%s/lock --silent"
+
+
+def report_step(workflow: dict[str, Any]) -> dict[str, Any]:
+    steps = [s for s in workflow["jobs"]["report"]["steps"] if "run" in s]
+    assert len(steps) == 1, "report has %d run steps" % len(steps)
+    return steps[0]
+
+
+def sha(c: str) -> str:
+    return c * 40
+
+
+# A ci-red issue as `gh issue view --json author,body,comments` gives it: the workflow's body and comments
+# beside a comment by someone else, one by a deleted account (author null), and the REST spelling.
+ISSUE = {
+    "author": {"login": "github-actions"},
+    "body": "hub-mariadb is red at %s (run)." % sha("1"),
+    "comments": [
+        {"author": {"login": "github-actions"}, "body": "hub-mariadb is red at %s (run)." % sha("2")},
+        {"author": {"login": "someone"}, "body": "hub-mariadb is red at %s" % sha("3")},
+        {"author": None, "body": "red at %s" % sha("4")},
+        {"author": {"login": "github-actions[bot]"}, "body": "hub-mariadb is red at %s (run)." % sha("5")},
+    ],
+}
+ISSUE_OURS = "hub-mariadb is red at %s (run).\nhub-mariadb is red at %s (run).\nhub-mariadb is red at %s (run)." % (sha("1"), sha("2"), sha("5"))
+
+# gh for the report's red path: the open ci-red issue from FAKE_OPEN (empty: none), a new issue is number 7.
+FAKE_GH_REPORT = """\
+import os, sys
+args = sys.argv[1:]
+with open(os.environ["FAKE_LOG"], "a") as f:
+    f.write("gh " + " ".join(args) + "\\n")
+if args[:2] == ["issue", "list"]:
+    print(os.environ.get("FAKE_OPEN", "")); sys.exit(0)
+if args[:2] == ["issue", "create"]:
+    print("https://github.com/example/repository/issues/7"); sys.exit(0)
+if args[:2] in (["issue", "comment"], ["label", "create"], ["api", "--method"]):
+    sys.exit(0)
+sys.exit(97)
+"""
+
+
+def red_calls(script: str, open_issue: str) -> tuple[int, list[str]]:
+    env = {"RESULT": "failure", "SHA": sha("a"), "BASE": sha("c"), "RUN_URL": "https://example/run", "FAKE_OPEN": open_issue}
+    status, _, log = run_bash(script, False, (("gh", FAKE_GH_REPORT),), env)
+    return status, log.splitlines()
+
+
+def lock_problems(script: str) -> list[str]:
+    """Every way a red run leaves its issue unlocked; [] when it locks it."""
+    problems: list[str] = []
+    for open_issue, num, write in (("", "7", "gh issue create"), ("5", "5", "gh issue comment 5")):
+        status, calls = red_calls(script, open_issue)
+        wrote = [i for i, c in enumerate(calls) if c.startswith(write)]
+        locked = [i for i, c in enumerate(calls) if c == LOCK % num]
+        if status != 0:
+            problems.append("open issue %r: status %d" % (open_issue, status))
+        if len(wrote) != 1 or len(locked) != 1 or locked[0] < wrote[0]:
+            problems.append("open issue %r: calls %r, not one %r then one lock of %s" % (open_issue, calls, write, num))
+    return problems
+
+
+class CiRedIssue(unittest.TestCase):
+    def setUp(self) -> None:
+        self.script = report_step(Yaml(WORKFLOW.read_text(encoding="utf-8")).parse())["run"]
+
+    def test_the_close_reads_only_the_workflows_own_text(self) -> None:
+        self.assertEqual(self.script.count("gh issue view"), 1)
+        self.assertIn(READ, self.script)
+
+    def test_the_filter_keeps_only_the_workflows_body_and_comments(self) -> None:
+        jq = shutil.which("jq")
+        if not jq:
+            self.skipTest("jq is not installed (GitHub's hosted runners have it)")
+        cases = {
+            "the workflow's issue": (ISSUE, ISSUE_OURS),
+            "an issue someone else opened": ({**ISSUE, "author": {"login": "someone"}}, ISSUE_OURS.split("\n", 1)[1]),
+        }
+        for what, (doc, want) in cases.items():
+            with self.subTest(issue=what):
+                done = subprocess.run([jq, "-r", READ_FILTER], input=json.dumps(doc), capture_output=True, text=True, check=True)
+                self.assertEqual(done.stdout.rstrip("\n"), want)
+
+    def test_a_red_run_locks_the_issue_it_opened_or_commented_on(self) -> None:
+        self.assertEqual(lock_problems(self.script), [])
+
+    def test_the_lock_check_is_red_without_the_lock(self) -> None:
+        line = 'gh api --method PUT "repos/$GITHUB_REPOSITORY/issues/$num/lock" --silent\n'
+        self.assertIn(line, self.script)
+        self.assertNotEqual(lock_problems(self.script.replace(line, ":\n")), [])
+        # a lock only on a new issue, or only on one already open, is red too
+        create_only = self.script.replace(line, "").replace('num="${num##*/}"', 'num="${num##*/}"; ' + line.strip(), 1)
+        self.assertNotEqual(lock_problems(create_only), [])
 
 
 class MariadbCheckouts(unittest.TestCase):

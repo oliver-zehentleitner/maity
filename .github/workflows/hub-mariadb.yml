@@ -200,7 +200,8 @@ jobs:
           tests/test_notifications.py tests/test_notification_retention.py"
 
   # Red: one issue labelled ci-red names the range; more red runs comment on it. A green
-  # automatic run closes it. A hand run for a deploy candidate never closes the issue of main.
+  # automatic run closes it. A hand run for a deploy candidate never closes the issue of main. The issue is locked,
+  # and the close reads only what the workflow wrote there.
   report:
     needs: [decide, hub-mariadb, hub-mariadb-11-8]
     if: always() && needs.decide.outputs.run == 'true' && (needs.hub-mariadb.result != 'skipped' || needs.hub-mariadb-11-8.result != 'skipped')
@@ -234,8 +235,12 @@ jobs:
           if [ "$RESULT" = success ]; then
             if [ "$HAND" = false ] && [ -n "$num" ]; then
               # Close only when this green commit contains every commit the issue names as red: a hand run on a newer
-              # commit may have opened it, and an older green commit says nothing about that one.
-              txt="$(gh issue view "$num" --repo "$GITHUB_REPOSITORY" --json body,comments --jq '[.body, (.comments[].body)] | join("\n")')"
+              # commit may have opened it, and an older green commit says nothing about that one. Only the text this
+              # workflow wrote counts: the body when its token opened the issue and its own comments, not what anyone
+              # else wrote there (an issue someone else opened with the label counts by the workflow's comments only).
+              # gh reads through GraphQL, where the token's login is `github-actions`; `github-actions[bot]` is the
+              # same account as the REST API spells it.
+              txt="$(gh issue view "$num" --repo "$GITHUB_REPOSITORY" --json author,body,comments --jq 'def ours: .author.login == "github-actions" or .author.login == "github-actions[bot]"; [(select(ours) | .body), (.comments[] | select(ours) | .body)] | join("\n")')"
               reds="$(printf '%s' "$txt" | grep -o 'red at [0-9a-f]\{40\}' | cut -d' ' -f3 | sort -u || true)"
               notin=""
               for r in $reds; do
@@ -256,6 +261,11 @@ jobs:
               gh issue comment "$num" --repo "$GITHUB_REPOSITORY" --body "$text"
             else
               gh label create ci-red --repo "$GITHUB_REPOSITORY" --color B60205 --description "the MariaDB run on main is red" 2>/dev/null || true
-              gh issue create --repo "$GITHUB_REPOSITORY" --label ci-red --title "hub-mariadb is red on main" --body "$text"
+              num="$(gh issue create --repo "$GITHUB_REPOSITORY" --label ci-red --title "hub-mariadb is red on main" --body "$text")"
+              num="${num##*/}"  # gh prints the new issue's URL
             fi
+            # Locked, so only the workflow (and the repository's collaborators) write to it. Also on an issue that was
+            # already open: one opened before the lock came, or by someone else with the label. Locking a locked issue
+            # changes nothing.
+            gh api --method PUT "repos/$GITHUB_REPOSITORY/issues/$num/lock" --silent
           fi
