@@ -18671,6 +18671,21 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       "messages: a message to a trust or a role names it in words, never as its token " + JSON.stringify([pmHeadOf(6005), pmHeadOf(6013)]));
     win.Maity.api.get = pmMember;
   }
+  {
+    // §8.6: the fixture hub's project route counts a mention's offset in code points, as the
+    // hub does: an emoji before the @ is one, not the two UTF-16 units JavaScript counts.
+    const cpEvent = await win.Maity.api.post("/projects/maintainer/maity/events", { kind: "message", type: "notice", to: "all", body: "🙂 @agent-a look" });
+    const cpWant = [{ member_id: "agt-a", handle: "agent-a", name: "maintainer/agent-a", instance: null, group: null, field: "body", offset: 2, length: 8 }];
+    expect(JSON.stringify(cpEvent.payload.mentions) === JSON.stringify(cpWant),
+      "messages: the fixture hub counts a mention's offset in code points " + JSON.stringify(cpEvent.payload.mentions));
+    // The hub's scanner (mentions.py `candidates`): an instance the project holds belongs to the
+    // mention, one it does not leaves it text, and a global name without a boundary after it is
+    // no mention at all, never its short owner part.
+    const cpInst = await win.Maity.api.post("/projects/maintainer/maity/events", { kind: "message", type: "notice", to: "all", body: "@agent-b#wme2 @agent-a#zzzz @maintainer/agent-a_x" });
+    const cpInstWant = [{ member_id: "agt-b", handle: "agent-b", name: "maintainer/agent-b", instance: "wme2", group: null, field: "body", offset: 0, length: 13 }];
+    expect(JSON.stringify(cpInst.payload.mentions) === JSON.stringify(cpInstWant),
+      "messages: the fixture hub reads an instance and a global name as the hub's scanner does " + JSON.stringify(cpInst.payload.mentions));
+  }
   // A long log (§8.8): the oldest message sits more than 5,000 events behind the hub's head, and
   // paging back with the listing's cursor still reaches it; no window of /events cuts it off.
   for (let k = 0; k < 55; k++) await win.Maity.api.post("/projects/maintainer/maity/events", { kind: "message", type: "notice", to: "all", body: "long log " + k });
@@ -19630,6 +19645,66 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     && owAreas.status === 403 && owAreas.details.scope === "members:admin" && owNotOwn.status === 403 && owNotOwn.details.scope === "members:admin",
     "mock as an owner with trust member: their agent's role within the limits, a project role by its base; ops, one on ops, areas and another's agent refused "
     + JSON.stringify([owDocs.role_base, owDeployer.details, owNone.details]));
+  {
+    // The fixture hub's mentions as the hub resolves them (mentions.py, cross_chats.py `_resolve`), on a
+    // copy of the fixtures: a renamed agent (agt-x, earlier handle "spare"), an owner with an earlier
+    // handle, an agent whose earlier handle is another member's current one, and instances of agt-c:
+    // one revoked and replaced by a successor, one revoked and never replaced.
+    const mnFixtures = win.MAITY_FIXTURES;
+    const mnF = JSON.parse(JSON.stringify(mnFixtures));
+    mnF["me.json"].member.aliases = ["boss-old"];
+    mnF["agents.json"].items.forEach((a) => {
+      if (a.id === "agt-x") Object.assign(a, { handle: "spare-two", name: "maintainer/spare-two", aliases: ["spare"] });
+      if (a.id === "agt-b") a.aliases = ["agent-d"];
+    });
+    const mnC = mnF["maity/members.json"].items.find((x) => x.id === "agt-c");
+    const mnInst = (id, revoked, replaces) => Object.assign({}, mnC.instances[0], { id, address: "agt-c#" + id, label: "agent-c#" + id, name: "maintainer/agent-c#" + id,
+      revoked_at: revoked ? "2026-10-21T11:00:00Z" : null, replaces });
+    mnC.instances = mnC.instances.concat([mnInst("m4qr", true, null), mnInst("n5st", false, "m4qr"), mnInst("p6uv", true, null)]);
+    // Humans other than the caller keep their earlier handles in people.json, by handle: wolfgang (earlier "wolf")
+    // as a member here, and anna (given the earlier "anna-old"), whose agent anna/shop-dev is in maintainer/sample.
+    mnF["maity/members.json"].items.push({ ...mnF["maity/members.json"].items.find((x) => x.id === "hum-maintainer"), id: "hum-wolfgang", handle: "wolfgang", display_name: "Wolfgang", trust: "member" });
+    mnF["people.json"].items.find((x) => x.handle === "anna").aliases = ["anna-old"];
+    win.MAITY_FIXTURES = mnF;
+    vm.runInContext(fs.readFileSync(path.join(WEB, "js/api.js"), "utf8"), ctx);
+    const mnEntry = (id, handle, name, instance, offset, length) => ({ member_id: id, handle, name, instance, group: null, field: "body", offset, length });
+    const mnSay = (body) => win.Maity.api.post("/projects/maintainer/maity/events", { kind: "message", type: "notice", to: "all", body })
+      .then((e) => e.payload.mentions, (err) => [err.code, err.details && err.details.fields, err.details && err.details.mentions]);
+    // A fence closes on a line that starts with the opening's character at least as often (mentions.py `_fenced`),
+    // whatever follows it on that line: the mention after it is outside the code.
+    const mnFence = await mnSay("~~~\n~~~ text\n@agent-a look");
+    // Earlier handles: a member's and an owner's answer as its current ones, the entry names the current handle and name.
+    const mnChat = await win.Maity.api.post("/me/cross-chats", { participants: ["agt-a", "agt-x"] });
+    const mnAlias = await win.Maity.api.post("/me/cross-chats/" + encodeURIComponent(mnChat.id) + "/messages", { body: "@spare @boss-old/spare-two @boss-old/spare" })
+      .then((m) => m.mentions, (err) => [err.code, err.details]);
+    // A short handle that is one member's current handle and another's earlier one names two: refused.
+    const mnShared = await mnSay("@agent-d hi");
+    // An instance replaced by a successor in the membership still resolves; one revoked and never replaced, and an unknown one, stay text.
+    const mnReplaced = await mnSay("@agent-c#m4qr look");
+    const mnRevoked = await mnSay("@agent-c#p6uv look");
+    const mnUnknown = await mnSay("@agent-c#zzzz look");
+    // Another human's earlier handle, and the earlier handle of an agent's owner who is another human.
+    const mnWolf = await mnSay("@wolf look");
+    const mnAnna = await win.Maity.api.post("/projects/maintainer/sample/events", { kind: "message", type: "notice", to: "all", body: "@anna-old/shop-dev look" })
+      .then((e) => e.payload.mentions, (err) => [err.code, err.details]);
+    win.MAITY_FIXTURES = mnFixtures;
+    vm.runInContext(fs.readFileSync(path.join(WEB, "js/api.js"), "utf8"), ctx);
+    expect(JSON.stringify(mnFence) === JSON.stringify([mnEntry("agt-a", "agent-a", "maintainer/agent-a", null, 13, 8)]),
+      "mentions: the fixture hub closes a fence as the hub does, on a fence line with text after it " + JSON.stringify(mnFence));
+    expect(JSON.stringify(mnAlias) === JSON.stringify([mnEntry("agt-x", "spare-two", "maintainer/spare-two", null, 0, 6),
+      mnEntry("agt-x", "spare-two", "maintainer/spare-two", null, 7, 19), mnEntry("agt-x", "spare-two", "maintainer/spare-two", null, 27, 15)]),
+      "mentions: the fixture hub reads a member's and an owner's earlier handles, naming the current ones " + JSON.stringify(mnAlias));
+    expect(JSON.stringify(mnShared) === JSON.stringify(["invalid", { body: "ambiguous_mention" }, { "agent-d": ["maintainer/agent-b", "maintainer/agent-d"] }]),
+      "mentions: the fixture hub refuses a short handle that is one member's handle and another's earlier one " + JSON.stringify(mnShared));
+    expect(JSON.stringify(mnReplaced) === JSON.stringify([mnEntry("agt-c", "agent-c", "maintainer/agent-c", "m4qr", 0, 13)]),
+      "mentions: the fixture hub keeps an instance a successor replaced " + JSON.stringify(mnReplaced));
+    expect(JSON.stringify(mnRevoked) === "[]" && JSON.stringify(mnUnknown) === "[]",
+      "mentions: an instance revoked and never replaced, and an unknown one, stay text " + JSON.stringify([mnRevoked, mnUnknown]));
+    expect(JSON.stringify(mnWolf) === JSON.stringify([mnEntry("hum-wolfgang", "wolfgang", null, null, 0, 5)]),
+      "mentions: another human's earlier handle names them by the current one " + JSON.stringify(mnWolf));
+    expect(JSON.stringify(mnAnna) === JSON.stringify([mnEntry("agt-s2", "shop-dev", "anna/shop-dev", null, 0, 18)]),
+      "mentions: a global name with the earlier handle of an owner who is another human names that owner's agent " + JSON.stringify(mnAnna));
+  }
 
   // The Keep the Why commitment (docs/api.md §6.23): the policy in Settings, the Members mark, the why on a report,
   // the notification's way to the agent. Quiet where the commitment is optional.
@@ -21329,6 +21404,25 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     && /spare/i.test(text(xcMade)) && text(xcMade).includes("Agent A"),
     "cross chat: two agents who share no project of yours make a chat " + win.location.hash
       + " " + (xcMade ? text(xcMade).slice(0, 180) : "no pane"));
+  {
+    // The cross chat fixture counts a mention's offset in code points, as the project route
+    // (above) and the hub do: an emoji before the @ is one, not two UTF-16 units.
+    const cpChat = win.location.hash.split("/").pop();
+    const cpSent = await xcPost("/me/cross-chats/" + cpChat + "/messages", { body: "🙂 @agent-a look" });
+    const cpEntry = (id, handle, name, offset, length) => ({ member_id: id, handle, name, instance: null, group: null, field: "body", offset, length });
+    const cpWant = [cpEntry("agt-a", "agent-a", "maintainer/agent-a", 2, 8)];
+    expect(JSON.stringify(cpSent.mentions) === JSON.stringify(cpWant),
+      "cross chat fixture: a mention's offset after an emoji, in code points " + JSON.stringify(cpSent.mentions));
+    // As cross_chats.py `_resolve`: current participants only, the writer included, every
+    // occurrence kept, a global name whole; a non-participant, @all, code and a missing
+    // boundary after the handle stay text.
+    const cpMany = await xcPost("/me/cross-chats/" + cpChat + "/messages",
+      { body: "@maintainer @agent-a @agent-a @maintainer/spare @agent-b @all `@spare` @agent-a_x" });
+    const cpManyWant = [cpEntry("hum-maintainer", "maintainer", null, 0, 11), cpEntry("agt-a", "agent-a", "maintainer/agent-a", 12, 8),
+      cpEntry("agt-a", "agent-a", "maintainer/agent-a", 21, 8), cpEntry("agt-x", "spare", "maintainer/spare", 30, 17)];
+    expect(JSON.stringify(cpMany.mentions) === JSON.stringify(cpManyWant),
+      "cross chat fixture: mentions resolved as the hub resolves a cross chat's " + JSON.stringify(cpMany.mentions));
+  }
   {
     // Leaving closes it; the page drawn anew says so (A2494 P3: the line was never shown).
     const xcConfirm = win.confirm;

@@ -15,9 +15,10 @@ of the page (`_carry` in the model, `_carry_language` in a finished document).
 from __future__ import annotations
 
 import re
+from collections.abc import Sequence
 from html import escape
 from typing import TYPE_CHECKING, Any, NamedTuple
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 from maity_hub import catalog, landing_files
 from maity_hub.landing import (
@@ -92,13 +93,36 @@ def _carry_language(body: str, lang: str) -> str:
     return _SIGN_IN_LINK.sub(carry, body)
 
 
-def _language_link(tag: str, query: str = "") -> str:
+def _language_link(tag: str, query: str = "", base: str = "") -> str:
     """A language of the footer: this page with `?lang=<tag>`, after `query` where the page's
     address needs one to stay itself (a stored page's `as=public`, or any other query the
-    request already had)."""
+    request already had). `base` is the page's own path in front of the query, for a page whose
+    document has a `<base>` that would lead a bare query elsewhere (the app shell's)."""
     name = LANGUAGE_NAMES.get(tag, tag)
-    href = f"?{query}&lang={tag}" if query else f"?lang={tag}"
+    href = base + (f"?{query}&lang={tag}" if query else f"?lang={tag}")
     return f'<a href="{escape(href, quote=True)}" lang="{escape(tag)}">{escape(name)}</a>'
+
+
+Attributes = Sequence[tuple[str, str | None]]
+
+
+def _attributes(pairs: Attributes) -> str:
+    """Attributes of an opening tag in their order, each after a space: `name="value"`, the
+    value escaped, or the bare name for `None`."""
+    return "".join(
+        f" {name}" if value is None else f' {name}="{escape(value, quote=True)}"'
+        for name, value in pairs
+    )
+
+
+def _with_next(href: str, path: str) -> str:
+    """A link to `/login` that comes back to `path` after signing in (`next=`, as the
+    dashboard's header link does, §16.7.5); any other link as it is."""
+    if href.split("?")[0].split("#")[0] != "/login":
+        return href
+    address, _, place = href.partition("#")
+    joiner = "&" if "?" in address else "?"
+    return f"{address}{joiner}next={quote(path, safe='')}" + (f"#{place}" if place else "")
 
 
 def _counter(stats: dict[str, Any] | None, key: str, words: dict[str, str]) -> str | None:
@@ -352,13 +376,23 @@ def _column(title: str, items: list[str]) -> str:
 
 
 def _site_header(
-    model: dict[str, Any], nav: str, cta: str, theme: str | None, *, hidden_switch: bool = True
+    model: dict[str, Any],
+    nav: str,
+    cta: str,
+    theme: str | None,
+    *,
+    hidden_switch: bool = True,
+    attributes: Attributes = (),
+    plain_mark: bool = False,
+    sign_in_next: str | None = None,
 ) -> str:
     """The landing page's header from the frame's model (§16.7.5); the theme switch only on a page
     that asks for it. `hidden_switch` is for a page whose own script unhides the button
     (landing.js). The app shell leaves it visible and disabled, so a visitor without script
     still has the same layout slot, without a focusable control that does nothing
-    (tsk-d0ktrdakakhp)."""
+    (tsk-d0ktrdakakhp). `attributes` go on `<header>` before its class; `plain_mark` draws the
+    mark without its `style` attributes, which a policy without inline styles would block;
+    `sign_in_next` is the path Sign in comes back to (`_with_next`)."""
     if theme is None:
         switch = ""
     elif hidden_switch:
@@ -372,20 +406,32 @@ def _site_header(
             f'aria-label="{escape(theme, quote=True)}">◐</button>'
         )
     sign_in = model["header"]["sign_in"]
+    href = sign_in["href"] if sign_in_next is None else _with_next(sign_in["href"], sign_in_next)
+    mark = landing_files.svg("mark.svg")
+    if plain_mark:
+        mark = re.sub(r'\s+style="[^"]*"', "", mark)
     return (
-        '<header class="site-header dz"><div class="wrap">'
-        f'<a class="brand" href="/">{landing_files.svg("mark.svg")}maity</a>'
+        f'<header{_attributes(attributes)} class="site-header dz"><div class="wrap">'
+        f'<a class="brand" href="/">{mark}maity</a>'
         f'<nav class="site-nav">{nav}</nav>{switch}'
-        f'<a class="signin" href="{escape(sign_in["href"], quote=True)}">'
+        f'<a class="signin" href="{escape(href, quote=True)}">'
         f"{escape(sign_in['label'])}</a>{cta}</div></header>"
     )
 
 
-def _landing_footer(model: dict[str, Any], *, on_landing: bool = True, query: str = "") -> str:
+def _landing_footer(
+    model: dict[str, Any],
+    *,
+    on_landing: bool = True,
+    query: str = "",
+    base: str = "",
+    attributes: Attributes = (),
+) -> str:
     """Columns as the design has them, drawn from the frame's model (§16.7.5): the platform,
     open source, the legal pages and the social links; below them the operator's line and the
     language switch (§16.7). On the landing page itself a link to one of its sections is its
-    fragment alone; on any other page it leads to the landing page."""
+    fragment alone; on any other page it leads to the landing page. `query` and `base` are the
+    language links' (`_language_link`); `attributes` go on `<footer>` before its class."""
     footer = model["footer"]
     local = _on_page if on_landing else (lambda href: href)
     columns = "".join(
@@ -405,13 +451,14 @@ def _landing_footer(model: dict[str, Any], *, on_landing: bool = True, query: st
     operator = f'<p class="operator">{escape(footer["operator"])}</p>' if footer["operator"] else ""
     switch = (
         '<p class="langs">'
-        + " ".join(_language_link(one["tag"], query) for one in footer["languages"])
+        + " ".join(_language_link(one["tag"], query, base) for one in footer["languages"])
         + "</p>"
         if footer["languages"]
         else ""
     )
     return (
-        f'<footer class="site-footer"><div class="wrap"><div class="foot-cols">{columns}</div>'
+        f'<footer{_attributes(attributes)} class="site-footer"><div class="wrap">'
+        f'<div class="foot-cols">{columns}</div>'
         f"{operator}{switch}</div></footer>"
     )
 
@@ -648,6 +695,10 @@ def public_frame(
     theme: bool = False,
     query: str = "",
     theme_script: bool | None = None,
+    base: str = "",
+    attributes: Attributes = (),
+    sign_in_next: str | None = None,
+    site_ids: bool = False,
 ) -> Frame:
     """The frame for a page in `lang`, from `chrome`'s model. The mark comes without its
     `style` attributes, which a policy without inline styles would block: `public-pages.css`
@@ -658,7 +709,14 @@ def public_frame(
     hub's own script (a stored page with `?as=public`). The app shell already has its own
     script, so it asks for the button without `landing.js`, visible and disabled, and a visitor
     without script still has the same layout slot, without a focusable control that does
-    nothing (tsk-d0ktrdakakhp). `query` goes before `lang=` in the footer's language links."""
+    nothing (tsk-d0ktrdakakhp). `query` goes before `lang=` in the footer's language links, and
+    `base` before both (`_language_link`).
+
+    The app shell carrying a stored page asks for more (`render.stored_page_frame`):
+    `sign_in_next`, the path Sign in comes back to; `site_ids`, the ids `js/site-chrome.js`
+    draws the elements under (`site-header`, `site-footer`) and the mark `data-served-frame`,
+    which the script replaces once its own read is in; and `attributes`, put on both elements
+    after those and before the `lang` this sets."""
     nav = "".join(
         f'<a href="{escape(item["href"], quote=True)}">{escape(item["label"])}</a>'
         for item in model["header"]["nav"]
@@ -666,13 +724,27 @@ def public_frame(
     cta = _button(model["header"]["cta"], "btn-primary") if model["header"]["cta"] else ""
     switch = catalog.section("frame", model["language"])["theme"] if theme else None
     include_script = theme if theme_script is None else theme_script
-    header = _site_header(model, nav, cta, switch, hidden_switch=include_script)
-    footer = _landing_footer(model, on_landing=False, query=query)
-    mark = landing_files.svg("mark.svg")
-    header = header.replace(mark, re.sub(r'\s+style="[^"]*"', "", mark), 1)
-    if model["language"] != lang:
-        header = header.replace("<header ", f'<header lang="{escape(model["language"])}" ', 1)
-        footer = footer.replace("<footer ", f'<footer lang="{escape(model["language"])}" ', 1)
+    said = [("lang", model["language"])] if model["language"] != lang else []
+
+    def placed(tag: str) -> list[tuple[str, str | None]]:
+        ids: list[tuple[str, str | None]] = (
+            [("id", f"site-{tag}"), ("data-served-frame", None)] if site_ids else []
+        )
+        return [*ids, *attributes, *said]
+
+    header = _site_header(
+        model,
+        nav,
+        cta,
+        switch,
+        hidden_switch=include_script,
+        attributes=placed("header"),
+        plain_mark=True,
+        sign_in_next=sign_in_next,
+    )
+    footer = _landing_footer(
+        model, on_landing=False, query=query, base=base, attributes=placed("footer")
+    )
     sheets = _frame_sheet_urls()
     head = frame_sheets()
     script = landing_files.url("landing.js") if include_script else None
