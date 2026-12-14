@@ -2310,6 +2310,7 @@ web/
 ├── js/orgs.js                  organisations under the account: /account/orgs (§6.26)
 ├── js/person.js                a person or an organisation at /<handle> (§6.27)
 ├── js/runners.js               the runners: pair, list, rename, revoke, remove
+├── js/admin-parts.js           /admin: the paged list and the row of section buttons the sections share
 ├── js/admin-users.js           /admin Users: the humans of this hub
 ├── js/admin-reports.js         /admin Reports: abuse reports and their resolution (§16.8)
 ├── js/admin-limits.js          /admin Limits: the caps per person, project and hub (§16.5)
