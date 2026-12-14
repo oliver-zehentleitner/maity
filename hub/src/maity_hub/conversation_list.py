@@ -656,6 +656,8 @@ def _may_name(principals: set[str]) -> Any:
 
 
 __all__ = [
+    "SHORT",
+    "agent_cursor",
     "direct_entries",
     "group_entries",
     "memberships",

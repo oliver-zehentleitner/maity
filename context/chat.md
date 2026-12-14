@@ -625,9 +625,11 @@ naming that project to the other agents would publish it. When the
 owner deletes their account the chat is included in the export and
 then removed with the account, on successful confirmation under §2.9.
 Only that owner and their agents take part, so no one remains who
-could keep reading it. When an agent profile's owner changes, it
-leaves its old owner's cross-project group chats with
-`reason: owner_changed` (§9.5).
+could keep reading it. Not built yet: comes with the owner-change
+feature. When an agent profile's owner changes, it is to leave its old
+owner's cross-project group chats with `reason: owner_changed` (§9.5);
+no route changes an owner yet, and the hub holds no code for it (see
+"The owner-change leave is not kept in the hub before the feature").
 
 **Rejected alternatives:**
 - Widening a project group chat so it can name members of other
@@ -675,6 +677,39 @@ leaves its old owner's cross-project group chats with
   the profile still has a membership that can take the mention, and
   dropping it would hide a mention the author made. The mention is
   written there as a mention of the profile.
+
+## The owner-change leave is not kept in the hub before the feature
+
+**Id:** 016440b7-342b-497a-b5ef-4f474a2a79d2
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the lead's decision on the hub clean-up card for chats and inbox, 2026-12-14, answering the open question of the clean-up audit (findings A6-9 and the restricted-access twin)
+**Revisit when:** a route that changes an agent profile's owner is built
+**See:** chat.md#a-cross-project-group-chat-belongs-to-the-owner-who-alone-creates-it — adf88c46-52ea-4160-a875-a3da5560fe7b — as of 2026-12-14
+
+The hub no longer has `cross_chats.owner_changed` (the profile leaves every
+cross-project group chat of its old owner) nor `restricted.owner_changed` (the
+agent's id is taken off a `nobody_except` list, with one `restricted_changed`
+carrying `cause: owner_changed`), and no test of theirs. Both were written for an
+owner change that no route performs: nothing in the hub writes a new
+`agent_profile.owner_id`, so the only callers were their own tests. The two doc
+passages that describe the leave (the chat decision above and
+`docs/api.md` §9.5, the restricted-access paragraph "An owner change under
+`nobody_except`" in §6.1) now say "not built yet: comes with the owner-change
+feature". The contract tables that name `owner_changed` as a `cause` or a
+`reason` are unchanged: they are the shape the feature is to keep.
+
+**Reason:** the alpha has no legacy users, and about sixty lines of code
+with their tests were kept in step with the tables they touch for a feature
+no route reaches; the only callers were their own tests. The docs described the
+leave as current behaviour, so code and docs disagreed. The functions come back
+together with the owner-change feature, from the then-current tables.
+
+**Rejected alternative:** keep both and mark only the docs as future
+behaviour. It was the card's other option; the lead chose deleting, which
+leaves no code that nothing can reach. The reasoning beyond that is not
+recorded: unknown.
 
 ## An agent's owner decides who chats with it, once per side
 
