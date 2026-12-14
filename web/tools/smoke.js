@@ -1951,10 +1951,10 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   expect(text(main).includes("Page not found") && plainTitle() === "Page not found · Maity", "prototype key is no view, sane title");
   await go("#/maintainer/maity/nonsense");
   expect(text(main).includes("Page not found"), "unknown view");
-  // Every scope as the router draws it today: the view's class, the page's title and the header's words beside the
-  // logo (tsk-k1qt4bt2hpgf pins them before the scopes become one table). /invite is drawn as `invitations` though
-  // drawing()'s list of known scopes leaves it out; the Chats page, Notifications and All projects' Jour fixe and Why
-  // have no header words of their own and read as All projects does. Explore is pinned with its tab (its own case).
+  // Every scope as the router draws it: the view's class, the page's title and the header's words beside the logo
+  // (tsk-k1qt4bt2hpgf pinned them before the scopes became app.js's one SCOPES table, tsk-mmsdq9h8p3bg). The Chats
+  // page, Notifications and All projects' Jour fixe and Why have no header words of their own and read as All
+  // projects does. Explore is pinned with its tab (its own case).
   {
     const ALL = "Everything waiting for you";
     const SCOPES = [
