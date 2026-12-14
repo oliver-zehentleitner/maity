@@ -64,7 +64,7 @@ class Node_ {
     return c;
   }
   // As a browser's: the children go (each as removeChild takes it, the shim's caret rule included),
-  // then the given ones come in. js/dom.js clear() uses it where the browser has it.
+  // then the given ones come in. js/dom.js clear() calls it, always.
   replaceChildren(...cs) { while (this.childNodes.length) this.removeChild(this.childNodes[0]); cs.forEach((c) => this.appendChild(typeof c === "string" ? new Text_(c) : c)); }
   replaceChild(c, old) { const i = this.childNodes.indexOf(old); if (i < 0) return old; if (c.parentNode) c.parentNode.removeChild(c); this.childNodes[i] = c; c.parentNode = this; old.parentNode = null; return old; }
   remove() { if (this.parentNode) this.parentNode.removeChild(this); }
