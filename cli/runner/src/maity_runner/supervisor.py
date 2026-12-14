@@ -349,6 +349,10 @@ class Record:
     # The copy this start got (skills.key), so `gc --skills` keeps it while the session runs,
     # even after the hub names another commit; None when it started without one.
     skill_key: str | None = None
+    # Whether `skill_key` is this record's start's own answer; False for a session adopted from
+    # before (a state directory made anew, a record from before the field): its copy is unknown,
+    # and while it runs no copy is replaced (`_skill`, the review of #2669).
+    skill_known: bool = False
     resume: bool = False  # the next start resumes the harness's session (after `hung`)
     # Fresh sessions started in this generation (§15.7 `sessions`), and whether the hub reads
     # them: one whose placement carries `fresh_session` (§15.6) takes the field in a report.
@@ -2623,6 +2627,7 @@ class Supervisor:
                 # Any value but null names a skill, a malformed one included (skills.named).
                 rec.skill_missing = skill is None and p.get("keep_the_why") is not None
                 rec.skill_key = skill.parent.name if skill is not None else None
+                rec.skill_known = True
             # Before `_context` removes the old TMPDIR leaf and before the session starts.
             self._stop_codex_daemon(p, harness, target, scratch, view)
             self._stop_former_codex_daemon(p, harness, target, scratch, view)
@@ -2960,13 +2965,26 @@ class Supervisor:
             return None
         if wanted is None:
             return None
+        # The copies a session may be reading by path: never swapped for a fresh fetch under it
+        # (skills.ensure, tsk-xn6m7cx4ft16). Every record's, this placement's earlier one too, as
+        # `gc --skills` keeps them; a record outlives its session, which only keeps more. A
+        # running session whose copy is unknown (adopted, `skill_known` False) may read any:
+        # then None, and no copy is replaced, as `gc` keeps every copy then (the review of
+        # #2669). A `starting` record has no session yet, so it holds nothing.
+        with self.lock:
+            unknown = any(
+                r.state in LIVE and r.state != "starting" and not r.skill_known
+                for r in self.records.values()
+            )
+            keys = {r.skill_key for r in self.records.values() if r.skill_key}
+        in_use: set[str] | None = None if unknown else keys
         try:
             if target.as_user.direct and target.as_user.here and not target.host:
-                found = skills.ensure(self.cfg.skills_dir, self.cfg.state_dir, *wanted)
+                found = skills.ensure(self.cfg.skills_dir, self.cfg.state_dir, *wanted, in_use)
             else:
                 home = self._agents_home(target)
                 found = skills.deliver(
-                    target.as_user, home, self.cfg.skills_dir, self.cfg.state_dir, *wanted
+                    target.as_user, home, self.cfg.skills_dir, self.cfg.state_dir, *wanted, in_use
                 )
             # Resolved on this machine, as the workspaces are (`_context`): a link above the
             # skills directory (a linked home) would otherwise give MAITY_KTW_SKILL_DIR and every

@@ -19,13 +19,15 @@ and has no network for an installer (cli/context/runner.md, tsk-172s8y208whg).
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import os
+import secrets
 import subprocess
 import tempfile
 import threading
-from collections.abc import Mapping
+from collections.abc import Collection, Iterator, Mapping
 from pathlib import Path, PurePosixPath
 from typing import Any
 from urllib.parse import urlsplit
@@ -103,47 +105,200 @@ def split_source(source: str) -> tuple[str, str]:
 
 
 ANCHORS = "skills.json"  # in the runner's state directory: {key: the manifest's SHA-256}
-_anchors_lock = threading.Lock()
+# The records, and every install or swap of a copy with its record: start tasks run in threads,
+# so two starts of one commit never swap the same copy at once. Reentrant: an install records.
+_anchors_lock = threading.RLock()
 
 
-def ensure(skills_dir: Path, state_dir: Path, source: str, commit: str) -> Path:
+def ensure(
+    skills_dir: Path,
+    state_dir: Path,
+    source: str,
+    commit: str,
+    in_use: Collection[str] | None = None,
+) -> Path:
     """The plugin root for `source` at `commit`, fetched now when no checked copy is there.
 
     A copy is handed out only when its manifest's SHA-256 is the one the runner recorded in its
     own state directory (ANCHORS) when it fetched it: the skills directory is beside the state
     directory, and a manifest rewritten there together with the files it names would pass
-    `verify` alone (the review of #2056). Without a record (a state directory made anew), the
-    commit is fetched again and the copy kept only when the fresh manifest is the same. Unavailable
-    when it cannot be fetched, a copy does not match its manifest, or the manifest is not the
-    recorded one."""
+    `verify` alone (the review of #2056). A recorded copy is never replaced: it is handed out as
+    it is, or refused. Without a record (a state directory made anew, the skills directory kept,
+    or a `skills.json` that cannot be read), the commit is fetched again: a copy whose manifest
+    is the fresh one stays, any other (an older runner's plugin.json, a copy that no longer
+    checks out) is replaced by the fresh fetch (`_swap`, tsk-xn6m7cx4ft16), unless a running
+    session may be reading it. Sessions read the copy by its path for as long as they run
+    (`--plugin-dir`, MAITY_KTW_SKILL_DIR), so a swap under one would give it old and new files
+    mixed. `in_use` names those copies (key), as the supervisor's records of its sessions do;
+    None when the caller cannot tell, and then no copy is replaced. Unavailable when it cannot
+    be fetched or put in place, a copy is not the fresh one and is not replaced, a recorded copy
+    does not match its manifest, or the manifest is not the recorded one.
+
+    Everything in `skills_dir/keep-the-why` is reached through that directory opened without
+    following a link (`_holder`): a link or anything but a directory there is Unavailable, and
+    nothing is written, renamed or removed through it. A copy that is there, even an empty
+    directory, is never renamed over: it is kept, refused, or swapped aside first."""
+    if not COMMIT.fullmatch(commit):
+        raise Unavailable("the skill's commit is not a 40-hex commit id")
     name = key(source, commit)
     final = skills_dir / NAME / name
     recorded = _anchors(state_dir).get(name)
-    if os.path.lexists(final / MANIFEST):
-        digest = verify(final, source, commit)  # the manifest's SHA-256, as it read it
-        if digest == recorded:
-            return final / PLUGIN
-        if recorded is not None:
-            raise Unavailable(f"the skill's copy at {final} is not the one the runner fetched")
-    repository, path = split_source(source)
-    parent = skills_dir / NAME
-    parent.mkdir(parents=True, exist_ok=True, mode=0o755)
-    with tempfile.TemporaryDirectory(prefix=".fetch-", dir=parent) as work:
-        staged = Path(work) / "copy"
-        _fetch(Path(work) / "git", repository, commit, path, staged)
-        _write_plugin(staged, source, commit)
-        _write_manifest(staged, source, commit)
-        fresh = _sha256(staged / MANIFEST)
-        os.chmod(staged, 0o755)  # noqa: S103 - read by the session, written by nobody but us
-        try:
-            os.rename(staged, final)
-        except OSError:
-            if not os.path.lexists(final / MANIFEST):  # not another start's finished copy
-                raise Unavailable(f"cannot put the skill at {final}") from None
-    if verify(final, source, commit) != fresh:  # a copy that was there before: ours, or not
-        raise Unavailable(f"the skill's copy at {final} is not what commit {commit} holds")
-    _record(state_dir, name, fresh)
+    with _holder(skills_dir) as parent:
+        if recorded is not None and _exists(parent, name):  # a recorded copy: no fetch at all
+            return _kept(parent, name, final, source, commit, recorded)
+        repository, path = split_source(source)
+        # Fetched and staged in a private directory of its own; only the checked files go into
+        # the skills directory, written through `parent`.
+        with tempfile.TemporaryDirectory(prefix="maity-skill-") as work:
+            staged = Path(work) / "copy"
+            _fetch(Path(work) / "git", repository, commit, path, staged)
+            _write_plugin(staged, source, commit)
+            _write_manifest(staged, source, commit)
+            fresh = _sha256(staged / MANIFEST)
+            wanted = {p.relative_to(staged).parts: p.read_bytes() for p in _files(staged)}
+        with _anchors_lock:
+            recorded = _anchors(state_dir).get(name)  # read again: another start's?
+            if not _exists(parent, name):
+                _put(parent, name, final, wanted, replace=False)
+            elif recorded is not None:
+                return _kept(parent, name, final, source, commit, recorded)
+            elif _digest_at(parent, name, final, source, commit) != fresh:
+                if in_use is None or name in in_use:
+                    raise Unavailable(
+                        f"the skill's copy at {final} is not what commit {commit} holds, and is "
+                        "not replaced: a running session may be reading it"
+                    )
+                _put(parent, name, final, wanted, replace=True)
+            if _verify_at(parent, name, final, source, commit) != fresh:
+                raise Unavailable(f"the skill's copy at {final} is not what commit {commit} holds")
+            _record(state_dir, name, fresh)
     return final / PLUGIN
+
+
+# What `_holder` needs: every call on the skills directory goes through its descriptor. Where
+# the platform has no such calls (Windows), no copy is kept and nothing is written.
+_AT = {os.open, os.mkdir, os.rename, os.stat, os.unlink, os.rmdir} <= os.supports_dir_fd
+
+
+@contextlib.contextmanager
+def _holder(skills_dir: Path) -> Iterator[int]:
+    """`skills_dir/keep-the-why`, made when missing, open without following a link, as
+    `remove_unused` opens it: Unavailable for a link or anything but a directory there, so no
+    write, rename or removal ever goes elsewhere through it (the review of #2669). The
+    directories above it may be links (a linked home), as the supervisor resolves them."""
+    parent = skills_dir / NAME
+    if not _AT:
+        raise Unavailable("the runner keeps the skill's copies only where it can open "
+                          "their directory without following a link")  # fmt: skip
+    try:
+        skills_dir.mkdir(parents=True, exist_ok=True, mode=0o755)
+        with contextlib.suppress(FileExistsError):  # a link there is not followed: it exists
+            os.mkdir(parent, 0o755)
+        fd = os.open(parent, skillop.FOLDER | skillop.NOFOLLOW)
+    except OSError as exc:
+        raise Unavailable(f"{parent} is not a plain directory the runner can use: {exc}") from None
+    try:
+        yield fd
+    finally:
+        os.close(fd)
+
+
+def _exists(parent: int, name: str) -> bool:
+    """Anything at `name` in `parent`, an empty directory or a link included."""
+    try:
+        os.stat(name, dir_fd=parent, follow_symlinks=False)
+    except FileNotFoundError:
+        return False
+    except OSError as exc:
+        raise Unavailable(f"the skill's copy {name} cannot be looked at: {exc}") from None
+    return True
+
+
+def _verify_at(parent: int, name: str, final: Path, source: str, commit: str) -> str:
+    """`verify` on the copy `name` in the open `parent`; the manifest's SHA-256."""
+    try:
+        fd = os.open(name, skillop.FOLDER | skillop.NOFOLLOW, dir_fd=parent)
+    except OSError:
+        raise Unavailable(f"{final} in the skill's copy is not a plain directory") from None
+    try:
+        return skillop.verify(fd, final, source, commit, MAX_FILES, MAX_BYTES, MANIFEST_MAX)
+    except skillop.Mismatch as exc:
+        raise Unavailable(str(exc)) from None
+    finally:
+        os.close(fd)
+
+
+def _digest_at(parent: int, name: str, final: Path, source: str, commit: str) -> str | None:
+    try:
+        return _verify_at(parent, name, final, source, commit)
+    except Unavailable:
+        return None
+
+
+def _kept(parent: int, name: str, final: Path, source: str, commit: str, recorded: str) -> Path:
+    """A recorded copy, handed out as it is or refused; never fetched for or replaced."""
+    if _verify_at(parent, name, final, source, commit) == recorded:
+        return final / PLUGIN
+    raise Unavailable(f"the skill's copy at {final} is not the one the runner fetched")
+
+
+def _files(root: Path) -> list[Path]:
+    return sorted(p for p in root.rglob("*") if p.is_file())
+
+
+def _put(
+    parent: int, name: str, final: Path, wanted: dict[tuple[str, ...], bytes], replace: bool
+) -> None:
+    """`wanted` written into a fresh `.fetch-` directory in `parent` (0644 files in 0755
+    directories, checked to hold exactly that), then renamed to `name`: onto nothing, or with
+    `replace` by `_swap`. The staging directory goes on any failure; one a killed process left
+    is a `.fetch-` leftover for `gc --skills`."""
+    stage = f".fetch-{secrets.token_hex(8)}"
+    try:
+        os.mkdir(stage, 0o700, dir_fd=parent)
+        try:
+            fd = os.open(stage, skillop.FOLDER | skillop.NOFOLLOW, dir_fd=parent)
+            try:
+                for parts, data in wanted.items():
+                    skillop._write_into(fd, parts, data)
+                skillop._open_up(fd)
+                skillop._verify_staged(fd, wanted)
+            finally:
+                os.close(fd)
+            if replace:
+                _swap(parent, stage, name, final)
+            else:
+                os.rename(stage, name, src_dir_fd=parent, dst_dir_fd=parent)
+        finally:
+            with contextlib.suppress(OSError):
+                skillop._remove_tree(parent, stage)  # gone already once it is in place
+    except (OSError, skillop.Mismatch) as exc:
+        raise Unavailable(f"cannot put the skill at {final}: {exc}") from None
+
+
+def _swap(parent: int, stage: str, name: str, final: Path) -> None:
+    """`name` replaced by `stage`, both in the open `parent`: the old copy renamed aside (to
+    `<stage>-aside`), then the new one into its place, then the old one removed. A session
+    reading the old copy keeps the files it has open (POSIX). A rename that fails (on Windows a
+    directory with a file open in it cannot be renamed) leaves the old copy, or puts it back,
+    and answers Unavailable, as before the swap. A process that dies between the two renames
+    leaves no copy at `name` and the old one in a `.fetch-` leftover: the next start fetches as
+    for a first copy, and `gc --skills` removes the leftover."""
+    aside = f"{stage}-aside"
+    try:
+        os.rename(name, aside, src_dir_fd=parent, dst_dir_fd=parent)
+    except OSError as exc:
+        raise Unavailable(f"cannot set the skill's old copy at {final} aside: {exc}") from None
+    try:
+        os.rename(stage, name, src_dir_fd=parent, dst_dir_fd=parent)
+    except BaseException as exc:
+        with contextlib.suppress(OSError):
+            os.rename(aside, name, src_dir_fd=parent, dst_dir_fd=parent)  # the old copy back
+        if not isinstance(exc, OSError):
+            raise
+        raise Unavailable(f"cannot put the skill's new copy at {final}: {exc}") from None
+    with contextlib.suppress(OSError):  # best effort: a leftover is gc's
+        skillop._remove_tree(parent, aside)
 
 
 def _anchors(state_dir: Path) -> dict[str, str]:
@@ -181,7 +336,13 @@ def verify(copy: Path, source: str, commit: str) -> str:
 
 
 def deliver(
-    as_user: AsUser, home: Path, skills_dir: Path, state_dir: Path, source: str, commit: str
+    as_user: AsUser,
+    home: Path,
+    skills_dir: Path,
+    state_dir: Path,
+    source: str,
+    commit: str,
+    in_use: Collection[str] | None = None,
 ) -> Path:
     """The plugin root of `source` at `commit` on the agents' side, below their `home`
     (skillop.AGENT_SKILLS), for a target whose agents cannot read the runner's own copy: the
@@ -193,8 +354,8 @@ def deliver(
     op (OSError, scratchop.Unsupported for an ssh host's `maity` without the skill ops,
     skillop.OnTheWay for a link below the agents' home, a timeout), an answer that cannot be
     decoded (ValueError), and a cached file that turned unreadable since the check
-    (skillop.Mismatch while packaging)."""
-    root = ensure(skills_dir, state_dir, source, commit)
+    (skillop.Mismatch while packaging). `in_use` as for `ensure`, for the runner's own copy."""
+    root = ensure(skills_dir, state_dir, source, commit, in_use)
     name = key(source, commit)
     recorded = _anchors(state_dir).get(name)
     if recorded is None:  # ensure records every copy it hands out
@@ -225,7 +386,8 @@ def _deliver(
 def copies(skills_dir: Path, state_dir: Path) -> list[tuple[str, str, str, str]]:
     """The copies in the runner's skills directory, for `maity-runner check`: (key, source,
     commit, state), the state `ok` (whole, and the manifest the runner recorded), `unrecorded`
-    (no record: the next start fetches the commit again and compares) or `changed` with why
+    (no record: the next start fetches the commit again, and replaces the copy when the fresh
+    manifest differs) or `changed` with why
     (not handed out until fetched again). Nothing is fetched; the agents'-side copies are
     checked at every start against the same records."""
     found: list[tuple[str, str, str, str]] = []
@@ -380,7 +542,7 @@ def _write_plugin(into: Path, source: str, commit: str) -> None:
     plugin = {
         "name": NAME,
         "version": commit[:12],
-        "description": f"Keep the Why, delivered by maity runner from {source} at {commit}",
+        "description": f"Keep the Why, delivered by maity-runner from {source} at {commit}",
     }
     _write(meta / "plugin.json", (json.dumps(plugin, indent=2) + "\n").encode("utf-8"))
     for directory in [into / PLUGIN, *(p for p in (into / PLUGIN).rglob("*") if p.is_dir())]:

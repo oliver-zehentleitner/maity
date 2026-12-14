@@ -5656,22 +5656,85 @@ def test_a_placement_naming_the_skill_starts_with_the_runners_copy(
     session is told where it lies, and nothing is reported missing."""
     sup, backend, _, _, logs = world
     recorded(sup.cfg)
-    asked: list[tuple[Path, Path, str, str]] = []
+    asked: list[tuple[Path, Path, str, str, object]] = []
     copy: Path = sup.cfg.skills_dir / "keep-the-why" / KTW["commit"] / "plugin"
 
-    def ensure(skills_dir: Path, state_dir: Path, source: str, commit: str) -> Path:
-        asked.append((skills_dir, state_dir, source, commit))
+    def ensure(skills_dir: Path, state_dir: Path, source: str, commit: str,
+               in_use: object) -> Path:  # fmt: skip
+        asked.append((skills_dir, state_dir, source, commit, in_use))
         return copy
 
     monkeypatch.setattr(skills, "ensure", ensure)
     sup.update([placement(keep_the_why=KTW)])
     settle(sup)
-    assert asked == [(sup.cfg.skills_dir, sup.cfg.state_dir, KTW["source"], KTW["commit"])]
+    assert asked == [(sup.cfg.skills_dir, sup.cfg.state_dir, KTW["source"], KTW["commit"], set())]
     ((_, _, env),) = backend.started
     # Resolved on a local target, as the workspaces are (the review of #2147).
     assert env["MAITY_KTW_SKILL_DIR"] == str(copy.resolve() / "skills" / "keep-the-why")
     assert sup.records["plc-0003"].skill_missing is False
     assert not any("Keep the Why" in line for line in logs)
+
+
+def test_the_copies_running_sessions_started_with_are_never_swapped_under_them(
+    world: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """tsk-xn6m7cx4ft16: a session reads its copy by path while it runs, so `ensure` is told
+    every copy a record names (another placement's, and this one's earlier start) and replaces
+    none of them, also when `skills.json` was lost and they look unrecorded."""
+    sup, _, _, _, _ = world
+    other, earlier = skills.key(KTW["source"], "a" * 40), skills.key(KTW["source"], "b" * 40)
+    sup.records["plc-0009"] = supervisor.Record(skill_key=other)
+    sup.records["plc-0003"] = supervisor.Record(skill_key=earlier)
+    sup.records["plc-0010"] = supervisor.Record(skill_key=None)
+    asked: list[object] = []
+    copy: Path = sup.cfg.skills_dir / "keep-the-why" / KTW["commit"] / "plugin"
+
+    def ensure(*args: Any) -> Path:
+        asked.append(args[-1])
+        return copy
+
+    monkeypatch.setattr(skills, "ensure", ensure)
+    assert sup._skill(placement(keep_the_why=KTW), sup.targets["local"]) is not None
+    assert asked == [{other, earlier}]
+
+
+@pytest.mark.parametrize(
+    ("state_", "known", "expected"),
+    [("running", False, None), ("stopping", False, None), ("running", True, set()),
+     ("starting", False, set())],
+)  # fmt: skip
+def test_a_running_session_whose_copy_is_unknown_holds_every_copy(
+    world: Any, monkeypatch: pytest.MonkeyPatch, state_: str, known: bool, expected: object
+) -> None:
+    """The review of #2669: a session adopted after the state directory was made anew runs
+    with `skill_key` None and its copy unknown; while it runs `ensure` is passed None, so no
+    copy is replaced, as `gc --skills` keeps every copy then. A record whose start set the field
+    (`skill_known`) is known, and a `starting` one has no session yet."""
+    sup, _, _, _, _ = world
+    sup.records["plc-0009"] = supervisor.Record(state=state_, skill_known=known)
+    asked: list[object] = []
+    copy: Path = sup.cfg.skills_dir / "keep-the-why" / KTW["commit"] / "plugin"
+
+    def ensure(*args: Any) -> Path:
+        asked.append(args[-1])
+        return copy
+
+    monkeypatch.setattr(skills, "ensure", ensure)
+    sup._skill(placement(keep_the_why=KTW), sup.targets["local"])
+    assert asked == [expected]
+
+
+def test_an_adopted_session_is_unknown_and_a_started_one_known(
+    world: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sup, _, _, _, _ = world
+    recorded(sup.cfg)
+    copy: Path = sup.cfg.skills_dir / "keep-the-why" / KTW["commit"] / "plugin"
+    monkeypatch.setattr(skills, "ensure", lambda *_: copy)
+    sup.update([placement(keep_the_why=KTW)])
+    settle(sup)
+    assert sup.records["plc-0003"].skill_known is True
+    assert supervisor.Record().skill_known is False  # a record from before, or adopted anew
 
 
 def test_the_copy_a_session_starts_with_is_saved_before_it_starts(
@@ -5717,8 +5780,8 @@ def test_an_agent_user_or_ssh_target_gets_the_copy_below_its_agents_home(
     homes = tmp_path / "homes"
 
     def deliver(as_user: AsUser, home: Path, skills_dir: Path, state_dir: Path, source: str,
-                commit: str) -> Path:  # fmt: skip
-        assert (skills_dir, state_dir) == (sup.cfg.skills_dir, sup.cfg.state_dir)
+                commit: str, in_use: object) -> Path:  # fmt: skip
+        assert (skills_dir, state_dir, in_use) == (sup.cfg.skills_dir, sup.cfg.state_dir, set())
         assert (source, commit) == (KTW["source"], KTW["commit"])
         asked.append((as_user, home))
         return home / "copy" / "plugin"
