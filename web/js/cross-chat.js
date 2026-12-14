@@ -217,20 +217,22 @@ window.Maity = window.Maity || {};
         words: { send: M.t("group.compose.send"), sending: M.t("group.compose.sending"), failed: M.t("group.compose.failed") },
         said: (err) => said(err),
       },
-      // A cross chat has no feed (§9.5): Chats nudges the pane, which reads what is new and walks
-      // back over what is shown for a removal made elsewhere (another session of the owner). Before
+      // A cross chat has no feed (§9.5): Chats drives the pane, which walks back over what is shown
+      // for a removal made elsewhere (another session of the owner) and reads what is new. Before
       // what is new, the chat itself is read again: its people and title drawn in place, a change of
       // access or of closed draws the page anew.
-      roundLast: async (events) => {
-        if (!events.some((e) => e.kind === "message" || e.kind === P.RESYNC)) return true;
+      onPull: async () => {
         let again;
         try {
           again = await M.api.get(base);
         } catch (err) {
+          // A newer chat opened meanwhile: this one's answer redraws nothing.
+          if (ctx.stale && ctx.stale()) return false;
           if (err.status === 404) pane.pollStatus.fail(M.t("group.gone"), { message: M.t("cross.missing") });
           else pane.pollStatus.fail(M.t("group.fetch_failed"), err);
           return false;
         }
+        if (ctx.stale && ctx.stale()) return false;
         if (again.access !== view.access || !!again.closed_at !== closed()) { ctx.refresh(); return false; }
         view = again;
         ctx.memberById = indexMembers(ctx, view);
@@ -333,10 +335,13 @@ window.Maity = window.Maity || {};
       try {
         fresh = await M.api.get(base);
       } catch (err) {
+        // A newer chat opened on Chats meanwhile: this one's answer redraws nothing, as a group chat's.
+        if (ctx.stale && ctx.stale()) return;
         if (err.status === 404) { ctx.refresh(); return; }
         pollStatus.fail(M.t("group.fetch_failed"), err);
         return;
       }
+      if (ctx.stale && ctx.stale()) return;
       if (fresh.access !== view.access || !!fresh.closed_at !== closed()) { ctx.refresh(); return; }
       view = fresh;
       ctx.memberById = indexMembers(ctx, view);
@@ -360,6 +365,8 @@ window.Maity = window.Maity || {};
       agentList = [];
       pollStatus.fail((reason) => M.t("agents.project.read_failed", { reason }), err);
     });
+    // The open pane, for Chats to drive (js/chats.js: pull, resync, close).
+    return pane;
   }
 
   M.crossChat = { create, open };
