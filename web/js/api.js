@@ -2792,15 +2792,29 @@ window.Maity = window.Maity || {};
     }
     return found;
   }
-  // The candidates resolved against `people` ({member_id, kind, handle, name}), as the hub's
-  // `mentions.resolve` and `cross_chats._resolve` do: a short handle matches a handle, a global
-  // name an agent's name; several matches are refused (ambiguous_mention, with the names each
-  // could mean), unless one is a human, who comes first; an instance resolves when `known`
-  // (member id, instance id) says the fixtures hold it, else the whole text stays text;
-  // every occurrence is kept; the caps of 10 members and 50 occurrences.
+  // A member's earlier handles (§6.24): the caller's from me.json, an agent's from agents.json,
+  // another human's from people.json; what a rename in the fixture leaves behind.
+  function aliasesOf(id) {
+    if (!id) return [];
+    if (id === me().member.id) return me().member.aliases || [];
+    const agent = /^agt-/.test(id) ? profileOf(id) : null;
+    if (agent) return agent.aliases || [];
+    const person = ((fixtures()["people.json"] || { items: [] }).items).find((x) => x.id === id);
+    return (person && person.aliases) || [];
+  }
+  // The candidates resolved against `people` ({member_id, kind, handle, name, owner_id}), as the
+  // hub's `mentions.resolve` and `cross_chats._resolve` do: a short handle matches a member's
+  // handle or an earlier one, a global name an agent's handle or an earlier one after its owner's
+  // handle or an earlier one; an entry names the current handle and name. Several matches are
+  // refused (ambiguous_mention, with the names each could mean), unless exactly one is a human
+  // whose current handle it is, who comes first; an instance resolves when `known` (member id,
+  // instance id) says so, else that occurrence stays text; every occurrence is kept; the caps
+  // of 10 members and 50 occurrences.
   function resolveMentions(text, people, known, path) {
     const found = mentionCandidates(text);
-    const matches = (c) => people.filter((p) => (c.owner === null ? p.handle === c.handle : p.kind === "agent" && p.name === c.owner + "/" + c.handle));
+    const names = people.map((p) => [p.handle].concat(aliasesOf(p.member_id)).filter(Boolean));
+    const owners = people.map((p) => (p.kind === "agent" ? [String(p.name || "").split("/")[0]].concat(aliasesOf(p.owner_id)) : []));
+    const matches = (c) => people.filter((p, i) => names[i].includes(c.handle) && (c.owner === null || (p.kind === "agent" && owners[i].includes(c.owner))));
     const picked = {};
     const shared = {};
     found.forEach((c) => {
@@ -6161,7 +6175,7 @@ window.Maity = window.Maity || {};
       if (Object.keys(errors).length) fail(400, "invalid", "invalid fields", path, { fields: errors });
       const text = String(body.body);
       // §8.6 as the hub resolves a project text (resolveMentions); a chat's are not resolved here.
-      const people = members.map((mm) => ({ member_id: mm.id, kind: mm.kind, handle: mm.handle, name: mm.name }));
+      const people = members.map((mm) => ({ member_id: mm.id, kind: mm.kind, handle: mm.handle, name: mm.name, owner_id: mm.owner_id }));
       const mentions = body.type === "chat" ? [] : resolveMentions(text, people, instanceIn([members]), path);
       const log = eventsOf(m[1]);
       const seq = nextLogSeq(log);
