@@ -607,7 +607,7 @@ def parse(raw: dict[str, Any], path: Path) -> Config:
             table = repos_in.table(name)
             wrong = repourl.problem(name)
             if wrong:
-                problems.append(f"repositories.{name}: expected host/owner/name: {wrong}")
+                problems.append(f"repositories.{name}: expected host/<path>: {wrong}")
                 continue
             if table is None:
                 continue
@@ -670,7 +670,7 @@ _LIMITS = Limits(projects=(), repositories=())
 
 
 def normalise_repository(value: str) -> str:
-    """`host[:port]/owner/name` for a repository URL or config entry, as `maity.repourl` reads
+    """`host[:port]/<path>` for a repository URL or config entry, as `maity.repourl` reads
     it: https, ssh, the scp form `git@host:owner/name` or a bare `host/owner/name`; scheme and
     user dropped, the port kept, trailing `/` and `.git` stripped, host lowercased. Both the
     runner's `repositories` and the project's `repository.url` go through this, so
@@ -684,8 +684,10 @@ _URL_NOISE = re.compile(r"[\s#?\\%]")
 
 def repository_url_ok(url: str) -> bool:
     """A repository URL the runner may clone: https, or ssh with at most a user name, a host,
-    and `owner/name`; nothing a URL parser and git could read differently (`#`, `?`, `\\`,
-    percent escapes, whitespace) and no local or other transport (`file://`, `ext::`)."""
+    and a path of as many segments as the hub stores (`repourl.segments_ok`: `owner/name` on
+    github.com and bitbucket.org, 2 to 22 segments elsewhere, for GitLab's subgroups); nothing
+    a URL parser and git could read differently (`#`, `?`, `\\`, percent escapes, whitespace)
+    and no local or other transport (`file://`, `ext::`)."""
     if not url or _URL_NOISE.search(url):
         return False
     try:
@@ -698,7 +700,7 @@ def repository_url_ok(url: str) -> bool:
     if parts.username is not None and parts.scheme != "ssh":
         return False
     segments = [s for s in parts.path.split("/") if s]
-    return len(segments) == 2
+    return repourl.segments_ok(parts.hostname, len(segments))
 
 
 def repository_allowed(url: str, allowed: tuple[str, ...]) -> bool:
@@ -717,7 +719,10 @@ def _repositories(values: Any) -> str | None:
     bad = [(v, repourl.problem(v, wildcard=True)) for v in values]
     wrong = [f"{v!r} ({why})" for v, why in bad if why]
     if wrong:
-        return "expected host/owner/name or host/owner/* (no other wildcard): " + ", ".join(wrong)
+        return (
+            "expected host/owner/name or host/owner/*, or host/group/.../name or host/group/.../*"
+            " off github.com and bitbucket.org (no other wildcard): " + ", ".join(wrong)
+        )
     return None
 
 

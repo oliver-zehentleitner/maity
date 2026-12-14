@@ -21,9 +21,10 @@ from maity import clonecheck, ghpr, gitfacts, proc, repourl, textsafe
 from maity.redact import without_userinfo
 
 # What the runner writes for a Claude Code placement with a repository: the repository
-# (`host/owner/name`) and the runner's PATH, where gh is looked up at each call, one per line
-# (adapters.push_record). Empty or missing: no push through maity here. A record of the
-# runner's, in its directory for the agent (`clonecheck.runner_record`), never in the clone.
+# (`host/<path>`, `plain_repository`) and the runner's PATH, where gh is looked up at each
+# call, one per line (adapters.push_record). Empty or missing: no push through maity here. A
+# record of the runner's, in its directory for the agent (`clonecheck.runner_record`), never in
+# the clone.
 PUSH = "push"
 RECORD_MAX = ghpr.RECORD_MAX
 REMOTE = "origin"  # the one remote name taken; it stands for the recorded repository
@@ -111,9 +112,10 @@ def granted(root: Path, dot_git: int | None = None) -> tuple[str, str]:
 
 def plain_repository(value: str) -> bool:
     """Whether `value` is a repository the push record holds, for its writer
-    (`adapters.push_record`) and its reader alike: `host/owner/name` (`ghpr.REPOSITORY`, no
-    port) that is also a repository entry (`repourl.problem`: a host name, no `.` or `..`
-    owner or name)."""
+    (`adapters.push_record`) and its reader alike: `host/<path>` (`ghpr.REPOSITORY`, no port)
+    that is also a repository entry (`repourl.problem`: a host name, a path of as many
+    segments as the hub stores on that host, `owner/name` on github.com and bitbucket.org and
+    2 to 22 elsewhere, none of them `.`, `..` or `-`)."""
     return bool(ghpr.REPOSITORY.fullmatch(value)) and repourl.problem(value) is None
 
 
@@ -161,9 +163,10 @@ def check_lease(lease: str | None) -> None:
 
 
 def url_of(repository: str) -> str:
-    """The https URL of a recorded `host/owner/name`: no user, no port, no other transport."""
-    host, owner, name = repository.split("/")
-    return f"https://{host}/{owner}/{name}.git"
+    """The https URL of a recorded `host/<path>` (`plain_repository`, every segment of the
+    path kept): no user, no port, no other transport."""
+    host, _, path = repository.partition("/")
+    return f"https://{host}/{path}.git"
 
 
 def helper(gh: str) -> list[str]:

@@ -3532,6 +3532,57 @@ def test_https_and_ssh_repository_urls_pass(url: str) -> None:
     assert config.repository_allowed(url, ("github.com/oliver-zehentleitner/*",))
 
 
+@pytest.mark.parametrize(
+    ("url", "ok"),
+    [("https://gitlab.com/g/sub/n", True),
+     ("ssh://git@gitlab.example/g/sub/sub2/n.git", True),
+     ("https://gitlab.com/" + "/".join(f"g{i}" for i in range(1, 22)) + "/n", True),  # 22
+     ("https://gitlab.com/" + "/".join(f"g{i}" for i in range(1, 23)) + "/n", False),  # 23
+     ("https://gitlab.com/g", False),
+     ("https://github.com/o/sub/n", False),
+     ("https://GitHub.com/o/sub/n", False),
+     ("https://bitbucket.org/o/sub/n", False),
+     ("https://bitbucket.org/o/n", True)],
+)  # fmt: skip
+def test_the_clone_gate_takes_the_hubs_segment_count(url: str, ok: bool) -> None:
+    """2 to 22 path segments, exactly 2 on github.com and bitbucket.org, as the hub stores a
+    repository (repourl.segments_ok)."""
+    assert config.repository_url_ok(url) is ok
+
+
+def test_a_gitlab_subgroup_project_is_cloned_and_recorded(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The test bed of tsk-7rerkwkedrzp: `https://gitlab.example/g/sub/name` passes the clone
+    gate (not patched here), is cloned (git's `insteadOf` points it at a local repository),
+    recorded, and the next start reuses the clone, its origin read as the same repository."""
+    git = shutil.which("git")
+    assert git is not None
+    env = {"GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1", "HOME": str(tmp_path)}
+    origin = tmp_path / "origin"
+    subprocess.run([git, "init", "-q", "-b", "main", str(origin)], check=True, env=env)
+    subprocess.run(
+        [git, "-C", str(origin), "-c", "user.name=t", "-c", "user.email=t@e.invalid",
+         "commit", "-q", "--allow-empty", "-m", "init"],
+        check=True, env=env,
+    )  # fmt: skip
+    url = "https://gitlab.example/g/sub/name"
+    monkeypatch.setattr(workspace, "PROTOCOLS", ("https", "ssh", "file"))
+    monkeypatch.setenv("GIT_CONFIG_COUNT", "1")
+    monkeypatch.setenv("GIT_CONFIG_KEY_0", f"url.{origin}.insteadOf")
+    monkeypatch.setenv("GIT_CONFIG_VALUE_0", url)
+    cfg = load(tmp_path)
+    assert cfg.local is not None
+    place = workspace.locate(cfg.local.workspaces, "maity", "agent-3")
+    workspace.prepare(cfg, place, url, "agt-3", "plc-0003")
+    assert workspace.origin(place.path) == url
+    assert workspace.records(cfg.state_dir)[str(place.path)]["agent"] == "agt-3"
+    workspace.prepare(cfg, place, url + ".git", "agt-3", "plc-0003")  # the same repository
+    with pytest.raises(workspace.Refused) as moved:
+        workspace.prepare(cfg, place, "https://gitlab.example/g/other/name", "agt-3", "plc-0003")
+    assert moved.value.detail == "origin_mismatch"
+
+
 def test_a_bypass_url_is_refused_before_anything_runs(world: Any) -> None:
     sup, backend, reports, _, _ = world
     bad = "http://127.0.0.1:18777#@github.com/oliver-zehentleitner/maity"

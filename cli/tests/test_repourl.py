@@ -181,10 +181,10 @@ ENTRIES: list[tuple[str, str | None]] = [
     ("gitlab.example:2222/o/n", None),
     ("github.com/o", "found 1 path segment(s)"),
     ("git@github.com:group/sub/n", "found 3 path segment(s)"),
-    ("github.com/o/..", "'..' is no owner or name"),
-    ("github.com/./n", "'.' is no owner or name"),
-    ("github.com/o/n.atom", "do not end in `.git` or `.atom`"),
-    ("github.com/o/n.git.git", "do not end in `.git` or `.atom`"),
+    ("github.com/o/..", "'..' is no owner"),
+    ("github.com/./n", "'.' is no owner"),
+    ("github.com/o/n.atom", "end in `.git` or `.atom`"),
+    ("github.com/o/n.git.git", "end in `.git` or `.atom`"),
     ("github.com/o/n?x=1", "`?`"),
     ("github.com/o/n%2f", "`%`"),
     ("github.com/o/n+", "letters, digits, `.`, `_` and `-` only"),
@@ -209,7 +209,7 @@ ENTRIES: list[tuple[str, str | None]] = [
     ("file:///srv/team/project", "no host"),
     ("github.com/o/n//", "found 3 path segment(s)"),
     ("github.com//o/n", "found 3 path segment(s)"),
-    ("github.com/o/.git", "do not end in `.git` or `.atom`"),
+    ("github.com/o/.git", "end in `.git` or `.atom`"),
     ("https://a@b@github.com/o/n", "no host"),
 ]
 
@@ -227,6 +227,78 @@ def test_the_owner_wide_wildcard_only_for_the_whole_name() -> None:
     assert repourl.problem("git@github.com:o/*", wildcard=True) is None
     assert "only for the whole name" in (repourl.problem("github.com/o/n*", wildcard=True) or "")
     assert "letters, digits" in (repourl.problem("github.com/*/*", wildcard=True) or "")
+
+
+# The hub's own rule for a repository's path (hub/src/maity_hub/forge.py `TWO_SEGMENTS` and
+# `stored_repository_url`, hub/src/maity_hub/gitlab.py `PATH_SEGMENTS`): exactly two segments
+# on github.com and bitbucket.org, 2 to 22 on every other host.
+DEEP = "/".join(f"g{i}" for i in range(1, 22))  # 21 segments of groups
+SEGMENT_RULE: list[tuple[str, str | None]] = [
+    ("github.com/o/n", None),
+    ("bitbucket.org/o/n", None),
+    ("https://GitHub.com/o/sub/n", "expected owner/name after the host, found 3"),
+    ("bitbucket.org/o/sub/n", "expected owner/name after the host, found 3"),
+    ("https://BitBucket.ORG/o/sub/n.git", "expected owner/name after the host, found 3"),
+    ("gitlab.com/g/sub/n", None),
+    ("https://gitlab.com/g/sub/n.git", None),
+    ("git@gitlab.com:g/sub/n.git", None),
+    ("ssh://git@gitlab.example/g/sub/sub2/n", None),
+    ("example.org/a/b/c", None),
+    (f"gitlab.com/{DEEP}/n", None),  # 22 segments
+    (f"gitlab.com/{DEEP}/g22/n", "expected 2 to 22 path segments after the host"),  # 23
+    (f"gitlab.com/{DEEP}/g22/n", "found 23"),
+    ("gitlab.com/g", "expected 2 to 22 path segments after the host"),
+    ("gitlab.com/g/-/n", "'-' is no owner, group or name"),
+    ("gitlab.com/g/n/-", "'-' is no owner, group or name"),
+    ("gitlab.com/g//n", "an empty path segment"),
+    ("gitlab.com/g/./n", "'.' is no owner"),
+    ("gitlab.com/g/../n", "'..' is no owner"),
+    ("gitlab.com/g.git/sub/n", "end in `.git` or `.atom`"),
+    ("gitlab.com/g/sub.atom/n", "end in `.git` or `.atom`"),
+    ("gitlab.com/g/s+b/n", "letters, digits, `.`, `_` and `-` only"),
+    ("gitlab.com/g/sub/*", "no wildcard here"),
+    ("gitlab.com/g/n/tree/main/x", None),  # 5 segments: the hub stores it as a project too
+]
+
+
+@pytest.mark.parametrize(("entry", "refused"), SEGMENT_RULE)
+def test_the_path_takes_the_hubs_segment_rule(entry: str, refused: str | None) -> None:
+    wrong = repourl.problem(entry)
+    assert (wrong is None) if refused is None else (wrong is not None and refused in wrong), wrong
+
+
+def test_the_segment_count_is_the_hubs() -> None:
+    assert repourl.TWO_SEGMENTS == frozenset({"github.com", "bitbucket.org"})
+    assert repourl.PATH_SEGMENTS == (2, 22)
+    for host in ("github.com", "bitbucket.org"):
+        assert [n for n in range(30) if repourl.segments_ok(host, n)] == [2]
+    for host in ("gitlab.com", "gitlab.example", "example.org", "github.example"):
+        assert [n for n in range(30) if repourl.segments_ok(host, n)] == list(range(2, 23))
+
+
+def test_the_wildcard_is_the_whole_last_segment_of_a_group_path() -> None:
+    assert repourl.problem("gitlab.com/g/sub/*", wildcard=True) is None
+    assert repourl.problem("https://gitlab.com/g/sub/*", wildcard=True) is None
+    assert repourl.problem("gitlab.com/g/*", wildcard=True) is None
+    # `*` counts as a segment: 22 with it pass, 23 do not.
+    assert repourl.problem(f"gitlab.com/{DEEP}/*", wildcard=True) is None
+    assert "found 23" in (repourl.problem(f"gitlab.com/{DEEP}/g22/*", wildcard=True) or "")
+    assert "only for the whole name" in (repourl.problem("gitlab.com/g/*/n", wildcard=True) or "")
+    assert "letters, digits" in (repourl.problem("gitlab.com/*/sub/*", wildcard=True) or "")
+    assert "only for the whole name" in (repourl.problem("gitlab.com/g/sub*", wildcard=True) or "")
+    assert "letters, digits" in (repourl.problem("gitlab.com/*/*", wildcard=True) or "")
+    assert "'-' is no owner" in (repourl.problem("gitlab.com/g/-/*", wildcard=True) or "")
+    # github.com keeps owner/*: a deeper wildcard is a path of three segments there.
+    assert "found 3" in (repourl.problem("github.com/o/sub/*", wildcard=True) or "")
+    assert "found 1" in (repourl.problem("gitlab.com/*", wildcard=True) or "")
+
+
+def test_a_numeric_first_segment_in_the_scp_form_stays_a_port() -> None:
+    """As before: in a configuration entry, digits after the colon followed by two segments
+    or more are a port (docs/runners.md tells operators to write GitLab entries as https)."""
+    assert repourl.normalise("gitlab.example:2222/g/sub/n") == "gitlab.example:2222/g/sub/n"
+    assert repourl.problem("gitlab.example:2222/g/sub/n") is None
+    assert repourl.normalise("https://gitlab.example/2222/sub/n") == "gitlab.example/2222/sub/n"
 
 
 def test_the_join_check_keeps_the_port(clone: Path) -> None:

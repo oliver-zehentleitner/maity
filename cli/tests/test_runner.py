@@ -246,14 +246,16 @@ def test_a_port_is_another_repository() -> None:
 def test_a_malformed_entry_is_refused_with_what_is_wrong() -> None:
     (found,) = _problems('["github.com/o", "github.com/o/n"]')
     assert found == (
-        "limits.repositories: expected host/owner/name or host/owner/* (no other wildcard): "
+        "limits.repositories: expected host/owner/name or host/owner/*, or host/group/.../name"
+        " or host/group/.../* off github.com and bitbucket.org (no other wildcard): "
         "'github.com/o' (expected owner/name after the host, found 1 path segment(s))"
     )
     (found,) = _problems('["github.com/o/n"]', '\n[repositories."github.com/o/*"]\n')
-    assert found == "repositories.github.com/o/*: expected host/owner/name: no wildcard here"
+    assert found == "repositories.github.com/o/*: expected host/<path>: no wildcard here"
     (found,) = _problems('["github.com/o/n"]', '\n[repositories."github.com/o/.."]\n')
     assert (
-        found == "repositories.github.com/o/..: expected host/owner/name: '..' is no owner or name"
+        found
+        == "repositories.github.com/o/..: expected host/<path>: '..' is no owner, group or name"
     )
 
 
@@ -271,6 +273,37 @@ def test_repositories_are_normalised_and_matched_alike() -> None:
     owner = ("github.com/oliver-zehentleitner/*",)
     assert config.repository_allowed("https://GITHUB.com/oliver-zehentleitner/other/", owner)
     assert not config.repository_allowed("https://github.com/someone/other", owner)
+
+
+def test_a_gitlab_subgroup_project_is_an_entry_and_a_grant() -> None:
+    cfg = _parse(
+        '["https://gitlab.com/g/sub/n.git", "gitlab.example/g/sub/*", "github.com/o/n"]',
+        '\n[repositories."gitlab.com/g/sub/n"]\nallow = ["make test"]\n',
+    )
+    assert cfg.limits.repositories == (
+        "gitlab.com/g/sub/n",
+        "gitlab.example/g/sub/*",
+        "github.com/o/n",
+    )
+    assert list(cfg.repositories) == ["gitlab.com/g/sub/n"]
+    allowed = cfg.limits.repositories
+    assert config.repository_allowed("https://gitlab.com/g/sub/n", allowed)
+    assert config.repository_allowed("ssh://git@gitlab.com/g/sub/n.git", allowed)
+    assert not config.repository_allowed("https://gitlab.com/g/sub/other", allowed)
+    # `g/sub/*` takes the projects directly in g/sub, not those deeper nor those in g.
+    assert config.repository_allowed("https://gitlab.example/g/sub/x", allowed)
+    assert not config.repository_allowed("https://gitlab.example/g/sub/deeper/x", allowed)
+    assert not config.repository_allowed("https://gitlab.example/g/x", allowed)
+
+
+@pytest.mark.parametrize(
+    "entry",
+    ["github.com/o/sub/n", "bitbucket.org/o/sub/n", "github.com/o/sub/*", "gitlab.com/g",
+     "gitlab.com/g/-/n", "gitlab.com/g/*/n", "gitlab.com/" + "/".join(["g"] * 23)],
+)  # fmt: skip
+def test_a_path_the_hub_does_not_store_is_no_entry(entry: str) -> None:
+    found = problems(minimal().replace("github.com/oliver-zehentleitner/maity", entry))
+    assert any(p.startswith("limits.repositories:") for p in found), found
 
 
 @pytest.mark.parametrize(
