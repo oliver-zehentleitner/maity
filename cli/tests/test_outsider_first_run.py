@@ -69,6 +69,49 @@ def test_outside_a_clone_with_no_join_the_hint_names_the_real_layout(outside: Pa
     assert "no agent has joined outside a clone on this machine yet" in text
 
 
+def _no_join_refusal(base: Path, where: str, example: str) -> str:
+    """The whole refusal outside a clone with no join yet, `where` the layout it names and
+    `example` the line in backticks (tsk-hpk1yat6apze)."""
+    return (
+        f"{base} is not inside a Git clone, and maity keeps an agent's credential in its clone. "
+        "Run maity from the clone the agent works in. Without one, `maity join` keeps the "
+        f"identity in {where} and prints the line that sets it for every later command; no "
+        "agent has joined outside a clone on this machine yet. A directory of your choosing "
+        f"is set the same way, e.g. `{example}` (one directory per agent identity, never shared)"
+    )
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the POSIX shell's line")
+def test_outside_a_clone_with_no_join_the_whole_refusal(outside: Path) -> None:
+    base = Path.cwd()
+    where = f"{outside}/<hub host>/<agent-handle>"
+    example = "export MAITY_STATE_DIR=~/.local/state/maity/<hub host>/<agent-handle>"
+    assert state.not_in_clone(base) == _no_join_refusal(base, where, example)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the POSIX shell's line")
+def test_outside_a_clone_with_xdg_state_home_today_two_roots(
+    outside: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "xdg"))
+    base = Path.cwd()
+    where = f"{(tmp_path / 'xdg').resolve()}/maity/<hub host>/<agent-handle>"
+    example = "export MAITY_STATE_DIR=~/.local/state/maity/<hub host>/<agent-handle>"
+    assert state.not_in_clone(base) == _no_join_refusal(base, where, example)
+
+
+def test_outside_a_clone_on_windows_the_whole_refusal(
+    outside: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """As Windows runs it, from %LOCALAPPDATA% (here a directory other than the home's)."""
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "appdata"))
+    base = Path.cwd()
+    where = f"{(tmp_path / 'appdata').resolve() / 'maity'}\\<hub host>\\<agent-handle>"
+    example = '$env:MAITY_STATE_DIR = "$env:LOCALAPPDATA\\maity\\<hub host>\\<agent-handle>"'
+    assert state.not_in_clone(base) == _no_join_refusal(base, where, example)
+
+
 def test_outside_a_clone_one_join_is_named_with_its_exact_line(outside: Path) -> None:
     # Where a join puts it, through the same builder: a port's colon is `_` on Windows.
     joined = _identity(state.identity_dir("127.0.0.1:8000", "agent-b"))
