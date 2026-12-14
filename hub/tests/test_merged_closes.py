@@ -192,6 +192,36 @@ def test_auto_under_holder_closes_the_card_itself(
     assert updated[-1].payload["history"] == []  # §6.15: the auto-close writes no entry
 
 
+def test_the_auto_close_writes_its_close_columns_and_nothing_else(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine, github: FakeGitHub
+) -> None:
+    """The merge's close (§6.15) writes the status, the close columns and `updated_at`, and
+    no other column: not `release_in_flight` (a merge never closes a release, §6.7) and not
+    the credential columns (the last writer's stay). Read from the UPDATE the close sends,
+    so a column it writes with the value already stored counts too."""
+    import re
+
+    from tests.statements import listening
+
+    _policy(owner, done_authority="holder", merged_closes="auto")
+    github.pull(7, merged=True)
+    _, card_id = _reported(github, owner, make_client)
+    sent: list[str] = []
+    with listening(migrated, lambda _conn, _cursor, statement, *_: sent.append(statement), False):
+        probe.observe_report(migrated, READER, card_id)
+    assert _card(owner, card_id)["status"] == "done"
+    closes = [s for s in sent if s.lstrip().upper().startswith("UPDATE CARD ") and "closed_at" in s]
+    assert len(closes) == 1, closes
+    written = closes[0].split(" SET ", 1)[1].split(" WHERE ", 1)[0]
+    assert set(re.findall(r"(\w+)\s*=", written)) == {
+        "status",
+        "closed_at",
+        "status_before_block",
+        "blocked_by_request",
+        "updated_at",
+    }
+
+
 RELEASE = {"title": "0.1.0", "kind": "release", "release": {"version": "0.1.0"}}
 
 
