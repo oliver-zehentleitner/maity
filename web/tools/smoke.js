@@ -7399,6 +7399,17 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   expect(text(raSection().querySelector(".restricted-errors")) === "Agent C (@agent-c), agent of Maintainer (@maintainer): This agent's owner is no member of the project, or a guest.",
     "restricted: the hub's refusal named at its member " + text(raSection().querySelector(".restricted-errors")));
   win.Maity.api.patch = raPatch;
+  // An id in the address is looked up only among the board's cards (tsk-4t267a0r0272): an id that names no card
+  // opens no panel, and the board says the card could not be opened.
+  {
+    for (const wanted of ["constructor", "__proto__", "toString", "hasOwnProperty"]) {
+      await go("#/maintainer/maity/board"); await go("#/maintainer/maity/tasks/" + wanted); for (let k = 0; k < 8; k++) await tick();
+      expect(!main.querySelector("aside.card-panel") && text(main).includes("Card " + wanted + " could not be opened"),
+        "board: the address names " + wanted + ", which is no card: no panel, said as not opened " + text(main.querySelector(".wanted-note") || main).slice(0, 120));
+    }
+    await go("#/maintainer/maity/tasks/tsk-0004"); for (let k = 0; k < 8; k++) await tick();
+    expect(main.querySelector("aside.card-panel") && text(main.querySelector("aside.card-panel")).includes("tsk-0004"), "board: a card the board holds still opens from the address");
+  }
   // The box on a card: read when the card opens, plain text, a refused text kept, a conflict, a clear.
   await go("#/maintainer/maity/tasks/tsk-0004"); for (let k = 0; k < 8; k++) await tick();
   const raBox = () => main.querySelector("section.card-restricted");
@@ -12321,6 +12332,21 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   quoteBtn.click(); await tick();
   expect(byId("chat-text").value.startsWith("> Agent A:\n> Endpoints for join, tasks and requests are drafted.\n> Messages and presence follow this afternoon.\n\n"),
     "chat: Quote puts the message into the composer as a quote");
+  // Quote puts every kind of line break behind "> ", not only the line feed (tsk-4t267a0r0272): CR, CR LF, LF, U+2028 and
+  // U+2029 each end a quoted line, and the sender's name is one line. One helper serves a direct, a group and the
+  // cross-project chat, so one pin is enough for the three.
+  {
+    const qNames = { "agt-a": "Agent A", "agt-n": "Agent\r\nN\u2028X" };
+    const qCtx = { nameOf: (id) => qNames[id] };
+    const quoteOf = (from, body) => win.Maity.chatParts.quoteOf(qCtx, { from, body });
+    expect(quoteOf("agt-a", "one\rtwo\r\nthree\nfour\u2028five\u2029six") === "> Agent A:\n> one\n> two\n> three\n> four\n> five\n> six\n\n",
+      "quote: a lone CR, CR LF, LF, U+2028 and U+2029 each start a new quoted line " + JSON.stringify(quoteOf("agt-a", "one\rtwo\r\nthree\nfour\u2028five\u2029six")));
+    expect(quoteOf("agt-a", "a\r\rb\n\nc") === "> Agent A:\n> a\n> \n> b\n> \n> c\n\n" && quoteOf("agt-a", "x\r\n") === "> Agent A:\n> x\n> \n\n",
+      "quote: empty lines between and after keep their prefix, a CR LF is one break and not two");
+    expect(quoteOf("agt-a", "p\u000bq\u000cr\u0085s") === "> Agent A:\n> p\n> q\n> r\n> s\n\n", "quote: VT, FF and NEL end a quoted line too");
+    expect(quoteOf("agt-n", "hi") === "> Agent N X:\n> hi\n\n" && quoteOf("agt-a", null) === "> Agent A:\n> \n\n",
+      "quote: a name with line breaks is one line, a removed body quotes as one empty line");
+  }
   expect(win.Maity.newVersion.unsentInput(), "chat: a quoted draft is input a reload would lose");
   byId("chat-text").value = "   "; byId("chat-text").dispatch("input");
   expect(!win.Maity.newVersion.unsentInput(), "chat: a draft of blanks alone is no input");
@@ -14452,6 +14478,17 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     expect(fgBox() && text(fgBox()).includes("That installation belongs to another GitHub account") && win.location.hash === "#/settings/forge"
       && text(main).includes("Your account") && text(main.querySelector("nav.security-tabs").querySelectorAll("a").find((a) => a.getAttribute("aria-current") === "page")) === "Forge access",
       "forge: /settings/forge is Security's Forge access; the hub's ?error= said in words, then dropped from the address");
+    // The reason in the address is said only if the page has words for it (tsk-4t267a0r0272): any other ?error= gets a
+    // general sentence.
+    {
+      const fgOwn = "<b>Call +1 555 0100</b> or visit https://evil.example/pay";
+      await go("#/settings/forge?error=" + encodeURIComponent(fgOwn)); for (let k = 0; k < 6; k++) await tick();
+      const fgOdd = main.querySelector("section.forge-access");
+      expect(fgOdd && !text(fgOdd).includes("evil.example") && !text(fgOdd).includes("Call +1") && !text(main).includes("evil.example")
+        && text(fgOdd).includes("GitHub sent you back with a reason this page does not know") && win.location.hash === "#/settings/forge",
+        "forge: a ?error= the page does not know is not shown, a general sentence stands there, the address is cleaned " + (fgOdd ? text(fgOdd).slice(0, 160) : "no section"));
+      await go("#/settings/forge?error=installation_not_yours"); for (let k = 0; k < 6; k++) await tick();
+    }
     expect(text(fgBox()).includes("@maintainer") && text(fgBox()).includes("active") && text(fgBox()).includes("2 repositories it covers")
       && text(fgBox()).includes("maintainer/sample") && text(fgBox()).includes("No token is stored.") && !text(fgBox()).includes("ghp_"),
       "forge: the linked installation with its status and repositories; no token stored");
@@ -23255,6 +23292,40 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     && !text(dgOpen).includes("Meanwhile") && text(dgOpen).includes("agent-c (k3pa) in maintainer/maity"),
     "not listening: the digest is Maity's, lists the instances, links to one's agents, and has no Meanwhile line though the hub sets while_open wait");
   win.Maity.api.getAll = dgAll; win.Maity.api.get = dgGet;
+  // The label of a request the hub filed itself is a badge of its own, not the word alone (tsk-4t267a0r0272); a
+  // member's display name stays plain text and carries no badge.
+  {
+    const hbAll = win.Maity.api.getAll, hbGet = win.Maity.api.get;
+    const hbBase = { class: "info", summary: "A line.", tried: null, options: [{ id: "seen", label: "Seen" }], replies: [{ id: "seen", label: "Seen" }], priority: "normal",
+      to: "human:hum-maintainer", on_behalf_of: null, task_id: null, task: null, while_open: "wait", needs_in_session: null, ktw_ref: null,
+      personal: true, status: "open", answer: null, created_at: "2026-10-29T15:00:00Z", answered_at: null, project: null, org: null };
+    const hbHub = Object.assign({}, hbBase, { id: "req-hb01", title: "The hub says hello", asked_by: null, filed_by: "hub" });
+    const hbMember = Object.assign({}, hbBase, { id: "req-hb02", title: "A member says hello", filed_by: "agent",
+      asked_by: { member_id: "agt-member", display_name: "Maity, on its own", trust: "member", role: "coder", session_id: null } });
+    const hbPlain = Object.assign({}, hbMember, { id: "req-hb03", title: "A member named Maity says hello",
+      asked_by: { member_id: "agt-plain", display_name: "Maity", trust: "member", role: "coder", session_id: null } });
+    win.Maity.api.getAll = (p) => (p === "/requests" ? hbAll(p).then((r) => Object.assign({}, r, { items: [hbHub, hbMember, hbPlain].concat(r.items) })) : hbAll(p));
+    win.Maity.api.get = (p) => (/^\/requests\/req-hb0[123]$/.test(p) ? Promise.resolve([hbHub, hbMember, hbPlain].find((x) => p.endsWith(x.id))) : hbGet(p));
+    await go("#/maintainer/maity/inbox"); await go("#/all"); for (let k = 0; k < 6; k++) await tick();
+    // One entry is open at a time: each is opened, then read.
+    const hbEntry = (id) => main.querySelectorAll("li.entry").find((li) => li.getAttribute("data-request") === id);
+    const hbOpen = async (id) => {
+      const li = hbEntry(id);
+      if (li && !li.classList.contains("current")) { li.querySelector("button.entry-head").click(); for (let k = 0; k < 4; k++) await tick(); }
+      return hbEntry(id);
+    };
+    const badges = (li) => li.querySelectorAll(".badge.by-hub");
+    const hbHubLi = await hbOpen("req-hb01");
+    expect(hbHubLi && badges(hbHubLi).length === 2 && badges(hbHubLi).every((b) => b.getAttribute("aria-label") === "Maity, on its own")
+      && text(hbHubLi.querySelector(".entry-head")).includes("Maity"),
+      "inbox: a request the hub filed carries the hub badge in its row and in its facts, named Maity, on its own " + (hbHubLi ? badges(hbHubLi).length : "none"));
+    const hbMemberLi = await hbOpen("req-hb02");
+    const hbPlainLi = await hbOpen("req-hb03");
+    expect(hbMemberLi && !badges(hbMemberLi).length && text(hbMemberLi.querySelector(".entry-head")).includes("Maity, on its own")
+      && hbPlainLi && !badges(hbPlainLi).length && text(hbPlainLi.querySelector(".entry-head")).includes("Maity"),
+      "inbox: a member named Maity, or Maity, on its own, reads the same as text and carries no hub badge");
+    win.Maity.api.getAll = hbAll; win.Maity.api.get = hbGet;
+  }
 
   // Sessions (docs/api.md §2.6.5, §2.6.7): where one is signed in, This was me, End, a held address change.
   await go("#/account/security/sessions"); for (let k = 0; k < 6; k++) await tick();

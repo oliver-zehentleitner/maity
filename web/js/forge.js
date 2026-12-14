@@ -92,10 +92,11 @@ window.Maity = window.Maity || {};
     const box = h("section", { class: "forge-access", "aria-labelledby": "forge-heading" },
       heading, h("p", { class: "muted" }, M.t("forge.intro")), status.el, ask, body);
     // Back from the forge (§11.4): the reason in words, then the address
-    // without it; dropping the query draws the page again, which says it.
+    // without it; dropping the query draws the page again, which says it. A reason the page has no
+    // words for gets a general sentence of the page's own (tsk-4t267a0r0272).
     const where = M.route.current();
     const back = where.query.get("error");
-    let note = carried || (back ? { error: Object.hasOwn(BACK, back) ? BACK[back]() : back } : null);
+    let note = carried || (back ? { error: Object.hasOwn(BACK, back) ? BACK[back]() : M.t("forge.back.unknown") } : null);
     carried = null;
     if ((where.path === "/settings/forge" || where.path === "/account/security/forge") && back) { carried = note; M.route.go(where.path, { replace: true }); }
 

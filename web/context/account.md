@@ -421,7 +421,8 @@ hub it never read the answer at all, and the fixture's flat answer hid it.
 A token is never shown, only that one is set, its login and its status.
 `/settings/forge`, the path the hub's setup redirect lands on, shows
 that same tab at its own address. Its `?error=<reason>` is said
-in words and dropped from the address. A project's settings say which
+in words and dropped from the address; a reason the page has no words for gets a general
+sentence of its own. A project's settings say which
 grant reads its repository (`probe_via` in words) and whether the
 namespace owner confirmed it, with **Confirm this repository for my
 grants** for the namespace owner (for an organisation's project any of
@@ -440,6 +441,8 @@ so the confirmation stands next to the grant it unlocks.
 - Redirecting `/settings/forge` to `/account/forge`: the contract names
   `/settings/forge` (§16.11), and a redirect would add a hop to the
   setup's return.
+- Showing an unknown `?error=` as the address carries it (the first version): the page would say text it has no
+  words for; now it says a general sentence in its own words (tsk-4t267a0r0272).
 - Showing the probe's `details.reason` on the settings: it comes from a
   failed read, not from the project view, and the view's `probe_via`
   with the confirmation already says what is missing.

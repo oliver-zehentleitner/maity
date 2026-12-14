@@ -1034,6 +1034,29 @@ The mark left to the next leave or drop after the chooser went, also as
 the first version had it: the form went on inviting a drop the page no
 longer takes.
 
+## Quote puts every kind of line break behind "> ", one helper for every chat
+
+**Id:** 71515e0b-ed21-4453-8b12-a08e75a586e6
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-4t267a0r0272, 2026-12-14; web/js/chat-parts.js; web/tools/smoke.js ("quote:" pins)
+**Revisit when:** the composer or the Markdown renderer changes which characters end a line, or a message body is normalised where it is stored
+
+Quote (a direct, a group and the cross-project chat all call `M.chatParts.quoteOf`) splits the body on CR LF,
+a lone CR, LF, VT, FF, NEL, U+2028 and U+2029, and puts "> " before each part. The sender's name, which may
+carry the same characters, is folded to one line first, as it was.
+
+**Reason:** a quote should keep every line of the quoted message inside it, whichever character ends that line.
+The other breaks (the Unicode line and paragraph separators, VT, FF, NEL) are listed because the card asks for every
+kind, so a later renderer or a mail reads them as breaks too.
+
+**Rejected alternatives:**
+- Splitting on `/\r?\n/`: covers CR LF and LF only, not the other kinds of line break.
+- Normalising line breaks where messages are stored or sent: the hub keeps a message as written, and the fix
+  belongs where the quote is made, for bodies already stored.
+- A copy of the rule in each chat: there are three callers of one helper; one split cannot drift.
+
 ## One conversation pane serves a direct and a group chat; where the two differed, one way was chosen for both
 
 **Id:** 443e77ef-17c6-4b1e-9072-56341ba3476b

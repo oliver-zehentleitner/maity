@@ -1454,6 +1454,7 @@ window.MAITY_I18N["en"] = {
   "forge.back.link_state": "The link expired or was started in another session; start it again.",
   "forge.back.not_organisation_admin": "GitHub does not report you as an owner of that organisation; only one of its owners links its installation.",
   "forge.back.organisation_installation": "That installation is on a kind of GitHub account that cannot be linked; install the App on your own account or on an organisation you own.",
+  "forge.back.unknown": "GitHub sent you back with a reason this page does not know. Start the link again; if this keeps happening, ask the operator.",
   "forge.checked": "checked {at}",
   "forge.confirm": "Confirm this repository for my grants",
   "forge.confirm.busy": "Confirming the repository",
