@@ -3755,3 +3755,41 @@ does not.
 another 8-bit encoding is read as UTF-8, so an invisible character written in that
 encoding's own bytes is not seen; an allowlisted file may hold more of its listed
 characters.
+
+## Dependabot: action updates once a month in one grouped pull request; no pip version updates, only security updates
+
+**Id:** 21b58c4f-fa1b-4404-96d3-3beb79071086
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** the team lead's chosen variant for card tsk-vg3v6am802q5, point 3, 2026-12-14; `.github/dependabot.yml`
+**Revisit when:** the grouped action pull request sits unreviewed past the next month, a lock moves to `uv.lock`, or the repository setting for security updates is decided
+
+`.github/dependabot.yml` has two entries. `github-actions` on `/` (which reads
+`.github/workflows/`) runs monthly, with every update in one group and at most one
+pull request open. `pip` names the four directories that hold the hashed locks
+(`hub/requirements`, `cli/requirements`, `tools/requirements`,
+`web/requirements`) with `open-pull-requests-limit: 0`: no version-update pull
+requests. Only Dependabot security updates are left for those locks. They are a
+repository setting, not part of the file, and the lead raises that setting with
+the owner. The ecosystem is `pip`, not `uv`: the locks are requirements files
+written by `uv pip compile` through each package's `make lock`, and the
+repository has no `uv.lock`.
+
+**Reason:** the card asks for advisories against the pinned action SHAs and the
+locked packages to show up. The cost to keep down is review time, because every
+pull request needs approvals on its exact head. One grouped action pull request a
+month adds one item to the queue. The pip locks already move through `make lock`
+and the lock checks, and pip-audit in the audit workflow already flags advisories,
+so routine version bumps from a bot would only add pull requests for the review
+queue.
+
+**Rejected alternatives** (inferred, none written on the card):
+- A pull request per action, or weekly: more pull requests in the queue for the
+  same updates.
+- pip version updates on: a pull request per locked package, each one also
+  needing the lock checks' `make lock` agreement.
+
+**Known gap:** `/` does not read the composite actions in `.github/actions/`. They
+use no outside action today; one that does needs `/.github/actions/*` added to the
+entry.

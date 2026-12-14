@@ -1,0 +1,34 @@
+# Dependency updates for the pinned action SHAs and the hashed pip locks.
+#
+# github-actions: once a month, every action update in one pull request, at
+# most one open at a time, so the review queue gets one small pull request a
+# month instead of one per action. Directory "/" reads .github/workflows/; the
+# composite actions in .github/actions/ use no outside action today (one that
+# does needs "/.github/actions/*" added here).
+#
+# pip: version-update pull requests are off (open-pull-requests-limit: 0); the
+# locks change through each package's `make lock`, and the audit workflow runs
+# pip-audit over them. What stays is Dependabot security updates, which are a
+# repository setting, not this file: they open a pull request only for a
+# locked package with a published advisory, once the setting is on.
+version: 2
+updates:
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "monthly"
+    open-pull-requests-limit: 1
+    groups:
+      actions:
+        patterns:
+          - "*"
+
+  - package-ecosystem: "pip"
+    directories:
+      - "/hub/requirements"
+      - "/cli/requirements"
+      - "/tools/requirements"
+      - "/web/requirements"
+    schedule:
+      interval: "monthly"
+    open-pull-requests-limit: 0
