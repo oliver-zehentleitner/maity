@@ -119,6 +119,15 @@ def test_the_state_dir_line_fits_the_shell(monkeypatch: pytest.MonkeyPatch) -> N
     assert state.state_dir_line(Path("o'b")) == "$env:MAITY_STATE_DIR = 'o''b'"
 
 
+def test_the_powershell_line_doubles_every_single_quote(monkeypatch: pytest.MonkeyPatch) -> None:
+    """PowerShell ends a single-quoted string at the typographic single quotes too (U+2018,
+    U+2019, U+201A, U+201B), so each is doubled like the ASCII one (tsk-hpk1yat6apze)."""
+    monkeypatch.setattr(sys, "platform", "win32")
+    name = "O'Brien ‘a’ ‚b‛"
+    doubled = "O''Brien ‘‘a’’ ‚‚b‛‛"
+    assert state.state_dir_line(Path(name)) == f"$env:MAITY_STATE_DIR = '{doubled}'"
+
+
 def test_the_runner_refuses_on_windows(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

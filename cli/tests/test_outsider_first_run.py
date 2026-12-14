@@ -112,6 +112,22 @@ def test_outside_a_clone_on_windows_the_whole_refusal(
     assert state.not_in_clone(base) == _no_join_refusal(base, where, example)
 
 
+def test_outside_a_clone_on_windows_the_example_doubles_every_single_quote(
+    outside: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A state home whose path holds a space, an ASCII apostrophe and each typographic single
+    quote: the layout names it as it is, the PowerShell line doubles each quote."""
+    monkeypatch.setattr(sys, "platform", "win32")
+    name = "O'Brien ‘a’ ‚b‛"
+    doubled = "O''Brien ‘‘a’’ ‚‚b‛‛"
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / name))
+    base = Path.cwd()
+    layout = ("maity", "<hub host>", "<agent-handle>")
+    where = str(tmp_path.resolve().joinpath(name, *layout))
+    example = f"$env:MAITY_STATE_DIR = '{tmp_path.resolve().joinpath(doubled, *layout)}'"
+    assert state.not_in_clone(base) == _no_join_refusal(base, where, example)
+
+
 def test_outside_a_clone_one_join_is_named_with_its_exact_line(outside: Path) -> None:
     # Where a join puts it, through the same builder: a port's colon is `_` on Windows.
     joined = _identity(state.identity_dir("127.0.0.1:8000", "agent-b"))
