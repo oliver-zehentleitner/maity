@@ -5607,8 +5607,8 @@ spelling nobody listed (`${X@P}`, `$'…'`) falls outside it.
 Four rules hold a sandboxed Claude Code session to the hook of 63492c65:
 
 - **Settings that switch hooks off refuse the start.** Before every
-  sandboxed Claude Code start (supervisor `_refusal`) and in `maity
-  runner check`, the runner reads the managed settings (Linux
+  sandboxed Claude Code start (supervisor `_refusal`) and in
+  `maity-runner check`, the runner reads the managed settings (Linux
   `/etc/claude-code/managed-settings.json` and each `*.json` in
   `managed-settings.d/` beside it, macOS under `/Library/Application
   Support/ClaudeCode/`; on an ssh host the Linux paths, read there) and
@@ -8853,8 +8853,8 @@ Codex, agy and opencode are not refused: Codex hides the whole root, and
 the other two get no such deny.
 
 **gc lists as the agents' user.** In the `agent_user` layout the holder
-is the agents' user's 0700 directory, closed to the runner, so `maity
-runner gc --scratch` lists both layouts through the agents' side
+is the agents' user's 0700 directory, closed to the runner, so
+`maity-runner gc --scratch` lists both layouts through the agents' side
 (`AsUser.entries`, a fixed depth, links listed and never gone into), with
 the same name checks (review A2045, P2); a link it skips is named in one line,
 nothing behind it listed (A2055). A former-layout host's close asks only
@@ -9481,8 +9481,8 @@ the hub's state stays, and the next start reports `set_aside` again at
 the new epoch (revoking nothing more) and retries the rename, also when
 the harness was switched back to the clone's layout, since its
 credential and epoch are spent. The report names `detail:
-workspace_set_aside`, the log the old and the new path, and `maity
-runner status` the set-aside clone with its unsaved count. That count's
+workspace_set_aside`, the log the old and the new path, and
+`maity-runner status` the set-aside clone with its unsaved count. That count's
 git runs as `gc`'s does (`not_inspectable` first, then `SAFE_GIT` and
 no system or global configuration): no `core.hooksPath`,
 `core.fsmonitor` or `include` from the clone, since a set-aside clone is
