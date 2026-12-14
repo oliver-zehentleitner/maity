@@ -54,17 +54,18 @@ def _target_user(cfg: config.Config) -> str | None:
     return targets.local(cfg, {}, backend=backend).as_user.user
 
 
-def _commands_user(cfg: config.Config) -> str | None:
+def _local_user(cfg: config.Config) -> str | None:
     assert cfg.local is not None
-    return commands._local_agents_user(cfg.local).user
+    return cfg.local.as_user().user
 
 
-# Each reader of the agents' user: the user its AsUser names.
+# Each reader of the agents' user: the user its AsUser names. Local.as_user is the one rule;
+# Config.as_user (the supervisor, serve, check, the operator's commands) and the local target
+# take it from there.
 READERS: dict[str, Callable[[config.Config], str | None]] = {
-    "supervisor": lambda cfg: supervisor.agents_user(cfg).user,
-    "operate": lambda cfg: operate._as_user(cfg).user,
+    "local": _local_user,
+    "config": lambda cfg: cfg.as_user().user,
     "targets": _target_user,
-    "commands": _commands_user,
 }
 
 LAYOUTS: list[tuple[str, str | None, str | None]] = [
@@ -84,16 +85,13 @@ def test_every_reader_names_the_agents_user_of_the_layout(
 
 
 # The agent_user layout with an empty user, which config.parse refuses, so only a Local built
-# in code has it. The readers do not all answer it alike: "" (sudo would get no user, but
-# AsUser("") is direct all the same) or None.
-EMPTY_USER = {"supervisor": "", "operate": "", "targets": "", "commands": None}
-
-
+# in code has it: the runner's own user, as `check` read it before, where the supervisor and
+# the operator's commands named an empty user (AsUser(""), which ran directly all the same).
 @pytest.mark.parametrize("reader", sorted(READERS))
 def test_the_agent_user_layout_with_an_empty_user(tmp_path: Path, reader: str) -> None:
     answer = READERS[reader](_cfg(tmp_path, "agent_user", ""))
-    assert answer == EMPTY_USER[reader]
-    assert asuser.AsUser(answer).direct  # either way: the runner's own user, no sudo
+    assert answer is None
+    assert asuser.AsUser(answer).direct
 
 
 def test_a_configuration_file_cannot_name_the_agent_user_layout_without_a_user(
@@ -114,8 +112,7 @@ def test_the_ssh_backend_runs_the_agents_commands_as_the_runners_own_user(
     tmp_path: Path,
 ) -> None:
     cfg = dataclasses.replace(_cfg(tmp_path), local=None)
-    assert supervisor.agents_user(cfg).user is None
-    assert operate._as_user(cfg).user is None
+    assert cfg.as_user() == asuser.AsUser()
 
 
 @pytest.mark.parametrize(
@@ -143,7 +140,7 @@ def test_the_advertised_isolation_with_an_empty_agents_user(tmp_path: Path) -> N
     found = capabilities.build(_cfg(tmp_path, "agent_user", ""), {})
     isolation = found["targets"][0]["isolation"]
     assert isolation["user"] == getpass.getuser()
-    assert isolation["runner_separate"] is True
+    assert isolation["runner_separate"] is False  # was True, with no user to be separate as
 
 
 # --- a state file that is not there ----------------------------------------------------------
@@ -166,6 +163,19 @@ def test_the_state_readers_answer_empty_without_a_state_directory(tmp_path: Path
     assert supervisor.approved(cfg.state_dir) == {}
     assert workspace.records(cfg.state_dir) == {}
     assert operate._status(cfg) == {}
+
+
+def test_a_state_directory_that_is_a_dangling_link_is_refused(tmp_path: Path) -> None:
+    """Read as no state directory before; load_state refuses a link at the state directory,
+    dangling or not, as it does for one that leads somewhere."""
+    cfg = _cfg(tmp_path)
+    cfg.state_dir.symlink_to(tmp_path / "nowhere")
+    with pytest.raises(state.StateError):
+        supervisor.approved(cfg.state_dir)
+    with pytest.raises(state.StateError):
+        workspace.records(cfg.state_dir)
+    with pytest.raises(state.StateError):
+        operate._status(cfg)
 
 
 def test_status_without_a_state_directory_is_not_paired_and_not_running(
@@ -241,6 +251,23 @@ def test_install_refuses_a_code_file_it_cannot_read(tmp_path: Path) -> None:
     assert str(caught.value).startswith(f"--code-file {tmp_path}: cannot be read (")
 
 
+def test_pair_refuses_a_code_file_it_cannot_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """As `install` does: a refusal (exit 2), where a missing file was an error (exit 1) and an
+    undecodable one a traceback."""
+    undecodable = tmp_path / "latin1"
+    undecodable.write_bytes(b"caf\xe9\n")
+    for given in (tmp_path / "missing", undecodable, tmp_path):
+        with pytest.raises(commands.Refused) as caught:
+            commands._code(_args(code_file=str(given)))
+        assert str(caught.value).startswith(f"--code-file {given}: cannot be read (")
+    monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO(b"\xff\n"), encoding="utf-8"))
+    with pytest.raises(commands.Refused) as caught:
+        commands._code(_args(code_file="-"))
+    assert str(caught.value).startswith("--code-file -: cannot be read (")
+
+
 # --- TOML for ordinary values ----------------------------------------------------------------
 
 ORDINARY = ["https://hub.example", "https://hub.example:8443/x", "~/.local/state/maity-runner",
@@ -275,4 +302,4 @@ def test_an_ssh_workspaces_path_and_a_remote_home_are_held_to_one_shape(
     path: str, plain: bool
 ) -> None:
     assert bool(config.REMOTE_PATH.fullmatch(path)) is plain
-    assert bool(asuser.REMOTE_HOME.fullmatch(path)) is plain
+    assert config.REMOTE_PATH is asuser.REMOTE_PATH

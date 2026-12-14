@@ -1,9 +1,12 @@
 """Harness adapters (runner design §6): what the runner starts for a placement.
 
 An adapter turns a placement into a launch: the argv for tmux, the environment added to the
-session's clean one, and the files it needs, written by the runner outside the workspace
-(`<state_dir>/agents/<placement>/`) so the agent cannot change them. It takes nothing from
-the hub but the validated tokens of the placement; the prompt is a fixed text.
+session's clean one, and the files it needs, written by the runner outside the workspace, in
+`agents/<placement>/` of the agents' files directory (`config.Local.agent_files`: the
+runner's state directory in the `single` layout, `~/.maity-runner` of the agents' user in the
+`agent_user` layout and on an ssh host), so they are not in the clone the agent works in. It
+takes nothing from the hub but the validated tokens of the placement; the prompt is a fixed
+text.
 
 `interactive`: the harness's own UI in the tmux pane, started with the prompt. `supervised`:
 `maity.runner.loop` in the pane, which runs the harness headless on each event (§6.2); the
@@ -270,7 +273,7 @@ class Context:
     harness: config.Harness
     binary: str | None  # the probed absolute path; None for stub
     clone: Path
-    agent_dir: Path  # <state_dir>/agents/<placement>, the runner's, never the agent's
+    agent_dir: Path  # agents/<placement> in the agents' files directory, never in the clone
     grant: config.RepositoryGrant
     restart: config.Restart
     sandbox: bool = False  # the harness's own OS sandbox can be switched on here

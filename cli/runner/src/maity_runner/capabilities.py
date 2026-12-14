@@ -989,8 +989,7 @@ def build(
             "repositories": list(limits.repositories),
             "require_local_approval": limits.require_local_approval,
         }
-    local = cfg.local
-    agents_user = local.agent_user if local and local.layout == "agent_user" else None
+    as_user = cfg.as_user()
     # `running` (top-level and per target) starts at 0; the supervisor refreshes both after every
     # `PATCH /runner`.
     return {
@@ -1006,14 +1005,14 @@ def build(
                 "unreachable_since": None,
                 "isolation": {
                     "kind": "shared_user",  # every agent of the target as one OS user
-                    "user": ascii_text(agents_user or getpass.getuser()),
-                    "runner_separate": agents_user is not None,
+                    "user": ascii_text(as_user.user or getpass.getuser()),
+                    "runner_separate": not as_user.direct,
                 },
             }
         ],
         "harnesses": [
             harness_entry(h, probes[h.id], agent_path(cfg, os.environ.get("PATH", "")),
-                          as_user=AsUser(agents_user), tools_dir=cfg.tools_dir)  # fmt: skip
+                          as_user=as_user, tools_dir=cfg.tools_dir)  # fmt: skip
             for h in cfg.harnesses.values()
         ],
         "projects": list(limits.projects),

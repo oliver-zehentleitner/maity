@@ -459,10 +459,14 @@ def _cfg(tmp_path: Path, agent_user: str | None = None) -> Any:
     """What `check` and `gc --skills` read of a configuration."""
     from types import SimpleNamespace
 
+    from maity_runner import config
+
     layout = "agent_user" if agent_user else "single"
-    local = SimpleNamespace(layout=layout, agent_user=agent_user)
+    local = config.Local(tmp_path / "ws", tmp_path / "tmux.sock", layout=layout,
+                         agent_user=agent_user)  # fmt: skip
     runner, state_dir = tmp_path / "runner", tmp_path / "state"
-    return SimpleNamespace(skills_dir=runner, state_dir=state_dir, local=local)
+    return SimpleNamespace(skills_dir=runner, state_dir=state_dir, local=local,
+                           as_user=local.as_user)  # fmt: skip
 
 
 def test_check_names_each_copy_and_warns_for_one_that_is_not_handed_out(tmp_path: Path) -> None:
@@ -846,7 +850,9 @@ def test_gc_skills_removes_the_agents_copies_in_the_agent_user_layout(
             return home
 
     agents = Agents("agents")
-    monkeypatch.setattr(operate, "_as_user", lambda cfg: agents)
+    cfg = _cfg(tmp_path, "agents")
+    assert cfg.as_user() == AsUser("agents")
+    cfg.as_user = lambda: agents
     monkeypatch.setattr(operate, "_skills_running", lambda cfg: set())
 
     # In-process here: the op the sudo path starts (skillop.remove), as the agents' user would.
@@ -854,7 +860,7 @@ def test_gc_skills_removes_the_agents_copies_in_the_agent_user_layout(
         return [str(n) for n in skillop.remove(str(h), sorted(keep))["names"]]  # type: ignore
 
     monkeypatch.setattr(Agents, "skill_remove", remove)
-    operate._collect_skills(_cfg(tmp_path, "agents"), {KEY}, remove=True)
+    operate._collect_skills(cfg, {KEY}, remove=True)
     assert sorted(p.name for p in holder.iterdir()) == [KEY, "notes"]
 
 

@@ -249,7 +249,7 @@ def test_logs_are_read_as_the_agents_user(
 
     cfg = load(tmp_path, monkeypatch)
     assert cfg.local is not None
-    logs = cfg.local.agent_files / supervisor.LOGS
+    logs = cfg.local.agent_files / targets.LOGS
     logs.mkdir(parents=True)
     (logs / "plc-0003.log").write_bytes(b"hello\n")
     state.save_state(cfg.state_dir, {"placements": [{"id": "plc-0003", "agent": "agent-3"}]},
