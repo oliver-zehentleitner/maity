@@ -67,9 +67,6 @@ ORDER = (
     "availability_policy",
     "dormant",
 )
-# A raw JSON field whose tokens are checked before a model coerces a number. `dormant` is the
-# one boolean; a `true` anywhere else is not an integer token.
-TOKEN_FIELDS = frozenset(ORDER)
 OMITTED = "full value in agent_change"
 SUMMARY_CAP = 16384  # characters, the Markdown cap (§1.7)
 
@@ -574,16 +571,9 @@ def _agent_change(conn: Connection, request: Any, proposal: dict[str, Any]) -> d
     return {"agent_change": {"fields": fields}}
 
 
-def _addressee_only(conn: Connection, request: Any, mine: Any) -> str | None:
-    return None
-
-
 proposals.register(
     KIND,
     settle,
-    proposals.Answerer(
-        refusal="only the agent's owner answers this consent",
-        predicate=_addressee_only,
-    ),
+    proposals.Answerer(refusal="only the agent's owner answers this consent"),
     view=_agent_change,
 )

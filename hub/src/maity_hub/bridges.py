@@ -710,16 +710,11 @@ def may_withdraw(conn: Connection, row: Any, mine: Membership) -> bool | None:
     return True if mine.principal_id in owners else None
 
 
-def _addressee_only(conn: Connection, request: Any, mine: Any) -> str | None:
-    return None
-
-
 proposals.register(
     OWNER_KIND,
     settle,
     proposals.Answerer(
         refusal="only the bridge's owner, to whom this consent is addressed, answers it",
-        predicate=_addressee_only,
     ),
 )
 proposals.register(
