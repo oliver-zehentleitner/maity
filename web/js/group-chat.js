@@ -142,10 +142,13 @@ window.Maity = window.Maity || {};
       try {
         fresh = await M.api.get(base);
       } catch (err) {
+        // A newer chat opened on Chats meanwhile: this one's answer redraws nothing.
+        if (ctx.stale && ctx.stale()) return;
         if (err.status === 404) { ctx.refresh(); return; }
         pane.pollStatus.fail(M.t("group.reread_failed"), err);
         return;
       }
+      if (ctx.stale && ctx.stale()) return;
       if (fresh.access !== view.access || !!fresh.closed_at !== closed) { ctx.refresh(); return; }
       view = fresh;
       drawHead();

@@ -1100,7 +1100,10 @@ chat's re-read of itself, `onPull`) and the read of what is new. Neither
 throws: whatever fails is said on the pane's status line, and a failure
 said by the resync or the kind's part stays there through the same
 pull's read of what is new, until a pull without a failure clears it.
-The pane on Chats gets no events at all.
+The pane on Chats gets no events at all. A closed pane never reads or
+marks read after an await: one closed while the kind's part, a read or
+its mount's deferred focus and `#seq-` reads were pending does nothing
+more, as an after-cursor read would mark a chat already left as read.
 
 **Reason (pull and resync):** Chats used to make up a `message` event
 (seq `MAX_SAFE_INTEGER`, the open chat's id as its actor) and a private

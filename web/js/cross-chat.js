@@ -226,10 +226,13 @@ window.Maity = window.Maity || {};
         try {
           again = await M.api.get(base);
         } catch (err) {
+          // A newer chat opened meanwhile: this one's answer redraws nothing.
+          if (ctx.stale && ctx.stale()) return false;
           if (err.status === 404) pane.pollStatus.fail(M.t("group.gone"), { message: M.t("cross.missing") });
           else pane.pollStatus.fail(M.t("group.fetch_failed"), err);
           return false;
         }
+        if (ctx.stale && ctx.stale()) return false;
         if (again.access !== view.access || !!again.closed_at !== closed()) { ctx.refresh(); return false; }
         view = again;
         ctx.memberById = indexMembers(ctx, view);

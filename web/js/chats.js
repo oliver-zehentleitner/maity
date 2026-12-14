@@ -313,7 +313,7 @@ window.Maity = window.Maity || {};
       let closed = false;
       return {
         // A pane drawn after its handle was closed (a newer address took over meanwhile) is closed at once.
-        drawn: (p) => { drawn = p && p.pull && p.resync ? p : null; if (drawn && closed) drawn.close(); },
+        drawn: (p) => { drawn = p && typeof p.pull === "function" && typeof p.resync === "function" && typeof p.close === "function" ? p : null; if (drawn && closed) drawn.close(); },
         pull: () => (drawn && !closed ? drawn.pull() : Promise.resolve()),
         resync: () => (drawn && !closed ? drawn.resync() : Promise.resolve()),
         close: () => { closed = true; timers.forEach((t) => window.clearInterval(t)); if (drawn) drawn.close(); },

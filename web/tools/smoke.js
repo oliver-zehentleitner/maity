@@ -17741,6 +17741,81 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
         "pane (" + kind + ", Chats): a failed walk back stays said through the same refresh, which shows what came; the next clears it "
         + JSON.stringify(failed));
     }
+    // A pane closed while the kind's part of a refresh is awaited (a group chat's re-read that draws the page anew,
+    // another chat opened meanwhile) reads nothing more: after the pull's part no after= read, which marks read on
+    // the hub, and after the resync's part no walk back. Every kind alike; where the kind has no such part, the pin
+    // stands one in.
+    {
+      const pnRealPane = win.Maity.conversationPane;
+      let pnHeld = null, pnCloseIn = null, pnClosedBy = null;
+      win.Maity.conversationPane = async (c, o) => {
+        const part = (name) => async () => {
+          const r = o[name] ? await o[name]() : undefined;
+          if (pnCloseIn === name && pnHeld) { pnHeld.close(); pnClosedBy = name; }
+          return r;
+        };
+        pnHeld = await pnRealPane(c, Object.assign({}, o, { onPull: part("onPull"), onResync: part("onResync") }));
+        return pnHeld;
+      };
+      try {
+        for (const [kind, id, at] of PN_CHATS) {
+          for (const name of ["onResync", "onPull"]) {
+            pnReset(id, 120);
+            pnCloseIn = null; pnClosedBy = null;
+            await pnOpenChats(at);
+            pnPush(id, 121, 121);
+            const before = { shown: !!pnLi(121), closedBy: pnClosedBy };
+            pnCloseIn = name;
+            pnReads.length = 0;
+            await pnNudge();
+            pnCloseIn = null;
+            const after = pnReads.filter((p) => p.startsWith(pnPath[id] + "?after="));
+            const walk = pnReads.filter((p) => p.startsWith(pnPath[id] + "?before=") && p.endsWith("&limit=200"));
+            expect(!before.shown && before.closedBy === null && pnClosedBy === name && !pnLi(121) && !after.length
+              && walk.length === (name === "onPull" ? 1 : 0),
+              "pane (" + kind + ", Chats): closed during the refresh's " + name + ", it reads nothing more and marks nothing read "
+              + JSON.stringify([before, pnClosedBy, pnReads]));
+          }
+        }
+      } finally {
+        win.Maity.conversationPane = pnRealPane;
+      }
+    }
+    // A pane closed before its mount's deferred part ran (a newer chat opened while it was drawn) takes no focus to
+    // its heading on a phone and reads no older page for a #seq- target. Open, the same pane does both.
+    {
+      const pnRealPane = win.Maity.conversationPane;
+      const pnMedia = win.matchMedia;
+      let pnShut = false, pnFocused = 0;
+      win.matchMedia = (q) => ({ matches: q.includes("max-width: 720px") });
+      win.Maity.conversationPane = async (c, o) => {
+        const heading = o.heading;
+        const focus = heading.focus;
+        heading.focus = function () { pnFocused++; return focus.call(this); };
+        const p = await pnRealPane(c, o);
+        const mount = p.mount;
+        p.mount = (...a) => { const r = mount(...a); if (pnShut) p.close(); return r; };
+        return p;
+      };
+      try {
+        for (const [kind, id, at] of PN_CHATS) {
+          const seen = {};
+          for (const shut of [false, true]) {
+            pnReset(id, 120);
+            await go("#/all");
+            pnShut = shut; pnFocused = 0; pnReads.length = 0;
+            await go(at + "#seq-30");
+            for (let k = 0; k < 8; k++) await tick();
+            seen[shut ? "shut" : "open"] = { focused: pnFocused, earlier: pnReads.filter((p) => p === pnPath[id] + "?before=71&limit=50").length };
+          }
+          pnShut = false;
+          expect(seen.open.focused >= 1 && seen.open.earlier === 1 && seen.shut.focused === 0 && seen.shut.earlier === 0,
+            "pane (" + kind + ", Chats): closed before its mount's deferred part, it takes no focus and reads no older page " + JSON.stringify(seen));
+        }
+      } finally {
+        win.Maity.conversationPane = pnRealPane; win.matchMedia = pnMedia;
+      }
+    }
     win.Maity.api.get = pnGet; win.Maity.api.getAll = pnGetAll; win.Maity.api.post = pnPost;
     await go("#/maintainer/maity/inbox");
   }

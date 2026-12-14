@@ -165,13 +165,17 @@ window.Maity = window.Maity || {};
     // Older messages: with the button or on scroll-up near the top, one page at a time, the reader's
     // place kept. After the button the focus goes to the new button, or to the list once nothing
     // earlier is left.
+    // Set by close() (Chats, js/chats.js): a closed pane reads nothing more, and what a read awaited
+    // when it closed touches neither the hub nor the page.
+    let closed = false;
     const earlierBox = h("div", { class: "earlier" });
     let readingOlder = false;
     async function older(focusAfter) {
-      if (earlier === null || readingOlder) return;
+      if (closed || earlier === null || readingOlder) return;
       readingOlder = true;
       try {
         const page = await M.api.get(o.path + "?before=" + encodeURIComponent(earlier) + "&limit=" + P.PAGE);
+        if (closed) return;
         const fresh = page.items.filter((m) => !shown.has(m.seq));
         earlier = page.earlier;
         const height = messages.scrollHeight;
@@ -255,8 +259,11 @@ window.Maity = window.Maity || {};
     // onRound: a round whose list is read already (no second read); keepLine: a failure said earlier in
     // the same pull stays on the line.
     async function readNew(onRound, keepLine) {
+      // The after= read marks read on the hub: never for a chat already left.
+      if (closed) return;
       try {
         const fresh = await M.api.get(o.path + "?after=" + encodeURIComponent(cursor));
+        if (closed) return;
         // Someone else's message never pulls a reader who scrolled up down.
         fresh.items.forEach((m) => add(m));
         if (fresh.cursor && fresh.cursor > cursor) cursor = fresh.cursor;
@@ -275,9 +282,11 @@ window.Maity = window.Maity || {};
     // files taken over in place.
     let resyncBefore = null;
     async function walkBack() {
+      if (closed) return;
       try {
         const before = resyncBefore || cursor + 1;
         const page = await M.api.get(o.path + "?before=" + encodeURIComponent(before) + "&limit=" + P.HISTORY_PAGE);
+        if (closed) return;
         const oldestShown = loaded.length ? loaded[0].seq : 0;
         const lowest = page.items.length ? Math.min(...page.items.map((m) => m.seq)) : null;
         resyncBefore = lowest !== null && page.items.length === P.HISTORY_PAGE && lowest > oldestShown ? lowest : null;
@@ -295,14 +304,15 @@ window.Maity = window.Maity || {};
     // part, then the walk back), pull() reads what is new (the kind's part first: a direct chat's
     // delivery check, a cross chat's re-read of itself). Neither throws: whatever fails, a read or
     // anything else, is said on the pane's status line, and the next pull without a failure clears it.
-    // After close() they do nothing.
-    let closed = false;
+    // After close() they do nothing, also when it closed while the kind's part was awaited (a group
+    // chat's re-read that draws the page anew, a switch to another chat).
     let resyncFailed = false;
     async function resync() {
       if (closed) return;
       const before = failures;
       try {
         if (o.onResync) await o.onResync();
+        if (closed) return;
         await walkBack();
       } catch (err) {
         pollStatus.fail(w.againFailed, err);
@@ -314,6 +324,7 @@ window.Maity = window.Maity || {};
       const before = failures;
       try {
         if (o.onPull && (await o.onPull()) === false) return;
+        if (closed) return;
         await readNew(false, resyncFailed || failures !== before);
       } catch (err) {
         pollStatus.fail(w.newFailed, err);
@@ -340,12 +351,16 @@ window.Maity = window.Maity || {};
     });
 
     // The pane's parts after the kind's head (`top`). Sizing, scrolling and focus need the view in
-    // the page, which the router does once the view's function has returned.
+    // the page, which the router does once the view's function has returned. A pane closed before then
+    // (a newer chat opened meanwhile) neither takes the focus nor reads.
+    let mounting = null;
     function mount(section, ...top) {
       append(section, top, earlierBox, messages, follow.pill, pollStatus.el, compose,
         // With a composer its status stands in its row of buttons; a read-only chat keeps it below.
         status.el.parentNode ? null : status.el);
-      window.setTimeout(() => {
+      mounting = window.setTimeout(() => {
+        mounting = null;
+        if (closed) return;
         if (o.fit) P.fitToScreen(o.fit);
         follow.open(messages.querySelector(".new-line"));
         // On a phone the chat replaced the list: take the focus to its heading.
@@ -353,7 +368,7 @@ window.Maity = window.Maity || {};
         // Opened for one message (#seq-<n>, js/event.js): older pages until it is drawn.
         if (opts.target) {
           P.reveal(messages, opts.target, {
-            can: () => earlier !== null && (!loaded.length || Number(opts.target) < loaded[0].seq),
+            can: () => !closed && earlier !== null && (!loaded.length || Number(opts.target) < loaded[0].seq),
             read: () => older(false),
           }, follow);
         }
@@ -362,7 +377,7 @@ window.Maity = window.Maity || {};
 
     return {
       mount, add, readNew, messages, compose, status, pollStatus, pull, resync,
-      close() { closed = true; },
+      close() { closed = true; window.clearTimeout(mounting); mounting = null; },
       hintMention: () => hintMention(),
       // For a re-read of the newest page (js/group-chat.js, reading along from outside): what is drawn,
       // where older pages start, what replaces it, and verdicts taken over under their messages.
