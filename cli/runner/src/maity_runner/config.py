@@ -352,6 +352,13 @@ def plain_command(rule: str) -> bool:
 _ARGUMENT_PARTS = re.compile(r"[/:=@%+,]")
 
 
+def allowed_programs(grant: RepositoryGrant) -> tuple[str, ...]:
+    """The programs the grant's allow rules name (`plain_command`), each once and in order, as
+    a program is found by (`_program_name`)."""
+    names = (_program_name(rule.split(" ")[0]) for rule in grant.allow if plain_command(rule))
+    return tuple(dict.fromkeys(name for name in names if name))
+
+
 def _names_maity(argument: str) -> bool:
     """Whether any part of `argument` is maity: `/tmp/a:b/maity`, `C:/bin/MAITY.EXE`,
     `C:maity`, `--exec=maity`."""

@@ -50,6 +50,7 @@ collect_ignore = (
         "test_supervisor_pickup.py",
         "test_supervisor_twice.py",
         "test_supervisor_watch.py",
+        "test_uuid_hint.py",
         "test_venvs.py",
         "test_watch.py",
     ]

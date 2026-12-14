@@ -32,7 +32,7 @@ from pathlib import Path
 from typing import Any
 
 from maity import __version__, clonecheck, ghpr, gitpush, proc
-from maity.runner import skillop, trust
+from maity.runner import plaincall, skillop, trust
 
 from . import capabilities, config, scratch, skills, stub
 from .asuser import AsUser
@@ -819,6 +819,16 @@ def python_tools_dirs(ctx: Context) -> tuple[str, ...]:
     return ctx.grant.python_tools
 
 
+def uuid_hint(grant: config.RepositoryGrant) -> bool:
+    """Whether the hook gets `--uuid-hint`: only when the grant allows none of the programs
+    of its two forms (plaincall.UUID_PROGRAMS), by any path or Windows extension
+    (config.allowed_programs) and also by any name whose part before its first `.` is one of
+    them. A grant that may allow one of them gets no hint, so the hint never refuses a call
+    the grant lets through (cli/context/runner.md)."""
+    names = config.allowed_programs(grant)
+    return not any(n.split(".", 1)[0] in plaincall.UUID_PROGRAMS for n in names)
+
+
 def claude_settings(ctx: Context) -> dict[str, Any]:
     """The grant (§6.1): maity, git, the repository's own allow list, and file tools inside
     the clone and the placement's scratch only. Absolute paths take a double slash in Claude
@@ -974,6 +984,12 @@ def claude_settings(ctx: Context) -> dict[str, Any]:
         # version that predates exec form runs it too; `|| exit 2` refuses on any version
         # when the hook cannot start or fails.
         words = ctx.as_user.runner_module("plaincall")
+        if ctx.as_user.here and uuid_hint(ctx.grant):
+            # The hint for `uuidgen` and a read of the kernel's uuid file, which the rules
+            # refuse without naming `maity uuid` (plaincall.uuid_command). One flag, whatever
+            # the grant holds. Only for the runner's own hook: an ssh host's `maity` may not
+            # know it (python_tools_dirs).
+            words += ["--uuid-hint"]
         if python_tools_dirs(ctx):
             # What the hook holds a python3 tool line to: this clone, its tool directories, and
             # the paths the session may write besides it, where no accepted python3 may lie: the
