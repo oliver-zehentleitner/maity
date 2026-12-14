@@ -38,6 +38,7 @@ collect_ignore = (
         "test_runner_install.py",
         "test_runner_installers.py",
         "test_runner_keeper.py",
+        "test_runner_small_helpers.py",
         "test_runner_tools.py",
         "test_serve.py",
         "test_ssh.py",

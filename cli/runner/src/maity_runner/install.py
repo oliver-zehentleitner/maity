@@ -922,6 +922,15 @@ def _halt(args: argparse.Namespace, what: str) -> None:
 
 
 def _code(args: argparse.Namespace) -> str:
+    return pairing_code(
+        args, "the pairing code is empty (--code or --code-file; none is needed once paired)"
+    )
+
+
+def pairing_code(args: argparse.Namespace, empty: str) -> str:
+    """The code from `--code`, or from `--code-file` (stdin with `-`), stripped. Refused for a
+    file that cannot be read as UTF-8, and with `empty` for an empty code. `install` and `pair`
+    both read it here."""
     try:
         if args.code_file == "-":
             text = sys.stdin.read()
@@ -933,7 +942,5 @@ def _code(args: argparse.Namespace) -> str:
         raise Refused(f"--code-file {args.code_file}: cannot be read ({exc})") from None
     code = text.strip()
     if not code:
-        raise Refused(
-            "the pairing code is empty (--code or --code-file; none is needed once paired)"
-        )
+        raise Refused(empty)
     return code

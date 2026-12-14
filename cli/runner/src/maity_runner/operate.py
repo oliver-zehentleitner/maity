@@ -40,8 +40,6 @@ class Refused(Exception):
 
 
 def _status(cfg: config.Config) -> dict[str, Any]:
-    if not cfg.state_dir.is_dir():
-        return {}
     return state.load_state(cfg.state_dir, name=serve.STATUS_FILE)
 
 
@@ -66,11 +64,6 @@ def _placement_id(cfg: config.Config, which: str) -> str:
 
 
 # --- logs ------------------------------------------------------------------------------------
-
-
-def _as_user(cfg: config.Config) -> AsUser:
-    local = cfg.local
-    return AsUser(local.agent_user if local and local.layout == "agent_user" else None)
 
 
 def _targets(cfg: config.Config) -> list[targets.Target]:
@@ -100,7 +93,7 @@ def cmd_logs(cfg: config.Config, args: argparse.Namespace) -> int:
     pid = _placement_id(cfg, args.which)
     target = _target_of(cfg, pid)
     assert target.agent_files is not None  # noqa: S101 - set by connect
-    path = target.agent_files / supervisor.LOGS / f"{pid}.log"
+    path = target.agent_files / targets.LOGS / f"{pid}.log"
     as_user = target.as_user
     if not as_user.exists(path, "-f"):
         raise Refused(f"no log for {pid} in {path.parent}")
@@ -418,7 +411,7 @@ def _collect_skills(cfg: config.Config, named: set[str] | None, remove: bool) ->
         print(f"skills   none listed: {textsafe.inline(str(exc))[:200]}")
         found = []  # remove_unused refuses it too; the agents' side is still collected
     unused = [name for name in found if name not in keep]
-    as_user = _as_user(cfg)
+    as_user = cfg.as_user()
     if not remove:
         for name in unused:
             print(f"skills   {cfg.skills_dir / skills.NAME / name}: removable (no active "
@@ -463,7 +456,7 @@ def _collect_scratch(cfg: config.Config, active: set[str] | None, remove: bool) 
     running = _running(cfg)
     if running is None:
         return
-    as_user = _as_user(cfg)
+    as_user = cfg.as_user()
     root = cfg.local.workspaces
     # Each scratch in the holder `<root>/.scratch/<project>/`, and in a project's former
     # `.scratch` while any is left (tsk-c7zzd440x8pn), listed as the agents' user: in the
@@ -554,7 +547,7 @@ def _collect(
     if not isinstance(record, dict):
         return False
     path = Path(path_text)
-    as_user = _as_user(cfg)
+    as_user = cfg.as_user()
     try:
         expected = workspace.locate(cfg.local.workspaces, str(record.get("project")), path.name,
                                     folder=workspace.recorded_layout(record))  # fmt: skip
@@ -609,7 +602,7 @@ def cmd_workspace_claim(cfg: config.Config, args: argparse.Namespace) -> int:
         if refused_.why:  # a resolved-path refusal (e.g. a wildcard char) explains itself
             raise Refused(refused_.why) from None
         raise Refused(f"not <project id>/<clone>: {textsafe.inline(args.where)}") from None
-    as_user = _as_user(cfg)
+    as_user = cfg.as_user()
     if not as_user.exists(place.path / ".git", "-d"):
         # A workspace folder (§15.5) holds the clone as `repo`, and is recorded as one.
         folder = workspace.locate(cfg.local.workspaces, project, clone, folder=True)

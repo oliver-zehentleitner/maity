@@ -268,8 +268,6 @@ def stale_index_lock(path: Path, now: float | None = None, as_user: AsUser = RUN
 
 
 def records(state_dir: Path) -> dict[str, Any]:
-    if not state_dir.is_dir():
-        return {}
     return state.load_state(state_dir, name=RECORDS)
 
 

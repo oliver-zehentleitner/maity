@@ -9,7 +9,7 @@ from typing import Any
 import pytest
 from conftest import git
 from maity_runner import cli as runner_cli
-from maity_runner import config, operate, scratch, serve, supervisor, tmux, workspace
+from maity_runner import config, operate, scratch, serve, supervisor, targets, tmux, workspace
 
 from maity import hub, state
 from maity import session as session_module
@@ -55,7 +55,7 @@ def setup(tmp_path: Path, approval: bool = False) -> Path:
 
 def test_logs_by_agent_handle(tmp_path: Path, capsysbinary: pytest.CaptureFixture[bytes]) -> None:
     path = setup(tmp_path)
-    logs = tmp_path / "st" / supervisor.LOGS
+    logs = tmp_path / "st" / targets.LOGS
     logs.mkdir()
     (logs / "plc-0003.log").write_bytes(b"maity stub: exit 0\n")
     assert runner_cli.main(["logs", "agent-f", "--config", str(path)]) == 0
@@ -377,7 +377,7 @@ def test_logs_on_a_terminal_show_escapes_instead_of_running_them(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     path = setup(tmp_path)
-    logs = tmp_path / "st" / supervisor.LOGS
+    logs = tmp_path / "st" / targets.LOGS
     logs.mkdir()
     (logs / "plc-0003.log").write_bytes(b"ok\n\x1b]52;c;ZXZpbA==\x07\n")
     monkeypatch.setattr("sys.stdout.isatty", lambda: True)
