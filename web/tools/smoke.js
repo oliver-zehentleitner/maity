@@ -18657,9 +18657,16 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     // §8.6: the fixture hub's project route counts a mention's offset in code points, as the
     // hub does: an emoji before the @ is one, not the two UTF-16 units JavaScript counts.
     const cpEvent = await win.Maity.api.post("/projects/maintainer/maity/events", { kind: "message", type: "notice", to: "all", body: "🙂 @agent-a look" });
-    const cpWant = [{ member_id: "agt-a", handle: "agent-a", name: "maintainer/agent-a", instance: null, field: "body", offset: 2, length: 8 }];
+    const cpWant = [{ member_id: "agt-a", handle: "agent-a", name: "maintainer/agent-a", instance: null, group: null, field: "body", offset: 2, length: 8 }];
     expect(JSON.stringify(cpEvent.payload.mentions) === JSON.stringify(cpWant),
       "messages: the fixture hub counts a mention's offset in code points " + JSON.stringify(cpEvent.payload.mentions));
+    // The hub's scanner (mentions.py `candidates`): an instance the project holds belongs to the
+    // mention, one it does not leaves it text, and a global name without a boundary after it is
+    // no mention at all, never its short owner part.
+    const cpInst = await win.Maity.api.post("/projects/maintainer/maity/events", { kind: "message", type: "notice", to: "all", body: "@agent-b#wme2 @agent-a#zzzz @maintainer/agent-a_x" });
+    const cpInstWant = [{ member_id: "agt-b", handle: "agent-b", name: "maintainer/agent-b", instance: "wme2", group: null, field: "body", offset: 0, length: 13 }];
+    expect(JSON.stringify(cpInst.payload.mentions) === JSON.stringify(cpInstWant),
+      "messages: the fixture hub reads an instance and a global name as the hub's scanner does " + JSON.stringify(cpInst.payload.mentions));
   }
   // A long log (§8.8): the oldest message sits more than 5,000 events behind the hub's head, and
   // paging back with the listing's cursor still reaches it; no window of /events cuts it off.
@@ -21320,13 +21327,23 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     "cross chat: two agents who share no project of yours make a chat " + win.location.hash
       + " " + (xcMade ? text(xcMade).slice(0, 180) : "no pane"));
   {
-    // The cross chat fixture counts a mention's offset in UTF-16 units today: an emoji before
-    // the @ counts two, where the project route (above) and the hub count one code point.
+    // The cross chat fixture counts a mention's offset in code points, as the project route
+    // (above) and the hub do: an emoji before the @ is one, not two UTF-16 units.
     const cpChat = win.location.hash.split("/").pop();
     const cpSent = await xcPost("/me/cross-chats/" + cpChat + "/messages", { body: "🙂 @agent-a look" });
-    const cpWant = [{ member_id: "agt-a", handle: "agent-a", field: "body", offset: 3, length: 8 }];
+    const cpEntry = (id, handle, name, offset, length) => ({ member_id: id, handle, name, instance: null, group: null, field: "body", offset, length });
+    const cpWant = [cpEntry("agt-a", "agent-a", "maintainer/agent-a", 2, 8)];
     expect(JSON.stringify(cpSent.mentions) === JSON.stringify(cpWant),
-      "cross chat fixture: a mention's offset after an emoji, in UTF-16 units " + JSON.stringify(cpSent.mentions));
+      "cross chat fixture: a mention's offset after an emoji, in code points " + JSON.stringify(cpSent.mentions));
+    // As cross_chats.py `_resolve`: current participants only, the writer included, every
+    // occurrence kept, a global name whole; a non-participant, @all, code and a missing
+    // boundary after the handle stay text.
+    const cpMany = await xcPost("/me/cross-chats/" + cpChat + "/messages",
+      { body: "@maintainer @agent-a @agent-a @maintainer/spare @agent-b @all `@spare` @agent-a_x" });
+    const cpManyWant = [cpEntry("hum-maintainer", "maintainer", null, 0, 11), cpEntry("agt-a", "agent-a", "maintainer/agent-a", 12, 8),
+      cpEntry("agt-a", "agent-a", "maintainer/agent-a", 21, 8), cpEntry("agt-x", "spare", "maintainer/spare", 30, 17)];
+    expect(JSON.stringify(cpMany.mentions) === JSON.stringify(cpManyWant),
+      "cross chat fixture: mentions resolved as the hub resolves a cross chat's " + JSON.stringify(cpMany.mentions));
   }
   {
     // Leaving closes it; the page drawn anew says so (A2494 P3: the line was never shown).

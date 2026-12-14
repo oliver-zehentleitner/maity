@@ -2615,12 +2615,9 @@ window.Maity = window.Maity || {};
     if (!c) fail(404, "not_found", "Not found", path);
     return c;
   }
-  function crossProfile(id) {
-    return (fixtures()["agents.json"] || { items: [] }).items.find((a) => a.id === id) || null;
-  }
   function crossPerson(id) {
     if (id === me().member.id) return { member_id: id, kind: "human", handle: me().member.handle, owner_id: null, projects: null };
-    const agent = crossProfile(id);
+    const agent = profileOf(id);
     if (!agent) return null;
     return { member_id: id, kind: "agent", handle: agent.handle, name: agent.name, owner_id: agent.owner_id,
       projects: (agent.memberships || []).map((m) => m.project).slice().sort() };
@@ -2654,12 +2651,12 @@ window.Maity = window.Maity || {};
     (Array.isArray(raw) ? raw : []).forEach((id) => { if (id !== owner && !ids.includes(id)) ids.push(id); });
     if (ids.some((id) => /^hum-/.test(id))) fail(400, "invalid", "agents only", path, { fields: { participants: "agents_only" } });
     ids.forEach((id) => {
-      const agent = crossProfile(id);
+      const agent = profileOf(id);
       if (!agent || agent.owner_id !== owner) fail(404, "not_found", "Not found", path);
     });
-    ids.forEach((id) => { if (crossProfile(id).deleted_at) fail(400, "invalid", "deleted", path, { fields: { participants: "deleted" } }); });
+    ids.forEach((id) => { if (profileOf(id).deleted_at) fail(400, "invalid", "deleted", path, { fields: { participants: "deleted" } }); });
     ids.forEach((id) => {
-      if (!(crossProfile(id).memberships || []).length) fail(400, "invalid", "no membership", path, { fields: { participants: "no_membership" }, member_id: id });
+      if (!(profileOf(id).memberships || []).length) fail(400, "invalid", "no membership", path, { fields: { participants: "no_membership" }, member_id: id });
     });
     if (minimum && ids.length < 2) fail(400, "invalid", "too few", path, { fields: { participants: "too_few" } });
     if (ids.length > room) fail(400, "invalid", "too many", path, { fields: { participants: "too_many" } });
@@ -2668,7 +2665,7 @@ window.Maity = window.Maity || {};
   // Some project the owner can create a group chat in already holds every agent.
   function crossShares(agentIds) {
     return me().projects.filter((p) => p.trust !== "guest" && p.state !== "archived").some((p) => agentIds.every((id) => {
-      const agent = crossProfile(id);
+      const agent = profileOf(id);
       return agent && (agent.memberships || []).some((m) => m.project === p.full_name);
     }));
   }
@@ -2723,19 +2720,79 @@ window.Maity = window.Maity || {};
       last_message: last ? { seq: last.seq, from: last.from, body: last.redacted ? null : [...(last.body || "")].slice(0, 200).join(""), sent_at: last.sent_at, redacted: !!last.redacted } : null,
     };
   }
-  function crossMentions(body, people, author) {
-    const out = [];
-    const seen = {};
-    const re = /(?:^|[^A-Za-z0-9_.@/+-])@([a-z0-9-]*[a-z0-9])/g;
-    let found;
-    while ((found = re.exec(body))) {
-      const handle = found[1];
-      const person = people.find((p) => p.handle === handle && p.member_id !== author);
-      if (!person || seen[person.member_id]) continue;
-      seen[person.member_id] = true;
-      out.push({ member_id: person.member_id, handle, field: "body", offset: found.index + found[0].lastIndexOf("@"), length: handle.length + 1 });
+  // §8.6, one scanner for every text the fixture hub resolves, as
+  // hub/src/maity_hub/mentions.py `candidates` scans: an @ after a boundary, the run of
+  // [a-z0-9-] after it with a trailing "-" not part of it, or the global name owner/handle
+  // judged whole (no boundary after it: no mention at all, never a short one), an instance
+  // id "#..." directly after it when a boundary follows the id, a boundary after, no group
+  // word, nothing inside code. `at` is the @'s UTF-16 index, as the code ranges count;
+  // `offset` and `length` count code points, as the hub stores them.
+  function mentionCandidates(text) {
+    const code = M.mentionCode ? M.mentionCode(text) : [];
+    const word = /[A-Za-z0-9_]/;
+    const runAt = (i) => { const r = /^[a-z0-9-]+/.exec(text.slice(i)); return r ? r[0] : null; };
+    const found = [];
+    for (let at = text.indexOf("@"); at >= 0; at = text.indexOf("@", at + 1)) {
+      if (at > 0 && /[A-Za-z0-9_.@/+-]/.test(text[at - 1])) continue;
+      const first = runAt(at + 1);
+      if (first === null) continue;
+      let owner = null;
+      let handle = first.replace(/-+$/, "");
+      let after = at + 1 + handle.length;
+      const second = text[at + 1 + first.length] === "/" ? runAt(at + 2 + first.length) : null;
+      if (second !== null && second.replace(/-+$/, "")) {
+        owner = first;
+        handle = second.replace(/-+$/, "");
+        after = at + 2 + first.length + handle.length;
+      }
+      if (!handle) continue;
+      let instance = null;
+      const suffix = /^#([2-9a-hjkmnp-z]{4,5})/.exec(text.slice(after));
+      if (suffix && !word.test(text[after + suffix[0].length] || "")) { instance = suffix[1]; after += suffix[0].length; }
+      if (word.test(text[after] || "")) continue;
+      if (owner === null && (["all", "here", "everyone", "owner"].includes(handle) || (["role", "trust"].includes(handle) && text[after] === ":"))) continue;
+      if (code.some(([a, b]) => at >= a && at < b)) continue;
+      found.push({ at, offset: Array.from(text.slice(0, at)).length, length: Array.from(text.slice(at, after)).length, handle, owner, instance });
     }
+    return found;
+  }
+  // The candidates resolved against `people` ({member_id, kind, handle, name}), as the hub's
+  // `mentions.resolve` and `cross_chats._resolve` do: a short handle matches a handle, a global
+  // name an agent's name; several matches are refused (ambiguous_mention, with the names each
+  // could mean), unless one is a human, who comes first; an instance resolves when `known`
+  // (member id, instance id) says the fixtures hold it, else the whole text stays text;
+  // every occurrence is kept; the caps of 10 members and 50 occurrences.
+  function resolveMentions(text, people, known, path) {
+    const found = mentionCandidates(text);
+    const matches = (c) => people.filter((p) => (c.owner === null ? p.handle === c.handle : p.kind === "agent" && p.name === c.owner + "/" + c.handle));
+    const picked = {};
+    const shared = {};
+    found.forEach((c) => {
+      const hits = matches(c);
+      const human = hits.filter((p) => p.kind === "human" && p.handle === c.handle);
+      const pick = hits.length <= 1 ? hits : human.length === 1 ? human : null;
+      const key = c.owner === null ? c.handle : c.owner + "/" + c.handle;
+      if (pick === null) shared[key] = hits.map((p) => (p.kind === "agent" ? p.name : p.handle)).sort();
+      else picked[key] = pick[0] || null;
+    });
+    if (Object.keys(shared).length) fail(400, "invalid", "a short handle names more than one member: use the global name", path, { fields: { body: "ambiguous_mention" }, mentions: shared });
+    const out = [];
+    found.forEach((c) => {
+      const p = picked[c.owner === null ? c.handle : c.owner + "/" + c.handle];
+      if (!p || (c.instance !== null && !known(p.member_id, c.instance))) return;
+      out.push({ member_id: p.member_id, handle: p.handle, name: p.kind === "agent" ? p.name || null : null, instance: c.instance, group: null,
+        field: "body", offset: c.offset, length: c.length });
+    });
+    if (new Set(out.map((x) => x.member_id)).size > 10 || out.length > 50) fail(400, "invalid", "too many mentions", path, { fields: { body: "too_many_mentions" } });
     return out;
+  }
+  // An agent's instance in the given members lists, not revoked: the hub's `_known_instances`
+  // (attached now, or replaced) as far as the fixtures say.
+  const instanceIn = (lists) => (memberId, id) => lists.some((items) => (items || [])
+    .some((x) => x.id === memberId && (x.instances || []).some((i) => i.id === id && !i.revoked_at)));
+  function allMemberLists() {
+    const all = fixtures();
+    return Object.keys(all).filter((k) => k.endsWith("/members.json")).map((k) => (all[k] || {}).items);
   }
   // §18.2 counts, overall and per project. Items from events carry seq,
   // those from account records record "acr-<n>"; a position is "a.b".
@@ -6067,29 +6124,9 @@ window.Maity = window.Maity || {};
       else if (body.review !== undefined && body.review !== null) errors.review = "not_allowed";
       if (Object.keys(errors).length) fail(400, "invalid", "invalid fields", path, { fields: errors });
       const text = String(body.body);
-      const code = M.mentionCode ? M.mentionCode(text) : [];
-      const mentions = [];
-      // §8.6: a short handle or a global name (owner/handle) as one
-      // candidate; a human comes first; a short handle two agents share is
-      // refused with the long forms it could mean.
-      const re = /(^|[^A-Za-z0-9_.@/+-])@([a-z0-9-]*[a-z0-9](?:\/[a-z0-9-]*[a-z0-9])?)(?![A-Za-z0-9_])/g;
-      const ambiguous = {};
-      for (let x = re.exec(text); x; x = re.exec(text)) {
-        const at = x.index + x[1].length;
-        if (body.type === "chat" || code.some(([a, b]) => at >= a && at < b)) continue;
-        const long = x[2].includes("/");
-        let hits = members.filter((mm) => (long ? mm.name === x[2] : mm.handle === x[2]));
-        if (!long && hits.length > 1) {
-          const human = hits.filter((mm) => mm.kind === "human");
-          if (human.length) hits = human;
-          else { ambiguous[x[2]] = hits.map((mm) => mm.name).sort(); continue; }
-        }
-        if (hits.length !== 1 || ["all", "here", "everyone", "owner"].includes(x[2])) continue;
-        mentions.push({ member_id: hits[0].id, handle: hits[0].handle, name: hits[0].name || null, instance: null, field: "body",
-          offset: Array.from(text.slice(0, at)).length, length: Array.from(x[2]).length + 1 });
-      }
-      if (Object.keys(ambiguous).length) fail(400, "invalid", "a short handle is two agents here", path, { fields: { body: "ambiguous_mention" }, mentions: ambiguous });
-      if (new Set(mentions.map((x) => x.member_id)).size > 10 || mentions.length > 50) fail(400, "invalid", "too many mentions", path, { fields: { body: "too_many_mentions" } });
+      // §8.6 as the hub resolves a project text (resolveMentions); a chat's are not resolved here.
+      const people = members.map((mm) => ({ member_id: mm.id, kind: mm.kind, handle: mm.handle, name: mm.name }));
+      const mentions = body.type === "chat" ? [] : resolveMentions(text, people, instanceIn([members]), path);
       const log = eventsOf(m[1]);
       const seq = nextLogSeq(log);
       const files = bindAttachments(m[1], body.attachments, seq, path);
@@ -7533,7 +7570,7 @@ window.Maity = window.Maity || {};
       const seq = chat.items.reduce((n, row) => Math.max(n, row.seq), 0) + 1;
       const people = chat.participants.map((p) => crossPerson(p.member_id)).filter(Boolean);
       const row = { id: localId("xmsg"), seq, from: me().member.id, body: text, sent_at: nowIso(),
-        mentions: crossMentions(text, people, me().member.id), from_instance: null, redacted: false, redaction: null };
+        mentions: resolveMentions(text, people, instanceIn(allMemberLists()), path), from_instance: null, redacted: false, redaction: null };
       chat.items.push(row);
       chat.read[me().member.id] = seq;
       return crossMessage(chat, row);
