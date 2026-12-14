@@ -833,6 +833,24 @@ def test_is_outside_answers_a_row_read_for_its_project_from_the_row(
     assert carried == asked
 
 
+def test_is_outside_asks_again_for_a_row_read_for_another_project(
+    owner: flow.Human, migrated: Engine
+) -> None:
+    """A row `_agents_at_work` read for one project, asked for another, is answered by the
+    owner's membership in that other project, as the membership row alone is: what the row
+    carries is its own project's answer (tsk-5whysgm79amz)."""
+    agents = _agents_of(migrated, _owners(migrated))
+    home = _project(migrated)
+    other = factory.project(migrated, "other")  # none of the owners is a member of it
+    plain = {agent: _row(migrated, agent) for agent in agents.values()}
+    with migrated.connect() as conn:
+        there = conn.execute(select(t.project).where(t.project.c.id == other)).one()
+        rows = agent_owners._agents_at_work(conn, home)
+        answers = {row.agent_id: agent_owners.is_outside(conn, there, row) for row in rows}
+        alone = {agent: agent_owners.is_outside(conn, there, row) for agent, row in plain.items()}
+    assert answers == alone == dict.fromkeys(agents.values(), True)
+
+
 def test_reconcile_isolates_the_outsiders_at_work_in_membership_order(
     owner: flow.Human, migrated: Engine
 ) -> None:
@@ -934,11 +952,16 @@ def _orphan(engine: Engine, agent_id: str) -> None:
     try:
         cursor = raw.cursor()
         cursor.execute("PRAGMA foreign_keys=OFF")
-        cursor.execute(
-            "UPDATE membership SET agent_id = 'agt-nobody' WHERE agent_id = ?", (agent_id,)
-        )
-        raw.commit()
-        cursor.execute("PRAGMA foreign_keys=ON")
+        try:
+            cursor.execute(
+                "UPDATE membership SET agent_id = 'agt-nobody' WHERE agent_id = ?", (agent_id,)
+            )
+            raw.commit()
+        finally:
+            # On again before the connection goes back to the pool, whatever happened above;
+            # SQLite ignores the pragma inside a transaction, so a failed write is undone first.
+            raw.rollback()
+            cursor.execute("PRAGMA foreign_keys=ON")
     finally:
         raw.close()
 

@@ -164,11 +164,12 @@ _OWNER_IS_MEMBER = "owner_is_member"
 def is_outside(conn: Connection, project: Any, row: Any) -> bool:
     """An active agent member whose profile's owner is no member of the project. A row that
     `_agents_at_work` read for `project` carries the answer and asks nothing more; any other
-    row asks its owner (`require_owner`) and the owner's membership. An agent with no profile
-    raises `NoResultFound` either way, as `require_owner` does."""
+    row, one it read for another project too, asks its owner (`require_owner`) and the
+    owner's membership. An agent with no profile raises `NoResultFound` either way, as
+    `require_owner` does."""
     if row.agent_id is None or row.active is None:
         return False
-    if _OWNER_IS_MEMBER in getattr(row, "_fields", ()):
+    if _OWNER_IS_MEMBER in getattr(row, "_fields", ()) and row.project_id == project.id:
         if getattr(row, _PROFILE_OWNER) is None:
             raise NoResultFound("No row was found when one was required")
         return not getattr(row, _OWNER_IS_MEMBER)
