@@ -30,13 +30,17 @@ is "touched" when HEAD holds more pins of its identity (file, action, ref, comme
 does. A moved line is untouched; a second copy of a line, a renamed file and a new file are touched.
 
 Every file is read as bytes, decoded as UTF-8 (surrogateescape, as Python names files) and split
-on LF only, one CR before it dropped: line numbers are git's.
+on LF only, one CR before it dropped: line numbers are git's. A line holding another break (a lone
+CR, U+0085, U+2028, U+2029) is a finding, and so is a symbolic link at `.github`, its `workflows`
+or `actions`, an action's directory or a wanted file: neither is read the same way by every reader.
 
 Exit codes:
     0  clean
     1  findings: with --changed-from, on a touched pin (the pull request fails); without it, any
     2  the check could not run (and no finding of status 1)
     3  with --changed-from only: findings on untouched pins alone (a warning)
+An unexpected error (anything but "could not run") is exit 1 with a report saying so: 2 would only
+warn on a pull request, so input that crashed the check would pass.
 
 GH_TOKEN or GITHUB_TOKEN is sent when set (without one GitHub allows 60 calls an hour). The report
 (`--report`) is markdown for the issue body; every value from outside is in a code span, so nothing
@@ -46,6 +50,7 @@ in it mentions anyone. Standard library only.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -70,7 +75,8 @@ REPORT_LIMIT = 60000  # characters: the issue text adds a line, GitHub's limit i
 # `uses:` as a step's first key (`- uses:`) or a later one; the value plain or quoted; a comment after it.
 # A `#` starts a comment only after whitespace, as in YAML; `@sha#v1` stays one value (and so no SHA).
 USES = re.compile(r"""^\s*(?:-\s+)?uses:\s*(["']?)([^\s"']+)\1(?:\s+#\s*(.*?))?\s*$""")
-ACTION = re.compile(r"^([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)((?:/[^@\s]+)?)@(\S+)$")
+# the subpath printable non-space ASCII without `@`: a name that becomes part of an API query
+ACTION = re.compile(r"^([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)((?:/[!-?A-~]+)?)@(\S+)\Z")
 SHA = re.compile(r"^[0-9a-f]{40}$")
 ANY_SHA = re.compile(r"^[0-9a-fA-F]{40}$")
 TAG = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._+/-]*$")
@@ -83,7 +89,9 @@ CONSTRAINT = re.compile(r"^(<=|>=|<|>|=)?\s*v?(\S+)$")
 GHSA = re.compile(r"^GHSA(?:-[23456789cfghjmpqrvwx]{4}){3}$")
 SEVERITIES = {"low", "medium", "moderate", "high", "critical", "unknown"}
 # The files read, by their path from the repository root: the work tree's and git's trees alike.
-WANTED = re.compile(r"^\.github/(?:workflows/[^/]+\.ya?ml|actions/[^/]+/action\.ya?ml)$")
+WANTED = re.compile(r"^\.github/(?:workflows/[^/]+\.ya?ml|actions/[^/]+/action\.ya?ml)\Z")
+# Where a symbolic link would put files out of reach of a reader that does not follow it (git's tree).
+LINKED = re.compile(r"^\.github(?:/workflows|/actions(?:/[^/]+)?)?\Z")
 
 # fetch(url) -> (decoded JSON, URL of the next page or None); raises CheckError.
 Fetch = Callable[[str], "tuple[Any, str | None]"]
@@ -97,10 +105,17 @@ class CheckError(Exception):
 class Pin:
     file: str  # relative to the root
     line: int
-    action: str  # owner/repo[/path]
-    repo: str  # owner/repo: the advisory package name
+    action: str  # owner/repo[/path]; LINE_BREAK or SYMLINK for a finding on the file's form
+    repo: str  # owner/repo: the advisory package name; "" for LINE_BREAK and SYMLINK
     ref: str
     tag: str | None
+    # the `uses:` segment's index within its LF line (OTHER_BREAKS splits one); -1 for LINE_BREAK and SYMLINK
+    segment: int = 0
+
+
+# Findings on a file's form rather than a reference; their pins never reach the API.
+LINE_BREAK = "(line break)"
+SYMLINK = "(symbolic link)"
 
 
 @dataclass
@@ -130,8 +145,42 @@ class Result:
 
 
 def files(root: Path) -> list[Path]:
+    """The work tree's wanted files, none reached through a symbolic link (links() names those)."""
     found = {*root.glob(".github/workflows/*"), *root.glob(".github/actions/*/*")}
-    return sorted(p for p in found if p.is_file() and WANTED.match(p.relative_to(root).as_posix()))
+    return sorted(p for p in found if p.is_file() and WANTED.match(p.relative_to(root).as_posix()) and not via_link(root, p))
+
+
+def via_link(root: Path, path: Path) -> bool:
+    """Whether the path or a directory between it and the root is a symbolic link."""
+    while path != root and root in path.parents:
+        if path.is_symlink():
+            return True
+        path = path.parent
+    return False
+
+
+def links(root: Path) -> list[str]:
+    """The work tree's symbolic links where git's tree would hold them as links: `.github`, its
+    `workflows` and `actions`, an action's directory, or a wanted file. Nothing below a link is read."""
+    found: list[str] = []
+
+    def visit(rel: str) -> bool:  # whether to look inside
+        path = root / rel
+        if path.is_symlink():
+            if LINKED.match(rel) or WANTED.match(rel):
+                found.append(rel)
+            return False
+        return path.is_dir()
+
+    if visit(".github"):
+        for sub in ("workflows", "actions"):
+            if visit(".github/" + sub):
+                for child in sorted((root / ".github" / sub).iterdir()):
+                    rel = ".github/%s/%s" % (sub, child.name)
+                    if visit(rel) and sub == "actions":
+                        for leaf in sorted(child.iterdir()):
+                            visit("%s/%s" % (rel, leaf.name))
+    return found
 
 
 def lf_lines(text: str) -> list[str]:
@@ -151,37 +200,56 @@ OTHER_BREAKS = re.compile("[\r\x85\N{LINE SEPARATOR}\N{PARAGRAPH SEPARATOR}]")
 
 
 def parse_pins(name: str, text: str) -> tuple[list[Pin], list[Finding]]:
-    """The outside pins of one file, and the findings their form alone gives, by git's line numbers."""
+    """The outside pins of one file, and the findings their form alone gives, by git's line numbers.
+
+    A line holding a break other than LF (a lone CR, U+0085, U+2028, U+2029) is a finding of its own,
+    once per line: a YAML reader may see a line there that git does not. Its identity carries a hash
+    of the line's text, so a pull request that adds or changes such a line touches it, one that
+    moves it does not. The `uses:` in each part of such a line are still read, each with its index."""
     pins: list[Pin] = []
     findings: list[Finding] = []
-    segments = ((number, part) for number, line in enumerate(lf_lines(text), 1) for part in OTHER_BREAKS.split(line))
-    for number, line in segments:
-        match = USES.match(line)
-        if not match:
-            continue
-        value, comment = match.group(2), match.group(3) or ""
-        if value.startswith("./") or value.startswith("docker://"):
-            continue
-        action = ACTION.match(value)
-        if not action:
-            # an outside reference this reader cannot place is never skipped silently
-            pin = Pin(name, number, value, value, "", None)
-            findings.append(Finding(pin, "not an owner/repo@ref reference", "`uses: %s`" % clean(value)))
-            continue
-        owner, repo, path, ref = action.groups()
-        if {owner, repo} & {".", ".."}:
-            pin = Pin(name, number, value, value, "", None)
-            findings.append(Finding(pin, "not an owner/repo@ref reference", "`uses: %s`" % clean(value)))
-            continue
-        word = comment.split()[0] if comment.split() else ""
-        tag = word if is_tag(word) else None
-        pin = Pin(name, number, "%s/%s%s" % (owner, repo, path), "%s/%s" % (owner, repo), ref, tag)
-        pins.append(pin)
-        if not SHA.match(ref):
-            findings.append(Finding(pin, "not pinned by commit SHA", "ref `%s`" % clean(ref)))
-        elif tag is None:
-            findings.append(Finding(pin, "no version comment", "no `# <tag>` after the SHA"))
+    for number, text_line in enumerate(lf_lines(text), 1):
+        breaks = OTHER_BREAKS.findall(text_line)
+        if breaks:
+            digest = hashlib.sha256(text_line.encode("utf-8", errors="surrogateescape")).hexdigest()[:16]
+            marks = ", ".join(sorted({"U+%04X" % ord(c) for c in breaks}))
+            findings.append(Finding(Pin(name, number, LINE_BREAK, "", digest, None, -1), "a line break other than LF",
+                                    "%s inside the line: a YAML reader may see more lines here than git counts" % marks))
+        for segment, line in enumerate(OTHER_BREAKS.split(text_line)):
+            pin_or_finding = parse_segment(name, number, segment, line)
+            if isinstance(pin_or_finding, Pin):
+                pins.append(pin_or_finding)
+                findings += form_findings(pin_or_finding)
+            elif pin_or_finding is not None:
+                findings.append(pin_or_finding)
     return pins, findings
+
+
+def parse_segment(name: str, number: int, segment: int, line: str) -> Pin | Finding | None:
+    """One `uses:` reference: a Pin, a Finding when it is no owner/repo@ref, None when it is none."""
+    match = USES.match(line)
+    if not match:
+        return None
+    value, comment = match.group(2), match.group(3) or ""
+    if value.startswith("./") or value.startswith("docker://"):
+        return None
+    action = ACTION.match(value)
+    if not action or {action.group(1), action.group(2)} & {".", ".."}:
+        # an outside reference this reader cannot place is never skipped silently
+        pin = Pin(name, number, clean(value), "", "", None, segment)
+        return Finding(pin, "not an owner/repo@ref reference", "`uses: %s`" % clean(value))
+    owner, repo, path, ref = action.groups()
+    word = comment.split()[0] if comment.split() else ""
+    tag = word if is_tag(word) else None
+    return Pin(name, number, "%s/%s%s" % (owner, repo, path), "%s/%s" % (owner, repo), ref, tag, segment)
+
+
+def form_findings(pin: Pin) -> list[Finding]:
+    if not SHA.match(pin.ref):
+        return [Finding(pin, "not pinned by commit SHA", "ref `%s`" % clean(pin.ref))]
+    if pin.tag is None:
+        return [Finding(pin, "no version comment", "no `# <tag>` after the SHA")]
+    return []
 
 
 def is_tag(word: str) -> bool:
@@ -194,11 +262,17 @@ def decode(data: bytes) -> str:
     return data.decode("utf-8", errors="surrogateescape")
 
 
-def parse_texts(texts: dict[str, str]) -> tuple[list[Pin], list[Finding]]:
+def parse_texts(texts: dict[str, str | None]) -> tuple[list[Pin], list[Finding]]:
+    """Every file's pins and findings; a path whose text is None is a symbolic link, a finding."""
     pins: list[Pin] = []
     findings: list[Finding] = []
     for name in sorted(texts):
-        found, problems = parse_pins(name, texts[name])
+        text = texts[name]
+        if text is None:
+            findings.append(Finding(Pin(name, 1, SYMLINK, "", "", None, -1), "a symbolic link",
+                                    "not followed: git's tree holds it as a link, so what it names is not checked"))
+            continue
+        found, problems = parse_pins(name, text)
         pins += found
         findings += problems
     return pins, findings
@@ -206,7 +280,8 @@ def parse_texts(texts: dict[str, str]) -> tuple[list[Pin], list[Finding]]:
 
 def read_pins(root: Path) -> tuple[list[Pin], list[Finding]]:
     """The work tree's pins (the run without --changed-from), read as bytes: no newline translation."""
-    return parse_texts({path.relative_to(root).as_posix(): decode(path.read_bytes()) for path in files(root)})
+    texts: dict[str, str | None] = {p.relative_to(root).as_posix(): decode(p.read_bytes()) for p in files(root)}
+    return parse_texts({**texts, **{link: None for link in links(root)}})
 
 
 # --- touched: HEAD's tree against the base's ---------------------------------------------------
@@ -216,12 +291,13 @@ def identity(pin: Pin) -> tuple[str, str, str, str | None]:
 
 
 def identities(pins: list[Pin], findings: list[Finding]) -> Counter[tuple[str, str, str, str | None]]:
-    """Every `uses:` line once: the pins, and the references only a finding holds (no owner/repo)."""
-    lines = {(p.file, p.line): p for p in pins} | {(f.pin.file, f.pin.line): f.pin for f in findings}
-    return Counter(identity(p) for p in lines.values())
+    """Every parsed reference and form finding exactly once, keyed by (file, line, segment): a pin and
+    the findings its form gives share one key, two `uses:` on one LF line have two (their segments)."""
+    keyed = {(p.file, p.line, p.segment): p for p in pins} | {(f.pin.file, f.pin.line, f.pin.segment): f.pin for f in findings}
+    return Counter(identity(p) for p in keyed.values())
 
 
-def touched_identities(head: dict[str, str], base: dict[str, str]) -> set[tuple[str, str, str, str | None]]:
+def touched_identities(head: dict[str, str | None], base: dict[str, str | None]) -> set[tuple[str, str, str, str | None]]:
     """The identities HEAD holds more often than the base: added, changed, copied or renamed pins."""
     more = identities(*parse_texts(head)) - identities(*parse_texts(base))
     return set(more)
@@ -240,10 +316,13 @@ def git(root: Path, args: list[str], stdin: bytes | None = None) -> bytes:
     return done.stdout
 
 
-def git_tree(root: Path, rev: str) -> dict[str, str]:
-    """The wanted files of a commit's tree, path to text, read as bytes from git (NUL-separated names)."""
-    listing = git(root, ["ls-tree", "-r", "-z", "--full-tree", rev, "--", ".github/workflows", ".github/actions"])
+def git_tree(root: Path, rev: str) -> dict[str, str | None]:
+    """The wanted files of a commit's tree, path to text, read as bytes from git (NUL-separated names);
+    a symbolic link where links() would name one in the work tree maps to None (a finding)."""
+    # `.github` as the pathspec: a link at `.github` itself is listed too; -r does not enter a link
+    listing = git(root, ["ls-tree", "-r", "-z", "--full-tree", rev, "--", ".github"])
     entries: list[tuple[str, str]] = []
+    texts: dict[str, str | None] = {}
     for record in listing.split(b"\0"):
         if not record:
             continue
@@ -253,13 +332,14 @@ def git_tree(root: Path, rev: str) -> dict[str, str]:
             raise CheckError("an unreadable git ls-tree entry: %r" % record[:80])
         mode, kind, sha = fields
         path = decode(raw)
-        # a symbolic link (120000) is a blob holding its target's name, not a workflow
-        if kind == b"blob" and mode != b"120000" and WANTED.match(path):
+        if mode == b"120000":  # a symbolic link: a blob holding its target's name
+            if LINKED.match(path) or WANTED.match(path):
+                texts[path] = None
+        elif kind == b"blob" and WANTED.match(path):
             entries.append((path, sha.decode("ascii")))
     if not entries:
-        return {}
+        return texts
     data = git(root, ["cat-file", "--batch"], b"".join(b"%s\n" % sha.encode("ascii") for _, sha in entries))
-    texts: dict[str, str] = {}
     at = 0
     for path, sha in entries:
         end = data.find(b"\n", at)
@@ -267,8 +347,11 @@ def git_tree(root: Path, rev: str) -> dict[str, str]:
         if len(header) != 3 or header[0].decode("ascii", "replace") != sha or header[1] != b"blob" or not header[2].isdigit():
             raise CheckError("an unreadable git cat-file answer for %s" % sha)
         size = int(header[2])
-        texts[path] = decode(data[end + 1 : end + 1 + size])
-        at = end + 1 + size + 1  # the object, then git's own LF
+        after = end + 1 + size  # git ends every object with its own LF
+        if after + 1 > len(data) or data[after : after + 1] != b"\n":
+            raise CheckError("a short git cat-file answer for %s" % sha)
+        texts[path] = decode(data[end + 1 : after])
+        at = after + 1
     return texts
 
 
@@ -510,7 +593,7 @@ def clean(value: str, limit: int = 120) -> str:
 
 
 def check(root: Path, fetch: Fetch, touched: set[tuple[str, str, str, str | None]] | None,
-          texts: dict[str, str] | None = None) -> Result:
+          texts: dict[str, str | None] | None = None) -> Result:
     """The check of the work tree's pins, or of `texts` (path to text) when given; with `touched`
     (the identities touched_identities gives) each finding is sorted into touched or not."""
     pins, findings = read_pins(root) if texts is None else parse_texts(texts)
@@ -581,7 +664,8 @@ def report(result: Result) -> str:
         lines += ["", "### Findings", ""]
         for f in result.findings:
             where = "" if not result.classified else (" (touched)" if f.touched else " (not touched by this change)")
-            ref = "@`%s`" % clean(f.pin.ref) if f.pin.ref else ""
+            # a finding on the file's form (no package) has no ref to show; LINE_BREAK's ref is a hash
+            ref = "@`%s`" % clean(f.pin.ref) if f.pin.ref and f.pin.repo else ""
             tag = " `# %s`" % clean(f.pin.tag) if f.pin.tag else ""
             lines.append("- `%s:%d` `%s`%s%s%s: %s: %s" % (clean(f.pin.file), f.pin.line, clean(f.pin.action), ref, tag, where, f.kind, f.detail))
     if result.errors:
@@ -610,7 +694,7 @@ def annotations(result: Result) -> Iterable[str]:
     for f in result.findings:
         level = "error" if f.touched or not result.classified else "warning"
         name = f.pin.file.encode("utf-8", errors="surrogateescape").decode("utf-8", errors="replace")  # printable
-        yield "::%s file=%s,line=%d::%s" % (level, escape_property(name), f.pin.line, escape_data("%s %s: %s" % (f.pin.action, f.kind, f.detail)))
+        yield "::%s file=%s,line=%d::%s" % (level, escape_property(name), f.pin.line, escape_data("%s %s: %s" % (clean(f.pin.action), f.kind, f.detail)))
     for error in result.errors:
         yield "::warning::%s" % escape_data("advisory check could not run: %s" % error)
 
@@ -621,13 +705,29 @@ def main(argv: list[str] | None = None, fetch: Fetch | None = None, root: Path =
     parser.add_argument("--report", type=Path, help="write the markdown report here")
     parser.add_argument("--timeout", type=float, default=20.0, help="seconds per request (default 20)")
     args = parser.parse_args(argv)
+    try:
+        return run(args, fetch, root)
+    except Exception as error:  # noqa: BLE001 - nothing but CheckError is expected; anything else fails closed
+        # Exit 1, not 2: on a pull request 2 only warns, so input that crashed the check would pass the gate.
+        text = (
+            "## Advisory check of the pinned actions\n\n**Result:** the check failed with an unexpected error, "
+            "treated as a finding.\n\n- `%s`\n" % clean("%s: %s" % (type(error).__name__, error), 300)
+        )
+        if args.report:
+            args.report.write_text(text, encoding="utf-8")
+        print(text)
+        print("::error::%s" % escape_data("the advisory check failed: %s" % clean(type(error).__name__)))
+        return FINDINGS
+
+
+def run(args: argparse.Namespace, fetch: Fetch | None, root: Path) -> int:
     if fetch is None:
         token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
         if not token:
             print("no GH_TOKEN or GITHUB_TOKEN: unauthenticated, 60 requests an hour", file=sys.stderr)
         fetch = urllib_fetch(token, args.timeout)
     touched: set[tuple[str, str, str, str | None]] | None = None
-    texts: dict[str, str] | None = None
+    texts: dict[str, str | None] | None = None
     early_error = None
     if args.changed_from:
         try:
@@ -642,11 +742,11 @@ def main(argv: list[str] | None = None, fetch: Fetch | None = None, root: Path =
     else:
         result = check(root, fetch, touched, texts)
     text = report(result)
+    if args.report:  # first: the issue gets the report even if the log cannot print
+        args.report.write_text(capped(text), encoding="utf-8")
     print(text)
     for line in annotations(result):
         print(line)
-    if args.report:
-        args.report.write_text(capped(text), encoding="utf-8")
     return result.exit_code()
 
 

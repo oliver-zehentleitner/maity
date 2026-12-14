@@ -3845,9 +3845,27 @@ identity than REV makes every pin of that identity touched. So a new or changed
 pin, a second copy of an existing line, and every pin of a renamed or new file are
 touched. A pin whose line only moved is not. Every file, from git or from the work
 tree, is decoded as UTF-8 (surrogateescape, as Python names files) and split on
-LF only, with one CR before it dropped, so line numbers are git's. A `uses:` after
-a lone CR, U+0085, U+2028 or U+2029 inside such a line is still read, at that
-line's number.
+LF only, with one CR before it dropped, so line numbers are git's (CRLF works).
+
+A line holding any other break (a lone CR, U+0085, U+2028, U+2029) is a finding
+of its own, once per line: a YAML reader may see lines there that git does not
+count, and no real workflow needs one. Its identity is (file, "(line break)", a
+hash of the line's text). A pull request that adds or changes such a line is
+held, and one that only moves it gets a warning, by the same counted rule. The
+`uses:` in each part of such a line are still read, each keyed by its segment
+index, so the count goes by (file, line, segment): two references on one line
+never stand for one. The first tree version keyed by (file, line), and the later
+of two references on one line overwrote the earlier; the third review round
+found an added vulnerable pin, a copy, and an unpinned reference hidden that
+way.
+
+A symbolic link at `.github`, `.github/workflows`, `.github/actions`, an action's
+directory, or a wanted file is a finding in both modes, and nothing behind it is
+read. git's tree holds a link as a link and the work tree follows it, so the two
+modes would otherwise read different files. A `uses:` whose subpath is not
+printable ASCII is a "not an owner/repo@ref reference" finding. Any exception
+other than "could not run" ends in exit 1 with a report saying so: exit 2 would
+only warn on a pull request.
 
 audit.yml has two jobs for it. `action-advisories` runs on every pull request,
 push to main, the daily clock and a start by hand, with `contents: read` only. A
@@ -3938,6 +3956,4 @@ the pins to the strict YAML reader's, for the files that reader parses.
 **Known gap:** without a token, 60 requests an hour; a run makes about 50.
 
 **Known gap:** a pull request that adds a copy of a vulnerable pin is held for
-every copy of it, the old ones included, since the copies cannot be told apart. A symbolic link under `.github/workflows/` is read
-through in the work tree (the daily run) but skipped in git's tree (a pull
-request).
+every copy of it, the old ones included, since the copies cannot be told apart.

@@ -638,7 +638,9 @@ class TreeCompare(unittest.TestCase):
     """--changed-from through real git: the base commit holds `base`, HEAD holds `head` (name -> bytes,
     under .github/workflows/; None deletes). The result is every finding's (file, line, touched)."""
 
-    def run_case(self, base: dict[str, bytes], head: dict[str, bytes | None]) -> tuple[int, list[tuple[str, int, bool]]]:
+    def run_case(self, base: dict[str, bytes], head: dict[str, bytes | None],
+                 vulnerable: tuple[str, ...] = ("o/r", "o/q")) -> tuple[int, list[tuple[str, int, bool]]]:
+        """(exit code, (file, line, touched) per annotation); self.actions keeps (file, line, action, touched)."""
         root = Path(tempfile.mkdtemp())
         try:
             folder = root / ".github/workflows"
@@ -656,19 +658,20 @@ class TreeCompare(unittest.TestCase):
                     (folder / name).write_bytes(content)
             git(root, "add", "-A")
             git(root, "commit", "-q", "--allow-empty", "-m", "head")
-            # every pin of o/r and o/q has an advisory, so every pin is a finding
+            # every pin of a vulnerable repository has an advisory, so every such pin is a finding; tags are at A
             api: dict[str, Any] = {}
-            for repo, sha in (("o/r", A), ("o/r", B), ("o/q", A), ("o/q", B)):
+            for repo in ("o/r", "o/q"):
                 for tag, version in (("v1.2.3", "1.2.3"), ("v1.2.4", "1.2.4")):
-                    api[refs_url(repo, tag)] = [ref(tag, sha)] if sha == A else [ref(tag, A)]
-                    api[aa.advisories_url(repo, version)] = [advisory(GHSA1, "< 9", name=repo)]
+                    api[refs_url(repo, tag)] = [ref(tag, A)]
+                    api[aa.advisories_url(repo, version)] = [advisory(GHSA1, "< 9", name=repo)] if repo in vulnerable else []
                 api[aa.advisories_url(repo, None)] = []
             out = io.StringIO()
             with contextlib.redirect_stdout(out):
                 code = aa.main(["--changed-from", rev], fetch=FakeApi(api), root=root)
             # what the run says, from its annotations alone: an error on a touched pin, a warning on another
-            marks = re.findall(r"(?m)^::(error|warning) file=\.github/workflows/(.*?),line=(\d+)::", out.getvalue())
-            return code, sorted({(name, int(line), level == "error") for level, name, line in marks})
+            marks = re.findall(r"(?m)^::(error|warning) file=\.github/workflows/(.*?),line=(\d+)::(\S+)", out.getvalue())
+            self.actions = sorted({(name, int(line), action, level == "error") for level, name, line, action in marks})
+            return code, sorted({(name, int(line), level == "error") for level, name, line, _ in marks})
         finally:
             shutil.rmtree(root)
 
@@ -709,17 +712,100 @@ class TreeCompare(unittest.TestCase):
 
     def test_a_lone_cr_above_a_touched_pin(self) -> None:
         # one line for git, two for str.splitlines and universal newlines (the round 2 finding)
+        # the line with the lone CR is a finding of its own, untouched: the base holds it
         old = ONE.replace("  a:\n", "  a:\r    x: 1\n")
         new = old.replace(A, B)
         self.assertEqual(self.run_case({"w.yml": old.encode()}, {"w.yml": new.encode()}),
-                         (aa.FINDINGS, [("w.yml", 4, True)]))
+                         (aa.FINDINGS, [("w.yml", 2, False), ("w.yml", 4, True)]))
 
     def test_other_breaks_in_a_line(self) -> None:
-        for mark in ("\u2028", "\x85", "\x0c", "\x1e"):
+        # U+2028 and U+0085 are a break finding of their own (untouched here); FF and U+001E are none
+        for mark, extra in (("\u2028", [("w.yml", 2, False)]), ("\x85", [("w.yml", 2, False)]), ("\x0c", []), ("\x1e", [])):
             with self.subTest(mark=repr(mark)):
                 old = ONE.replace("  a:\n", "  a: # %s note\n" % mark)
                 code, seen = self.run_case({"w.yml": old.encode()}, {"w.yml": old.replace(A, B).encode()})
-                self.assertEqual((code, seen), (aa.FINDINGS, [("w.yml", 4, True)]))
+                self.assertEqual((code, seen), (aa.FINDINGS, extra + [("w.yml", 4, True)]))
+
+    # Two `uses:` on one LF line, split by a lone CR: each counts once (the round 3 finding). On
+    # 3ff76787 the later one overwrote the earlier and every case below ended in exit 3.
+    def test_an_added_pin_before_a_clean_pin_on_one_line(self) -> None:
+        base = "jobs:\n  a:\n    steps:\n      - uses: o/q@%s # v1.2.3\n" % A
+        head = base.replace("      - uses: o/q", "      - uses: o/r@%s # v1.2.3\r      - uses: o/q" % A)
+        code, _ = self.run_case({"w.yml": base.encode()}, {"w.yml": head.encode()}, vulnerable=("o/r",))
+        self.assertEqual(code, aa.FINDINGS)
+        self.assertIn(("w.yml", 4, "o/r", True), self.actions)
+        # a tag at another commit, added the same way
+        mismatched = base.replace("      - uses: o/q", "      - uses: o/r@%s # v1.2.3\r      - uses: o/q" % B)
+        code, _ = self.run_case({"w.yml": base.encode()}, {"w.yml": mismatched.encode()}, vulnerable=())
+        self.assertEqual(code, aa.FINDINGS)
+        self.assertIn(("w.yml", 4, "o/r", True), self.actions)
+
+    def test_a_copy_of_a_vulnerable_pin_on_the_same_line(self) -> None:
+        head = ONE.replace("      - uses: o/r", "      - uses: o/r@%s # v1.2.3\r      - uses: o/r" % A)
+        code, _ = self.run_case({"w.yml": ONE.encode()}, {"w.yml": head.encode()}, vulnerable=("o/r",))
+        self.assertEqual(code, aa.FINDINGS)
+        self.assertIn(("w.yml", 4, "o/r", True), self.actions)
+
+    def test_an_added_unpinned_ref_before_a_parse_finding_on_one_line(self) -> None:
+        base = "jobs:\n  a:\n    steps:\n      - uses: o/q@%s\n" % A  # no version comment: a finding
+        head = base.replace("      - uses: o/q", "      - uses: o/r@v1 # v1\r      - uses: o/q")
+        code, _ = self.run_case({"w.yml": base.encode()}, {"w.yml": head.encode()}, vulnerable=())
+        self.assertEqual(code, aa.FINDINGS)
+        self.assertIn(("w.yml", 4, "o/r", True), self.actions)
+        self.assertIn(("w.yml", 4, "o/q", False), self.actions)
+
+    def test_a_line_break_finding_fails_a_pull_request_that_adds_it_and_warns_when_it_was_there(self) -> None:
+        clean = ONE + "      - run: echo a\n"
+        broken = ONE + "      - run: echo a\N{LINE SEPARATOR}b\n"
+        self.assertEqual(self.run_case({"w.yml": clean.encode()}, {"w.yml": broken.encode()}, vulnerable=()),
+                         (aa.FINDINGS, [("w.yml", 5, True)]))
+        self.assertIn(("w.yml", 5, "(line", True), self.actions)
+        # already in the base: only a warning, also when an unrelated line is added above it
+        moved = broken.replace("    steps:\n", "    env:\n      X: 1\n    steps:\n")
+        self.assertEqual(self.run_case({"w.yml": broken.encode()}, {"w.yml": moved.encode()}, vulnerable=()),
+                         (aa.UNTOUCHED_ONLY, [("w.yml", 7, False)]))
+        # a changed line keeps no identity: touched
+        changed = broken.replace("echo a", "echo c")
+        self.assertEqual(self.run_case({"w.yml": broken.encode()}, {"w.yml": changed.encode()}, vulnerable=())[0], aa.FINDINGS)
+        # CRLF stays allowed
+        self.assertEqual(self.run_case({"w.yml": clean.encode()}, {"w.yml": clean.replace("\n", "\r\n").encode()}, vulnerable=()),
+                         (aa.CLEAN, []))
+
+    def test_symbolic_links_are_findings_in_both_modes(self) -> None:
+        root = Path(tempfile.mkdtemp())
+        try:
+            (root / ".github/workflows").mkdir(parents=True)
+            (root / "elsewhere/x").mkdir(parents=True)
+            (root / "elsewhere/w.yml").write_text(ONE, encoding="utf-8")
+            (root / "elsewhere/x/action.yml").write_text("runs:\n  steps:\n    - uses: o/r@%s # v1.2.3\n" % A, encoding="utf-8")
+            (root / ".github/workflows/real.yml").write_text("on: push\n", encoding="utf-8")
+            git(root, "init", "-q")
+            git(root, "add", "-A")
+            git(root, "commit", "-q", "-m", "base")
+            rev = git(root, "rev-parse", "HEAD")
+            (root / ".github/workflows/l.yml").symlink_to("../../elsewhere/w.yml")
+            (root / ".github/actions").mkdir()
+            (root / ".github/actions/x").symlink_to("../../elsewhere/x")
+            git(root, "add", "-A")
+            git(root, "commit", "-q", "-m", "links")
+            expected = [".github/actions/x", ".github/workflows/l.yml"]
+            # the work tree (the daily run) and git's tree (a pull request) name the same links, read nothing behind them
+            work_pins, work = aa.read_pins(root)
+            self.assertEqual(sorted(f.pin.file for f in work if f.pin.action == aa.SYMLINK), expected)
+            self.assertEqual(work_pins, [])
+            tree = aa.git_tree(root, "HEAD")
+            self.assertEqual(sorted(p for p, t in tree.items() if t is None), expected)
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                code = aa.main(["--changed-from", rev], fetch=FakeApi({}), root=root)
+            self.assertEqual(code, aa.FINDINGS, out.getvalue())
+            self.assertIn("::error file=.github/workflows/l.yml,line=1::(symbolic link)", out.getvalue())
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                code = aa.main(["--changed-from", "HEAD"], fetch=FakeApi({}), root=root)
+            self.assertEqual(code, aa.UNTOUCHED_ONLY, out.getvalue())  # already there: a warning
+        finally:
+            shutil.rmtree(root)
 
     def test_crlf(self) -> None:
         crlf = ONE.replace("\n", "\r\n")
@@ -728,6 +814,58 @@ class TreeCompare(unittest.TestCase):
         # unchanged CRLF lines stay untouched, and the tag carries no CR
         self.assertEqual(self.run_case({"w.yml": crlf.encode()}, {"w.yml": crlf.encode(), "x.yml": b"x: 1\n"}),
                          (aa.UNTOUCHED_ONLY, [("w.yml", 4, False)]))
+
+
+class Robustness(unittest.TestCase):
+    def test_a_non_ascii_action_is_a_finding_and_prints_under_strict_utf8(self) -> None:
+        root = tree({})
+        try:
+            raw = b"jobs:\n  a:\n    steps:\n      - uses: o/r/\xff\xc3\xa4@" + A.encode() + b" # v1.2.3\n"
+            (root / ".github/workflows/w.yml").write_bytes(raw)
+            pins, findings = aa.read_pins(root)
+            self.assertEqual(pins, [])
+            self.assertEqual([f.kind for f in findings], ["not an owner/repo@ref reference"])
+            buffer = io.BytesIO()
+            strict = io.TextIOWrapper(buffer, encoding="utf-8", errors="strict")
+            report = root / "r.md"
+            with contextlib.redirect_stdout(strict):
+                code = aa.main(["--report", str(report)], fetch=FakeApi({}), root=root)
+            strict.flush()
+            self.assertEqual(code, aa.FINDINGS)
+            self.assertIn(b"::error file=.github/workflows/w.yml,line=4::o/r/??@", buffer.getvalue())
+            report.read_text(encoding="ascii")  # every outside value cleaned
+        finally:
+            shutil.rmtree(root)
+
+    def test_no_exception_but_check_error_leaves_main(self) -> None:
+        root = tree({"w.yml": ONE})
+        try:
+            def broken(url: str) -> tuple[Any, str | None]:
+                raise KeyError("something unexpected")
+
+            report = root / "r.md"
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                code = aa.main(["--report", str(report)], fetch=broken, root=root)
+            # fails closed: exit 1, never 2, which a pull request would only warn on
+            self.assertEqual(code, aa.FINDINGS)
+            self.assertIn("unexpected error", report.read_text(encoding="utf-8"))
+            self.assertIn("::error::the advisory check failed: KeyError", out.getvalue())
+        finally:
+            shutil.rmtree(root)
+
+    def test_a_short_cat_file_answer_is_could_not_run(self) -> None:
+        listing = b"100644 blob %s\t.github/workflows/w.yml\0" % A.encode()
+        for data in (b"%s blob 10\nabc" % A.encode(), b"%s blob 3\nabcX" % A.encode(), b"%s blob 3\nabc" % A.encode()):
+            with self.subTest(data=data), mock.patch.object(aa, "git", side_effect=[listing, data]):
+                with self.assertRaises(aa.CheckError):
+                    aa.git_tree(Path("."), "HEAD")
+        with mock.patch.object(aa, "git", side_effect=[listing, b"%s blob 3\nabc\n" % A.encode()]):
+            self.assertEqual(aa.git_tree(Path("."), "HEAD"), {".github/workflows/w.yml": "abc"})
+
+    def test_wanted_takes_no_trailing_newline(self) -> None:
+        self.assertIsNone(aa.WANTED.match(".github/workflows/w.yml\n"))
+        self.assertIsNotNone(aa.WANTED.match(".github/workflows/w.yml"))
 
 
 if __name__ == "__main__":
