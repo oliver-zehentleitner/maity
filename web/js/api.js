@@ -2792,14 +2792,15 @@ window.Maity = window.Maity || {};
     }
     return found;
   }
-  // A member's earlier handles (§6.24): the caller's from me.json, an agent's from agents.json,
-  // another human's from people.json; what a rename in the fixture leaves behind.
-  function aliasesOf(id) {
+  // A member's earlier handles (§6.24), by its id and current handle: the caller's from me.json,
+  // an agent's from agents.json (none for an agent the caller does not own: never a human's),
+  // another human's from people.json, whose entries carry no id and are found by their handle
+  // as every other people.json lookup here finds them.
+  function aliasesOf(id, handle) {
     if (!id) return [];
     if (id === me().member.id) return me().member.aliases || [];
-    const agent = /^agt-/.test(id) ? profileOf(id) : null;
-    if (agent) return agent.aliases || [];
-    const person = ((fixtures()["people.json"] || { items: [] }).items).find((x) => x.id === id);
+    if (/^agt-/.test(id)) { const agent = profileOf(id); return (agent && agent.aliases) || []; }
+    const person = ((fixtures()["people.json"] || { items: [] }).items).find((x) => x.kind === "human" && ((x.id && x.id === id) || (handle && x.handle === handle)));
     return (person && person.aliases) || [];
   }
   // The candidates resolved against `people` ({member_id, kind, handle, name, owner_id}), as the
@@ -2812,8 +2813,12 @@ window.Maity = window.Maity || {};
   // of 10 members and 50 occurrences.
   function resolveMentions(text, people, known, path) {
     const found = mentionCandidates(text);
-    const names = people.map((p) => [p.handle].concat(aliasesOf(p.member_id)).filter(Boolean));
-    const owners = people.map((p) => (p.kind === "agent" ? [String(p.name || "").split("/")[0]].concat(aliasesOf(p.owner_id)) : []));
+    const names = people.map((p) => [p.handle].concat(aliasesOf(p.member_id, p.handle)).filter(Boolean));
+    const owners = people.map((p) => {
+      if (p.kind !== "agent") return [];
+      const owner = String(p.name || "").split("/")[0];
+      return [owner].concat(aliasesOf(p.owner_id, owner));
+    });
     const matches = (c) => people.filter((p, i) => names[i].includes(c.handle) && (c.owner === null || (p.kind === "agent" && owners[i].includes(c.owner))));
     const picked = {};
     const shared = {};
