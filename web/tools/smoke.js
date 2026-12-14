@@ -1973,7 +1973,9 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       ["#/observe/someone/nowhere", "view view-observe", "Read along · someone/nowhere · Maity", "Read along"],
       ["#/wolfgang", "view view-person", "@wolfgang · Maity", "People"],
       ["#/maintainer/maity/settings", "view view-settings form-column", "Settings · Maity · Maity", "Maity"],
-      ["#/maintainer/maity/nonsense", "view view-unknown", "Page not found · Maity", "Maity"],
+      // A view word the project has not is never a page (neverAPage, the hub's rule): scope `never`, no
+      // project in the header, which reads as All projects does.
+      ["#/maintainer/maity/nonsense", "view view-unknown", "Page not found · Maity", ALL],
     ];
     const scWrong = [];
     for (const [at, cls, title, words] of SCOPES) {
