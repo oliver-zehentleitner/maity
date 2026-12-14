@@ -17396,6 +17396,297 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     win.Maity.api.get = muGet; win.Maity.api.getAll = muGetAll;
     await go("#/maintainer/maity/inbox");
   }
+  // The open conversation's pane, pinned for the direct, the group and the cross-project chat before one pane
+  // serves them (tsk-d4ths4493xsj): older pages and Show earlier messages with its focus, the KEEP trim, the walk
+  // back of a refresh from Chats, a removal, Quote, the draft's key, a send with a file, opening at the unread
+  // line and at a message, and a refresh from the Chats list as seen from outside. Where the kinds differ today,
+  // each kind's own behaviour is pinned under its name; the shared pane makes those one, in their own commit.
+  // Each kind reads one stub conversation of its own (agt-c, cnv-0007, xch-0001), so nothing here writes the
+  // fixture hub, and the cases after it read what they read before.
+  {
+    const pnPath = { "agt-c": "/projects/maintainer/maity/conversations/agt-c/messages",
+      "cnv-0007": "/projects/maintainer/maity/conversations/cnv-0007/messages", "xch-0001": "/me/cross-chats/xch-0001/messages" };
+    const pnAt = (n) => new Date(Date.parse("2026-10-21T10:00:00Z") + n * 60000).toISOString();
+    const pnMsg = (id, seq) => ({ id: (id === "xch-0001" ? "xmsg-pn" : "evt-pn") + seq, seq, conversation_id: id, from: id === "agt-c" ? "agt-c" : "agt-a",
+      to: id === "agt-c" ? "hum-maintainer" : id, body: "p" + seq, sent_at: pnAt(seq), delivered_at: pnAt(seq), mentions: [], attachments: [],
+      from_instance: null, redacted: false, redaction: null });
+    const pnStore = {};
+    const pnReset = (id, n) => { pnStore[id] = Array.from({ length: n }, (_, i) => pnMsg(id, i + 1)); };
+    const pnPush = (id, from, to) => { for (let s = from; s <= to; s++) pnStore[id].push(pnMsg(id, s)); };
+    // As the hub pages a conversation (docs/api.md §9.1): before= the last `limit` below it, after= forward; copies,
+    // so that what a pane changes on its messages stays in the pane.
+    const pnPage = (all, p) => {
+      const q = new URLSearchParams(p.split("?")[1] || "");
+      const limit = Number(q.get("limit") || 1000);
+      const items = q.get("before") !== null ? all.filter((m) => m.seq < Number(q.get("before"))).slice(-limit)
+        : all.filter((m) => m.seq > Number(q.get("after") || 0)).slice(0, limit);
+      return { items: items.map((m) => Object.assign({}, m)), earlier: items.length && all.some((m) => m.seq < items[0].seq) ? items[0].seq : null,
+        cursor: q.get("before") !== null ? 0 : (items.length ? items[items.length - 1].seq : 0) };
+    };
+    const pnLast = (id) => { const m = pnStore[id][pnStore[id].length - 1]; return { seq: m.seq, from: m.from, body: m.body, sent_at: m.sent_at, redacted: false }; };
+    const pnGet = win.Maity.api.get, pnGetAll = win.Maity.api.getAll, pnPost = win.Maity.api.post, pnRaw = win.Maity.api.postRaw, pnPrompt = win.prompt;
+    let pnFeed = [], pnFeedSeq = 990000, pnFail = null;
+    const pnReads = [], pnPosts = [];
+    win.Maity.api.get = (p, ...r) => {
+      if (p.includes("/events?")) { const items = pnFeed; pnFeed = []; return Promise.resolve({ items, cursor: items.length ? items[items.length - 1].seq : pnFeedSeq, superseded: false }); }
+      const id = Object.keys(pnPath).find((k) => p.startsWith(pnPath[k] + "?"));
+      if (!id) return pnGet(p, ...r);
+      pnReads.push(p);
+      if (pnFail && pnFail(p)) return Promise.reject(new win.Maity.api.ApiError("down", 503, p, "unavailable"));
+      return Promise.resolve(pnPage(pnStore[id], p));
+    };
+    // The lists name each stub conversation with three unread and its newest message, so a pane reads the stub's newest page.
+    win.Maity.api.getAll = (p, ...r) => pnGetAll(p, ...r).then((res) => (!/conversations\?observed=true$|^\/me\/cross-chats$/.test(p) ? res
+      : Object.assign({}, res, { items: res.items.map((c) => {
+        const id = c.kind === "direct" ? c.agent_id : c.id;
+        return pnStore[id] ? Object.assign({}, c, { unread: 3, last_message: pnLast(id) }) : c;
+      }) })));
+    win.Maity.api.post = (p, b) => {
+      const id = Object.keys(pnPath).find((k) => p === pnPath[k]);
+      if (id) {
+        pnPosts.push([p, b]);
+        const m = Object.assign(pnMsg(id, pnStore[id][pnStore[id].length - 1].seq + 1), { from: "hum-maintainer", to: id === "agt-c" ? "agt-c" : id, body: b.body });
+        pnStore[id].push(m);
+        return Promise.resolve(Object.assign({}, m));
+      }
+      if (/^\/projects\/maintainer\/maity\/events\/\d+\/redact$/.test(p) && Number(p.split("/")[5]) < 100000) { pnPosts.push([p, b]); return Promise.resolve({}); }
+      return pnPost(p, b);
+    };
+    const pnPane = () => main.querySelector("section.chat-pane");
+    const pnOl = () => main.querySelector("section.chat-pane ol.messages");
+    const pnLi = (seq) => pnOl().querySelectorAll("li.msg").find((li) => li.getAttribute("data-seq") === String(seq));
+    const pnSeqs = () => pnOl().querySelectorAll("li.msg").map((li) => li.getAttribute("data-seq"));
+    const pnEarlier = () => main.querySelector("section.chat-pane .earlier button");
+    const pnSettle = async () => { for (let k = 0; k < 6; k++) await tick(); };
+    const pnOpen = async (id) => { await go("#/maintainer/maity/inbox"); await go("#/maintainer/maity/chat/" + id); await pnSettle(); };
+    const pnOpenChats = async (at) => { await go("#/all"); await go(at); for (let k = 0; k < 8; k++) await tick(); };
+    const pnEvent = async (e) => { pnFeed = [Object.assign({ seq: ++pnFeedSeq }, e)]; await fireIntervals(); await pnSettle(); };
+    const pnNudge = async () => { win.Maity.notify.changed([{ kind: "chat" }]); await new Promise((r) => setTimeout(r, 450)); for (let k = 0; k < 8; k++) await tick(); };
+    const PN_PROJECT = [["direct", "agt-c"], ["group", "cnv-0007"]];
+    const PN_CHATS = [["direct", "agt-c", "#/chats/maintainer/maity/agt-c"], ["group", "cnv-0007", "#/chats/maintainer/maity/cnv-0007"], ["cross", "xch-0001", "#/chats/cross/xch-0001"]];
+    focusFollows = true; document.activeElement = undefined;
+    try {
+      // Older pages: Show earlier messages reads the page before (before=, 50), one page a press. The focus after it
+      // differs today: a direct chat draws its button anew and the focus falls to the page; a group and a cross chat
+      // put it on the new button, and on the list once nothing earlier is left. The shared pane takes the latter.
+      const pnEarlierCase = async (kind, id) => {
+        const first = pnSeqs();
+        pnReads.length = 0;
+        pnEarlier().focus(); pnEarlier().click(); await pnSettle();
+        const once = { reads: pnReads.filter((p) => p.endsWith("&limit=50")), seqs: pnSeqs(), button: pnEarlier(), at: document.activeElement };
+        pnEarlier().focus(); pnEarlier().click(); await pnSettle();
+        const twice = { seqs: pnSeqs(), button: pnEarlier(), at: document.activeElement };
+        expect(first.length === 50 && first[0] === "71" && JSON.stringify(once.reads) === JSON.stringify([pnPath[id] + "?before=71&limit=50"])
+          && once.seqs.length === 100 && once.seqs[0] === "21" && once.button && twice.seqs.length === 120 && twice.seqs[0] === "1" && !twice.button,
+          "pane (" + kind + "): Show earlier messages reads the 50 before, one page a press, and goes once nothing is left " + JSON.stringify([once.reads, once.seqs.length, twice.seqs.length]));
+        if (kind === "direct") {
+          expect(once.at === document.body && twice.at === document.body, "pane (direct, today): after Show earlier messages the focus falls to the page, its button drawn anew");
+        } else {
+          expect(once.at === once.button && !once.button.disabled && twice.at === pnOl(),
+            "pane (" + kind + "): after Show earlier messages the focus is on the new button, on the list once nothing earlier is left");
+        }
+      };
+      for (const [kind, id] of PN_PROJECT) {
+        pnReset(id, 120);
+        await pnOpen(id);
+        await pnEarlierCase(kind, id);
+      }
+      pnReset("xch-0001", 120);
+      await pnOpenChats("#/chats/cross/xch-0001");
+      await pnEarlierCase("cross", "xch-0001");
+      // Arriving messages at the newest: past KEEP (300) drawn, the newest PAGE * 2 (100) stay and the older ones are
+      // offered with Show earlier messages; a direct and a group chat alike. A cross chat keeps every message today;
+      // the shared pane trims it too.
+      for (const [kind, id] of PN_PROJECT) {
+        pnReset(id, 120);
+        await pnOpen(id);
+        Object.assign(pnOl(), { scrollHeight: 1000, clientHeight: 400, scrollTop: 600 });
+        pnPush(id, 121, 380);
+        await pnEvent({ kind: "message", actor: { member_id: pnStore[id][0].from }, payload: { type: "chat", conversation_id: id } });
+        const seqs = pnSeqs();
+        expect(seqs.length === 109 && seqs[0] === "272" && seqs[108] === "380" && pnEarlier(),
+          "pane (" + kind + "): past 300 messages drawn at the newest, the newest 100 stay, the rest offered earlier " + JSON.stringify([seqs.length, seqs[0], seqs[seqs.length - 1]]));
+      }
+      {
+        pnReset("xch-0001", 120);
+        await pnOpenChats("#/chats/cross/xch-0001");
+        Object.assign(pnOl(), { scrollHeight: 1000, clientHeight: 400, scrollTop: 600 });
+        pnPush("xch-0001", 121, 380);
+        await pnNudge();
+        const seqs = pnSeqs();
+        expect(seqs.length === 310 && seqs[0] === "71" && seqs[309] === "380",
+          "pane (cross, today): arriving messages are all kept at the newest, no trim " + JSON.stringify([seqs.length, seqs[0]]));
+      }
+      // A removal with Remove: the same request and tombstone. Today a direct chat puts the tombstone in place (the
+      // other messages' nodes stay) and takes the focus to its status line; a group chat draws the whole list anew
+      // and the focus falls to the page. A removal arriving with the feed: in place again, or drawn anew. The shared
+      // pane patches in place and takes the focus to the status line.
+      win.prompt = () => "pin reason";
+      for (const [kind, id] of PN_PROJECT) {
+        pnReset(id, 120);
+        await pnOpen(id);
+        const li120 = pnLi(120), li119 = pnLi(119);
+        pnPosts.length = 0;
+        const rm = btn(li120, "Remove"); rm.focus(); rm.click(); await pnSettle();
+        const now120 = pnLi(120);
+        const at = document.activeElement;
+        expect(JSON.stringify(pnPosts) === JSON.stringify([["/projects/maintainer/maity/events/120/redact", { reason: "pin reason" }]])
+          && text(now120).includes("This message was removed by Maintainer: pin reason.") && !btn(now120, "Quote") && !btn(now120, "Remove")
+          && main.querySelectorAll("section.chat-pane .send-status").some((el) => text(el) === "Removed."),
+          "pane (" + kind + "): Remove sends the reason and leaves the tombstone, no Quote or Remove on it " + JSON.stringify(pnPosts));
+        if (kind === "direct") {
+          expect(now120 === li120 && pnLi(119) === li119 && at && text(at) === "Removed." && at.getAttribute("tabindex") === "-1",
+            "pane (direct, today): the tombstone is put in place, the other messages untouched, the focus on the status line");
+        } else {
+          expect(now120 !== li120 && pnLi(119) !== li119 && at === document.body,
+            "pane (group, today): the list is drawn anew and the focus falls to the page");
+        }
+        const li118 = pnLi(118);
+        await pnEvent({ kind: "event_redacted", actor: { member_id: "hum-maintainer" }, payload: { seq: 118, reason: "elsewhere" } });
+        const now118 = pnLi(118);
+        expect(text(now118).includes("This message was removed by Maintainer: elsewhere.") && (kind === "direct" ? now118 === li118 : now118 !== li118),
+          "pane (" + kind + (kind === "direct" ? ", today): a removal from the feed is put in place" : ", today): a removal from the feed draws the list anew"));
+      }
+      win.prompt = pnPrompt;
+      // Quote: the quote before what is typed, kept as the draft, the focus in the field. Today a direct chat also
+      // reads the mention hint again and puts the caret at the end; a group and a cross chat do neither (the hint
+      // waits for the next keystroke). The shared pane does both everywhere.
+      const pnQuoteCase = async (kind, id, key, name) => {
+        const ta = byId("chat-text");
+        ta.value = ""; ta.dispatch("input");
+        ta.selectionStart = 0; ta.selectionEnd = 0;
+        ta.setSelectionRange = (a, b) => { ta.selectionStart = a; ta.selectionEnd = b; };
+        const q = btn(pnLi(120), "Quote"); q.focus(); q.click(); await tick();
+        const hint = main.querySelector("section.chat-pane .mention-hint");
+        const quoted = "> " + name + ":\n> ask @agent-zz now\n\n";
+        expect(ta.value === quoted && win.Maity.chatParts.drafts.get(key) === quoted && document.activeElement === ta,
+          "pane (" + kind + "): Quote puts the quote into the field, keeps it as the draft and leaves the focus there " + JSON.stringify(ta.value));
+        if (kind === "direct") {
+          expect(!hint.hidden && ta.selectionStart === quoted.length, "pane (direct, today): Quote reads the mention hint again and puts the caret at the end");
+        } else {
+          const before = { hidden: hint.hidden, caret: ta.selectionStart };
+          ta.dispatch("input");
+          expect(before.hidden && before.caret === 0 && !hint.hidden, "pane (" + kind + ", today): Quote leaves the hint to the next keystroke and the caret where it was");
+        }
+        ta.value = ""; ta.dispatch("input");
+      };
+      for (const [kind, id] of PN_PROJECT) {
+        pnReset(id, 120); pnStore[id][119].body = "ask @agent-zz now";
+        await pnOpen(id);
+        await pnQuoteCase(kind, id, "maintainer/maity/" + id, kind === "direct" ? "Agent C" : "Agent A");
+      }
+      pnReset("xch-0001", 120); pnStore["xch-0001"][119].body = "ask @agent-zz now";
+      await pnOpenChats("#/chats/cross/xch-0001");
+      await pnQuoteCase("cross", "xch-0001", "cross/xch-0001", "Agent A");
+    } finally {
+      focusFollows = false; document.activeElement = undefined;
+      win.prompt = pnPrompt;
+    }
+    // The draft's key: "<project>/<chat id>" for a project's chat, the same on Chats; "cross/<id>" for a cross chat.
+    // It is back when the chat is opened again.
+    for (const [kind, id, at] of PN_CHATS) {
+      const key = kind === "cross" ? "cross/" + id : "maintainer/maity/" + id;
+      pnReset(id, 120);
+      if (kind === "cross") await pnOpenChats(at); else await pnOpen(id);
+      byId("chat-text").value = "pin draft"; byId("chat-text").dispatch("input");
+      const kept = win.Maity.chatParts.drafts.get(key);
+      await pnOpenChats(at);
+      const back = byId("chat-text") ? byId("chat-text").value : null;
+      byId("chat-text").value = ""; byId("chat-text").dispatch("input");
+      expect(kept === "pin draft" && back === "pin draft" && !win.Maity.chatParts.drafts.has(key),
+        "pane (" + kind + "): the draft is kept under " + key + " and back in the chat on Chats; emptied, it is gone " + JSON.stringify([kept, back]));
+    }
+    // A send with a file: the body and the file's id, then the field, the draft and the pending file are gone.
+    // A cross chat takes no file (§9.5) and offers none (pinned with the cross chat's cases).
+    win.Maity.api.postRaw = (p, f, t) => (p === "/projects/maintainer/maity/attachments?name=pin.txt"
+      ? Promise.resolve({ id: "att-pin1", name: "pin.txt", size: 2, type: "text/plain", kind: "file" }) : pnRaw(p, f, t));
+    for (const [kind, id] of PN_PROJECT) {
+      pnReset(id, 120);
+      await pnOpen(id);
+      const input = byId((kind === "direct" ? "chat" : "group") + "-files");
+      input.files = [Object.assign(fakeFile([0x68, 0x69], 2, "text/plain"), { name: "pin.txt" })]; input.dispatch("change");
+      for (let k = 0; k < 8; k++) await tick();
+      const pending = main.querySelectorAll("section.chat-pane .attach-pending li").length;
+      byId("chat-text").value = "with a file"; byId("chat-text").dispatch("input");
+      pnPosts.length = 0;
+      main.querySelector("section.chat-pane form.compose").dispatch("submit"); await pnSettle();
+      expect(pending === 1 && JSON.stringify(pnPosts) === JSON.stringify([[pnPath[id], { body: "with a file", attachments: ["att-pin1"] }]])
+        && !main.querySelectorAll("section.chat-pane .attach-pending li").length && byId("chat-text").value === ""
+        && !win.Maity.chatParts.drafts.has("maintainer/maity/" + id) && pnLi(121) && text(pnLi(121)).includes("with a file"),
+        "pane (" + kind + "): a message with a file sends the body and the file's id; field, draft and pending file are gone " + JSON.stringify(pnPosts));
+    }
+    win.Maity.api.postRaw = pnRaw;
+    // Opening: at the "New messages" line, before the first of the three unread (the follower scrolls to it);
+    // every kind alike.
+    Object.defineProperty(El.prototype, "offsetTop", { configurable: true,
+      get() { return this.className === "new-line" ? 77 : undefined; },
+      set(v) { Object.defineProperty(this, "offsetTop", { value: v, writable: true, configurable: true }); } });
+    try {
+      for (const [kind, id, at] of PN_CHATS) {
+        pnReset(id, 120);
+        if (kind === "cross") await pnOpenChats(at); else await pnOpen(id);
+        const kids = pnOl().childNodes;
+        const line = kids.findIndex((li) => li.className === "new-line");
+        expect(line >= 0 && kids[line + 1].getAttribute("data-seq") === "118" && pnOl().scrollTop === 77,
+          "pane (" + kind + "): it opens at the New messages line, before the first unread " + JSON.stringify([line, pnOl().scrollTop]));
+      }
+    } finally {
+      delete El.prototype.offsetTop;
+    }
+    // Opened for one message (#seq-<n>): the pages before are read until it is drawn, and it is marked. A direct and a
+    // group chat alike; a cross chat takes no #seq- target today (no event links into it).
+    for (const [kind, id] of PN_PROJECT) {
+      pnReset(id, 120);
+      await go("#/maintainer/maity/inbox");
+      pnReads.length = 0;
+      await go("#/maintainer/maity/chat/" + id + "#seq-30"); await pnSettle();
+      const target = pnLi(30);
+      const earlier = pnReads.filter((p) => p === pnPath[id] + "?before=71&limit=50");
+      expect(target && target.classList.contains("seq-target") && earlier.length === 1 && !main.querySelector(".seq-missed"),
+        "pane (" + kind + "): opened at a message before the newest page, the page before is read once and the message marked " + JSON.stringify(pnReads));
+    }
+    // From the Chats list (js/chats.js): a refresh shows what came in the open pane, a failed one says so in the pane's
+    // status line and keeps the pane, and the next one clears the line. Every kind alike.
+    for (const [kind, id, at] of PN_CHATS) {
+      pnReset(id, 120);
+      await pnOpenChats(at);
+      const pane = pnPane();
+      pnPush(id, 121, 121);
+      await pnNudge();
+      const shown = !!pnLi(121);
+      pnFail = (p) => /\?after=\d+$/.test(p);
+      pnPush(id, 122, 122);
+      await pnNudge();
+      const failed = { text: text(pnPane()), shown: !!pnLi(122) };
+      pnFail = null;
+      await pnNudge();
+      expect(shown && !failed.shown && failed.text.includes("New messages could not be fetched: down") && pnLi(122)
+        && !text(pnPane()).includes("could not be fetched") && pnPane() === pane,
+        "pane (" + kind + ", Chats): a refresh shows the new message, a failed one is said in the pane, the next one clears it " + JSON.stringify([shown, failed.shown]));
+    }
+    // And each refresh reads one page (200) of what is shown, newest first, walking back from where it stopped and
+    // starting at the newest again once it reached the oldest; a message removed elsewhere is taken over on it,
+    // in place in a direct chat, the list drawn anew in a group and a cross chat (today; the shared pane: in place).
+    for (const [kind, id, at] of PN_CHATS) {
+      pnReset(id, 450);
+      await pnOpenChats(at);
+      for (let n = 0; n < 4; n++) { pnEarlier().click(); await pnSettle(); }
+      const drawn = pnSeqs();
+      pnStore[id][449] = Object.assign({}, pnStore[id][449], { body: null, redacted: true, redaction: { by: "hum-maintainer", reason: "elsewhere" } });
+      const li450 = pnLi(450);
+      pnReads.length = 0;
+      await pnNudge();
+      const now450 = pnLi(450);
+      await pnNudge(); await pnNudge();
+      const befores = pnReads.filter((p) => p.includes("?before=") && p.endsWith("&limit=200")).map((p) => /before=(\d+)/.exec(p)[1]);
+      expect(drawn.length === 250 && drawn[0] === "201" && JSON.stringify(befores) === JSON.stringify(["451", "251", "451"]),
+        "pane (" + kind + ", Chats): each refresh reads one page of what is shown, walking back, then from the newest again " + JSON.stringify([drawn.length, befores]));
+      expect(now450 && now450.querySelector(".msg-redacted") && (kind === "direct" ? now450 === li450 : now450 !== li450),
+        "pane (" + kind + ", Chats" + (kind === "direct" ? ", today): a removal elsewhere is put in place on the refresh" : ", today): a removal elsewhere draws the list anew on the refresh"));
+    }
+    win.Maity.api.get = pnGet; win.Maity.api.getAll = pnGetAll; win.Maity.api.post = pnPost;
+    await go("#/maintainer/maity/inbox");
+  }
   // Group chats (docs/api.md §9.2): in the list, open, write, manage, remove, read along.
   await go("#/maintainer/maity/chat");
   const gcConv = () => main.querySelectorAll(".chat-list a.conv").find((a) => a.getAttribute("href") === "#/maintainer/maity/chat/cnv-0007");
