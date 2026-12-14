@@ -179,3 +179,107 @@ def test_holders_are_named_and_stop_neither_the_migration_nor_the_start(
     assert main(["migrate"]) == 0
     err = capsys.readouterr().err
     assert "handle 'ab'" in err and "handle 'pricing'" in err and "lt-7" not in err
+
+
+# `namespace.kept_holders`, name by name: True where it names the holder today. Written out, not
+# derived from `paths`, so a change of the rule or of a list fails here.
+KEPT_HOLDERS = {
+    # The length: every length up to `SHORT_HANDLE` (5), and one past it.
+    "a": True,
+    "ab": True,
+    "abc": True,
+    "abcd": True,
+    "abcde": True,
+    "abcdef": False,
+    "a" * 31: False,
+    # Case: the length counts any case, the words are lowercase only.
+    "AB": True,
+    "AbCdE": True,
+    "AbCdEf": False,
+    "Pricing": False,
+    "PRICING": False,
+    "Reviewer": False,
+    # Digits and hyphens.
+    "12345": True,
+    "123456": False,
+    "a1": True,
+    "web3": True,
+    "abc123": False,
+    "a-b": True,
+    "a-b-c": True,
+    "a-b-cd": False,
+    "-abc": True,
+    "abcd-": True,
+    # A product word in several positions, and words with hyphens.
+    "pricing": True,
+    "reviewer": True,
+    "pr": True,
+    "dev": True,
+    "developer": True,
+    "keep-the-why": True,
+    "jour-fixe": True,
+    "account-recovery": True,
+    "terms-of-service": True,
+    "pricing-team": False,
+    "my-pricing": False,
+    "my-pricing-team": False,
+    "pricing2": False,
+    "xpricing": False,
+    # `owner` is too short; `owners` is free.
+    "owner": True,
+    "owners": False,
+    # The misleading words are refused elsewhere: here only the length counts.
+    "hub": True,
+    "human": True,
+    "maity": True,
+    "system": False,
+    # The load-test seed's `lt-<digits>`: never named, however short or long.
+    "lt-0": False,
+    "lt-1": False,
+    "lt-7": False,
+    "lt-12": False,
+    "lt-123": False,
+    "lt-12345678": False,
+    "lt-" + "1" * 28: False,
+    # Not of that form: the length decides.
+    "lt-": True,
+    "lt-a": True,
+    "lt-1a": True,
+    "LT-1": True,
+    "lt-12345a": False,
+    "xlt-12": False,
+    # Every reserved first segment (`paths.RESERVED_FIRST`): never named, short ones included.
+    **dict.fromkeys(
+        [
+            "account", "admin", "agents", "all", "api", "assets", "badge", "chats",
+            "components", "explore", "for", "health", "impressum", "imprint", "inbox", "invite",
+            "join", "login", "mail", "new", "notifications", "observe", "privacy", "register",
+            "requests", "runners", "settings", "sign-in", "terms",
+        ],
+        False,
+    ),
+}  # fmt: skip
+# An organisation's handle is read by the same rule, under its own label.
+KEPT_ORG_HOLDERS = {"docs": True, "support": True, "xy": True, "org-xyz": False, "lt-9": False}
+
+
+def test_kept_holders_names_exactly_these(migrated: Engine) -> None:
+    from tests import factory
+
+    with migrated.connect() as conn:
+        before = namespace.kept_holders(conn)
+    for handle in KEPT_HOLDERS:
+        factory.human(migrated, handle)
+    owner_id = factory.human(migrated, "org-holder")
+    for handle in KEPT_ORG_HOLDERS:
+        _organisation_holding(migrated, owner_id, handle)
+    with migrated.connect() as conn:
+        found = namespace.kept_holders(conn)
+    assert found == sorted(
+        [
+            *before,
+            *(f"handle {h!r}" for h, named in KEPT_HOLDERS.items() if named),
+            *(f"organisation handle {h!r}" for h, named in KEPT_ORG_HOLDERS.items() if named),
+        ]
+    )
+    assert set(paths.RESERVED_FIRST) <= set(KEPT_HOLDERS), "every reserved word is in the table"

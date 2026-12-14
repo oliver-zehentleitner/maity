@@ -453,7 +453,7 @@ def _audience(conn: Connection, project: Any, human_id: str) -> list[str]:
         (r for r in [*admins, *confirmers] if r.human_id != human_id and r.agent_id not in theirs),
         key=lambda r: r.id,
     )
-    return list(dict.fromkeys(claim_requests.tokens(conn, found)))
+    return list(dict.fromkeys(claim_requests.tokens(found)))
 
 
 def _handle(conn: Connection, human_id: str) -> str:

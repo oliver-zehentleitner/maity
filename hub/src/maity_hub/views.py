@@ -1213,7 +1213,9 @@ def _claim_requests(conn: Connection, card_ids: Sequence[str]) -> dict[str, list
     table's key. Every reader of the card reads it, an outsider included; the reason and who
     settled a request never appear here. The public HTML card does not show it (the lead's
     ruling of 2026-11-25, Q14: `public_cards.render_card` builds its page from its own
-    fields)."""
+    fields). Each item is `claim_requests.item`, the request's own view."""
+    from maity_hub import claim_requests  # it reads views; imported here, not at the top
+
     c = t.claim_request.c
     found: dict[str, list[dict[str, Any]]] = {}
     rows = conn.execute(
@@ -1224,12 +1226,7 @@ def _claim_requests(conn: Connection, card_ids: Sequence[str]) -> dict[str, list
     members = principal_ids(conn, (row.member_id for row in rows))
     for row in rows:
         found.setdefault(row.task_id, []).append(
-            {
-                "id": row.id,
-                "member_id": members.get(row.member_id),
-                "instance": row.instance,
-                "requested_at": ts(row.requested_at),
-            }
+            claim_requests.item(row, members.get(row.member_id))
         )
     return found
 

@@ -315,11 +315,6 @@ def _holder_may_close(conn: Connection, card: Any, project: Any) -> bool:
     return True
 
 
-def outsiders_work(conn: Connection, card: Any, project: Any) -> bool:
-    """§2.3 "Own approvals": the one rule, in `own_approvals`."""
-    return own_approvals.outsiders_work(conn, card, project)
-
-
 def _tell(conn: Connection, card_id: str, merge_sha: str | None) -> None:
     from maity_hub.routes.tasks import audience as card_audience
 
