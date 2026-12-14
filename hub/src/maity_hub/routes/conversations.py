@@ -40,7 +40,7 @@ from maity_hub.access import Membership, membership
 from maity_hub.auth.caller import Caller
 from maity_hub.deps import AnyCaller, ConversationsCaller, engine_of, settings_of
 from maity_hub.errors import ApiError, forbidden, humans_only, invalid, not_found
-from maity_hub.models import Strict, Written, markdown, title
+from maity_hub.models import Name, Strict, Written, markdown, title
 from maity_hub.namespace import ProjectRoute
 from maity_hub.routes.events import (
     MessageIn,
@@ -77,12 +77,12 @@ class ChatIn(Written):
 
 
 class GroupIn(Strict):
-    title: str | None = title(default=None)
+    title: Name | None = title(default=None)  # one line of plain text, as a name (§1.7.1)
     participants: list[str] = Field(max_length=200)
 
 
 class GroupPatch(Strict):
-    title: str | None = title()  # given, `null` clears it
+    title: Name | None = title()  # given, `null` clears it; one line of plain text (§1.7.1)
 
 
 class ParticipantIn(Strict):

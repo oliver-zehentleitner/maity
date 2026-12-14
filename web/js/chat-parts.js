@@ -359,7 +359,7 @@ window.Maity = window.Maity || {};
   // a quoted line (CR LF, a lone CR, LF, VT, FF, NEL, U+2028, U+2029), so every line of the quote carries its
   // "> " (tsk-4t267a0r0272).
   const LINE_BREAK = /\r\n?|[\n\v\f\u0085\u2028\u2029]/;
-  const quoteOf = (ctx, msg) => "> " + String(ctx.nameOf(msg.from)).replace(/\s+/g, " ").trim() + ":\n" + String(msg.body || "").split(LINE_BREAK).map((l) => "> " + l).join("\n") + "\n\n";
+  const quoteOf = (ctx, msg) => "> " + M.dom.bareName(ctx.nameOf(msg.from)).replace(/\s+/g, " ").trim() + ":\n" + String(msg.body || "").split(LINE_BREAK).map((l) => "> " + l).join("\n") + "\n\n";
 
   // The chat fills the window, so that only its history and its list scroll
   // and the composer stays at the bottom: from where the layout starts on
