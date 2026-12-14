@@ -76,8 +76,11 @@ def test_the_named_commit_is_fetched_as_a_plugin_of_plain_read_only_files(
     assert not (root / "README.md").exists() and not (skill / "README.md").exists()
     plugin = json.loads((root / ".claude-plugin" / "plugin.json").read_text())
     assert (plugin["name"], plugin["version"]) == ("keep-the-why", commit[:12])
-    assert plugin["description"] == (  # what the harness shows for the plugin, in full
-        f"Keep the Why, delivered by maity-runner from {SOURCE} at {commit}"
+    # What the harness shows for the plugin, in full. Kept in the old spelling on purpose:
+    # plugin.json is hashed into the copy's manifest, and an unrecorded copy that differs is
+    # refused, so the text changes only after card tsk-xn6m7cx4ft16 lets ensure replace one.
+    assert plugin["description"] == (
+        f"Keep the Why, delivered by maity runner from {SOURCE} at {commit}"
     )
     for path in [root, *root.rglob("*")]:
         mode = stat.S_IMODE(path.lstat().st_mode)
