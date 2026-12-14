@@ -6,3 +6,5 @@
 - web: a direct chat's hint that a mention notifies nobody reads mentions as the hub does, with the
   group and cross chats' hints through one reader (tsk-vtgb0dxefkrn): `@agent-c_foo` is no mention
   and gives no hint, where the hint named `@agent`.
+- web: outside a project, a project whose leads cannot be read is named in the header with the
+  reason (tsk-vtgb0dxefkrn); the Lead button left it out without a word.

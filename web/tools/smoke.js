@@ -26711,6 +26711,22 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   expect(leadWrites.length === 1, "lead: a second click while the first is on its way makes nothing more " + leadWrites.length);
   expect(win.Maity.leadChat.leadControl(leadCtx, { multiProject: false, list: [] }) === null, "lead: no one to reach, no button");
   win.Maity.api.getAll = leadGetAll; win.Maity.api.post = leadPost;
+  // Outside a project, a project whose leads cannot be read is named with its reason, not left out of the button
+  // silently; the projects that answered are still reached (tsk-vtgb0dxefkrn).
+  {
+    const leGet = win.Maity.api.get, leOnce = win.Maity.membersOnce;
+    win.Maity.api.get = (p) => (p === "/projects/maintainer/broken" ? Promise.reject(new win.Maity.api.ApiError("down", 500, p, "internal", {}))
+      : p === "/projects/maintainer/maity" ? Promise.resolve({ policy: { coordinator: leadA.id } }) : leGet(p));
+    win.Maity.membersOnce = () => Promise.resolve({ items: [leadA, leadB] });
+    const leCtx = { me: { id: "hum-me", kind: "human" }, scope: "all", projectLink: (full, view, id) => "/" + full + "/" + view + "/" + id,
+      projects: [{ full_name: "maintainer/maity", name: "Maity" }, { full_name: "maintainer/broken", name: "Broken" }] };
+    const leFound = await win.Maity.leadChat.found(leCtx);
+    const leSaid = win.Maity.leadChat.readFailed(leFound);
+    expect(leFound.list.length === 1 && leFound.list[0].member.id === leadA.id && leFound.failed.length === 1 && leFound.failed[0].project.full_name === "maintainer/broken"
+      && leSaid && text(leSaid) === "The leads of Broken could not be read: down" && win.Maity.leadChat.readFailed({ list: [], failed: [] }) === null,
+      "lead: a project that cannot be read is said with its reason, the others still reached " + (leSaid ? text(leSaid) : ""));
+    win.Maity.api.get = leGet; win.Maity.membersOnce = leOnce;
+  }
 
   // Presence is independent of a live claim; timestamps never come from the lease.
   const silenceDom = win.Maity.dom;

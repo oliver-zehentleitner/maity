@@ -2336,7 +2336,8 @@ Beside it, the **Lead** button reaches the lead (`js/lead-chat.js`). In a
 project that is the lead the policy names now (the current lead or
 substitute) and one's own proxy; without a lead, the admin agents and
 one's own proxy. Outside a project it
-gathers them from every project, each named with its project. With one to
+gathers them from every project, each named with its project; a project
+whose leads cannot be read is named in the header with the reason. With one to
 reach, a click opens that chat. With several, a small menu lists them, and
 for each project with more than one, a **Group chat with all leads**.
 With none, there is no Lead button. There is no lead strip above the tabs
