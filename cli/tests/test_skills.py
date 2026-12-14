@@ -78,6 +78,11 @@ def test_the_named_commit_is_fetched_as_a_plugin_of_plain_read_only_files(
     assert not (root / "README.md").exists() and not (skill / "README.md").exists()
     plugin = json.loads((root / ".claude-plugin" / "plugin.json").read_text())
     assert (plugin["name"], plugin["version"]) == ("keep-the-why", commit[:12])
+    # The package's name since the split (tsk-p955hzehqdkk); a copy an older runner wrote with
+    # the former text is replaced when unrecorded and kept when recorded (tsk-xn6m7cx4ft16).
+    assert plugin["description"] == (
+        f"Keep the Why, delivered by maity-runner from {SOURCE} at {commit}"
+    )
     for path in [root, *root.rglob("*")]:
         mode = stat.S_IMODE(path.lstat().st_mode)
         assert mode == (0o755 if path.is_dir() else 0o644), path

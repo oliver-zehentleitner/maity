@@ -409,7 +409,7 @@ def _write_plugin(into: Path, source: str, commit: str) -> None:
     plugin = {
         "name": NAME,
         "version": commit[:12],
-        "description": f"Keep the Why, delivered by maity runner from {source} at {commit}",
+        "description": f"Keep the Why, delivered by maity-runner from {source} at {commit}",
     }
     _write(meta / "plugin.json", (json.dumps(plugin, indent=2) + "\n").encode("utf-8"))
     for directory in [into / PLUGIN, *(p for p in (into / PLUGIN).rglob("*") if p.is_dir())]:

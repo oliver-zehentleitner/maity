@@ -8,3 +8,9 @@
   stopped in between leaves only a `.fetch-` directory, which the next start does not need and
   `gc --skills` removes. A recorded copy is still never fetched for or replaced
   (tsk-xn6m7cx4ft16).
+
+### Changed
+
+- runner: the Keep the Why plugin's description names the package, "delivered by maity-runner",
+  for copies fetched from now on; copies the runner already recorded keep the former text
+  (tsk-xn6m7cx4ft16, tsk-p955hzehqdkk).
