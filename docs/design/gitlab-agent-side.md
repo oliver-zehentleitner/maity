@@ -164,7 +164,7 @@ environment. When the hub's declared kind differs from the runner's list,
 costs a migration). The proposal adds a kind line, so a record reads
 `<kind>\n<repository>\n<PATH>`, with an empty `PATH` line for GitLab under
 Q1 (A). The credential is a separate record (gap 2). `maity gh` refuses a
-record of kind `gitlab`, and `maity gl` refuses one of kind `github`, each
+record of kind `gitlab`, and `maity glab` refuses one of kind `github`, each
 saying which command fits. A record with the old two-line form reads as
 `github`, so a runner and maity of different versions keep working.
 
@@ -173,16 +173,20 @@ Claude Code's rules (`claude_settings` l.877), opencode's (l.1428) and
 agy's prefixes (`AGY_DENIED_COMMANDS` l.1524). The reasons are the same as
 for gh: glab carries a login that reaches every project the account may,
 and `--repo`, URLs and `glab api` defeat any glob. The deny applies
-whatever the kind, as `gh` is denied on a GitLab project too.
+whatever the kind, as `gh` is denied on a GitLab project too. What is
+denied is the bare `glab` binary, GitLab's own CLI. `maity glab` is
+maity's own command and stays allowed, just as bare `gh` is denied while
+`maity gh` is allowed. The command shares its name with GitLab's CLI
+only by the lead's choice (gap 1); the two are not related.
 
 **Prompt.** A `GITLAB_PROMPT` beside `PULL_REQUEST_PROMPT`, chosen by the
-record's kind. It names `maity gl mr create/edit/view/list` and, because
+record's kind. It names `maity glab mr create/edit/view/list` and, because
 plain `git push` carries no credential there (gap 2),
 `maity git push`.
 
 **Doctor (`maity-runner check`).** For a grant on a GitLab host:
 - The host is on the runner's forge list (else: "repositories.X is on
-  host H, which this runner does not list as GitLab; `maity gl` and
+  host H, which this runner does not list as GitLab; `maity glab` and
   `maity git push` refuse there").
 - With `pull_requests = true`: a credential for the host or the agent
   exists (gap 2) and is the runner user's own, mode 0600, read through
@@ -242,39 +246,40 @@ mechanics are the same for every answer:
   otherwise, with (ii) as a later card if the test bed shows the need.
   tsk-5zsfvk6f4kge's draft states the same limit for GitHub.
 
-### Gap 1: `maity gl mr` (parity with `maity gh pr`)
+### Gap 1: `maity glab mr` (parity with `maity gh pr`)
 
 **Command shapes.** The same as `ghpr.ALLOWED`, in GitLab's words. Merge
 requests are named by **iid**, the project-scoped number in
 `/-/merge_requests/<iid>`.
 
 - Every placed agent with `pull_requests = true`:
-  - `maity gl mr create --title <t> (--body <text> | --body-file <file>) [--target <branch>] [--source <branch>] [--draft]`
-  - `maity gl mr view [<iid> | <branch>] [--json <fields>] [--comments]`
-  - `maity gl mr list [--limit <n ≤ 1000>] [--json]`. This prints the
+  - `maity glab mr create --title <t> (--body <text> | --body-file <file>) [--target <branch>] [--source <branch>] [--draft]`
+  - `maity glab mr view [<iid> | <branch>] [--json <fields>] [--comments]`
+  - `maity glab mr list [--limit <n ≤ 1000>] [--json]`. This prints the
     same four-field line as `gh pr list` (`<iid> <head sha> <is-fork>
     <source branch>`), with the same all-or-nothing rule and the same
     branch check (`ghpr.head_branch`).
-  - `maity gl mr edit <iid> --body-file <file>`: own merge request only.
+  - `maity glab mr edit <iid> --body-file <file>`: own merge request only.
     Source and target are both in the pinned project (`source_project_id ==
     target_project_id ==` the pinned project), and the source branch is the
     clone's current branch, the rule of 7c37d156.
 - A placed lead (`lead = true`, `manager` at each call):
-  - `maity gl mr merge <iid> --match-head-commit <sha> --subject <text> (--body … | --body-file …)`
+  - `maity glab mr merge <iid> --match-head-commit <sha> --subject <text> (--body … | --body-file …)`
     (see Q3)
-  - `maity gl mr edit [<iid> | <branch>] [--title <t>] (--body … | --body-file …)`
-  - `maity gl mr ready [<iid> | <branch>]`
-  - `maity gl ci list --commit <sha>`: the pipelines of the commit, and
+  - `maity glab mr edit [<iid> | <branch>] [--title <t>] (--body … | --body-file …)`
+  - `maity glab mr ready [<iid> | <branch>]`
+  - `maity glab ci list --commit <sha>`: the pipelines of the commit, and
     their jobs by name
-  - `maity gl ci view <pipeline id> [--job <job id>] [--log-failed]`: the
+  - `maity glab ci view <pipeline id> [--job <job id>] [--log-failed]`: the
     last 400 lines of a failed job's trace
 
 The flag names stay the same as `maity gh`'s where the meaning is the same
 (`--match-head-commit`, `--body-file`, `--draft`), so a lead's habits carry
 over. GitLab's own words are used where GitLab's object differs
 (`--target` and `--source` for `--base` and `--head`; `ci` for
-pipelines). The names are a P3, and Oliver already chose `gl` beside
-`gh`.
+pipelines). The names are a P3. The command itself is `maity glab`,
+as the lead asked in the review of this proposal. It is maity's own
+command, not GitLab's `glab` CLI, which stays denied (gap 3).
 
 **The REST mapping**, if Q1 is (A). Everything goes to
 `https://{host}/api/v4/projects/{url-encoded path}/…`:
@@ -317,7 +322,7 @@ writes": the same three records with the kind line (gap 3), plus `forge`
 
 **Fork MRs.** A placed agent pushes to the project itself, so `create`
 never targets another project (no `target_project_id`). An outside agent
-works from a fork without a runner and is not served by `maity gl`, as it
+works from a fork without a runner and is not served by `maity glab`, as it
 is not by `maity gh`.
 
 ### Gap 5: `gitfacts` and the tools
@@ -446,7 +451,7 @@ either way:
   - Against: `squash` depends on the project's squash setting (`never`
     makes GitLab refuse or ignore it; checked on the test bed). maity then
     refuses rather than merge without squash.
-- **(B) As (A), plus a `git merge-tree` check inside `maity gl mr merge`**
+- **(B) As (A), plus a `git merge-tree` check inside `maity glab mr merge`**
   against the fetched target branch.
   - For: one more gate in code.
   - Against: maity's git would have to fetch the target branch at merge
@@ -509,14 +514,14 @@ where it touches them, and records its decision in `cli/context/runner.md`.
      `maity git push`.
    - Test bed: push to a subgroup project with the new credential.
    - Depends on 3.
-5. **cli: `maity gl mr create/view/list/edit` (own) over GitLab's REST
+5. **cli: `maity glab mr create/view/list/edit` (own) over GitLab's REST
    API.**
    - Scope: the transport rules of section 3, the four-field list
      compatible with `tools/overlap.sh --prs-file`, the GitLab prompt
      (`GITLAB_PROMPT`).
    - Test bed: MR create, view and list.
    - Depends on 3.
-6. **cli: `maity gl` lead commands: merge with the exact head (Q3 A),
+6. **cli: `maity glab` lead commands: merge with the exact head (Q3 A),
    edit, ready, `ci list` / `ci view`.**
    - Scope: the merge-train, draft and `detailed_merge_status` refusals,
      the footer filter, and the role gate.
