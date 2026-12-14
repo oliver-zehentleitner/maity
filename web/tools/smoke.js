@@ -19940,10 +19940,36 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     btn(ovPart("overview-links"), "Set the repository").click(); win.onhashchange(); for (let k = 0; k < 6; k++) await tick();
     expect(onSettings() && main.all().some((e) => e.id === "project-panel") && byId("repo-url"), "overview: Set the repository opens the Settings tab at the repository");
     expect(document.activeElement === byId("repo-url"), "overview: Set the repository puts the focus in the repository field");
+    // Once drawn, the address is the Settings tab's own, so a reload or a save drawn again focuses nothing
+    // (tsk-d71wpe521wts pins it before the field to focus travels in the route).
+    expect(win.location.hash === "#/maintainer/maity/settings", "overview: after Set the repository the address is Settings itself " + win.location.hash);
     document.activeElement = undefined;
     await go("#/maintainer/maity/overview/project"); await go("#/maintainer/maity/settings"); for (let k = 0; k < 6; k++) await tick();
     expect(onSettings() && byId("repo-url") && document.activeElement !== byId("repo-url"),
       "overview: the focus asked for is taken once; Settings opened again focuses no field");
+    // Only a listed field takes the focus (tsk-d71wpe521wts review): an empty value is none, though a
+    // browser's input without an id has id "" (each input made here starts with one, as there), and
+    // another field's id focuses nothing; the address is stripped all the same, on Mine too.
+    const fcMake = document.createElement;
+    document.createElement = (tag) => { const el = fcMake(tag); if (String(tag).toLowerCase() === "input") el.id = ""; return el; };
+    try {
+      for (const fcAsk of ["focus=", "focus", "focus=state-note"]) {
+        await go("#/maintainer/maity/overview/project");
+        const fcAt = document.activeElement;
+        await go("#/maintainer/maity/settings?" + fcAsk); for (let k = 0; k < 6; k++) await tick();
+        const fcBare = main.querySelectorAll("input").some((e) => e.id === "");
+        expect(onSettings() && byId("state-note") && fcBare && document.activeElement === fcAt && win.location.hash === "#/maintainer/maity/settings",
+          "settings: ?" + fcAsk + " focuses no field, an input with id \"\" there, and the address is Settings itself "
+            + JSON.stringify([fcBare, document.activeElement === fcAt, document.activeElement && document.activeElement.id, win.location.hash]));
+      }
+    } finally {
+      document.createElement = fcMake;
+    }
+    await go("#/maintainer/maity/overview/project");
+    const fcMineAt = document.activeElement;
+    await go("#/maintainer/maity/settings/mine?focus=repo-url"); for (let k = 0; k < 6; k++) await tick();
+    expect(win.location.hash === "#/maintainer/maity/settings/mine" && document.activeElement === fcMineAt,
+      "settings: Mine strips the focus asked for from the address too " + win.location.hash);
   } finally {
     focusFollows = false; document.activeElement = undefined;
   }
@@ -20608,6 +20634,10 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     && btn(ktForm(), "Change").getAttribute("disabled") !== null && text(ktForm()).includes("no memory provider"),
     "keep the why: under no memory provider the choice is disabled and says why");
   expect(!kdForm(), "keep the why: under no memory provider the personal settings are not offered");
+  // The steward's setting is left out the same way, with nothing in its place (tsk-d71wpe521wts pins it before the
+  // select, reason and save forms become one helper).
+  expect(!main.querySelector("form.steward-writes-form") && !byId("steward-writes-select") && !byId("steward-writes-reason"),
+    "keep the why: under no memory provider the steward setting is not offered");
   win.Maity.api.get = ktGet; win.Maity.api.patch = ktPatch;
   // The Settings forms that are one select, a reason and a save, pinned alike before they become one helper
   // (tsk-k1qt4bt2hpgf): each sends nothing while its select is unchanged; changed, an empty reason takes the focus and
@@ -22850,8 +22880,22 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       projects: x.projects.map((y) => (y.slug === "maity" ? Object.assign({}, y, { trust: "admin" }) : y)) })) : msGet(p));
     await go("#/maintainer/maity/inbox"); await go("#/maintainer/maity/settings/mine"); for (let k = 0; k < 6; k++) await tick();
     const agentTabs = msTabs();
+    const agentLedTo = win.location.hash;
+    // On Way of working it reads the memory provider and changes nothing: a section with the provider and the
+    // read-only hint, no select, reason or button, and no policy form beside it (tsk-d71wpe521wts pins it before the
+    // select, reason and save forms become one helper).
+    await go("#/maintainer/maity/settings/work"); for (let k = 0; k < 6; k++) await tick();
+    const agentMemory = main.querySelector(".memory-panel");
+    const agentMemoryRead = [win.location.hash, agentMemory ? agentMemory.tagName : null, agentMemory ? text(agentMemory) : "",
+      !!byId("memory-provider"), !!byId("memory-reason"), agentMemory ? agentMemory.querySelectorAll("button").length : -1,
+      main.querySelectorAll("form").map((f) => f.className)];
     win.Maity.api.get = msGet;
-    expect(!/Mine=/.test(agentTabs) && /^General=#\/maintainer\/maity\/settings\*,/.test(agentTabs) && win.location.hash === "#/maintainer/maity/settings",
+    expect(agentMemoryRead[0] === "#/maintainer/maity/settings/work" && agentMemoryRead[1] === "SECTION"
+      && agentMemoryRead[2].includes(win.Maity.t("memory.hint.read")) && agentMemoryRead[2].includes(win.Maity.t("memory.title"))
+      && !agentMemoryRead[3] && !agentMemoryRead[4] && agentMemoryRead[5] === 0
+      && !agentMemoryRead[6].some((c) => /memory-panel|ktw-policy-form|ktw-defaults-form|steward-writes-form|done-authority-form/.test(c)),
+    "settings: an admin agent reads the memory provider on Way of working, with no select, reason or save, and no policy form " + JSON.stringify(agentMemoryRead));
+    expect(!/Mine=/.test(agentTabs) && /^General=#\/maintainer\/maity\/settings\*,/.test(agentTabs) && agentLedTo === "#/maintainer/maity/settings",
       "settings: an admin agent sees no Mine; its address leads to General " + agentTabs);
     // An agent neither admin nor owner: the project's row offers it no Settings (NAV's `when`, the
     // same on the one page), so a typed address is the page-not-found page, never an empty one.
@@ -29475,6 +29519,99 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     expect(apUsersAsked.filter((p) => p.includes("q=zz")).length === 1 && apUserRows() === 0, "users: the edited search is read once the pause is over " + JSON.stringify(apUsersAsked));
     win.Maity.api.get = apGet;
     await go("#/admin"); for (let k = 0; k < 10; k++) await tick();
+  }
+
+  // The four settings forms (tsk-4e7ctx876pqg, part B): limits, registration, sign-in and mail settings read, diff and save
+  // alike, pinned before one helper serves them: a failed read says so in the section's own place and draws no form; Save
+  // with nothing changed says it in the status line (span.ok) and sends nothing; a step-up the person cancels is silent and
+  // leaves the form as typed; a save sends only what changed and says "saved" in the section's own words.
+  {
+    const sfGet = win.Maity.api.get, sfPatch = win.Maity.api.patch, sfRun = win.Maity.stepUp.run;
+    const sfDown = new Set();
+    const sfSent = [];
+    win.Maity.api.get = (p, o) => (sfDown.has(p) ? Promise.reject(new win.Maity.api.ApiError("sf down", 500, p, "internal", {})) : sfGet(p, o));
+    win.Maity.api.patch = (p, b) => { sfSent.push([p, JSON.parse(JSON.stringify(b))]); return sfGet(p); };
+    const sfSection = (key) => main.querySelectorAll(".admin-section").find((x) => x.id === "admin-" + key);
+    const sfOpen = async () => { await go("#/all"); await go("#/admin"); for (let k = 0; k < 16; k++) await tick(); };
+    const sfSettle = async () => { for (let k = 0; k < 8; k++) await tick(); };
+    const sfT = win.Maity.t;
+    const FORMS = [
+      { key: "limits", path: "/admin/settings/limits", form: "form.admin-limits", read: sfT("admin.section_failed", { section: sfT("limits.section"), reason: "sf down" }) },
+      { key: "registration", path: "/admin/settings/registration", form: "form.reg-form", read: sfT("admin.section_failed", { section: sfT("admin.section.registration"), reason: "sf down" }) },
+      { key: "sign-in", path: "/admin/settings/sign-in", form: "form.admin-sign-in", read: sfT("admin.section_failed", { section: sfT("admin.section.sign_in"), reason: "sf down" }) },
+      { key: "mail-settings", path: "/admin/settings/mail", form: "form.admin-mail-form", read: sfT("mail.read_failed", { reason: "sf down" }) },
+    ];
+    try {
+      for (const f of FORMS) {
+        sfDown.add(f.path);
+        await sfOpen();
+        expect(text(sfSection(f.key)).includes(f.read) && !sfSection(f.key).querySelector(f.form) && sfSection(f.key).querySelector(".send-status.failed"),
+          "settings form (" + f.key + "): a failed read is said in the section's own place and draws no form " + text(sfSection(f.key)).slice(0, 160));
+        sfDown.delete(f.path);
+      }
+      await sfOpen();
+      const sfStatus = (key, mail) => (mail ? sfSection(key).querySelector(".send-status") : sfSection(key).querySelector("form").querySelector(".send-status"));
+      const sfSubmit = async (key, form) => { sfSection(key).querySelector(form).dispatch("submit"); await sfSettle(); };
+      // What each form changes for the pin: its control and the patch it must send.
+      const CASES = [
+        { f: FORMS[0], unchanged: sfT("settings.unchanged"), saved: sfT("settings.saved"), mail: false,
+          change: () => { const m = byId("limits-max_agents_per_human-mode"); const to = m.value === "unlimited" ? "default" : "unlimited"; m.value = to; m.dispatch("change");
+            return { max_agents_per_human: to === "default" ? null : "unlimited" }; } },
+        { f: FORMS[1], unchanged: sfT("settings.unchanged"), saved: sfT("settings.saved"), mail: false,
+          change: () => { const m = byId("reg-mode"); const to = m.value === "open" ? "closed" : "open"; m.value = to; return { mode: to }; } },
+        { f: FORMS[2], unchanged: sfT("settings.unchanged"), saved: sfT("settings.saved"), mail: false,
+          change: () => { const b = byId("admin-sign-in-device_code"); b.checked = !b.checked; return { device_code: b.checked }; } },
+        { f: FORMS[3], unchanged: sfT("mail.unchanged"), saved: sfT("mail.saved"), mail: true,
+          change: () => { byId("mail-reply_to").value = "pin-b@example.org"; return { reply_to: "pin-b@example.org" }; } },
+      ];
+      for (const c of CASES) {
+        const key = c.f.key;
+        sfSent.length = 0;
+        await sfSubmit(key, c.f.form);
+        const line = sfStatus(key, c.mail);
+        expect(!sfSent.length && text(line) === c.unchanged && line.querySelector("span.ok") && !line.classList.contains("failed"),
+          "settings form (" + key + "): Save with nothing changed says so (span.ok) and sends nothing " + JSON.stringify([text(line), sfSent.length]));
+        // A step-up the person cancels: nothing said, the button free again, the typed value stays, nothing sent.
+        win.Maity.stepUp.run = () => Promise.reject(Object.assign(new Error("cancelled"), { code: "cancelled" }));
+        const want = c.change();
+        await sfSubmit(key, c.f.form);
+        const after = sfStatus(key, c.mail);
+        const submit = sfSection(key).querySelector(c.f.form).querySelectorAll("button").filter((b) => b.getAttribute("type") === "submit")[0];
+        expect(!sfSent.length && text(after) === "" && !after.classList.contains("failed") && submit && submit.attrs.disabled === undefined
+          && !text(sfSection(key)).includes("Not saved") && sfSection(key).querySelector(c.f.form),
+          "settings form (" + key + "): a cancelled step-up is silent, sends nothing and frees the button " + JSON.stringify([text(after), sfSent.length]));
+        win.Maity.stepUp.run = sfRun;
+        // Saved: only what changed is sent, once, and the section says so in its own words.
+        await sfSubmit(key, c.f.form);
+        expect(sfSent.length === 1 && sfSent[0][0] === c.f.path && JSON.stringify(sfSent[0][1]) === JSON.stringify(want) && text(sfSection(key)).includes(c.saved)
+          && sfSection(key).querySelector(c.f.form),
+          "settings form (" + key + "): Save sends the changed value alone and says it is saved " + JSON.stringify(sfSent));
+        // The form is drawn again from the answer: Save with nothing changed after it sends nothing.
+        sfSent.length = 0;
+        await sfSubmit(key, c.f.form);
+        expect(!sfSent.length, "settings form (" + key + "): after a save the form is drawn again from the hub's answer");
+      }
+      // A refusal at a field is said there and not in the line; a refusal naming no field is said in the line, the button free again.
+      win.Maity.api.patch = (p, b) => Promise.reject(new win.Maity.api.ApiError("x", 400, p, "invalid", { fields: { device_code: "invalid" } }));
+      await sfOpen();
+      byId("admin-sign-in-device_code").checked = !byId("admin-sign-in-device_code").checked;
+      await sfSubmit("sign-in", "form.admin-sign-in");
+      expect(text(byId("admin-sign-in-device_code-error")) === sfT("admin_sign_in.error.invalid") && !text(sfSection("sign-in")).includes("Not saved"),
+        "settings form (sign-in): a refusal at a field is said there alone");
+      win.Maity.api.patch = (p, b) => Promise.reject(new win.Maity.api.ApiError("sf nope", 500, p, "internal", {}));
+      await sfSubmit("sign-in", "form.admin-sign-in");
+      const siLine = sfSection("sign-in").querySelector("form").querySelector(".send-status");
+      expect(text(siLine) === sfT("admin_sign_in.not_saved", { reason: "sf nope" }) && siLine.classList.contains("failed"),
+        "settings form (sign-in): a refusal naming no field is said in the status line " + text(siLine));
+      byId("mail-reply_to").value = "pin-c@example.org";
+      await sfSubmit("mail-settings", "form.admin-mail-form");
+      expect(text(sfSection("mail-settings").querySelector(".send-status")) === sfT("mail.save_failed", { reason: "sf nope" })
+        && sfSection("mail-settings").querySelector(".send-status").classList.contains("failed") && byId("mail-reply_to").value === "pin-c@example.org",
+        "settings form (mail): a failed save is said in its own words and keeps what is typed " + text(sfSection("mail-settings").querySelector(".send-status")));
+    } finally {
+      win.Maity.api.get = sfGet; win.Maity.api.patch = sfPatch; win.Maity.stepUp.run = sfRun;
+    }
+    await go("#/all"); await go("#/admin"); for (let k = 0; k < 10; k++) await tick();
   }
 
   // Unified instance administration: source-aware mail editing and isolated capabilities.

@@ -47,8 +47,6 @@ window.Maity = window.Maity || {};
     { key: "max_attachment_storage", at: "attachment_storage_used", label: () => M.t("limits.storage.label"), hint: () => M.t("limits.storage.hint"),
       atWords: (n) => stored(n), unit: GIB, max: 1024 * 1024, invalid: () => M.t("limits.error.invalid_storage") },
   ];
-  const SOURCES = { default: () => M.t("limits.source.default"), admin: () => M.t("limits.source.admin"), env: () => M.t("limits.source.env") };
-  const sourceOf = (s) => (Object.hasOwn(SOURCES, s) ? SOURCES[s]() : s);
   const REASONS = { out_of_range: () => M.t("limits.error.invalid"), invalid: () => M.t("limits.error.invalid"), set_by_environment: () => M.t("limits.error.env"),
     read_only: () => M.t("limits.error.read_only"), extra_forbidden: () => M.t("limits.error.unknown") };
 
@@ -58,7 +56,9 @@ window.Maity = window.Maity || {};
     const stepSlot = h("div", { class: "step-up-slot" });
     stepSlot.hidden = true;
     append(root, h("h2", null, M.t("limits.title")), h("p", { class: "muted" }, M.t("limits.intro")), status.el, stepSlot, body);
-    let current = await M.api.get(PATH);
+    const sf = M.settingsForm({ path: PATH, label: () => M.t("limits.section"), status, words: { stepUp: () => M.t("limits.step_up") } });
+    let current = await sf.read();
+    if (!current) return;
 
     function draw(said) {
       clear(body);
@@ -89,7 +89,7 @@ window.Maity = window.Maity || {};
           h("legend", null, f.label()),
           h("label", { for: id + "-mode" }, M.t("limits.mode")), mode,
           h("label", { for: id, class: "visually-hidden" }, f.label()), number,
-          h("p", { class: "hint", id: id + "-hint" }, f.hint() + " " + (locked ? M.t("limits.locked") : M.t("limits.source", { source: sourceOf(v.source) }))),
+          h("p", { class: "hint", id: id + "-hint" }, f.hint() + " " + M.settingsForm.sourceWords(v)),
           f.at ? h("p", { class: "muted limits-at" }, f.atWords(current[f.at] || 0)) : null,
           error) };
       });
@@ -99,55 +99,46 @@ window.Maity = window.Maity || {};
         // The script checks each field itself: a stored storage value that is no whole unit,
         // shown rounded, must not let the browser's step check stop the whole form.
         novalidate: true,
-        onsubmit: async (e) => {
-          e.preventDefault();
-          const patch = {};
-          let bad = null;
-          parts.forEach((p) => {
-            p.error.textContent = "";
-            p.number.removeAttribute("aria-invalid");
-            if (p.locked) return;
-            let want;
-            if (p.mode.value === "default") want = null;
-            else if (p.mode.value === "unlimited") want = "unlimited";
-            else if (typeof p.v.value === "number" && p.v.source !== "default" && !p.touched() && p.number.value === p.shown) return;
-            else {
-              const n = Number(p.number.value);
-              if (!Number.isInteger(n) || n < 1 || n > p.f.max) {
-                p.error.textContent = p.f.invalid();
-                p.number.setAttribute("aria-invalid", "true");
-                bad = bad || p.number;
-                return;
+        onsubmit: sf.submit({
+          button: save, line: formStatus, slot: stepSlot,
+          collect: () => {
+            const patch = {};
+            let bad = null;
+            parts.forEach((p) => {
+              p.error.textContent = "";
+              p.number.removeAttribute("aria-invalid");
+              if (p.locked) return;
+              let want;
+              if (p.mode.value === "default") want = null;
+              else if (p.mode.value === "unlimited") want = "unlimited";
+              else if (typeof p.v.value === "number" && p.v.source !== "default" && !p.touched() && p.number.value === p.shown) return;
+              else {
+                const n = Number(p.number.value);
+                if (!Number.isInteger(n) || n < 1 || n > p.f.max) {
+                  p.error.textContent = p.f.invalid();
+                  p.number.setAttribute("aria-invalid", "true");
+                  bad = bad || p.number;
+                  return;
+                }
+                want = n * p.f.unit;
               }
-              want = n * p.f.unit;
-            }
-            const now = p.v.source === "default" ? null : p.v.value;
-            if (want !== now) patch[p.f.key] = want;
-          });
-          if (bad) { bad.focus(); return; }
-          if (!Object.keys(patch).length) { formStatus.ok(M.t("limits.unchanged")); return; }
-          save.disabled = true;
-          formStatus.busy(M.t("limits.saving"));
-          try {
-            current = await M.stepUp.run(() => M.api.patch(PATH, patch), stepSlot, M.t("limits.step_up"));
-            draw(M.t("limits.saved"));
-          } catch (err) {
-            save.disabled = false;
-            if (err.code === "cancelled") { formStatus.done(); return; }
-            // Said at its field; a refusal naming no field shown here is said in the status line.
-            const said = M.fieldRefusal(err, {
-              at: Object.fromEntries(parts.map((p) => [p.f.key, p.error])),
-              reasons: (why, key) => {
-                const p = parts.find((x) => x.f.key === key);
-                // `out_of_range` since the limits of one project or account (§16.5.1); `invalid` is
-                // what a hub before that answers, read too for one release.
-                return p && (why === "out_of_range" || why === "invalid") ? p.f.invalid() : Object.hasOwn(REASONS, why) ? REASONS[why]() : why;
-              },
+              const now = p.v.source === "default" ? null : p.v.value;
+              if (want !== now) patch[p.f.key] = want;
             });
-            if (said && said.at.length) { formStatus.done(); return; }
-            formStatus.fail(M.t("limits.not_saved"), err);
-          }
-        },
+            return bad ? { bad } : { patch };
+          },
+          // Said at its field; a refusal naming no field shown here is said in the status line.
+          refused: (err) => M.settingsForm.atFields(err, {
+            at: Object.fromEntries(parts.map((p) => [p.f.key, p.error])),
+            reasons: (why, key) => {
+              const p = parts.find((x) => x.f.key === key);
+              // out_of_range since the limits of one project or account (§16.5.1); invalid is
+              // what a hub before that answers, read too for one release.
+              return p && (why === "out_of_range" || why === "invalid") ? p.f.invalid() : Object.hasOwn(REASONS, why) ? REASONS[why]() : why;
+            },
+          }),
+          saved: (answer) => { current = answer; draw(M.t("settings.saved")); },
+        }),
       }, parts.map((p) => p.nodes), h("p", { class: "hint" }, M.t("limits.lowering")), save, formStatus.el));
       if (said) append(body, h("p", { class: "ok", role: "status" }, said));
     }
