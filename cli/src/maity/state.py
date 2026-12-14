@@ -195,10 +195,15 @@ def not_in_clone(base: Path) -> str:
     )
 
 
+# Every character PowerShell reads as a single quote: the ASCII one and U+2018, U+2019,
+# U+201A, U+201B. Each ends a single-quoted string, and doubled stands for itself.
+POWERSHELL_SINGLE_QUOTES = "'‘’‚‛"
+
+
 def state_dir_line(directory: Path) -> str:
     """The line that sets `directory` as the state directory, in the shell of this system."""
     if sys.platform == "win32":
-        quoted = str(directory).replace("'", "''")
+        quoted = "".join(ch * 2 if ch in POWERSHELL_SINGLE_QUOTES else ch for ch in str(directory))
         return f"$env:{STATE_DIR_ENV} = '{quoted}'"
     return f"export {STATE_DIR_ENV}={shlex.quote(str(directory))}"
 
