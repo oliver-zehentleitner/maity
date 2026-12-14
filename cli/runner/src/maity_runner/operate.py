@@ -376,7 +376,9 @@ def _skills_running(cfg: config.Config) -> set[str] | None:
     kept even when the hub names another commit by now. None when the sessions cannot be read,
     or when a running session's copy is not known: no record of it, or a record without the
     field, as one from before this version or one not saved yet after its start (the review of
-    #2093). A record holds the field always, null for a session started without the skill."""
+    #2093). A record holds the field always, null for a session started without the skill; a
+    null is that only when the start set it (`skill_known`, as supervisor._skill reads it): an
+    adopted session's null, or one from before that field, is not known."""
     running = _running(cfg, "skills")
     if running is None:
         return None
@@ -385,7 +387,7 @@ def _skills_running(cfg: config.Config) -> set[str] | None:
     for pid in sorted(running):
         record = records.get(pid)
         key = record.get("skill_key", 0) if isinstance(record, dict) else 0
-        if key is None:
+        if key is None and isinstance(record, dict) and record.get("skill_known") is True:
             continue
         if not isinstance(key, str) or not skills.KEY.fullmatch(key):
             print(f"skills   none listed: the copy {pid}'s running session started with is not "
@@ -410,7 +412,11 @@ def _collect_skills(cfg: config.Config, named: set[str] | None, remove: bool) ->
     if running is None:  # _skills_running said why
         return
     keep = named | running
-    found = [name for name, *_rest in skills.copies(cfg.skills_dir, cfg.state_dir)]
+    try:
+        found = [name for name, *_rest in skills.copies(cfg.skills_dir, cfg.state_dir)]
+    except skills.Unavailable as exc:  # a link, or no directory, where the copies are kept
+        print(f"skills   none listed: {textsafe.inline(str(exc))[:200]}")
+        found = []  # remove_unused refuses it too; the agents' side is still collected
     unused = [name for name in found if name not in keep]
     as_user = _as_user(cfg)
     if not remove:
@@ -423,12 +429,10 @@ def _collect_skills(cfg: config.Config, named: set[str] | None, remove: bool) ->
         return
     failed: list[str] = []
     removed: list[str] = []
-    try:
-        removed = skills.remove_unused(cfg.skills_dir, keep, failed)
+    try:  # the records of exactly the ones that went are forgotten in the same step
+        removed = skills.remove_unused(cfg.skills_dir, keep, failed, cfg.state_dir)
     except OSError as exc:  # a link, or no directory, where the copies are kept
         failed.append(f"{cfg.skills_dir / skills.NAME} ({exc})")
-    finally:
-        skills.forget(cfg.state_dir, set(removed))  # exactly the ones that went
     for name in removed:
         if skills.KEY.fullmatch(name):
             print(f"skills   {cfg.skills_dir / skills.NAME / name}: removed")

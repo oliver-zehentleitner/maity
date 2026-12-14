@@ -14,6 +14,7 @@ import hashlib
 import io
 import json
 import os
+import shutil
 import stat
 from pathlib import Path
 from typing import Any
@@ -488,6 +489,177 @@ def test_check_names_each_copy_and_warns_for_one_that_is_not_handed_out(tmp_path
     assert not report.failed  # a warning, never an error: a start fetches again or goes without
 
 
+# --- the runner's own copy, read ------------------------------------------------------------------
+
+
+def _expected_document(copy: Path) -> str:
+    """The document `put` is sent for the runner's copy at `copy`, built from its files."""
+    manifest = (copy / skills.MANIFEST).read_bytes()
+    files = {n: _encode((copy / n).read_bytes()) for n in sorted(json.loads(manifest)["files"])}
+    return json.dumps({"key": copy.name, "manifest": _encode(manifest), "files": files})
+
+
+def test_the_runners_copy_reads_as_before_in_a_plain_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # tsk-6y750whjf96m, pinned before the reads went through the opened skills directory:
+    # verify's digest, check's listing and the document deliver sends stay what they were.
+    root = runner_copy(tmp_path / "runner", tmp_path / "state")
+    copy = root.parent
+    recorded = skills._anchors(tmp_path / "state")[KEY]
+    assert skills.verify(copy, SOURCE, COMMIT) == recorded == skills._sha256(copy / skills.MANIFEST)
+    assert skills.copies(tmp_path / "runner", tmp_path / "state") == [(KEY, SOURCE, COMMIT, "ok")]
+    assert skillop.payload(copy, KEY) == _expected_document(copy)
+    sent: list[str] = []
+    real = AsUser.skill_put
+
+    def put(self: AsUser, home: Path, document: str) -> dict[str, object]:
+        sent.append(document)
+        return real(self, home, document)
+
+    monkeypatch.setattr(AsUser, "skill_put", put)
+    home = tmp_path / "agents"
+    home.mkdir()
+    args = (AsUser(), home, tmp_path / "runner", tmp_path / "state", SOURCE, COMMIT)
+    assert skills.deliver(*args) == skillop.agent_copy(home, KEY) / "plugin"
+    assert sent == [_expected_document(copy)]
+    missing = copy.parent / ("0" * 40 + "-" + "0" * 16)
+    with pytest.raises(skills.Unavailable) as caught:
+        skills.verify(missing, SOURCE, COMMIT)
+    assert str(caught.value) == f"{missing} in the skill's copy is not a plain directory"
+
+
+def test_check_lists_each_copy_with_its_state_as_before(tmp_path: Path) -> None:
+    # tsk-6y750whjf96m, pinned before the reads went through the opened skills directory.
+    root = runner_copy(tmp_path / "runner", tmp_path / "state")
+    parent = root.parent.parent
+    bare = "a" * 40 + "-" + "0" * 16  # no manifest
+    (parent / bare / "plugin").mkdir(parents=True)
+    other = "b" * 40 + "-" + "1" * 16  # a whole copy of another source and commit than its name
+    shutil.copytree(root.parent, parent / other)
+    (parent / ".fetch-left").mkdir()  # neither is a copy
+    (parent / "notes.txt").write_text("not a copy\n")
+    named = "changed: its manifest names another source or commit than its name"
+    expected = [
+        (KEY, SOURCE, COMMIT, "ok"),
+        (bare, "", "", "changed: no manifest the runner wrote"),
+        (other, SOURCE, COMMIT, named),
+    ]
+    assert skills.copies(tmp_path / "runner", tmp_path / "state") == expected
+    (tmp_path / "state" / skills.ANCHORS).unlink()
+    assert skills.copies(tmp_path / "runner", tmp_path / "state")[0] == (
+        KEY, SOURCE, COMMIT, "unrecorded"
+    )  # fmt: skip
+    skill_md = root / "skills" / "keep-the-why" / "SKILL.md"
+    os.chmod(skill_md, 0o644)
+    skill_md.write_text("changed\n")
+    why = f"changed: the skill's copy at {root.parent} does not match its manifest"
+    assert skills.copies(tmp_path / "runner", tmp_path / "state")[0] == (KEY, SOURCE, COMMIT, why)
+    assert skills.copies(tmp_path / "nowhere", tmp_path / "state") == []
+
+
+SENTINEL = "a sentinel from the directory elsewhere\n"
+
+
+def _linked(tmp_path: Path) -> Path:
+    """The runner's recorded copy moved to `elsewhere/`, whole and consistent with a sentinel
+    SKILL.md, and `runner/keep-the-why` a link to it; the copy's path through the link."""
+    root = runner_copy(tmp_path / "runner", tmp_path / "state")
+    elsewhere = tmp_path / "elsewhere"
+    (tmp_path / "runner" / skills.NAME).rename(elsewhere)
+    (tmp_path / "runner" / skills.NAME).symlink_to(elsewhere)
+    copy = elsewhere / KEY
+    skill_md = copy / "plugin" / "skills" / "keep-the-why" / "SKILL.md"
+    os.chmod(skill_md, 0o644)
+    skill_md.write_text(SENTINEL)
+    manifest = json.loads((copy / skills.MANIFEST).read_text())
+    manifest["files"]["plugin/skills/keep-the-why/SKILL.md"] = skills._sha256(skill_md)
+    (copy / skills.MANIFEST).write_text(json.dumps(manifest))
+    skills.verify(copy, SOURCE, COMMIT)  # whole where it lies
+    return root.parent
+
+
+def test_a_link_where_the_copies_are_kept_is_never_read_by_verify_check_or_gc(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # tsk-6y750whjf96m: the reads open `keep-the-why` as ensure does, so a link there is refused
+    # as it is by a start, and nothing of what it points to comes back.
+    from maity_runner import commands, operate
+
+    copy = _linked(tmp_path)
+    for read in (lambda: skills.verify(copy, SOURCE, COMMIT), lambda: skills.payload(copy),
+                 lambda: skills.copies(tmp_path / "runner", tmp_path / "state")):  # fmt: skip
+        with pytest.raises(skills.Unavailable, match="not a plain directory") as caught:
+            read()
+        assert "sentinel" not in str(caught.value)
+    report = commands.Report()
+    commands._check_skills(report, _cfg(tmp_path))
+    ((level, text),) = report.lines
+    assert level == "warn" and "not a plain directory" in text and "goes without it" in text
+    assert not report.failed
+    monkeypatch.setattr(operate, "_skills_running", lambda cfg: set())
+    operate._collect_skills(_cfg(tmp_path), set(), remove=False)
+    out = capsys.readouterr().out
+    assert "none listed" in out and "removable" not in out and KEY not in out
+    assert (tmp_path / "elsewhere" / KEY / skills.MANIFEST).is_file()
+
+
+@pytest.mark.parametrize("where", ["up", "absolute"])
+def test_a_document_holds_only_files_a_manifest_names_inside_the_copy(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, where: str
+) -> None:
+    # tsk-6y750whjf96m: the manifest's names are checked as `put` checks them on the agents'
+    # side (below plugin/, no `.`, `..` or empty part, not absolute) before any file is read, so
+    # a manifest that names a file beside the copy sends nothing of it.
+    root = runner_copy(tmp_path / "runner", tmp_path / "state")
+    copy = root.parent
+    outside = tmp_path / "outside.md"
+    outside.write_text(SENTINEL)
+    name = "../../../outside.md" if where == "up" else str(outside)
+    manifest = json.loads((copy / skills.MANIFEST).read_text())
+    manifest["files"][name] = skills._sha256(outside)
+    (copy / skills.MANIFEST).write_text(json.dumps(manifest))
+    real = skillop._read_at
+    read: list[str] = []
+
+    def reading(fd: int | None, at: str, *args: Any) -> bytes:
+        read.append(at)
+        return real(fd, at, *args)
+
+    monkeypatch.setattr(skillop, "_read_at", reading)
+    sends: list[Any] = [lambda: skillop.payload(copy, KEY), lambda: skills.payload(copy)]
+    for send in sends:
+        read.clear()
+        with pytest.raises(skillop.Mismatch, match="does not write") as caught:
+            send()
+        assert read == [skills.MANIFEST] and "sentinel" not in str(caught.value)
+
+
+def test_deliver_sends_nothing_when_the_copies_directory_turned_into_a_link(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # tsk-6y750whjf96m: ensure checked the copy; the directory is a link by the time the
+    # document is read. Nothing is sent, and the start goes on without the skill.
+    runner_copy(tmp_path / "runner", tmp_path / "state")
+    real = skills.ensure
+
+    def ensure(*args: Any) -> Path:
+        root = real(*args)
+        shutil.rmtree(tmp_path / "runner")
+        _linked(tmp_path)
+        return root
+
+    monkeypatch.setattr(skills, "ensure", ensure)
+    sent: list[str] = []
+    monkeypatch.setattr(AsUser, "skill_put", lambda self, home, document: sent.append(document))
+    home = tmp_path / "agents"
+    home.mkdir()
+    with pytest.raises(skills.Unavailable, match="not a plain directory") as caught:
+        skills.deliver(AsUser(), home, tmp_path / "runner", tmp_path / "state", SOURCE, COMMIT)
+    assert sent == [] and "sentinel" not in str(caught.value)
+    assert not skillop.agent_copy(home, KEY).exists()
+
+
 def test_gc_skills_lists_then_removes_only_what_nothing_names_or_runs_with(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -515,7 +687,10 @@ def test_gc_skills_lists_then_removes_only_what_nothing_names_or_runs_with(
 @pytest.mark.parametrize(
     "records, expected",
     [
-        ({"plc-1": {"skill_key": KEY}, "plc-2": {"skill_key": None}}, {KEY}),
+        ({"plc-1": {"skill_key": KEY}, "plc-2": {"skill_key": None, "skill_known": True}}, {KEY}),
+        # tsk-6y750whjf96m: a null no start set (adopted, or from before `skill_known`)
+        ({"plc-1": {"skill_key": KEY}, "plc-2": {"skill_key": None}}, None),
+        ({"plc-1": {"skill_key": KEY}, "plc-2": {"skill_key": None, "skill_known": False}}, None),
         ({"plc-1": {"skill_key": KEY}}, None),  # plc-2 runs with no record: not saved yet
         ({"plc-1": {"skill_key": KEY}, "plc-2": {"id": "plc-2"}}, None),  # an older record
         ({"plc-1": {"skill_key": KEY}, "plc-2": {"skill_key": 7}}, None),
@@ -594,6 +769,51 @@ def test_gc_skills_goes_on_past_a_copy_it_cannot_remove_and_forgets_only_what_we
     assert set(skills._anchors(tmp_path / "state")) == {KEY, stuck}
     out = capsys.readouterr().out
     assert f"not removed: {stuck}" in out and f"{gone}: removed" in out
+
+
+def test_gc_forgets_a_removed_copy_in_the_step_that_removes_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # tsk-6y750whjf96m: a start of the same commit that puts and records the copy again right
+    # after gc removed it keeps its record. The start waits for gc's lock as `ensure` does, and
+    # gc's forgetting is held up until that start has recorded, if it can record at all.
+    import threading
+
+    from maity_runner import operate
+
+    runner_copy(tmp_path / "runner", tmp_path / "state")
+    parent = tmp_path / "runner" / skills.NAME
+    recorded = threading.Event()
+
+    def start() -> None:
+        fd = os.open(parent, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            with skills._locked(fd):
+                (parent / KEY).mkdir(exist_ok=True)
+                skills._record(tmp_path / "state", KEY, "1" * 64)
+        finally:
+            os.close(fd)
+        recorded.set()
+
+    thread = threading.Thread(target=start)
+    real_remove, real_forget = skillop._remove_tree, skills.forget
+
+    def remove_tree(at: int, name: str) -> None:
+        real_remove(at, name)
+        if name == KEY:
+            thread.start()
+
+    def forget(state_dir: Path, names: set[str]) -> None:
+        recorded.wait(1)
+        real_forget(state_dir, names)
+
+    monkeypatch.setattr(skillop, "_remove_tree", remove_tree)
+    monkeypatch.setattr(skills, "forget", forget)
+    monkeypatch.setattr(operate, "_skills_running", lambda cfg: set())
+    operate._collect_skills(_cfg(tmp_path), set(), remove=True)
+    thread.join(30)
+    assert skills._anchors(tmp_path / "state") == {KEY: "1" * 64}
+    assert (parent / KEY).is_dir()
 
 
 def test_gc_skills_keeps_everything_when_the_hubs_list_is_partial(

@@ -18,7 +18,8 @@ format:
 
 typecheck:
 	$(PY) -m mypy $(SOURCES)
-	$(PY) -m mypy --platform win32 --follow-imports=silent src/maity/winacl.py src/maity/state.py
+	$(PY) -m mypy --platform win32 --follow-imports=silent src/maity/winacl.py src/maity/state.py \
+		src/maity/runner/skillop.py runner/src/maity_runner/skills.py
 
 # TESTS: some test files only (`make test TESTS="tests/test_cli_split.py"`); the whole suite without.
 test:

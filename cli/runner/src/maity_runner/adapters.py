@@ -1339,10 +1339,13 @@ def codex_skill(ctx: Context, home: Path) -> bool:
     copy stays, one the runner wrote from a checked copy."""
     if ctx.scratch is None:
         return False
-    errors = (OSError, ValueError, KeyError, subprocess.SubprocessError, skillop.Mismatch)
+    errors = (
+        OSError, ValueError, KeyError, subprocess.SubprocessError, skillop.Mismatch,
+        skills.Unavailable,
+    )  # fmt: skip
     if ctx.skill_source is not None:
         try:
-            payload = skillop.payload(ctx.skill_source, ctx.skill_source.name)
+            payload = skills.payload(ctx.skill_source)
             scratch.write_codex_skill(home, payload, ctx.as_user)
             return True
         except errors:

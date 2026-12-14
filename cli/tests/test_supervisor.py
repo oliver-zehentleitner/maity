@@ -5724,6 +5724,34 @@ def test_a_running_session_whose_copy_is_unknown_holds_every_copy(
     assert asked == [expected]
 
 
+def test_a_session_in_its_orphan_grace_holds_every_copy(
+    world: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """tsk-6y750whjf96m: a session whose placement is gone keeps running for the grace, and
+    its record is dropped at once; its copy is then not known, so no copy is replaced until
+    it has ended."""
+    sup, backend, _, clock, _ = world
+    orphan = tmux.Session("maity_maity_agent-9", False, None, 77, "plc-0009", 2)
+    backend.live[orphan.name] = orphan
+    asked: list[object] = []
+    copy: Path = sup.cfg.skills_dir / "keep-the-why" / KTW["commit"] / "plugin"
+
+    def ensure(*args: Any) -> Path:
+        asked.append(args[-1])
+        return copy
+
+    monkeypatch.setattr(skills, "ensure", ensure)
+    sup.update([])
+    sup.tick()
+    assert "plc-0009" not in sup.records
+    sup._skill(placement(keep_the_why=KTW), sup.targets["local"])
+    del backend.live[orphan.name]  # ended
+    clock.now += 1
+    sup.tick()
+    sup._skill(placement(keep_the_why=KTW), sup.targets["local"])
+    assert asked == [None, set()]
+
+
 def test_an_adopted_session_is_unknown_and_a_started_one_known(
     world: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:

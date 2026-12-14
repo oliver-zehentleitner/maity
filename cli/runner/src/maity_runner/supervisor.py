@@ -562,6 +562,9 @@ class Supervisor:
     records: dict[str, Record] = field(default_factory=dict)
     tasks: dict[str, threading.Thread] = field(default_factory=dict)
     orphans: dict[str, float] = field(default_factory=dict)
+    # A session of a placement this runner no longer has is still running (its grace, `_orphans`):
+    # its record is gone, so the copy it reads is not known (`_skill`).
+    orphans_live: bool = False
     lock: threading.RLock = field(default_factory=threading.RLock)
     first_tick: bool = True  # until the first tick after the hub's placements were read
     capabilities: dict[str, Any] | None = None  # for PATCH /runner when `running` changes
@@ -1332,6 +1335,11 @@ class Supervisor:
                 wanted = {p["id"] for p in desired}
                 for name, found in snapshots.items():
                     self._orphans(self.targets[name], found, wanted, now)
+                self.orphans_live = any(
+                    session in self.orphans and not s.dead
+                    for found in snapshots.values()
+                    for session, s in found.items()
+                )
                 for pid in [pid for pid in self.records if pid not in wanted]:
                     if pid not in self.tasks:
                         del self.records[pid]  # closed or gone: nothing left to report
@@ -2970,9 +2978,10 @@ class Supervisor:
         # `gc --skills` keeps them; a record outlives its session, which only keeps more. A
         # running session whose copy is unknown (adopted, `skill_known` False) may read any:
         # then None, and no copy is replaced, as `gc` keeps every copy then (the review of
-        # #2669). A `starting` record has no session yet, so it holds nothing.
+        # #2669). A `starting` record has no session yet, so it holds nothing. A session ending
+        # in its orphan grace has no record any more: unknown too (tsk-6y750whjf96m).
         with self.lock:
-            unknown = any(
+            unknown = self.orphans_live or any(
                 r.state in LIVE and r.state != "starting" and not r.skill_known
                 for r in self.records.values()
             )
