@@ -331,7 +331,8 @@ def _outsider_join(
         raise not_found()
     outsiders.refuse_blocked(conn, project.id, human)  # §3.1, "The outsiders of a project"
     values = _outside_values(conn, project, body, outsider.principal_id, existing)
-    if body.takes_over is not None and not _owns(conn, body.takes_over, outsider.principal_id):
+    taken = body.takes_over
+    if taken is not None and not agent_owners.owns(conn, outsider.principal_id, taken):
         raise member_join_limit("takes_over")
     _check_takes_over(conn, body, project.id, agent_id, existing)
     _check_instance(conn, body, existing, outsider.principal_id)
@@ -487,17 +488,6 @@ def _open_joins_max(most: int, count: int, source: str, scope: dict[str, str]) -
             **scope,
             "source": source,
         },
-    )
-
-
-def _owns(conn: Connection, agent_id: str, owner_id: str) -> bool:
-    return (
-        conn.execute(
-            select(t.agent_profile.c.id).where(
-                t.agent_profile.c.id == agent_id, t.agent_profile.c.owner_id == owner_id
-            )
-        ).first()
-        is not None
     )
 
 
@@ -1047,14 +1037,10 @@ def _agent_for_join(
     if agent.id is not None:
         if agent.handle is not None or agent.display_name is not None:
             raise invalid({"agent": "id_or_handle"}, "name an agent by id, or create one")
-        owned = conn.execute(
-            select(t.agent_profile.c.id).where(
-                t.agent_profile.c.id == agent.id, t.agent_profile.c.owner_id == owner_id
-            )
-        ).first()
-        if owned is None and member_rule:
+        owned = agent_owners.owns(conn, owner_id, agent.id)
+        if not owned and member_rule:
             raise member_join_limit("agent")  # never another human's (§3.1)
-        if owned is None:
+        if not owned:
             raise invalid({"agent.id": "not_yours"}, "a join names one of your own agents")
         live_profile(conn, agent.id)
         return agent.id
