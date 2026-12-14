@@ -12,7 +12,6 @@ last open one sets the edge, a `no` or a withdrawal of either withdraws the othe
 
 from __future__ import annotations
 
-from types import SimpleNamespace
 from typing import Any
 
 from sqlalchemy import Connection, select, update
@@ -57,11 +56,6 @@ def notice_boss(conn: Connection, member: Any) -> str | None:
     return boss_id if same_side(conn, member, boss) else None
 
 
-def new_agent(agent_id: str | None) -> Any:
-    """A stand-in for the agent a join is about to create, for `owners`."""
-    return SimpleNamespace(agent_id=agent_id, human_id=None)
-
-
 def owners(conn: Connection, target: Any, boss: Any) -> tuple[str, str] | None:
     """(the subordinate's owner, the boss's side) when the edge is cross-owner, else None:
     a human's own `reports_to` is never one, nor an edge to its owner or to another agent of
@@ -93,14 +87,16 @@ def withdraw_for_member(
 
 def join_waits(conn: Connection, row: Any) -> bool:
     """Whether a join's `reports_to` would be cross-owner for the agent it creates (§3.1):
-    the membership then starts without it, and the join page says so."""
+    the membership then starts without it, and the join page says so. The subordinate's owner
+    is the profile's owner for a join that names an agent (None for an id that names no
+    profile), else the join's creator, whose agent the join creates."""
     if row.reports_to is None:
         return False
     boss = conn.execute(select(t.membership).where(t.membership.c.id == row.reports_to)).first()
     if boss is None:
         return False
     owner = (
-        agent_owners.human_behind(conn, new_agent(row.agent_id))
+        agent_owners.owner_of(conn, row.agent_id)
         if row.agent_id is not None
         else str(row.created_by)
     )
