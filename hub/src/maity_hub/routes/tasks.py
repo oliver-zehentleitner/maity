@@ -342,8 +342,17 @@ def audience(conn: Connection, card: Any, *extra: Party) -> list[str]:
         *extra,
     ]
     pairs = [party if isinstance(party, tuple) else (party, None) for party in parties]
-    # One query for every party's member id; a missing row is a `LookupError`, as for one.
-    principals = principal_ids(conn, (membership_id for membership_id, _ in pairs))
+    # One query for every party's member id. When a row is missing, the parties are read one
+    # by one in their order, so the `LookupError` names the first missing one, as it always has.
+    wanted = [membership_id for membership_id, _ in pairs]
+    try:
+        principals = principal_ids(conn, wanted)
+    except LookupError:
+        principals = {}
+        for membership_id in wanted:
+            principal = principal_id(conn, membership_id)
+            if principal is not None and membership_id is not None:
+                principals[membership_id] = principal
     members: list[str] = []
     for membership_id, instance in pairs:
         principal = principals[membership_id] if membership_id is not None else None

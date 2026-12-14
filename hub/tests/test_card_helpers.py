@@ -133,8 +133,37 @@ def test_a_party_whose_membership_row_is_missing_is_a_lookup_error(
     if where != "extra":
         values[where] = missing
     card = _card(project_id, **values)
-    with pytest.raises(LookupError):
+    with pytest.raises(LookupError) as raised:
         _audience(migrated, card, *([missing] if where == "extra" else []))
+    assert str(raised.value) == f"membership rows [{missing}] do not exist"
+
+
+def test_of_two_missing_parties_the_error_names_the_first_in_party_order(
+    migrated: Engine,
+) -> None:
+    """The error names the first missing party as the parties come (creator, assignee, area
+    owner, holder, extras), not every missing one, and not the lowest id."""
+    project_id = factory.project(migrated)
+    later, earlier = 10**9 + 3, 10**9 + 2
+    card = _card(project_id, created_by=later, claim_holder=earlier)
+    with pytest.raises(LookupError) as raised:
+        _audience(migrated, card)
+    assert str(raised.value) == f"membership rows [{later}] do not exist"
+    with pytest.raises(LookupError) as raised:
+        _audience(migrated, _card(project_id), later, earlier)
+    assert str(raised.value) == f"membership rows [{later}] do not exist"
+
+
+def test_a_missing_party_after_a_present_one_is_the_one_named(migrated: Engine) -> None:
+    project_id, [(creator, _), (holder, _)] = _people(migrated, 2)
+    missing = 10**9 + 5
+    card = _card(project_id, created_by=creator, assigned_to=missing, claim_holder=holder)
+    with pytest.raises(LookupError) as raised:
+        _audience(migrated, card)
+    assert str(raised.value) == f"membership rows [{missing}] do not exist"
+    with pytest.raises(LookupError) as raised:
+        _audience(migrated, _card(project_id, created_by=creator), holder, missing, 10**9 + 1)
+    assert str(raised.value) == f"membership rows [{missing}] do not exist"
 
 
 # --- the report as the agent sent it (§6.6) -------------------------------------------------

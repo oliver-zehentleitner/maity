@@ -1023,7 +1023,7 @@ def _watching_agents(conn: Connection, watching: list[int]) -> dict[str, int]:
 
 def _locked(conn: Connection, mine: Membership) -> Membership:
     """The caller's membership with the project row and its own row as read under the
-    project lock, as `tasks._locked`: a setting, a restriction or a member's state committed
+    project lock, as `locked_membership`: a setting, a restriction or a member's state committed
     before this is seen, and none commits after it until the event is written."""
     project = events.lock_project(conn, mine.project.id)
     row = conn.execute(
