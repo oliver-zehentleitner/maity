@@ -1033,3 +1033,49 @@ pointer, and a file dropped there would open in the browser instead.
 The mark left to the next leave or drop after the chooser went, also as
 the first version had it: the form went on inviting a drop the page no
 longer takes.
+
+## One conversation pane serves a direct and a group chat; where the two differed, one way was chosen for both
+
+**Id:** 443e77ef-17c6-4b1e-9072-56341ba3476b
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-34fdjvqh5fna, step (b) of one pane for every chat, after the split of web/js/chat.js and the pins of each kind's pane in web/tools/smoke.js (tsk-d4ths4493xsj); the lead's yes to the list of differences and which way each goes, 2026-12-14
+**Revisit when:** the cross-project chat joins the pane (its own card), or a kind needs a behaviour the other must not have
+
+`web/js/conversation-pane.js` (`M.conversationPane`) draws the open
+conversation of a direct and of a group chat: the messages, older pages,
+the trim at the newest, what arrives, the walk back of a refresh from
+Chats, a removal, Quote, the composer, and opening at the unread line or
+at a `#seq-` message. A direct chat (`web/js/chat.js`) keeps its head,
+the delivery line and its closing when the chat is gone; a group chat
+(`web/js/group-chat.js`) keeps its head, managing it and the re-reads of
+one who reads along. Each passes its catalog words and rules as options;
+DOM classes, ids and catalog keys are unchanged. Where the two did a
+thing differently, one way now holds for both: after **Show earlier
+messages** the focus goes to the new button, or to the list once nothing
+earlier is left (the group's); more than 300 drawn at the newest are cut
+to 100 (both did); **Remove** and a removal from the feed or a refresh
+put the tombstone in place, and Remove takes the focus to the status line
+and reads the list again (the direct's); Quote reads the mention hint
+again and puts the caret at the end (the direct's); a half-typed
+Disagree sentence outlives the list being drawn again (the group's,
+`verdictForms`); the first message in an empty chat is appended (the
+direct's); duplicates are told by a set of the seqs drawn (the direct's);
+one walk back, the group's reading of the chat itself before it as an
+option; one page size, 50.
+
+**Reason:** two copies of the same pane had drifted apart in small ways a
+reader notices when switching chats (the focus after Show earlier
+messages, a removal that redrew the list and lost the reader's place),
+and every fix had to be made twice. Patching in place keeps the live
+region from announcing every message again and keeps the reader's place;
+a redraw is left to what needs one (older pages, the trim, a re-read from
+outside).
+
+**Rejected alternative:** a pane that keeps each kind's way behind a flag:
+the drift would stay, only in one file. Drawing the whole list again on
+every removal, as the group chat did: it announces the list anew and
+drops the focus to the page. The cross-project chat in the same step: it
+reads no project feed and has its own refusals, so it joins on its own
+card, its differences pinned as they are until then.

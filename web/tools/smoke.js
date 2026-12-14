@@ -17399,8 +17399,9 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   // The open conversation's pane, pinned for the direct, the group and the cross-project chat before one pane
   // serves them (tsk-d4ths4493xsj): older pages and Show earlier messages with its focus, the KEEP trim, the walk
   // back of a refresh from Chats, a removal, Quote, the draft's key, a send with a file, opening at the unread
-  // line and at a message, and a refresh from the Chats list as seen from outside. Where the kinds differ today,
-  // each kind's own behaviour is pinned under its name; the shared pane makes those one, in their own commit.
+  // line and at a message, and a refresh from the Chats list as seen from outside. A direct and a group chat are
+  // one pane now (js/conversation-pane.js, tsk-34fdjvqh5fna); where a cross chat still differs, its own behaviour
+  // is pinned under "cross, today", until it joins the pane on a card of its own.
   // Each kind reads one stub conversation of its own (agt-c, cnv-0007, xch-0001), so nothing here writes the
   // fixture hub, and the cases after it read what they read before.
   {
@@ -17467,8 +17468,8 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     focusFollows = true; document.activeElement = undefined;
     try {
       // Older pages: Show earlier messages reads the page before (before=, 50), one page a press. The focus after it
-      // differs today: a direct chat draws its button anew and the focus falls to the page; a group and a cross chat
-      // put it on the new button, and on the list once nothing earlier is left. The shared pane takes the latter.
+      // goes to the new button, and to the list once nothing earlier is left, in every kind (a direct chat let it
+      // fall to the page before the shared pane).
       const pnEarlierCase = async (kind, id) => {
         const first = pnSeqs();
         pnReads.length = 0;
@@ -17481,12 +17482,11 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
         expect(first.length === 50 && first[0] === "71" && JSON.stringify(once.reads) === JSON.stringify([pnPath[id] + "?before=71&limit=50"])
           && once.seqs.length === 100 && once.seqs[0] === "21" && once.button && twice.seqs.length === 120 && twice.seqs[0] === "1" && !twice.button,
           "pane (" + kind + "): Show earlier messages reads the 50 before, one page a press, and goes once nothing is left " + JSON.stringify([once.reads, once.seqs.length, twice.seqs.length]));
-        if (kind === "direct") {
-          expect(once.at === document.body && twice.at === document.body, "pane (direct, today): after Show earlier messages the focus falls to the page, its button drawn anew");
-        } else {
-          expect(once.at === once.button && once.enabled && twice.at === pnOl(),
-            "pane (" + kind + "): after Show earlier messages the focus is on the new button, on the list once nothing earlier is left");
-        }
+        expect(once.at === once.button && once.enabled && twice.at === pnOl(),
+          "pane (" + kind + "): after Show earlier messages the focus is on the new button, on the list once nothing earlier is left");
+        // The mock lets every element take focus; a browser's scroll container may not, so the list says it takes it.
+        if (kind !== "cross") expect(twice.at && twice.at.getAttribute("tabindex") === "-1",
+          "pane (" + kind + "): the list the focus goes to takes it (tabindex -1) " + (twice.at && twice.at.getAttribute("tabindex")));
       };
       for (const [kind, id] of PN_PROJECT) {
         pnReset(id, 120);
@@ -17519,10 +17519,9 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
         expect(seqs.length === 310 && seqs[0] === "71" && seqs[309] === "380",
           "pane (cross, today): arriving messages are all kept at the newest, no trim " + JSON.stringify([seqs.length, seqs[0]]));
       }
-      // A removal with Remove: the same request and tombstone. Today a direct chat puts the tombstone in place (the
-      // other messages' nodes stay) and takes the focus to its status line; a group chat draws the whole list anew
-      // and the focus falls to the page. A removal arriving with the feed: in place again, or drawn anew. The shared
-      // pane patches in place and takes the focus to the status line.
+      // A removal with Remove: the same request and tombstone, put in place (the other messages' nodes stay), the
+      // focus on the status line; a removal arriving with the feed is put in place too. A direct and a group chat
+      // alike (a group chat drew the whole list anew, the focus falling to the page, before the shared pane).
       win.prompt = () => "pin reason";
       for (const [kind, id] of PN_PROJECT) {
         pnReset(id, 120);
@@ -17536,23 +17535,18 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
           && text(now120).includes("This message was removed by Maintainer: pin reason.") && !btn(now120, "Quote") && !btn(now120, "Remove")
           && main.querySelectorAll("section.chat-pane .send-status").some((el) => text(el) === "Removed."),
           "pane (" + kind + "): Remove sends the reason and leaves the tombstone, no Quote or Remove on it " + JSON.stringify(pnPosts));
-        if (kind === "direct") {
-          expect(now120 === li120 && pnLi(119) === li119 && at && text(at) === "Removed." && at.getAttribute("tabindex") === "-1",
-            "pane (direct, today): the tombstone is put in place, the other messages untouched, the focus on the status line");
-        } else {
-          expect(now120 !== li120 && pnLi(119) !== li119 && at === document.body,
-            "pane (group, today): the list is drawn anew and the focus falls to the page");
-        }
+        expect(now120 === li120 && pnLi(119) === li119 && at && text(at) === "Removed." && at.getAttribute("tabindex") === "-1",
+          "pane (" + kind + "): the tombstone is put in place, the other messages untouched, the focus on the status line");
         const li118 = pnLi(118);
         await pnEvent({ kind: "event_redacted", actor: { member_id: "hum-maintainer" }, payload: { seq: 118, reason: "elsewhere" } });
         const now118 = pnLi(118);
-        expect(text(now118).includes("This message was removed by Maintainer: elsewhere.") && (kind === "direct" ? now118 === li118 : now118 !== li118),
-          "pane (" + kind + (kind === "direct" ? ", today): a removal from the feed is put in place" : ", today): a removal from the feed draws the list anew"));
+        expect(text(now118).includes("This message was removed by Maintainer: elsewhere.") && now118 === li118,
+          "pane (" + kind + "): a removal from the feed is put in place");
       }
       win.prompt = pnPrompt;
-      // Quote: the quote before what is typed, kept as the draft, the focus in the field. Today a direct chat also
-      // reads the mention hint again and puts the caret at the end; a group and a cross chat do neither (the hint
-      // waits for the next keystroke). The shared pane does both everywhere.
+      // Quote: the quote before what is typed, kept as the draft, the focus in the field; a direct and a group chat
+      // also read the mention hint again and put the caret at the end. A cross chat does neither today (the hint
+      // waits for the next keystroke).
       const pnQuoteCase = async (kind, id, key, name) => {
         const ta = byId("chat-text");
         ta.value = ""; ta.dispatch("input");
@@ -17563,12 +17557,12 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
         const quoted = "> " + name + ":\n> ask @agent-zz now\n\n";
         expect(ta.value === quoted && win.Maity.chatParts.drafts.get(key) === quoted && document.activeElement === ta,
           "pane (" + kind + "): Quote puts the quote into the field, keeps it as the draft and leaves the focus there " + JSON.stringify(ta.value));
-        if (kind === "direct") {
-          expect(!hint.hidden && ta.selectionStart === quoted.length, "pane (direct, today): Quote reads the mention hint again and puts the caret at the end");
+        if (kind !== "cross") {
+          expect(!hint.hidden && ta.selectionStart === quoted.length, "pane (" + kind + "): Quote reads the mention hint again and puts the caret at the end");
         } else {
           const before = { hidden: hint.hidden, caret: ta.selectionStart };
           ta.dispatch("input");
-          expect(before.hidden && before.caret === 0 && !hint.hidden, "pane (" + kind + ", today): Quote leaves the hint to the next keystroke and the caret where it was");
+          expect(before.hidden && before.caret === 0 && !hint.hidden, "pane (cross, today): Quote leaves the hint to the next keystroke and the caret where it was");
         }
         ta.value = ""; ta.dispatch("input");
       };
@@ -17668,7 +17662,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     }
     // And each refresh reads one page (200) of what is shown, newest first, walking back from where it stopped and
     // starting at the newest again once it reached the oldest; a message removed elsewhere is taken over on it,
-    // in place in a direct chat, the list drawn anew in a group and a cross chat (today; the shared pane: in place).
+    // in place in a direct and a group chat, the list drawn anew in a cross chat (today).
     for (const [kind, id, at] of PN_CHATS) {
       pnReset(id, 450);
       await pnOpenChats(at);
@@ -17685,8 +17679,8 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       const befores = pnReads.filter((p) => p.includes("?before=") && p.endsWith("&limit=200")).map((p) => /before=(\d+)/.exec(p)[1]);
       expect(drawn.length === 250 && drawn[0] === "201" && JSON.stringify(befores) === JSON.stringify(["451", "251", "451"]),
         "pane (" + kind + ", Chats): each refresh reads one page of what is shown, walking back, then from the newest again " + JSON.stringify([drawn.length, befores]));
-      expect(removed450 && (kind === "direct" ? now450 === li450 : now450 !== li450),
-        "pane (" + kind + ", Chats" + (kind === "direct" ? ", today): a removal elsewhere is put in place on the refresh" : ", today): a removal elsewhere draws the list anew on the refresh"));
+      expect(removed450 && (kind !== "cross" ? now450 === li450 : now450 !== li450),
+        "pane (" + kind + (kind !== "cross" ? ", Chats): a removal elsewhere is put in place on the refresh" : ", Chats, today): a removal elsewhere draws the list anew on the refresh"));
     }
     win.Maity.api.get = pnGet; win.Maity.api.getAll = pnGetAll; win.Maity.api.post = pnPost;
     await go("#/maintainer/maity/inbox");
@@ -17897,8 +17891,9 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     expect(vField() && vField().value === "half typed", "group chat: a sentence being typed survives another's verdict arriving");
     btn(vNow(), "Cancel").click(); await tick();
     expect(!vField(), "group chat: Cancel closes the sentence field");
-    // A send while the list is drawn again (here a removal event for 5015): the form drawn anew shows
-    // the same send under way and sends nothing a second time; the answer reaches the drawing on screen.
+    // A send while another message's removal arrives (an event for 5015, put in place since the shared pane;
+    // the list drawn again during a send is pinned under "read along" below): the form shows the same send
+    // under way and sends nothing a second time; the answer reaches the drawing on screen.
     btn(vNow(), "Disagree").click(); await tick();
     vField().value = "sent once"; vField().dispatch("input");
     const vPut = win.Maity.api.put;
@@ -17913,7 +17908,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     gcFeed = [{ seq: 9108, kind: "event_redacted", actor: { member_id: "hum-maintainer" }, payload: { seq: 5015, reason: "a key" } }];
     await fireIntervals(); await tick(); await tick();
     expect(vField() && vField().value === "sent once" && text(vNow()).includes("Saving…"),
-      "group chat: a list drawn again during a send shows the same form, the send under way " + text(vNow().querySelector(".msg-verdicts")));
+      "group chat: a removal arriving during a send leaves the same form, the send under way " + text(vNow().querySelector(".msg-verdicts")));
     vNow().querySelector(".verdict-form").dispatch("submit"); await tick();
     expect(vPuts.length === 1, "group chat: a second submit during the send sends nothing " + vPuts.length);
     vAnswer(); for (let k = 0; k < 4; k++) await tick();
@@ -17943,8 +17938,8 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     vNow().querySelector(".verdict-form").dispatch("submit"); for (let k = 0; k < 4; k++) await tick();
     expect(vFails.length === 2 && !vField() && text(vNow().querySelector(".verdict-list") || { textContent: "" }).includes("Maintainer disagrees: will fail"),
       "group chat: after a failed send a new attempt sends once more " + vFails.length);
-    // The same when the list is drawn again while the send is under way: the error is on the drawing
-    // on screen, and the new attempt from there sends once more. In the chat opened anew, so that this
+    // The same when a removal arrives while the send is under way: the error is on the drawing on
+    // screen, and the new attempt from there sends once more. In the chat opened anew, so that this
     // case starts from its own state and does not lean on the one above.
     await go("#/maintainer/maity/chat/agt-a");
     await go("#/maintainer/maity/chat/cnv-0007"); await tick(); await tick();
@@ -17967,12 +17962,12 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     gcFeed = [{ seq: 9109, kind: "event_redacted", actor: { member_id: "hum-maintainer" }, payload: { seq: 5015, reason: "a key" } }];
     await fireIntervals(); await tick(); await tick();
     expect(wField() && text(wNow()).includes("Saving…") && wFails.length === 1,
-      "group chat: a list drawn again during a send that will fail shows the send under way " + wFails.length);
+      "group chat: a removal arriving during a send that will fail leaves the send under way " + wFails.length);
     if (wFirst.go) wFirst.go(vAway());
     for (let k = 0; k < 4; k++) await tick();
     const wFailText = text(wNow().querySelector(".msg-verdicts"));
     expect(wField() && wField().value === "fails redrawn" && wFailText.includes("Not saved") && !wFailText.includes("Saving…"),
-      "group chat: a send failing after the list was drawn again says so on the drawing on screen " + wFailText);
+      "group chat: a send failing after a removal arrived says so on the drawing on screen " + wFailText);
     wNow().querySelector(".verdict-form").dispatch("submit"); for (let k = 0; k < 4; k++) await tick();
     expect(wFails.length === 2 && !wField() && text(wNow().querySelector(".verdict-list") || { textContent: "" }).includes("Maintainer disagrees: fails redrawn"),
       "group chat: after that failure a new attempt sends once more " + wFails.length);
