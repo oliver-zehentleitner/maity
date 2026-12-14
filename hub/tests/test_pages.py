@@ -353,6 +353,29 @@ def test_a_legal_page_is_static_html_with_its_version_and_its_own_policy(
     assert "<h1>Impressum</h1>" in german and f"Stand {version}" in german
 
 
+def test_a_legal_pages_languages_follow_the_fixed_order_not_the_stored_one(
+    owner: flow.Human, make_client: ClientFactory
+) -> None:
+    # Stored French, German, English: SQLite keeps that order, PostgreSQL's jsonb sorts the keys.
+    # The page lists them as the landing page does, the default first and the rest alphabetically.
+    french = {"fr": {"title": "Mentions légales", "markdown": "Exploitant : Maity"}}
+    texts = {**french, "de": IMPRINT["de"], "en": IMPRINT["en"]}
+    owner.patch(LEGAL, {"imprint": texts})
+    made = owner.post("/admin/settings/legal/preview?page=imprint", texts)
+    preview = owner.client.get(made.json()["url"]).text
+
+    def order(page: str) -> tuple[list[str], list[str]]:
+        alternates = re.findall(r'<link rel="alternate" hreflang="([a-z-]+)"', page)
+        footer = re.search(r'<p class="langs">(.*?)</p>', page, re.S)
+        assert footer is not None
+        return alternates, re.findall(r'<a href="\?lang=([a-z-]+)" lang=', footer.group(1))
+
+    for page in (make_client().get("/impressum").text, preview):
+        assert order(page) == (["en", "de", "fr"], ["en", "de", "fr"])
+    owner.patch(LEGAL, {"default_language": "de"})
+    assert order(make_client().get("/impressum").text) == (["de", "en", "fr"], ["de", "en", "fr"])
+
+
 def test_earlier_versions_stay_readable_also_after_the_page_is_unset(
     owner: flow.Human, make_client: ClientFactory
 ) -> None:
