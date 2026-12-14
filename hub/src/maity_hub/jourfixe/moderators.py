@@ -26,13 +26,14 @@ from maity_hub.events import Actor, emit
 from maity_hub.ids import new_id
 from maity_hub.jourfixe import series as series_mod
 from maity_hub.scopes import has_scope
+from maity_hub.views import member_id
 
 KIND = "jour_fixe_moderator"
 SIDES = ("owner", "keeper")
 
 
 def _principal(member: Any) -> str:
-    return str(member.agent_id or member.human_id)
+    return str(member_id(member))
 
 
 def _row(conn: Connection, series_id: str, membership_id: int) -> Any | None:
@@ -60,7 +61,7 @@ def may_grant(series: Any, mine: Membership, member: Any, owner: str | None) -> 
 
 
 def _title(conn: Connection, series: Any, member: Any) -> str:
-    who = member.agent_id or member.human_id
+    who = member_id(member)
     handle = conn.execute(
         select(t.agent_profile.c.handle).where(t.agent_profile.c.id == member.agent_id)
     ).scalar()

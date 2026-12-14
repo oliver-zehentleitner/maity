@@ -25,6 +25,7 @@ from maity_hub.errors import ApiError, invalid, not_found
 from maity_hub.events import Actor, emit, lock_project, transaction
 from maity_hub.jourfixe import answers, circle
 from maity_hub.jourfixe.answers import refused
+from maity_hub.views import member_id
 from maity_hub.worker_runs import Stopping
 
 log = logging.getLogger(__name__)
@@ -485,7 +486,7 @@ def _answer_readers(conn: Connection, round_row: Any, row: Any) -> list[str]:
     tokens = [*([f"member:{moderator}"] if moderator else []), *readers]
     if not row.anonymous and row.author is not None:
         author = conn.execute(select(t.membership).where(t.membership.c.id == row.author)).one()
-        tokens.append(f"member:{author.agent_id or author.human_id}")
+        tokens.append(f"member:{member_id(author)}")
     return list(dict.fromkeys(tokens))
 
 

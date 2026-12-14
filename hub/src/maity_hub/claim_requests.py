@@ -236,7 +236,9 @@ def confirmers(conn: Connection, project: Any, owner_id: str | None) -> list[Any
 
 
 def tokens(rows: Iterable[Any]) -> list[str]:
-    return [f"member:{r.agent_id or r.human_id}" for r in rows]
+    from maity_hub.views import member_id
+
+    return [f"member:{member_id(r)}" for r in rows]
 
 
 def not_a_confirmer() -> ApiError:
@@ -765,7 +767,7 @@ def confirm(
     it now (§6.5): `task_claimed` with `confirmed_by`, then the status's `task_updated`
     naming `claim_requests`. `by` is the confirming membership row. Returns the card."""
     from maity_hub.routes import tasks as task_routes  # the routes import this module
-    from maity_hub.views import principal_id
+    from maity_hub.views import member_id, principal_id
 
     reason = recheck(conn, project, card, req)
     if reason is not None:
@@ -809,7 +811,7 @@ def confirm(
             "instance": req.instance,
             "lease_until": clock.rfc3339(lease_until),
             "project_state": project.state,
-            "confirmed_by": {"member_id": by.agent_id or by.human_id, "instance": by_instance},
+            "confirmed_by": {"member_id": member_id(by), "instance": by_instance},
         },
         actor=actor,
         subject=("task", card.id),
@@ -870,7 +872,7 @@ def decline(
     confirmers of this moment (unless the caller's own `task_updated` names it, `False`:
     then it gets those confirmers' tokens back), the owner's notice, and the lapse request
     withdrawn. None when it was settled already."""
-    from maity_hub.views import principal_id
+    from maity_hub.views import member_id, principal_id
 
     project = conn.execute(select(t.project).where(t.project.c.id == req.project_id)).one()
     extra = tokens(confirmers(conn, project, req.owner_id))
@@ -880,7 +882,7 @@ def decline(
     if decided_by is not None:
         decider = _member(conn, decided_by)
         by = {
-            "member_id": decider.agent_id or decider.human_id,
+            "member_id": member_id(decider),
             "instance": (
                 _actor_instance(conn, actor)
                 if decider.agent_id is not None and actor is not None
