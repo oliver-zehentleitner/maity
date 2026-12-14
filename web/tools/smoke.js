@@ -29080,7 +29080,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     byId("reports-status").value = "resolved"; byId("reports-status").dispatch("change"); for (let k = 0; k < 14; k++) await tick();
     expect(apHadOpen && !apRpSection().querySelector("section.report-open") && JSON.stringify(apRpItems()) === JSON.stringify([apAll[apAll.length - 1].id]),
       "reports: a change of filter closes the open report, and an older answer that arrives later is dropped " + JSON.stringify(apRpItems()));
-    expect(apRpSection().querySelector(".admin-filter") || apRpSection().querySelector(".users-filter"), "reports: the filter row is drawn");
+    expect(apRpSection().querySelector(".admin-filter") && !main.querySelector(".users-filter"), "reports: the filter row is drawn as admin-filter, the old class gone");
     await go("#/admin/maintenance"); for (let k = 0; k < 10; k++) await tick();
     const apMtSection = () => apSections().find((x) => x.id === "admin-maintenance");
     const apMtList = () => apMtSection().querySelectorAll("ul.maintenance-change-list li").map((li) => text(li));
@@ -29090,6 +29090,31 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     expect(apMtList().length === 2 && apMtList()[1].includes("second page") && !apMtSection().querySelector("button.more")
       && apReads.includes("/admin/maintenance/changes?limit=50&cursor=mt-2"),
       "maintenance: Load more adds the next page by its cursor, no Load more after the last " + JSON.stringify(apMtList()));
+    // Users: a search being typed ends the read on its way at once. Load more is asked, its answer is slow, the search
+    // is edited, and the answer arrives inside the 300 ms before the new search is read: it draws no rows, brings no
+    // Load more back and leaves no "loading" line; the new search is read after the pause.
+    const apBase = (await apGet("/admin/users?limit=50")).items;
+    const apUsersAsked = [];
+    win.Maity.api.get = (p, o) => {
+      if (!p.startsWith("/admin/users?")) return apGet(p, o);
+      apUsersAsked.push(p);
+      const u = new URL("http://x" + p);
+      if (u.searchParams.get("q")) return Promise.resolve({ items: [], next_cursor: null });
+      if (u.searchParams.get("cursor")) return new Promise((done) => setTimeout(done, 120)).then(() => ({ items: apBase.slice(1, 2), next_cursor: null }));
+      return Promise.resolve({ items: apBase.slice(0, 1), next_cursor: "us-2" });
+    };
+    await go("#/admin"); for (let k = 0; k < 10; k++) await tick();
+    const apUsers = () => apSections().find((x) => x.id === "admin-users");
+    const apUserRows = () => apUsers().querySelectorAll("tbody tr").length;
+    const apMore = () => btn(apUsers(), "Load more");
+    expect(apUserRows() === 1 && apMore(), "users: the first page with Load more");
+    apMore().click(); await tick();
+    byId("users-q").value = "zz"; byId("users-q").dispatch("input");
+    await new Promise((r) => setTimeout(r, 200)); await tick();
+    expect(apUserRows() === 1 && !apMore() && !text(apUsers().querySelector(".send-status")) && !apUsersAsked.some((p) => p.includes("q=zz")),
+      "users: an answer that arrives while the search is being edited draws no rows and no Load more, and leaves no loading line " + JSON.stringify([apUserRows(), !!apMore(), apUsersAsked]));
+    await new Promise((r) => setTimeout(r, 250)); await tick();
+    expect(apUsersAsked.filter((p) => p.includes("q=zz")).length === 1 && apUserRows() === 0, "users: the edited search is read once the pause is over " + JSON.stringify(apUsersAsked));
     win.Maity.api.get = apGet;
     await go("#/admin"); for (let k = 0; k < 10; k++) await tick();
   }

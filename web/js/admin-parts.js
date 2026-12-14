@@ -12,12 +12,15 @@ window.Maity = window.Maity || {};
   // the order it is sent; draw(items, { next, before }) draws the list, before being how many
   // items were there before this page (0 for a first page); more: where Load more stands, with
   // its label and class; busy(cursor), done(cursor, before) and failed(err) say a read in the
-  // section's own words. A newer read wins over an older answer still on its way, and a cursor
-  // is asked with the filter it was read with, never with what is chosen since.
-  M.pagedList = function ({ path, params = () => ({}), limit = 50, draw, more, busy, done, failed }) {
+  // section's own words; idle() says a read still on its way was dropped by stop(). A newer read
+  // wins over an older answer still on its way, and so does stop(): once the filter is being
+  // changed no answer of the old one draws rows or brings back Load more. A cursor is asked with
+  // the filter it was read with, never with what is chosen since.
+  M.pagedList = function ({ path, params = () => ({}), limit = 50, draw, more, busy, done, failed, idle }) {
     let items = [];
     let next = null;
     let seq = 0;
+    let waiting = false;
     let shown = null;
     const query = (filter, cursor) => {
       const p = new URLSearchParams();
@@ -33,15 +36,17 @@ window.Maity = window.Maity || {};
     }
     async function load(filter, cursor) {
       const mine = ++seq;
+      waiting = true;
       if (busy) busy(cursor);
       let page;
       try {
         page = await M.api.get(query(filter, cursor));
       } catch (err) {
-        if (mine === seq) failed(err);
+        if (mine === seq) { waiting = false; failed(err); }
         return;
       }
       if (mine !== seq) return;
+      waiting = false;
       const before = cursor ? items.length : 0;
       items = cursor ? items.concat(page.items) : page.items;
       next = page.next_cursor || null;
@@ -52,8 +57,13 @@ window.Maity = window.Maity || {};
     }
     return {
       read: (filter) => load(filter, null),
-      // Any change of the filter ends paging of the old one at once.
-      stop: () => { next = null; offer(); },
+      // Any change of the filter ends paging of the old one at once, and the read on its way with it.
+      stop: () => {
+        seq += 1;
+        next = null;
+        offer();
+        if (waiting) { waiting = false; if (idle) idle(); }
+      },
       get items() { return items; },
       get next() { return next; },
       get filter() { return shown; },

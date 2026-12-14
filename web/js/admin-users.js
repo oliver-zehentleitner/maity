@@ -142,6 +142,7 @@ window.Maity = window.Maity || {};
         }
       },
       failed: (err) => status.fail(M.t("users.read_failed"), err),
+      idle: () => status.done(),
     });
 
     let timer = null;

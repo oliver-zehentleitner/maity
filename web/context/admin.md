@@ -638,8 +638,10 @@ the order of before, then reads all sections at once (`Promise.allSettled`); a s
 so in its own place with the same line as before. The view still resolves only after every section has
 settled, because `js/app.js` renders after it and smoke reads the page then. The Pages tab does the same
 for its sub-tabs and the whole site's file. `M.pagedList` (`js/admin-parts.js`) is the one cursor list
-of Users, Reports and the maintenance changes, with the stale-answer guard each had or lacked;
-`M.sectionTabs` is the one tab row of the area and of Pages. The whole site's file reads only its
+of Users, Reports and the maintenance changes, with the stale-answer guard each had or lacked; a
+filter being edited (`stop()`) drops the read on its way at once, not only the next read, because the
+users' search waits 300 ms before it reads again and an old answer would draw rows and Load more
+for the old search in that pause; `M.sectionTabs` is the one tab row of the area and of Pages. The whole site's file reads only its
 values on open and every other setting when it checks, exports or downloads, which it already did.
 
 **Reason:** the area waited for nine sections in turn, each a round trip, before the row of buttons
