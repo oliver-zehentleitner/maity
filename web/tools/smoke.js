@@ -1951,10 +1951,10 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   expect(text(main).includes("Page not found") && plainTitle() === "Page not found · Maity", "prototype key is no view, sane title");
   await go("#/maintainer/maity/nonsense");
   expect(text(main).includes("Page not found"), "unknown view");
-  // Every scope as the router draws it today: the view's class, the page's title and the header's words beside the
-  // logo (tsk-k1qt4bt2hpgf pins them before the scopes become one table). /invite is drawn as `invitations` though
-  // drawing()'s list of known scopes leaves it out; the Chats page, Notifications and All projects' Jour fixe and Why
-  // have no header words of their own and read as All projects does. Explore is pinned with its tab (its own case).
+  // Every scope as the router draws it: the view's class, the page's title and the header's words beside the logo
+  // (tsk-k1qt4bt2hpgf pinned them before the scopes became app.js's one SCOPES table, tsk-mmsdq9h8p3bg). The Chats
+  // page, Notifications and All projects' Jour fixe and Why have no header words of their own and read as All
+  // projects does. Explore is pinned with its tab (its own case).
   {
     const ALL = "Everything waiting for you";
     const SCOPES = [
@@ -1966,6 +1966,8 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       ["#/new", "view view-new", "New project · Maity", "New project"],
       ["#/account", "view view-account form-column", "Your account · Maity", "Your account"],
       ["#/account/orgs", "view view-orgs form-column", "Organisations · Maity", "Organisations"],
+      // The account's Forge access at the address the hub's setup redirect lands on: the account scope.
+      ["#/settings/forge", "view view-account form-column", "Your account · Maity", "Your account"],
       ["#/agents", "view view-agents", "Your agents · Maity", "Your agents"],
       ["#/runners", "view view-runners", "Runners · Maity", "Runners"],
       ["#/admin", "view view-instance-admin", "Instance administration · Maity", "Instance administration"],
@@ -1976,6 +1978,9 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       // A view word the project has not is never a page (neverAPage, the hub's rule): scope `never`, no
       // project in the header, which reads as All projects does.
       ["#/maintainer/maity/nonsense", "view view-unknown", "Page not found · Maity", ALL],
+      // Under one of the dashboard's own first words but no route of it: scope `unknown`, not found, the
+      // header as All projects reads.
+      ["#/admin/nonsense", "view view-unknown", "Page not found · Maity", ALL],
     ];
     const scWrong = [];
     for (const [at, cls, title, words] of SCOPES) {
@@ -17174,6 +17179,12 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   expect(text(main).includes("No projects yet") && !main.querySelector("li.entry") && !text(main).includes("Nothing waits for you")
     && !text(main).includes("Waiting for you"),
     "no project and nothing personal: only the empty state");
+  // The empty state keeps All projects' view class and header words; only the title is its own
+  // (tsk-mmsdq9h8p3bg pins it before the scopes become one table).
+  const npView = main.querySelector("section.view");
+  const npSaid = header.querySelector(".bar .project");
+  expect(npView && npView.className === "view view-all" && plainTitle() === "No projects yet · Maity" && npSaid && text(npSaid) === "Everything waiting for you",
+    "no project: the view class and header words of All projects, the title No projects yet");
   win.Maity.api.getAll = npGetAll;
   const createLink = main.querySelectorAll("a").find((a) => a.textContent === "Create a project");
   expect(createLink && createLink.getAttribute("href") === "#/new", "empty state offers Create a project");

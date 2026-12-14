@@ -1661,6 +1661,46 @@ window.Maity = window.Maity || {};
     updateCue(fresh);
   }
 
+  // Every scope outside a project (parseRoute) and what the router draws for it (tsk-mmsdq9h8p3bg):
+  // `header` the words beside the logo (renderHeader; without one, All projects' words), `title` the
+  // page's title and `view` the view (drawing). A scope not listed (`project`, `never`, `unknown`) is a
+  // project's view or not found; outside a project its header reads as All projects'.
+  const SCOPES = {
+    all: {
+      title: () => M.t("header.all_projects"),
+      view: async (ctx, root) => {
+        await M.views.inbox(ctx, root, []);
+        // Where one's agents are in projects one is not: read along there.
+        const elsewhere = M.observe ? await M.observe.note(ctx) : null;
+        if (elsewhere) append(root, elsewhere);
+      },
+    },
+    notifications: { title: () => M.t("view.notifications"), view: (ctx, root) => M.waiting.full(ctx, root) },
+    chats: { title: () => M.t("view.chats"), view: (ctx, root, where) => M.views.chats(ctx, root, where.args || []) },
+    "all-jour-fixe": { title: () => M.t("all.page.jour_fixe"), view: (ctx, root) => M.views.allJourFixe(ctx, root) },
+    "all-why": { title: () => M.t("all.page.why"), view: (ctx, root) => M.views.allWhy(ctx, root) },
+    observe: { header: () => M.t("header.observe"), title: (where) => M.t("view.read_along", { slug: where.slug }),
+      view: (ctx, root, where) => M.views.observe(ctx, root, where) },
+    new: { header: () => M.t("header.new"), title: () => M.t("view.new_project"), view: (ctx, root) => M.views.newProject(ctx, root) },
+    explore: { header: () => M.t("tabs.explore"), title: () => M.t("tabs.explore"), view: (ctx, root) => exploreView(ctx, root) },
+    account: { header: () => M.t("header.account"), title: () => M.t("view.account"),
+      view: (ctx, root, where) => M.views.account(ctx, root, where.args) },
+    orgs: { header: () => M.t("header.orgs"),
+      title: (where) => (where.args && where.args[0] ? M.t("view.org", { handle: M.orgs.handleOf(where.args[0]) }) : M.t("view.orgs")),
+      view: (ctx, root, where) => M.views.orgs(ctx, root, where.args) },
+    "instance-admin": { header: () => M.t("header.instance_admin"), title: () => M.t("view.instance_admin"),
+      view: (ctx, root, where) => M.views.instanceAdmin(ctx, root, where) },
+    runners: { header: () => M.t("header.runners"), title: () => M.t("view.runners"),
+      view: (ctx, root, where) => M.views.runners(ctx, root, where.args) },
+    invitations: { header: () => M.t("header.invitations"), title: () => M.t("header.invitations"),
+      view: (ctx, root) => M.views.invitations(ctx, root) },
+    agents: { header: () => M.t("header.agents"), title: () => M.t("view.agents"),
+      view: (ctx, root, where) => M.views.agentsPage(ctx, root, where.args) },
+    person: { header: () => M.t("header.person"), title: (where) => "@" + where.handle,
+      view: (ctx, root, where) => M.views.person(ctx, root, where.handle, where.tab) },
+  };
+  const scopeOf = (scope) => (own(SCOPES, scope) ? SCOPES[scope] : null);
+
   function renderHeader(ctx, current) {
     const header = document.getElementById("header");
     dragTab.reset();
@@ -1669,6 +1709,7 @@ window.Maity = window.Maity || {};
     const previous = h("div");
     while (header.firstChild) previous.appendChild(header.firstChild);
     const absence = ctx.scope === "project" ? ctx.project.absence : null;
+    const scoped = scopeOf(ctx.scope);
     const mayConfigure = ctx.scope === "project" && (ctx.canAdmin || ctx.isOwner);
     // Views lead to the project's Settings tab too (the overview's Set the
     // repository), at the repository field, which the address names.
@@ -1722,8 +1763,7 @@ window.Maity = window.Maity || {};
         brand,
         ctx.scope === "project"
           ? [projectMark(ctx.slug, ctx.project.name, ctx.project), h("span", { class: "project" }, ctx.project.name, privateMark(ctx.project))]
-          : h("span", { class: "project" }, ({ new: M.t("header.new"), explore: M.t("tabs.explore"), account: M.t("header.account"), orgs: M.t("header.orgs"), agents: M.t("header.agents"), runners: M.t("header.runners"), invitations: M.t("header.invitations"),
-            "instance-admin": M.t("header.instance_admin"), observe: M.t("header.observe"), person: M.t("header.person") })[ctx.scope] || M.t("header.all")),
+          : h("span", { class: "project" }, scoped && scoped.header ? scoped.header() : M.t("header.all")),
         M.api.source === "fixtures"
           ? h("span", { class: "source", title: M.t("header.fixtures.title") }, M.t("header.fixtures"))
           : null,
@@ -2726,14 +2766,15 @@ window.Maity = window.Maity || {};
     // view may still be loading. A failed read changed nothing to show (watch says it).
     countsRead.then((err) => { if (!err && seq === renderSeq) renderCounts(ctx); });
     const empty = where.scope === "all" && !ctx.projects.length;
-    const known = ["all", "all-jour-fixe", "all-why", "new", "explore", "account", "orgs", "agents", "runners", "instance-admin", "observe", "notifications", "chats", "person"].includes(where.scope)
+    const scoped = scopeOf(where.scope);
+    const known = !!scoped
       || (item && own(M.views, item.view || item.route) && (offered(ctx, item)
         // One chat's own address opens for an outsider in the dashed tab, whose tab is offered only while the
         // member list names their agent from outside: an isolated one it leaves out, and the chat view then
         // finds the chat in the hub's list or says there is none (§9.1; review A2832).
         || (item.route === "chat" && M.trust.outsider(ctx) && ctx.outsideViews === true && !!(where.args && where.args[0]))));
     let viewName = "unknown";
-    if (["all", "all-jour-fixe", "all-why", "new", "explore", "account", "orgs", "agents", "runners", "instance-admin", "observe", "notifications", "chats", "person", "invitations"].includes(where.scope)) viewName = where.scope;
+    if (scoped) viewName = where.scope;
     // `section`: a view whose tab stands for another (`current`) keeps its own name here.
     else if (known) viewName = (item && (item.section || item.current)) || where.route;
     // The account's tabs (Organisations among them) and a project's Settings (Project and Mine)
@@ -2762,39 +2803,8 @@ window.Maity = window.Maity || {};
         // Without a project of one's own, one's agents may still be in others'.
         const elsewhere0 = M.observe ? await M.observe.note(ctx) : null;
         if (elsewhere0) append(root, elsewhere0);
-      } else if (where.scope === "all") {
-        await M.views.inbox(ctx, root, []);
-        // Where one's agents are in projects one is not: read along there.
-        const elsewhere = M.observe ? await M.observe.note(ctx) : null;
-        if (elsewhere) append(root, elsewhere);
-      } else if (where.scope === "notifications") {
-        await M.waiting.full(ctx, root);
-      } else if (where.scope === "chats") {
-        await M.views.chats(ctx, root, where.args || []);
-      } else if (where.scope === "all-jour-fixe") {
-        await M.views.allJourFixe(ctx, root);
-      } else if (where.scope === "all-why") {
-        await M.views.allWhy(ctx, root);
-      } else if (where.scope === "observe") {
-        await M.views.observe(ctx, root, where);
-      } else if (where.scope === "new") {
-        await M.views.newProject(ctx, root);
-      } else if (where.scope === "explore") {
-        await exploreView(ctx, root);
-      } else if (where.scope === "account") {
-        await M.views.account(ctx, root, where.args);
-      } else if (where.scope === "orgs") {
-        await M.views.orgs(ctx, root, where.args);
-      } else if (where.scope === "instance-admin") {
-        await M.views.instanceAdmin(ctx, root, where);
-      } else if (where.scope === "runners") {
-        await M.views.runners(ctx, root, where.args);
-      } else if (where.scope === "invitations") {
-        await M.views.invitations(ctx, root);
-      } else if (where.scope === "agents") {
-        await M.views.agentsPage(ctx, root, where.args);
-      } else if (where.scope === "person") {
-        await M.views.person(ctx, root, where.handle, where.tab);
+      } else if (scoped) {
+        await scoped.view(ctx, root, where);
       } else if (known) {
         await M.views[item.view || item.route](ctx, root, where.args);
       } else {
@@ -2824,21 +2834,7 @@ window.Maity = window.Maity || {};
     if (reuse) keepFresh(seq, reuse, keptSlug, keptSlug ? null : ctx.keptProject || null);
     let label = M.t("not_found.title");
     if (empty) label = M.t("view.no_projects");
-    else if (where.scope === "all") label = M.t("header.all_projects");
-    else if (where.scope === "notifications") label = M.t("view.notifications");
-    else if (where.scope === "chats") label = M.t("view.chats");
-    else if (where.scope === "all-jour-fixe") label = M.t("all.page.jour_fixe");
-    else if (where.scope === "all-why") label = M.t("all.page.why");
-    else if (where.scope === "new") label = M.t("view.new_project");
-    else if (where.scope === "explore") label = M.t("tabs.explore");
-    else if (where.scope === "account") label = M.t("view.account");
-    else if (where.scope === "orgs") label = where.args && where.args[0] ? M.t("view.org", { handle: M.orgs.handleOf(where.args[0]) }) : M.t("view.orgs");
-    else if (where.scope === "runners") label = M.t("view.runners");
-    else if (where.scope === "invitations") label = M.t("header.invitations");
-    else if (where.scope === "agents") label = M.t("view.agents");
-    else if (where.scope === "person") label = "@" + where.handle;
-    else if (where.scope === "instance-admin") label = M.t("view.instance_admin");
-    else if (where.scope === "observe") label = M.t("view.read_along", { slug: where.slug });
+    else if (scoped) label = scoped.title(where);
     else if (known) label = item.label + " · " + ctx.project.name;
     baseTitle = label + " · Maity";
     titled = seq;
