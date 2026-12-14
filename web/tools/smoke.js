@@ -1419,6 +1419,21 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   expect(CR("a `b` c") === "[[2,5]]" && CR("x ``a`b`` y") === "[[2,9]]" && CR("`open") === "[]"
     && CR("t\n```js\n@x\n```\nz") === "[[2,15]]" && CR("~~~\n@x") === "[[0,6]]" && CR("``a`") === "[]",
     "mentions: code as §8.6 reads it — spans by matching runs, fences to their close or the end, an unclosed run is text");
+  // Fences by the hub's rule (hub/src/maity_hub/mentions.py `_fenced`, tsk-qd6wha3y97xt): a line that starts
+  // with three or more backticks or tildes, no indent, opens; a line that starts with the same character at
+  // least as many times closes, whatever follows on it; an unclosed fence runs to the end. Each case's ranges
+  // are what the hub's code_ranges answers, compared as a set. First the cases the picker already read so.
+  const CRS = (t) => JSON.stringify(win.Maity.mentionCode(t).slice().sort((a, b) => a[0] - b[0] || a[1] - b[1]));
+  const fenceWrong = (cases) => cases.filter(([t, want]) => CRS(t) !== JSON.stringify(want)).map(([t]) => [t, CRS(t)]);
+  const fenceSame = [["t\n```js\n@x\n```\nz", [[2, 15]]], ["~~~\n@a\n~~~  \n@b", [[0, 13]]], ["~~~\n@x", [[0, 6]]],
+    ["````\n@a\n```\n@b", [[0, 14]]], ["~~~\n@a\n```\n@b", [[0, 13]]], [" ```\n@a `b`", [[8, 11]]],
+    ["~~~~\n@a\n~~~~~\n@b", [[0, 14]]], ["~~~ \n@a\n~~~\n`x` @b", [[0, 12], [12, 15]]]];
+  expect(!fenceWrong(fenceSame).length, "mentions: a fence closes on the same character at least as long, never indented, an unclosed one to the end, as the hub reads it "
+    + JSON.stringify(fenceWrong(fenceSame)));
+  // A closing line with text after its fence closes it too: the lines after it are no code to the hub.
+  const fenceText = [["~~~\n@a\n~~~ then\n@b", [[0, 16]]], ["```\n@a\n```js\n@b", [[0, 13]]], ["~~~\n@a\n~~~~x\n@b", [[0, 13]]],
+    ["~~~\n@a\n~~~ end `c`\n@b", [[0, 19]]]];
+  expect(!fenceWrong(fenceText).length, "mentions: a fence line with text after it closes the fence, as the hub reads it " + JSON.stringify(fenceWrong(fenceText)));
   // The group word as the hub scans it, the cases of hub/tests/test_chat_at_all.py (§8.6, A3104).
   const allCases = [["@all release is tagged", [0]], ["ping @all.", [5]], ["(@all) and @all again", [1, 11]], ["@all-", [0]],
     ["@all-- now", [0]], ["@all-x", []], ["@All @ALL", []], ["@all#wqe2", []], ["@all/agent-b", []], ["x@all a/@all @allx @all_", []],
@@ -1435,6 +1450,9 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   freeText.dispatch("keydown", { key: "Escape" });
   freeText.value = "`@age"; freeText.dispatch("input"); await tick(); await tick();
   expect(!pickList.hidden, "mentions: an unclosed backtick is text, as the hub reads it");
+  freeText.dispatch("keydown", { key: "Escape" });
+  freeText.value = "~~~\nx\n~~~ then\nAsk @age"; freeText.dispatch("input"); await tick(); await tick();
+  expect(!pickList.hidden, "mentions: after a fence closed by a line with text after it, offered again");
   freeText.dispatch("keydown", { key: "Escape" });
   freeText.value = "@m"; freeText.dispatch("input"); await tick();
   expect(pickList.hidden, "mentions: the writer is not offered");
