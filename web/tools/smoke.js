@@ -29152,12 +29152,12 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       const sfSubmit = async (key, form) => { sfSection(key).querySelector(form).dispatch("submit"); await sfSettle(); };
       // What each form changes for the pin: its control and the patch it must send.
       const CASES = [
-        { f: FORMS[0], unchanged: sfT("limits.unchanged"), saved: sfT("limits.saved"), mail: false,
+        { f: FORMS[0], unchanged: sfT("settings.unchanged"), saved: sfT("settings.saved"), mail: false,
           change: () => { const m = byId("limits-max_agents_per_human-mode"); const to = m.value === "unlimited" ? "default" : "unlimited"; m.value = to; m.dispatch("change");
             return { max_agents_per_human: to === "default" ? null : "unlimited" }; } },
-        { f: FORMS[1], unchanged: sfT("reg.unchanged"), saved: sfT("reg.saved"), mail: false,
+        { f: FORMS[1], unchanged: sfT("settings.unchanged"), saved: sfT("settings.saved"), mail: false,
           change: () => { const m = byId("reg-mode"); const to = m.value === "open" ? "closed" : "open"; m.value = to; return { mode: to }; } },
-        { f: FORMS[2], unchanged: sfT("limits.unchanged"), saved: sfT("limits.saved"), mail: false,
+        { f: FORMS[2], unchanged: sfT("settings.unchanged"), saved: sfT("settings.saved"), mail: false,
           change: () => { const b = byId("admin-sign-in-device_code"); b.checked = !b.checked; return { device_code: b.checked }; } },
         { f: FORMS[3], unchanged: sfT("mail.unchanged"), saved: sfT("mail.saved"), mail: true,
           change: () => { byId("mail-reply_to").value = "pin-b@example.org"; return { reply_to: "pin-b@example.org" }; } },
