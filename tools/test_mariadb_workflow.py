@@ -434,9 +434,13 @@ def decision_problems(script: str) -> list[str]:
 
 
 # The ci-red issue. The close decision reads the `red at <sha>` lines of the issue, so it reads only the text the
-# workflow's own token wrote: gh's JSON (GraphQL) names that account `github-actions`, the REST API
-# `github-actions[bot]`. A red run locks the issue it opened or commented on.
-OURS = 'def ours: .author.login == "github-actions" or .author.login == "github-actions[bot]"; '
+# workflow's own token wrote: gh names that account `app/github-actions` (is_bot true) as the issue's author and
+# `github-actions` as a comment's, the REST API `github-actions[bot]`. An author gh marks is_bot false never counts.
+# A red run locks the issue it opened or commented on.
+OURS = (
+    'def ours: .author.is_bot != false and ((.author.login // "") | ltrimstr("app/") | rtrimstr("[bot]"))'
+    ' == "github-actions"; '
+)
 READ_FILTER = OURS + '[(select(ours) | .body), (.comments[] | select(ours) | .body)] | join("\\n")'
 READ = "gh issue view \"$num\" --repo \"$GITHUB_REPOSITORY\" --json author,body,comments --jq '%s'" % READ_FILTER
 LOCK = "gh api --method PUT repos/example/repository/issues/%s/lock --silent"
@@ -452,19 +456,27 @@ def sha(c: str) -> str:
     return c * 40
 
 
-# A ci-red issue as `gh issue view --json author,body,comments` gives it: the workflow's body and comments
-# beside a comment by someone else, one by a deleted account (author null), and the REST spelling.
+def red(c: str) -> str:
+    return "hub-mariadb is red at %s (run)." % sha(c)
+
+
+# A ci-red issue as `gh issue view --json author,body,comments` gives it: the issue's author as gh writes a bot
+# (`app/` and is_bot), the workflow's comments, and beside them a person, a user named like the bot, an author
+# gh marks as no bot, a deleted account (author null), and the REST spelling.
+BOT_ISSUE_AUTHOR = {"id": "MDM6Qm90NDE4OTgyODI=", "is_bot": True, "login": "app/github-actions", "name": ""}
 ISSUE = {
-    "author": {"login": "github-actions"},
-    "body": "hub-mariadb is red at %s (run)." % sha("1"),
+    "author": BOT_ISSUE_AUTHOR,
+    "body": red("1"),
     "comments": [
-        {"author": {"login": "github-actions"}, "body": "hub-mariadb is red at %s (run)." % sha("2")},
-        {"author": {"login": "someone"}, "body": "hub-mariadb is red at %s" % sha("3")},
-        {"author": None, "body": "red at %s" % sha("4")},
-        {"author": {"login": "github-actions[bot]"}, "body": "hub-mariadb is red at %s (run)." % sha("5")},
+        {"id": "IC_1", "author": {"login": "github-actions", "is_bot": True}, "authorAssociation": "NONE", "body": red("2")},
+        {"id": "IC_2", "author": {"login": "someone", "is_bot": False}, "authorAssociation": "NONE", "body": red("3")},
+        {"id": "IC_3", "author": {"login": "github-actions-x", "is_bot": False}, "authorAssociation": "NONE", "body": red("4")},
+        {"id": "IC_4", "author": {"login": "github-actions", "is_bot": False}, "authorAssociation": "NONE", "body": red("6")},
+        {"id": "IC_5", "author": None, "authorAssociation": "NONE", "body": red("7")},
+        {"id": "IC_6", "author": {"login": "github-actions[bot]"}, "authorAssociation": "NONE", "body": red("5")},
     ],
 }
-ISSUE_OURS = "hub-mariadb is red at %s (run).\nhub-mariadb is red at %s (run).\nhub-mariadb is red at %s (run)." % (sha("1"), sha("2"), sha("5"))
+ISSUE_OURS = "\n".join((red("1"), red("2"), red("5")))
 
 # gh for the report's red path: the open ci-red issue from FAKE_OPEN (empty: none), a new issue is number 7.
 FAKE_GH_REPORT = """\
@@ -516,7 +528,11 @@ class CiRedIssue(unittest.TestCase):
             self.skipTest("jq is not installed (GitHub's hosted runners have it)")
         cases = {
             "the workflow's issue": (ISSUE, ISSUE_OURS),
-            "an issue someone else opened": ({**ISSUE, "author": {"login": "someone"}}, ISSUE_OURS.split("\n", 1)[1]),
+            "only its opening body": ({"author": BOT_ISSUE_AUTHOR, "body": red("1"), "comments": []}, red("1")),
+            "an issue someone else opened": (
+                {**ISSUE, "author": {"id": "U_1", "is_bot": False, "login": "someone", "name": "Some One"}},
+                "\n".join((red("2"), red("5"))),
+            ),
         }
         for what, (doc, want) in cases.items():
             with self.subTest(issue=what):
@@ -533,6 +549,10 @@ class CiRedIssue(unittest.TestCase):
         # a lock only on a new issue, or only on one already open, is red too
         create_only = self.script.replace(line, "").replace('num="${num##*/}"', 'num="${num##*/}"; ' + line.strip(), 1)
         self.assertNotEqual(lock_problems(create_only), [])
+        comment = 'gh issue comment "$num" --repo "$GITHUB_REPOSITORY" --body "$text"\n'
+        self.assertIn(comment, self.script)
+        comment_only = self.script.replace(line, "").replace(comment, comment + line, 1)
+        self.assertNotEqual(lock_problems(comment_only), [])
 
 
 class MariadbCheckouts(unittest.TestCase):

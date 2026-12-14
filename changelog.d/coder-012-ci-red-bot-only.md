@@ -1,5 +1,6 @@
 ### Changed
 
 - ci: the MariaDB run's `ci-red` issue closes by what the workflow wrote
-  there only (its body and its own comments), and a red run locks the issue
-  so only the workflow writes to it.
+  there only (its body and its own comments), and a red run locks the issue,
+  so accounts outside the repository cannot comment on it; the workflow and
+  collaborators with write access still can.

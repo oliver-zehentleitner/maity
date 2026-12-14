@@ -238,9 +238,11 @@ jobs:
               # commit may have opened it, and an older green commit says nothing about that one. Only the text this
               # workflow wrote counts: the body when its token opened the issue and its own comments, not what anyone
               # else wrote there (an issue someone else opened with the label counts by the workflow's comments only).
-              # gh reads through GraphQL, where the token's login is `github-actions`; `github-actions[bot]` is the
-              # same account as the REST API spells it.
-              txt="$(gh issue view "$num" --repo "$GITHUB_REPOSITORY" --json author,body,comments --jq 'def ours: .author.login == "github-actions" or .author.login == "github-actions[bot]"; [(select(ours) | .body), (.comments[] | select(ours) | .body)] | join("\n")')"
+              # gh spells the token's account `app/github-actions` as the issue's author and `github-actions` as a
+              # comment's (the REST API `github-actions[bot]`), so the filter strips the prefix and the suffix; no user
+              # account can carry any of the three. An author gh marks as not a bot (`is_bot` false) never counts; the
+              # flag is not required, as a comment's author may come without it.
+              txt="$(gh issue view "$num" --repo "$GITHUB_REPOSITORY" --json author,body,comments --jq 'def ours: .author.is_bot != false and ((.author.login // "") | ltrimstr("app/") | rtrimstr("[bot]")) == "github-actions"; [(select(ours) | .body), (.comments[] | select(ours) | .body)] | join("\n")')"
               reds="$(printf '%s' "$txt" | grep -o 'red at [0-9a-f]\{40\}' | cut -d' ' -f3 | sort -u || true)"
               notin=""
               for r in $reds; do
@@ -264,8 +266,8 @@ jobs:
               num="$(gh issue create --repo "$GITHUB_REPOSITORY" --label ci-red --title "hub-mariadb is red on main" --body "$text")"
               num="${num##*/}"  # gh prints the new issue's URL
             fi
-            # Locked, so only the workflow (and the repository's collaborators) write to it. Also on an issue that was
-            # already open: one opened before the lock came, or by someone else with the label. Locking a locked issue
-            # changes nothing.
+            # Locked, so accounts outside the repository cannot comment; the workflow and collaborators with write access
+            # still can. Also on an issue that was already open: one opened before the lock came, or by someone else with
+            # the label. Locking a locked issue changes nothing.
             gh api --method PUT "repos/$GITHUB_REPOSITORY/issues/$num/lock" --silent
           fi
