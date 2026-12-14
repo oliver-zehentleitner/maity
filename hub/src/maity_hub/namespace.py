@@ -461,8 +461,10 @@ def reserved_holders(conn: Connection) -> list[str]:
 
 def kept_holders(conn: Connection) -> list[str]:
     """Who holds a handle that §16.11 keeps from new claims only: one of five characters or
-    fewer, or a product word (`paths.PRODUCT_WORDS`). They keep it, its page and its alias, so
-    this names them and stops nothing. `lt-<digits>` is not named: the load-test seed's own
+    fewer, or a product word (`paths.kept_from_new_claims`, the length bound included). They
+    keep it, its page and its alias, so this names them and stops nothing. Two differences from
+    that rule stay here: a reserved first segment is `reserved_holders`' to name, and
+    `lt-<digits>` is not named although the rule keeps it, since the load-test seed's own
     accounts hold such handles. Tables an older schema does not have yet are skipped."""
     present = set(inspect(conn).get_table_names())
     found: list[str] = []
@@ -473,6 +475,6 @@ def kept_holders(conn: Connection) -> list[str]:
                 for handle in conn.execute(select(table.c.handle)).scalars()
                 if handle not in paths.RESERVED_FIRST
                 and paths.LOADTEST_HANDLE.fullmatch(handle) is None
-                and (len(handle) <= paths.SHORT_HANDLE or handle in paths.PRODUCT_WORDS)
+                and paths.kept_from_new_claims(handle)
             ]
     return sorted(found)
