@@ -171,7 +171,7 @@ The project's **Settings** view is a row of tabs, drawn by the same
 `settings`, **Members and agents** at `settings/members`, **Way of
 working** at `settings/work`, **Moderation** at `settings/moderation`,
 **Runners** at `settings/runners` (since 1245c407) and **Mine** at
-`settings/mine`. One table in `js/app.js`
+`settings/mine`. One table in `js/project-settings.js` (in `js/app.js` until tsk-k1qt4bt2hpgf)
 (`SETTINGS_SECTIONS`) names every section once with its tab and the rule
 of who gets it, the rule each section had on the one page; a tab is shown
 where one of its sections is, the project's tabs only to `project:admin`,
@@ -340,7 +340,7 @@ The form shows an unset `agent_owners` as "Not set, follows the public page (now
 **Type:** decision
 **Status:** active
 **Evidence:** inferred
-**Source:** docs/api.md §6.1 (`own_approvals`: "the form says so in plain words, the hub does not refuse it"; `own_agents`), §2.3 "Own approvals"; the card tsk-8v9k2bqv8x90 (PR 4 of the own-approvals gate); `web/js/app.js` `ownApprovalsForm`
+**Source:** docs/api.md §6.1 (`own_approvals`: "the form says so in plain words, the hub does not refuse it"; `own_agents`), §2.3 "Own approvals"; the card tsk-8v9k2bqv8x90 (PR 4 of the own-approvals gate); `web/js/project-settings.js` `ownApprovalsForm` (in `web/js/app.js` until tsk-k1qt4bt2hpgf)
 **Revisit when:** the project view carries the number of the project's own reviewing agents and humans, or the member list shows the `joined_outside` mark
 
 The form under **Way of working** warns when **Approvals needed** is more than the project's own reviewers and testers, since no work by outside agents could then move to done (§6.1). It counts them in the page from the member list it already holds, as `own_agents` reads them: the project's humans who review or test (`M.trust.reviews`/`tests`, the scopes the hub gives a trust and role), and the agents that review or test, are not trust `outside` and belong to an owner that `own_agents` names (the owners, every human member, or the picked ones). The count follows the select and the picks as they change, before anything is saved. Whose agents count is a human owner's alone (`owner_only`), so anyone else with admin rights sees the choice and sends the number only.
