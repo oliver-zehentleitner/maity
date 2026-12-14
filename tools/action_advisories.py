@@ -13,8 +13,11 @@ GitHub raises no advisory alert for an action pinned by SHA, only for one refere
 3. The advisories of ecosystem `actions` for the package `owner/repo`: those GitHub says affect
    `owner/repo@<version>` (`affects=`), and, checked here, every advisory of the package whose
    `vulnerable_version_range` holds the version (a small comparator: `<`, `<=`, `>`, `>=`, `=`,
-   comma-joined). The two are joined; an unreadable range counts as affecting. The version is the
-   tag without its leading `v` (`lint-v0.20.3.1` gives 0.20.3.1).
+   comma-joined; pre-releases by semver precedence). The two are joined; an unreadable range counts
+   as affecting. The version is the tag without its leading `v` (`v2.0.0-rc.1` gives 2.0.0-rc.1);
+   only a tag that does not start with a version is read after its last `-v` (`lint-v0.20.3.1`
+   gives 0.20.3.1). An action in a subdirectory is asked for as `owner/repo` and by its full name.
+   Redirects are followed only within the API, so the token never leaves it.
 
 Any HTTP error, rate limit, network error or answer of the wrong shape is "the check could not run",
 never a clean result.
@@ -56,15 +59,20 @@ API = "https://api.github.com"
 API_VERSION = "2022-11-28"
 
 CLEAN, FINDINGS, COULD_NOT_RUN, UNTOUCHED_ONLY = 0, 1, 2, 3
+REPORT_LIMIT = 60000  # characters: the issue text adds a line, GitHub's limit is 65536
 
 # `uses:` as a step's first key (`- uses:`) or a later one; the value plain or quoted; a comment after it.
-USES = re.compile(r"""^\s*(?:-\s+)?uses:\s*(["']?)([^\s"'#]+)\1\s*(?:#\s*(.*?))?\s*$""")
+# A `#` starts a comment only after whitespace, as in YAML; `@sha#v1` stays one value (and so no SHA).
+USES = re.compile(r"""^\s*(?:-\s+)?uses:\s*(["']?)([^\s"']+)\1(?:\s+#\s*(.*?))?\s*$""")
 ACTION = re.compile(r"^([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)((?:/[^@\s]+)?)@(\S+)$")
 SHA = re.compile(r"^[0-9a-f]{40}$")
+ANY_SHA = re.compile(r"^[0-9a-fA-F]{40}$")
 TAG = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._+/-]*$")
-# A tag's version: `v1.2.3`, `1.2`, or the part after the last `-v` (`lint-v0.20.3.1`).
-VERSION_OF_TAG = re.compile(r"^(?:.*-)?v?(\d+(?:\.\d+)*(?:-[0-9A-Za-z.]+)?)$")
-VERSION = re.compile(r"^(\d+(?:\.\d+)*)(?:-([0-9A-Za-z.]+))?$")
+# A tag's version: `v1.2.3`, `1.2`, `v2.0.0-rc.1`; only a tag that does not start with one is read
+# after its last `-v` (`lint-v0.20.3.1`).
+VERSION_TAG = re.compile(r"^v?(\d+(?:\.\d+)*(?:-[0-9A-Za-z.-]+)?)$")
+SUFFIX_VERSION_TAG = re.compile(r"^.*-v(\d+(?:\.\d+)*(?:-[0-9A-Za-z.-]+)?)$")
+VERSION = re.compile(r"^(\d+(?:\.\d+)*)(?:-([0-9A-Za-z.-]+))?$")
 CONSTRAINT = re.compile(r"^(<=|>=|<|>|=)?\s*v?(\S+)$")
 GHSA = re.compile(r"^GHSA(?:-[23456789cfghjmpqrvwx]{4}){3}$")
 SEVERITIES = {"low", "medium", "moderate", "high", "critical", "unknown"}
@@ -139,8 +147,12 @@ def parse_pins(name: str, text: str) -> tuple[list[Pin], list[Finding]]:
             findings.append(Finding(pin, "not an owner/repo@ref reference", "`uses: %s`" % clean(value)))
             continue
         owner, repo, path, ref = action.groups()
+        if {owner, repo} & {".", ".."}:
+            pin = Pin(name, number, value, value, "", None)
+            findings.append(Finding(pin, "not an owner/repo@ref reference", "`uses: %s`" % clean(value)))
+            continue
         word = comment.split()[0] if comment.split() else ""
-        tag = word if TAG.match(word) else None
+        tag = word if is_tag(word) else None
         pin = Pin(name, number, "%s/%s%s" % (owner, repo, path), "%s/%s" % (owner, repo), ref, tag)
         pins.append(pin)
         if not SHA.match(ref):
@@ -148,6 +160,11 @@ def parse_pins(name: str, text: str) -> tuple[list[Pin], list[Finding]]:
         elif tag is None:
             findings.append(Finding(pin, "no version comment", "no `# <tag>` after the SHA"))
     return pins, findings
+
+
+def is_tag(word: str) -> bool:
+    """A tag name that goes into an API path as it is: no `.` or `..` segment, none empty."""
+    return bool(TAG.match(word)) and not any(part in ("", ".", "..") for part in word.split("/"))
 
 
 def read_pins(root: Path) -> tuple[list[Pin], list[Finding]]:
@@ -164,24 +181,56 @@ def read_pins(root: Path) -> tuple[list[Pin], list[Finding]]:
 
 
 def changed_lines(diff: str) -> set[tuple[str, int]]:
-    """(file, line) of every line a `git diff --unified=0` adds or changes, on the new side."""
+    """(file, line) of every line a `git diff --unified=0` adds or changes, on the new side.
+
+    A file's header runs from its `diff --git` line to its first `@@`; only there is `+++ ` the
+    file name. In a hunk, an added line whose text starts with `++ ` reads `+++ ` too."""
     changed: set[tuple[str, int]] = set()
     current: str | None = None
+    in_header = False
     for line in diff.splitlines():
-        if line.startswith("+++ "):
-            target = line[4:]
-            current = target[2:] if target.startswith("b/") else None  # /dev/null: a deleted file
-        elif line.startswith("@@") and current is not None:
+        if line.startswith("diff --git "):
+            in_header, current = True, None
+        elif in_header and line.startswith("+++ "):
+            current = diff_path(line[4:])  # None for /dev/null: a deleted file
+        elif line.startswith("@@"):  # a hunk body line starts with +, -, space or backslash, never @
+            in_header = False
             match = HUNK.match(line)
             if not match:
                 raise CheckError("an unreadable hunk header in the diff: %r" % line[:80])
-            start, count = int(match.group(1)), int(match.group(2) if match.group(2) is not None else 1)
-            changed |= {(current, n) for n in range(start, start + count)}
+            if current is not None:
+                start, count = int(match.group(1)), int(match.group(2) if match.group(2) is not None else 1)
+                changed |= {(current, n) for n in range(start, start + count)}
     return changed
 
 
+def diff_path(target: str) -> str | None:
+    """The path of a `+++ ` line: `b/<path>`, or git's C-quoted `"b/<path>"`; None for /dev/null.
+
+    git ends the line with a tab when an unquoted name holds a space."""
+    if target.endswith("\t") and not target.startswith('"'):
+        target = target[:-1]
+    if target.startswith('"') and target.endswith('"') and len(target) >= 2:
+        raw, out, i = target[1:-1], bytearray(), 0
+        escapes = {"n": 10, "t": 9, '"': 34, "\\": 92, "a": 7, "b": 8, "f": 12, "r": 13, "v": 11}
+        while i < len(raw):
+            if raw[i] == "\\" and re.match(r"[0-7]{3}", raw[i + 1 : i + 4]):
+                out.append(int(raw[i + 1 : i + 4], 8))
+                i += 4
+            elif raw[i] == "\\" and raw[i + 1 : i + 2] in escapes:
+                out.append(escapes[raw[i + 1]])
+                i += 2
+            else:
+                out += raw[i].encode("utf-8")
+                i += 1
+        target = out.decode("utf-8", errors="replace")
+    return target[2:] if target.startswith("b/") else None
+
+
 def git_changed_lines(root: Path, base: str) -> set[tuple[str, int]]:
-    args = ["git", "-C", str(root), "diff", "--unified=0", "--no-color", "--no-ext-diff", "--no-renames", base, "HEAD", "--", ".github"]
+    # quotepath off: a non-ASCII name comes as it is (diff_path still reads a quoted one)
+    args = ["git", "-C", str(root), "-c", "core.quotepath=false", "diff", "--unified=0", "--no-color", "--no-ext-diff",
+            "--no-renames", base, "HEAD", "--", ".github"]
     # the repository at root, not one a GIT_DIR or GIT_OBJECT_DIRECTORY of a hook or a harness names
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
     try:
@@ -197,7 +246,7 @@ def git_changed_lines(root: Path, base: str) -> set[tuple[str, int]]:
 
 
 def version_of(tag: str) -> str | None:
-    match = VERSION_OF_TAG.match(tag)
+    match = VERSION_TAG.match(tag) or SUFFIX_VERSION_TAG.match(tag)
     return match.group(1) if match else None
 
 
@@ -209,7 +258,8 @@ def parse_version(text: str) -> tuple[tuple[int, ...], str | None]:
 
 
 def compare(a: str, b: str) -> int:
-    """-1, 0 or 1; missing parts are 0 (4 == 4.0.0), a pre-release sorts before its release."""
+    """-1, 0 or 1; missing parts are 0 (4 == 4.0.0), a pre-release sorts before its release, and
+    pre-releases by semver precedence (rc.2 < rc.10, alpha < alpha.1 < alpha.beta < beta)."""
     (na, pa), (nb, pb) = parse_version(a), parse_version(b)
     width = max(len(na), len(nb))
     na, nb = na + (0,) * (width - len(na)), nb + (0,) * (width - len(nb))
@@ -219,7 +269,13 @@ def compare(a: str, b: str) -> int:
         return 0
     if pa is None or pb is None:
         return 1 if pa is None else -1
-    return -1 if pa < pb else 1
+    ka, kb = prerelease_key(pa), prerelease_key(pb)
+    return 0 if ka == kb else (-1 if ka < kb else 1)
+
+
+def prerelease_key(text: str) -> list[tuple[int, int, str]]:
+    """Numeric identifiers by value and before alphanumeric ones; a shorter list first on an equal prefix."""
+    return [(0, int(part), "") if part.isdigit() else (1, 0, part) for part in text.split(".")]
 
 
 def in_range(version: str, spec: str) -> bool:
@@ -244,7 +300,19 @@ def in_range(version: str, spec: str) -> bool:
 # --- the API -----------------------------------------------------------------------------------
 
 
-def urllib_fetch(token: str | None, timeout: float) -> Fetch:
+class ApiOnlyRedirect(urllib.request.HTTPRedirectHandler):
+    """Follows a redirect only within the API. urllib copies the request's headers, the token's
+    Authorization among them, to whatever host a redirect names; anywhere else is refused."""
+
+    def redirect_request(self, req: Any, fp: Any, code: int, msg: str, headers: Any, newurl: str) -> Any:
+        if not newurl.startswith(API + "/"):
+            raise CheckError("HTTP %d redirect off the API, to %s, refused" % (code, newurl[:120]))
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def urllib_fetch(token: str | None, timeout: float, opener: urllib.request.OpenerDirector | None = None) -> Fetch:
+    opener = opener or urllib.request.build_opener(ApiOnlyRedirect)
+
     def fetch(url: str) -> tuple[Any, str | None]:
         request = urllib.request.Request(url)
         request.add_header("Accept", "application/vnd.github+json")
@@ -253,7 +321,7 @@ def urllib_fetch(token: str | None, timeout: float) -> Fetch:
         if token:
             request.add_header("Authorization", "Bearer %s" % token)
         try:
-            with urllib.request.urlopen(request, timeout=timeout) as response:
+            with opener.open(request, timeout=timeout) as response:
                 body = response.read()
                 link = response.headers.get("Link", "")
         except urllib.error.HTTPError as error:
@@ -301,6 +369,8 @@ def get_all(fetch: Fetch, url: str, pages: int = 20) -> list[Any]:
 
 def tag_commit(fetch: Fetch, repo: str, tag: str) -> str | None:
     """The commit the tag points at, an annotated tag peeled; None when the tag does not exist."""
+    if not is_tag(tag) or any(part in (".", "..") for part in repo.split("/")):
+        raise CheckError("tag %s of %s: not a name to put in an API path" % (tag, repo))
     refs = get(fetch, "%s/repos/%s/git/matching-refs/tags/%s" % (API, repo, urllib.parse.quote(tag, safe="/")))
     if not isinstance(refs, list):
         raise CheckError("matching-refs of %s is not a list" % repo)
@@ -309,13 +379,16 @@ def tag_commit(fetch: Fetch, repo: str, tag: str) -> str | None:
         return None
     obj = exact[0].get("object")
     for _ in range(5):
-        if not isinstance(obj, dict) or not isinstance(obj.get("sha"), str):
-            raise CheckError("tag %s of %s: no object in the answer" % (tag, repo))
-        if obj.get("type") == "commit":
-            return obj["sha"].lower()
-        if obj.get("type") != "tag":
-            return "%s %s" % (obj.get("type"), obj["sha"])  # a tag of a tree or blob: never the pin
-        peeled = get(fetch, "%s/repos/%s/git/tags/%s" % (API, repo, obj["sha"]))
+        if not isinstance(obj, dict) or not isinstance(obj.get("sha"), str) or not ANY_SHA.match(obj["sha"]):
+            raise CheckError("tag %s of %s: no object with a SHA in the answer" % (tag, repo))
+        kind, sha = obj.get("type"), obj["sha"].lower()
+        if kind == "commit":
+            return sha
+        if kind in ("tree", "blob"):
+            return "%s %s" % (kind, sha)  # a tag of a tree or blob: never the pin
+        if kind != "tag":
+            raise CheckError("tag %s of %s: an object of type %r" % (tag, repo, kind))
+        peeled = get(fetch, "%s/repos/%s/git/tags/%s" % (API, repo, sha))
         obj = peeled.get("object") if isinstance(peeled, dict) else None
     raise CheckError("tag %s of %s: more than five tags deep" % (tag, repo))
 
@@ -323,6 +396,17 @@ def tag_commit(fetch: Fetch, repo: str, tag: str) -> str | None:
 def advisories_url(repo: str, version: str | None) -> str:
     affects = repo if version is None else "%s@%s" % (repo, version)
     return "%s/advisories?ecosystem=actions&affects=%s&per_page=100" % (API, urllib.parse.quote(affects, safe="/@"))
+
+
+def advisories(fetch: Fetch, url: str) -> list[dict[str, Any]]:
+    """The advisories of one listing, withdrawn ones left out; an entry that is no object is an error."""
+    out = []
+    for advisory in get_all(fetch, url):
+        if not isinstance(advisory, dict):
+            raise CheckError("an advisory that is no object from %s" % url)
+        if not advisory.get("withdrawn_at"):
+            out.append(advisory)
+    return out
 
 
 def entries(advisory: Any, repo: str, action: str) -> list[dict[str, Any]]:
@@ -341,13 +425,12 @@ def entries(advisory: Any, repo: str, action: str) -> list[dict[str, Any]]:
 def advisory_findings(fetch: Fetch, repo: str, action: str, version: str) -> list[str]:
     """One detail line per advisory affecting the version: by `affects`, by the range here, or both."""
     hits: dict[str, tuple[dict[str, Any], list[dict[str, Any]], set[str]]] = {}
-    for advisory in get_all(fetch, advisories_url(repo, version)):
-        if not isinstance(advisory, dict) or advisory.get("withdrawn_at"):
-            continue
-        hits.setdefault(str(advisory.get("ghsa_id")), (advisory, entries(advisory, repo, action), set()))[2].add("affects")
-    for advisory in get_all(fetch, advisories_url(repo, None)):
-        if not isinstance(advisory, dict) or advisory.get("withdrawn_at"):
-            continue
+    # the package is owner/repo; an action in a subdirectory is asked for by its full name too
+    names = [repo] if action.lower() == repo.lower() else [repo, action]
+    for name in names:
+        for advisory in advisories(fetch, advisories_url(name, version)):
+            hits.setdefault(str(advisory.get("ghsa_id")), (advisory, entries(advisory, repo, action), set()))[2].add("affects")
+    for advisory in [a for name in names for a in advisories(fetch, advisories_url(name, None))]:
         for entry in entries(advisory, repo, action):
             spec = str(entry.get("vulnerable_version_range") or "")
             try:
@@ -388,9 +471,9 @@ def safe_version(value: Any) -> str:
     return "`%s`" % text if re.fullmatch(r"[0-9A-Za-z.+-]{1,40}", text) else "`(unreadable)`"
 
 
-def clean(value: str) -> str:
+def clean(value: str, limit: int = 120) -> str:
     """Printable ASCII without backticks, short: for a code span."""
-    return re.sub(r"[^\x20-\x7e]|`", "?", value)[:120]
+    return re.sub(r"[^\x20-\x7e]|`", "?", value)[:limit]
 
 
 # --- the check ---------------------------------------------------------------------------------
@@ -424,7 +507,7 @@ def check_one(fetch: Fetch, pin: Pin) -> tuple[list[tuple[str, str]], str | None
     try:
         commit = tag_commit(fetch, pin.repo, pin.tag)
         if commit is None:
-            problems.append(("pin and comment disagree", "tag `%s` does not exist in %s" % (clean(pin.tag), pin.repo)))
+            problems.append(("pin and comment disagree", "tag `%s` does not exist in `%s`" % (clean(pin.tag), clean(pin.repo))))
         elif commit != pin.ref.lower():
             problems.append(("pin and comment disagree", "tag `%s` is `%s`, not the pinned SHA" % (clean(pin.tag), clean(commit))))
         version = version_of(pin.tag)
@@ -435,7 +518,8 @@ def check_one(fetch: Fetch, pin: Pin) -> tuple[list[tuple[str, str]], str | None
             problems.append(("advisory", "version `%s`: %s" % (clean(version), detail)))
         return problems, None
     except CheckError as error:
-        return problems, "%s@%s (`%s`): %s" % (pin.action, clean(pin.tag), pin.ref[:12], clean(str(error)))
+        # plain text: the report puts the whole line in one code span
+        return problems, clean("%s@%s (%s): %s" % (pin.action, pin.tag, pin.ref[:12], error), 300)
 
 
 # --- output ------------------------------------------------------------------------------------
@@ -466,11 +550,19 @@ def report(result: Result) -> str:
             where = "" if not result.classified else (" (touched)" if f.touched else " (not touched by this change)")
             ref = "@`%s`" % clean(f.pin.ref) if f.pin.ref else ""
             tag = " `# %s`" % clean(f.pin.tag) if f.pin.tag else ""
-            lines.append("- `%s:%d` `%s`%s%s%s: %s: %s" % (f.pin.file, f.pin.line, clean(f.pin.action), ref, tag, where, f.kind, f.detail))
+            lines.append("- `%s:%d` `%s`%s%s%s: %s: %s" % (clean(f.pin.file), f.pin.line, clean(f.pin.action), ref, tag, where, f.kind, f.detail))
     if result.errors:
         lines += ["", "### The check could not run", "", "Not checked, so not known to be clean:", ""]
-        lines += ["- %s" % e for e in result.errors]
+        lines += ["- `%s`" % clean(e, 300) for e in result.errors]
     return "\n".join(lines) + "\n"
+
+
+def capped(text: str) -> str:
+    """The report for the issue: an issue body or comment holds 65536 characters."""
+    if len(text) <= REPORT_LIMIT:
+        return text
+    cut = text.rfind("\n", 0, REPORT_LIMIT) + 1
+    return text[:cut] + "\n(The report is cut at %d characters; the run's log has all of it.)\n" % REPORT_LIMIT
 
 
 def escape_data(text: str) -> str:
@@ -509,7 +601,7 @@ def main(argv: list[str] | None = None, fetch: Fetch | None = None, root: Path =
             early_error = str(error)
     if early_error is not None:
         # without the diff no finding can be sorted: nothing is called clean
-        result = Result(pins=read_pins(root)[0], errors=[clean(early_error)], classified=True)
+        result = Result(pins=read_pins(root)[0], errors=[clean(early_error, 300)], classified=True)
     else:
         result = check(root, fetch, changed)
     text = report(result)
@@ -517,7 +609,7 @@ def main(argv: list[str] | None = None, fetch: Fetch | None = None, root: Path =
     for line in annotations(result):
         print(line)
     if args.report:
-        args.report.write_text(text, encoding="utf-8")
+        args.report.write_text(capped(text), encoding="utf-8")
     return result.exit_code()
 
 

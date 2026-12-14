@@ -3829,23 +3829,41 @@ tag must point at the pinned commit (`git/matching-refs`, the exact ref, an
 annotated tag peeled through `git/tags`). The advisories of ecosystem `actions`
 for `owner/repo` are those GitHub says affect `owner/repo@<version>` joined with
 those whose `vulnerable_version_range` holds the version by a comparator in the
-tool; a range it cannot read counts as affecting. Any HTTP, rate-limit, network
-or answer-shape error is "the check could not run", exit 2, never clean. Exit 0
-clean, 1 findings (with `--changed-from`: on a touched pin), 3 findings on
-untouched pins only.
+tool (pre-releases by semver precedence); a range it cannot read counts as
+affecting. An action in a subdirectory is also asked for by its full name. Any
+HTTP, rate-limit, network or answer-shape error is "the check could not run",
+exit 2, never clean. A redirect is followed only within `api.github.com`,
+because urllib would carry the token's header to any host. Exit 0 clean, 1
+findings (with `--changed-from`: on a touched pin), 3 findings on untouched pins
+only.
 
 audit.yml has two jobs for it. `action-advisories` runs on every pull request,
 push to main, the daily clock and a start by hand, with `contents: read` only. A
 pull request passes `--changed-from HEAD^1`: the checkout is its merge commit,
 fetched two deep, and its first parent is the base as it is now. It fails on
-exit 1 and warns on 2 and 3. Every other run fails on anything but 0. The exit
-code and the report go out as job outputs. `action-advisories-report`, with
-`issues: write` only, runs on the clock or a start by hand on main, after the
-check whatever its result. It finds the open issue labelled `action-advisory`
-through the REST API, keeping only issues by user id 41898282 of type Bot, as
-hub-mariadb.yml's report reads ci-red. Red (findings, could not run, or the
-check job ended without a result, each said in the text) opens or comments on
-that issue. Green closes it with a comment. Every write is followed by a lock.
+exit 1 and warns on 2 and 3. A push, or a start by hand off main, fails on
+anything but 0. The exit code and the report go out as job outputs.
+`action-advisories-report`, with `issues: write` only, runs on the clock or a
+start by hand on main, after the check whatever its result. On those runs the
+check job ends green whatever its exit code: GitHub hands no later job the
+outputs of a job that failed, so a red check job would leave the report job
+without the status or the report. The report job finds the open issue labelled
+`action-advisory` through the REST API, keeping only issues by user id 41898282
+of type Bot, as hub-mariadb.yml's report reads ci-red. Red (findings, could not
+run, or the check job ended without a result, each said in the text) opens or
+comments on that issue, locks it, and then fails the job, so the run is red.
+Green closes the issue with a comment and locks it. The report job is in a
+concurrency group of its own (`action-advisory-issue`, not cancelled in
+progress), so two runs never read and write the issue at once: without it, two
+that both read "no open issue" would open two, and a close could land between
+another run's read and its comment. The report put in the issue
+is cut at 60,000 characters (GitHub's limit is 65,536); the run's log has all of
+it.
+
+The first version let the check job fail on a red daily run; its outputs were
+then empty and every red issue would have said "ended without a result",
+without the findings. A review of #2708 found it, and a test now runs both jobs
+with a failed job's outputs dropped.
 
 **Reason:** GitHub raises no advisory alert for an action pinned by SHA, and the
 monthly Dependabot update is no deadline (the entry above). A pull request is
@@ -3877,11 +3895,21 @@ for the workflow's.
 
 **Known gap:** the version comes from the comment. When pin and comment disagree,
 that is a finding of its own, but the advisories are checked for the comment's
-version. A tag scheme of its own (keep-the-why's `lint-v<schema>.<n>`) is read
-as its numbers after the last `-v`, which an advisory may not use.
+version. A tag that starts with a version is read whole (`v2.0.0-1` gives
+2.0.0-1). Only a tag that does not, such as keep-the-why's `lint-v<schema>.<n>`,
+is read as its numbers after the last `-v`, which an advisory may not use. A tag
+with neither form (`pkg-1.0.0-1`) is a finding, not a guess.
 
 **Known gap:** a push to main runs the check strictly but writes no issue; its
 red shows in the run list only until the next daily run reports it.
+
+**Known gap:** GitHub keeps one waiting job per concurrency group, so when three
+runs reach the report job together, the middle one's report is dropped. The
+newest one is kept, which is the one that matters.
+
+**Known gap:** a red daily run shows as a failed `action-advisories-report`, not
+a failed check job. The check job's log and summary are still where the findings
+are.
 
 **Known gap:** the `uses:` reader is line-based. A `uses` in a flow mapping
 (`{uses: ...}`) or a `uses:` line inside a block scalar is misread. A test holds

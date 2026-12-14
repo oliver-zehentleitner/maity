@@ -107,12 +107,16 @@ jobs:
       # Exit codes (tools/action_advisories.py): 0 clean, 1 findings (on a pull request: on a pin line it
       # touches), 2 the check could not run, 3 findings on untouched pins only. A pull request fails on 1 and
       # only warns on 2 and 3: an advisory published for a pin it does not change, or GitHub's API being
-      # down, is not its fault and goes to the daily issue. Every other run fails on anything but 0.
+      # down, is not its fault and goes to the daily issue. A push fails on anything but 0. A run that
+      # reports (REPORTS: the clock, or a start by hand on main) ends green here whatever the exit code:
+      # GitHub hands a failed job's outputs to no later job, so the report job would see no status and no
+      # report. That job writes the issue and then fails the run when the status is not 0.
       - id: check
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           EVENT: ${{ github.event_name }}
+          REPORTS: ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') }}
         run: |
           report="$RUNNER_TEMP/action-advisories.md"
           status=0
@@ -129,6 +133,10 @@ jobs:
             echo "$delim"
           } >> "$GITHUB_OUTPUT"
           cat "$report" >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || true
+          if [ "$status" != 0 ] && [ "$REPORTS" = true ]; then
+            echo "::error::the advisory check ended with exit $status; action-advisories-report writes the issue and fails the run"
+            exit 0
+          fi
           case "$EVENT:$status" in
             *:0) ;;
             pull_request:2) echo "::warning::the advisory check could not run; this pull request is not held for it" ;;
@@ -141,10 +149,17 @@ jobs:
   # or commented on, locked on every write so accounts outside the repository cannot write there. Green: the
   # open issue is closed with a comment, and locked. Only an issue the workflow's own token opened counts: the
   # REST API is read and filtered by the author's id and type, github-actions[bot] being user 41898282 of type
-  # Bot, as hub-mariadb.yml's report reads its ci-red issue.
+  # Bot, as hub-mariadb.yml's report reads its ci-red issue. A red run fails this job after the issue is
+  # written: the check job ends green on these runs, so that its outputs reach this job.
   action-advisories-report:
     needs: action-advisories
     if: always() && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'))
+    # One writer at a time: two runs that both read "no open issue" would open two, or a close could land
+    # between another run's read and its comment. Queued, never cancelled in progress. GitHub keeps one
+    # waiting job per group, so a third run displaces the waiting one; the newest result is the one kept.
+    concurrency:
+      group: action-advisory-issue
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     timeout-minutes: 5  # a few gh calls
     permissions:
@@ -184,3 +199,6 @@ jobs:
             num="${num##*/}"  # gh prints the new issue's URL
           fi
           gh api --method PUT "repos/$GITHUB_REPOSITORY/issues/$num/lock" --silent
+          # the check job ended green so its outputs reach this job; the run's red is this job's
+          echo "::error::the advisory check of the pinned actions $how (issue $num)"
+          exit 1

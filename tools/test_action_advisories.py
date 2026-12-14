@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import contextlib
+import email.message
 import io
 import re
 import shutil
@@ -14,6 +15,8 @@ import sys
 import tempfile
 import unittest
 import urllib.error
+import urllib.request
+import urllib.response
 from collections import Counter
 from pathlib import Path
 from typing import Any
@@ -133,12 +136,13 @@ class Pins(unittest.TestCase):
             "  - uses: o/r@v4 # v4\n"
             "  - uses: o/r@%s # v1\n"
             "  - uses: something-odd # v1\n"
-        ) % (A, A, A[:39])
+            "  - uses: o/r@%s#v1\n"  # no whitespace before `#`: part of the value, as in YAML
+        ) % (A, A, A[:39], A)
         _, findings = aa.parse_pins("w.yml", text)
         self.assertEqual(
             [(f.pin.line, f.kind) for f in findings],
             [(1, "no version comment"), (2, "no version comment"), (3, "not pinned by commit SHA"), (4, "not pinned by commit SHA"),
-             (5, "not an owner/repo@ref reference")],
+             (5, "not an owner/repo@ref reference"), (6, "not pinned by commit SHA")],
         )
 
     def test_the_repository_pins_are_all_found_and_agree_with_the_strict_reader(self) -> None:
@@ -183,12 +187,16 @@ def uses_values(node: Any) -> list[str]:
 
 class Ranges(unittest.TestCase):
     def test_versions_of_tags(self) -> None:
-        self.assertEqual(aa.version_of("v7.0.1"), "7.0.1")
-        self.assertEqual(aa.version_of("1.14"), "1.14")
-        self.assertEqual(aa.version_of("lint-v0.20.3.1"), "0.20.3.1")
-        self.assertEqual(aa.version_of("v2.0.0-rc.1"), "2.0.0-rc.1")
-        self.assertIsNone(aa.version_of("main"))
-        self.assertIsNone(aa.version_of("release"))
+        cases = {
+            "v7.0.1": "7.0.1", "1.14": "1.14", "lint-v0.20.3.1": "0.20.3.1", "v2.0.0-rc.1": "2.0.0-rc.1",
+            # a tag that starts with a version is read whole, never after a later `-`
+            "v2.0.0-1": "2.0.0-1", "v2.0.0-0.3.7": "2.0.0-0.3.7", "v1.0.0-alpha-1": "1.0.0-alpha-1", "v2.0.0-v1": "2.0.0-v1",
+            # no version at the start and no `-v`: none, so a finding instead of a wrong number
+            "pkg-1.0.0-1": None, "main": None, "release": None,
+        }
+        for tag, version in cases.items():
+            with self.subTest(tag=tag):
+                self.assertEqual(aa.version_of(tag), version)
 
     def test_the_comparator(self) -> None:
         self.assertEqual(aa.compare("4", "4.0.0"), 0)
@@ -196,6 +204,19 @@ class Ranges(unittest.TestCase):
         self.assertEqual(aa.compare("1.2.3-rc.1", "1.2.3"), -1)
         self.assertEqual(aa.compare("1.2.3", "1.2.3-rc.1"), 1)
         self.assertEqual(aa.compare("0.20.3.1", "0.20.3"), 1)
+        self.assertEqual(aa.compare("1.0.0-rc.2", "1.0.0-rc.10"), -1)
+        self.assertEqual(aa.compare("1.0.0-beta.2", "1.0.0-beta.10"), -1)
+        self.assertEqual(aa.compare("1.0.0-rc.1", "1.0.0-rc.1"), 0)
+
+    def test_semver_precedence_of_pre_releases(self) -> None:
+        order = ["1.0.0-alpha", "1.0.0-alpha.1", "1.0.0-alpha.beta", "1.0.0-beta", "1.0.0-beta.2", "1.0.0-beta.11",
+                 "1.0.0-rc.1", "1.0.0"]
+        for i, a in enumerate(order):
+            for j, b in enumerate(order):
+                with self.subTest(a=a, b=b):
+                    self.assertEqual(aa.compare(a, b), (i > j) - (i < j))
+        self.assertTrue(aa.in_range("2.0.0-rc.2", "< 2.0.0-rc.10"))
+        self.assertTrue(aa.in_range("1.0.0-alpha-1", ">= 1.0.0-alpha, < 1.0.0"))
 
     def test_range_cases(self) -> None:
         cases = [
@@ -244,7 +265,7 @@ class Tags(unittest.TestCase):
         # only a longer tag of the same prefix: the exact one does not exist
         api[refs_url("o/r", "v1.2.3")] = [ref("v1.2.30", A)]
         problems, _ = aa.check_one(FakeApi(api), self.pin())
-        self.assertEqual(problems, [("pin and comment disagree", "tag `v1.2.3` does not exist in o/r")])
+        self.assertEqual(problems, [("pin and comment disagree", "tag `v1.2.3` does not exist in `o/r`")])
 
     def test_a_tag_that_is_no_version(self) -> None:
         api = {refs_url("o/r", "stable"): [ref("stable", A)]}
@@ -287,9 +308,42 @@ class Advisories(unittest.TestCase):
 
     def test_a_path_action_is_checked_as_its_repository_and_matches_both_names(self) -> None:
         api = clean_api()
+        api[aa.advisories_url("o/r/sub", "1.2.3")] = []
+        api[aa.advisories_url("o/r/sub", None)] = []
         api[aa.advisories_url("o/r", None)] = [advisory(GHSA1, "< 2", name="o/r/sub")]
         problems, _ = aa.check_one(FakeApi(api), aa.Pin("w.yml", 1, "o/r/sub", "o/r", A, "v1.2.3"))
         self.assertEqual(len(problems), 1)
+
+    def test_a_path_action_is_also_asked_for_by_its_full_name(self) -> None:
+        api = clean_api()
+        api[aa.advisories_url("o/r/sub", "1.2.3")] = [advisory(GHSA1, ">= 9", name="o/r/sub")]
+        api[aa.advisories_url("o/r/sub", None)] = []
+        fake = FakeApi(api)
+        problems, _ = aa.check_one(fake, aa.Pin("w.yml", 1, "o/r/sub", "o/r", A, "v1.2.3"))
+        self.assertEqual(len(problems), 1)
+        self.assertIn("found by affects", problems[0][1])
+        self.assertIn(aa.advisories_url("o/r/sub", "1.2.3"), fake.calls)
+
+    def test_an_advisory_that_is_no_object_is_an_error(self) -> None:
+        api = clean_api()
+        api[aa.advisories_url("o/r", None)] = ["GHSA-2222-3333-4444"]
+        problems, error = aa.check_one(FakeApi(api), aa.Pin("w.yml", 1, "o/r", "o/r", A, "v1.2.3"))
+        self.assertEqual(problems, [])
+        self.assertIn("no object", error or "")
+
+    def test_the_report_puts_outside_values_in_code_spans_and_the_issue_text_is_capped(self) -> None:
+        pin = aa.Pin(".github/workflows/w.yml", 4, "o/r", "o/r", A, "v1")
+        result = aa.Result(pins=[pin], findings=[aa.Finding(pin, "pin and comment disagree", "tag `v1` does not exist in `o/r`")],
+                           errors=["o/r@v1 (aaaa): HTTP 500 for https://api.github.com/x?affects=o/r@1"])
+        text = aa.report(result)
+        self.assertIn("- `o/r@v1 (aaaa): HTTP 500 for https://api.github.com/x?affects=o/r@1`", text)
+        self.assertIn("- `.github/workflows/w.yml:4`", text)
+        many = aa.Result(pins=[pin], findings=[aa.Finding(pin, "advisory", "x" * 100)] * 1000)
+        full = aa.report(many)
+        self.assertGreater(len(full), aa.REPORT_LIMIT)
+        self.assertLess(len(aa.capped(full)), aa.REPORT_LIMIT + 200)
+        self.assertIn("cut at 60000 characters", aa.capped(full))
+        self.assertEqual(aa.capped(text), text)
 
     def test_an_unreadable_range_counts_as_affecting(self) -> None:
         api = clean_api()
@@ -340,7 +394,6 @@ class Errors(unittest.TestCase):
             shutil.rmtree(root)
 
     def test_the_urllib_layer_maps_every_failure_to_check_error(self) -> None:
-        fetch = aa.urllib_fetch("tok", 3.0)
         rate = urllib.error.HTTPError("u", 403, "Forbidden", {"X-RateLimit-Remaining": "0"}, None)  # type: ignore[arg-type]
         for error, text in (
             (rate, "HTTP 403 (rate limit)"),
@@ -348,10 +401,11 @@ class Errors(unittest.TestCase):
             (urllib.error.URLError("down"), "no answer"),
             (TimeoutError("slow"), "no answer"),
         ):
-            with self.subTest(error=error), mock.patch("urllib.request.urlopen", side_effect=error):
-                with self.assertRaises(aa.CheckError) as caught:
-                    fetch(API + "/x")
-                self.assertIn(text, str(caught.exception))
+            opener = mock.Mock()
+            opener.open.side_effect = error
+            with self.subTest(error=error), self.assertRaises(aa.CheckError) as caught:
+                aa.urllib_fetch("tok", 3.0, opener)(API + "/x")
+            self.assertIn(text, str(caught.exception))
 
     def test_the_urllib_layer_sends_the_headers_and_the_timeout(self) -> None:
         seen: dict[str, Any] = {}
@@ -359,19 +413,82 @@ class Errors(unittest.TestCase):
         class Response(io.BytesIO):
             headers = {"Link": '<%s/next>; rel="next"' % API}
 
-        def urlopen(request: Any, timeout: float) -> Any:
+        def open_(request: Any, timeout: float) -> Any:
             seen.update(headers=dict(request.header_items()), timeout=timeout)
             return Response(b"[1]")
 
-        with mock.patch("urllib.request.urlopen", urlopen):
-            self.assertEqual(aa.urllib_fetch("tok", 7.0)(API + "/x"), ([1], API + "/next"))
+        self.assertEqual(aa.urllib_fetch("tok", 7.0, mock.Mock(open=open_))(API + "/x"), ([1], API + "/next"))
         self.assertEqual(seen["timeout"], 7.0)
         self.assertEqual(seen["headers"]["Authorization"], "Bearer tok")
         self.assertEqual(seen["headers"]["Accept"], "application/vnd.github+json")
         self.assertEqual(seen["headers"]["X-github-api-version"], aa.API_VERSION)
-        with mock.patch("urllib.request.urlopen", lambda r, timeout: Response(b"<html>")):
-            with self.assertRaises(aa.CheckError):
-                aa.urllib_fetch(None, 7.0)(API + "/x")
+        with self.assertRaises(aa.CheckError):
+            aa.urllib_fetch(None, 7.0, mock.Mock(open=lambda r, timeout: Response(b"<html>")))(API + "/x")
+
+
+class FakeHttps(urllib.request.HTTPSHandler):
+    """A stand-in for the network under urllib's own redirect handling: each URL answers from `routes`
+    with (status, Location or None, body), and every request's URL and Authorization are recorded."""
+
+    def __init__(self, routes: dict[str, tuple[int, str | None, bytes]]) -> None:
+        super().__init__()
+        self.routes = routes
+        self.seen: list[tuple[str, str | None]] = []
+
+    def https_open(self, req: Any) -> Any:
+        self.seen.append((req.full_url, req.get_header("Authorization")))
+        status, location, body = self.routes[req.full_url]
+        headers = email.message.Message()
+        if location:
+            headers["Location"] = location
+        response = urllib.response.addinfourl(io.BytesIO(body), headers, req.full_url, status)
+        response.msg = "x"  # type: ignore[attr-defined]
+        return response
+
+
+class Redirects(unittest.TestCase):
+    def fetch(self, routes: dict[str, tuple[int, str | None, bytes]]) -> tuple[Any, FakeHttps]:
+        net = FakeHttps(routes)
+        opener = urllib.request.build_opener(aa.ApiOnlyRedirect, net)
+        return aa.urllib_fetch("tok", 3.0, opener), net
+
+    def test_a_redirect_off_the_api_is_refused_and_the_token_stays(self) -> None:
+        for target in ("https://elsewhere.example/x", "https://api.github.com.example/x", "http://api.github.com/x", "//elsewhere.example/x"):
+            with self.subTest(target=target):
+                fetch, net = self.fetch({API + "/a": (302, target, b""), "https://elsewhere.example/x": (200, None, b"[]")})
+                with self.assertRaises(aa.CheckError) as caught:
+                    fetch(API + "/a")
+                self.assertIn("redirect off the API", str(caught.exception))
+                self.assertEqual(net.seen, [(API + "/a", "Bearer tok")])
+
+    def test_a_redirect_within_the_api_keeps_the_token(self) -> None:
+        fetch, net = self.fetch({API + "/a": (301, API + "/b", b""), API + "/b": (200, None, b"[2]")})
+        self.assertEqual(fetch(API + "/a"), ([2], None))
+        self.assertEqual(net.seen, [(API + "/a", "Bearer tok"), (API + "/b", "Bearer tok")])
+
+    def test_the_default_opener_refuses_too(self) -> None:
+        opener = urllib.request.build_opener(aa.ApiOnlyRedirect)
+        self.assertTrue(any(isinstance(h, aa.ApiOnlyRedirect) for h in opener.handlers))
+        self.assertFalse(any(type(h) is urllib.request.HTTPRedirectHandler for h in opener.handlers))
+
+
+class PathSegments(unittest.TestCase):
+    def test_dot_segments_are_no_owner_repo_or_tag(self) -> None:
+        text = "  - uses: ../r@%s # v1\n  - uses: o/..@%s # v1\n  - uses: o/r@%s # ../v1\n  - uses: o/r@%s # v1/./x\n" % (A, A, A, A)
+        pins, findings = aa.parse_pins("w.yml", text)
+        self.assertEqual([(f.pin.line, f.kind) for f in findings],
+                         [(1, "not an owner/repo@ref reference"), (2, "not an owner/repo@ref reference"),
+                          (3, "no version comment"), (4, "no version comment")])
+        self.assertEqual(len(pins), 2)
+        with self.assertRaises(aa.CheckError):
+            aa.tag_commit(FakeApi({}), "o/r", "..")
+
+    def test_the_peeled_object_must_have_a_sha_and_a_known_type(self) -> None:
+        for obj in ({"type": "tag", "sha": "../../x"}, {"type": "tag", "sha": "a" * 39}, {"type": "weird", "sha": T}, {"type": "tag"}):
+            with self.subTest(obj=obj):
+                api = {refs_url("o/r", "v1"): [{"ref": "refs/tags/v1", "object": obj}]}
+                with self.assertRaises(aa.CheckError):
+                    aa.tag_commit(FakeApi(api), "o/r", "v1")
 
 
 DIFF = """\
@@ -397,6 +514,31 @@ diff --git a/.github/workflows/old.yml b/.github/workflows/old.yml
 class Touched(unittest.TestCase):
     def test_changed_lines(self) -> None:
         self.assertEqual(aa.changed_lines(DIFF), {(".github/workflows/a.yml", n) for n in (4, 10, 11)})
+
+    def test_an_added_line_that_reads_like_a_file_header_is_body(self) -> None:
+        # added lines whose text starts with `++ `, above a later changed pin in the same file
+        diff = (
+            "diff --git a/.github/workflows/a.yml b/.github/workflows/a.yml\n"
+            "--- a/.github/workflows/a.yml\n+++ b/.github/workflows/a.yml\n"
+            "@@ -2,0 +3,3 @@\n"
+            "+++ b/.github/workflows/other.yml\n"
+            "+++ foo\n"
+            "+--- a/x\n"
+            "@@ -9 +12 @@\n"
+            "-      - uses: o/r@old # v1\n+      - uses: o/r@new # v2\n"
+        )
+        self.assertEqual(aa.changed_lines(diff), {(".github/workflows/a.yml", n) for n in (3, 4, 5, 12)})
+
+    def test_a_quoted_file_name(self) -> None:
+        diff = (
+            'diff --git "a/.github/workflows/\\303\\244 x.yml" "b/.github/workflows/\\303\\244 x.yml"\n'
+            '--- "a/.github/workflows/\\303\\244 x.yml"\n+++ "b/.github/workflows/\\303\\244 x.yml"\n'
+            "@@ -4 +4 @@\n-a\n+b\n"
+        )
+        self.assertEqual(aa.changed_lines(diff), {(".github/workflows/ä x.yml", 4)})
+        self.assertEqual(aa.diff_path('"b/a\\tb\\"c"'), 'a\tb"c')
+        self.assertIsNone(aa.diff_path("/dev/null"))
+        self.assertEqual(aa.diff_path("b/a x.yml\t"), "a x.yml")  # git's tab after a name with a space
 
     def test_touched_and_untouched_findings(self) -> None:
         root = tree({"w.yml": WORKFLOW})
@@ -487,6 +629,24 @@ class Main(unittest.TestCase):
             # daily
             self.assertEqual(self.run_main(root, [], api)[0], aa.FINDINGS)
             self.assertEqual(self.run_main(root, [], clean_api())[0], aa.CLEAN)
+        finally:
+            shutil.rmtree(root)
+
+    def test_a_touched_pin_in_a_file_with_a_non_ascii_name(self) -> None:
+        name = "ä x.yml"
+        root = tree({name: WORKFLOW.replace(" # v1.2.3", " # v1.2.2", 1)})
+        try:
+            self.git(root, "init", "-q")
+            self.git(root, "-c", "core.quotepath=true", "add", ".")
+            self.git(root, "commit", "-q", "-m", "base")
+            base = self.git(root, "rev-parse", "HEAD")
+            (root / ".github/workflows" / name).write_text(WORKFLOW, encoding="utf-8")
+            self.git(root, "commit", "-q", "-am", "bump")
+            api = clean_api()
+            api[aa.advisories_url("o/r", "1.2.3")] = [advisory(GHSA1, "< 2")]
+            code, out = self.run_main(root, ["--changed-from", base], api)
+            self.assertEqual(code, aa.FINDINGS, out)
+            self.assertIn("(touched)", out)
         finally:
             shutil.rmtree(root)
 
