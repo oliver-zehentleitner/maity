@@ -14,6 +14,7 @@ import hashlib
 import io
 import json
 import os
+import shutil
 import stat
 from pathlib import Path
 from typing import Any
@@ -486,6 +487,75 @@ def test_check_names_each_copy_and_warns_for_one_that_is_not_handed_out(tmp_path
     ((level, text),) = report.lines
     assert level == "warn" and "does not match its manifest" in text and "not handed out" in text
     assert not report.failed  # a warning, never an error: a start fetches again or goes without
+
+
+# --- the runner's own copy, read ------------------------------------------------------------------
+
+
+def _expected_document(copy: Path) -> str:
+    """The document `put` is sent for the runner's copy at `copy`, built from its files."""
+    manifest = (copy / skills.MANIFEST).read_bytes()
+    files = {n: _encode((copy / n).read_bytes()) for n in sorted(json.loads(manifest)["files"])}
+    return json.dumps({"key": copy.name, "manifest": _encode(manifest), "files": files})
+
+
+def test_the_runners_copy_reads_as_before_in_a_plain_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # tsk-6y750whjf96m, pinned before the reads went through the opened skills directory:
+    # verify's digest, check's listing and the document deliver sends stay what they were.
+    root = runner_copy(tmp_path / "runner", tmp_path / "state")
+    copy = root.parent
+    recorded = skills._anchors(tmp_path / "state")[KEY]
+    assert skills.verify(copy, SOURCE, COMMIT) == recorded == skills._sha256(copy / skills.MANIFEST)
+    assert skills.copies(tmp_path / "runner", tmp_path / "state") == [(KEY, SOURCE, COMMIT, "ok")]
+    assert skillop.payload(copy, KEY) == _expected_document(copy)
+    sent: list[str] = []
+    real = AsUser.skill_put
+
+    def put(self: AsUser, home: Path, document: str) -> dict[str, object]:
+        sent.append(document)
+        return real(self, home, document)
+
+    monkeypatch.setattr(AsUser, "skill_put", put)
+    home = tmp_path / "agents"
+    home.mkdir()
+    args = (AsUser(), home, tmp_path / "runner", tmp_path / "state", SOURCE, COMMIT)
+    assert skills.deliver(*args) == skillop.agent_copy(home, KEY) / "plugin"
+    assert sent == [_expected_document(copy)]
+    missing = copy.parent / ("0" * 40 + "-" + "0" * 16)
+    with pytest.raises(skills.Unavailable) as caught:
+        skills.verify(missing, SOURCE, COMMIT)
+    assert str(caught.value) == f"{missing} in the skill's copy is not a plain directory"
+
+
+def test_check_lists_each_copy_with_its_state_as_before(tmp_path: Path) -> None:
+    # tsk-6y750whjf96m, pinned before the reads went through the opened skills directory.
+    root = runner_copy(tmp_path / "runner", tmp_path / "state")
+    parent = root.parent.parent
+    bare = "a" * 40 + "-" + "0" * 16  # no manifest
+    (parent / bare / "plugin").mkdir(parents=True)
+    other = "b" * 40 + "-" + "1" * 16  # a whole copy of another source and commit than its name
+    shutil.copytree(root.parent, parent / other)
+    (parent / ".fetch-left").mkdir()  # neither is a copy
+    (parent / "notes.txt").write_text("not a copy\n")
+    named = "changed: its manifest names another source or commit than its name"
+    expected = [
+        (KEY, SOURCE, COMMIT, "ok"),
+        (bare, "", "", "changed: no manifest the runner wrote"),
+        (other, SOURCE, COMMIT, named),
+    ]
+    assert skills.copies(tmp_path / "runner", tmp_path / "state") == expected
+    (tmp_path / "state" / skills.ANCHORS).unlink()
+    assert skills.copies(tmp_path / "runner", tmp_path / "state")[0] == (
+        KEY, SOURCE, COMMIT, "unrecorded"
+    )  # fmt: skip
+    skill_md = root / "skills" / "keep-the-why" / "SKILL.md"
+    os.chmod(skill_md, 0o644)
+    skill_md.write_text("changed\n")
+    why = f"changed: the skill's copy at {root.parent} does not match its manifest"
+    assert skills.copies(tmp_path / "runner", tmp_path / "state")[0] == (KEY, SOURCE, COMMIT, why)
+    assert skills.copies(tmp_path / "nowhere", tmp_path / "state") == []
 
 
 def test_gc_skills_lists_then_removes_only_what_nothing_names_or_runs_with(
