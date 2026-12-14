@@ -1191,6 +1191,21 @@ window.Maity = window.Maity || {};
 
   // The query word that names the field a link into Settings puts the focus in.
   const FOCUS = "focus";
+  // The fields such a link may name. An empty or any other value focuses nothing: the address
+  // reaches no other field on any tab, nor (with "") the first one without an id.
+  const FOCUS_TARGETS = ["repo-url"];
+  // The field the address asks for, taken once: the address is the tab's own again, without
+  // drawing anew, so a reload or a save drawn again focuses nothing. Every tab strips it.
+  function takeFocus(root) {
+    const at = M.route.current();
+    const focusId = at.query.get(FOCUS);
+    if (focusId === null) return;
+    at.query.delete(FOCUS);
+    M.route.go(at.path + (at.query.toString() ? "?" + at.query.toString() : ""), { quiet: true });
+    if (!FOCUS_TARGETS.includes(focusId)) return;
+    const wanted = Array.from(root.querySelectorAll("input")).find((el) => el.id === focusId);
+    if (wanted) window.setTimeout(() => wanted.focus(), 0);
+  }
   // What the last save on Settings did, said once on the redrawn tab.
   let settingsSaved = null;
   // Settings (§16.11): the project's tabs for those with project:admin, General at settings and
@@ -1230,11 +1245,13 @@ window.Maity = window.Maity || {};
       if (!ctx.canAdmin && human && M.restricted && restricted && restricted.included === true) {
         append(root, M.restricted.settingsSection(ctx, null));
       }
+      takeFocus(root);
       return;
     }
     if (tab === "runners") {
       // Its own reads, refresh and status line; nothing here is saved through projectPanel.
       await M.projectRunners.tab(ctx, root);
+      takeFocus(root);
       return;
     }
     append(root,
@@ -1242,15 +1259,8 @@ window.Maity = window.Maity || {};
       saved,
       projectPanel(ctx, tab));
     // The field a link into Settings asks for travels in the address (`?focus=<id>`, the overview's
-    // Set the repository through ctx.openSettings): taken once, then the address is the tab's own
-    // again, without drawing anew, so a reload or a save drawn again focuses nothing.
-    const at = M.route.current();
-    const focusId = at.query.get(FOCUS);
-    if (focusId === null) return;
-    const wanted = Array.from(root.querySelectorAll("input")).find((el) => el.id === focusId);
-    at.query.delete(FOCUS);
-    M.route.go(at.path + (at.query.toString() ? "?" + at.query.toString() : ""), { quiet: true });
-    if (wanted) window.setTimeout(() => wanted.focus(), 0);
+    // Set the repository through ctx.openSettings).
+    takeFocus(root);
   };
 
   // The address of a Settings tab with the focus in one of its fields (ctx.openSettings in js/app.js).

@@ -8,6 +8,8 @@
   commitment locked without a provider, the badge without a reason). The field Set the repository
   focuses travels in the address (`settings?focus=repo-url`), taken once and then dropped from the
   address without drawing again, instead of in the module's state; `M.projectSettings.focusOn`
-  gives way to `M.projectSettings.focusLink`. The smoke test pins the steward's setting left out
+  gives way to `M.projectSettings.focusLink`. Only a listed field (today `repo-url`) is focused;
+  an empty or other value focuses nothing and is dropped from the address on every tab, Mine
+  included. The smoke test pins the steward's setting left out
   without a provider, the provider read only for an admin agent and the address after Set the
   repository first.
