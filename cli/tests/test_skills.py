@@ -11,6 +11,8 @@ import json
 import os
 import stat
 import subprocess
+import threading
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -114,7 +116,8 @@ def test_without_a_record_the_commit_is_fetched_again_and_compared(
     tmp_path: Path, local: Path
 ) -> None:
     # A state directory made anew: the copy is kept when the fresh fetch gives the same
-    # manifest, and refused when it does not.
+    # manifest, and replaced by the fresh fetch when it does not (tsk-xn6m7cx4ft16), so a copy
+    # rewritten with its manifest is never handed out.
     commit = _git(local, "rev-parse", "HEAD")
     root = skills.ensure(tmp_path / "skills", tmp_path / "state", SOURCE, commit)
     assert skills.ensure(tmp_path / "skills", tmp_path / "fresh", SOURCE, commit) == root
@@ -129,9 +132,10 @@ def test_without_a_record_the_commit_is_fetched_again_and_compared(
     data["files"]["plugin/skills/keep-the-why/SKILL.md"] = skills._sha256(skill_md)
     os.chmod(manifest, 0o644)
     manifest.write_text(json.dumps(data))
-    with pytest.raises(skills.Unavailable, match="not what commit"):
-        skills.ensure(tmp_path / "skills", tmp_path / "other", SOURCE, commit)
-    assert not (tmp_path / "other" / skills.ANCHORS).exists()
+    assert skills.ensure(tmp_path / "skills", tmp_path / "other", SOURCE, commit) == root
+    assert skill_md.read_text() == "---\nname: keep-the-why\n---\n"
+    fresh = json.loads((tmp_path / "fresh" / skills.ANCHORS).read_text())
+    assert json.loads((tmp_path / "other" / skills.ANCHORS).read_text()) == fresh
 
 
 def _snapshot(copy: Path) -> dict[str, tuple[int, int, bytes]]:
@@ -221,7 +225,6 @@ def test_a_fetch_that_fails_before_the_swap_leaves_the_unrecorded_copy_whole(
     assert sorted(p.name for p in copy.parent.iterdir()) == [copy.name]
 
 
-@pytest.mark.xfail(raises=skills.Unavailable, strict=True, reason="tsk-xn6m7cx4ft16: refused")
 def test_an_unrecorded_copy_with_another_manifest_is_replaced_by_the_fresh_fetch(
     tmp_path: Path, local: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -235,6 +238,132 @@ def test_an_unrecorded_copy_with_another_manifest_is_replaced_by_the_fresh_fetch
     name = skills.key(SOURCE, commit)
     assert json.loads((tmp_path / "fresh" / skills.ANCHORS).read_text()) == {name: digest}
     assert sorted(p.name for p in copy.parent.iterdir()) == [name]  # nothing set aside is left
+
+
+def _fail_rename(
+    monkeypatch: pytest.MonkeyPatch, when: Callable[[Path, Path], bool]
+) -> list[tuple[str, str]]:
+    """os.rename raising PermissionError for the call `when(src, dst)` picks; the calls made."""
+    real = os.rename
+    calls: list[tuple[str, str]] = []
+
+    def rename(src: str | os.PathLike[str], dst: str | os.PathLike[str]) -> None:
+        calls.append((os.fspath(src), os.fspath(dst)))
+        if when(Path(src), Path(dst)):
+            raise PermissionError(13, "in use", os.fspath(src))
+        real(src, dst)
+
+    monkeypatch.setattr(os, "rename", rename)
+    return calls
+
+
+def test_a_swap_whose_second_rename_fails_puts_the_old_copy_back(
+    tmp_path: Path, local: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A crash between the two renames of the swap: the new copy cannot go into place, so the
+    # old one is renamed back, whole, and the answer is the old one, unavailable.
+    commit = _git(local, "rev-parse", "HEAD")
+    copy = _older_copy(tmp_path / "skills", tmp_path / "state", commit, monkeypatch)
+    before = _snapshot(copy)
+    calls = _fail_rename(monkeypatch, lambda s, d: s.name == "copy" and not d.exists())
+    with pytest.raises(skills.Unavailable, match="cannot put the skill's new copy"):
+        skills.ensure(tmp_path / "skills", tmp_path / "fresh", SOURCE, commit)
+    assert [Path(d).name for _, d in calls] == [copy.name, "aside", copy.name, copy.name]
+    assert _snapshot(copy) == before
+    assert not (tmp_path / "fresh" / skills.ANCHORS).exists()
+    assert sorted(p.name for p in copy.parent.iterdir()) == [copy.name]
+
+
+def test_a_copy_that_cannot_be_set_aside_stays_and_is_unavailable(
+    tmp_path: Path, local: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Windows refuses to rename a directory with a file open in it: the copy a running session
+    # reads stays as it is, and the start goes on without the skill, as before the swap.
+    commit = _git(local, "rev-parse", "HEAD")
+    copy = _older_copy(tmp_path / "skills", tmp_path / "state", commit, monkeypatch)
+    before = _snapshot(copy)
+    _fail_rename(monkeypatch, lambda s, d: d.name == "aside")
+    with pytest.raises(skills.Unavailable, match="cannot set the skill's old copy .* aside"):
+        skills.ensure(tmp_path / "skills", tmp_path / "fresh", SOURCE, commit)
+    assert _snapshot(copy) == before
+    assert not (tmp_path / "fresh" / skills.ANCHORS).exists()
+    assert sorted(p.name for p in copy.parent.iterdir()) == [copy.name]
+
+
+def test_a_session_reading_the_old_copy_keeps_its_open_files_across_the_swap(
+    tmp_path: Path, local: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    commit = _git(local, "rev-parse", "HEAD")
+    copy = _older_copy(tmp_path / "skills", tmp_path / "state", commit, monkeypatch)
+    plugin_json = copy / skills.PLUGIN / ".claude-plugin" / "plugin.json"
+    with plugin_json.open() as held:
+        skills.ensure(tmp_path / "skills", tmp_path / "fresh", SOURCE, commit)
+        assert json.loads(held.read())["description"] == "an older text"
+    assert json.loads(plugin_json.read_text())["description"] != "an older text"
+
+
+@pytest.mark.parametrize("swapped", [False, True])
+def test_a_process_that_died_mid_swap_leaves_nothing_that_blocks_the_next_start(
+    tmp_path: Path, local: Path, monkeypatch: pytest.MonkeyPatch, swapped: bool
+) -> None:
+    # Killed after the old copy went aside, before (no copy in place) or after (the new one in
+    # place) the second rename: no cleanup ran, so a `.fetch-` directory holds the old copy.
+    # The next start hands out the fresh copy and records it; `gc --skills` removes the rest.
+    commit = _git(local, "rev-parse", "HEAD")
+    skills_dir = tmp_path / "skills"
+    copy = _older_copy(skills_dir, tmp_path / "state", commit, monkeypatch)
+    leftover = copy.parent / ".fetch-killed"
+    leftover.mkdir()
+    if swapped:
+        skills.ensure(skills_dir, tmp_path / "first", SOURCE, commit)
+        fresh = _older_copy(tmp_path / "older", tmp_path / "s2", commit, monkeypatch)
+        fresh.rename(leftover / "aside")
+    else:
+        copy.rename(leftover / "aside")
+    root = skills.ensure(skills_dir, tmp_path / "fresh", SOURCE, commit)
+    assert root == copy / skills.PLUGIN
+    digest = skills.verify(copy, SOURCE, commit)
+    assert json.loads((root / ".claude-plugin" / "plugin.json").read_text())["description"] != (
+        "an older text"
+    )
+    name = skills.key(SOURCE, commit)
+    assert json.loads((tmp_path / "fresh" / skills.ANCHORS).read_text()) == {name: digest}
+    assert skills.remove_unused(skills_dir, {name}) == [".fetch-killed"]
+    assert sorted(p.name for p in copy.parent.iterdir()) == [name]
+
+
+def test_two_starts_at_once_swap_an_unrecorded_copy_once(
+    tmp_path: Path, local: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Start tasks run in threads: both fetch, then one swaps under the lock and records, and
+    # the other finds the fresh copy in place and hands it out as it is.
+    commit = _git(local, "rev-parse", "HEAD")
+    copy = _older_copy(tmp_path / "skills", tmp_path / "state", commit, monkeypatch)
+    both = threading.Barrier(2, timeout=30)
+    real = skills._write_manifest
+
+    def together(into: Path, source: str, commit: str) -> None:
+        real(into, source, commit)
+        both.wait()
+
+    monkeypatch.setattr(skills, "_write_manifest", together)
+    calls = _fail_rename(monkeypatch, lambda s, d: False)
+    found: list[Path] = []
+
+    def start() -> None:
+        found.append(skills.ensure(tmp_path / "skills", tmp_path / "fresh", SOURCE, commit))
+
+    threads = [threading.Thread(target=start) for _ in range(2)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert found == [copy / skills.PLUGIN] * 2
+    assert sum(1 for _, d in calls if Path(d).name == "aside") == 1
+    digest = skills.verify(copy, SOURCE, commit)
+    name = skills.key(SOURCE, commit)
+    assert json.loads((tmp_path / "fresh" / skills.ANCHORS).read_text()) == {name: digest}
+    assert sorted(p.name for p in copy.parent.iterdir()) == [name]
 
 
 def test_a_record_that_cannot_be_written_is_unavailable_not_a_crash(

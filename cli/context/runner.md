@@ -7714,7 +7714,7 @@ runner fetches it and hands it to the session read-only:
   (`skills.json`), which no session reaches, since a manifest rewritten
   beside its files would pass a check of the copy alone (the security
   leg of the review of #2056; without a record the commit is fetched
-  again and compared): every
+  again and compared, and the copy replaced when it differs, 71806341): every
   directory, the manifest and every file checked for its type through no
   link, and the same bounds as at the fetch. Of the runner's environment
   the fetch keeps only the proxy and trust-root variables, never git
@@ -7867,6 +7867,73 @@ backend.
 **Not built yet:** hiding a hand-installed `~/.claude/skills/keep-the-why`
 from placed sessions; `maity runner check` only warns about one, and ops
 removes them on the runner hosts.
+
+## An unrecorded skill copy that differs from a fresh fetch is replaced by it, by two renames; a recorded one never is
+
+**Id:** 71806341-b1e6-40e4-81cc-fddb14002958
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-xn6m7cx4ft16 (found in tsk-p955hzehqdkk) and the lead's order for it: the pins first on the unchanged code, then the fix, an atomic replace with a crash and a Windows fallback; `cli/runner/src/maity_runner/skills.py` (`ensure`, `_install`, `_swap`, `_anchors_lock`); tests in `cli/tests/test_skills.py`
+**See:** runner.md#the-runner-delivers-the-keep-the-why-skill-at-the-commit-the-hub-names-as-a-per-session-plugin — 0e5f69e1-dfac-4cc6-9673-40006c22d697 — as of 2026-12-14
+**Revisit when:** a recorded copy may change under the runner for a reason other than tampering (then a recorded copy needs a way to be replaced too); the runner runs on Windows with its own skills directory; two runner processes share one skills directory
+
+A copy whose manifest's hash is not in `skills.json` (a state directory
+made anew, the skills directory kept) was kept only when a fresh fetch
+gave the same manifest, and refused otherwise. Any change to a hashed
+file the runner writes itself, such as `plugin.json`'s description, made
+every such copy a `keep_the_why_unavailable` until someone removed it by
+hand; `gc --skills` keeps a copy a placement names.
+
+**The rule.** Without a record, the fresh fetch decides: a copy whose
+manifest is the fresh one stays in place and is recorded; any other one,
+also one that no longer checks out, is replaced by the fresh fetch. A
+copy with a record is handed out as it is or refused, never fetched for
+or replaced: the record is what says the runner fetched it, and a
+recorded copy that changed is tampering to report, not to paper over.
+The replace takes nothing on trust from the old copy: what is handed out
+is the fresh fetch, checked and recorded as a first fetch is.
+
+**The swap.** The fresh copy is staged in the fetch's own `.fetch-`
+directory, on the copy's filesystem, as for a first fetch. The old copy
+is renamed aside into that directory, the staged one renamed into place,
+and the aside one removed with the directory. There is no single atomic
+exchange of two directories in Python's standard library
+(`renameat2(RENAME_EXCHANGE)` is Linux only, through ctypes), so two
+renames it is. What a failure leaves:
+- the first rename fails (on Windows a directory with a file open in it
+  cannot be renamed): the old copy is untouched, and the answer is
+  Unavailable, the start going on without the skill as before;
+- the second fails, or the process is interrupted there: the old copy is
+  renamed back, Unavailable for an OSError;
+- the process dies between the two: no copy at the key and the old one
+  in a `.fetch-` leftover. The next start finds no copy and fetches as
+  for a first one, and `gc --skills` removes the leftover as it removes
+  any. Dying after the second leaves the new copy in place, which the
+  next start keeps as the fresh one.
+The aside directory's removal ignores errors, so a copy that cannot be
+removed at once stays a leftover for `gc` rather than failing a start
+whose copy is already in place. On POSIX a session that had files of
+the old copy open keeps reading them; files it opens later come from the
+new copy, a whole one, of the same commit.
+
+**Concurrency.** Start tasks run in threads of one runner. The install,
+the swap and the record run under the module's lock (made reentrant,
+since the record takes it too), and the record is read again under it:
+the second of two starts finds the first one's fresh copy in place and
+keeps it, so one start swaps. Two runner processes sharing one skills
+directory are not covered; each runner has its own state and skills
+directory by default.
+
+**Rejected alternatives:**
+- Removing the old copy, then renaming the new one in: a crash between
+  the two leaves nothing, and a running session's later reads find no
+  files.
+- Replacing a recorded copy that differs as well: it would hide a copy
+  rewritten beside the runner's state, which the record exists to catch
+  (the security leg of the review of #2056).
+- Having `gc --skills` remove an unrecorded copy a placement names: the
+  start that needs it would still fail until gc ran, by hand.
 
 ## The start prompt names the Keep the Why confirmation; the runner never confirms for the agent
 
