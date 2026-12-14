@@ -268,7 +268,7 @@ class Keeper:
             known = self.probes.get(harness.id)
             moved = (str(current) if current else None) != (known and known.path)
             waiting = known is not None and known.reason == "login_needed"
-            # `maity runner tools rollback` on this machine, or a login asked for again
+            # `maity-runner tools rollback` on this machine, or a login asked for again
             if self.started and (moved or waiting) and self.refresh(harness):
                 self.publish()
             state = tools.load(self.cfg.tools_dir, harness.id)

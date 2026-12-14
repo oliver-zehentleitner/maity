@@ -223,7 +223,7 @@ def _deliver(
 
 
 def copies(skills_dir: Path, state_dir: Path) -> list[tuple[str, str, str, str]]:
-    """The copies in the runner's skills directory, for `maity runner check`: (key, source,
+    """The copies in the runner's skills directory, for `maity-runner check`: (key, source,
     commit, state), the state `ok` (whole, and the manifest the runner recorded), `unrecorded`
     (no record: the next start fetches the commit again and compares) or `changed` with why
     (not handed out until fetched again). Nothing is fetched; the agents'-side copies are
