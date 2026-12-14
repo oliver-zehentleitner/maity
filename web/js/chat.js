@@ -128,6 +128,9 @@ window.Maity = window.Maity || {};
     // The chat is no longer one of the reader's (the agent gone, its trust or owner changed): it is
     // closed, its composer taken away, rather than offered on with an old timeline (review A2831).
     const closedBy = (err) => !!(err && err.status === 404 && outsideChat);
+    // Left on Chats (a newer chat opened, the view gone): its pane is closed then (js/chats.js), and what
+    // the chat's own reads awaited meanwhile changes nothing, a failure included.
+    const gone = () => !!(given && given.stale && given.stale());
 
     pane = await M.conversationPane(ctx, {
       path, kind: "direct", id: agent.id, list, newest, unread: unreadBefore, isTheirs: (m) => m.from === agent.id,
@@ -181,12 +184,15 @@ window.Maity = window.Maity || {};
         // oldest first, docs/api.md §9), one page.
         const after = Math.max(Math.min(...pending.keys()) - 1, deliveryFrom || 0);
         const page = await M.api.get(path + "?after=" + encodeURIComponent(after) + "&limit=" + HISTORY_PAGE);
+        if (gone()) return;
         page.items.forEach((m) => {
           const update = pending.get(m.seq);
           if (update && m.delivered_at) { update(m); pending.delete(m.seq); }
         });
         deliveryFrom = page.items.length === HISTORY_PAGE && pending.size ? page.items[page.items.length - 1].seq : null;
       } catch (err) {
+        // Left meanwhile: neither closed nor said, and the shared list is not refreshed for it.
+        if (gone()) return;
         // The chat closed meanwhile (the hub answers not_found): said once, by closeGone.
         if (closedBy(err)) closeGone();
         else pane.pollStatus.fail(M.t("chat.read_failed.delivery"), err);
@@ -194,7 +200,6 @@ window.Maity = window.Maity || {};
         checking = false;
       }
     }
-    const gone = () => !!(given && given.stale && given.stale());
     if (!gone()) onFocus = () => {
       if (gone() || (!root.isConnected && root.isConnected !== undefined)) { onFocus = null; return; }
       checkDelivery();

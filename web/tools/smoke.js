@@ -17862,6 +17862,69 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
         win.Maity.conversationPane = pnRealPane; win.matchMedia = pnMedia;
       }
     }
+    // A read the pane or the kind started, rejected after the pane closed (another address opened on Chats), takes
+    // no part in the page: no line said, and no refresh of the shared list. The direct chat is one with an agent from
+    // outside, whose not_found closes the chat and refreshes the list (js/chat.js closeGone): neither the pane's read
+    // of what is new nor a pending delivery check does so once the pane is closed. Every kind alike for the read of
+    // what is new. Open, the same rejection is said, and the direct chat closes and refreshes the list.
+    {
+      const pnRealChat = win.Maity.views.chat, pnRealPane = win.Maity.conversationPane, pnInner = win.Maity.api.get;
+      let pnHeld = null, pnRefreshes = 0, pnHold = null, pnRelease = null;
+      win.Maity.views.chat = (sub, root, args, given) => {
+        const outer = Object.create(sub);
+        outer.members = sub.members.map((m) => (m.id === "agt-c" ? Object.assign({}, m, { trust: "outside" }) : m));
+        const counted = Object.assign({}, given.list, { refresh: (...a) => { pnRefreshes++; return given.list.refresh(...a); } });
+        return pnRealChat(outer, root, args, Object.assign({}, given, { list: counted }));
+      };
+      win.Maity.conversationPane = async (c, o) => { pnHeld = await pnRealPane(c, o); return pnHeld; };
+      win.Maity.api.get = (p, ...r) => {
+        if (!pnHold || !pnHold(p)) return pnInner(p, ...r);
+        pnHold = null;
+        return new Promise((_, reject) => { pnRelease = () => reject(new win.Maity.api.ApiError("Not found", 404, p, "not_found")); });
+      };
+      const pnLate = async (id, at, what, shut) => {
+        pnReset(id, 120);
+        await pnOpenChats(at);
+        if (what === "delivery") {
+          pnUndelivered = true;
+          byId("chat-text").value = "pin late"; byId("chat-text").dispatch("input");
+          main.querySelector("section.chat-pane form.compose").dispatch("submit"); await pnSettle();
+          pnUndelivered = false;
+        }
+        const pane = pnPane(), held = pnHeld;
+        const after = pnPath[id] + "?after=";
+        pnHold = what === "delivery" ? (p) => p.startsWith(after) && p.endsWith("&limit=200") : (p) => p.startsWith(after) && !p.includes("&limit=");
+        const pulled = held.pull();
+        await pnSettle();
+        const asked = !!pnRelease;
+        if (shut) { await go("#/chats"); for (let k = 0; k < 8; k++) await tick(); }
+        const was = text(pane);
+        pnRefreshes = 0;
+        if (pnRelease) pnRelease();
+        pnRelease = null; pnHold = null;
+        await pulled; await pnSettle();
+        const compose = pane.querySelector("form.compose");
+        return { asked, refreshes: pnRefreshes, said: text(pane) !== was, gone: !!compose && !!compose.hidden };
+      };
+      try {
+        for (const [kind, id, at] of PN_CHATS) {
+          const open = await pnLate(id, at, "read", false);
+          const shut = await pnLate(id, at, "read", true);
+          expect(open.asked && open.said && (kind !== "direct" || (open.gone && open.refreshes >= 1))
+            && shut.asked && !shut.said && !shut.gone && shut.refreshes === 0,
+            "pane (" + kind + ", Chats): a read of what is new rejected after the pane closed says nothing and refreshes no list; open, it is said "
+            + JSON.stringify([open, shut]));
+        }
+        const open = await pnLate("agt-c", "#/chats/maintainer/maity/agt-c", "delivery", false);
+        const shut = await pnLate("agt-c", "#/chats/maintainer/maity/agt-c", "delivery", true);
+        expect(open.asked && open.gone && open.refreshes >= 1 && shut.asked && !shut.said && !shut.gone && shut.refreshes === 0,
+          "pane (direct, Chats): a pending delivery check rejected after the pane closed neither closes the chat nor refreshes the list; open, it does "
+          + JSON.stringify([open, shut]));
+      } finally {
+        win.Maity.views.chat = pnRealChat; win.Maity.conversationPane = pnRealPane; win.Maity.api.get = pnInner;
+        pnUndelivered = false;
+      }
+    }
     win.Maity.api.get = pnGet; win.Maity.api.getAll = pnGetAll; win.Maity.api.post = pnPost;
     await go("#/maintainer/maity/inbox");
   }
@@ -22040,6 +22103,43 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   expect(xcPatches.length === 1 && xcPatches[0][0] === "/me/cross-chats/xch-0001" && xcPatches[0][1].title === "Both sides"
     && text(xcPane().querySelector(".group-title")) === "Both sides",
     "cross chat: the owner renames it");
+  {
+    // A change whose re-read of the chat is rejected with not_found after another address opened on Chats draws no
+    // page anew (no list read); open, the same rejection draws it anew, as a group chat's does.
+    const lrGet = win.Maity.api.get, lrAll = win.Maity.api.getAll;
+    let lrHold = false, lrRelease = null, lrLists = 0;
+    win.Maity.api.get = (p, ...a) => {
+      if (!(lrHold && p === "/me/cross-chats/xch-0001")) return lrGet(p, ...a);
+      lrHold = false;
+      return new Promise((_, reject) => { lrRelease = () => reject(new win.Maity.api.ApiError("Not found", 404, p, "not_found")); });
+    };
+    win.Maity.api.getAll = (p, ...a) => { if (p === "/me/cross-chats") lrLists++; return lrAll(p, ...a); };
+    const lrCase = async (shut) => {
+      await go("#/chats"); for (let k = 0; k < 4; k++) await tick();
+      await go("#/chats/cross/xch-0001"); for (let k = 0; k < 8 && !byId("cross-rename"); k++) await tick();
+      lrHold = true;
+      byId("cross-rename").value = "Both sides";
+      byId("cross-rename").parentNode.dispatch("submit");
+      for (let k = 0; k < 4; k++) await tick();
+      const asked = !!lrRelease;
+      if (shut) { await go("#/chats"); for (let k = 0; k < 8; k++) await tick(); }
+      lrLists = 0;
+      if (lrRelease) lrRelease();
+      lrRelease = null; lrHold = false;
+      for (let k = 0; k < 8; k++) await tick();
+      return { asked, lists: lrLists };
+    };
+    try {
+      const open = await lrCase(false);
+      const shut = await lrCase(true);
+      expect(open.asked && open.lists >= 1 && shut.asked && shut.lists === 0,
+        "cross chat: a change's re-read rejected after another address opened on Chats draws no page anew; open, it does " + JSON.stringify([open, shut]));
+    } finally {
+      win.Maity.api.get = lrGet; win.Maity.api.getAll = lrAll;
+    }
+    await go("#/chats"); for (let k = 0; k < 4; k++) await tick();
+    await go("#/chats/cross/xch-0001"); for (let k = 0; k < 8; k++) await tick();
+  }
   for (let k = 0; k < 8 && !byId("cross-add"); k++) await tick();
   {
     // Adding names an agent: there a 404 is still "No such agent."

@@ -166,7 +166,8 @@ window.Maity = window.Maity || {};
     // place kept. After the button the focus goes to the new button, or to the list once nothing
     // earlier is left.
     // Set by close() (Chats, js/chats.js): a closed pane reads nothing more, and what a read awaited
-    // when it closed touches neither the hub nor the page.
+    // when it closed touches neither the hub nor the page, its failure no more than its answer: no
+    // line said, no gone(err) of the kind's (which may close the chat and refresh the shared list).
     let closed = false;
     const earlierBox = h("div", { class: "earlier" });
     let readingOlder = false;
@@ -186,6 +187,7 @@ window.Maity = window.Maity || {};
         drawEarlier();
         if (focusAfter) { const again = earlierBox.querySelector("button"); (again || messages).focus(); }
       } catch (err) {
+        if (closed) return;
         const button = earlierBox.querySelector("button");
         if (button) button.disabled = false;
         pollStatus.fail(w.earlierFailed, err);
@@ -271,6 +273,7 @@ window.Maity = window.Maity || {};
         // The list read on the same event may predate this read.
         if (!onRound && !o.listByCaller) list.refresh(false);
       } catch (err) {
+        if (closed) return;
         if (o.gone && o.gone(err)) return;
         pollStatus.fail(w.newFailed, err);
       }
@@ -296,6 +299,7 @@ window.Maity = window.Maity || {};
           (m.attachments || []).filter((a) => a.deleted_at).forEach((a) => M.attachments && M.attachments.markDeleted(messages, a.id));
         });
       } catch (err) {
+        if (closed) return;
         pollStatus.fail(w.againFailed, err);
       }
     }
@@ -305,7 +309,8 @@ window.Maity = window.Maity || {};
     // delivery check, a cross chat's re-read of itself). Neither throws: whatever fails, a read or
     // anything else, is said on the pane's status line, and the next pull without a failure clears it.
     // After close() they do nothing, also when it closed while the kind's part was awaited (a group
-    // chat's re-read that draws the page anew, a switch to another chat).
+    // chat's re-read that draws the page anew, a switch to another chat), and a failure that comes
+    // after it is not said.
     let resyncFailed = false;
     async function resync() {
       if (closed) return;
@@ -315,7 +320,7 @@ window.Maity = window.Maity || {};
         if (closed) return;
         await walkBack();
       } catch (err) {
-        pollStatus.fail(w.againFailed, err);
+        if (!closed) pollStatus.fail(w.againFailed, err);
       }
       resyncFailed = failures !== before;
     }
@@ -327,7 +332,7 @@ window.Maity = window.Maity || {};
         if (closed) return;
         await readNew(false, resyncFailed || failures !== before);
       } catch (err) {
-        pollStatus.fail(w.newFailed, err);
+        if (!closed) pollStatus.fail(w.newFailed, err);
       } finally {
         resyncFailed = false;
       }

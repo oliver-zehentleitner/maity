@@ -335,10 +335,13 @@ window.Maity = window.Maity || {};
       try {
         fresh = await M.api.get(base);
       } catch (err) {
+        // A newer chat opened on Chats meanwhile: this one's answer redraws nothing, as a group chat's.
+        if (ctx.stale && ctx.stale()) return;
         if (err.status === 404) { ctx.refresh(); return; }
         pollStatus.fail(M.t("group.fetch_failed"), err);
         return;
       }
+      if (ctx.stale && ctx.stale()) return;
       if (fresh.access !== view.access || !!fresh.closed_at !== closed()) { ctx.refresh(); return; }
       view = fresh;
       ctx.memberById = indexMembers(ctx, view);
