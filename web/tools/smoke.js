@@ -17399,9 +17399,9 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   // The open conversation's pane, pinned for the direct, the group and the cross-project chat before one pane
   // serves them (tsk-d4ths4493xsj): older pages and Show earlier messages with its focus, the KEEP trim, the walk
   // back of a refresh from Chats, a removal, Quote, the draft's key, a send with a file, opening at the unread
-  // line and at a message, and a refresh from the Chats list as seen from outside. A direct and a group chat are
-  // one pane now (js/conversation-pane.js, tsk-34fdjvqh5fna); where a cross chat still differs, its own behaviour
-  // is pinned under "cross, today", until it joins the pane on a card of its own.
+  // line and at a message, and a refresh from the Chats list as seen from outside. All three are one pane now
+  // (js/conversation-pane.js; a direct and a group chat tsk-34fdjvqh5fna, the cross chat tsk-x7x3t27dy1zy), and
+  // what a cross chat did differently is the pane's way there too.
   // Each kind reads one stub conversation of its own (agt-c, cnv-0007, xch-0001), so nothing here writes the
   // fixture hub, and the cases after it read what they read before.
   {
@@ -17451,6 +17451,8 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
         return Promise.resolve(Object.assign({}, m));
       }
       if (/^\/projects\/maintainer\/maity\/events\/\d+\/redact$/.test(p) && Number(p.split("/")[5]) < 100000) { pnPosts.push([p, b]); return Promise.resolve({}); }
+      // A cross chat's removal names the message by its id on the chat's own route (§9.5); the stub's ids are xmsg-pn<seq>.
+      if (/^\/me\/cross-chats\/xch-0001\/messages\/xmsg-pn\d+\/redact$/.test(p)) { pnPosts.push([p, b]); return Promise.resolve({}); }
       return pnPost(p, b);
     };
     const pnPane = () => main.querySelector("section.chat-pane");
@@ -17494,46 +17496,40 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       await pnOpenChats("#/chats/cross/xch-0001");
       await pnEarlierCase("cross", "xch-0001");
       // Arriving messages at the newest: past KEEP (300) drawn, the newest PAGE * 2 (100) stay and the older ones are
-      // offered with Show earlier messages; a direct and a group chat alike. A cross chat keeps every message today;
-      // the shared pane trims it too.
-      for (const [kind, id] of PN_PROJECT) {
+      // offered with Show earlier messages; every kind alike (a cross chat kept every message before the shared pane).
+      // A cross chat has no feed: the Chats page's nudge brings what is new.
+      for (const [kind, id, at] of PN_CHATS) {
         pnReset(id, 120);
-        await pnOpen(id);
+        if (kind === "cross") await pnOpenChats(at); else await pnOpen(id);
         Object.assign(pnOl(), { scrollHeight: 1000, clientHeight: 400, scrollTop: 600 });
         pnPush(id, 121, 380);
-        await pnEvent({ kind: "message", actor: { member_id: pnStore[id][0].from }, payload: { type: "chat", conversation_id: id } });
+        if (kind === "cross") await pnNudge();
+        else await pnEvent({ kind: "message", actor: { member_id: pnStore[id][0].from }, payload: { type: "chat", conversation_id: id } });
         const seqs = pnSeqs();
         expect(seqs.length === 109 && seqs[0] === "272" && seqs[108] === "380" && pnEarlier(),
           "pane (" + kind + "): past 300 messages drawn at the newest, the newest 100 stay, the rest offered earlier " + JSON.stringify([seqs.length, seqs[0], seqs[seqs.length - 1]]));
       }
-      {
-        pnReset("xch-0001", 120);
-        await pnOpenChats("#/chats/cross/xch-0001");
-        Object.assign(pnOl(), { scrollHeight: 1000, clientHeight: 400, scrollTop: 600 });
-        pnPush("xch-0001", 121, 380);
-        await pnNudge();
-        const seqs = pnSeqs();
-        expect(seqs.length === 310 && seqs[0] === "71" && seqs[309] === "380",
-          "pane (cross, today): arriving messages are all kept at the newest, no trim " + JSON.stringify([seqs.length, seqs[0]]));
-      }
       // A removal with Remove: the same request and tombstone, put in place (the other messages' nodes stay), the
-      // focus on the status line; a removal arriving with the feed is put in place too. A direct and a group chat
-      // alike (a group chat drew the whole list anew, the focus falling to the page, before the shared pane).
+      // focus on the status line; a removal arriving with the feed is put in place too. Every kind alike (a group
+      // chat drew the whole list anew, the focus falling to the page, and a cross chat drew the hub's answer with the
+      // list anew, before the shared pane); a cross chat posts on its own route by the message's id and has no feed.
       win.prompt = () => "pin reason";
-      for (const [kind, id] of PN_PROJECT) {
+      for (const [kind, id, at0] of PN_CHATS) {
         pnReset(id, 120);
-        await pnOpen(id);
+        if (kind === "cross") await pnOpenChats(at0); else await pnOpen(id);
         const li120 = pnLi(120), li119 = pnLi(119);
         pnPosts.length = 0;
         const rm = btn(li120, "Remove"); rm.focus(); rm.click(); await pnSettle();
         const now120 = pnLi(120);
         const at = document.activeElement;
-        expect(JSON.stringify(pnPosts) === JSON.stringify([["/projects/maintainer/maity/events/120/redact", { reason: "pin reason" }]])
+        const rmPath = kind === "cross" ? "/me/cross-chats/xch-0001/messages/xmsg-pn120/redact" : "/projects/maintainer/maity/events/120/redact";
+        expect(JSON.stringify(pnPosts) === JSON.stringify([[rmPath, { reason: "pin reason" }]])
           && text(now120).includes("This message was removed by Maintainer: pin reason.") && !btn(now120, "Quote") && !btn(now120, "Remove")
           && main.querySelectorAll("section.chat-pane .send-status").some((el) => text(el) === "Removed."),
           "pane (" + kind + "): Remove sends the reason and leaves the tombstone, no Quote or Remove on it " + JSON.stringify(pnPosts));
         expect(now120 === li120 && pnLi(119) === li119 && at && text(at) === "Removed." && at.getAttribute("tabindex") === "-1",
           "pane (" + kind + "): the tombstone is put in place, the other messages untouched, the focus on the status line");
+        if (kind === "cross") continue;
         const li118 = pnLi(118);
         await pnEvent({ kind: "event_redacted", actor: { member_id: "hum-maintainer" }, payload: { seq: 118, reason: "elsewhere" } });
         const now118 = pnLi(118);
@@ -17541,9 +17537,9 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
           "pane (" + kind + "): a removal from the feed is put in place");
       }
       win.prompt = pnPrompt;
-      // Quote: the quote before what is typed, kept as the draft, the focus in the field; a direct and a group chat
-      // also read the mention hint again and put the caret at the end. A cross chat does neither today (the hint
-      // waits for the next keystroke).
+      // Quote: the quote before what is typed, kept as the draft, the focus in the field; the mention hint read again
+      // and the caret at the end, every kind alike (a cross chat left the hint to the next keystroke and the caret
+      // where it was, before the shared pane).
       const pnQuoteCase = async (kind, id, key, name) => {
         const ta = byId("chat-text");
         ta.value = ""; ta.dispatch("input");
@@ -17554,13 +17550,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
         const quoted = "> " + name + ":\n> ask @agent-zz now\n\n";
         expect(ta.value === quoted && win.Maity.chatParts.drafts.get(key) === quoted && document.activeElement === ta,
           "pane (" + kind + "): Quote puts the quote into the field, keeps it as the draft and leaves the focus there " + JSON.stringify(ta.value));
-        if (kind !== "cross") {
-          expect(!hint.hidden && ta.selectionStart === quoted.length, "pane (" + kind + "): Quote reads the mention hint again and puts the caret at the end");
-        } else {
-          const before = { hidden: hint.hidden, caret: ta.selectionStart };
-          ta.dispatch("input");
-          expect(before.hidden && before.caret === 0 && !hint.hidden, "pane (cross, today): Quote leaves the hint to the next keystroke and the caret where it was");
-        }
+        expect(!hint.hidden && ta.selectionStart === quoted.length, "pane (" + kind + "): Quote reads the mention hint again and puts the caret at the end");
         ta.value = ""; ta.dispatch("input");
       };
       for (const [kind, id] of PN_PROJECT) {
@@ -17626,13 +17616,14 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     } finally {
       delete El.prototype.offsetTop;
     }
-    // Opened for one message (#seq-<n>): the pages before are read until it is drawn, and it is marked. A direct and a
-    // group chat alike; a cross chat takes no #seq- target today (no event links into it).
-    for (const [kind, id] of PN_PROJECT) {
+    // Opened for one message (#seq-<n>): the pages before are read until it is drawn, and it is marked. Every kind
+    // alike (a cross chat took no #seq- target before the shared pane); a cross chat on Chats.
+    for (const [kind, id, at] of PN_CHATS) {
       pnReset(id, 120);
-      await go("#/maintainer/maity/inbox");
+      await go(kind === "cross" ? "#/all" : "#/maintainer/maity/inbox");
       pnReads.length = 0;
-      await go("#/maintainer/maity/chat/" + id + "#seq-30"); await pnSettle();
+      await go(kind === "cross" ? at + "#seq-30" : "#/maintainer/maity/chat/" + id + "#seq-30");
+      if (kind === "cross") for (let k = 0; k < 8; k++) await tick(); else await pnSettle();
       const target = pnLi(30);
       const earlier = pnReads.filter((p) => p === pnPath[id] + "?before=71&limit=50");
       expect(target && target.classList.contains("seq-target") && earlier.length === 1 && !main.querySelector(".seq-missed"),
@@ -17659,7 +17650,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     }
     // And each refresh reads one page (200) of what is shown, newest first, walking back from where it stopped and
     // starting at the newest again once it reached the oldest; a message removed elsewhere is taken over on it,
-    // in place in a direct and a group chat, the list drawn anew in a cross chat (today).
+    // in place in every kind (a cross chat drew the list anew, before the shared pane).
     for (const [kind, id, at] of PN_CHATS) {
       pnReset(id, 450);
       await pnOpenChats(at);
@@ -17676,8 +17667,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       const befores = pnReads.filter((p) => p.includes("?before=") && p.endsWith("&limit=200")).map((p) => /before=(\d+)/.exec(p)[1]);
       expect(drawn.length === 250 && drawn[0] === "201" && JSON.stringify(befores) === JSON.stringify(["451", "251", "451"]),
         "pane (" + kind + ", Chats): each refresh reads one page of what is shown, walking back, then from the newest again " + JSON.stringify([drawn.length, befores]));
-      expect(removed450 && (kind !== "cross" ? now450 === li450 : now450 !== li450),
-        "pane (" + kind + (kind !== "cross" ? ", Chats): a removal elsewhere is put in place on the refresh" : ", Chats, today): a removal elsewhere draws the list anew on the refresh"));
+      expect(removed450 && now450 === li450, "pane (" + kind + ", Chats): a removal elsewhere is put in place on the refresh");
     }
     win.Maity.api.get = pnGet; win.Maity.api.getAll = pnGetAll; win.Maity.api.post = pnPost;
     await go("#/maintainer/maity/inbox");
