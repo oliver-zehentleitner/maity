@@ -48,6 +48,20 @@ def _shard() -> tuple[int, int] | None:
     return int(match[1]), int(match[2])
 
 
+UPDATE_PUBLIC_FRAME = "--update-public-frame"
+
+
+def pytest_addoption(parser: pytest.Parser) -> None:
+    # The one way to rewrite the frame's byte snapshots (tests/test_public_frame_bytes.py,
+    # tsk-phjz93fq73zn): an option of the run, so a rewrite is always asked for by name.
+    parser.addoption(
+        UPDATE_PUBLIC_FRAME,
+        action="store_true",
+        default=False,
+        help="rewrite tests/data/public_frame/ from the frame as the code serves it now",
+    )
+
+
 def pytest_configure(config: pytest.Config) -> None:
     _shard()  # a bad MAITY_TEST_SHARD stops the run before collection, with a usage error
     # Which check refused a join (`routes.joins._gone`, at info, and the attempt slot's join

@@ -10,11 +10,18 @@ language and in another one, with a query to keep and at an address that needs e
 other pages drawn in the same frame (the landing page, a legal page, `/explore`, a mail link's
 door, the join page).
 
-How the snapshots were made: each file under `data/public_frame/` is the body as served by the
-code before the frame's assembly was cleaned up, written by this test where the file was
-missing (the test then fails, saying so; the next run compares). Regenerate only for a change
-of the served bytes that is meant: delete the files of the variants concerned, run this module
-twice, and review the diff of the files in the change.
+How the snapshots were made: each file under `data/public_frame/` (one per variant, named by
+it) is the body as served by the code before the frame's assembly was cleaned up.
+
+Regenerate only for a change of the served bytes that is meant, with the one command, from the
+repository's root (`REGENERATE`):
+
+    hub/.venv/bin/python -m pytest hub/tests/test_public_frame_bytes.py --update-public-frame
+
+It rewrites the file of every variant whose bytes differ, writes a missing one, and leaves the
+others untouched; review the diff of the files in the change. Without the option, a variant whose
+bytes differ fails with its file name, a diff and that command, and so does a missing file:
+nothing writes itself.
 
 The inputs are fixed so the bytes do not depend on anything else: a hand-written app shell and
 hand-written stored pages (not `render.page_document`), a landing page without counters, the legal
@@ -27,6 +34,7 @@ normalised: the comparison is of the bytes as served.
 from __future__ import annotations
 
 import difflib
+import sys
 from collections.abc import Callable, Iterator
 from datetime import UTC, datetime
 from pathlib import Path
@@ -38,9 +46,12 @@ from sqlalchemy import Engine
 from maity_hub import clock, landing_files, public_pages, render
 from maity_hub.frame import frame_inputs
 from tests import flow
-from tests.conftest import ClientFactory
+from tests.conftest import UPDATE_PUBLIC_FRAME, ClientFactory
 
 SNAPSHOTS = Path(__file__).resolve().parent / "data" / "public_frame"
+REGENERATE = (
+    f"hub/.venv/bin/python -m pytest hub/tests/test_public_frame_bytes.py {UPDATE_PUBLIC_FRAME}"
+)
 
 # The app shell as a visitor's browser gets it, shaped as web/index.html is where the hub reads
 # it (`shell.page_in_shell`): the title, description and og: lines, the app's bar and `<main>`.
@@ -244,26 +255,40 @@ def _readable(page: bytes) -> list[str]:
     return page.decode("utf-8", "replace").replace("><", ">\n<").splitlines(keepends=True)
 
 
-def _compare(served: dict[str, bytes]) -> None:
-    """Each body against its file; a missing file is written, and the test fails for it."""
-    SNAPSHOTS.mkdir(parents=True, exist_ok=True)
-    written, changed = [], []
+@pytest.fixture
+def update(request: pytest.FixtureRequest) -> bool:
+    """Whether this run rewrites the snapshots (`--update-public-frame`, tests/conftest.py)."""
+    return bool(request.config.getoption(UPDATE_PUBLIC_FRAME))
+
+
+def _compare(served: dict[str, bytes], update: bool) -> None:
+    """Each body against its variant's file. With `update`, a file that differs or is missing
+    is written and the others are left as they are; without, each such variant fails, named by
+    its file, with the command that regenerates the snapshots."""
+    differs = []
     for name, body in served.items():
         file = SNAPSHOTS / f"{name}.html"
-        if not file.exists():
-            file.write_bytes(body)
-            written.append(name)
+        pinned = file.read_bytes() if file.exists() else None
+        if pinned == body:
             continue
-        pinned = file.read_bytes()
-        if pinned != body:
-            diff = "".join(
-                difflib.unified_diff(
-                    _readable(pinned), _readable(body), f"pinned/{name}", f"served/{name}", n=2
-                )
+        if update:
+            SNAPSHOTS.mkdir(parents=True, exist_ok=True)
+            file.write_bytes(body)
+            continue
+        where = f"tests/data/public_frame/{name}.html"
+        if pinned is None:
+            differs.append(f"{name}: no snapshot ({where})")
+            continue
+        diff = "".join(
+            difflib.unified_diff(
+                _readable(pinned), _readable(body), f"pinned/{name}", f"served/{name}", n=2
             )
-            changed.append(f"{name}:\n{diff}")
-    assert not changed, "the served bytes changed:\n" + "\n".join(changed)
-    assert not written, f"snapshots written, run again to compare: {written}"
+        )
+        differs.append(f"{name}: the served bytes differ from {where}\n{diff}")
+    assert not differs, (
+        "\n".join(differs) + "\nIf this change of the served bytes is meant, regenerate the "
+        f"snapshots from the repository's root and review their diff:\n    {REGENERATE}"
+    )
 
 
 Variant = Callable[["Hub"], bytes]
@@ -350,21 +375,21 @@ DISABLED_VARIANTS: dict[str, Variant] = {
 
 
 def test_the_frame_of_every_page_with_the_landing_page_is_pinned(
-    make_client: ClientFactory, migrated: Engine
+    make_client: ClientFactory, migrated: Engine, update: bool
 ) -> None:
     hub = Hub(make_client, migrated, landing=True)
-    _compare({name: variant(hub) for name, variant in LANDING_VARIANTS.items()})
+    _compare({name: variant(hub) for name, variant in LANDING_VARIANTS.items()}, update)
 
 
 def test_the_frame_of_every_page_without_the_landing_page_is_pinned(
-    make_client: ClientFactory, migrated: Engine
+    make_client: ClientFactory, migrated: Engine, update: bool
 ) -> None:
     hub = Hub(make_client, migrated, landing=False)
-    _compare({name: variant(hub) for name, variant in DISABLED_VARIANTS.items()})
+    _compare({name: variant(hub) for name, variant in DISABLED_VARIANTS.items()}, update)
 
 
 def test_the_frame_without_the_landing_assets_is_pinned(
-    make_client: ClientFactory, migrated: Engine, monkeypatch: pytest.MonkeyPatch
+    make_client: ClientFactory, migrated: Engine, monkeypatch: pytest.MonkeyPatch, update: bool
 ) -> None:
     """A hub built without the landing assets: the frame's inline style in their place, and no
     script for the theme switch."""
@@ -375,5 +400,37 @@ def test_the_frame_without_the_landing_assets_is_pinned(
             "no-assets-shell-plain": hub.get(PLAIN),
             "no-assets-shell-designed": hub.get(DESIGNED),
             "no-assets-public-plain": hub.get(f"{PLAIN}?as=public"),
-        }
+        },
+        update,
     )
+
+
+def test_a_changed_or_missing_snapshot_fails_naming_its_variant_and_the_command(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Nothing writes itself without the option: a variant whose bytes differ and one without a
+    file both fail, each named, with the one command that regenerates them; with the option,
+    only those two files are written."""
+    tmp_path = tmp_path / "snapshots"  # beside the autouse fixture's web directory
+    tmp_path.mkdir()
+    monkeypatch.setattr(sys.modules[__name__], "SNAPSHOTS", tmp_path)
+    (tmp_path / "same.html").write_bytes(b"<p>same</p>")
+    (tmp_path / "changed.html").write_bytes(b"<p>before</p>")
+    served = {"same": b"<p>same</p>", "changed": b"<p>after</p>", "new": b"<p>new</p>"}
+    with pytest.raises(AssertionError) as failed:
+        _compare(served, update=False)
+    message = str(failed.value)
+    assert "changed: the served bytes differ from tests/data/public_frame/changed.html" in message
+    assert "-<p>before</p>" in message and "+<p>after</p>" in message
+    assert "new: no snapshot (tests/data/public_frame/new.html)" in message
+    assert not any(line.startswith("same") for line in message.splitlines())
+    assert REGENERATE in message
+    assert not (tmp_path / "new.html").exists()
+    assert (tmp_path / "changed.html").read_bytes() == b"<p>before</p>"
+    untouched = (tmp_path / "same.html").stat().st_mtime_ns
+    _compare(served, update=True)
+    assert {f.name: f.read_bytes() for f in tmp_path.iterdir()} == {
+        f"{name}.html": body for name, body in served.items()
+    }
+    assert (tmp_path / "same.html").stat().st_mtime_ns == untouched
+    _compare(served, update=False)  # and the next run compares clean
