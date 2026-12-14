@@ -12,7 +12,7 @@ import sys
 from collections.abc import Sequence
 
 from maity import cli as maity_cli
-from maity import clonecheck, gitfacts, hub, proc, sign, state, textsafe
+from maity import clonecheck, exitmap, textsafe
 
 from . import __version__, commands, config
 
@@ -47,14 +47,11 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    maity_cli._utf8_streams()
+    exitmap.utf8_streams()
     parser = build_parser()
     args = parser.parse_args(argv)
     if sys.platform == "win32":
-        _err(
-            "the runner does not run on Windows: it needs tmux and POSIX OS users. "
-            "Run it inside WSL; the maity CLI works here"
-        )
+        _err(f"{exitmap.RUNNER_ON_WINDOWS}; the maity CLI works here")
         return maity_cli.EXIT_REFUSED
     if clonecheck.placed():  # set, even empty: a placed session
         _err("maity-runner is the operator's: it does not run for a placed agent")
@@ -62,20 +59,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         code: int = args.handler(args)
         return code
-    except (
-        state.StateError,
-        gitfacts.FactsError,
-        hub.HubError,
-        sign.CredentialFormatError,
-        proc.ToolError,
-        OSError,
-    ) as exc:
-        until = hub.maintenance_until(exc) if isinstance(exc, hub.HubError) else None
-        if until is not None:
-            _err(f"Maintenance until {until} UTC, try again then")
-            return maity_cli.EXIT_MAINTENANCE
-        _err(maity_cli._explain(exc))
-        return maity_cli.EXIT_ERROR
+    except exitmap.ERRORS as exc:
+        line, code = exitmap.failure(exc)
+        _err(line)
+        return code
     except config.ConfigError as exc:
         for problem in exc.problems:
             _err(problem)

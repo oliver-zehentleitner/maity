@@ -47,7 +47,14 @@ def _sign(
     stamp, nonce = str(int(clock.now().timestamp())), secrets.token_urlsafe(16)
     target, _, query = path.partition("?")
     canonical = credentials.canonical_string(
-        method, target.encode(), query.encode(), stamp, nonce, b"", for_member, on_request
+        method,
+        target.encode(),
+        query.encode(),
+        stamp,
+        nonce,
+        b"",
+        on_request=on_request,
+        for_member=for_member,
     )
     headers = {
         "Authorization": f"Maity-HMAC {holder.credential_id}",

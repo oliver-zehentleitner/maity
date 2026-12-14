@@ -1827,7 +1827,7 @@ headers or body cut short, which `http.client` raises as an
 `HTTPException`) counts as a lost connection in every command, at all
 three places `hub` opens a connection (`Client._send`, `get_text`,
 `_exchange`), so `wait` retries it, any other command fails once with
-`… broke off its answer`, and `maity runner check` records it and goes
+`… broke off its answer`, and `maity-runner check` records it and goes
 on; a `200` that is empty or no
 object is no page to `wait`, retried the same way, and never ends the
 outage count. Exit 3 at the timeout, maintenance, isolation (exit 5), a

@@ -257,7 +257,7 @@ job's `make smoke` also runs `tools/run_slot.sh` (web/Makefile's `SLOT`), which 
 
 Three hub test files (`test_contract_routes.py`, `test_guide.py`, `test_paths.py`) read `docs/api.md`, but the `hub` part of the `changes` job
 did not list it, so a pull request that changed only the contract got a green `ci-ok` and main went red after the merge. A new
-part `contract` (`docs/api.md` and `hub/*`; since 2026-11-16 also `cli/src/maity/runner/capabilities.py`, below) starts the job `hub-contract`: `make install` and every test file that builds
+part `contract` (`docs/api.md` and `hub/*`; since 2026-11-16 also `cli/runner/src/maity_runner/capabilities.py`, below) starts the job `hub-contract`: `make install` and every test file that builds
 the path `"docs" / "api.md"` (found by `grep` in the job, not listed; today `test_contract_routes`, `test_guide` and
 `test_paths`) on SQLite, a few minutes. It is in `ci-ok`. A change under `hub/` starts it too, beside the hub jobs that run the same files: it answers in a few minutes, while the database
 jobs take about an hour, and the coordinator asked for the filter `contract:docs/api.md` and `contract:hub/*` (the third pattern came with the review of #1872, below); a push to main and a change
@@ -268,8 +268,8 @@ to the workflow start it like every other part.
 one of them starts neither the hub jobs nor this one. Not solved here; its own task.
 
 **One file of the gap now starts the job (2026-11-16, tsk-ag8rgjnzt0kg):** `hub/tests/test_runner_confinement.py` checks the
-hub's confinements against the CLI's `cli/src/maity/runner/capabilities.py` and builds the path `"docs" / "api.md"`, so
-`hub-contract` runs it. The `contract` part also lists `cli/src/maity/runner/capabilities.py`: a pull request that
+hub's confinements against the CLI's `cli/runner/src/maity_runner/capabilities.py` and builds the path `"docs" / "api.md"`, so
+`hub-contract` runs it. The `contract` part also lists `cli/runner/src/maity_runner/capabilities.py`: a pull request that
 changes only that file would otherwise leave a confinement the hub refuses unseen until main (the finding H1 of review A783
 of #1872). Only this file, because the job runs it already; the other files of the gap stay open.
 
@@ -3640,10 +3640,10 @@ where they end), built and dropped as round 4's option A.
 **Status:** active
 **Evidence:** confirmed
 **Source:** the owner's order on the runner lab card, 2026-11-18 (tsk-sfs7kkrz7tk8, tsk-gw1e87ev707f)
-**Revisit when:** the lab's matrix moves into the runner itself (`maity runner check` reports what this page lists), or CI runs the harnesses on each OS
+**Revisit when:** the lab's matrix moves into the runner itself (`maity-runner check` reports what this page lists), or CI runs the harnesses on each OS
 
 `docs/runners-lab.md` holds where the runner and its harnesses are tested,
-how the test machines are set up, what `maity runner check`'s warnings
+how the test machines are set up, what `maity-runner check`'s warnings
 mean, and the open gaps with their cards. A pull request that changes the
 runner updates that page in the same pull request. Environments are named
 by OS and version only, because the repository is public.
@@ -3656,7 +3656,7 @@ fix depends on.
 **Rejected alternatives:**
 - The card notes alone: they do not reach readers of the repository and
   go stale without anyone noticing.
-- The matrix inside `maity runner check`: it can only report the host it
+- The matrix inside `maity-runner check`: it can only report the host it
   runs on, not what was seen on another OS or harness; it is the long-term
   aim (see Revisit when), not a replacement for a cross-host record today.
 - CI per OS and harness: it needs signed-in harnesses and real hosts that

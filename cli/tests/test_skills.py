@@ -268,7 +268,7 @@ def test_the_fetch_keeps_the_runners_proxy_and_trust_roots_and_nothing_else_of_g
     }.items():  # fmt: skip
         monkeypatch.setenv(name, value)
     monkeypatch.setattr(subprocess, "run", run)
-    skills._git(tmp_path / "git", "fetch")
+    skills.git(tmp_path / "git", "fetch")
     assert seen["HTTPS_PROXY"] == "http://proxy.example:3128" and seen["NO_PROXY"] == "localhost"
     assert seen["SSL_CERT_FILE"] == seen["GIT_SSL_CAINFO"] == "/etc/ssl/ca.pem"
     assert "GIT_CONFIG_PARAMETERS" not in seen
