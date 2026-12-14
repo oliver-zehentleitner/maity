@@ -57,11 +57,19 @@ window.Maity = window.Maity || {};
     return (await M.api.get("/me/notifications?limit=0")).pinned || [];
   }
 
-  // What the hub has: the sessions (ended ones too) and the unread security items.
+  // What the hub has: the sessions (ended ones too), the unread security items and the notification
+  // settings, which carry a held address change. The three are read together. The first two
+  // are what the page stands on: a failed read of either fails the draw. The settings are read
+  // apart: a failed read is kept as `settingsError`, so the held change is said to be unreadable
+  // rather than left out (§2.6.3).
   async function load() {
-    const sessions = (await M.api.get("/auth/sessions?ended=true")).items;
-    const alerts = await unreadAlerts();
-    return { sessions, alerts, current: sessions.find((s) => s.current) || null };
+    const [listed, alerts, settings] = await Promise.all([
+      M.api.get("/auth/sessions?ended=true"),
+      unreadAlerts(),
+      M.api.get("/me/notification-settings").then((answer) => ({ answer, error: null }), (error) => ({ answer: null, error })),
+    ]);
+    const sessions = listed.items;
+    return { sessions, alerts, settings: settings.answer, settingsError: settings.error, current: sessions.find((s) => s.current) || null };
   }
 
   // Times as instants, on the hub's clock (M.api.now carries its offset).
@@ -171,7 +179,7 @@ window.Maity = window.Maity || {};
         append(clear(body), h("p", { class: "send-status failed" }, M.t("sessions.read_failed", { reason: err.message })));
         return null;
       }
-      const { sessions, alerts, current: cur } = data;
+      const { sessions, alerts, settings, settingsError, current: cur } = data;
       const active = sessions.filter((s) => !s.ended_at);
       const ended = sessions.filter((s) => s.ended_at);
       const others = active.filter((s) => !s.current);
@@ -210,7 +218,7 @@ window.Maity = window.Maity || {};
         ended.length ? h("details", { class: "sessions-ended" },
           h("summary", null, M.t("sessions.ended_list", { count: ended.length })),
           h("ul", null, ended.map(endedRow))) : null,
-        await addressChange(ctx, cur, sessions, act, stepSlot));
+        addressChange(cur, sessions, settings, settingsError, act, stepSlot));
       return data;
     }
     // Crossing an hour or a day of age changes what this session may do
@@ -230,12 +238,12 @@ window.Maity = window.Maity || {};
   // session at least a day old, reject good standing; both name the change.
   // Which session asked is said: the 24-hour rule exists for a change filed
   // from a session that is not confirmed.
-  async function addressChange(ctx, cur, sessions, act, stepSlot) {
-    let settings;
-    try {
-      settings = await M.api.get("/me/notification-settings");
-    } catch (err) {
-      return null;
+  // A decision this section exists for is never left out unsaid: where the settings could not be
+  // read, a line says so, with the reason, in the place of the block.
+  function addressChange(cur, sessions, settings, settingsError, act, stepSlot) {
+    if (settingsError) {
+      return h("p", { class: "send-status failed address-change-unread", role: "status" },
+        M.t("sessions.address.read_failed", { reason: settingsError.message }));
     }
     const held = settings && settings.email && settings.email.address_change;
     if (!held) return null;

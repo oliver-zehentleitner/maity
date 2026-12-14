@@ -758,3 +758,47 @@ took the keyboard focus off its link (third review of #1716).
   the change, and a page left open kept the claim.
 - Replacing the banner at every refresh (the third version): the same
   sentence drawn anew, and the focus on its link lost to the page.
+
+
+## A held address change is never left out unsaid: a failed read of the settings is a line in its place
+
+**Id:** b3452d2c-144c-495b-836c-226981ddbbb6
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the clean-up audit card for the web account (tsk-eed6xxgbssxn, item 57), and the lead's go for it as a bug fix of its own, 2026-12-14
+**Revisit when:** the hub carries the held address change on a read the section already makes (the sessions list or the notifications read), so that no read of the settings is needed
+**See:** account.md#sessions-say-what-this-session-may-not-do-and-a-sign-in-is-confirmed-by-its-own-call — 0d50b2d4-2841-4510-a204-90d3aa574927 — as of 2026-12-14
+
+The Sessions section reads the sessions, the unread security alerts and
+the notification settings together, in one round, on every draw and
+after every action. The held address change (§2.6.3) is in the settings,
+under `email.address_change`. When that one read fails, the place of the
+block holds a line that says the page could not check whether an address
+change is waiting, with the hub's reason. It is no button and no retry of
+its own: the next draw reads again, and shows the block if there is one.
+When the sessions or the alerts cannot be read, the section still says
+so as before and shows nothing else.
+
+**Reason:** approving or rejecting a held change is a security decision
+(§2.6.3), and the section is the one place to make it. A failed read
+used to return nothing for the block, so it looked the same as "no
+change is waiting": a person with a change held for them was told
+nothing and could not tell the page had not looked. A line in the same
+place, drawn by the same code, cannot be missed the way a status
+message elsewhere on the page can, and costs no extra read. The three
+reads do not depend on each other, so they run together; the settings
+read is the only one whose failure is kept apart, since the sessions and
+alerts are what the whole section stands on.
+
+**Rejected alternatives:**
+- Keeping the block out on a failed read (the first version): the page
+  said "none" where it meant "unknown".
+- Failing the whole section when the settings cannot be read: the
+  sessions, End and This was me are still useful, and a person may need
+  them most when something else is not answering.
+- A message in the status line at the bottom: it goes with the next
+  action and is not where the block would have been.
+- A retry on a timer or a button: the section already redraws after every
+  action and each minute where it needs to; a second path to the same read
+  adds a state to test for no gain.

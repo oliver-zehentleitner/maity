@@ -23910,6 +23910,26 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     "sessions: a change replaced meanwhile is not approved; the one that replaced it is shown");
   win.Maity.api.post = sesPost;
   win.Maity.api.get = sesGet;
+  // A failed read of the notification settings never hides a held address change (§2.6.3): the section says
+  // it could not be read, with the reason, keeps the sessions, and the three reads are made together.
+  const sesOpen = new Set();
+  let sesTogether = null;
+  win.Maity.api.get = (p) => {
+    const part = p === "/auth/sessions?ended=true" ? "sessions" : p === "/me/notifications?limit=0" ? "alerts" : p === "/me/notification-settings" ? "settings" : null;
+    if (part === "settings" && sesTogether === null) sesTogether = sesOpen.has("sessions") && sesOpen.has("alerts");
+    const answer = part === "settings" ? Promise.reject(new win.Maity.api.ApiError("the hub is not answering", 500, p, "unavailable", {})) : sesGet(p);
+    if (part) { sesOpen.add(part); answer.then(() => sesOpen.delete(part), () => sesOpen.delete(part)); }
+    return answer;
+  };
+  await go("#/account/security/sessions"); for (let k = 0; k < 8; k++) await tick();
+  const sesUnread = sesBox().querySelector(".address-change-unread");
+  expect(!sesBox().querySelector(".address-change") && sesUnread && text(sesUnread).includes("Could not check whether an address change is waiting for you: the hub is not answering")
+    && sesBox().querySelector(".session-list") && !text(sesBox()).includes("Could not read your sessions"),
+  "sessions: a failed read of the settings says so where the held change would be, and the sessions stay");
+  expect(sesTogether === true, "sessions: the sessions, the alerts and the settings are read together, not one after another");
+  win.Maity.api.get = sesGet;
+  await go("#/account/security/sessions"); for (let k = 0; k < 6; k++) await tick();
+  expect(main.querySelector(".address-change") && !sesBox().querySelector(".address-change-unread"), "sessions: read again, the held change is shown and the line is gone");
   await go("#/account/security/sessions"); for (let k = 0; k < 6; k++) await tick();
   // This was me, from a confirmed older session: the mock confirms the sign-in.
   const sesPosts = [];
