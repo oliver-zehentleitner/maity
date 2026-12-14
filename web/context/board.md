@@ -881,3 +881,24 @@ hold no cancelled card until every done card had been read.
 - Moving the focus to Show more on every page, wherever it stood (the first
   version): it took the focus out of the board search or a card's menu the
   reader had gone to while the page was read (review of #1980).
+
+## A card id from the address is looked up only among the board's cards
+
+**Id:** 1500d662-840b-45a9-b159-701947c1b6ae
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-4t267a0r0272, 2026-12-14; web/js/board.js; web/tools/smoke.js ("board: the address names …")
+**Revisit when:** the board's cards are held in a `Map`, or another view looks up an id from the address in a plain object
+
+`byId`, the board's cards by id, is made with `Object.create(null)`. The address (`/<owner>/<slug>/tasks/<id>`) names a card
+that the board either holds or reads by itself; an id that names no card, whatever its text, finds nothing, and the board
+reads it as an id the hub does not know and says the card could not be opened.
+
+**Reason:** one line at the place `byId` is made covers every lookup in it (several helpers get `byId` as an argument).
+
+**Rejected alternatives:**
+- `Object.hasOwn` at the lookup that takes the address's id: it fixes that call and leaves each helper that does `byId[id]`
+  with an id from a card's own fields one forgotten check away.
+- A `Map`: right in principle, but `byId` is filled and read as an object in place across the board and its panel
+  (`Object.values(byId)`, `byId[x.id] = x`), so it is a rewrite of the board's state for the same effect.

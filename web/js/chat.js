@@ -57,7 +57,7 @@ window.Maity = window.Maity || {};
       await list.refresh(false);
       const group = list.groups().find((g) => g.id === args[0]);
       // A pane drawn into Chats' holder is fitted by Chats, in its own layout.
-      if (group) { await M.groupChat.open(ctx, root, layout, list, group, { fit: holder ? null : layout }); return; }
+      if (group) return M.groupChat.open(ctx, root, layout, list, group, { fit: holder ? null : layout });
     }
     if (!agent) {
       if (args[0]) append(layout, h("p", { class: "error", role: "alert" }, M.t("chat.no_such", { id: args[0] })));
@@ -128,6 +128,9 @@ window.Maity = window.Maity || {};
     // The chat is no longer one of the reader's (the agent gone, its trust or owner changed): it is
     // closed, its composer taken away, rather than offered on with an old timeline (review A2831).
     const closedBy = (err) => !!(err && err.status === 404 && outsideChat);
+    // Left on Chats (a newer chat opened, the view gone): its pane is closed then (js/chats.js), and what
+    // the chat's own reads awaited meanwhile changes nothing, a failure included.
+    const gone = () => !!(given && given.stale && given.stale());
 
     pane = await M.conversationPane(ctx, {
       path, kind: "direct", id: agent.id, list, newest, unread: unreadBefore, isTheirs: (m) => m.from === agent.id,
@@ -164,6 +167,8 @@ window.Maity = window.Maity || {};
       },
       gone: (err) => { if (!closedBy(err)) return false; closeGone(); return true; },
       roundLast: async (events) => { if (events.some((e) => e.actor && e.actor.member_id === agent.id)) await checkDelivery(); },
+      // On Chats, which holds no feed, each pull checks the delivery of what is pending (none: no read).
+      onPull: () => checkDelivery(),
     });
     if (unreadFailed) pane.pollStatus.fail(M.t("chat.read_failed.unread"), unreadFailed);
 
@@ -179,12 +184,15 @@ window.Maity = window.Maity || {};
         // oldest first, docs/api.md §9), one page.
         const after = Math.max(Math.min(...pending.keys()) - 1, deliveryFrom || 0);
         const page = await M.api.get(path + "?after=" + encodeURIComponent(after) + "&limit=" + HISTORY_PAGE);
+        if (gone()) return;
         page.items.forEach((m) => {
           const update = pending.get(m.seq);
           if (update && m.delivered_at) { update(m); pending.delete(m.seq); }
         });
         deliveryFrom = page.items.length === HISTORY_PAGE && pending.size ? page.items[page.items.length - 1].seq : null;
       } catch (err) {
+        // Left meanwhile: neither closed nor said, and the shared list is not refreshed for it.
+        if (gone()) return;
         // The chat closed meanwhile (the hub answers not_found): said once, by closeGone.
         if (closedBy(err)) closeGone();
         else pane.pollStatus.fail(M.t("chat.read_failed.delivery"), err);
@@ -192,7 +200,6 @@ window.Maity = window.Maity || {};
         checking = false;
       }
     }
-    const gone = () => !!(given && given.stale && given.stale());
     if (!gone()) onFocus = () => {
       if (gone() || (!root.isConnected && root.isConnected !== undefined)) { onFocus = null; return; }
       checkDelivery();
@@ -221,5 +228,7 @@ window.Maity = window.Maity || {};
           : M.t("chat.session.none")),
         target ? h("span", { class: "chat-instance" }, h("label", { for: "chat-instance" }, M.t("chat.instance.label")), target,
           h("span", { class: "visually-hidden", id: "chat-instance-hint" }, M.t("chat.instance.hint"))) : null));
+    // The open pane, for a caller that drives it (js/chats.js: pull, resync, close).
+    return pane;
   };
 })(window.Maity);

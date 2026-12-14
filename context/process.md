@@ -1880,7 +1880,7 @@ clock stays as the fallback for quiet days. "Automatic run" below means the cloc
 
 **What keeps it from rotting:** a red run opens one issue labelled `ci-red` that names the commit range since the last
 green run, and later red runs comment on it, so the change that broke it is found within the hour; a green automatic run
-closes it, but only when the green commit contains every commit the issue names as red (a hand run on a newer commit may have opened it). The next hour always runs again after a run that did not end green or while the issue is open, so a revert
+closes it, but only when the green commit contains every commit the issue names as red (a hand run on a newer commit may have opened it). Since 2026-12-14 (card tsk-vg3v6am802q5) that reads only the body and comments the workflow's own token wrote (from the REST API, by the author's user id 41898282 and type Bot of github-actions[bot], every page of comments), and a red run locks the issue, so accounts outside the repository cannot comment on it while the workflow and collaborators with write access still can (`tools/test_mariadb_workflow.py` holds both). The next hour always runs again after a run that did not end green or while the issue is open, so a revert
 closes the issue and a failure outside the watched files is not skipped over. A deploy or release is not allowed past a red MariaDB: the run is started by hand for that commit
 (Actions, hub-mariadb, Run workflow, with the sha), and its result is read before the deploy; for a release tag the release workflows read it themselves (ea58fdd2-6e3f-45df-ae48-4ce6825cafde).
 
@@ -3755,3 +3755,58 @@ does not.
 another 8-bit encoding is read as UTF-8, so an invisible character written in that
 encoding's own bytes is not seen; an allowlisted file may hold more of its listed
 characters.
+
+## Dependabot updates the pinned actions once a month in one grouped pull request; the pip locks stay with pip-audit
+
+**Id:** 21b58c4f-fa1b-4404-96d3-3beb79071086
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** the team lead's chosen variant for card tsk-vg3v6am802q5, point 3, 2026-12-14; the reviews of #2702 and the lead's decisions on them, 2026-12-14 (GitHub's list of dependency graph ecosystems: GitHub Actions alerts only for actions referenced by a semantic version; the pip entry dropped; the keep-the-why action ignored); `.github/dependabot.yml`, `.github/workflows/audit.yml`, `tools/ktw_pin.py`
+**Revisit when:** the grouped action pull request sits unreviewed past the next month, the locks move to a format Dependabot reads, GitHub starts raising alerts for actions pinned by commit SHA, or the follow-up advisory check for the pins (card tsk-byjeqf2fk29v) lands
+
+`.github/dependabot.yml` has one entry. `github-actions` on `/` (which reads
+`.github/workflows/`) runs monthly, with every update in one group and at most one
+pull request open. It ignores `oliver-zehentleitner/keep-the-why`: ktw-lint.yml
+pins that linter action to a `lint-v<schema>` tag, and `tools/ktw_pin.py`, run in
+ci.yml's changelog job, holds the tag to `.keep-the-why`'s `context-schema`. A
+bump of it inside the group would fail that check and so ci-ok for the whole
+group. It stays a manual bump made together with the schema. There is no `pip`
+entry. The hashed locks in `hub/`, `cli/`, `tools/` and `web/requirements/` are
+covered by the `pip-audit` job in `.github/workflows/audit.yml`. That job runs
+on every pull request, on every push to main and daily, over every lock.
+
+**Reason:** the card asks for advisories against the pinned actions and the
+locked packages to show up. For the actions, GitHub raises advisory alerts only
+when an action is referenced by a semantic version, and every action here is
+pinned by commit SHA. So the monthly grouped update is the way a fixed release
+reaches the pins, and the lead accepts that narrower coverage for now. The cost
+to keep down is review time, because every pull request needs approvals on its
+exact head; one grouped action pull request a month adds one item to the queue.
+For the locks, pip-audit already reports advisories, and a pip entry would add
+nothing that works (below).
+
+**Rejected alternatives** (the first two inferred, none written on the card):
+- A pull request per action, or weekly: more pull requests in the queue for the
+  same updates.
+- pip version updates on: a pull request per locked package, each one also
+  needing the lock checks' `make lock` agreement.
+- A pip entry with security updates only (`open-pull-requests-limit: 0`), the
+  first version of #2702. Dropped after its review. Dependabot's pip support
+  would not recognise these locks: their names carry no "requirements", several
+  have no `.in` file beside them because they are compiled from the
+  `pyproject.toml` one directory up, and `hub/requirements/runtime.txt` would be
+  read as a Python-version file. The dependency graph does not parse these
+  names either, so the repository's security updates would not cover the locks.
+  Any pip pull request from Dependabot would also fail the lock checks:
+  `tools/lock_check.py` recompiles with uv, hashes and constraints.
+
+**Known gap:** no advisory alert fires for an action pinned by SHA. The monthly
+update is a chance for a fixed release to reach the pins, not a deadline: an open
+update pull request, CI or the review can hold it back longer. Nothing points out
+the advisory itself. An advisory check for the pins is a follow-up, card
+tsk-byjeqf2fk29v.
+
+**Known gap:** `/` does not read the composite actions in `.github/actions/`. They
+use no outside action today. Once one does, the entry's `directory:` becomes
+`directories:` listing `/` and `/.github/actions/*`.
