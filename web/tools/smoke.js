@@ -8984,6 +8984,9 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   expect(!hintEl().hidden && text(hintEl()).includes("In this chat @maintainer/agent-c#k3pa notifies nobody.")
     && hintEl().querySelector("a").getAttribute("href") === "#/maintainer/maity/message/" + encodeURIComponent("@maintainer/agent-c#k3pa"),
     "message: a chat's instance mention, long or short, gets the hint with the whole mention");
+  chatText.value = "Ask @agent-c- now"; chatText.dispatch("input");
+  expect(!hintEl().hidden && text(hintEl()).includes("In this chat @agent-c notifies nobody.")
+    && hintEl().querySelector("a").getAttribute("href") === "#/maintainer/maity/message/%40agent-c", "message: a trailing - is not the handle's in a chat's hint");
   chatText.value = "mail me@agent-c"; chatText.dispatch("input");
   expect(hintEl().hidden, "message: an @ inside a word gives no hint");
   chatText.value = "run `@agent-c` or\n```\n@agent-c\n```"; chatText.dispatch("input");
@@ -12395,6 +12398,18 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     "chat: scrolled to the top, the 50 before are read once and drawn in front; Show earlier messages stays for a keyboard");
   btn(main.querySelector(".chat-pane .earlier"), "Show earlier messages").click(); for (let k = 0; k < 4; k++) await tick();
   expect(longReads.length === 4 && histList.querySelectorAll("li.msg").length === 150, "chat: Show earlier messages reads the next page before");
+  // More unread than the newest page holds (tsk-vtgb0dxefkrn): the line stands once, before the first of the agent's
+  // messages on that page, since every one of them was unread (context/chat.md, abe93ad2 and fcc59a72).
+  win.Maity.api.getAll = (p) => (p === "/projects/maintainer/maity/conversations?observed=true"
+    ? hAll(p).then((r) => ({ items: r.items.map((c) => (c.agent_id === "agt-c" ? Object.assign({}, c, { unread: 120, last_message: { seq: 2000, from: "agt-c", body: "m2000", sent_at: at(2000), redacted: false } }) : c)), next_cursor: null })) : hAll(p));
+  await go("#/maintainer/maity/chat/agt-c");
+  {
+    const ol = main.querySelector("ol.messages");
+    const line = ol.childNodes.findIndex((li) => li.className === "new-line");
+    expect(ol.querySelectorAll("li.new-line").length === 1 && line >= 0 && ol.childNodes[line + 1].attrs["data-seq"] === "1951" && ol.querySelectorAll("li.msg").length === 50,
+      "chat: more unread than the page holds puts the line before the first of the agent's messages on it " + line);
+  }
+  win.Maity.api.getAll = hAll;
   win.Maity.api.get = hGet;
   // The unread count that cannot be read draws no line, and says so.
   win.Maity.api.get = hGet;
@@ -17374,6 +17389,14 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   });
   expect(JSON.stringify(gcHints) === JSON.stringify(["", "", "", "", "@agent-c"]),
     "group chat: hyphenated global names, a run with _ after it and a participant with a trailing - give no hint; a trailing - is not the handle's " + JSON.stringify(gcHints));
+  // An instance mention is checked by its handle, and a global name of someone not in it stays the hub's (tsk-vtgb0dxefkrn).
+  const gcInstHints = ["@agent-c#k3pa look", "@agent-a#k3pa look", "@maintainer/agent-c look", "@maintainer/agent-c#k3pa look"].map((v) => {
+    byId("chat-text").value = v; byId("chat-text").dispatch("input");
+    const hint = main.querySelector(".group-chat .mention-hint");
+    return hint.hidden ? "" : text(hint).split(" ")[0];
+  });
+  expect(JSON.stringify(gcInstHints) === JSON.stringify(["@agent-c", "", "", ""]),
+    "group chat: @handle#instance is checked by its handle; @owner/handle, with or without an instance, gives no hint " + JSON.stringify(gcInstHints));
   // @all mentions everyone in the chat (§8.6): no handle to check.
   byId("chat-text").value = "@all go ahead"; byId("chat-text").dispatch("input");
   expect(main.querySelector(".group-chat .mention-hint").hidden, "group chat: @all gives no hint");
@@ -21582,7 +21605,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   win.Maity.api.get = (p) => {
     gxCalls.push(p);
     if (/\/conversations\/agt-a\/messages\?before=/.test(p) && !p.includes("before=5000")) {
-      return Promise.resolve({ items: Array.from({ length: 200 }, (_, i) => ({ seq: 5000 + i, from: "agt-a", body: "x", sent_at: "2026-10-21T13:00:00Z", attachments: [] })), cursor: 5199 });
+      return Promise.resolve({ items: Array.from({ length: 200 }, (_, i) => ({ seq: 5000 + i, from: "agt-a", body: "x", sent_at: "2026-10-21T13:00:00Z", attachments: [] })), cursor: 5199, earlier: 5000 });
     }
     if (/\/conversations\/agt-a\/messages\?after=\d+$/.test(p)) {
       gxInflight++; gxMaxInflight = Math.max(gxMaxInflight, gxInflight);
