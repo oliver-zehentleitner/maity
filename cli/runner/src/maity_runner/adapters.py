@@ -29,7 +29,7 @@ from pathlib import Path
 from typing import Any
 
 from maity import __version__, clonecheck, ghpr, gitpush, proc
-from maity.runner import skillop, trust
+from maity.runner import plaincall, skillop, trust
 
 from . import capabilities, config, scratch, skills, stub
 from .asuser import AsUser
@@ -970,13 +970,16 @@ def claude_settings(ctx: Context) -> dict[str, Any]:
         # version that predates exec form runs it too; `|| exit 2` refuses on any version
         # when the hook cannot start or fails.
         words = ctx.as_user.runner_module("plaincall")
-        if ctx.as_user.here:
+        granted = config.allowed_programs(ctx.grant)
+        if ctx.as_user.here and all(plaincall.GRANTED_NAME.fullmatch(p) for p in granted):
             # The hint for a usual UUID command, which the rules refuse without naming
             # `maity uuid`; never for a line with a program the grant allows, which that rule
             # decides (plaincall.uuid_command). Only for the runner's own hook: an ssh host's
-            # `maity` may not know the arguments (python_tools_dirs).
+            # `maity` may not know the arguments (python_tools_dirs). The names are passed in
+            # the hook's own grammar (plaincall.GRANTED_NAME); a name outside it turns the
+            # hint off rather than leave a granted program out.
             words += ["--uuid-hint"]
-            for program in config.allowed_programs(ctx.grant):
+            for program in granted:
                 words += ["--granted", program]
         if python_tools_dirs(ctx):
             # What the hook holds a python3 tool line to: this clone, its tool directories, and

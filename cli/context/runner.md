@@ -769,13 +769,13 @@ nothing away there, since it never ran. Codex and agy are not judged
 here; what they refuse depends on their own sandbox. The changelog
 names the upgrade as the prerequisite.
 
-## The hook refuses a usual UUID command with the `maity uuid` hint, unless the grant names its program
+## The hook refuses `uuidgen` and a read of the kernel's uuid file with the `maity uuid` hint, unless the grant names its program
 
 **Id:** 679e42fc-2ed5-465c-94b1-d1c468875ede
 **Type:** decision
 **Status:** active
 **Evidence:** inferred
-**Source:** card tsk-gg9v8kkwmwxf and the lead's answers on it (Claude Code only; never refuse a call an operator's grant allows today; a pin for that), 2026-12-14; `cli/src/maity/runner/plaincall.py` (`uuid_command`, `_options`), `cli/runner/src/maity_runner/adapters.py` (`claude_settings`), `cli/tests/test_uuid_hint.py`; the hook's wiring and Claude Code's hooks documentation as cited in the entry on the plain-call hook below (exit 2 refuses a PreToolUse call and shows its stderr; the hook refused a call that `Bash(maity *)` allows, so it decides before the allow rules)
+**Source:** card tsk-gg9v8kkwmwxf and the lead's answers on it (Claude Code only; never refuse a call an operator's grant allows today; a pin for that), 2026-12-14; the first review of #2686 (a redirection target, a heredoc body and arguments after the code counted, a reader and a path matched across commands, a grant name the hook could not read refusing every call) and the lead's guidance on it (fewer matches; when in doubt no hint and exit 0), 2026-12-14; the second review of #2686 (python_tools calls with `-c uuid`, a quadratic scan per `od`) and the lead's direction after it (match only `uuidgen` and `cat`/`head`/`tail` of the uuid file, drop the python, node and /dev/urandom forms), 2026-12-14; `cli/src/maity/runner/plaincall.py` (`uuid_command`, `_options`), `cli/runner/src/maity_runner/adapters.py` (`claude_settings`), `cli/tests/test_uuid_hint.py`; the hook's wiring and Claude Code's hooks documentation as cited in the entry on the plain-call hook below (exit 2 refuses a PreToolUse call and shows its stderr; the hook refused a call that `Bash(maity *)` allows, so it decides before the allow rules)
 **See:** runner.md#the-runner-allows-no-uuid-command-maity-uuid-makes-the-ids — 4f960c44-8b9f-459e-978f-dff9237271a6 — as of 2026-12-14
 **See:** commands.md#maity-uuid-makes-keep-the-why-ids-where-uuidgen-is-refused — 2b2be9a9-25d6-4396-b35d-5a2c242a4997 — as of 2026-12-14
 **Revisit when:** Claude Code shows a PreToolUse hook's text on a call it lets through to the permission rules in every version the runner sandboxes, a grant can allow a UUID command in another way than by naming its program, or the runner reads allow rules from the agents' user or managed settings
@@ -783,14 +783,37 @@ names the upgrade as the prerequisite.
 In a sandboxed Claude Code placement the runner starts its own hook with
 `--uuid-hint` and `--granted <program>` for each program the grant's
 `allow` list names (`config.allowed_programs`). The hook then refuses,
-with one line naming `maity uuid` (`UUID_HINT`), a line whose simple
-command is one of these: `uuidgen`, `cat`, `head` or `tail` of
-`/proc/sys/kernel/random/uuid`, `od` on a line that names
-`/dev/urandom`, `python3 -c` with code that names `uuid`, or `node -e`
-or `-p` with code that names `randomUUID` or `crypto`. It does not
-refuse a line in which any word names a granted program, and it does
-not refuse a line that only mentions such a command. A line that
-already gets another reason keeps it.
+with one line naming `maity uuid` (`UUID_HINT`), a line with a simple
+command of one of two forms: `uuidgen` (by any path, after variable
+assignments too), or `cat`, `head` or `tail` with
+`/proc/sys/kernel/random/uuid` among that command's own words. It does
+not refuse a line in which any word names a granted program, a line
+that holds a redirection, a heredoc or a `#` (`<`, `>` or `#` anywhere,
+quoted or not), or a line that only mentions such a command. A line that
+already gets another reason keeps it. The hook reads each word once, so
+its time is linear in the line. Not covered: `python3 -c` with uuid,
+`node -e` with `randomUUID`, `od` or `head -c` on `/dev/urandom`, and
+`cat < /proc/sys/kernel/random/uuid` are refused by the rules without
+the hint.
+
+A bug in this hook refuses calls that should run, so every doubt reads
+as no UUID command (the lead's guidance on the first review, 2026-12-14).
+The two forms are the Keep the Why skill's own sources. The other forms
+need a reading of interpreter options and code operands. The first
+version's attempts at that refused allowed calls, such as a
+python_tools script with `-c uuid` among its own options. A hint that
+misses a form costs the agent a retry. A hint that matches an allowed
+command refuses it (the lead's direction, 2026-12-14).
+A redirection's target and a heredoc's body are no command, but the
+hook's word split reads them as words after an operator. Telling them
+apart exactly would add a second parse to a hook every call goes
+through, so such a line gets no hint at all. The grant's program names
+reach the hook in the hook's own grammar (`plaincall.GRANTED_NAME`,
+every name `config.allowed_programs` can give). The runner passes the
+hint only when every name matches it. A `--granted` the hook cannot
+read turns the hint off and refuses nothing. Without the hint the hook
+answers as it did before the hint, so this lets nothing through that
+was refused. A hint argument must never make the hook refuse every call.
 
 **Reason:** under `dontAsk` these commands are refused without a word
 about the way that works (4f960c44), so agents keep trying the next
@@ -800,10 +823,10 @@ decides before the allow rules. Whether it also runs before Claude Code's
 deny rules and path check is not confirmed here. That does not matter:
 if they refuse first, the call is refused as before; if the hook runs
 first, the agent gets the hint. Either way the call is refused, as it was
-before. That these commands are refused today is
-observed for `uuidgen` and the `/proc` read and inferred for the others
-(no allow rule names them, and `/dev/urandom` is outside the working
-directories as `/proc` is). A grant's `allow` rule can let such a
+before. That these commands are refused today was observed for `uuidgen`
+and the `/proc` read (`cat`). For `head` and `tail` of that file it is
+inferred: no allow rule names them, and the path lies outside the
+working directories. A grant's `allow` rule can let such a
 command run, so a line with a granted program anywhere in it is left to
 the rules. This skips more lines than needed (`make test && uuidgen`
 under a `make` grant), but it never refuses a call a grant allows. Only
@@ -811,6 +834,15 @@ the runner's own hook gets the arguments: on an ssh host the host's
 `maity` may not know them, and a hook that fails refuses every call
 (the same guard as `python_tools_dirs`). Without `--uuid-hint` the hook
 answers no UUID command.
+
+The first version also counted a redirection's target or a heredoc's
+body line as a command (`echo x > uuidgen`). It read a script's or an
+interpreter's later words as code (`python3 tools/check.py -c uuid`),
+matched `od` and `/dev/urandom` in different commands, and scanned the
+whole line once per `od`. It also refused every call on a grant name
+longer than 128 characters. Each of these lines now gets exit 0, and
+`cli/tests/test_uuid_hint.py` pins them with a timing test on long
+lines.
 
 **Rejected alternatives:**
 - Exit 0 with text for the agent (a PreToolUse `additionalContext` or
@@ -823,6 +855,10 @@ answers no UUID command.
 - Matching the grant's rules as Claude Code matches them: the hook would
   copy the harness's matcher and its wrapper and assignment handling; the
   program-name check is simpler and errs toward leaving the call alone.
+- Matching `python3 -c`, `node -e` and `/dev/urandom` as well, by their
+  code operand and their reader's own words: tried in the first two
+  versions, it refused allowed calls, and each fix added more parsing to
+  a hook every call goes through.
 - The other harnesses: opencode has no hook from the runner (its `bash`
   catch-all is `deny`), Codex and agy run commands in their own sandbox
   with no per-command allowlist, so they get no hint.

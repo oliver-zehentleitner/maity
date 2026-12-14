@@ -45,9 +45,10 @@ With a repository grant's `python_tools` (the runner passes `--clone`, `--python
 through no link, and `python3` outside every path the session may write (`python_tool`).
 
 With `--uuid-hint` (the runner passes it with `--granted` for each program the grant allows),
-a usual UUID command that the permission rules refuse anyway is refused with one line that
-names `maity uuid` (`uuid_command`, `UUID_HINT`); a line with a program the grant allows is
-left to the rules as before.
+`uuidgen` or a `cat`, `head` or `tail` of the kernel's uuid file, which the permission rules
+refuse anyway, is refused with one line that names `maity uuid` (`uuid_command`,
+`UUID_HINT`); a line with a program the grant allows, or with a redirection, a heredoc or a
+`#`, is left to the rules as before.
 
 It reads Claude Code's PreToolUse input on stdin and refuses with exit 2 and the reason on
 stderr. Input it cannot read is refused too, and so is a call the hook fails on, arguments it
@@ -1411,22 +1412,24 @@ ODD_REFUSED = (
 # it (`--uuid-hint`): the permission rules refuse such a command too, without naming the way
 # that works here (cli/context/runner.md).
 UUID_HINT = (
-    "For a Keep the Why Id, run `maity uuid` (`-n N` for several): uuidgen, the kernel's "
-    "uuid file, /dev/urandom and python3 or node one-liners do not run here."
+    "For a Keep the Why Id, run `maity uuid` (`-n N` for several): uuidgen and the kernel's "
+    "uuid file do not run here."
 )
 
-# What `uuid_command` looks for: the kernel's generator and the random device, the programs
-# that read the generator, python's and node's options that run the next word as code.
+# What `uuid_command` looks for, and nothing more: a hint that misses a form costs a retry, a
+# hint that matches an allowed command refuses it (cli/context/runner.md).
 _UUID_FILE = "/proc/sys/kernel/random/uuid"
-_URANDOM = "/dev/urandom"
 _UUID_FILE_READERS = frozenset(("cat", "head", "tail"))
-_PYTHON = re.compile(r"python(?:3(?:\.[0-9]+)?)?")
-_NODE_EVAL = frozenset(("-e", "--eval", "-p", "--print"))
-_NODE_UUID = re.compile(r"randomUUID|crypto")
 # A word that assigns a variable before the command (`LC_ALL=C uuidgen`).
 _ANY_ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\+?=")
-# A program name the runner passes with `--granted` (config.allowed_programs).
-_GRANTED = re.compile(r"[a-z0-9_.+-]{1,128}")
+# Characters after which the split no longer reads the line as the shell does for this purpose:
+# a redirection (whose target is no command) or a heredoc (whose body is no command), and a
+# comment. A line that holds one, quoted or not, gets no hint (`uuid_command`).
+_NO_HINT = frozenset("<>#")
+# Every program name the grant can name, as the runner passes it with `--granted`: the one
+# grammar of both ends. config.allowed_programs gives the names (`_PROGRAM` of config.py with
+# its last path part taken, lowercased), and the runner passes them only when each matches this.
+GRANTED_NAME = re.compile(r"[a-z0-9_.+-]+")
 
 
 def _program(word: str) -> str:
@@ -1449,37 +1452,34 @@ def _simple_commands(line: str) -> list[list[str]]:
     return [words for words in commands if words]
 
 
+def _runs_uuid(name: str, rest: list[str]) -> bool:
+    """Whether one simple command, its program `name` and its other words `rest`, is one of
+    the two forms: `uuidgen`, or `cat`, `head` or `tail` with the kernel's uuid file among its
+    own words."""
+    return name == "uuidgen" or (name in _UUID_FILE_READERS and _UUID_FILE in rest)
+
+
 def uuid_command(command: str, granted: frozenset[str]) -> bool:
-    """Whether the line runs a usual UUID command: `uuidgen`, `cat`, `head` or `tail` of the
-    kernel's uuid file, `od` on a line that names /dev/urandom, `python3 -c` (python, python3.N)
-    with code that names uuid, or `node -e`/`-p` with code that names randomUUID or crypto. Only
-    as the program of a simple command (`_simple_commands`), so a line that only mentions one
-    (`git grep uuidgen`) is not one. Never for a line in which any word names a program the grant
-    allows (`granted`): that rule decides, as before (cli/context/runner.md). A line the split
-    does not read is not one either."""
+    """Whether the line runs `uuidgen` (by any path), or `cat`, `head` or `tail` of the
+    kernel's uuid file, as the program of one of its simple commands (`_simple_commands`,
+    `_runs_uuid`), so a line that only mentions one (`git grep uuidgen`) is not one. Never for a
+    line in which any word names a program the grant allows (`granted`): that rule decides, as
+    before. Never for a line that holds a redirection, a heredoc or a `#` (`_NO_HINT`), nor for
+    one the split does not read. A hook that misreads a line refuses a call, so each doubt
+    reads as no UUID command, and other UUID sources (python, node, /dev/urandom) are not
+    looked for (cli/context/runner.md). Each word is read once: linear in the line."""
+    if any(c in _NO_HINT for c in command):
+        return False
     try:
         commands = _simple_commands(command)
     except _Unreadable:
         return False
-    words = [word for simple in commands for word in simple]
-    if any(_program(word) in granted for word in words):
+    # Each word by its program name, also without a last `.…` (the grant drops a Windows
+    # extension, config._program_name): a granted program counts however it is spelled.
+    names = {_program(word) for simple in commands for word in simple}
+    if any(n in granted or n.rsplit(".", 1)[0] in granted for n in names):
         return False
-    for program, *rest in commands:
-        name = _program(program)
-        if name == "uuidgen":
-            return True
-        if name in _UUID_FILE_READERS and _UUID_FILE in rest:
-            return True
-        if name == "od" and _URANDOM in words:
-            return True
-        if _PYTHON.fullmatch(name) and "-c" in rest:
-            if any("uuid" in word.lower() for word in rest[rest.index("-c") + 1 :]):
-                return True
-        if name == "node":
-            at = next((k for k, word in enumerate(rest) if word in _NODE_EVAL), None)
-            if at is not None and any(_NODE_UUID.search(word) for word in rest[at + 1 :]):
-                return True
-    return False
+    return any(_runs_uuid(_program(program), rest) for program, *rest in commands)
 
 
 @dataclass(frozen=True)
@@ -1630,28 +1630,28 @@ def refusal(
 
 def _options(args: Sequence[str]) -> tuple[PythonTools | None, frozenset[str] | None]:
     """The runner's arguments: `--uuid-hint`, with `--granted <program>` for each program the
-    grant allows (repeatable, config.allowed_programs), then those of `_tools`. The programs
-    are None without `--uuid-hint`: the hook then answers no UUID command. A `--granted`
-    without `--uuid-hint`, or a value that is no program name, raises: the hook fails and the
-    call is refused."""
+    grant allows (repeatable, config.allowed_programs, `GRANTED_NAME`), then those of `_tools`.
+    The programs are None without `--uuid-hint`, and also when a `--granted` has no value or one
+    that is no program name: the hook then answers no UUID command, as before the hint, and
+    decides every other call as before. A hint argument it cannot read never refuses a call:
+    without the hint nothing is refused that was not refused before. `_tools` still raises
+    for its own arguments."""
     rest: list[str] = []
     granted: list[str] = []
-    hint = False
+    hint, readable = False, True
     words = list(args)
     while words:
         flag = words.pop(0)
         if flag == "--uuid-hint":
             hint = True
         elif flag == "--granted":
-            if not words or not _GRANTED.fullmatch(words[0]):
-                raise ValueError("--granted needs a program name")
-            granted.append(words.pop(0))
+            value = words.pop(0) if words else ""
+            readable = readable and GRANTED_NAME.fullmatch(value) is not None
+            granted.append(value)
         else:
             rest += [flag, *words[:1]]
             words = words[1:]
-    if granted and not hint:
-        raise ValueError("--granted without --uuid-hint")
-    return _tools(rest), frozenset(granted) if hint else None
+    return _tools(rest), frozenset(granted) if hint and readable else None
 
 
 def _tools(args: Sequence[str]) -> PythonTools | None:
