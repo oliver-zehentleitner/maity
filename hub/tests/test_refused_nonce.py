@@ -12,12 +12,12 @@ from datetime import UTC, datetime
 from typing import Any
 
 import pytest
-from sqlalchemy import Engine, select, update
+from sqlalchemy import Engine, delete, insert, select, update
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from maity_hub import clock, deps
 from maity_hub import tables as t
-from maity_hub.auth import credentials
+from maity_hub.auth import caller, credentials, nonces
 from maity_hub.auth.caller import RequestFacts
 from maity_hub.ids import new_id
 from tests import factory, flow
@@ -138,6 +138,28 @@ def test_a_rate_limited_request_keeps_its_nonce_spent(
     moment[0] = BASE + 150  # two windows on, nothing counts; within the timestamp's window
     _reused(client.get(f"{API}/me", headers=headers))
     assert client.get(f"{API}/me", headers=_sign(agent, "GET", f"{API}/me")).status_code == 200
+
+
+def test_a_signed_call_at_the_base_passes_however_late_the_test_runs(
+    agent: factory.Agent,
+    make_client: ClientFactory,
+    migrated: Engine,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The base is taken when the test runs, not when its module was imported: a slow shard
+    ran a test 70 minutes after collection and its signed call, stamped at the base, came
+    before the nonces were known and was refused as `timestamp_skew`. Here they are known
+    only from 70 minutes on, where the process keeps them (`caller.PROCESS_STARTED`) and where
+    the database does (`nonce_epoch`)."""
+    late = datetime.fromtimestamp(int(time.time()) + 70 * 60, UTC)
+    monkeypatch.setattr(caller, "PROCESS_STARTED", int(late.timestamp()))
+    with migrated.begin() as conn:
+        conn.execute(delete(t.nonce_epoch))
+        conn.execute(insert(t.nonce_epoch).values(id=nonces.EPOCH_ID, since=late))
+    start = BASE
+    clock.set_source(lambda: datetime.fromtimestamp(start + 30, UTC))  # conftest resets it
+    got = make_client().get(f"{API}/me", headers=_sign(agent, "GET", f"{API}/me"))
+    assert got.status_code == 200, got.text
 
 
 def test_a_request_refused_for_another_project_keeps_its_nonce_spent(
