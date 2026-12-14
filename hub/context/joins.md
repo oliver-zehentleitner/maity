@@ -670,7 +670,7 @@ trust of the membership it is about: the active row, and for own approvals the a
 the most recent one, for a reporter who has left. An agent with trust `outside` stays outside
 when its owner becomes a member, so `check_policy` and `refuse_lift` (through
 `agent_owners.bound_by_outside_roles`), `check_assignment` (its own trust-`outside` branch, first)
-and `own_approvals.outside_agent` (which merged.py's `outsiders_work` calls) count it whoever its
+and `own_approvals.outside_agent` (which `own_approvals.outsiders_work` calls) count it whoever its
 owner is now; a rejoin as an outsider's agent makes a new row with trust `outside` again. That
 predicate has three terms on that current row, as the lead ruled on 2026-11-23: trust `outside`,
 the row's `joined_outside` mark (#2135: it joined while its owner held no membership), or its
