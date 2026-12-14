@@ -72,6 +72,7 @@ from maity_hub.views import (
     deleted,
     deleted_person,
     handles_of,
+    member_id,
     principal_id,
     shape_deleted,
     ts,
@@ -197,9 +198,7 @@ class _Known:
     needs: dict[str, Any]
 
     def principal(self, membership_id: int) -> str:
-        row = self.memberships[membership_id]
-        found: str = row.agent_id or row.human_id
-        return found
+        return member_id(self.memberships[membership_id])
 
 
 def _known(conn: Connection, rows: Sequence[Any], members: Iterable[int] = ()) -> _Known:
@@ -336,11 +335,11 @@ def _person(known: _Known, membership_id: int | None, session_id: str | None) ->
                 "session_id": session_id,
             }
         name = human.display_name
-    member_id = row.agent_id or row.human_id
+    principal = member_id(row)
     return {
-        "member_id": member_id,
+        "member_id": principal,
         "display_name": name,
-        "avatar_url": known.avatars[member_id],
+        "avatar_url": known.avatars[principal],
         "trust": row.trust,
         "role": row.role,
         "session_id": session_id,
@@ -1864,18 +1863,18 @@ def _asker_handles(conn: Connection, rows: list[Any]) -> dict[str, str]:
     if not ids and not humans:
         return {}
     found: dict[int, str] = {}
-    for member_id, handle in conn.execute(
+    for membership_id, handle in conn.execute(
         select(t.membership.c.id, t.agent_profile.c.handle)
         .join(t.agent_profile, t.agent_profile.c.id == t.membership.c.agent_id)
         .where(t.membership.c.id.in_(ids))
     ):
-        found[member_id] = handle or ""
-    for member_id, handle in conn.execute(
+        found[membership_id] = handle or ""
+    for membership_id, handle in conn.execute(
         select(t.membership.c.id, t.human.c.handle)
         .join(t.human, t.human.c.id == t.membership.c.human_id)
         .where(t.membership.c.id.in_(ids))
     ):
-        found[member_id] = handle or ""
+        found[membership_id] = handle or ""
     inviters = handles_of(conn, humans)
     return {
         r.id: (

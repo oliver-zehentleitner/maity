@@ -25,7 +25,9 @@ HELD = ("in_progress", "blocked", "review")  # the cards a member holds that cov
 
 
 def _principal(row: Any) -> str:
-    return str(row.agent_id or row.human_id)
+    from maity_hub.views import member_id  # views reads this module for its fields
+
+    return str(member_id(row))
 
 
 def _kind(row: Any) -> str:

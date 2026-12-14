@@ -46,6 +46,7 @@ def policy_errors(
     from maity_hub.access import member_row
     from maity_hub.errors import ApiError
     from maity_hub.scopes import token_known
+    from maity_hub.views import member_id  # views reads this module for its fields
 
     project = conn.execute(select(t.project).where(t.project.c.id == project_id)).one()
     custom = project_roles.names(project)
@@ -63,7 +64,7 @@ def policy_errors(
             elif entry == "role:steward":  # no cover's substitute (§2.3 "The steward")
                 errors["availability_policy.substitutes"] = "steward"
             continue
-        if entry == (target.agent_id or target.human_id):
+        if entry == member_id(target):
             errors["availability_policy.substitutes"] = "self"
             continue
         try:
@@ -599,8 +600,10 @@ def reconcile(
 
 
 def _payload(row: Any, found: dict[str, Any], since: datetime, cover: str | None) -> dict[str, Any]:
+    from maity_hub.views import member_id  # views reads this module for its fields
+
     payload: dict[str, Any] = {
-        "member_id": row.agent_id or row.human_id,
+        "member_id": member_id(row),
         "state": found["state"],
         "since": clock.rfc3339(since),
     }
