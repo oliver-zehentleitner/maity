@@ -22,7 +22,7 @@ from maity_hub import cards, clock, events
 from maity_hub import tables as t
 from maity_hub.scopes import OUTSIDE, tokens_of
 from maity_hub.ticker_read import RequestReader, reason_of
-from maity_hub.views import event_views
+from maity_hub.views import event_views, member_id
 
 log = logging.getLogger(__name__)
 
@@ -96,7 +96,7 @@ def members(conn: Connection, project_id: str) -> list[Member]:
     return [
         Member(
             r.id,
-            r.agent_id or r.human_id,
+            member_id(r),
             r.trust,
             r.role,
             r.role_base,
@@ -389,7 +389,7 @@ def _principal_of(conn: Connection, membership_id: int | None) -> str | None:
             t.membership.c.id == membership_id
         )
     ).first()
-    return (row.agent_id or row.human_id) if row else None
+    return member_id(row) if row else None
 
 
 def decision_text(card: Any, request_id: str) -> str:

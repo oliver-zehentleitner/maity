@@ -204,6 +204,7 @@ def _project_members(
     if visible is not None:
         among = visible if among is None else among & visible
     from maity_hub import handles as handle_book  # a module of its own; not at import
+    from maity_hub import views  # views reads this module for its mentions
 
     owner = t.human.alias("owner")
     rows = conn.execute(
@@ -222,16 +223,16 @@ def _project_members(
         .outerjoin(t.human, t.human.c.id == t.membership.c.human_id)
         .where(t.membership.c.project_id == project_id, t.membership.c.active.is_(True))
     ).all()
-    rows = [r for r in rows if among is None or (r.agent_id or r.human_id) in among]
+    rows = [r for r in rows if among is None or views.member_id(r) in among]
     # A member answers to its current handle and its aliases (§6.24, §8.6); an agent's long
     # form takes its owner's the same way.
     aliased = handle_book.aliases(
-        conn, [r.agent_id or r.human_id for r in rows] + [r.owner_id for r in rows if r.owner_id]
+        conn, [views.member_id(r) for r in rows] + [r.owner_id for r in rows if r.owner_id]
     )
     memberships: list[int] = []  # the agents' membership rows
     members: list[Member] = []
     for row in rows:
-        member_id = row.agent_id or row.human_id
+        member_id = views.member_id(row)
         if row.agent_id:
             memberships.append(row.id)
             shown = global_name(row.owner_handle, row.agent_handle)

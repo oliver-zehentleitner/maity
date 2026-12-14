@@ -771,7 +771,10 @@ def test_the_address_mails_read_exactly_as_composed(
         "old@example.org",
         "[Maity] Your sign-in address was changed",
     )
-    check = "If this was not you, sign in and check your sessions: https://hub.example/account/sessions\n"
+    check = (
+        "If this was not you, sign in and check your sessions: "
+        "https://hub.example/account/security/sessions\n"
+    )
     # A verified change names where it was asked from, as the removal does (§2.6.3, §18.4).
     assert notice.body == (
         "The Maity address of your account at https://hub.example was changed to n…@example.org "
@@ -812,7 +815,7 @@ def test_the_address_mails_follow_the_human_s_language(
     assert "wurde am " in notice.body and " auf n…@example.org geändert." in notice.body
     assert notice.body.endswith(
         "Warst du das nicht, melde dich an und prüfe deine Sitzungen: "
-        "https://hub.example/account/sessions\n"
+        "https://hub.example/account/security/sessions\n"
     )
 
 

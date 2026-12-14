@@ -902,7 +902,7 @@ def _record_items(conn: Connection, where: Scope, now: datetime, rows: Sequence[
                         )
                     ),
                     target={"type": "session", "id": str(data.get("session_id"))},
-                    url=_url(where, "/account/sessions"),
+                    url=_url(where, "/account/security/sessions"),
                     read=row.read_at is not None,
                     record_type=row.type,
                     session_id=data.get("session_id"),

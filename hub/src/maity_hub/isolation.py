@@ -28,7 +28,7 @@ from maity_hub import (
 from maity_hub import tables as t
 from maity_hub.errors import ApiError
 from maity_hub.events import Actor, emit, lock_project, newest_seq, on_commit
-from maity_hub.views import isolated, member_view
+from maity_hub.views import isolated, member_id, member_view
 
 REASON = "membership_isolated"
 BY_HUB = "hub"  # `isolated.by` of an isolation the hub made itself (§6.2)
@@ -224,7 +224,7 @@ def isolate(
         cross_chats.isolation_settled(conn, target.agent_id, human_id)
     placements.membership_isolated(conn, target.id, actor, human_id)
     _announce(conn, project, target, actor)
-    cards.drop_signatures(conn, project.id, target.agent_id or target.human_id, actor)  # §6.4
+    cards.drop_signatures(conn, project.id, member_id(target), actor)  # §6.4
     tell_released(conn, released, actor, project)
     tell_owner(
         conn,

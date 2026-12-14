@@ -3258,7 +3258,7 @@ and is never affected by mail limits; the password is not either.
   and links. A password reset by mail (§2.10) does the same to every
   session, the one it was asked from included.
 
-**The session list.** Profile → Sessions:
+**The session list.** Security → Sessions:
 
 | Endpoint | Caller | Effect |
 |---|---|---|
@@ -3376,11 +3376,11 @@ said here:
 
 - the **mail** (below), by `email.kinds.security.mode`;
 - the **banner** of a mail sign-in in every other session (below);
-- **Profile → Sessions**, which lists every session with how it was
+- **Security → Sessions**, which lists every session with how it was
   made and offers "This was me", "End" and "End all other sessions"
   (§2.6.7);
 - the **"Current sessions" box** on the Notifications page, a compact
-  list of the active sessions with a link to Profile → Sessions
+  list of the active sessions with a link to Security → Sessions
   (§18.8).
 
 A human without a verified address, or on an instance without mail,
@@ -3426,7 +3426,7 @@ learns of a sign-in by password or device code only from the last two.
   a digest or turn it `off`, the human's choice. Quiet hours do not
   hold an `immediate` alert. The mail carries the time, method, browser,
   operating system and IP address of the new session and the link to
-  Profile → Sessions, with the unsubscribe line for its kind (§18.5);
+  Security → Sessions, with the unsubscribe line for its kind (§18.5);
   never a session id, a code or a link that signs anyone in. A human
   without a verified address, or an instance without mail, gets no
   mail; the dashboard shows the sign-in as above. The mail counts
@@ -3507,7 +3507,7 @@ event; the accounts design's instance audit log records it (pending).
   claims, labelled as claimed; "Only approve a device you are holding
   now"; the three numbers to pick from, and "Deny" — "Deny" is the
   default button, and there is no plain "Approve".
-- **Profile → Sessions.** The list of §2.6.5 with "End" per session,
+- **Security → Sessions.** The list of §2.6.5 with "End" per session,
   "End all other sessions", and the ended sessions of the last 30 days;
   a session not in good standing (§2.6.5: neither signed in by password
   or with the second factor nor confirmed) is marked "not confirmed",
@@ -4342,7 +4342,7 @@ cap holds until the day ends.
 - **Step-up**: a modal asking for a code before a sensitive call, which
   is then repeated; it says why ("Changing your password needs your
   second factor").
-- **Profile → Sessions** shows which sessions passed the second factor.
+- **Security → Sessions** shows which sessions passed the second factor.
 - **Admin → Users**: "Reset two-factor sign-in" with a reason, saying
   that the person confirms it by mail.
 - **Under `second_factor: email`** (§2.8.8): after the first factor,
@@ -4627,8 +4627,8 @@ widens the export, keeps that exception. A cross-project
 group chat the caller owns is included as `cross_chats` (§9.5): the whole
 chat, the owner's messages and their agents' messages. The document carries
 `exported_at` and `format: 1`. Links to the export, in the mail and on
-the confirmation page, point at the dashboard's account page, which
-signs in and asks for the step-up; never at the API route.
+the confirmation page, point at the dashboard's Security → Your data,
+which signs in and asks for the step-up; never at the API route.
 
 **Deletion** takes two steps, so that neither a stolen session nor a
 read mailbox alone can delete an account:
@@ -35484,7 +35484,7 @@ mail.
   /auth/sessions`: per session the browser and operating system, the
   method, when it signed in, "this session" for the current one and
   "not confirmed" for one not in good standing, newest first, at most
-  five with "and N more". The box links to Profile → Sessions, where
+  five with "and N more". The box links to Security → Sessions, where
   sessions are ended and confirmed; the box itself has no buttons. It
   is read when the page opens and again whenever `sessions_rev` moves
   (§18.2). It counts in no badge and has no unread state.

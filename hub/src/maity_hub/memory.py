@@ -35,7 +35,7 @@ from maity_hub.errors import ApiError, forbidden, invalid, not_found
 from maity_hub.events import Actor
 from maity_hub.ids import new_id
 from maity_hub.scopes import OUTSIDE, in_admin_team
-from maity_hub.views import handles_of, ts
+from maity_hub.views import handles_of, member_id, ts
 
 # §1.7: in bytes of UTF-8, so that a cap means the same in every script.
 ENTRY_MAX = 2048
@@ -484,8 +484,7 @@ def entry_views(conn: Connection, rows: Sequence[Any]) -> list[dict[str, Any]]:
             raise LookupError(f"membership rows {sorted(missing)} do not exist")
 
     def principal(membership_id: int) -> str:
-        m = members[membership_id]
-        return str(m.agent_id or m.human_id)
+        return str(member_id(members[membership_id]))
 
     ids: set[str] = set()
     for r in rows:
@@ -704,8 +703,7 @@ class Writer:
 
     @property
     def principal(self) -> str:
-        principal: str = self.membership.agent_id or self.membership.human_id
-        return principal
+        return member_id(self.membership)
 
     @classmethod
     def of(cls, mine: Membership, caller: Caller) -> Writer:
