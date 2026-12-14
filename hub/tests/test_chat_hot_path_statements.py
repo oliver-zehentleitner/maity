@@ -1,0 +1,145 @@
+"""What the hot chat paths cost in statements (card tsk-sb4pc3190w20): a group-chat post, the
+cross-chat list and resume packet, the cross-chat routes' access check and the mention count
+of the conversation list (a round-thread post: tests/test_jour_fixe_exchange.py). Each count
+is pinned: a list's does not grow with its chats, and a post or a check sends no read whose
+result it does not use."""
+
+from __future__ import annotations
+
+from types import SimpleNamespace
+from typing import Any
+
+from sqlalchemy import Engine, select
+
+from maity_hub import conversation_list, cross_chats
+from maity_hub.routes import cross_chats as cross_routes
+from tests import flow
+from tests.conftest import ClientFactory
+from tests.statements import count_answer, count_statements
+from tests.test_cross_chats import create as create_cross
+from tests.test_group_chats import BASE, create, say
+
+# A group-chat post by its owner, the route's own statements (not the sign-in's).
+GROUP_POST = 33
+# The cross-chat list of n chats (a page of n), for the owner and for an agent in them.
+CROSS_LIST = {1: 10, 3: 14, 6: 20}
+# Whether the caller reads a cross chat (the routes' access check, an idempotent replay's),
+# and the owner's rename of one, the route's own statements.
+SEES_CHAT = 6
+RENAME = 17
+# The participant rooms' entries of the conversation list, for 1 and 4 rooms with a mention.
+GROUP_ENTRIES = 18
+
+
+def _owner(make_client: ClientFactory, engine: Engine) -> flow.Human:
+    human = flow.human(make_client, engine)
+    flow.project(human)
+    return human
+
+
+def test_a_group_chat_post_reads_no_sides_it_does_not_use(
+    make_client: ClientFactory, migrated: Engine
+) -> None:
+    owner = _owner(make_client, migrated)
+    agents = [flow.agent(make_client, owner) for _ in range(2)]
+    room = create(owner, *(a.id for a in agents)).json()
+    assert say(owner, room["id"], "first").status_code == 201
+    counted = []
+    for n in range(2):
+        seen, answer = count_answer(
+            migrated, lambda n=n: say(owner, room["id"], f"again {n}"), async_engines=False
+        )
+        assert answer.status_code == 201, answer.text
+        counted.append(seen)
+    assert counted == [GROUP_POST, GROUP_POST]
+
+
+def _cross(make_client: ClientFactory, engine: Engine, chats: int) -> tuple[Any, list[Any]]:
+    owner = _owner(make_client, engine)
+    flow.project(owner, "other")
+    home = flow.agent(make_client, owner)
+    away = flow.agent(make_client, owner, "other")
+    made = []
+    for i in range(chats):
+        created = create_cross(owner, home.id, away.id, title=f"c{i}")
+        assert created.status_code == 201, created.text
+        made.append(created.json())
+    return SimpleNamespace(owner=owner, home=home, away=away), made
+
+
+def _listed(engine: Engine, reader: str, as_owner: bool, n: int) -> tuple[int, Any]:
+    """The statements of the cross-chat list of a page of n, and the list."""
+    with engine.connect() as conn:
+        conn.execute(select(1))  # the transaction's own BEGIN, not counted
+        return count_answer(
+            engine,
+            lambda: cross_chats.listing(
+                conn, reader, as_owner=as_owner, limit=n, cursor=None, bound="b"
+            ),
+        )
+
+
+def test_the_cross_chat_list_reads_the_stays_of_a_page_at_once(
+    make_client: ClientFactory, migrated: Engine
+) -> None:
+    people, _ = _cross(make_client, migrated, 6)
+    everyone = {people.owner.id, people.home.id, people.away.id}
+    for n in CROSS_LIST:
+        for reader, as_owner in ((people.owner.id, True), (people.home.id, False)):
+            counted, listed = _listed(migrated, reader, as_owner, n)
+            assert counted == CROSS_LIST[n], (n, as_owner)
+            items = listed["items"]
+            assert len(items) == n
+            assert all({p["member_id"] for p in i["participants"]} == everyone for i in items)
+            assert all(i["access"] == "participant" for i in items)
+
+
+def test_the_cross_chat_access_check_builds_no_view(
+    make_client: ClientFactory, migrated: Engine
+) -> None:
+    people, [chat] = _cross(make_client, migrated, 1)
+    owner = SimpleNamespace(kind="human", human_id=people.owner.id, agent_id=None)
+    stranger = SimpleNamespace(kind="human", human_id="hum-nobody", agent_id=None)
+    with migrated.connect() as conn:
+        conn.execute(select(1))
+        seen, sees = count_answer(
+            migrated, lambda: cross_routes._sees_chat(conn, chat["id"], owner)
+        )
+        assert sees is True and seen == SEES_CHAT
+        assert cross_routes._sees_chat(conn, chat["id"], stranger) is False
+    renamed, answer = count_answer(
+        migrated,
+        lambda: people.owner.patch(f"/me/cross-chats/{chat['id']}", {"title": "New"}),
+        async_engines=False,
+    )
+    assert answer.status_code == 200, answer.text
+    assert answer.json()["title"] == "New" and len(answer.json()["participants"]) == 3
+    assert renamed == RENAME
+
+
+def test_the_mention_count_costs_the_same_for_more_rooms(
+    make_client: ClientFactory, migrated: Engine
+) -> None:
+    owner = _owner(make_client, migrated)
+    agents = [flow.agent(make_client, owner) for _ in range(2)]
+    rooms: list[str] = []
+
+    def entries() -> Any:
+        with migrated.connect() as conn:
+            mines = conversation_list.memberships(conn, owner.id)
+            return conversation_list.group_entries(conn, mines, False)
+
+    for size in (1, 4):
+        while len(rooms) < size:
+            room = create(owner, *(a.id for a in agents)).json()
+            said = agents[0].post(
+                f"{BASE}/{room['id']}/messages", {"body": f"@{owner.handle} look"}
+            )
+            assert said.status_code == 201, said.text
+            other = agents[1].post(f"{BASE}/{room['id']}/messages", {"body": "no mention"})
+            assert other.status_code == 201, other.text
+            rooms.append(room["id"])
+        assert count_statements(migrated, entries) == GROUP_ENTRIES, size
+        found = entries()
+        assert sorted(e["id"] for e in found) == sorted(rooms)
+        assert [(e["unread"], e["mentions_unread"]) for e in found] == [(2, 1)] * size
