@@ -178,7 +178,7 @@ def test_not_waiting_nudges_once_per_quiet_spell_and_restarts_nothing(world: Any
     drain(sup)
     assert backend.typed == [(NAME, supervisor.NUDGE_LINE)]
     assert supervisor.NUDGE_LINE == (  # the line the session sees, in full
-        "maity runner: you have not been listening for a while: no `maity wait` ran and nothing "
+        "maity-runner: you have not been listening for a while: no `maity wait` ran and nothing "
         "changed on this screen. Run `maity resume` if you lost track, then go back to your wait "
         "loop."
     )

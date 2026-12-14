@@ -127,7 +127,7 @@ REPLY_WITHIN_MINUTES = 10
 TYPED_TRIES, TYPED_PAUSE = 10, 0.2  # up to 2 s for the nudge's line to show in the pane
 NUDGE_CAP = 3  # nudges answered in a row without a `maity wait`: the next quiet spell ends it
 NUDGE_LINE = (
-    "maity runner: you have not been listening for a while: no `maity wait` ran and nothing "
+    "maity-runner: you have not been listening for a while: no `maity wait` ran and nothing "
     "changed on this screen. Run `maity resume` if you lost track, then go back to your wait "
     "loop."
 )
