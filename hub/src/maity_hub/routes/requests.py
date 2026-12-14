@@ -1035,9 +1035,9 @@ def _is_addressee(conn: Connection, mine: Membership, to: inbox.Addressee, membe
 
 def _locked(conn: Connection, mine: Membership) -> Membership:
     """The caller's membership with the project row and its own row as read under the
-    project lock, as `tasks._locked`: a role change takes the same lock, so a scope checked
-    on what this returns holds until the write commits (§2.3 "The expert"), and a demotion
-    or a removal that commits first is never overtaken (as #271 and #283)."""
+    project lock, as `tasks.locked_membership`: a role change takes the same lock, so a scope
+    checked on what this returns holds until the write commits (§2.3 "The expert"), and a
+    demotion or a removal that commits first is never overtaken (as #271 and #283)."""
     project = lock_project(conn, mine.project.id)
     row = conn.execute(
         select(t.membership).where(t.membership.c.id == mine.id, t.membership.c.active.is_(True))

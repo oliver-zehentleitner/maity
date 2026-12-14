@@ -909,8 +909,8 @@ def _check_no_cards_for_expert(conn: Connection, target: Any, role: Any) -> None
     it runs as substitute are settled first.
     Checked when the PATCH arrives and again when a deferred change is written, each time
     under the project lock that every writer of `claim_holder`/`assigned_to` holds when it
-    reads the receiver (`tasks._locked`, `cover`, `takeovers.transfer`): a claim in flight
-    either commits first and is seen here, or waits and reads the new role."""
+    reads the receiver (`tasks.locked_membership`, `cover`, `takeovers.transfer`): a claim in
+    flight either commits first and is seen here, or waits and reads the new role."""
     if role != "expert" or target.role == "expert":
         return
     lock_project(conn, target.project_id)
