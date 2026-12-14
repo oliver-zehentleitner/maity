@@ -3,9 +3,9 @@
 The scratch is `<workspaces>/.scratch/<project_id>/<placement id>` (workspace.scratch_of),
 made by the supervisor at a start; one in the former `<workspaces>/<project_id>/.scratch/` is
 still measured and removed. Nothing in it is kept as unsaved work: the runner removes
-it when the hub reads the placement as closed, and `maity runner gc` removes what no placement
+it when the hub reads the placement as closed, and `maity-runner gc` removes what no placement
 of the runner names. Neither its size nor its removal goes to the hub; the operator reads them
-with `maity runner status` and in `removed.jsonl` in the runner's state directory.
+with `maity-runner status` and in `removed.jsonl` in the runner's state directory.
 
 Everything here runs as the agents' user (AsUser): the scratch is theirs. Making, measuring
 and removing it opens every directory from the workspaces root down without following a link
