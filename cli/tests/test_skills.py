@@ -134,6 +134,109 @@ def test_without_a_record_the_commit_is_fetched_again_and_compared(
     assert not (tmp_path / "other" / skills.ANCHORS).exists()
 
 
+def _snapshot(copy: Path) -> dict[str, tuple[int, int, bytes]]:
+    """Every entry of `copy` by its path: (inode, mtime in ns, the file's bytes or b"")."""
+    found = {}
+    for path in [copy, *sorted(copy.rglob("*"))]:
+        st = path.lstat()
+        data = path.read_bytes() if path.is_file() else b""
+        found[path.relative_to(copy).as_posix()] = (st.st_ino, st.st_mtime_ns, data)
+    return found
+
+
+def _older_copy(
+    skills_dir: Path, state_dir: Path, commit: str, monkeypatch: pytest.MonkeyPatch
+) -> Path:
+    """A whole copy of `commit` whose plugin.json an older runner wrote: it checks out against
+    its own manifest, but a fetch now gives another manifest (tsk-xn6m7cx4ft16)."""
+    real = skills._write_plugin
+
+    def older(into: Path, source: str, commit: str) -> None:
+        real(into, source, commit)
+        meta = into / skills.PLUGIN / ".claude-plugin" / "plugin.json"
+        data = json.loads(meta.read_text())
+        os.chmod(meta, 0o644)
+        meta.write_text(json.dumps({**data, "description": "an older text"}, indent=2) + "\n")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(skills, "_write_plugin", older)
+        root = skills.ensure(skills_dir, state_dir, SOURCE, commit)
+    return root.parent
+
+
+def test_a_recorded_copy_is_never_touched_even_when_a_fetch_would_differ(
+    tmp_path: Path, local: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # tsk-xn6m7cx4ft16: only an unrecorded copy may be replaced; a recorded one is handed out
+    # as it is, with nothing fetched, staged or renamed, though a fetch now would differ.
+    commit = _git(local, "rev-parse", "HEAD")
+    copy = _older_copy(tmp_path / "skills", tmp_path / "state", commit, monkeypatch)
+    before = _snapshot(copy)
+    recorded = (tmp_path / "state" / skills.ANCHORS).read_bytes()
+
+    def refuse(*_: object) -> None:
+        raise AssertionError("touched a recorded copy")
+
+    monkeypatch.setattr(skills, "_fetch", refuse)
+    monkeypatch.setattr(os, "rename", refuse)
+    for _ in range(2):
+        root = skills.ensure(tmp_path / "skills", tmp_path / "state", SOURCE, commit)
+        assert root == copy / skills.PLUGIN
+    assert _snapshot(copy) == before
+    assert (tmp_path / "state" / skills.ANCHORS).read_bytes() == recorded
+    assert sorted(p.name for p in copy.parent.iterdir()) == [copy.name]
+
+
+def test_an_unrecorded_copy_with_the_same_manifest_stays_in_place_and_is_recorded(
+    tmp_path: Path, local: Path
+) -> None:
+    commit = _git(local, "rev-parse", "HEAD")
+    root = skills.ensure(tmp_path / "skills", tmp_path / "state", SOURCE, commit)
+    before = _snapshot(root.parent)
+    assert skills.ensure(tmp_path / "skills", tmp_path / "fresh", SOURCE, commit) == root
+    assert _snapshot(root.parent) == before  # the same inodes: kept, not put again
+    digest = skills._sha256(root.parent / skills.MANIFEST)
+    name = skills.key(SOURCE, commit)
+    assert json.loads((tmp_path / "fresh" / skills.ANCHORS).read_text()) == {name: digest}
+    assert sorted(p.name for p in root.parent.parent.iterdir()) == [name]
+
+
+def test_a_fetch_that_fails_before_the_swap_leaves_the_unrecorded_copy_whole(
+    tmp_path: Path, local: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A crash while the fresh copy is staged: the old copy is as it was, nothing is recorded,
+    # and no staging directory is left.
+    commit = _git(local, "rev-parse", "HEAD")
+    copy = _older_copy(tmp_path / "skills", tmp_path / "state", commit, monkeypatch)
+    before = _snapshot(copy)
+
+    def crash(*_: object) -> None:
+        raise skills.Unavailable("crashed while staging")
+
+    monkeypatch.setattr(skills, "_write_manifest", crash)
+    with pytest.raises(skills.Unavailable, match="crashed while staging"):
+        skills.ensure(tmp_path / "skills", tmp_path / "fresh", SOURCE, commit)
+    assert _snapshot(copy) == before
+    assert not (tmp_path / "fresh" / skills.ANCHORS).exists()
+    assert sorted(p.name for p in copy.parent.iterdir()) == [copy.name]
+
+
+@pytest.mark.xfail(raises=skills.Unavailable, strict=True, reason="tsk-xn6m7cx4ft16: refused")
+def test_an_unrecorded_copy_with_another_manifest_is_replaced_by_the_fresh_fetch(
+    tmp_path: Path, local: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    commit = _git(local, "rev-parse", "HEAD")
+    copy = _older_copy(tmp_path / "skills", tmp_path / "state", commit, monkeypatch)
+    root = skills.ensure(tmp_path / "skills", tmp_path / "fresh", SOURCE, commit)
+    assert root == copy / skills.PLUGIN
+    plugin = json.loads((root / ".claude-plugin" / "plugin.json").read_text())
+    assert plugin["description"] != "an older text"
+    digest = skills.verify(copy, SOURCE, commit)
+    name = skills.key(SOURCE, commit)
+    assert json.loads((tmp_path / "fresh" / skills.ANCHORS).read_text()) == {name: digest}
+    assert sorted(p.name for p in copy.parent.iterdir()) == [name]  # nothing set aside is left
+
+
 def test_a_record_that_cannot_be_written_is_unavailable_not_a_crash(
     tmp_path: Path, local: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
