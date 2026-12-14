@@ -17426,7 +17426,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     };
     const pnLast = (id) => { const m = pnStore[id][pnStore[id].length - 1]; return { seq: m.seq, from: m.from, body: m.body, sent_at: m.sent_at, redacted: false }; };
     const pnGet = win.Maity.api.get, pnGetAll = win.Maity.api.getAll, pnPost = win.Maity.api.post, pnRaw = win.Maity.api.postRaw, pnPrompt = win.prompt;
-    let pnFeed = [], pnFeedSeq = 990000, pnFail = null;
+    let pnFeed = [], pnFeedSeq = 990000, pnFail = null, pnUndelivered = false;
     const pnReads = [], pnPosts = [];
     win.Maity.api.get = (p, ...r) => {
       if (p.includes("/events?")) { const items = pnFeed; pnFeed = []; return Promise.resolve({ items, cursor: items.length ? items[items.length - 1].seq : pnFeedSeq, superseded: false }); }
@@ -17446,7 +17446,8 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       const id = Object.keys(pnPath).find((k) => p === pnPath[k]);
       if (id) {
         pnPosts.push([p, b]);
-        const m = Object.assign(pnMsg(id, pnStore[id][pnStore[id].length - 1].seq + 1), { from: "hum-maintainer", to: id === "agt-c" ? "agt-c" : id, body: b.body });
+        const m = Object.assign(pnMsg(id, pnStore[id][pnStore[id].length - 1].seq + 1), { from: "hum-maintainer", to: id === "agt-c" ? "agt-c" : id, body: b.body },
+          pnUndelivered ? { delivered_at: null } : {});
         pnStore[id].push(m);
         return Promise.resolve(Object.assign({}, m));
       }
@@ -17668,6 +17669,33 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       expect(drawn.length === 250 && drawn[0] === "201" && JSON.stringify(befores) === JSON.stringify(["451", "251", "451"]),
         "pane (" + kind + ", Chats): each refresh reads one page of what is shown, walking back, then from the newest again " + JSON.stringify([drawn.length, befores]));
       expect(removed450 && now450 === li450, "pane (" + kind + ", Chats): a removal elsewhere is put in place on the refresh");
+    }
+    // A direct chat on Chats checks its pending messages' delivery on each refresh, as the agent's next event does
+    // in the project's chat: one page (200) from just before the oldest pending message, its line updated once the
+    // hub says it was picked up, and no such read once nothing is pending.
+    {
+      pnReset("agt-c", 120);
+      await pnOpenChats("#/chats/maintainer/maity/agt-c");
+      pnUndelivered = true;
+      byId("chat-text").value = "pin delivery"; byId("chat-text").dispatch("input");
+      main.querySelector("section.chat-pane form.compose").dispatch("submit"); await pnSettle();
+      pnUndelivered = false;
+      const line = () => (pnLi(121) ? text(pnLi(121)) : "");
+      const check = pnPath["agt-c"] + "?after=120&limit=200";
+      const sent = line().includes("not picked up yet");
+      pnReads.length = 0;
+      await pnNudge();
+      const waiting = { line: line().includes("not picked up yet"), read: pnReads.includes(check) };
+      pnStore["agt-c"][120] = Object.assign({}, pnStore["agt-c"][120], { delivered_at: pnAt(122) });
+      pnReads.length = 0;
+      await pnNudge();
+      const reached = { line: line().includes("reached a session"), read: pnReads.includes(check) };
+      pnReads.length = 0;
+      await pnNudge();
+      const after = pnReads.filter((p) => /\?after=\d+&limit=200$/.test(p));
+      expect(sent && waiting.line && waiting.read && reached.line && reached.read && !after.length,
+        "pane (direct, Chats): a refresh checks a pending message's delivery, one page from before it, and none once nothing is pending "
+        + JSON.stringify([sent, waiting, reached, after]));
     }
     win.Maity.api.get = pnGet; win.Maity.api.getAll = pnGetAll; win.Maity.api.post = pnPost;
     await go("#/maintainer/maity/inbox");
