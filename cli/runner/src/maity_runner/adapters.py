@@ -123,12 +123,24 @@ GIT_WORKTREE_DENIED = ("git worktree", "git worktree *")
 # with `maity gh`, which runs outside the sandbox with the repository fixed by the runner
 # (cli/context/runner.md).
 GH_DENIED = ("gh", "gh *")
+# glab the same way, whatever forge the placement's repository is on: its login reaches every
+# project the account may, and `--repo`, a URL or `glab api` defeat any glob. On GitLab the API
+# is on the host git reaches, so a glab login is an API credential to whoever runs it there
+# (cli/context/runner.md). One agent can have repositories on several forges: both are denied.
+GLAB_DENIED = ("glab", "glab *")
 # Where a repository's grant has `pull_requests = true`.
 PULL_REQUEST_PROMPT = (
     " Open your pull request with `maity gh pr create --title <title> --body-file <file>` "
     "(a file in this clone), update its body with `maity gh pr edit <number> --body-file "
     "<file>`, read one with `maity gh pr view [<number>]` and list the open ones with "
     "`maity gh pr list`; `gh` itself does not run here."
+)
+# The same grant on a repository the runner's `[forges]` lists as GitLab: maity has no GitLab
+# commands yet (cli/context/runner.md), so the prompt names none and says what refuses.
+GITLAB_PROMPT = (
+    " This clone's repository is on GitLab: `maity gh` and `maity git push` work on GitHub "
+    "only and refuse here, maity has no GitLab merge request commands yet, and neither `gh` "
+    "nor `glab` runs here. Tell your lead which branch is ready for a merge request."
 )
 
 # `maity runner` is the operator's and the runner's; no agent runs it from its shell. Its
@@ -325,6 +337,9 @@ class Context:
     # reads its user's configuration from, so it must not lie under a hidden workspaces root
     # (root_blockers). None where it is not known; then it is not among what is checked.
     agents_home: Path | None = None
+    # The forge of the placement's repository by the runner's own `[forges]` (config.forge_of),
+    # written as the first line of each record for maity; never the hub's word.
+    forge: str = ghpr.GITHUB
 
 
 def skill_env(ctx: Context) -> dict[str, str]:
@@ -874,7 +889,8 @@ def claude_settings(ctx: Context) -> dict[str, Any]:
     # beside it and runs nothing from a venv the session could have reached (venvs.py).
     deny += [f"Edit(/{venv}/**)" for venv in ctx.venvs]
     deny += [f"Bash({rule})" for rule in
-             (*GIT_DENIED, *GIT_WORKTREE_DENIED, *GH_DENIED, *MAITY_RUNNER_DENIED)]  # fmt: skip
+             (*GIT_DENIED, *GIT_WORKTREE_DENIED, *GH_DENIED, *GLAB_DENIED,
+              *MAITY_RUNNER_DENIED)]  # fmt: skip
     # The same git escapes through `git -C <clone>` (the allow forms above), mirrored so a deny
     # wins over the `git -C <clone> <sub> *` allow: every git deny begins `git `, replaced here by
     # `git -C <clone> ` (tsk-66zyvc4xnhtv).
@@ -1060,63 +1076,67 @@ def codex_left_out(grant: config.RepositoryGrant) -> list[str]:
 
 
 def pull_requests_record(ctx: Context) -> str:
-    """The content of the runner's record `ghpr.PULL_REQUESTS`: the placement's repository
-    and the runner's PATH (its absolute entries) when the grant has pull requests, else
-    empty. Always empty for Codex (codex_left_out). `maity gh` looks gh up on that PATH at
-    each call, so a gh installed after the session started is found without a restart
-    (tsk-2k0jcaxfd0ja, point 15); the record, not the session's own PATH, says where."""
+    """The content of the runner's record `ghpr.PULL_REQUESTS`: the forge's kind
+    (`Context.forge`), the placement's repository and the runner's PATH (its absolute entries)
+    when the grant has pull requests, else empty. Always empty for Codex (codex_left_out).
+    `maity gh` looks gh up on that PATH at each call, so a gh installed after the session
+    started is found without a restart (tsk-2k0jcaxfd0ja, point 15); the record, not the
+    session's own PATH, says where."""
     if not ctx.grant.pull_requests or ctx.harness.id == "codex":
         return ""
     workspace = ctx.placement.get("workspace") or {}
     repository = config.normalise_repository(workspace.get("repository") or "")
     if not repository:
         return ""
-    return _with_path(repository)
+    return _with_path(ctx.forge, repository)
 
 
-def _with_path(repository: str) -> str:
-    """`repository` and the runner's PATH, a line each. Whole entries, in PATH's order, as
-    many as fit the size `maity gh` and `maity git push` read (ghpr.RECORD_MAX; review A2160
-    of #2125): the earlier ones are the ones that win."""
-    room = ghpr.RECORD_MAX - len(f"{repository}\n\n".encode())
+def _with_path(kind: str, repository: str) -> str:
+    """The forge's kind (`Context.forge`), `repository` and the runner's PATH, a line each.
+    Whole entries, in PATH's order, as many as fit the size `maity gh` and `maity git push`
+    read (ghpr.RECORD_MAX; review A2160 of #2125): the earlier ones are the ones that win."""
+    room = ghpr.RECORD_MAX - len(f"{kind}\n{repository}\n\n".encode())
     kept: list[str] = []
     for entry in (e for e in proc.search_path().split(os.pathsep) if e):
         if len(os.pathsep.join([*kept, entry]).encode()) > room:
             break
         kept.append(entry)
-    return f"{repository}\n{os.pathsep.join(kept)}\n"
+    return f"{kind}\n{repository}\n{os.pathsep.join(kept)}\n"
 
 
 def push_record(ctx: Context) -> str:
-    """The content of the runner's record `gitpush.PUSH`: the placement's repository and the
-    runner's PATH (`_with_path`, where `maity git push` looks gh up at each call), for Claude
-    Code, whose `maity` runs outside its sandbox; else empty, which also clears one a former
-    launch left. Codex's `maity` runs inside its sandbox, opencode and agy have none. Only a
-    plain `host/owner/name` (`gitpush.plain_repository`: no port, no `.` or `..` owner or
-    name): the push goes to `https://<host>/<owner>/<name>.git`."""
+    """The content of the runner's record `gitpush.PUSH`: the forge's kind, the placement's
+    repository and the runner's PATH (`_with_path`, where `maity git push` looks gh up at each
+    call), for Claude Code, whose `maity` runs outside its sandbox; else empty, which also
+    clears one a former launch left. Codex's `maity` runs inside its sandbox, opencode and agy
+    have none. Only a plain `host/owner/name` (`gitpush.plain_repository`: no port, no `.` or
+    `..` owner or name): the push goes to `https://<host>/<owner>/<name>.git`."""
     if ctx.harness.id != "claude-code":
         return ""
     workspace = ctx.placement.get("workspace") or {}
     repository = config.normalise_repository(workspace.get("repository") or "")
     if not gitpush.plain_repository(repository):
         return ""
-    return _with_path(repository)
+    return _with_path(ctx.forge, repository)
 
 
 def lead_record(ctx: Context) -> str:
-    """The content of the runner's record `ghpr.LEAD`: `lead` when the grant has `lead` and
-    the pull-request record is written (`pull_requests_record`: never for Codex), else empty,
-    which also clears one a former grant left. The member's role is the hub's, read by
-    `maity gh` at each call, not decided here."""
-    return "lead\n" if ctx.grant.lead and pull_requests_record(ctx) else ""
+    """The content of the runner's record `ghpr.LEAD`: the forge's kind and `lead` when the
+    grant has `lead` and the pull-request record is written (`pull_requests_record`: never for
+    Codex), else empty, which also clears one a former grant left. The member's role is the
+    hub's, read by `maity gh` at each call, not decided here."""
+    return f"{ctx.forge}\nlead\n" if ctx.grant.lead and pull_requests_record(ctx) else ""
 
 
 def _sandbox_prompt(ctx: Context) -> str:
     """What the start prompt adds. Claude Code's `dontAsk` allowlist is set for every placement
     (claude_settings), sandbox or not, so a claude-code session always gets the command-phrasing
     guidance; the git-config notice and the `maity`-alone hint are only about the sandbox (the
-    unwritable `.git/config`, the plaincall hook); with the grant's pull requests, `maity gh`."""
-    pulls = PULL_REQUEST_PROMPT if pull_requests_record(ctx) else ""
+    unwritable `.git/config`, the plaincall hook); with the grant's pull requests, `maity gh`, or
+    on a repository the runner lists as GitLab, what is not there yet (GITLAB_PROMPT)."""
+    pulls = ""
+    if pull_requests_record(ctx):
+        pulls = GITLAB_PROMPT if ctx.forge == ghpr.GITLAB else PULL_REQUEST_PROMPT
     is_claude = ctx.harness.id == "claude-code"
     command = CLAUDE_COMMAND_PROMPT if is_claude else ""
     if not writes_denied(ctx):
@@ -1425,7 +1445,7 @@ def opencode_config(ctx: Context) -> dict[str, Any]:
     # After the allows: the last match wins. The rules are meant to allow `maity` only as one
     # plain call, as the Claude Code hook has it (plaincall). Without a sandbox these rules are
     # not a boundary, see cli/context/runner.md.
-    for rule in (*GIT_DENIED, *GIT_WORKTREE_DENIED, *GH_DENIED, *MAITY_RUNNER_DENIED):
+    for rule in (*GIT_DENIED, *GIT_WORKTREE_DENIED, *GH_DENIED, *GLAB_DENIED, *MAITY_RUNNER_DENIED):
         bash.pop(rule, None)  # a grant's allow of the same pattern would keep its earlier place
         bash[rule] = "deny"
     bash.update({f"maity *{char}*": "deny" for char in MAITY_NOT_PLAIN})
@@ -1518,12 +1538,12 @@ AGY_MAITY_PROMPT = (
 # agy's sign-in, a file in its directory under the agents' home when there is no keyring. The
 # rest of `~/.gemini` stays readable to agy's own sandbox, which keeps its scratch there.
 AGY_LOGIN = Path(".gemini") / "antigravity-cli" / "antigravity-oauth-token"
-# What agy's command rules match by prefix: GIT_DENIED without its globs, gh, and the runner's
+# What agy's command rules match by prefix: GIT_DENIED without its globs, gh, glab, and the runner's
 # commands, `maity runner` and `maity-runner`, and the runner's module (`maity_runner`, by its
 # name and through `python3 -m`, which a prefix also matches for `maity_runner.cli`).
 AGY_DENIED_COMMANDS = (
-    "git -c", "git --config-env", "git --exec-path", "gh", "maity runner", "maity-runner",
-    "maity_runner", *RUNNER_MODULE_STARTS,
+    "git -c", "git --config-env", "git --exec-path", "gh", "glab", "maity runner",
+    "maity-runner", "maity_runner", *RUNNER_MODULE_STARTS,
 )  # fmt: skip
 
 

@@ -2874,3 +2874,66 @@ def test_the_lead_s_edit_is_unchanged(lead: dict[str, Any]) -> None:
     assert call is not None and call["argv"] == edit_patch("2045")
     assert json.loads(call["stdin"]) == {"title": "t", "body": "Text.\n"}
     assert merge_reads(lead) == [] and ROLE_READS == ["read"]
+
+
+# The forge kind (tsk-hbe2rrx3h2ja): the runner writes its `[forges]` kind as each record's first
+# line; a record without it is GitHub's, as a runner before the line wrote it.
+
+
+@pytest.mark.parametrize("kind_line", ["", "github\n"])
+def test_a_pull_requests_record_with_or_without_the_github_kind_line_is_granted(
+    placed: dict[str, Any], kind_line: str
+) -> None:
+    gh = Path(placed["gh"])
+    placed["record"].write_text(f"{kind_line}{REPOSITORY}\n{gh.parent}\n")
+    repository, found = ghpr.granted(placed["clone"])
+    assert repository == REPOSITORY
+    assert Path(found).name == gh.name
+
+
+def test_a_pull_requests_record_of_kind_gitlab_is_refused_before_gh_runs(
+    placed: dict[str, Any], capsys: pytest.CaptureFixture[str]
+) -> None:
+    placed["record"].write_text(f"gitlab\ngitlab.com/g/p\n{Path(placed['gh']).parent}\n")
+    err = refused(["gh", "pr", "list"], capsys)
+    assert "maity gh works on GitHub only" in err
+    assert "(gitlab.com/g/p) as gitlab" in err and "maity has no gitlab commands yet" in err
+    assert ran(placed) is None
+
+
+@pytest.mark.parametrize("content", ["github\n", "gitlab\n", "github\ngithub\n/bin\n"])
+def test_a_kind_line_without_a_record_after_it_is_refused(
+    placed: dict[str, Any], content: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    placed["record"].write_text(content)
+    err = refused(["gh", "pr", "list"], capsys)
+    assert "record" in err and ran(placed) is None
+
+
+def test_the_kind_line_is_read_only_as_one_of_the_kinds() -> None:
+    assert ghpr.record_kind([REPOSITORY, "/bin"]) == (ghpr.GITHUB, [REPOSITORY, "/bin"])
+    assert ghpr.record_kind(["lead"]) == (ghpr.GITHUB, ["lead"])
+    assert ghpr.record_kind(["gitlab", "lead"]) == (ghpr.GITLAB, ["lead"])
+    assert ghpr.record_kind(["GitHub", "x"]) == (ghpr.GITHUB, ["GitHub", "x"])  # not a kind
+    assert ghpr.record_kind([]) == (ghpr.GITHUB, [])
+
+
+@runs_gh
+def test_a_lead_record_with_the_github_kind_line_grants_the_lead_commands(
+    lead: dict[str, Any],
+) -> None:
+    state.write_file(lead["lead_record"], "github\nlead\n")
+    assert cli.main(["gh", "pr", "ready"]) == 0
+    call = ran(lead)
+    assert call is not None
+    assert call["argv"] == ["pr", "ready", f"--repo={REPOSITORY}", "--", BRANCH]
+
+
+@pytest.mark.parametrize("text", ["gitlab\nlead\n", "bitbucket\nlead\n", "github\nlead\nlead\n"])
+def test_a_lead_record_of_another_kind_or_shape_refuses_the_lead_commands(
+    lead: dict[str, Any], text: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    state.write_file(lead["lead_record"], text)
+    err = refused(["gh", "pr", "ready", "2045"], capsys)
+    assert "gh_lead" in err
+    assert ran(lead) is None and ROLE_READS == []

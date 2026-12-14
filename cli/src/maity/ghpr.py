@@ -91,7 +91,15 @@ LEAD = "gh_lead"
 LEAD_COMMANDS = frozenset({("pr", "merge"), ("pr", "edit"), ("pr", "ready"),
                            ("run", "list"), ("run", "view")})  # fmt: skip
 LEAD_ROLE = "manager"
-# The LEAD record's bytes as the runner's text write leaves them on this system.
+# The forge kind the runner writes as the first line of each of its records for maity
+# (PULL_REQUESTS, LEAD, `gitpush.PUSH`), from its own `[forges]` list, never the hub's word
+# (cli/context/runner.md). A record without the line, from a runner before it, is GitHub's: no
+# other first line of a record is one of these words (a repository has a `/`, LEAD is `lead`).
+GITHUB = "github"
+GITLAB = "gitlab"
+KINDS = (GITHUB, GITLAB)
+# The LEAD record's bytes as the runner's text write leaves them on this system: the kind
+# line (`KINDS`), then `lead`; a runner before the kind line wrote `lead` alone.
 LEAD_RECORD = ("lead" + os.linesep).encode("ascii")
 SHA = re.compile(r"[0-9a-f]{40}")  # a full commit id: a merge names exactly the head it read
 NUMBER = re.compile(r"[1-9][0-9]{0,9}")  # a pull request of this repository
@@ -273,6 +281,29 @@ def lead_or_why(
     return None
 
 
+def record_kind(lines: list[str]) -> tuple[str, list[str]]:
+    """The forge kind of a runner's record (`KINDS`) and its lines after the kind line; a record
+    without one, as a runner before the kind line wrote it, is GitHub's with every line."""
+    if lines and lines[0] in KINDS:
+        return lines[0], lines[1:]
+    return GITHUB, lines
+
+
+def github_only(lines: list[str], command: str, record: str) -> list[str]:
+    """A record's lines after its kind line (`record_kind`); Refused, naming the forge, when the
+    runner recorded the clone's repository as another forge's than GitHub's: `command` takes gh's
+    login and speaks gh's API, which a GitLab project has neither of."""
+    kind, rest = record_kind(lines)
+    if kind == GITHUB:
+        return rest
+    where = f" ({rest[0]})" if rest and REPOSITORY.fullmatch(rest[0]) else ""
+    raise Refused(
+        f"{command} works on GitHub only; the runner records this clone's repository{where} as "
+        f"{kind} (its {record} record): maity has no {kind} commands yet, and neither gh nor "
+        "glab runs here"
+    )
+
+
 def _record(root: Path, dot_git: int | None) -> bytes:
     """The runner's pull-request record (`clonecheck.runner_record`): in the runner's
     directory for the agent, never a file in the clone, which the agent can write."""
@@ -294,6 +325,7 @@ def granted(root: Path, dot_git: int | None = None) -> tuple[str, str]:
             "this clone's repository grants no pull requests: the runner's operator sets "
             "pull_requests = true in its repositories table"
         )
+    lines = github_only(lines, "maity gh", PULL_REQUESTS)
     if len(lines) != 2 or not REPOSITORY.fullmatch(lines[0]):
         raise Refused(f"the runner's record {PULL_REQUESTS} is not one it writes")
     return lines[0], find_gh(lines[1], root, dot_git)
@@ -419,9 +451,13 @@ def lead_granted(root: Path, dot_git: int | None = None) -> None:
             "lead = true (with pull_requests = true) in its repositories table"
         )
     # Exactly what the runner writes (`adapters.lead_record` through `state.write_file`, a text
-    # file, so its line end is this system's: `\r\n` on Windows, lotse#ajwe's run of #2054).
-    if content != LEAD_RECORD:
+    # file, so its line end is this system's: `\r\n` on Windows, lotse#ajwe's run of #2054):
+    # a kind line (`KINDS`) and `lead`, or `lead` alone from a runner before the kind line.
+    kinds = {(kind + os.linesep).encode("ascii") + LEAD_RECORD: kind for kind in KINDS}
+    kind = GITHUB if content == LEAD_RECORD else kinds.get(content)
+    if kind is None:
         raise Refused(f"the runner's record {LEAD} is not one it writes")
+    github_only([kind], "maity gh", LEAD)
 
 
 def placement_layout(where: Path) -> None:

@@ -9,6 +9,7 @@ hands every other command to the real git.
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import os
 import shlex
@@ -497,7 +498,7 @@ def test_the_runner_records_the_repository_and_its_path_for_claude_code(
     (ctx.clone / ".git").mkdir(parents=True)
     adapters.launch(ctx)
     record = (ctx.agent_dir / "git" / gitpush.PUSH).read_text()
-    assert record == f"{REPOSITORY}\n/opt/gh/bin{os.pathsep}/usr/bin\n"
+    assert record == f"github\n{REPOSITORY}\n/opt/gh/bin{os.pathsep}/usr/bin\n"
     assert not (ctx.clone / ".git" / "maity" / gitpush.PUSH).exists()
 
 
@@ -521,3 +522,48 @@ def test_a_former_push_record_is_cleared_at_the_next_start(tmp_path: Path) -> No
     (ctx.agent_dir / "git" / gitpush.PUSH).write_text("github.com/o/other\n/bin\n")
     adapters.launch(ctx)
     assert (ctx.agent_dir / "git" / gitpush.PUSH).read_text() == ""
+
+
+# The forge kind (tsk-hbe2rrx3h2ja): the runner writes its `[forges]` kind as the record's first
+# line; a record without it is GitHub's, as a runner before the line wrote it.
+
+
+@pytest.mark.parametrize("kind_line", ["", "github\n"])
+def test_a_push_record_with_or_without_the_github_kind_line_pushes(
+    placed: dict[str, Any], kind_line: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    placed["record"].write_text(f"{kind_line}{REPOSITORY}\n{Path(placed['gh']).parent}\n")
+    assert cli.main(["git", "push"]) == 0
+    (push,) = calls(placed, "push")
+    assert URL in push["argv"]
+    assert f"pushed {BRANCH} to {REPOSITORY}" in capsys.readouterr().out
+
+
+def test_a_push_record_of_kind_gitlab_is_refused_before_git_runs(
+    placed: dict[str, Any], capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The login `maity git push` uses is gh's; a repository the runner lists as GitLab's is
+    refused in words, not tried with gh's credential helper."""
+    placed["record"].write_text(f"gitlab\ngitlab.com/g/p\n{Path(placed['gh']).parent}\n")
+    err = refused(["git", "push"], capsys)
+    assert "maity git push works on GitHub only" in err
+    assert "(gitlab.com/g/p) as gitlab" in err
+    assert calls(placed, "push") == [] and calls(placed, "ls-remote") == []
+
+
+@pytest.mark.parametrize(
+    "content", ["github\n", "gitlab\n", "bitbucket\ngithub.com/o/n\n/bin\n", "github\ngithub\n"]
+)
+def test_a_push_record_with_a_kind_line_but_no_record_after_it_is_refused(
+    placed: dict[str, Any], content: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    placed["record"].write_text(content)
+    err = refused(["git", "push"], capsys)
+    assert "record" in err
+    assert calls(placed, "push") == []
+
+
+def test_the_runner_records_a_gitlab_repository_with_the_gitlab_kind(tmp_path: Path) -> None:
+    ctx = context(tmp_path, "claude-code", "https://gitlab.com/g/p")
+    ctx = dataclasses.replace(ctx, forge=ghpr.GITLAB)
+    assert adapters.push_record(ctx).splitlines()[:2] == ["gitlab", "gitlab.com/g/p"]

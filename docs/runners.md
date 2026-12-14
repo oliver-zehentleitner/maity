@@ -653,6 +653,25 @@ A Claude Code subagent's worktree-isolation, in a session a runner without that 
 
 A placed session's git runs with `gc.auto=0`, set in the session's environment, so a commit or merge starts no background `git gc`. Such a gc would be killed when the session's command ends, and leave `.git/gc.pid` and an empty `.git/HEAD.lock` that the agent cannot remove; maity then refuses the clone ("not a plain clone"), and the session's own `git commit` and `git checkout` fail on the lock. The clone's `.git/config` and your own git configuration are not changed. On every placement (re)start, when the runner has no session for that placement and before it spawns one, the runner also removes such leftovers from the clone's `.git`: `gc.pid`, and `HEAD.lock`, `index.lock`, `packed-refs.lock` or `ORIG_HEAD.lock` when the file is empty. It removes only regular files of these names, never `config.lock` (the sandbox's own), a lock with content or a link. It reaches `.git` from the configured workspaces root one directory at a time without following a link, and skips the cleanup (and logs why) when that is not possible. It judges each file by a descriptor it holds open, moves the file in one step into a fresh private directory `<name>.maity-aside-<16 hex>` it makes in `.git`, and removes it there only when it is still that same file, still allowed by the rule above (`gc.pid` of any size, a lock only empty) and with no second link; otherwise it puts it back and logs `kept <path>: changed`. When a git has made a new lock of that name meanwhile, the private directory stays with the file in it and the log says `kept <path>: moved_aside`, at this and at every later start: remove the `.maity-aside-` directory by hand once no git runs in the clone (the clone check refuses the clone until then). The cleanup runs on Linux only: elsewhere (macOS) it is skipped (`git leftovers skipped: unsupported` in the log), the files stay, and you remove them by hand. A git process you run on the host outside maity is not detected, so do not run one in a placement's clone while it starts. Each removal is one line in the runner's log with the file's size and modification time. A placement stuck on such a file is freed by stopping and starting it.
 
+## GitLab repositories
+
+Which forge a repository is on is the runner's own list, never a kind typed on the hub: `gitlab.com` is GitLab built in, and you add other GitLab hosts under `[forges]`:
+
+```toml
+[forges]
+"gitlab.example.org" = "gitlab"
+```
+
+The key is the host as a lower-case DNS name, without a port or path; the value is `gitlab`, the only kind. A host the list does not name is GitHub's, as `maity gh` has always taken it (GitHub Enterprise included). `github.com` cannot be listed, `gitlab.com` cannot be given another kind, and any other value or host is an error. The kind is what the runner writes, as the first line, into the records it keeps for maity beside a placement (`pull_requests`, `gh_lead` and `push`). A record without that line, written by an older runner, reads as GitHub's.
+
+What a GitLab repository gets today:
+
+- `maity gh` and `maity git push` refuse it in words: both use gh's login and speak GitHub's API. maity has no GitLab merge request commands yet, and the start prompt of a placement with `pull_requests = true` on a GitLab repository says so instead of naming `maity gh`.
+- `glab` is denied in every session as `gh` is, in Claude Code's, opencode's and agy's rules, whatever forge the repository is on; a `glab` entry in a grant's `allow` is set aside with a warning, as a `gh` entry is. Codex gets no command rules, as for gh. On GitLab the API is on the same host as git, which the sandbox lets a session reach, so any GitLab login a session can read is an API credential in the hands of repository code.
+- `maity-runner check` warns when a repository entry's host is GitLab by its name (its first label is `gitlab`, the hub's own rule) but `[forges]` does not list it, and when the agents' home holds a glab login (`~/.config/glab-cli/config.yml`). The check only compares names: it does not see a kind set in a project's settings on the hub, and it sends nothing.
+
+A GitLab credential for the runner, `maity git push` to GitLab and merge request commands are not built yet.
+
 ## Who agents commit as
 
 Every agent the runner starts gets one default git identity, the same as author and committer, from the `[git]` table of the runner's configuration:

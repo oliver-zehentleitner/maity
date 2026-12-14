@@ -195,6 +195,23 @@ with `<` or `>` or spaces at either end, and an address without exactly
 one `@` or with spaces, are refused too, since git would change or
 refuse them.
 
+Which forge a repository is on is this file's to say, never the hub's:
+`gitlab.com` is GitLab built in, and other GitLab hosts are listed in
+`[forges]`, a lower-case host without a port each, with the kind
+`gitlab`:
+
+```toml
+[forges]
+"gitlab.example.org" = "gitlab"
+```
+
+Every host not listed is GitHub's. `github.com` cannot be listed and
+`gitlab.com` cannot be given another kind. The runner writes the kind
+into its records for maity; `maity gh` and `maity git push` refuse a
+GitLab repository, and `check` warns about a host that is GitLab by its
+name but not listed, and about a glab login in the agents' home
+([`docs/runners.md`](https://github.com/oliver-zehentleitner/maity/blob/main/docs/runners.md#gitlab-repositories)).
+
 For agents that open their pull requests themselves, set `pull_requests`:
 
 ```toml
@@ -682,6 +699,8 @@ own `.claude/worktrees/`. What you configure for git in a placement:
   `.git/info/`, `.git/objects/info/alternates` or `.git/maity`; under
   Codex's, `.git/hooks` and `.git/config` are read-only.
 - **`[git]`**: who the sessions commit as (above).
+- **`[forges]`**: which hosts are GitLab (above); `gh` and `glab` are
+  denied in Claude Code's, opencode's and agy's rules whatever the forge.
 
 Claude Code's sandbox leaves empty placeholders in a clone it ran in, to
 guard the paths it protects. In `.git` these are the files

@@ -18,7 +18,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from maity import repourl
+from maity import forgeurl, ghpr, repourl
 from maity.hub import HubError, hub_base
 
 # A project as the hub names it (§6.25): the namespace owner's handle and the slug.
@@ -50,6 +50,15 @@ PYTHON_TOOLS_DIR = re.compile(rf"{_TOOLS_PART}(?:/{_TOOLS_PART}){{0,3}}")
 # configuration, which in the `single` layout is the operator's (cli/context/runner.md).
 DEFAULT_GIT_NAME = "Maity agent"
 DEFAULT_GIT_EMAIL = "maity-agent@invalid"
+# Which forge a repository's host is (`[forges]`, cli/context/runner.md): the runner's own list
+# decides, never a kind the hub or a member names. gitlab.com is GitLab built in; every host the
+# list does not name is GitHub's, as `maity gh` has always taken it (GitHub Enterprise included).
+# The kind is what the runner writes as the first line of its records for maity (ghpr.KINDS).
+FORGE_KINDS = (ghpr.GITLAB,)
+BUILTIN_FORGES = (("gitlab.com", ghpr.GITLAB),)
+# The forges' own command-line tools, which no session runs (adapters.GH_DENIED, GLAB_DENIED): a
+# grant's `allow` entry for one is left out and named by `check`.
+FORGE_CLIS = ("gh", "glab")
 
 HARNESSES = (
     "claude-code", "codex", "opencode", "antigravity", "pi", "hermes", "kimi", "cline", "omp",
@@ -188,8 +197,8 @@ class RepositoryGrant:
     # A placed lead (role `manager`, read from the hub per call) also merges, edits, readies
     # and reads CI through `maity gh`; only together with `pull_requests` (cli/context/runner.md).
     lead: bool = False
-    # `allow` entries for gh, which no session runs any more: left out of `allow`, named by
-    # `maity-runner check`, never a reason to stop the runner or its other placements.
+    # `allow` entries for gh or glab (FORGE_CLIS), which no session runs: left out of `allow`,
+    # named by `maity-runner check`, never a reason to stop the runner or its other placements.
     refused: tuple[str, ...] = ()
     # Directories of the clone (PYTHON_TOOLS_DIR) whose `<name>.py` scripts a sandboxed Claude
     # Code session may run as `python3 <dir>/<name>.py …` from the clone's root, held to that
@@ -228,6 +237,8 @@ class Config:
     # The dev venvs the runner builds for its coders' clones (`clone_venvs`, venvs.py): beside
     # state_dir too, a session reads its own and writes nothing there.
     venvs_dir: Path = Path(DEFAULT_VENVS_DIR).expanduser()
+    # `[forges]` with the built-in entries, `(host, kind)` sorted by host (`forge_of`).
+    forges: tuple[tuple[str, str], ...] = BUILTIN_FORGES
 
     def as_user(self) -> AsUser:
         """Who runs the agents' commands on this machine (Local.as_user); the runner's own user
@@ -612,7 +623,7 @@ def parse(raw: dict[str, Any], path: Path) -> Config:
             if table is None:
                 continue
             allow = tuple(table.get("allow", list, [], check=_commands))
-            gh = tuple(rule for rule in allow if _program_name(rule.split(" ")[0]) == "gh")
+            gh = tuple(rule for rule in allow if _program_name(rule.split(" ")[0]) in FORGE_CLIS)
             grants[normalise_repository(name)] = RepositoryGrant(
                 allow=tuple(rule for rule in allow if rule not in gh),
                 network=tuple(table.get("network", list, [], check=_strings())),
@@ -635,6 +646,8 @@ def parse(raw: dict[str, Any], path: Path) -> Config:
             configured=True,
         )
         git_in.done()
+
+    forges = _forges(root.table("forges"), problems)
 
     maity_update = "never"
     maity_in = root.table("maity")
@@ -660,8 +673,54 @@ def parse(raw: dict[str, Any], path: Path) -> Config:
     if problems:
         raise ConfigError(problems)
     return Config(
-        path, hub_url, state_dir, limits, kind, local, harnesses, grants, ssh, git, maity_update
+        path,
+        hub_url,
+        state_dir,
+        limits,
+        kind,
+        local,
+        harnesses,
+        grants,
+        ssh,
+        git,
+        maity_update,
+        forges=forges,
     )
+
+
+def _forges(table: _Reader | None, problems: list[str]) -> tuple[tuple[str, str], ...]:
+    """`[forges]`: `"<host>" = "gitlab"` per host, a lower-case DNS name without a port, never
+    github.com, beside the built-in gitlab.com, which no entry turns into another kind. Only
+    `gitlab` is a kind: every unlisted host is GitHub's already, so a `github` entry would say
+    nothing (cli/context/runner.md)."""
+    found = dict(BUILTIN_FORGES)
+    if table is None:
+        return tuple(sorted(found.items()))
+    for host in list(table.data):
+        kind = table.get(host, str, check=_one_of(*FORGE_KINDS))
+        if kind is None:
+            continue
+        if host != host.lower() or not forgeurl.dns_host(host):
+            problems.append(
+                f"forges.{host}: not a host name in lower case (DNS labels, no port or path)"
+            )
+        elif host == "github.com":
+            problems.append("forges.github.com: github.com is GitHub's and is never listed")
+        elif found.get(host, kind) != kind:
+            problems.append(f"forges.{host}: {host} is {found[host]} built in")
+        else:
+            found[host] = kind
+    table.done()
+    return tuple(sorted(found.items()))
+
+
+def forge_of(forges: tuple[tuple[str, str], ...], repository: str) -> str:
+    """The kind of `repository`'s forge (any form `normalise_repository` reads) by the runner's
+    own list (`Config.forges`): the listed kind for its host, port or not, else `github`. Never
+    from the hub, the placement or the clone (cli/context/runner.md)."""
+    repo = repourl.parse(repository)
+    host = repo.host if repo is not None else ""
+    return next((kind for listed, kind in forges if listed == host), ghpr.GITHUB)
 
 
 _RESTART = Restart()
