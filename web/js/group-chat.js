@@ -437,8 +437,9 @@ window.Maity = window.Maity || {};
       // the hub resolves it (§8.6). Read from the view each time: someone added in place is reachable at once.
       hintMention = () => {
         const handles = new Set(view.participants.map((p) => p.handle));
-        // @all is no handle here: it mentions everyone in the chat (§8.6), never a name to check.
-        const outside = parts.mentionsIn(text.value).filter((x) => !x.owner && x.handle !== "all" && !handles.has(x.handle)).map((x) => x.handle);
+        // Read with the group words on, as the hub reads a group chat (routes/events.py, resolve(groups=True)):
+        // @all is no handle here, it mentions everyone in the chat (§8.6); the other group words stay text.
+        const outside = parts.mentionsIn(text.value, true).filter((x) => !x.owner && !x.group && !handles.has(x.handle)).map((x) => x.handle);
         clear(hint);
         hint.hidden = !outside.length;
         if (outside.length) append(hint, M.t("group.compose.outside", { handle: outside[0] }));

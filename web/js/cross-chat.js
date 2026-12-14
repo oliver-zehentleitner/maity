@@ -391,7 +391,8 @@ window.Maity = window.Maity || {};
       text = h("textarea", { id: "chat-text", rows: "3", placeholder: M.t("group.compose.placeholder") });
       text.value = parts.drafts.get(key) || "";
       const hint = h("p", { class: "hint mention-hint", "aria-live": "polite", hidden: true });
-      // A short @handle only: a global name (@owner/agent) is not checked here, the hub resolves it.
+      // A short @handle only: a global name (@owner/agent) is not checked here, the hub resolves it. The group
+      // words are off, as the hub reads a cross chat (cross_chats.py, candidates): @all stays text, no hint.
       hintMention = () => {
         const handles = new Set(view.participants.map((p) => p.handle));
         const outside = parts.mentionsIn(text.value).filter((x) => !x.owner && !handles.has(x.handle)).map((x) => x.handle);

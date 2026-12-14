@@ -630,11 +630,17 @@ window.Maity = window.Maity || {};
   // The mentions of a text outside code, read as the hub reads them (§8.6, mentions.py `candidates`):
   // @handle or the global @owner/handle, each run the whole [a-z0-9-] run, never part of it, a
   // trailing - not the handle's; an instance's #id right after it when no letter, digit or _
-  // follows the id; a letter, digit or _ right after the mention makes it none. Each as
-  // { text, owner, handle, instance }, `text` as written without its @. The one reader of the
-  // chats' hints: a direct chat's takes the first, a group or cross chat's the short ones
-  // (tsk-vtgb0dxefkrn); it moves to js/mentions.js with the code ranges (the card's #46).
-  function mentionsIn(value) {
+  // follows the id; a letter, digit or _ right after the mention makes it none. A group word
+  // (@all, @here, @everyone, @owner) or a selector (@role:…, @trust:…) is none either, as the
+  // hub's GROUP_WORDS have it, except with `groups` a bare @all, which comes as { group: "all" }:
+  // the hub reads a project group chat with groups on (routes/events.py, resolve(groups=True)),
+  // a project message, which a direct chat's hint offers, and a cross chat with them off
+  // (routes/events.py resolve, cross_chats.py candidates). Each as { text, owner, handle,
+  // instance, group }, `text` as written without its @. The one reader of the chats' hints: a
+  // direct chat's takes the first, a group or cross chat's the short ones (tsk-vtgb0dxefkrn);
+  // it moves to js/mentions.js with the code ranges (the card's #46).
+  const GROUP_WORDS = ["all", "here", "everyone", "owner"];
+  function mentionsIn(value, groups = false) {
     const s = withoutCode(value);
     const word = /[A-Za-z0-9_]/;
     const found = [];
@@ -653,7 +659,12 @@ window.Maity = window.Maity || {};
         end += suffix[0].length;
       }
       if (word.test(s[end] || "")) continue;
-      found.push({ text: (owner ? owner + "/" : "") + handle + (instance ? "#" + instance : ""), owner, handle, instance });
+      let group = null;
+      if (!owner && (GROUP_WORDS.includes(handle) || ((handle === "role" || handle === "trust") && s[end] === ":"))) {
+        if (!(groups && handle === "all" && !instance)) continue;
+        group = "all";
+      }
+      found.push({ text: (owner ? owner + "/" : "") + handle + (instance ? "#" + instance : ""), owner, handle, instance, group });
     }
     return found;
   }

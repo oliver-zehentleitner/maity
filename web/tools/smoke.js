@@ -17457,6 +17457,9 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   // @all mentions everyone in the chat (§8.6): no handle to check.
   byId("chat-text").value = "@all go ahead"; byId("chat-text").dispatch("input");
   expect(main.querySelector(".group-chat .mention-hint").hidden, "group chat: @all gives no hint");
+  // The other group words and the selectors stay text in a group chat (routes/events.py, resolve(groups=True)): no handle to check.
+  byId("chat-text").value = "@here and @role:lead go ahead"; byId("chat-text").dispatch("input");
+  expect(main.querySelector(".group-chat .mention-hint").hidden, "group chat: @here and @role:… give no hint, as the hub reads them as text");
   byId("chat-text").value = "@agent-a go ahead"; byId("chat-text").dispatch("input");
   expect(main.querySelector(".group-chat .mention-hint").hidden, "group chat: a mention of a participant gives no hint");
   main.querySelector(".group-chat form.compose").dispatch("submit"); for (let k = 0; k < 4; k++) await tick();
