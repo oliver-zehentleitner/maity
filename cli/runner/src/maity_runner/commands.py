@@ -1392,9 +1392,8 @@ def _check_host(report: Report, cfg: config.Config, target: targets.Target) -> N
         return
     report.ok(f"{name}: reached, host key known")
     tools = ("tmux", "git", "maity")
-    found = as_user.run(["sh", "-c", targets.WHICH, "sh", *tools],
-                        env={"PATH": target.agent_path})  # fmt: skip
-    paths = dict(line.split("\t", 1) for line in found.stdout.splitlines() if "\t" in line)
+    # A connection lost mid-lookup keeps the rows that arrived; the rest are named missing.
+    paths = capabilities.which_paths(as_user, tools, target.agent_path, partial=True)
     for tool in tools:
         if paths.get(tool):
             report.ok(f"{name}: {tool} found on agent_path")

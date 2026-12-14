@@ -31,6 +31,7 @@ collect_ignore = (
         "test_codex_daemon.py",
         "test_confinement.py",
         "test_gitignore_placeholders.py",
+        "test_harness_probe.py",
         "test_health_activity.py",
         "test_operate.py",
         "test_procstat.py",

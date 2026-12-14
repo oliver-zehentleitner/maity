@@ -10486,3 +10486,58 @@ The empty user goes to the runner's own user because that is what
   a supervisor.
 - Keeping the `is_dir()` guard: it repeated what `load_state` does, and
   read a dangling link as absence where `load_state` refuses links.
+
+## The local target and an ssh host probe a harness with one reader; how each runs it stays its own
+
+**Id:** 146f5021-4f21-47f9-b80c-9b8c657ae1dd
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-hk9fhc23955d (the harness probe written once for local hosts and once for ssh hosts); pins in `cli/tests/test_harness_probe.py` taken on the code before the change
+**Revisit when:** an ssh host's probe should catch a timeout or cache the Codex trial as the local one does, or `which` should ask an ssh host instead of the runner's machine
+
+One copy each, in `capabilities`, serves both host kinds: `WHICH` and
+`which_paths` find the binaries (the ssh probe, `pin_maity`, the host
+check and `which` as the agents' user), `version_of` runs and reads
+`--version`, `codex_starts` is Codex's sandbox trial, `sandbox_switch`
+says which harness has a sandbox and how it is found available, and
+`sandbox_state` turns that and the version into on and held (local
+target, keeper, ssh probe). An ssh host's Claude Code tools are
+`LINUX_SANDBOX_TOOLS`, whatever the runner's platform. What differed
+between the copies is kept, each at its call site:
+
+- here as the runner's own user, `--version` and the trial run through
+  `proc.run` from the runner's home with the runner's environment
+  (`FROM_HOME`); as the agents' user and on a host, with `PATH` set to
+  the agents' PATH, except the agents' user's Codex trial, which gets no
+  PATH (its binary is absolute);
+- `--version` waits 10 s here and 15 s on a host; the trial 30 s on both;
+- here a timeout or a missing program is `version_failed`, and a trial
+  that fails to run is off; on a host neither is caught, so a timeout
+  leaves `Target.connect` as before;
+- the trial is cached per binary and user here, tried at every probe on
+  a host; here a managed Codex is tried, and `codex` is the binary when
+  none is configured;
+- `which` as the runner's own user is Python's `shutil.which`; it still
+  answers that way for an ssh host, which has no agents' user (looked up
+  on the runner's machine, not the host).
+
+`which` as the agents' user now sends the `WHICH` template for one name.
+It answers as before: found when the line names a path, not found when
+sudo refuses (no line) or exits with 255. Only a non-zero exit whose
+output still holds a line with a path would now count as found.
+
+**Reason:** the version reading, the lookup's parsing and the sandbox
+rules had drifted apart once already (the ssh copy had its own tools and
+switch); one copy keeps what is advertised the same on both host kinds.
+The differences in running the commands are each the behaviour of a
+host kind, and folding them would change what one of them advertises or
+when it fails, which this change was not to do.
+
+**Rejected alternatives:**
+- One `probe(runner, harnesses, agent_path)` for both: the local probe
+  also takes managed tools, finds a binary with `shutil.which`, catches
+  timeouts and caches the trial; one function would need a flag for each.
+- Catching an ssh host's timeout as the local probe does: it would turn
+  a hanging host's harness into `version_failed` instead of an error the
+  caller sees, a change in behaviour left for its own decision.

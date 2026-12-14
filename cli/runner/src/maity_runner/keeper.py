@@ -178,8 +178,7 @@ class Keeper:
         tools_ok = capabilities.sandbox_available(
             harness, self.agent_path, self.as_user, self.cfg.tools_dir
         )
-        on = tools_ok and capabilities.sandbox_version_ok(harness.id, found.version)
-        held = capabilities.sandbox_held(harness.id, tools_ok, found.version)
+        on, held = capabilities.sandbox_state(harness.id, tools_ok, found.version)
         with self.guard:
             changed = self.probes.get(harness.id) != found or self.sandbox.get(harness.id) != on
             self.probes[harness.id] = found
