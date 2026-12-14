@@ -98,7 +98,7 @@ it inherits, which is why the list lives on the directory.
 **Type:** decision
 **Status:** active
 **Evidence:** inferred
-**Source:** card tsk-dv24gngs9qaa, PRs #1089 and #1097, their reviews and the lead's ruling on stdin; the Windows 11 machine test (tsk-mfsxyznpfzrj), fixed on card tsk-yetyn5sctbdc; `cli/src/maity/cli.py` `_utf8_streams`, `_stdin_text`, `_read_text_file`
+**Source:** card tsk-dv24gngs9qaa, PRs #1089 and #1097, their reviews and the lead's ruling on stdin; the Windows 11 machine test (tsk-mfsxyznpfzrj), fixed on card tsk-yetyn5sctbdc; `cli/src/maity/exitmap.py` `utf8_streams` (in `cli.py` as `_utf8_streams` until tsk-j7f8dfd7ehfw), `_stdin_text`, `_read_text_file`
 **Revisit when:** the oldest supported Python has UTF-8 mode on by default (PEP 686, 3.15)
 
 On Windows `main` sets stdin, stdout and stderr to UTF-8 before anything is read
@@ -132,7 +132,7 @@ is worse than a refusal, because nobody sees it until a human reads the message.
   would have to know.
 - `backslashreplace` on stdin: never stops, but sends `Gr\xfc\xdfe` to the hub.
 - Reading files as `utf-8-sig`: drops the mark from files only. Stdin would
-  need the stream reconfigured, which `_utf8_streams` does on Windows alone,
+  need the stream reconfigured, which `utf8_streams` does on Windows alone,
   so one `removeprefix` in both readers is the one rule for every platform.
 
 ## Another user's file is refused without a fix command, with the way out and who else reaches it
