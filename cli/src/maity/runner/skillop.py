@@ -39,6 +39,7 @@ import os
 import re
 import secrets
 import stat
+import sys
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -62,6 +63,8 @@ STAGING = ".put-"
 FOLDER = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_CLOEXEC", 0)
 NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
 _FILE = os.O_RDONLY | NOFOLLOW | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_CLOEXEC", 0)
+# Windows has no fwalk, fchmod or getuid; `supported` is False there, so nothing below is run.
+_POSIX_ONLY = "the skill's copies need a POSIX system"
 
 
 class Mismatch(Exception):
@@ -83,22 +86,6 @@ def agent_copy(home: Path, key: str) -> Path:
 
 
 # --- checking a copy ----------------------------------------------------------------------------
-
-
-def verify_path(
-    copy: Path, source: str, commit: str, max_files: int = MAX_FILES, max_bytes: int = MAX_BYTES,
-    manifest_max: int = MANIFEST_MAX,
-) -> str:  # fmt: skip
-    """`verify` on the copy at `copy`, the directory itself opened without following a link;
-    the manifest's SHA-256."""
-    try:
-        fd = os.open(copy, FOLDER | NOFOLLOW)
-    except OSError:
-        raise Mismatch(f"{copy} in the skill's copy is not a plain directory") from None
-    try:
-        return verify(fd, copy, source, commit, max_files, max_bytes, manifest_max)
-    finally:
-        os.close(fd)
 
 
 def verify(
@@ -131,6 +118,8 @@ def verify(
         raise Mismatch(f"a directory in the skill's copy at {copy} cannot be read") from None
 
     try:
+        if sys.platform == "win32":  # no fwalk: never reached there (supported, skills._AT)
+            raise Mismatch(f"the skill's copy at {copy} cannot be walked on this system")
         walk = os.fwalk(".", dir_fd=plugin_fd, follow_symlinks=False, onerror=unreadable)
         for top, dirs, names, top_fd in walk:
             where = PurePosixPath(PLUGIN, top)
@@ -207,13 +196,14 @@ def _read_at(fd: int | None, name: str, limit: int, path: Path, max_bytes: int) 
 # --- the payload the runner sends ---------------------------------------------------------------
 
 
-def payload(copy: Path, key: str) -> str:
+def payload(copy: Path, key: str, parent: int | None = None) -> str:
     """The runner's checked copy at `copy` as one JSON document for `put`: the key, the manifest
     and every file it names, as base64. Read from descriptors without following a link, as
     `verify` reads them; the caller checked the copy just before. Mismatch for a copy that
-    changed since into something that is no copy (the review of #2089)."""
+    changed since into something that is no copy (the review of #2089). With `parent`, the
+    copy is `copy.name` in that open directory (skills.payload), not reached by its path."""
     try:
-        fd = os.open(copy, FOLDER | NOFOLLOW)
+        fd = os.open(copy if parent is None else copy.name, FOLDER | NOFOLLOW, dir_fd=parent)
     except OSError:
         raise Mismatch(f"{copy} in the skill's copy is not a plain directory") from None
     try:
@@ -409,6 +399,8 @@ def _write_into(root_fd: int, parts: Sequence[str], data: bytes) -> None:
 
 
 def _write_file(dir_fd: int, name: str, data: bytes) -> None:
+    if sys.platform == "win32":  # no fchmod; never reached there (supported, skills._AT)
+        raise OSError(_POSIX_ONLY)
     flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | NOFOLLOW | getattr(os, "O_CLOEXEC", 0)
     fd = os.open(name, flags, 0o644, dir_fd=dir_fd)
     with os.fdopen(fd, "wb") as out:
@@ -446,6 +438,8 @@ def _remove_tree(parent: int, name: str) -> None:
     if not stat.S_ISDIR(found.st_mode):
         os.unlink(name, dir_fd=parent)
         return
+    if sys.platform == "win32":  # no getuid; never reached there (supported, skills._AT)
+        raise OSError(_POSIX_ONLY)
     # Only directories of the user the op runs as (the agents') are widened and removed: one
     # another user holds is left, as scratchop leaves it.
     scratchop._remove_in(parent, name, os.getuid())
@@ -571,6 +565,8 @@ def _open_up(fd: int) -> None:
     (`_unreadable`), for `put` and `_stage_and_replace` alike."""
     # Through each directory's own descriptor: chmod by name would need follow_symlinks=False,
     # which chmod does not support on Linux (the review of #2089).
+    if sys.platform == "win32":  # no fwalk, no fchmod; never reached there
+        raise OSError(_POSIX_ONLY)
     for _top, _dirs, _names, top_fd in os.fwalk(
         ".", dir_fd=fd, follow_symlinks=False, onerror=_unreadable
     ):
@@ -584,6 +580,8 @@ def _verify_staged(fd: int, wanted: Mapping[tuple[str, ...], bytes]) -> None:
     expected = {parts: hashlib.sha256(data).hexdigest() for parts, data in wanted.items()}
     needed = {p for parts in wanted for p in PurePosixPath(*parts).parents} - {PurePosixPath(".")}
     found: dict[tuple[str, ...], str] = {}
+    if sys.platform == "win32":  # no fwalk; never reached there
+        raise OSError(_POSIX_ONLY)
     try:
         walk = os.fwalk(".", dir_fd=fd, follow_symlinks=False, onerror=_unreadable)
         for top, dirs, names, top_fd in walk:
@@ -633,8 +631,6 @@ def main(argv: Sequence[str] | None = None) -> int:
     or `remove --home HOME [KEEP...]`, the runner's document on stdin for `put` and `codex`: one
     JSON line on stdout, LINK for a link on the way, 1 for a failure, 2 for a usage error (what
     a host `maity` without these ops answers too)."""
-    import sys
-
     args = list(sys.argv[1:] if argv is None else argv)
     call: Callable[[], dict[str, object]]
     document: object = None

@@ -7874,9 +7874,9 @@ removes them on the runner hosts.
 **Type:** decision
 **Status:** active
 **Evidence:** confirmed
-**Source:** card tsk-xn6m7cx4ft16 (found in tsk-p955hzehqdkk) and the lead's order for it: the pins first on the unchanged code, then the fix, an atomic replace with a crash and a Windows fallback, and the lead's question whether a running session can hold an unrecorded copy (answered yes; such a copy is not replaced); the two reviews of PR 2669 and the lead's fix order on them (retain before any rename, the skills directory through a descriptor, adopted sessions with an unknown copy, the commit checked); `cli/runner/src/maity_runner/skills.py` (`ensure`, `_holder`, `_put`, `_swap`, `_kept`, `_anchors_lock`), `supervisor.py` (`_skill`, `Record.skill_known`); tests in `cli/tests/test_skills.py`, `cli/tests/test_supervisor.py`
+**Source:** card tsk-xn6m7cx4ft16 (found in tsk-p955hzehqdkk) and the lead's order for it: the pins first on the unchanged code, then the fix, an atomic replace with a crash and a Windows fallback, and the lead's question whether a running session can hold an unrecorded copy (answered yes; such a copy is not replaced); the two reviews of PR 2669 and the lead's fix order on them (retain before any rename, the skills directory through a descriptor, adopted sessions with an unknown copy, the commit checked); `cli/runner/src/maity_runner/skills.py` (`ensure`, `_holder`, `_put`, `_swap`, `_kept`, `_anchors_lock`), `supervisor.py` (`_skill`, `Record.skill_known`); tests in `cli/tests/test_skills.py`, `cli/tests/test_supervisor.py`; card tsk-6y750whjf96m (found in #2669: the reads by path, the cross-process race, the win32 typecheck, and the review's notes on orphans, `gc`'s `skill_known` and `_AT`): skills.py (`_opened`, `_locked`, `payload`, `copies`), `operate._skills_running`, `supervisor.orphans_live`, `cli/Makefile` (typecheck), tests in `cli/tests/test_skillop.py` and the above
 **See:** runner.md#the-runner-delivers-the-keep-the-why-skill-at-the-commit-the-hub-names-as-a-per-session-plugin — 0e5f69e1-dfac-4cc6-9673-40006c22d697 — as of 2026-12-14
-**Revisit when:** a recorded copy may change under the runner for a reason other than tampering (then a recorded copy needs a way to be replaced too); the runner runs on Windows with its own skills directory; two runner processes share one skills directory
+**Revisit when:** a recorded copy may change under the runner for a reason other than tampering (then a recorded copy needs a way to be replaced too); the runner runs on Windows with its own skills directory; `skills_dir` becomes configurable, or two runner versions are meant to run as one user (then `in_use` must span the runners sharing a directory)
 
 A copy whose manifest's hash is not in `skills.json` (a state directory
 made anew, the skills directory kept) was kept only when a fresh fetch
@@ -7912,8 +7912,18 @@ lands anywhere else, as the supervisor's resolution of the copy assumes.
 The fetch itself runs in a private temporary directory, and only the
 checked files are written into the skills directory. Where the platform
 has no descriptor calls (Windows, where the runner's service does not
-run), no copy is kept and nothing is written. The directories above
-`keep-the-why` may be links (a linked home), as before.
+run; `_AT` is skillop's `supported()` plus `mkdir` and `stat` relative
+to a directory), no copy is kept, written or read. The directories above
+`keep-the-why` may be links (a linked home), as before. The reads go the
+same way (tsk-6y750whjf96m): `verify`, the document `deliver` and a Codex
+launch send (`skills.payload`), and the listing `check` and `gc --skills`
+take (`copies`) open `keep-the-why` without following a link (`_opened`)
+and the copy relative to it, so a link there makes them Unavailable as it
+makes a start, and nothing it points to is read; `check` warns, and `gc`
+lists nothing there. A missing `keep-the-why` is still no copy for
+`copies`. skills.py and skillop.py are in the win32 typecheck; skillop's
+POSIX-only calls (`fwalk`, `fchmod`, `getuid`) sit behind a
+`sys.platform` check that raises, never reached there.
 
 **The swap.** The fresh copy is staged in a `.fetch-` directory beside
 the copy, on its filesystem. The old copy is renamed aside (to
@@ -7961,6 +7971,12 @@ or `stopping`) the supervisor passes None and nothing is replaced, as
 `gc --skills` keeps every copy while a running session's copy is unknown
 (the review of #2669). The replace then waits until those sessions have
 been restarted. A `starting` record has no session yet and holds nothing.
+A session in its orphan grace (its placement gone, `_orphans`) has lost
+its record at once, so while one runs (`orphans_live`, set at each tick)
+it is unknown too. `gc --skills` reads `skill_known` the same way: a
+running session's null `skill_key` means "started without the skill"
+only when its start set `skill_known`; an adopted session's null, or one
+from before that field, keeps every copy (tsk-6y750whjf96m).
 Sessions the runner cannot see at all (a state directory replaced so that
 their backend is lost too) are not covered; that is the residual risk.
 
@@ -7968,10 +7984,28 @@ their backend is lost too) are not covered; that is the residual risk.
 the swap and the record run under the module's lock (made reentrant,
 since the record takes it too), and the record is read again under it:
 the second of two starts finds the first one's fresh copy in place and
-keeps it, so one start swaps. Two runner processes sharing one skills
-directory are not covered (a first put is a rename onto a name seen free
-under the lock, which another process could fill in between); each runner
-has its own state and skills directory by default.
+keeps it, so one start swaps. Two runner processes can share one skills
+directory: `skills_dir` is not configurable, it is the user's
+`~/.local/share/maity-runner/skills`, while `state_dir` is, so two
+configurations run as one user (two hubs, `--config`) share it with two
+`skills.json`. So the same section also holds an exclusive `flock` on
+the open `keep-the-why` directory itself (`_locked`, tsk-6y750whjf96m):
+the look at the name and the rename onto it are one step for both
+processes, and a copy the other one put in between is looked at (kept,
+refused or swapped as above), never renamed over. The directory, not a
+lock file: nothing new appears beside the copies, and `gc` and `check`
+see the same entries. Only the fetch runs outside it, so it is held for
+file operations alone. Without the lock the worst case was small: a
+POSIX rename of a directory onto a non-empty one fails (ENOTEMPTY or
+EEXIST), so the start went without the skill once; only an empty
+directory could be replaced. That is also what a filesystem without
+`flock` (ENOLCK) gets: the lock is skipped there, never a failed start.
+Windows needs none, since no copy is written there (`_AT`). Not solved
+by the lock: the other runner's running sessions are not in this one's
+`in_use`, so where two runner versions fetch different manifests for
+one commit (a changed `plugin.json`), each replaces the other's
+unrecorded copy at its next start; one version per user is the
+assumption.
 
 **Rejected alternatives:**
 - Removing the old copy, then renaming the new one in: a crash between

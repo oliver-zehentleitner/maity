@@ -558,6 +558,77 @@ def test_check_lists_each_copy_with_its_state_as_before(tmp_path: Path) -> None:
     assert skills.copies(tmp_path / "nowhere", tmp_path / "state") == []
 
 
+SENTINEL = "a sentinel from the directory elsewhere\n"
+
+
+def _linked(tmp_path: Path) -> Path:
+    """The runner's recorded copy moved to `elsewhere/`, whole and consistent with a sentinel
+    SKILL.md, and `runner/keep-the-why` a link to it; the copy's path through the link."""
+    root = runner_copy(tmp_path / "runner", tmp_path / "state")
+    elsewhere = tmp_path / "elsewhere"
+    (tmp_path / "runner" / skills.NAME).rename(elsewhere)
+    (tmp_path / "runner" / skills.NAME).symlink_to(elsewhere)
+    copy = elsewhere / KEY
+    skill_md = copy / "plugin" / "skills" / "keep-the-why" / "SKILL.md"
+    os.chmod(skill_md, 0o644)
+    skill_md.write_text(SENTINEL)
+    manifest = json.loads((copy / skills.MANIFEST).read_text())
+    manifest["files"]["plugin/skills/keep-the-why/SKILL.md"] = skills._sha256(skill_md)
+    (copy / skills.MANIFEST).write_text(json.dumps(manifest))
+    skills.verify(copy, SOURCE, COMMIT)  # whole where it lies
+    return root.parent
+
+
+def test_a_link_where_the_copies_are_kept_is_never_read_by_verify_check_or_gc(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # tsk-6y750whjf96m: the reads open `keep-the-why` as ensure does, so a link there is refused
+    # as it is by a start, and nothing of what it points to comes back.
+    from maity_runner import commands, operate
+
+    copy = _linked(tmp_path)
+    for read in (lambda: skills.verify(copy, SOURCE, COMMIT), lambda: skills.payload(copy),
+                 lambda: skills.copies(tmp_path / "runner", tmp_path / "state")):  # fmt: skip
+        with pytest.raises(skills.Unavailable, match="not a plain directory") as caught:
+            read()
+        assert "sentinel" not in str(caught.value)
+    report = commands.Report()
+    commands._check_skills(report, _cfg(tmp_path))
+    ((level, text),) = report.lines
+    assert level == "warn" and "not a plain directory" in text and "goes without it" in text
+    assert not report.failed
+    monkeypatch.setattr(operate, "_skills_running", lambda cfg: set())
+    operate._collect_skills(_cfg(tmp_path), set(), remove=False)
+    out = capsys.readouterr().out
+    assert "none listed" in out and "removable" not in out and KEY not in out
+    assert (tmp_path / "elsewhere" / KEY / skills.MANIFEST).is_file()
+
+
+def test_deliver_sends_nothing_when_the_copies_directory_turned_into_a_link(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # tsk-6y750whjf96m: ensure checked the copy; the directory is a link by the time the
+    # document is read. Nothing is sent, and the start goes on without the skill.
+    runner_copy(tmp_path / "runner", tmp_path / "state")
+    real = skills.ensure
+
+    def ensure(*args: Any) -> Path:
+        root = real(*args)
+        shutil.rmtree(tmp_path / "runner")
+        _linked(tmp_path)
+        return root
+
+    monkeypatch.setattr(skills, "ensure", ensure)
+    sent: list[str] = []
+    monkeypatch.setattr(AsUser, "skill_put", lambda self, home, document: sent.append(document))
+    home = tmp_path / "agents"
+    home.mkdir()
+    with pytest.raises(skills.Unavailable, match="not a plain directory") as caught:
+        skills.deliver(AsUser(), home, tmp_path / "runner", tmp_path / "state", SOURCE, COMMIT)
+    assert sent == [] and "sentinel" not in str(caught.value)
+    assert not skillop.agent_copy(home, KEY).exists()
+
+
 def test_gc_skills_lists_then_removes_only_what_nothing_names_or_runs_with(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -585,7 +656,10 @@ def test_gc_skills_lists_then_removes_only_what_nothing_names_or_runs_with(
 @pytest.mark.parametrize(
     "records, expected",
     [
-        ({"plc-1": {"skill_key": KEY}, "plc-2": {"skill_key": None}}, {KEY}),
+        ({"plc-1": {"skill_key": KEY}, "plc-2": {"skill_key": None, "skill_known": True}}, {KEY}),
+        # tsk-6y750whjf96m: a null no start set (adopted, or from before `skill_known`)
+        ({"plc-1": {"skill_key": KEY}, "plc-2": {"skill_key": None}}, None),
+        ({"plc-1": {"skill_key": KEY}, "plc-2": {"skill_key": None, "skill_known": False}}, None),
         ({"plc-1": {"skill_key": KEY}}, None),  # plc-2 runs with no record: not saved yet
         ({"plc-1": {"skill_key": KEY}, "plc-2": {"id": "plc-2"}}, None),  # an older record
         ({"plc-1": {"skill_key": KEY}, "plc-2": {"skill_key": 7}}, None),

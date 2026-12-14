@@ -25,6 +25,7 @@ import json
 import os
 import secrets
 import subprocess
+import sys
 import tempfile
 import threading
 from collections.abc import Collection, Iterator, Mapping
@@ -36,6 +37,9 @@ from maity import proc, state
 from maity.runner import skillop
 
 from .asuser import AsUser
+
+if sys.platform != "win32":
+    import fcntl
 
 # The skill's names and bounds, one set for the runner's copy and the agents' (skillop).
 NAME, MANIFEST, PLUGIN = skillop.NAME, skillop.MANIFEST, skillop.PLUGIN
@@ -137,7 +141,8 @@ def ensure(
     Everything in `skills_dir/keep-the-why` is reached through that directory opened without
     following a link (`_holder`): a link or anything but a directory there is Unavailable, and
     nothing is written, renamed or removed through it. A copy that is there, even an empty
-    directory, is never renamed over: it is kept, refused, or swapped aside first."""
+    directory, is never renamed over: it is kept, refused, or swapped aside first; the look and
+    the rename hold `_locked`, also against another runner process sharing the directory."""
     if not COMMIT.fullmatch(commit):
         raise Unavailable("the skill's commit is not a 40-hex commit id")
     name = key(source, commit)
@@ -156,7 +161,7 @@ def ensure(
             _write_manifest(staged, source, commit)
             fresh = _sha256(staged / MANIFEST)
             wanted = {p.relative_to(staged).parts: p.read_bytes() for p in _files(staged)}
-        with _anchors_lock:
+        with _locked(parent):
             recorded = _anchors(state_dir).get(name)  # read again: another start's?
             if not _exists(parent, name):
                 _put(parent, name, final, wanted, replace=False)
@@ -175,9 +180,10 @@ def ensure(
     return final / PLUGIN
 
 
-# What `_holder` needs: every call on the skills directory goes through its descriptor. Where
-# the platform has no such calls (Windows), no copy is kept and nothing is written.
-_AT = {os.open, os.mkdir, os.rename, os.stat, os.unlink, os.rmdir} <= os.supports_dir_fd
+# What `_holder` needs: every call on the skills directory goes through its descriptor, as
+# skillop's on the agents' side do (skillop.supported). Where the platform has no such calls
+# (Windows), no copy is kept, written or read.
+_AT = skillop.supported() and os.mkdir in os.supports_dir_fd and os.stat in os.supports_dir_fd
 
 
 @contextlib.contextmanager
@@ -187,20 +193,58 @@ def _holder(skills_dir: Path) -> Iterator[int]:
     write, rename or removal ever goes elsewhere through it (the review of #2669). The
     directories above it may be links (a linked home), as the supervisor resolves them."""
     parent = skills_dir / NAME
+    try:
+        if _AT:
+            skills_dir.mkdir(parents=True, exist_ok=True, mode=0o755)
+            with contextlib.suppress(FileExistsError):  # a link there is not followed: it exists
+                os.mkdir(parent, 0o755)
+    except OSError as exc:
+        raise Unavailable(f"{parent} is not a plain directory the runner can use: {exc}") from None
+    with _opened(parent) as fd:
+        yield fd
+
+
+@contextlib.contextmanager
+def _opened(parent: Path, missing: bool = False) -> Iterator[int]:
+    """The directory `parent` (`skills_dir/keep-the-why`) open without following a link, for
+    every read of a copy in it as for `ensure` (tsk-6y750whjf96m): Unavailable for a link or
+    anything but a directory there; with `missing`, FileNotFoundError when there is none."""
     if not _AT:
         raise Unavailable("the runner keeps the skill's copies only where it can open "
                           "their directory without following a link")  # fmt: skip
     try:
-        skills_dir.mkdir(parents=True, exist_ok=True, mode=0o755)
-        with contextlib.suppress(FileExistsError):  # a link there is not followed: it exists
-            os.mkdir(parent, 0o755)
         fd = os.open(parent, skillop.FOLDER | skillop.NOFOLLOW)
+    except FileNotFoundError:
+        if missing:
+            raise
+        raise Unavailable(f"{parent} is not a plain directory the runner can use: none") from None
     except OSError as exc:
         raise Unavailable(f"{parent} is not a plain directory the runner can use: {exc}") from None
     try:
         yield fd
     finally:
         os.close(fd)
+
+
+@contextlib.contextmanager
+def _locked(parent: int) -> Iterator[None]:
+    """`_anchors_lock` for the start threads of this runner, and an exclusive `flock` on the
+    open skills directory for another runner process sharing it (another configuration of the
+    same user): the look at a copy's name and the rename onto it are one step for both. A
+    filesystem without `flock` goes on without it; a rename still never lands on a copy that
+    holds files (ENOTEMPTY or EEXIST)."""
+    with _anchors_lock:
+        held = False
+        if sys.platform != "win32":  # _AT: no copy is written there
+            with contextlib.suppress(OSError):
+                fcntl.flock(parent, fcntl.LOCK_EX)
+                held = True
+        try:
+            yield
+        finally:
+            if held and sys.platform != "win32":
+                with contextlib.suppress(OSError):
+                    fcntl.flock(parent, fcntl.LOCK_UN)
 
 
 def _exists(parent: int, name: str) -> bool:
@@ -216,16 +260,28 @@ def _exists(parent: int, name: str) -> bool:
 
 def _verify_at(parent: int, name: str, final: Path, source: str, commit: str) -> str:
     """`verify` on the copy `name` in the open `parent`; the manifest's SHA-256."""
+    fd = _copy_at(parent, name, final)
     try:
-        fd = os.open(name, skillop.FOLDER | skillop.NOFOLLOW, dir_fd=parent)
+        return _checked(fd, final, source, commit)
+    finally:
+        os.close(fd)
+
+
+def _copy_at(parent: int, name: str, final: Path) -> int:
+    """The copy `name` in the open `parent`, opened without following a link."""
+    try:
+        return os.open(name, skillop.FOLDER | skillop.NOFOLLOW, dir_fd=parent)
     except OSError:
         raise Unavailable(f"{final} in the skill's copy is not a plain directory") from None
+
+
+def _checked(fd: int, final: Path, source: str, commit: str) -> str:
+    """skillop.verify on the open copy `fd`, within the fetch's bounds; Unavailable for a
+    mismatch."""
     try:
         return skillop.verify(fd, final, source, commit, MAX_FILES, MAX_BYTES, MANIFEST_MAX)
     except skillop.Mismatch as exc:
         raise Unavailable(str(exc)) from None
-    finally:
-        os.close(fd)
 
 
 def _digest_at(parent: int, name: str, final: Path, source: str, commit: str) -> str | None:
@@ -328,11 +384,18 @@ def verify(copy: Path, source: str, commit: str) -> str:
     files, none a link, within the same bounds as at the fetch (the review of #2056). A file is
     opened without following a link and without waiting on a FIFO, and its type is checked on
     the open descriptor before anything is read. One check for the runner's copy and the one on
-    the agents' side (skillop.verify); the manifest's SHA-256."""
-    try:
-        return skillop.verify_path(copy, source, commit, MAX_FILES, MAX_BYTES, MANIFEST_MAX)
-    except skillop.Mismatch as exc:
-        raise Unavailable(str(exc)) from None
+    the agents' side (skillop.verify); the manifest's SHA-256. The directory holding the copy
+    (`skills_dir/keep-the-why`) is opened as `ensure` opens it, so a link or no directory there
+    is Unavailable, never read (tsk-6y750whjf96m)."""
+    with _opened(copy.parent) as parent:
+        return _verify_at(parent, copy.name, copy, source, commit)
+
+
+def payload(copy: Path) -> str:
+    """skillop.payload of the runner's copy at `copy`, reached as `verify` reaches it: what
+    `deliver` and a Codex launch send to the agents' side."""
+    with _opened(copy.parent) as parent:
+        return skillop.payload(copy, copy.name, parent)
 
 
 def deliver(
@@ -373,7 +436,7 @@ def _deliver(
     found = as_user.skill_check(home, name, source, commit)
     if found.get("result") == "ok" and found.get("digest") == recorded:
         return copy / PLUGIN
-    put = as_user.skill_put(home, skillop.payload(root.parent, name))
+    put = as_user.skill_put(home, payload(root.parent))
     if put.get("digest") != recorded:
         raise Unavailable(f"the skill's copy put at {copy} is not the one the runner fetched")
     again = as_user.skill_check(home, name, source, commit)
@@ -389,38 +452,53 @@ def copies(skills_dir: Path, state_dir: Path) -> list[tuple[str, str, str, str]]
     (no record: the next start fetches the commit again, and replaces the copy when the fresh
     manifest differs) or `changed` with why
     (not handed out until fetched again). Nothing is fetched; the agents'-side copies are
-    checked at every start against the same records."""
+    checked at every start against the same records. `skills_dir/keep-the-why` is read as
+    `ensure` opens it: none there is no copy, and a link or anything but a directory there is
+    Unavailable (tsk-6y750whjf96m)."""
     found: list[tuple[str, str, str, str]] = []
-    parent = skills_dir / NAME
     try:
-        names = sorted(e.name for e in parent.iterdir() if KEY.fullmatch(e.name))
-    except OSError:
-        return found
-    anchors = _anchors(state_dir)
-    for name in names:
-        copy = parent / name
-        try:
-            manifest = json.loads(_read(copy / MANIFEST, MANIFEST_MAX).decode("utf-8"))
-            source, commit = str(manifest.get("source", "")), str(manifest.get("commit", ""))
-        except (Unavailable, ValueError, AttributeError):
-            found.append((name, "", "", "changed: no manifest the runner wrote"))
-            continue
-        try:
-            digest = verify(copy, source, commit)
-        except Unavailable as exc:
-            found.append((name, source, commit, f"changed: {exc}"))
-            continue
-        recorded = anchors.get(name)
-        if key(source, commit) != name:
-            state_text = "changed: its manifest names another source or commit than its name"
-        elif recorded is None:
-            state_text = "unrecorded"
-        elif recorded != digest:
-            state_text = "changed: its manifest is not the one the runner recorded"
-        else:
-            state_text = "ok"
-        found.append((name, source, commit, state_text))
+        with _opened(skills_dir / NAME, missing=True) as parent:
+            names = sorted(e for e in os.listdir(parent) if KEY.fullmatch(e))
+            anchors = _anchors(state_dir)
+            for name in names:
+                found.append(_listed(parent, skills_dir / NAME / name, anchors))
+    except FileNotFoundError:
+        pass
+    except OSError as exc:  # the directory cannot be listed
+        raise Unavailable(f"{skills_dir / NAME} cannot be listed: {exc}") from None
     return found
+
+
+def _listed(parent: int, copy: Path, anchors: Mapping[str, str]) -> tuple[str, str, str, str]:
+    """`copies` for the copy `copy`, in the open `parent`."""
+    name = copy.name
+    try:
+        fd = _copy_at(parent, name, copy)
+    except Unavailable as exc:
+        return (name, "", "", f"changed: {exc}")
+    try:
+        try:
+            raw = skillop._read_at(fd, MANIFEST, MANIFEST_MAX, copy / MANIFEST, MAX_BYTES)
+            manifest = json.loads(raw.decode("utf-8"))
+            source, commit = str(manifest.get("source", "")), str(manifest.get("commit", ""))
+        except (skillop.Mismatch, ValueError, AttributeError):
+            return (name, "", "", "changed: no manifest the runner wrote")
+        try:
+            digest = _checked(fd, copy, source, commit)
+        except Unavailable as exc:
+            return (name, source, commit, f"changed: {exc}")
+    finally:
+        os.close(fd)
+    recorded = anchors.get(name)
+    if key(source, commit) != name:
+        state_text = "changed: its manifest names another source or commit than its name"
+    elif recorded is None:
+        state_text = "unrecorded"
+    elif recorded != digest:
+        state_text = "changed: its manifest is not the one the runner recorded"
+    else:
+        state_text = "ok"
+    return (name, source, commit, state_text)
 
 
 def _read(path: Path, limit: int) -> bytes:

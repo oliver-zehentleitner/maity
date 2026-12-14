@@ -347,8 +347,13 @@ def _check_git(report: Report, cfg: config.Config) -> None:
 def _check_skills(report: Report, cfg: config.Config) -> None:
     """The Keep the Why copies the runner holds (skills.copies), each named with its commit:
     ok when whole and the one it recorded; a warning otherwise, never an error, since a start
-    fetches again or goes without the skill and says so (tsk-7casfxb7cn49). Nothing fetched."""
-    found = skills.copies(cfg.skills_dir, cfg.state_dir)
+    fetches again or goes without the skill and says so (tsk-7casfxb7cn49). Nothing fetched;
+    a link or no directory where the copies are kept is a warning too, as a start refuses it."""
+    try:
+        found = skills.copies(cfg.skills_dir, cfg.state_dir)
+    except skills.Unavailable as exc:
+        report.warn(f"Keep the Why skill: {exc}; a start goes without it")
+        return
     if not found:
         report.ok(f"Keep the Why skill: no copy in {cfg.skills_dir} yet; a start fetches one")
         return

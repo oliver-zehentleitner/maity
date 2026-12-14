@@ -413,6 +413,69 @@ def test_two_starts_at_once_swap_an_unrecorded_copy_once(
     assert sorted(p.name for p in copy.parent.iterdir()) == [name]
 
 
+def test_a_start_waits_for_another_runner_process_and_never_renames_over_what_it_put(
+    tmp_path: Path, local: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # tsk-6y750whjf96m: another runner process sharing the skills directory (another
+    # configuration of the same user) takes the same flock on it around the look and the rename,
+    # so a copy it puts there in between is looked at, never renamed over. The other process
+    # is a second open description of the directory here, which flock holds against as it would
+    # against another process.
+    import fcntl
+
+    commit = _git(local, "rev-parse", "HEAD")
+    name = skills.key(SOURCE, commit)
+    parent = tmp_path / "skills" / skills.NAME
+    parent.mkdir(parents=True)
+    fetched = threading.Event()
+    real = skills._write_manifest
+
+    def staged(into: Path, source: str, at: str) -> None:
+        real(into, source, at)
+        fetched.set()
+
+    monkeypatch.setattr(skills, "_write_manifest", staged)
+    outcome: list[object] = []
+
+    def start() -> None:
+        try:
+            outcome.append(skills.ensure(tmp_path / "skills", tmp_path / "state", SOURCE, commit))
+        except skills.Unavailable as exc:
+            outcome.append(exc)
+
+    other = os.open(parent, os.O_RDONLY | os.O_DIRECTORY)
+    fcntl.flock(other, fcntl.LOCK_EX)
+    thread = threading.Thread(target=start)
+    thread.start()
+    try:
+        assert fetched.wait(30)
+        thread.join(0.5)
+        assert thread.is_alive() and not (parent / name).exists()  # waits for the other one
+        (parent / name).mkdir()  # what the other one put meanwhile: an empty copy stands in
+        inode = (parent / name).stat().st_ino
+    finally:
+        fcntl.flock(other, fcntl.LOCK_UN)
+        os.close(other)
+        thread.join(30)
+    (result,) = outcome
+    assert isinstance(result, skills.Unavailable) and "not replaced" in str(result)
+    assert (parent / name).stat().st_ino == inode and list((parent / name).iterdir()) == []
+
+
+def test_a_filesystem_without_flock_still_gets_its_copy(
+    tmp_path: Path, local: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import fcntl
+
+    def no_locks(*_: object) -> None:
+        raise OSError(37, "No locks available")
+
+    monkeypatch.setattr(fcntl, "flock", no_locks)
+    commit = _git(local, "rev-parse", "HEAD")
+    root = skills.ensure(tmp_path / "skills", tmp_path / "state", SOURCE, commit)
+    assert (root / "skills" / skills.NAME / "SKILL.md").is_file()
+
+
 def _no_fetch(monkeypatch: pytest.MonkeyPatch) -> None:
     def refuse(*_: object) -> None:
         raise AssertionError("fetched")
