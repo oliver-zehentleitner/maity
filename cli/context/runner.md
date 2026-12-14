@@ -7874,7 +7874,7 @@ removes them on the runner hosts.
 **Type:** decision
 **Status:** active
 **Evidence:** confirmed
-**Source:** card tsk-xn6m7cx4ft16 (found in tsk-p955hzehqdkk) and the lead's order for it: the pins first on the unchanged code, then the fix, an atomic replace with a crash and a Windows fallback; `cli/runner/src/maity_runner/skills.py` (`ensure`, `_install`, `_swap`, `_anchors_lock`); tests in `cli/tests/test_skills.py`
+**Source:** card tsk-xn6m7cx4ft16 (found in tsk-p955hzehqdkk) and the lead's order for it: the pins first on the unchanged code, then the fix, an atomic replace with a crash and a Windows fallback, and the lead's question whether a running session can hold an unrecorded copy (answered yes; such a copy is not replaced); `cli/runner/src/maity_runner/skills.py` (`ensure`, `_install`, `_swap`, `_anchors_lock`), `supervisor.py` (`_skill`); tests in `cli/tests/test_skills.py`, `cli/tests/test_supervisor.py`
 **See:** runner.md#the-runner-delivers-the-keep-the-why-skill-at-the-commit-the-hub-names-as-a-per-session-plugin — 0e5f69e1-dfac-4cc6-9673-40006c22d697 — as of 2026-12-14
 **Revisit when:** a recorded copy may change under the runner for a reason other than tampering (then a recorded copy needs a way to be replaced too); the runner runs on Windows with its own skills directory; two runner processes share one skills directory
 
@@ -7887,7 +7887,8 @@ hand; `gc --skills` keeps a copy a placement names.
 
 **The rule.** Without a record, the fresh fetch decides: a copy whose
 manifest is the fresh one stays in place and is recorded; any other one,
-also one that no longer checks out, is replaced by the fresh fetch. A
+also one that no longer checks out, is replaced by the fresh fetch,
+unless a running session started with it (below). A
 copy with a record is handed out as it is or refused, never fetched for
 or replaced: the record is what says the runner fetched it, and a
 recorded copy that changed is tampering to report, not to paper over.
@@ -7913,9 +7914,28 @@ renames it is. What a failure leaves:
   next start keeps as the fresh one.
 The aside directory's removal ignores errors, so a copy that cannot be
 removed at once stays a leftover for `gc` rather than failing a start
-whose copy is already in place. On POSIX a session that had files of
-the old copy open keeps reading them; files it opens later come from the
-new copy, a whole one, of the same commit.
+whose copy is already in place.
+
+**Never under a running session.** A session reads its copy by path for as
+long as it runs: Claude Code is given `--plugin-dir=<copy>/plugin` at
+launch, every harness `MAITY_KTW_SKILL_DIR`, and the skill sends the agent
+to its `references/` later. A swap under it would give it the old files
+it holds open and the new ones it opens later, a mix, and the old ones it
+had not opened are gone once the aside copy is removed. Such a copy can
+look unrecorded: `skills.json` that cannot be read counts as empty, and a
+second runner whose state names another `skills.json` may share the
+skills directory. So `ensure` takes the copies in use (`in_use`), and
+the supervisor passes every key its records name (`Record.skill_key`, the
+one `gc --skills` keeps by, this placement's earlier start included); a
+caller that cannot tell passes none, and then nothing is replaced. A copy
+in use that differs is answered Unavailable, as before the replace. Not
+the `gc` rule "named by an active placement": the starting placement
+names its own copy, and agents of one project share a commit, so that
+rule would keep the fix from ever applying. A copy that is only named
+has no session reading it. The main case still works: a state directory
+made anew has no records either, so nothing holds the copy. Sessions the
+runner lost track of with their records (a state directory replaced under
+running sessions) are not seen; that is the residual risk.
 
 **Concurrency.** Start tasks run in threads of one runner. The install,
 the swap and the record run under the module's lock (made reentrant,

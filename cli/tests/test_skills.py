@@ -137,7 +137,9 @@ def test_without_a_record_the_commit_is_fetched_again_and_compared(
     data["files"]["plugin/skills/keep-the-why/SKILL.md"] = skills._sha256(skill_md)
     os.chmod(manifest, 0o644)
     manifest.write_text(json.dumps(data))
-    assert skills.ensure(tmp_path / "skills", tmp_path / "other", SOURCE, commit) == root
+    assert skills.ensure(tmp_path / "skills", tmp_path / "other", SOURCE, commit, in_use=()) == (
+        root
+    )
     assert skill_md.read_text() == "---\nname: keep-the-why\n---\n"
     fresh = json.loads((tmp_path / "fresh" / skills.ANCHORS).read_text())
     assert json.loads((tmp_path / "other" / skills.ANCHORS).read_text()) == fresh
@@ -224,7 +226,7 @@ def test_a_fetch_that_fails_before_the_swap_leaves_the_unrecorded_copy_whole(
 
     monkeypatch.setattr(skills, "_write_manifest", crash)
     with pytest.raises(skills.Unavailable, match="crashed while staging"):
-        skills.ensure(tmp_path / "skills", tmp_path / "fresh", SOURCE, commit)
+        skills.ensure(tmp_path / "skills", tmp_path / "fresh", SOURCE, commit, in_use=())
     assert _snapshot(copy) == before
     assert not (tmp_path / "fresh" / skills.ANCHORS).exists()
     assert sorted(p.name for p in copy.parent.iterdir()) == [copy.name]
@@ -235,7 +237,7 @@ def test_an_unrecorded_copy_with_another_manifest_is_replaced_by_the_fresh_fetch
 ) -> None:
     commit = _git(local, "rev-parse", "HEAD")
     copy = _older_copy(tmp_path / "skills", tmp_path / "state", commit, monkeypatch)
-    root = skills.ensure(tmp_path / "skills", tmp_path / "fresh", SOURCE, commit)
+    root = skills.ensure(tmp_path / "skills", tmp_path / "fresh", SOURCE, commit, in_use=())
     assert root == copy / skills.PLUGIN
     plugin = json.loads((root / ".claude-plugin" / "plugin.json").read_text())
     assert plugin["description"] != "an older text"
@@ -243,6 +245,30 @@ def test_an_unrecorded_copy_with_another_manifest_is_replaced_by_the_fresh_fetch
     name = skills.key(SOURCE, commit)
     assert json.loads((tmp_path / "fresh" / skills.ANCHORS).read_text()) == {name: digest}
     assert sorted(p.name for p in copy.parent.iterdir()) == [name]  # nothing set aside is left
+
+
+@pytest.mark.parametrize("in_use", ["named", None])
+def test_an_unrecorded_copy_a_running_session_may_read_is_not_replaced(
+    tmp_path: Path, local: Path, monkeypatch: pytest.MonkeyPatch, in_use: str | None
+) -> None:
+    # A session reads the copy by its path while it runs (`--plugin-dir`, MAITY_KTW_SKILL_DIR):
+    # a copy a running session started with stays, and so does any copy when the caller cannot
+    # tell which are in use. Unavailable, as before the replace; nothing renamed or recorded.
+    commit = _git(local, "rev-parse", "HEAD")
+    copy = _older_copy(tmp_path / "skills", tmp_path / "state", commit, monkeypatch)
+    before = _snapshot(copy)
+    calls = _fail_rename(monkeypatch, lambda s, d: False)
+    busy = {"b" * 40, copy.name} if in_use == "named" else None
+    with pytest.raises(skills.Unavailable, match="not replaced: a running session may be reading"):
+        skills.ensure(tmp_path / "skills", tmp_path / "fresh", SOURCE, commit, busy)
+    assert [Path(d).name for _, d in calls] == [copy.name]  # the first put only, refused
+    assert _snapshot(copy) == before
+    assert not (tmp_path / "fresh" / skills.ANCHORS).exists()
+    assert sorted(p.name for p in copy.parent.iterdir()) == [copy.name]
+    # Another copy in use does not hold this one.
+    root = skills.ensure(tmp_path / "skills", tmp_path / "fresh", SOURCE, commit, {"b" * 40})
+    plugin = json.loads((root / ".claude-plugin" / "plugin.json").read_text())
+    assert plugin["description"] != "an older text"
 
 
 def _fail_rename(
@@ -272,7 +298,7 @@ def test_a_swap_whose_second_rename_fails_puts_the_old_copy_back(
     before = _snapshot(copy)
     calls = _fail_rename(monkeypatch, lambda s, d: s.name == "copy" and not d.exists())
     with pytest.raises(skills.Unavailable, match="cannot put the skill's new copy"):
-        skills.ensure(tmp_path / "skills", tmp_path / "fresh", SOURCE, commit)
+        skills.ensure(tmp_path / "skills", tmp_path / "fresh", SOURCE, commit, in_use=())
     assert [Path(d).name for _, d in calls] == [copy.name, "aside", copy.name, copy.name]
     assert _snapshot(copy) == before
     assert not (tmp_path / "fresh" / skills.ANCHORS).exists()
@@ -289,7 +315,7 @@ def test_a_copy_that_cannot_be_set_aside_stays_and_is_unavailable(
     before = _snapshot(copy)
     _fail_rename(monkeypatch, lambda s, d: d.name == "aside")
     with pytest.raises(skills.Unavailable, match="cannot set the skill's old copy .* aside"):
-        skills.ensure(tmp_path / "skills", tmp_path / "fresh", SOURCE, commit)
+        skills.ensure(tmp_path / "skills", tmp_path / "fresh", SOURCE, commit, in_use=())
     assert _snapshot(copy) == before
     assert not (tmp_path / "fresh" / skills.ANCHORS).exists()
     assert sorted(p.name for p in copy.parent.iterdir()) == [copy.name]
@@ -302,7 +328,7 @@ def test_a_session_reading_the_old_copy_keeps_its_open_files_across_the_swap(
     copy = _older_copy(tmp_path / "skills", tmp_path / "state", commit, monkeypatch)
     plugin_json = copy / skills.PLUGIN / ".claude-plugin" / "plugin.json"
     with plugin_json.open() as held:
-        skills.ensure(tmp_path / "skills", tmp_path / "fresh", SOURCE, commit)
+        skills.ensure(tmp_path / "skills", tmp_path / "fresh", SOURCE, commit, in_use=())
         assert json.loads(held.read())["description"] == "an older text"
     assert json.loads(plugin_json.read_text())["description"] != "an older text"
 
@@ -320,12 +346,12 @@ def test_a_process_that_died_mid_swap_leaves_nothing_that_blocks_the_next_start(
     leftover = copy.parent / ".fetch-killed"
     leftover.mkdir()
     if swapped:
-        skills.ensure(skills_dir, tmp_path / "first", SOURCE, commit)
+        skills.ensure(skills_dir, tmp_path / "first", SOURCE, commit, in_use=())
         fresh = _older_copy(tmp_path / "older", tmp_path / "s2", commit, monkeypatch)
         fresh.rename(leftover / "aside")
     else:
         copy.rename(leftover / "aside")
-    root = skills.ensure(skills_dir, tmp_path / "fresh", SOURCE, commit)
+    root = skills.ensure(skills_dir, tmp_path / "fresh", SOURCE, commit, in_use=())
     assert root == copy / skills.PLUGIN
     digest = skills.verify(copy, SOURCE, commit)
     assert json.loads((root / ".claude-plugin" / "plugin.json").read_text())["description"] != (
@@ -356,7 +382,9 @@ def test_two_starts_at_once_swap_an_unrecorded_copy_once(
     found: list[Path] = []
 
     def start() -> None:
-        found.append(skills.ensure(tmp_path / "skills", tmp_path / "fresh", SOURCE, commit))
+        found.append(
+            skills.ensure(tmp_path / "skills", tmp_path / "fresh", SOURCE, commit, in_use=())
+        )
 
     threads = [threading.Thread(target=start) for _ in range(2)]
     for thread in threads:

@@ -2960,13 +2960,18 @@ class Supervisor:
             return None
         if wanted is None:
             return None
+        # The copies a session may be reading by path: never swapped for a fresh fetch under it
+        # (skills.ensure, tsk-xn6m7cx4ft16). Every record's, this placement's earlier one too, as
+        # `gc --skills` keeps them; a record outlives its session, which only keeps more.
+        with self.lock:
+            in_use = {r.skill_key for r in self.records.values() if r.skill_key}
         try:
             if target.as_user.direct and target.as_user.here and not target.host:
-                found = skills.ensure(self.cfg.skills_dir, self.cfg.state_dir, *wanted)
+                found = skills.ensure(self.cfg.skills_dir, self.cfg.state_dir, *wanted, in_use)
             else:
                 home = self._agents_home(target)
                 found = skills.deliver(
-                    target.as_user, home, self.cfg.skills_dir, self.cfg.state_dir, *wanted
+                    target.as_user, home, self.cfg.skills_dir, self.cfg.state_dir, *wanted, in_use
                 )
             # Resolved on this machine, as the workspaces are (`_context`): a link above the
             # skills directory (a linked home) would otherwise give MAITY_KTW_SKILL_DIR and every

@@ -26,7 +26,7 @@ import os
 import subprocess
 import tempfile
 import threading
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from pathlib import Path, PurePosixPath
 from typing import Any
 from urllib.parse import urlsplit
@@ -109,18 +109,29 @@ ANCHORS = "skills.json"  # in the runner's state directory: {key: the manifest's
 _anchors_lock = threading.RLock()
 
 
-def ensure(skills_dir: Path, state_dir: Path, source: str, commit: str) -> Path:
+def ensure(
+    skills_dir: Path,
+    state_dir: Path,
+    source: str,
+    commit: str,
+    in_use: Collection[str] | None = None,
+) -> Path:
     """The plugin root for `source` at `commit`, fetched now when no checked copy is there.
 
     A copy is handed out only when its manifest's SHA-256 is the one the runner recorded in its
     own state directory (ANCHORS) when it fetched it: the skills directory is beside the state
     directory, and a manifest rewritten there together with the files it names would pass
     `verify` alone (the review of #2056). A recorded copy is never replaced: it is handed out as
-    it is, or refused. Without a record (a state directory made anew, the skills directory kept),
-    the commit is fetched again: a copy whose manifest is the fresh one stays, any other (an
-    older runner's plugin.json, a copy that no longer checks out) is replaced by the fresh fetch
-    (`_swap`, tsk-xn6m7cx4ft16). Unavailable when it cannot be fetched or put in place, a
-    recorded copy does not match its manifest, or the manifest is not the recorded one."""
+    it is, or refused. Without a record (a state directory made anew, the skills directory kept,
+    or a `skills.json` that cannot be read), the commit is fetched again: a copy whose manifest
+    is the fresh one stays, any other (an older runner's plugin.json, a copy that no longer
+    checks out) is replaced by the fresh fetch (`_swap`, tsk-xn6m7cx4ft16), unless a running
+    session may be reading it. Sessions read the copy by its path for as long as they run
+    (`--plugin-dir`, MAITY_KTW_SKILL_DIR), so a swap under one would give it old and new files
+    mixed. `in_use` names those copies (key), as the supervisor's records of its sessions do;
+    None when the caller cannot tell, and then no copy is replaced. Unavailable when it cannot
+    be fetched or put in place, a copy is not the fresh one and is not replaced, a recorded copy
+    does not match its manifest, or the manifest is not the recorded one."""
     name = key(source, commit)
     final = skills_dir / NAME / name
     recorded = _anchors(state_dir).get(name)
@@ -140,8 +151,13 @@ def ensure(skills_dir: Path, state_dir: Path, source: str, commit: str) -> Path:
         fresh = _sha256(staged / MANIFEST)
         os.chmod(staged, 0o755)  # noqa: S103 - read by the session, written by nobody but us
         with _anchors_lock:
-            replace = _anchors(state_dir).get(name) is None  # read again: another start's?
-            _install(staged, final, Path(w) / "aside", fresh, replace, source, commit)
+            if _anchors(state_dir).get(name) is not None:  # read again: another start's?
+                keep: str | None = "the runner recorded it"
+            elif in_use is None or name in in_use:
+                keep = "a running session may be reading it"
+            else:
+                keep = None
+            _install(staged, final, Path(w) / "aside", fresh, keep, source, commit)
             if verify(final, source, commit) != fresh:  # a copy that was there: ours, or not
                 raise Unavailable(f"the skill's copy at {final} is not what commit {commit} holds")
             _record(state_dir, name, fresh)
@@ -149,11 +165,11 @@ def ensure(skills_dir: Path, state_dir: Path, source: str, commit: str) -> Path:
 
 
 def _install(
-    staged: Path, final: Path, aside: Path, fresh: str, replace: bool, source: str, commit: str
+    staged: Path, final: Path, aside: Path, fresh: str, keep: str | None, source: str, commit: str
 ) -> None:
     """The staged copy put at `final` by one rename. A copy already there stays when its
-    manifest is the fresh one (another start's); any other is swapped for the staged one only
-    when `replace` (the runner holds no record of it), else Unavailable."""
+    manifest is the fresh one (another start's); any other is swapped for the staged one unless
+    `keep` says why it must stay, and then Unavailable."""
     try:
         os.rename(staged, final)
         return
@@ -166,8 +182,11 @@ def _install(
         there = None
     if there == fresh:
         return
-    if not replace:
-        raise Unavailable(f"the skill's copy at {final} is not what commit {commit} holds")
+    if keep is not None:
+        raise Unavailable(
+            f"the skill's copy at {final} is not what commit {commit} holds, and is not "
+            f"replaced: {keep}"
+        )
     _swap(staged, final, aside)
 
 
@@ -228,7 +247,13 @@ def verify(copy: Path, source: str, commit: str) -> str:
 
 
 def deliver(
-    as_user: AsUser, home: Path, skills_dir: Path, state_dir: Path, source: str, commit: str
+    as_user: AsUser,
+    home: Path,
+    skills_dir: Path,
+    state_dir: Path,
+    source: str,
+    commit: str,
+    in_use: Collection[str] | None = None,
 ) -> Path:
     """The plugin root of `source` at `commit` on the agents' side, below their `home`
     (skillop.AGENT_SKILLS), for a target whose agents cannot read the runner's own copy: the
@@ -240,8 +265,8 @@ def deliver(
     op (OSError, scratchop.Unsupported for an ssh host's `maity` without the skill ops,
     skillop.OnTheWay for a link below the agents' home, a timeout), an answer that cannot be
     decoded (ValueError), and a cached file that turned unreadable since the check
-    (skillop.Mismatch while packaging)."""
-    root = ensure(skills_dir, state_dir, source, commit)
+    (skillop.Mismatch while packaging). `in_use` as for `ensure`, for the runner's own copy."""
+    root = ensure(skills_dir, state_dir, source, commit, in_use)
     name = key(source, commit)
     recorded = _anchors(state_dir).get(name)
     if recorded is None:  # ensure records every copy it hands out
