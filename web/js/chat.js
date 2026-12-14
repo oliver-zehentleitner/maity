@@ -65,7 +65,7 @@ window.Maity = window.Maity || {};
       await list.refresh(false);
       return;
     }
-    const section = h("section", { class: "chat-pane", "aria-label": M.t("chat.with_label", { name: agent.display_name }) });
+    const section = h("section", { class: "chat-pane", "aria-label": M.t("chat.with_label", { name: M.dom.bareName(agent.display_name) }) });
     append(layout, section);
 
     const path = ctx.base + "/conversations/" + encodeURIComponent(agent.id) + "/messages";

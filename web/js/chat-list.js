@@ -156,7 +156,7 @@ window.Maity = window.Maity || {};
     },
     avatars(chat),
     // The full name, wrapped, never cut; as the tooltip too.
-    h("span", { class: "conv-title", title: chat.title }, chat.title),
+    h("span", { class: "conv-title", title: M.dom.bareName(chat.title) }, M.dom.isolated(chat.title)),
     sub.presence ? apart(", " + sub.presence) : null,
     // A pinned chat's mark leads its time cell (§9.3), said as "pinned".
     when || chat.pinned ? [apart(", "), h("span", { class: "conv-time" },
@@ -166,11 +166,11 @@ window.Maity = window.Maity || {};
     unread || (!current && chat.mentions) ? h("span", { class: "conv-counts" },
       unread ? [apart(", "), h("span", { class: "count" }, String(unread)), apart(" " + M.t("chat.unread", { count: unread }))] : null,
       !current && chat.mentions ? [apart(", "), h("span", { class: "count mention-count", title: M.t("chat.mentions_you") }, "@"), apart(" " + M.t("chat.mentions_you"))] : null) : null,
-    apart(", "), h("span", { class: "conv-sub" }, sub.who),
+    apart(", "), h("span", { class: "conv-sub" }, M.dom.bareName(sub.who)),
     sub.line ? [apart(": "), h("span", { class: "preview" + (sub.draft ? " draft" : "") }, sub.line)] : null),
     // Beside the link, not in it: a button inside a link is no button.
     onPin ? h("button", { type: "button", class: "icon-button pin-toggle", "aria-pressed": String(!!chat.pinned),
-      "aria-label": chat.pinned ? M.t("pin.unpin_label", { title: chat.title }) : M.t("pin.pin_label", { title: chat.title }),
+      "aria-label": chat.pinned ? M.t("pin.unpin_label", { title: M.dom.bareName(chat.title) }) : M.t("pin.pin_label", { title: M.dom.bareName(chat.title) }),
       title: chat.pinned ? M.t("pin.unpin") : M.t("pin.pin"), onclick: () => onPin(chat) }, "📌") : null);
   }
 

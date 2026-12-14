@@ -52,6 +52,7 @@ from maity_hub import (
     write_guard,
 )
 from maity_hub import tables as t
+from maity_hub.chunks import chunks
 from maity_hub.errors import invalid
 from maity_hub.ids import derived_id
 from maity_hub.notifications import records
@@ -125,9 +126,10 @@ def _stored_waiting(conn: Connection, owner: str) -> dict[str, dict[str, list[An
     return found
 
 
-def _mine(owner: str) -> Any:
+def _mine(owner: str, *columns: Any) -> Any:
+    """The owner's requests the hub filed with a proposal: whole rows, or only `columns`."""
     r = t.request.c
-    return select(t.request).where(
+    return select(*(columns or (t.request,))).where(
         r.to_human == owner,
         r.personal.is_(True),
         r.filed_by == "hub",
@@ -163,7 +165,7 @@ def _request_id(conn: Connection, owner: str, side: str) -> str:
     pair is open, and closing one is what moves the count on. Every server engine runs at READ
     COMMITTED (`db._engine_options`), so the count sees what committed before it, on MariaDB as
     on PostgreSQL."""
-    closed = _mine(owner).where(t.request.c.status != "open")
+    closed = _mine(owner, t.request.c.proposal).where(t.request.c.status != "open")
     asked = sum(
         1
         for row in conn.execute(closed).all()
@@ -220,46 +222,72 @@ def _handles(conn: Connection, ids: set[str]) -> dict[str, str]:
     return {i: found.get(i) or i for i in sorted(i for i in ids if i)}
 
 
-def _title(conn: Connection, side: str) -> str:
-    handle = _handles(conn, {side})[side]
-    return f"{handle} and their agents want to chat with your agents"[: t.TITLE]
+def _rooms(
+    conn: Connection, conversation_ids: Iterable[str], side: str
+) -> dict[str, tuple[list[str], bool]]:
+    """Per chat, the side's agents in it now (in the order they joined) and whether its human
+    is: one read of the chats' current stays and one of their agents' owners, whatever the
+    number of chats (in chunks of `chunks.CHUNK` ids, under the bind-parameter limits)."""
+    p, m = t.conversation_participant.c, t.membership.c
+    current: dict[str, list[Any]] = {i: [] for i in conversation_ids}
+    for part in chunks(current):
+        for row in conn.execute(
+            select(p.conversation_id, m.agent_id, m.human_id)
+            .join(t.membership, m.id == p.membership_id)
+            .where(p.conversation_id.in_(part), p.here.is_(True))
+            .order_by(p.joined_at, p.id)
+        ):
+            current[row.conversation_id].append(row)
+    sides = agent_owners.owners_of(
+        conn, [s.agent_id for stays in current.values() for s in stays if s.agent_id]
+    )
+    return {
+        chat: (
+            [s.agent_id for s in stays if s.agent_id and sides.get(s.agent_id) == side],
+            any(s.human_id == side for s in stays if not s.agent_id),
+        )
+        for chat, stays in current.items()
+    }
 
 
 def _people_in(conn: Connection, conversation_id: str, side: str) -> tuple[list[str], bool]:
     """The side's agents in the chat now, and whether its human is."""
-    from maity_hub import group_chats
-
-    current = group_chats.stays(conn, conversation_id)
-    # In chunks of 500 by design (one statement up to 500 ids): under bind-parameter limits.
-    sides = agent_owners.owners_of(conn, [s.agent_id for s in current if s.agent_id])
-    agents = [s.agent_id for s in current if s.agent_id and sides.get(s.agent_id) == side]
-    return agents, any(s.human_id == side for s in current if not s.agent_id)
+    return _rooms(conn, [conversation_id], side)[conversation_id]
 
 
-def _summary(conn: Connection, owner: str, side: str, proposal: dict[str, Any]) -> str:
-    """What the owner decides on: per agent its chats and their projects, who added it, who of
-    the side is there, and the free work messages held for it, never their text."""
-    waiting = _waiting(conn, owner).get(side, {})
+Waiting = dict[str, dict[str, list[Any]]]
+
+
+def _texts(
+    conn: Connection,
+    owner: str,
+    side: str,
+    proposal: dict[str, Any],
+    waiting_now: Waiting | None = None,
+) -> tuple[str, str]:
+    """The request's title and summary: what the owner decides on, per agent its chats and
+    their projects, who added it, who of the side is there, and the free work messages held for
+    it, never their text. From `waiting_now`, the owner's `_waiting` when the caller has
+    read it already (`sync`), else read here; the chats' people, the projects' names and the
+    handles are read once each, for all the chats."""
+    waiting = (_waiting(conn, owner) if waiting_now is None else waiting_now).get(side, {})
     held = proposal.get("held", [])
     agents = list(dict.fromkeys([*waiting, *_held_agents(proposal)]))
     named: set[str] = {side, *agents}
-    rooms: dict[str, tuple[list[str], bool]] = {}
-    for stays in waiting.values():
-        for s in stays:
-            rooms[s.conversation_id] = _people_in(conn, s.conversation_id, side)
-            named.update(rooms[s.conversation_id][0])
-            named.add(s.added_by or "")
+    stays = [s for listed in waiting.values() for s in listed]
+    rooms = _rooms(conn, dict.fromkeys(s.conversation_id for s in stays), side)
+    for s in stays:
+        named.update(rooms[s.conversation_id][0])
+        named.add(s.added_by or "")
     for h in held:
         named.add(h["author"])
     names = _handles(conn, named)
-    projects: dict[str, str] = {}
+    projects = namespace.full_names(conn, {s.project_id for s in stays})
+    heading = f"{names[side]} and their agents want to chat with your agents"[: t.TITLE]
     lines = [f"**{names[side]}** and their agents want to chat with your agents.", ""]
     for agent in agents:
         lines.append(f"- **{names[agent]}**")
         for s in waiting.get(agent, []):
-            if s.project_id not in projects:
-                row = conn.execute(select(t.project).where(t.project.c.id == s.project_id)).one()
-                projects[s.project_id] = namespace.full_name(conn, row)
             theirs, human = rooms[s.conversation_id]
             there = [names[a] for a in theirs] + ([names[side]] if human else [])
             added = names.get(s.added_by or "", "the hub") if s.added_by else "the hub"
@@ -272,7 +300,7 @@ def _summary(conn: Connection, owner: str, side: str, proposal: dict[str, Any]) 
         for h in held:
             if agent in h["agents"]:
                 lines.append(f"  - held for it: {_held_item(h)} from {names[h['author']]}")
-    return "\n".join(lines)
+    return heading, "\n".join(lines)
 
 
 def _held_item(held: dict[str, Any]) -> str:
@@ -285,14 +313,20 @@ def _held_item(held: dict[str, Any]) -> str:
     return f"message {held['seq']} ({held['type']})"
 
 
-def _file(conn: Connection, owner: str, side: str, held: list[dict[str, Any]]) -> Any:
+def _file(
+    conn: Connection,
+    owner: str,
+    side: str,
+    held: list[dict[str, Any]],
+    waiting: Waiting | None = None,
+) -> Any:
     """File the pair's request, or None when another transaction filed it first: its row then
     has the same id (`_request_id`), and the insert waits for that transaction and fails."""
     proposal = {"kind": KIND, "side": side, "held": held}
     request_id = _request_id(conn, owner, side)
     try:
         with conn.begin_nested():
-            _insert(conn, request_id, owner, side, proposal)
+            _insert(conn, request_id, owner, side, proposal, waiting)
     except IntegrityError:
         return None
     row = conn.execute(select(t.request).where(t.request.c.id == request_id)).one()
@@ -301,8 +335,14 @@ def _file(conn: Connection, owner: str, side: str, held: list[dict[str, Any]]) -
 
 
 def _insert(
-    conn: Connection, request_id: str, owner: str, side: str, proposal: dict[str, Any]
+    conn: Connection,
+    request_id: str,
+    owner: str,
+    side: str,
+    proposal: dict[str, Any],
+    waiting: Waiting | None = None,
 ) -> None:
+    title, summary = _texts(conn, owner, side, proposal, waiting)
     conn.execute(
         insert(t.request).values(
             {
@@ -310,8 +350,8 @@ def _insert(
                 "project_id": None,
                 "org_id": None,
                 "class": "consent",
-                "title": _title(conn, side),
-                "summary": _summary(conn, owner, side, proposal),
+                "title": title,
+                "summary": summary,
                 "options": OPTIONS,
                 "priority": "normal",
                 "to_kind": "human",
@@ -331,14 +371,16 @@ def _insert(
     )
 
 
-def _refresh(conn: Connection, row: Any, proposal: dict[str, Any]) -> None:
-    summary = _summary(conn, row.to_human, proposal["side"], proposal)
+def _refresh(
+    conn: Connection, row: Any, proposal: dict[str, Any], waiting: Waiting | None = None
+) -> None:
+    title, summary = _texts(conn, row.to_human, proposal["side"], proposal, waiting)
     if summary == row.summary and proposal == row.proposal:
         return
     conn.execute(
         update(t.request)
         .where(t.request.c.id == row.id)
-        .values(summary=summary, proposal=proposal, title=_title(conn, proposal["side"]))
+        .values(summary=summary, proposal=proposal, title=title)
     )
 
 
@@ -380,9 +422,12 @@ def sync(conn: Connection, owner: str) -> None:
     if pending is not None:
         pending.add(owner)
         return
-    waiting = _waiting(conn, owner)
     seen = _open(conn, owner)
     open_ = _open(conn, owner, lock="skip")
+    # Who waits is read after the requests are selected and locked, and the texts are built from
+    # it: a rename or a change of the waiting that committed before is in them, not the state
+    # of an earlier read (a clean-up of the reads must not change what the request says).
+    waiting = _waiting(conn, owner)
     for side in sorted(set(waiting) | set(seen)):
         if side in seen and side not in open_ and _still_open(conn, seen[side].id):
             continue  # another transaction holds it (an answer, a held message) and syncs after
@@ -393,9 +438,9 @@ def sync(conn: Connection, owner: str) -> None:
                 _withdraw(conn, row)
             continue
         if row is None:
-            _ensure(conn, owner, side, [])  # one filed meanwhile is found, not doubled
+            _ensure(conn, owner, side, [], waiting)  # one filed meanwhile is found, not doubled
         else:
-            _refresh(conn, row, {**row.proposal, "held": held})
+            _refresh(conn, row, {**row.proposal, "held": held}, waiting)
 
 
 def _still_open(conn: Connection, request_id: str) -> bool:
@@ -475,16 +520,23 @@ def _hold(conn: Connection, owner: str, side: str, held: dict[str, Any]) -> None
 FILE_ATTEMPTS = 5
 
 
-def _ensure(conn: Connection, owner: str, side: str, held: list[dict[str, Any]]) -> Any:
+def _ensure(
+    conn: Connection,
+    owner: str,
+    side: str,
+    held: list[dict[str, Any]],
+    waiting: Waiting | None = None,
+) -> Any:
     """Make sure the pair has an open request: None when this call filed it with `held`, else
     the open request it found, its row locked (waited for, never skipped, so a held message is
     never lost). A collision (`_file` returns None) means another transaction filed that id and
-    has committed: it is read again, open or closed, with the latest rows."""
-    for _ in range(FILE_ATTEMPTS):
+    has committed: it is read again, open or closed, with the latest rows, and so is who waits
+    (`waiting`, the caller's read after its locks, serves the first attempt only)."""
+    for attempt in range(FILE_ATTEMPTS):
         row = _open(conn, owner, lock="wait").get(side)
         if row is not None:
             return row
-        if _file(conn, owner, side, held) is not None:
+        if _file(conn, owner, side, held, waiting if attempt == 0 else None) is not None:
             return None
     # Not expected to happen (see FILE_ATTEMPTS): the whole transaction rolls back and the call
     # answers 500 `internal`, so nothing is half written and the caller may send it again.

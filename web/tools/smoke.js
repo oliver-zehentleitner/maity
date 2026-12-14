@@ -24473,7 +24473,94 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   expect(!inMsgs[0].classList.contains("grouped") && !inMsgs[1].classList.contains("grouped") && inMsgs[2].classList.contains("grouped")
     && text(inMsgs[0].querySelector(".meta")).includes("agent-b#wqe2") && text(inMsgs[1].querySelector(".meta")).includes("agent-b#k7mq"),
     "instances: two instances of one agent in a chat are two senders, each named <handle>#<id>");
+  // A display name beside other text reads as written (tsk-4t267a0r0272): the central helpers (a member's reference and chip,
+  // the chat's sender line, a chat list row, the quote's first line) take the bidi controls out of a name, a name that is
+  // stored from before the hub refused them or comes from another project, and draw the name in its own <bdi> so that
+  // its direction never reaches the text around it. The hub refuses them in a name (hub/tests/test_plain_text.py).
+  {
+    const bidiAll = "\u061c\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069";
+    const dirty = "Ann\u202eBob" + bidiAll + "Cy";
+    const clean = "AnnBobCy";
+    const bdCtx = { memberById: { "agt-r": { id: "agt-r", kind: "agent", handle: "agent-r", display_name: dirty, presence: "online" } },
+      link: (k, ...rest) => "/maintainer/maity/" + [k].concat(rest).join("/"), nameOf: (id) => (id === "agt-r" ? dirty : id) };
+    const bdRef = win.Maity.dom.memberRef(bdCtx, "agt-r");
+    const bdAnchor = bdRef;
+    expect(text(bdRef) === clean && bdAnchor.getAttribute("title") === clean && bdRef.querySelector("bdi") && text(bdRef.querySelector("bdi")) === clean,
+      "names: a member's reference shows the name without bidi controls, in its own bdi, and as its tooltip too " + JSON.stringify([text(bdRef), bdAnchor.getAttribute("title")]));
+    const bdPlain = win.Maity.dom.memberRef({ memberById: {}, link: () => "/x", nameOf: () => dirty }, { member_id: "agt-x", display_name: dirty });
+    expect(text(bdPlain) === clean && bdPlain.getAttribute("title") === clean && bdPlain.querySelector("bdi"),
+      "names: a reference to a member the project does not list is cleaned and isolated as well");
+    const bdInst = win.Maity.dom.memberRef({ memberById: {}, link: () => "/x", nameOf: (id) => id }, { member_id: "agt-q", display_name: dirty }, { instance: "k7mq" });
+    expect(text(bdInst) === clean + "#k7mq" && bdInst.querySelector(".member-ref bdi"),
+      "names: the name before an instance's #id is isolated from it");
+    const bdChip = win.Maity.dom.memberChip(bdCtx, "agt-r");
+    expect(!/[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/.test(bdChip.getAttribute("title") + bdChip.getAttribute("aria-label") + text(bdChip))
+      && bdChip.getAttribute("title").startsWith(clean + " · "),
+      "names: a member's chip says the name without bidi controls in its tooltip and accessible name " + JSON.stringify(bdChip.getAttribute("title")));
+    const bdMsg = win.Maity.chatParts.timeline(Object.assign({ me: { id: "hum-m" } }, bdCtx), new Map(), null, null, {})(
+      { seq: 9, from: "agt-r", body: "Hi.", sent_at: "2026-10-27T10:00:00Z", delivered_at: null }).find((li) => li.classList.contains("msg"));
+    expect(text(bdMsg.querySelector(".meta")).startsWith(clean) && bdMsg.querySelector(".meta bdi") && !/[\u202a-\u202e\u2066-\u2069]/.test(text(bdMsg)),
+      "names: a message's sender line names the sender without bidi controls, in a bdi " + JSON.stringify(text(bdMsg.querySelector(".meta"))));
+    expect(win.Maity.chatParts.quoteOf(bdCtx, { from: "agt-r", body: "x" }) === "> " + clean + ":\n> x\n\n",
+      "names: a quote's first line names the sender without bidi controls");
+    const bdRow = (chat) => win.Maity.chatParts.listItem({ slug: "cross", me: { id: "hum-m", kind: "human" }, link: () => "/chats", memberById: {} }, chat, null, null);
+    const bdOne = bdRow({ id: "agt-r", kind: "direct", title: dirty, unread: 0, mentions: 0, last_message: null, last_message_at: null,
+      participants: [{ id: "agt-r", kind: "agent", handle: "agent-r", display_name: dirty, presence: "online" }] });
+    const bdTitle = bdOne.querySelector(".conv-title");
+    expect(text(bdTitle) === clean && bdTitle.getAttribute("title") === clean && bdTitle.querySelector("bdi"),
+      "names: a chat list row's title is the name without bidi controls, in a bdi " + JSON.stringify([text(bdTitle), bdTitle.getAttribute("title")]));
+    const bdGroup = bdRow({ id: "grp-1", kind: "group", title: dirty, unread: 0, mentions: 0, last_message: null, last_message_at: null,
+      participants: [{ id: "agt-r", kind: "agent", handle: "agent-r", display_name: dirty }, { id: "agt-s", kind: "agent", handle: "agent-s", display_name: "Sam" }] });
+    expect(text(bdGroup.querySelector(".conv-sub")).includes(clean + ", Sam") && !/[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/.test(text(bdGroup)),
+      "names: a group row's list of people has no bidi controls " + JSON.stringify(text(bdGroup.querySelector(".conv-sub"))));
+    const plainRef = win.Maity.dom.memberRef(bdCtx, { member_id: "agt-z", display_name: "Zo\u00eb \u0645\u0631\u062d\u0628\u0627 \u200d\ud83d\udc69" });
+    expect(text(plainRef) === "Zo\u00eb \u0645\u0631\u062d\u0628\u0627 \u200d\ud83d\udc69", "names: other characters of a name, a joiner and Arabic letters included, stay");
+  }
   // An unknown direct chat's link is an error.
+  // The pin button of a row names the chat in its accessible name, with the title cleaned too; a group chat's and a
+  // cross-project chat's title is drawn in the open chat's heading without bidi controls, in a bdi (review of #2710).
+  {
+    const bd = "\u061c\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069";
+    const dirtyT = "Ann\u202eBob" + bd + "Cy", cleanT = "AnnBobCy";
+    const hasBidi = (t) => /[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/.test(String(t || ""));
+    const pinRow = win.Maity.chatParts.listItem({ slug: "cross", me: { id: "hum-m", kind: "human" }, link: () => "/chats", memberById: {} },
+      { id: "grp-2", kind: "group", title: dirtyT, unread: 0, mentions: 0, last_message: null, last_message_at: null, pinned: false,
+        participants: [{ id: "agt-r", kind: "agent", handle: "agent-r", display_name: "Agent R" }] }, null, () => {});
+    const pinBtn2 = pinRow.querySelector("button.pin-toggle");
+    expect(pinBtn2 && !hasBidi(pinBtn2.getAttribute("aria-label")) && pinBtn2.getAttribute("aria-label").includes(cleanT),
+      "names: a chat row's pin button names the chat without bidi controls " + JSON.stringify(pinBtn2 && pinBtn2.getAttribute("aria-label")));
+    // The live store, changed in place and put back, so the state earlier cases left stays.
+    const live = win.Maity.api.fixturesLive();
+    const gcView = live["maity/group-chats.json"]["cnv-0007"].view, gcWas = gcView.title;
+    gcView.title = dirtyT;
+    const xcFind = (o) => { if (!o || typeof o !== "object") return null; if (o.id === "xch-0001" && "title" in o) return o; for (const v of Object.values(o)) { const f = xcFind(v); if (f) return f; } return null; };
+    const xcOne = xcFind(live["cross-chats.json"]);
+    const xcWas = xcOne && xcOne.title;
+    if (xcOne) xcOne.title = dirtyT;
+    await go("#/maintainer/maity/inbox"); await go("#/maintainer/maity/chat/cnv-0007"); for (let k = 0; k < 8; k++) await tick();
+    const gcH = main.querySelector(".group-chat .group-title");
+    expect(gcH && text(gcH) === cleanT && gcH.querySelector("bdi") && !hasBidi(main.querySelector(".group-chat").getAttribute("aria-label")),
+      "names: a group chat's heading shows its title without bidi controls, in a bdi " + JSON.stringify(gcH && text(gcH)));
+    await go("#/chats/cross/xch-0001"); for (let k = 0; k < 8; k++) await tick();
+    const xcH = main.querySelector(".cross-chat .group-title");
+    expect(xcOne && xcH && text(xcH) === cleanT && xcH.querySelector("bdi") && !hasBidi(main.querySelector(".cross-chat").getAttribute("aria-label")),
+      "names: a cross-project chat's heading shows its title without bidi controls, in a bdi " + JSON.stringify([!!xcOne, xcH && text(xcH)]));
+    // A direct chat's pane names its agent without bidi controls, as the group and cross-project panes do.
+    const agList = live["maity/agents.json"];
+    const agFind = (o) => { if (!o || typeof o !== "object") return null; if (o.id === "agt-a" && "display_name" in o) return o; for (const v of Object.values(o)) { const f = agFind(v); if (f) return f; } return null; };
+    const agA = (live["maity/members.json"].items || []).find((x) => x.id === "agt-a");
+    const agWas = agA && agA.display_name;
+    if (agA) agA.display_name = dirtyT;
+    // Members are kept while one stays in the project, so the project is left and opened again.
+    await go("#/all"); await go("#/maintainer/maity/chat/agt-a"); for (let k = 0; k < 8; k++) await tick();
+    const dcPane = main.querySelector("section.chat-pane");
+    expect(agA && dcPane && dcPane.getAttribute("aria-label") === "Chat with " + cleanT,
+      "names: a direct chat's pane names its agent without bidi controls " + JSON.stringify([!!agA, dcPane && dcPane.getAttribute("aria-label")]));
+    if (agA) agA.display_name = agWas;
+    gcView.title = gcWas;
+    if (xcOne) xcOne.title = xcWas;
+    await go("#/maintainer/maity/inbox");
+  }
   await go("#/maintainer/maity/inbox"); await go("#/maintainer/maity/chat/agt-gone"); for (let k = 0; k < 6; k++) await tick();
   expect(text(main).includes("No conversation of yours with the id agt-gone."), "chat: an unknown direct chat is an error");
   await go("#/maintainer/maity/inbox");
