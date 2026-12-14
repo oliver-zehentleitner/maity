@@ -952,38 +952,51 @@ def test_an_agent_without_a_profile_raises_where_its_owner_is_asked(
     assert policy() == "outside_owner"
 
 
-def test_the_agents_at_work_are_read_once_not_per_agent(
+def _costs(migrated: Engine, project_id: str) -> tuple[int, int]:
+    """The statements of `check_policy` and of `reconcile` (without the runners) as they stand."""
+
+    def policy() -> None:
+        with migrated.connect() as conn:
+            project = conn.execute(select(t.project)).one()
+            assert agent_owners.check_policy(conn, project, ["coder"]) is None
+
+    def passes() -> None:
+        with events.transaction(migrated) as conn:
+            agent_owners.reconcile(conn, project_id, runners=False)
+
+    return (
+        statements.count_statements(migrated, policy),
+        statements.count_statements(migrated, passes),
+    )
+
+
+def test_check_policy_reads_the_agents_at_work_once_not_per_agent(
     owner: flow.Human, make_client: ClientFactory, migrated: Engine
 ) -> None:
     """`check_policy` reads the agents at work and their owners in statements that do not grow
-    with their number, and so does `reconcile` for the agents of owners who are members (an
-    outsider's agent goes on to `fall_back`, which reads it again under the lock)."""
+    with their number, whether their owners are members or not."""
     friend = _friend(make_client, migrated, member=False)
     project_id = _project(migrated)
     assert _set(owner, agent_owners="anyone").status_code == 200
-
-    def costs() -> tuple[int, int]:
-        def policy() -> None:
-            with migrated.connect() as conn:
-                project = conn.execute(select(t.project)).one()
-                assert agent_owners.check_policy(conn, project, ["coder"]) is None
-
-        def passes() -> None:
-            with events.transaction(migrated) as conn:
-                agent_owners.reconcile(conn, project_id, runners=False)
-
-        return (
-            statements.count_statements(migrated, policy),
-            statements.count_statements(migrated, passes),
-        )
-
     factory.agent(migrated, project_id, owner.id)
     factory.agent(migrated, project_id, friend.id)
-    policy_once, pass_once = costs()
+    once = _costs(migrated, project_id)[0]
     for _ in range(4):
         factory.agent(migrated, project_id, owner.id)
-    policy_more, pass_more = costs()
-    assert pass_more == pass_once
-    for _ in range(4):
         factory.agent(migrated, project_id, friend.id)
-    assert costs()[0] == policy_once == policy_more
+    assert _costs(migrated, project_id)[0] == once
+
+
+def test_reconcile_reads_each_owner_at_its_rows_turn(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine
+) -> None:
+    """`reconcile` asks each agent's owner when it comes to that agent, not up front: two
+    statements per agent (the profile's owner, then the owner's membership). On the
+    moderation path it runs without the project lock (see the comment in `reconcile`)."""
+    project_id = _project(migrated)
+    assert _set(owner, agent_owners="anyone").status_code == 200
+    factory.agent(migrated, project_id, owner.id)
+    once = _costs(migrated, project_id)[1]
+    for _ in range(4):
+        factory.agent(migrated, project_id, owner.id)
+    assert _costs(migrated, project_id)[1] == once + 4 * 2

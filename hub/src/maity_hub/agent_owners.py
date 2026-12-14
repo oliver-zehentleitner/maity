@@ -175,12 +175,23 @@ def is_outside(conn: Connection, project: Any, row: Any) -> bool:
     return not owner_is_member(conn, project.id, require_owner(conn, row.agent_id))
 
 
+def _at_work(project_id: str) -> tuple[Any, ...]:
+    """The filter of the project's agent members at work: active and not isolated (paused or
+    not). `reconcile` and `_agents_at_work` both read by it."""
+    m = t.membership.c
+    return (
+        m.project_id == project_id,
+        m.agent_id.is_not(None),
+        m.active.is_(True),
+        m.isolated_since.is_(None),
+    )
+
+
 def _agents_at_work(conn: Connection, project_id: str) -> list[Any]:
-    """The project's agent members at work, active and not isolated (paused or not), in the
-    order of their memberships: the one read `reconcile` and `check_policy` go through. Each
-    row carries what `is_outside` asks of it: whether the owner of the agent's profile (which
-    a deleted profile keeps) holds an active membership of the project, a human's own seat or
-    one the hub keeps (`owner_is_member`)."""
+    """The project's agent members at work (`_at_work`), in the order of their memberships,
+    as `check_policy` reads them. Each row carries what `is_outside` asks of it: whether the
+    owner of the agent's profile (which a deleted profile keeps) holds an active membership of
+    the project, a human's own seat or one the hub keeps (`owner_is_member`)."""
     m, a = t.membership.c, t.agent_profile.c
     seat = t.membership.alias("owner_seat")
     members = select(seat.c.human_id).where(
@@ -196,12 +207,7 @@ def _agents_at_work(conn: Connection, project_id: str) -> list[Any]:
                 a.owner_id.in_(members).label(_OWNER_IS_MEMBER),
             )
             .outerjoin(t.agent_profile, a.id == m.agent_id)
-            .where(
-                m.project_id == project_id,
-                m.agent_id.is_not(None),
-                m.active.is_(True),
-                m.isolated_since.is_(None),
-            )
+            .where(*_at_work(project_id))
             .order_by(m.id)
         ).all()
     )
@@ -372,7 +378,13 @@ def reconcile(
         runner_rows.close_outsiders(conn, project_id, actor)
     found = conn.execute(select(t.project).where(t.project.c.id == project_id)).one()
     mode = effective(conn, found)
-    for row in _agents_at_work(conn, project_id):
+    # Each owner is read at its row's turn, not up front with the rows (`_agents_at_work`), on
+    # purpose: on the moderation path this runs without the project lock, and an owner read
+    # early could have joined meanwhile, so that their agent would be isolated wrongly.
+    rows = conn.execute(
+        select(t.membership).where(*_at_work(project_id)).order_by(t.membership.c.id)
+    ).all()
+    for row in rows:
         if not is_outside(conn, found, row):
             continue
         if fall_back(conn, found, row, actor):
