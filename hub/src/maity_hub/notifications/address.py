@@ -554,7 +554,7 @@ def _tell_old_address(
         masked=masked,
         time=clock.rfc3339(clock.now()),
         where=where,
-        sessions=f"{public_url}/account/sessions",
+        sessions=f"{public_url}/account/security/sessions",
     )
     outbox.enqueue(
         conn,
