@@ -1,6 +1,7 @@
 // The instance admin area's shared parts (js/instance-admin.js and its sections): one list
-// read a page at a time by the hub's cursor, and one row of buttons that shows one section
-// at a time. Each section keeps its own words, fields and drawing.
+// read a page at a time by the hub's cursor, one row of buttons that shows one section
+// at a time, and M.settingsForm, one settings form's read and save. Each section keeps
+// its own words, fields and drawing.
 "use strict";
 
 window.Maity = window.Maity || {};
@@ -105,8 +106,9 @@ window.Maity = window.Maity || {};
       // null) once it said why the form cannot be sent. busy button, line: the status line of the form,
       // slot: where the second factor is asked. refused(err): true once a refusal was said at its
       // fields, so the line says nothing more. shown(err): what the line gets of a failure. saved(answer,
-      // patch): the form drawn again from the hub's answer. spent(patch): called last, whatever
-      // happened (a password in the patch is dropped there).
+      // patch): the form drawn again from the hub's answer. spent(patch): called whatever happened
+      // (a password in the patch is dropped there), on an unchanged form before it returns and on
+      // a sent one in the finally block, before saved when the save went through.
       submit({ collect, button, line, slot, refused, shown, saved, spent }) {
         return async (e) => {
           e.preventDefault();
