@@ -19643,6 +19643,10 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     const mnInst = (id, revoked, replaces) => Object.assign({}, mnC.instances[0], { id, address: "agt-c#" + id, label: "agent-c#" + id, name: "maintainer/agent-c#" + id,
       revoked_at: revoked ? "2026-10-21T11:00:00Z" : null, replaces });
     mnC.instances = mnC.instances.concat([mnInst("m4qr", true, null), mnInst("n5st", false, "m4qr"), mnInst("p6uv", true, null)]);
+    // Humans other than the caller keep their earlier handles in people.json, by handle: wolfgang (earlier "wolf")
+    // as a member here, and anna (given the earlier "anna-old"), whose agent anna/shop-dev is in maintainer/sample.
+    mnF["maity/members.json"].items.push({ ...mnF["maity/members.json"].items.find((x) => x.id === "hum-maintainer"), id: "hum-wolfgang", handle: "wolfgang", display_name: "Wolfgang", trust: "member" });
+    mnF["people.json"].items.find((x) => x.handle === "anna").aliases = ["anna-old"];
     win.MAITY_FIXTURES = mnF;
     vm.runInContext(fs.readFileSync(path.join(WEB, "js/api.js"), "utf8"), ctx);
     const mnEntry = (id, handle, name, instance, offset, length) => ({ member_id: id, handle, name, instance, group: null, field: "body", offset, length });
@@ -19661,6 +19665,10 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     const mnReplaced = await mnSay("@agent-c#m4qr look");
     const mnRevoked = await mnSay("@agent-c#p6uv look");
     const mnUnknown = await mnSay("@agent-c#zzzz look");
+    // Another human's earlier handle, and the earlier handle of an agent's owner who is another human.
+    const mnWolf = await mnSay("@wolf look");
+    const mnAnna = await win.Maity.api.post("/projects/maintainer/sample/events", { kind: "message", type: "notice", to: "all", body: "@anna-old/shop-dev look" })
+      .then((e) => e.payload.mentions, (err) => [err.code, err.details]);
     win.MAITY_FIXTURES = mnFixtures;
     vm.runInContext(fs.readFileSync(path.join(WEB, "js/api.js"), "utf8"), ctx);
     expect(JSON.stringify(mnFence) === JSON.stringify([mnEntry("agt-a", "agent-a", "maintainer/agent-a", null, 13, 8)]),
@@ -19674,6 +19682,10 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       "mentions: the fixture hub keeps an instance a successor replaced " + JSON.stringify(mnReplaced));
     expect(JSON.stringify(mnRevoked) === "[]" && JSON.stringify(mnUnknown) === "[]",
       "mentions: an instance revoked and never replaced, and an unknown one, stay text " + JSON.stringify([mnRevoked, mnUnknown]));
+    expect(JSON.stringify(mnWolf) === JSON.stringify([mnEntry("hum-wolfgang", "wolfgang", null, null, 0, 5)]),
+      "mentions: another human's earlier handle names them by the current one " + JSON.stringify(mnWolf));
+    expect(JSON.stringify(mnAnna) === JSON.stringify([mnEntry("agt-s2", "shop-dev", "anna/shop-dev", null, 0, 18)]),
+      "mentions: a global name with the earlier handle of an owner who is another human names that owner's agent " + JSON.stringify(mnAnna));
   }
 
   // The Keep the Why commitment (docs/api.md §6.23): the policy in Settings, the Members mark, the why on a report,
