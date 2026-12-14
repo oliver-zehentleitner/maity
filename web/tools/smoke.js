@@ -9010,6 +9010,15 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   expect(hintEl().hidden, "message: a run with _ after it gives no hint in a chat, as the hub reads no mention there");
   chatText.value = "Ask @agent-c_foo or @agent-d"; chatText.dispatch("input");
   expect(!hintEl().hidden && text(hintEl()).includes("In this chat @agent-d notifies nobody."), "message: a chat's hint names the first mention the hub would read " + text(hintEl()));
+  // A project message reads mentions with the group words off (events.py, resolve without groups): @all, @here,
+  // @everyone, @owner, @role:… and @trust:… are no mentions there, so the hint names the later handle (tsk-vtgb0dxefkrn).
+  const dmGroupHints = ["@here", "@all", "@everyone", "@owner", "@role:lead", "@trust:admin", "@all-"].map((w) => {
+    chatText.value = w + " ask @agent-d"; chatText.dispatch("input");
+    return hintEl().hidden ? "" : (hintEl().querySelector("a") || { getAttribute: () => "" }).getAttribute("href");
+  });
+  expect(dmGroupHints.every((x) => x === "#/maintainer/maity/message/%40agent-d"), "message: a group word or selector before a handle leaves the hint to the handle " + JSON.stringify(dmGroupHints));
+  chatText.value = "@here and @role:lead"; chatText.dispatch("input");
+  expect(hintEl().hidden, "message: group words and selectors alone give no hint in a chat");
   chatText.value = "mail me@agent-c"; chatText.dispatch("input");
   expect(hintEl().hidden, "message: an @ inside a word gives no hint");
   chatText.value = "run `@agent-c` or\n```\n@agent-c\n```"; chatText.dispatch("input");
@@ -21349,6 +21358,17 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     const xfs = () => xcPane().querySelector(".toolbar button.chat-full-toggle");
     expect(xfs() && xfs().getAttribute("aria-label") === "Read in full screen" && xfs().getAttribute("aria-pressed") === "false",
       "cross chat: the full-screen button in its heading row");
+  }
+  {
+    // A cross chat reads mentions with the hub's group words off (cross_chats.py, candidates(text)): @all and the
+    // other group words stay text there and get no hint; a handle of no one in it does (tsk-vtgb0dxefkrn).
+    const xcHints = ["@all look", "@here look", "@nobody-here look"].map((v) => {
+      byId("chat-text").value = v; byId("chat-text").dispatch("input");
+      const hint = xcPane().querySelector(".mention-hint");
+      return hint.hidden ? "" : text(hint).split(" ")[0];
+    });
+    byId("chat-text").value = ""; byId("chat-text").dispatch("input");
+    expect(JSON.stringify(xcHints) === JSON.stringify(["", "", "@nobody-here"]), "cross chat: @all and the group words stay text, a handle of no one in it is said " + JSON.stringify(xcHints));
   }
   // A removal made elsewhere (another session of the owner) leaves the open pane on its next read (4hv7's review of #1422).
   const xcFar = (await win.Maity.api.get("/me/cross-chats/xch-0001/messages?before=100000")).items.find((m) => (m.body || "").includes("Both of you, a look across the projects."));
