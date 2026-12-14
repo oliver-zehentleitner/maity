@@ -222,7 +222,7 @@ the state directory's entry.
 **Revisit when:** someone needs a native runner on Windows
 **See:** credentials.md — 116c5330-8dab-42ed-af06-74b6f02cee89 — as of 2026-11-03
 
-`maity runner` refuses on Windows and points to WSL. Every other command works
+`maity-runner` refuses on Windows and points to WSL. Every other command works
 there. `pwd` is imported inside each function that uses it (in
 `runner/config.py`, `runner/commands.py`, `runner/asuser.py` and
 `runner/install.py`), because `maity.cli` imports the runner's parser and every command would die on start.
@@ -854,7 +854,7 @@ the call, and once it returns with nothing left no address is tried.
 **See:** https://github.com/oliver-zehentleitner/maity — a749f1eb-f54f-4549-8113-2abee4e2d666 — as of 2026-10-22
 **Revisit when:** a deployment needs its join host more than one level below the public host
 
-`maity join` and `maity runner pair` keep the `Maity-Hub` header only
+`maity join` and `maity-runner pair` keep the `Maity-Hub` header only
 when its host equals the join or pair URL's host, or is that host minus
 its first label and still contains a dot (`join.maity.team` →
 `maity.team`). Grandparents and a single-label parent (`team`) are refused.

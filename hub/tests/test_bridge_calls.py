@@ -93,7 +93,7 @@ def _reason(response: Any) -> Any:
 def test_the_canonical_string_carries_the_for_line_before_the_body_hash() -> None:
     plain = credentials.canonical_string("get", b"/api/v1/x", b"", "1792000000", "n" * 22, b"")
     carried = credentials.canonical_string(
-        "get", b"/api/v1/x", b"", "1792000000", "n" * 22, b"", "agt-served"
+        "get", b"/api/v1/x", b"", "1792000000", "n" * 22, b"", for_member="agt-served"
     )
     lines = carried.split("\n")
     assert len(lines) == 8 and lines[6] == "for:agt-served"
@@ -111,7 +111,7 @@ def test_a_signed_call_signs_the_header(
         key = hashlib.sha256(secret.encode()).digest()
         stamp, nonce = str(int(clock.now().timestamp())), secrets.token_urlsafe(16)
         canonical = credentials.canonical_string(
-            "GET", path.encode(), b"", stamp, nonce, b"", lines_for
+            "GET", path.encode(), b"", stamp, nonce, b"", for_member=lines_for
         )
         headers = {
             "Authorization": f"Maity-HMAC {bridge.credential_id}",

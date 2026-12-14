@@ -5,9 +5,9 @@ runner, which can, builds one per subpackage the configuration names, outside th
 runs nothing from the clone while it does:
 
 - The lock is `<sub>/requirements/dev.txt` as the project's repository has it on the placement's
-  branch, fetched into the runner's own bare repository (skills._git: no hooks, no user or system
-  configuration). The work tree's copy is never read: the agent can write it, and the runner runs
-  no git in a clone (workspace.py).
+  branch, fetched into the runner's own bare repository (skills.bare_fetch: no hooks, no user or
+  system configuration). The work tree's copy is never read: the agent can write it, and the
+  runner runs no git in a clone (workspace.py).
 - Every requirement must be `name==version`, optionally with extras and an environment marker,
   with at least one `--hash=sha256:`; anything else (an option, also one after a marker, a URL,
   a path, an include) refuses the lock.
@@ -50,8 +50,6 @@ _REQUIREMENT = re.compile(
     r"(?:\s+--hash=sha256:[0-9a-f]{64})+"
 )
 _HASH = re.compile(r"--hash=sha256:[0-9a-f]{64}")
-_PIP_ENV = ("PATH", "HOME", "LANG", "https_proxy", "HTTPS_PROXY", "http_proxy", "HTTP_PROXY",
-            "no_proxy", "NO_PROXY", "SSL_CERT_FILE", "SSL_CERT_DIR")  # fmt: skip
 
 
 class Unavailable(Exception):
@@ -88,9 +86,7 @@ def fetch(venvs_dir: Path, placement_id: str, repository: str, branch: str | Non
     git_dir = venvs_dir / placement_id / ".git-locks"
     git_dir.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     try:
-        skills._git(git_dir, "init", "--quiet", "--bare", str(git_dir))
-        ref = branch or "HEAD"
-        skills._git(git_dir, "fetch", "--quiet", "--depth", "1", "--no-tags", "--", repository, ref)
+        skills.bare_fetch(git_dir, repository, branch or "HEAD")
     except skills.Unavailable as exc:
         raise Unavailable(str(exc)) from None
     return git_dir
@@ -99,7 +95,7 @@ def fetch(venvs_dir: Path, placement_id: str, repository: str, branch: str | Non
 def lock_of(git_dir: Path, sub: str) -> str:
     """`<sub>/requirements/dev.txt` as the fetched commit has it, checked (check_lock)."""
     try:
-        text = str(skills._git(git_dir, "show", f"FETCH_HEAD:{sub}/{LOCK}"))
+        text = str(skills.git(git_dir, "show", f"FETCH_HEAD:{sub}/{LOCK}"))
     except skills.Unavailable as exc:
         raise Unavailable(str(exc)) from None
     return check_lock(text)
@@ -113,7 +109,7 @@ def _python() -> str:
 
 
 def _run(argv: list[str], timeout: int) -> None:
-    env = {k: v for k, v in os.environ.items() if k in _PIP_ENV}
+    env = skills.network_env()  # the same list the fetch for the lock keeps, less git's own
     # Wheels only in pip's environment as well as on its command line, and no configuration of
     # the user's or the machine's. This does not hold against an option on a lock line (a pip
     # 24.0 still started a source build for one): check_lock refusing the line is that hold.
@@ -127,9 +123,7 @@ def _run(argv: list[str], timeout: int) -> None:
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise Unavailable(f"{Path(argv[0]).name} failed: {exc}") from None
     if done.returncode != 0:
-        said = done.stderr.decode("utf-8", "replace").strip().splitlines()
-        last = (said or [""])[-1][:200]
-        raise Unavailable(f"{Path(argv[0]).name} exited {done.returncode}: {last}")
+        raise Unavailable(skills.failure(Path(argv[0]).name, done))
 
 
 def stamp_of(lock: str, clone: Path, sub: str) -> str:

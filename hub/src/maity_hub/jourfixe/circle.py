@@ -87,7 +87,7 @@ def reads(conn: Connection, round_row: Any, mine: Any) -> bool:
         return True
     if mine.principal_id == owner or moderates(conn, round_row, mine):
         return True
-    return mine.kind == "agent" and agent_owners.owner_of(conn, mine.principal_id) == owner
+    return mine.kind == "agent" and agent_owners.owns(conn, owner, mine.principal_id)
 
 
 def reads_member(conn: Connection, round_row: Any, member: Any) -> bool:
@@ -98,7 +98,7 @@ def reads_member(conn: Connection, round_row: Any, member: Any) -> bool:
         return True
     if who == owner or (who == _moderator(round_row) and holds_right(conn, round_row, member.id)):
         return True
-    return member.agent_id is not None and agent_owners.owner_of(conn, member.agent_id) == owner
+    return agent_owners.owns(conn, owner, member.agent_id)
 
 
 def audience(conn: Connection, round_row: Any, default: list[str]) -> list[str]:

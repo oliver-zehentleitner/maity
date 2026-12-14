@@ -293,7 +293,6 @@ def write(
     readers: Sequence[str] = (),
     broadcast: bool = True,
     facts: dict[str, Any] | None = None,
-    held: Sequence[str] = (),
     people: Sequence[Member] | None = None,
 ) -> int | None:
     """Emit one item; `None` when its dedupe key is taken (the first item stands, §17.7).
@@ -301,9 +300,10 @@ def write(
     `broadcast` puts `all` in the audience (every type but a decision, §17.12);
     `readers` are further members who may read it without a reason (a decision's
     request readers). Only members with a waking reason get a `member:` token beside
-    `all`; the actor is never woken by its own item. `held` stays `[]`: no item holds an
-    agent any more (§17.6); items written while manual posts still held keep their
-    `held:<id>` tokens, which keep `all` from reaching those agents. `people` is the project's
+    `all`; the actor is never woken by its own item. The payload's `held` is always `[]`
+    and no `held:` token is written: no item holds an agent any more (§17.6); items written
+    while manual posts still held keep their `held:<id>` tokens, which keep `all` from
+    reaching those agents. `people` is the project's
     active members as the caller has just read them; without it they are read here, and only
     when the audience names anyone."""
     events.lock_project(conn, project_id)
@@ -332,7 +332,6 @@ def write(
     for principal in readers:
         if f"member:{principal}" not in tokens:
             tokens.append(f"member:{principal}")
-    tokens.extend(f"held:{principal}" for principal in held)
     base: dict[str, Any] = {
         "merge": None,
         "request": None,
@@ -346,7 +345,7 @@ def write(
         "tasks": [],
     }
     payload = {
-        "held": list(held),
+        "held": [],
         "type": kind,
         "text": cut(text),
         "url": url,

@@ -29,6 +29,7 @@ from pathlib import Path
 from typing import Any
 
 from maity import clonecheck, hub, sign, state, textsafe
+from maity.redact import safe_url
 from maity.stamp import stamp as utc_stamp
 
 from . import capabilities, config, keeper, supervisor, targets
@@ -341,7 +342,7 @@ def open_service(cfg: config.Config, runner_state: dict[str, Any]) -> Service:
     paired = runner_state.get("hub")
     if paired and paired != base:
         raise Fatal(
-            f"the credential in {cfg.state_dir} was issued by {hub.safe_url(paired)}, not by "
+            f"the credential in {cfg.state_dir} was issued by {safe_url(paired)}, not by "
             f"{base}; pair again for this hub"
         )
     try:
@@ -425,7 +426,7 @@ def serve(config_path: Path) -> int:
     except (Fatal, state.StateError, hub.HubError, OSError) as exc:
         log(f"cannot start: {exc}")
         return EXIT_CONFIG
-    log(f"serving {hub.safe_url(cfg.hub_url)} from {config_path}")
+    log(f"serving {safe_url(cfg.hub_url)} from {config_path}")
     stopping = threading.Event()
     if service.supervisor is not None:
         threading.Thread(
