@@ -902,7 +902,7 @@ window.Maity = window.Maity || {};
         ondragend: () => dragTab.end(),
         onkeydown: (e) => moveTabByKey(ctx, e, p),
       },
-      projectMark(p.full_name, p.name, (ctx.projectViews || {})[p.full_name], "small"),
+      projectMark(p.full_name, p.name, p, "small"),
       p.name,
       privateMark(p),
       h("span", { class: "dot state-dot-" + p.state, title: M.dom.word("project", p.state), "aria-label": M.dom.word("project", p.state) }),
@@ -931,7 +931,7 @@ window.Maity = window.Maity || {};
   function outsiderTab(ctx, p, pill) {
     const movable = !!p.starred;
     if (ctx.scope === "project" && ctx.slug === p.full_name && ctx.project) outsiderViews[p.full_name] = ctx.project;
-    const view = (ctx.projectViews || {})[p.full_name] || outsiderViews[p.full_name] || null;
+    const view = outsiderViews[p.full_name] || null;
     const state = view && view.state;
     const link = h("a", {
       href: projectLink(p.full_name, "overview"),
@@ -1024,10 +1024,10 @@ window.Maity = window.Maity || {};
     if (!list.length) { append(root, h("p", { class: "explore-none" }, M.t("explore.none"))); return; }
     const starred = new Set((Array.isArray(ctx.me.starred) ? ctx.me.starred : []).map((s) => s.full_name));
     append(root, h("ul", { class: "explore-list" }, list.map((p) => {
-      const member = ctx.projects.some((x) => x.full_name === p.full_name);
+      const member = ctx.projects.find((x) => x.full_name === p.full_name) || null;
       const mark = member ? M.t("explore.member") : starred.has(p.full_name) ? M.t("explore.starred") : null;
       return h("li", null, h("a", { class: "explore-card", href: projectLink(p.full_name, member ? "inbox" : "overview"), "data-full-name": p.full_name },
-        projectMark(p.full_name, p.name, member ? (ctx.projectViews || {})[p.full_name] : null, "small"),
+        projectMark(p.full_name, p.name, member, "small"),
         h("span", { class: "explore-name" }, h("strong", null, p.name), h("small", null, p.full_name)),
         mark ? h("span", { class: "explore-mark" }, mark) : null));
     })));
@@ -1800,13 +1800,6 @@ window.Maity = window.Maity || {};
     ctx.memberById = byId;
     ctx.nameOf = (id) => (byId[id] ? byId[id].display_name : id || "—");
     return ctx;
-  }
-
-  // Each project's logo for the switcher, from /me's projects (docs/api.md §5.1).
-  async function projectViews(me) {
-    const bySlug = {};
-    me.projects.forEach((p) => { bySlug[p.full_name] = p; });
-    return bySlug;
   }
 
   // §6.25: a full name that is no project of one's own may be an alias (a
@@ -2631,7 +2624,6 @@ window.Maity = window.Maity || {};
       if (stranger && where.slug.split("/")[1] === "agents" && M.visitor) {
         const head = async () => {
           const own = await loadContext({ scope: "all" }, me);
-          own.projectViews = await projectViews(me);
           // The page shown is none of "All projects": nothing there is current.
           own.visiting = true;
           if (seq === renderSeq) renderHeader(own, null);
@@ -2694,11 +2686,9 @@ window.Maity = window.Maity || {};
       // Settings → Mine's own read beside the context, not after it (tsk-zf3wd9t5gjab).
       const minePath = mineAhead(where, me);
       if (minePath) aheadRead(minePath, reuse);
-      const [loaded, views] = await Promise.all([loadContext(where, me, keptSlug ? reuse.project : null, outsider), projectViews(me)]);
-      ctx = loaded;
+      ctx = await loadContext(where, me, keptSlug ? reuse.project : null, outsider);
       // The boot's reads are done: a part nobody asked for (a window read a minute ago) is dropped.
       if (primed) M.api.unprime(primed);
-      ctx.projectViews = views;
       // At /explore the Explore tab is open, also when the address was opened by a reload or a link;
       // not by a drawing a newer one overtook (its × may have closed the tab meanwhile).
       if (where.scope === "explore" && seq === renderSeq) M.tabs.setExplore(ctx, true);

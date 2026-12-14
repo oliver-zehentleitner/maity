@@ -115,10 +115,11 @@ window.Maity = window.Maity || {};
       const of = p.name || (req.org ? "@" + req.org.handle : "");
       return h("span", { class: "project-label personal" }, M.t("inbox.personal"), of ? h("span", { class: "muted" }, " · " + of) : null);
     }
+    const mine = ctx.projects.find((q) => q.full_name === p.full_name);
     return h("a", { class: "project-label", href: ctx.projectLink(p.full_name, "inbox") },
-      M.projectMark(p.full_name, p.name, (ctx.projectViews || {})[p.full_name], "small"),
+      M.projectMark(p.full_name, p.name, mine, "small"),
       p.name,
-      M.privateMark(ctx.projects.find((q) => q.full_name === p.full_name)),
+      M.privateMark(mine),
       p.state ? h("span", { class: "state state-" + p.state }, ctx.stateLabel(p.state)) : null);
   }
 

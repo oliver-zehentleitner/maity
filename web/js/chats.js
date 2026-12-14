@@ -106,7 +106,7 @@ window.Maity = window.Maity || {};
         // read out at the row's end.
         const name = pctx.project.name || x.slug;
         const who = a && a.querySelector(".conv-sub");
-        if (who) append(who, h("span", { class: "conv-project", title: name }, M.projectMark(x.slug, name, (pctx.projectViews || {})[x.slug], "small")));
+        if (who) append(who, h("span", { class: "conv-project", title: name }, M.projectMark(x.slug, name, pctx.projects.find((p) => p.full_name === x.slug), "small")));
         if (a) append(a, h("span", { class: "visually-hidden" }, ", ", M.t("chats.in_project", { project: name })));
         append(fresh, li);
       });
@@ -218,7 +218,7 @@ window.Maity = window.Maity || {};
     // switcher's order. Never a project the reader is not in.
     const projectsOf = (memberId) => ctx.projects
       .filter((p) => pctxs[p.full_name] && pctxs[p.full_name].memberById && pctxs[p.full_name].memberById[memberId])
-      .map((p) => ({ slug: p.full_name, name: p.name || p.full_name, view: (ctx.projectViews || {})[p.full_name] }));
+      .map((p) => ({ slug: p.full_name, name: p.name || p.full_name, view: p }));
     Object.values(pctxs).forEach((x) => { x.projectsOf = projectsOf; });
     const list = globalList(ctx, pctxs, () => open);
     // The pane on screen: its project's context with timers of its own, and the pane's pull(),
@@ -330,7 +330,7 @@ window.Maity = window.Maity || {};
       if (open && open.cross) {
         const timers = [];
         const sub = {
-          me: ctx.me, projects: ctx.projects, projectViews: ctx.projectViews, pctxs,
+          me: ctx.me, projects: ctx.projects, pctxs,
           // No feed here: the pane is driven through its handle.
           onEvents: () => {},
           every: (ms, fn) => { if (!stale()) timers.push(window.setInterval(fn, ms)); },
