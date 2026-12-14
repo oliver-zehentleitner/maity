@@ -446,19 +446,42 @@ def _answers(monkeypatch: pytest.MonkeyPatch, answer: Any) -> Ssh:
 
 def test_a_lookup_cut_short_keeps_only_its_complete_rows(monkeypatch: pytest.MonkeyPatch) -> None:
     """With `partial`, a last line without its newline may hold half a path: it is left out,
-    after ssh's 255 and after a host that stops answering alike."""
+    after ssh's 255 and after a host that stops answering alike. A timeout carries what
+    arrived as bytes (CPython does so even with text=True), maybe cut inside a character."""
     rows = "tmux\t/usr/bin/tmux\ngit\t/usr/bi"
+    cut = "tmux\t/usr/bin/tmux\ngit\t/opt/café".encode()[:-1]  # half of the é
 
     def lost(argv: list[str], kw: Any) -> Any:
         return subprocess.CompletedProcess(argv, 255, rows, "lost\n")
 
-    def slow(argv: list[str], kw: Any) -> Any:
-        raise subprocess.TimeoutExpired(argv, kw["timeout"], output=rows)
+    def slow(output: bytes | str | None) -> Any:
+        def answer(argv: list[str], kw: Any) -> Any:
+            raise subprocess.TimeoutExpired(argv, kw["timeout"], output=output)
 
-    for answer in (lost, slow):
+        return answer
+
+    for answer in (lost, slow(rows.encode()), slow(cut), slow(rows)):
         host = _answers(monkeypatch, answer)
         found = capabilities.which_paths(host, ["tmux", "git"], "/usr/bin", partial=True)
         assert found == {"tmux": "/usr/bin/tmux"}
+    host = _answers(monkeypatch, slow(None))
+    assert capabilities.which_paths(host, ["tmux"], "/usr/bin", partial=True) == {}
+
+
+def test_a_real_lookup_that_times_out_keeps_the_row_it_wrote(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A real process writes a complete row, then hangs past the timeout: the row is kept."""
+
+    def run(self: Ssh, argv: Sequence[str], *a: Any, **kw: Any) -> Any:
+        script = 'printf "tmux\\t/usr/bin/tmux\\ngit\\t/usr/b"; exec sleep 5'
+        return subprocess.run(["sh", "-c", script], capture_output=True, text=True,
+                               timeout=0.3, check=False)  # fmt: skip
+
+    monkeypatch.setattr(Ssh, "run", run)
+    host = Ssh(name="h", address="h.lan", login="maity")
+    found = capabilities.which_paths(host, ["tmux", "git"], "/usr/bin", partial=True)
+    assert found == {"tmux": "/usr/bin/tmux"}
 
 
 def test_which_with_a_slow_host_finds_nothing(monkeypatch: pytest.MonkeyPatch) -> None:

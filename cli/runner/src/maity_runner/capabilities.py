@@ -492,13 +492,21 @@ def which_paths(
         if as_user.here:
             raise
         if partial:
-            return _rows(exc.stdout if isinstance(exc.stdout, str) else "", complete=False)
+            return _rows(_arrived(exc.stdout), complete=False)
         raise asuser.Unreachable("no answer within the timeout") from None
     if done.returncode == asuser.SSH_UNREACHABLE and not partial:
         raise asuser.Unreachable(done.stderr.strip()[:200])
     if done.returncode not in (0, asuser.SSH_UNREACHABLE):
         return {}
     return _rows(done.stdout, complete=done.returncode == 0)
+
+
+def _arrived(output: bytes | str | None) -> str:
+    """What a timed-out call had written: CPython hands it over as bytes even with text=True,
+    maybe cut inside a character, so undecodable bytes are replaced, never raised."""
+    if isinstance(output, bytes):
+        return output.decode("utf-8", errors="replace")
+    return output or ""
 
 
 def _rows(stdout: str, complete: bool) -> dict[str, str]:
