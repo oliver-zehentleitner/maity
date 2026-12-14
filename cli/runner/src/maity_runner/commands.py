@@ -38,7 +38,7 @@ from . import (
     tools,
     workspace,
 )
-from .asuser import RUNNER, AsUser, Unreachable
+from .asuser import RUNNER, AsUser
 
 STATE_FILE = serve.RUNNER_FILE
 UNIT = "maity-runner.service"
@@ -1392,10 +1392,8 @@ def _check_host(report: Report, cfg: config.Config, target: targets.Target) -> N
         return
     report.ok(f"{name}: reached, host key known")
     tools = ("tmux", "git", "maity")
-    try:
-        paths = capabilities.which_paths(as_user, tools, target.agent_path)
-    except Unreachable:  # each tool is then named missing, as it always was
-        paths = {}
+    # A connection lost mid-lookup keeps the rows that arrived; the rest are named missing.
+    paths = capabilities.which_paths(as_user, tools, target.agent_path, partial=True)
     for tool in tools:
         if paths.get(tool):
             report.ok(f"{name}: {tool} found on agent_path")

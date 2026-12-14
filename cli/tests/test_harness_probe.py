@@ -355,6 +355,40 @@ def test_check_names_the_hosts_tools_from_one_lookup(tmp_path: Path) -> None:
     assert ("error", f"build-2: `tmux` is not on agent_path ({only})") in lines
 
 
+def test_check_keeps_the_rows_that_arrived_before_the_connection_failed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ssh fails (255) after the `tmux` row: tmux is found, git and maity are named missing,
+    the lines the check gave before the lookups were shared."""
+    cfg = load(tmp_path)
+    target = targets.ssh_hosts(cfg)[1]
+
+    def run(self: Ssh, argv: Sequence[str], *a: Any, **kw: Any) -> Any:
+        argv = list(argv)
+        if argv == ["printenv", "HOME"]:
+            return subprocess.CompletedProcess(argv, 0, "/home/maity\n", "")
+        if argv[:5] == ["sh", "-c", capabilities.WHICH, "sh", "tmux"]:
+            return subprocess.CompletedProcess(argv, 255, "tmux\t/usr/bin/tmux\n", "lost\n")
+        return subprocess.CompletedProcess(argv, 255, "", "ssh: connection lost\n")
+
+    monkeypatch.setattr(Ssh, "run", run)
+    report = commands.Report()
+    with pytest.raises(Unreachable):  # the harness probe after it still raises
+        commands._check_host(report, cfg, target)
+    path = target.agent_path
+    lines = [(level, text) for level, text in report.lines if "on agent_path" in text]
+    assert lines == [
+        ("ok", "build-2: tmux found on agent_path"),
+        ("error", f"build-2: `git` is not on agent_path ({path})"),
+        ("error", f"build-2: `maity` is not on agent_path ({path})"),
+    ]
+    with pytest.raises(Unreachable, match="lost"):  # the probe's lookup raises, rows or not
+        capabilities.which_paths(target.as_user, ["tmux", "git"], path)
+    assert capabilities.which_paths(target.as_user, ["tmux", "git"], path, partial=True) == {
+        "tmux": "/usr/bin/tmux"
+    }
+
+
 # --- the Codex sandbox trial --------------------------------------------------------------------
 
 

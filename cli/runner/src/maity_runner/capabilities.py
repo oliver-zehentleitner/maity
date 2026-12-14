@@ -473,12 +473,18 @@ def sandbox_available(
 
 
 def which_paths(
-    as_user: AsUser, names: Sequence[str], path: str, timeout: float = asuser.TIMEOUT
+    as_user: AsUser,
+    names: Sequence[str],
+    path: str,
+    timeout: float = asuser.TIMEOUT,
+    *,
+    partial: bool = False,
 ) -> dict[str, str]:
     """Each of `names` with where `path` finds it on the agents' side ("" for nowhere), in one
-    call of the fixed WHICH template. Unreachable when ssh fails (its exit 255)."""
+    call of the fixed WHICH template. Unreachable when ssh fails (its exit 255); with
+    `partial`, the rows that arrived before it failed instead (the host check's lines)."""
     done = as_user.run(["sh", "-c", WHICH, "sh", *names], env={"PATH": path}, timeout=timeout)
-    if done.returncode == asuser.SSH_UNREACHABLE:
+    if done.returncode == asuser.SSH_UNREACHABLE and not partial:
         raise asuser.Unreachable(done.stderr.strip()[:200])
     return dict(line.split("\t", 1) for line in done.stdout.splitlines() if "\t" in line)
 
