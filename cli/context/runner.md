@@ -4708,9 +4708,9 @@ of `maity-runner unit`.
    (`<python> -I -m maity_runner serve …`), the way the agents' side already
    starts it. Every word is quoted for systemd: `%` and `$` are doubled, and
    control characters are refused.
-   - Rejected: keeping `/usr/local/bin/maity-runner`. A pipx install lives
+   - Rejected: keeping `/usr/local/bin/maity`. A pipx install lives
      elsewhere.
-   - Rejected: looking `maity-runner` up on PATH. `sudo` resets PATH to its
+   - Rejected: looking `maity` up on PATH. `sudo` resets PATH to its
      secure path, so the lookup would find another copy, or none.
 2. **Before pairing, `install` checks that the service user can run that
    interpreter and read the configuration.** A pipx install under a home
