@@ -15,6 +15,13 @@ name: audit
 # hub's dev lock first for a tool both name, then `make -C cli lock`. The CLI
 # itself has no dependencies; its release lock holds only what builds and checks
 # the package, its dev lock what lints, types and tests it.
+#
+# The outside actions pinned by commit SHA against the GitHub Advisory Database
+# (action-advisories, tools/action_advisories.py), at the same times: GitHub
+# raises no advisory alert for an action pinned by SHA. A pull request fails only
+# for a finding on a pin line it adds or changes; the daily run reports to one
+# issue labelled action-advisory (context/process.md, the entry on the advisory
+# check for the pinned actions).
 on:
   push:
     branches: [main]
@@ -73,3 +80,107 @@ jobs:
             --require-hashes --disable-pip --progress-spinner off --desc on || status=1
           echo "::endgroup::"
           exit "$status"
+
+  # Read only: it reads the repository and the public advisory and git APIs. Its exit code and report go
+  # out as job outputs to action-advisories-report, the one job that writes issues, so no step that runs
+  # this repository's code holds `issues: write`.
+  action-advisories:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10  # about 50 API calls
+    permissions:
+      contents: read
+    outputs:
+      status: ${{ steps.check.outputs.status }}
+      report: ${{ steps.check.outputs.report }}
+    defaults:
+      run:
+        working-directory: .
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # a pull request's merge commit and its first parent, the base its pin lines are diffed against
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.12"
+      # Exit codes (tools/action_advisories.py): 0 clean, 1 findings (on a pull request: on a pin line it
+      # touches), 2 the check could not run, 3 findings on untouched pins only. A pull request fails on 1 and
+      # only warns on 2 and 3: an advisory published for a pin it does not change, or GitHub's API being
+      # down, is not its fault and goes to the daily issue. Every other run fails on anything but 0.
+      - id: check
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          report="$RUNNER_TEMP/action-advisories.md"
+          status=0
+          if [ "$EVENT" = pull_request ]; then
+            python tools/action_advisories.py --changed-from HEAD^1 --report "$report" || status=$?
+          else
+            python tools/action_advisories.py --report "$report" || status=$?
+          fi
+          echo "status=$status" >> "$GITHUB_OUTPUT"
+          delim="report-$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
+          {
+            echo "report<<$delim"
+            cat "$report" 2>/dev/null || echo "The check wrote no report (exit $status)."
+            echo "$delim"
+          } >> "$GITHUB_OUTPUT"
+          cat "$report" >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || true
+          case "$EVENT:$status" in
+            *:0) ;;
+            pull_request:2) echo "::warning::the advisory check could not run; this pull request is not held for it" ;;
+            pull_request:3) echo "::warning::findings on pins this pull request does not change; the daily run reports them" ;;
+            *) exit 1 ;;
+          esac
+
+  # The daily report (and a start by hand on main), never from a pull request or a push. Red (findings, the
+  # check could not run, or the check job ended without a result): one issue labelled action-advisory, opened
+  # or commented on, locked on every write so accounts outside the repository cannot write there. Green: the
+  # open issue is closed with a comment, and locked. Only an issue the workflow's own token opened counts: the
+  # REST API is read and filtered by the author's id and type, github-actions[bot] being user 41898282 of type
+  # Bot, as hub-mariadb.yml's report reads its ci-red issue.
+  action-advisories-report:
+    needs: action-advisories
+    if: always() && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5  # a few gh calls
+    permissions:
+      issues: write
+    defaults:
+      run:
+        working-directory: .
+    steps:
+      - shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          STATUS: ${{ needs.action-advisories.outputs.status }}
+          REPORT: ${{ needs.action-advisories.outputs.report }}
+          SHA: ${{ github.sha }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          nums="$(gh api --paginate "repos/$GITHUB_REPOSITORY/issues?labels=action-advisory&state=open&per_page=100" --jq '.[] | select(.user.id == 41898282 and .user.type == "Bot") | select(.pull_request == null) | .number')"
+          num="${nums%%$'\n'*}"
+          if [ "$STATUS" = 0 ]; then
+            if [ -n "$num" ]; then
+              gh issue close "$num" --repo "$GITHUB_REPOSITORY" --comment "Clean again at $SHA ($RUN_URL)."
+              gh api --method PUT "repos/$GITHUB_REPOSITORY/issues/$num/lock" --silent
+            fi
+            exit 0
+          fi
+          case "$STATUS" in
+            1|3) how="has findings" ;;
+            2) how="could not run, so the pins are not known to be clean" ;;
+            *) how="could not run: the check job ended without a result (a failed step, its timeout or a cancel)"; REPORT="" ;;
+          esac
+          text="$(printf 'The advisory check of the pinned actions %s at %s (%s).\n\n%s' "$how" "$SHA" "$RUN_URL" "$REPORT")"
+          if [ -n "$num" ]; then
+            gh issue comment "$num" --repo "$GITHUB_REPOSITORY" --body "$text"
+          else
+            gh label create action-advisory --repo "$GITHUB_REPOSITORY" --color B60205 --description "the advisory check of the pinned actions is red" 2>/dev/null || true
+            num="$(gh issue create --repo "$GITHUB_REPOSITORY" --label action-advisory --title "The advisory check of the pinned actions is red" --body "$text")"
+            num="${num##*/}"  # gh prints the new issue's URL
+          fi
+          gh api --method PUT "repos/$GITHUB_REPOSITORY/issues/$num/lock" --silent

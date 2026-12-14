@@ -3805,8 +3805,86 @@ nothing that works (below).
 update is a chance for a fixed release to reach the pins, not a deadline: an open
 update pull request, CI or the review can hold it back longer. Nothing points out
 the advisory itself. An advisory check for the pins is a follow-up, card
-tsk-byjeqf2fk29v.
+tsk-byjeqf2fk29v; it is the entry below.
 
 **Known gap:** `/` does not read the composite actions in `.github/actions/`. They
 use no outside action today. Once one does, the entry's `directory:` becomes
 `directories:` listing `/` and `/.github/actions/*`.
+
+## The pinned actions are checked against the advisory database by a check of our own; a pull request fails only on pin lines it touches, the daily run reports to one locked issue
+
+**Id:** 7370c5c8-313d-41f7-987b-076a1833891e
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-byjeqf2fk29v and the design the team lead approved for it, 2026-12-14; the implementer's choices where the card left them open (the diff base, how the report reaches the issue job, a push to main); `tools/action_advisories.py`, `tools/test_action_advisories.py`, `tools/test_action_advisories_workflow.py`, `.github/workflows/audit.yml`
+**Revisit when:** GitHub raises advisory alerts for actions pinned by SHA, the advisory API changes its `affects` or range format, the daily issue fills with findings nobody acts on, or pull requests are held by a finding on a line they only moved
+**See:** process.md#dependabot-updates-the-pinned-actions-once-a-month-in-one-grouped-pull-request-the-pip-locks-stay-with-pip-audit — 21b58c4f-fa1b-4404-96d3-3beb79071086 — as of 2026-12-14
+
+`tools/action_advisories.py` (standard library only) reads every
+`uses: owner/repo[/path]@<sha> # <tag>` in `.github/workflows/` and
+`.github/actions/*/action.yml`, local actions and `docker://` left out. A ref that
+is not 40 hex digits, or a pin without a tag in its comment, is a finding. The
+tag must point at the pinned commit (`git/matching-refs`, the exact ref, an
+annotated tag peeled through `git/tags`). The advisories of ecosystem `actions`
+for `owner/repo` are those GitHub says affect `owner/repo@<version>` joined with
+those whose `vulnerable_version_range` holds the version by a comparator in the
+tool; a range it cannot read counts as affecting. Any HTTP, rate-limit, network
+or answer-shape error is "the check could not run", exit 2, never clean. Exit 0
+clean, 1 findings (with `--changed-from`: on a touched pin), 3 findings on
+untouched pins only.
+
+audit.yml has two jobs for it. `action-advisories` runs on every pull request,
+push to main, the daily clock and a start by hand, with `contents: read` only. A
+pull request passes `--changed-from HEAD^1`: the checkout is its merge commit,
+fetched two deep, and its first parent is the base as it is now. It fails on
+exit 1 and warns on 2 and 3. Every other run fails on anything but 0. The exit
+code and the report go out as job outputs. `action-advisories-report`, with
+`issues: write` only, runs on the clock or a start by hand on main, after the
+check whatever its result. It finds the open issue labelled `action-advisory`
+through the REST API, keeping only issues by user id 41898282 of type Bot, as
+hub-mariadb.yml's report reads ci-red. Red (findings, could not run, or the
+check job ended without a result, each said in the text) opens or comments on
+that issue. Green closes it with a comment. Every write is followed by a lock.
+
+**Reason:** GitHub raises no advisory alert for an action pinned by SHA, and the
+monthly Dependabot update is no deadline (the entry above). A pull request is
+held only for what it changes. An advisory published for a pin it does not touch,
+or the API being down, is not its fault and would hold every pull request at
+once. So those warn there and go to the daily issue. The issue is locked and read
+by author id and type for the reasons the ci-red issue is: accounts outside the
+repository cannot write there, and nobody else's issue with the label is taken
+for the workflow's.
+
+**Rejected alternatives:**
+- The pull request's `base.sha` as the diff base, which the card named: on the
+  merge commit the diff `base.sha..HEAD` also counts every pin main changed after
+  the branch point as touched, and `base.sha` is not in a two-deep clone. HEAD^1
+  is the pull request's own change against main as it is, as ci.yml's
+  invisible-unicode job diffs.
+- The report as an artifact, or the tool run again in the report job: an
+  artifact needs an upload and a download action more; a second run doubles the
+  calls and can disagree with the first. A job output holds the few kilobytes.
+- Writing the issue from the check job: it would hold `issues: write` while it
+  runs the repository's code.
+- Only `affects`, or only the range check here: the card asks for both. The union
+  keeps an advisory either one finds.
+- A third-party scanning action: outside code in a job that reads every pull
+  request, and one more pin to check.
+- Advisory text (summaries) in the report: free text from outside would go into
+  the issue, mentions included. The report gives the GHSA id, link, severity,
+  range and first patched version, every value from outside in a code span.
+
+**Known gap:** the version comes from the comment. When pin and comment disagree,
+that is a finding of its own, but the advisories are checked for the comment's
+version. A tag scheme of its own (keep-the-why's `lint-v<schema>.<n>`) is read
+as its numbers after the last `-v`, which an advisory may not use.
+
+**Known gap:** a push to main runs the check strictly but writes no issue; its
+red shows in the run list only until the next daily run reports it.
+
+**Known gap:** the `uses:` reader is line-based. A `uses` in a flow mapping
+(`{uses: ...}`) or a `uses:` line inside a block scalar is misread. A test holds
+the pins to the strict YAML reader's, for the files that reader parses.
+
+**Known gap:** without a token, 60 requests an hour; a run makes about 50.
