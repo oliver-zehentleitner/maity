@@ -2720,77 +2720,13 @@ window.Maity = window.Maity || {};
       last_message: last ? { seq: last.seq, from: last.from, body: last.redacted ? null : [...(last.body || "")].slice(0, 200).join(""), sent_at: last.sent_at, redacted: !!last.redacted } : null,
     };
   }
-  // Where nothing is a mention, as hub/src/maity_hub/mentions.py `code_ranges` reads a text:
-  // fenced blocks, from a line that starts with three or more backticks or tildes to the next
-  // line that starts with the same character at least as often (whatever follows on it) or the
-  // end, then inline spans outside them, a backtick run closing at the next run of the same
-  // length. [start, end) in UTF-16 indices, as the scanner's @ positions count. The fixture's
-  // own copy: the @ picker's (js/mentions.js) closes a fence differently.
-  function fixtureCodeRanges(text) {
-    const blocks = [];
-    let position = 0;
-    let opening = null;
-    (text.match(/[^\n]*\n|[^\n]+$/g) || []).forEach((line) => {
-      const fence = /^(`{3,}|~{3,})/.exec(line);
-      if (opening === null) {
-        if (fence) opening = { ch: fence[1][0], n: fence[1].length, start: position };
-      } else if (fence && fence[1][0] === opening.ch && fence[1].length >= opening.n) {
-        blocks.push([opening.start, position + line.length]);
-        opening = null;
-      }
-      position += line.length;
-    });
-    if (opening !== null) blocks.push([opening.start, text.length]);
-    const ranges = blocks.slice();
-    let cursor = 0;
-    blocks.concat([[text.length, text.length]]).forEach(([start, end]) => {
-      const runs = [...text.slice(cursor, start).matchAll(/`+/g)].map((r) => ({ s: cursor + r.index, e: cursor + r.index + r[0].length, n: r[0].length }));
-      for (let i = 0; i < runs.length;) {
-        let closer = -1;
-        for (let j = i + 1; j < runs.length && closer < 0; j++) if (runs[j].n === runs[i].n) closer = j;
-        if (closer < 0) { i += 1; continue; }
-        ranges.push([runs[i].s, runs[closer].e]);
-        i = closer + 1;
-      }
-      cursor = end;
-    });
-    return ranges.sort((a, b) => a[0] - b[0]);
-  }
-  // §8.6, one scanner for every text the fixture hub resolves, as
-  // hub/src/maity_hub/mentions.py `candidates` scans: an @ after a boundary, the run of
-  // [a-z0-9-] after it with a trailing "-" not part of it, or the global name owner/handle
-  // judged whole (no boundary after it: no mention at all, never a short one), an instance
-  // id "#..." directly after it when a boundary follows the id, a boundary after, no group
-  // word, nothing inside code. `at` is the @'s UTF-16 index, as the code ranges count;
-  // `offset` and `length` count code points, as the hub stores them.
+  // §8.6, every text the fixture hub resolves read by the page's own scanner (js/mentions.js
+  // M.mentionCandidates, the hub's `candidates` and `code_ranges`, group words off), looked up
+  // when called: that file loads after this one. `offset` and `length` count code points, as
+  // the hub stores them.
   function mentionCandidates(text) {
-    const code = fixtureCodeRanges(text);
-    const word = /[A-Za-z0-9_]/;
-    const runAt = (i) => { const r = /^[a-z0-9-]+/.exec(text.slice(i)); return r ? r[0] : null; };
-    const found = [];
-    for (let at = text.indexOf("@"); at >= 0; at = text.indexOf("@", at + 1)) {
-      if (at > 0 && /[A-Za-z0-9_.@/+-]/.test(text[at - 1])) continue;
-      const first = runAt(at + 1);
-      if (first === null) continue;
-      let owner = null;
-      let handle = first.replace(/-+$/, "");
-      let after = at + 1 + handle.length;
-      const second = text[at + 1 + first.length] === "/" ? runAt(at + 2 + first.length) : null;
-      if (second !== null && second.replace(/-+$/, "")) {
-        owner = first;
-        handle = second.replace(/-+$/, "");
-        after = at + 2 + first.length + handle.length;
-      }
-      if (!handle) continue;
-      let instance = null;
-      const suffix = /^#([2-9a-hjkmnp-z]{4,5})/.exec(text.slice(after));
-      if (suffix && !word.test(text[after + suffix[0].length] || "")) { instance = suffix[1]; after += suffix[0].length; }
-      if (word.test(text[after] || "")) continue;
-      if (owner === null && (["all", "here", "everyone", "owner"].includes(handle) || (["role", "trust"].includes(handle) && text[after] === ":"))) continue;
-      if (code.some(([a, b]) => at >= a && at < b)) continue;
-      found.push({ at, offset: Array.from(text.slice(0, at)).length, length: Array.from(text.slice(at, after)).length, handle, owner, instance });
-    }
-    return found;
+    return M.mentionCandidates(text).map((c) => ({ at: c.at, offset: Array.from(text.slice(0, c.at)).length,
+      length: Array.from(text.slice(c.at, c.end)).length, handle: c.handle, owner: c.owner, instance: c.instance }));
   }
   // A member's earlier handles (§6.24), by its id and current handle: the caller's from me.json,
   // an agent's from agents.json (none for an agent the caller does not own: never a human's),
@@ -2841,9 +2777,12 @@ window.Maity = window.Maity || {};
     if (new Set(out.map((x) => x.member_id)).size > 10 || out.length > 50) fail(400, "invalid", "too many mentions", path, { fields: { body: "too_many_mentions" } });
     return out;
   }
-  // An agent's instance in the given members lists, as the hub's `_known_instances` reads one:
-  // live (not revoked), or replaced by a successor in the same membership (one whose `replaces`
-  // names it), whose mention pings that successor. Revoked and never replaced, or unknown: none.
+  // An agent's instance in the given members lists, as the hub reads one for a mention: for a
+  // project text hub/src/maity_hub/mentions.py `_known_instances` over the project's memberships
+  // (instanceIn([members])), for a cross chat cross_chats.py's function of the same name over the
+  // agent's active memberships in every project (instanceIn(allMemberLists())). Live (not
+  // revoked), or replaced by a successor in the same membership (one whose `replaces` names it),
+  // whose mention pings that successor. Revoked and never replaced, or unknown: none.
   const instanceIn = (lists) => (memberId, id) => lists.some((items) => (items || []).some((x) => {
     const own = x.id === memberId ? x.instances || [] : [];
     return own.some((i) => i.id === id && (!i.revoked_at || own.some((s) => s.replaces === id)));
