@@ -221,6 +221,32 @@ def test_human_and_organisation_display_names_refuse_each_kind(migrated: Engine,
     assert display_name_ok("Team 👩 ❤️")
 
 
+# Every bidi control: the marks (LRM, RLM, ALM), the embeddings and overrides (LRE, RLE, PDF,
+# LRO, RLO) and the isolates (LRI, RLI, FSI, PDI). A display name never carries one, so the
+# dashboard, which isolates a name where it stands beside other text, is not the only guard
+# (tsk-4t267a0r0272).
+BIDI_CONTROLS = [
+    "\u061c", "\u200e", "\u200f", "\u202a", "\u202b", "\u202c", "\u202d", "\u202e",
+    "\u2066", "\u2067", "\u2068", "\u2069",
+]
+
+
+@pytest.mark.parametrize("bad", BIDI_CONTROLS, ids=[f"U+{ord(c):04X}" for c in BIDI_CONTROLS])
+def test_no_display_name_takes_a_bidi_control(
+    make_client: ClientFactory, migrated: Engine, bad: str
+) -> None:
+    for name in (f"{bad}Evil", f"Ev{bad}il", f"Evil{bad}", f"{bad}"):
+        assert not plain_name(name) and not display_name_ok(name), name
+        with migrated.begin() as conn:
+            assert registration_accounts.check_names(conn, "free-name", name) == {
+                "display_name": "invalid"
+            }
+    owner = flow.human(make_client, migrated)
+    refused = owner.post("/agents", {"handle": "evil", "display_name": f"Ev{bad}il"})
+    assert fields(refused) == {"display_name": "control_character"}
+    assert display_name_ok("Zo\u00eb \u0645\u0631\u062d\u0628\u0627 \u540d\u524d")
+
+
 # --- invitation notes and the invitation page -------------------------------------------------
 
 
