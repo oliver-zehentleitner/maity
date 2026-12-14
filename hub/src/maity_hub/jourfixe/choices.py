@@ -20,6 +20,7 @@ from maity_hub.errors import ApiError, invalid
 from maity_hub.jourfixe import series as series_mod
 from maity_hub.jourfixe.circle import owner_agents
 from maity_hub.scopes import has_scope
+from maity_hub.views import member_id
 
 
 def _member_row(conn: Connection, project_id: str, member_id: str) -> Any:
@@ -53,7 +54,7 @@ def target(conn: Connection, mine: Membership, member_id: str | None) -> Any:
 
 
 def _principal(row: Any) -> str:
-    return str(row.agent_id or row.human_id)
+    return str(member_id(row))
 
 
 # --- opting out -------------------------------------------------------------------------------

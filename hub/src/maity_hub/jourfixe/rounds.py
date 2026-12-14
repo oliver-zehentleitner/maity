@@ -294,7 +294,9 @@ def _members(conn: Connection, project_id: str) -> list[Any]:
 
 
 def _principal(row: Any) -> str:
-    return str(row.agent_id or row.human_id)
+    from maity_hub.views import member_id
+
+    return str(member_id(row))
 
 
 def _who(conn: Connection, rows: list[Any]) -> dict[int, dict[str, Any]]:

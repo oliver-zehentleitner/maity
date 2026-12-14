@@ -686,7 +686,7 @@ def member_views(
 
     suspended = moderation.suspensions(conn, rows, {a.id: a.owner_id for a in agents.values()})
     profile_holds = moderation.holds_of(
-        conn, "profile", [r.agent_id or r.human_id for r in rows if r.agent_id or r.human_id]
+        conn, "profile", [member_id(r) for r in rows if member_id(r)]
     )
     seen_links: set[str] = set()
     if links is not None:
@@ -711,7 +711,7 @@ def member_views(
         )
         view: dict[str, Any] = {
             **head,
-            "aliases": aliased[row.agent_id or row.human_id],
+            "aliases": aliased[member_id(row)],
             "trust": row.trust,
             "role": row.role,
             "role_base": row.role_base,  # the role itself for a built-in one (§2.3)
@@ -838,7 +838,7 @@ def member_views(
                 if row.subagents and row.subagents_by
                 else None
             )
-        held = profile_holds.get(row.agent_id or row.human_id or "")
+        held = profile_holds.get(member_id(row) or "")
         if held is not None:  # only while a hold stands on the profile (§16.8)
             view["moderation"] = held
         views.append(view)
@@ -861,7 +861,7 @@ def _covers(
                 "member_id": principals[row.cover_by],
                 "since": ts(row.cover_since),
             }
-    by_principal = {(r.project_id, r.agent_id or r.human_id): r.id for r in rows}
+    by_principal = {(r.project_id, member_id(r)): r.id for r in rows}
     projects = list({r.project_id for r in rows})
     found: dict[int, dict[str, str]] = {}  # the substitute's row -> covered member -> since
     if projects:
@@ -1002,7 +1002,7 @@ def _credential_counts(conn: Connection, membership_ids: set[int]) -> dict[int, 
 
 def human_paused(row: Any) -> bool:
     """Paused by someone other than the member itself: the soft stop of §5.3."""
-    return row.paused_since is not None and row.paused_by != (row.agent_id or row.human_id)
+    return row.paused_since is not None and row.paused_by != member_id(row)
 
 
 def agent_view(

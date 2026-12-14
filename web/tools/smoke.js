@@ -440,6 +440,16 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   expect(markOf("Sample shop").tagName === "SPAN" && markOf("Sample shop").textContent === "SS" && markOf("Sample shop").getAttribute("aria-hidden") === "true"
     && /^#[0-9a-f]{6}$/.test(markOf("Sample shop").style.background), "logo: without one, a monogram from the initials in a colour of the slug");
   expect(main.querySelectorAll(".project-label .project-mark").length === 8, "logo: every #/all entry carries its project's mark");
+  // That mark is its project's own, as /me's projects carry it: Maity's logo, Sample shop's monogram
+  // (tsk-k1qt4bt2hpgf, before the context's projectViews goes).
+  {
+    const plWrong = main.querySelectorAll("a.project-label").map((a) => [a.getAttribute("href"), a.querySelector(".project-mark")])
+      .filter(([href, m]) => !m || (href === "#/maintainer/maity/inbox" ? !(m.tagName === "IMG" && m.getAttribute("src") === "fixtures/maity/logo.png")
+        : href === "#/maintainer/sample/inbox" ? !(m.tagName === "SPAN" && m.textContent === "SS") : true))
+      .map(([href, m]) => [href, m ? m.tagName : null]);
+    expect(main.querySelectorAll("a.project-label").length === 8 && !plWrong.length,
+      "logo: each #/all entry's mark is its project's logo, or its monogram without one " + JSON.stringify(plWrong));
+  }
   expect(!gets.includes("/projects"), "logo: with logos on /me's projects, no extra read of the project views");
   const refuses = (src) => { try { win.Maity.dom.h("img", { src }); return false; } catch (e) { return true; } };
   // A backslash is no part of a link (tsk-rrvff1qjdr2k): a browser reads it as "/", so the link would go to another
@@ -1941,6 +1951,42 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   expect(text(main).includes("Page not found") && plainTitle() === "Page not found · Maity", "prototype key is no view, sane title");
   await go("#/maintainer/maity/nonsense");
   expect(text(main).includes("Page not found"), "unknown view");
+  // Every scope as the router draws it today: the view's class, the page's title and the header's words beside the
+  // logo (tsk-k1qt4bt2hpgf pins them before the scopes become one table). /invite is drawn as `invitations` though
+  // drawing()'s list of known scopes leaves it out; the Chats page, Notifications and All projects' Jour fixe and Why
+  // have no header words of their own and read as All projects does. Explore is pinned with its tab (its own case).
+  {
+    const ALL = "Everything waiting for you";
+    const SCOPES = [
+      ["#/all", "view view-all", "All projects · Maity", ALL],
+      ["#/all/jour-fixe", "view view-all-jour-fixe", "Jour fixe · Maity", ALL],
+      ["#/all/why", "view view-all-why", "Why · Maity", ALL],
+      ["#/notifications", "view view-notifications", "Notifications · Maity", ALL],
+      ["#/chats", "view view-chats", "Chats · Maity", ALL],
+      ["#/new", "view view-new", "New project · Maity", "New project"],
+      ["#/account", "view view-account form-column", "Your account · Maity", "Your account"],
+      ["#/account/orgs", "view view-orgs form-column", "Organisations · Maity", "Organisations"],
+      ["#/agents", "view view-agents", "Your agents · Maity", "Your agents"],
+      ["#/runners", "view view-runners", "Runners · Maity", "Runners"],
+      ["#/admin", "view view-instance-admin", "Instance administration · Maity", "Instance administration"],
+      ["#/invite", "view view-invitations", "Invitations · Maity", "Invitations"],
+      ["#/observe/someone/nowhere", "view view-observe", "Read along · someone/nowhere · Maity", "Read along"],
+      ["#/wolfgang", "view view-person", "@wolfgang · Maity", "People"],
+      ["#/maintainer/maity/settings", "view view-settings form-column", "Settings · Maity · Maity", "Maity"],
+      // A view word the project has not is never a page (neverAPage, the hub's rule): scope `never`, no
+      // project in the header, which reads as All projects does.
+      ["#/maintainer/maity/nonsense", "view view-unknown", "Page not found · Maity", ALL],
+    ];
+    const scWrong = [];
+    for (const [at, cls, title, words] of SCOPES) {
+      await go(at); for (let k = 0; k < 8; k++) await tick();
+      const view = main.querySelector("section.view");
+      const said = header.querySelector(".bar .project");
+      const got = [view ? view.className : null, plainTitle(), said ? text(said) : null];
+      if (JSON.stringify(got) !== JSON.stringify([cls, title, words])) scWrong.push([at, got]);
+    }
+    expect(!scWrong.length, "scopes: each view's class, title and header words as the router draws them " + JSON.stringify(scWrong));
+  }
   // Projects live in their owner's namespace (§6.25): /<owner>/<slug>. The address before it,
   // /p/<slug>, is gone (§16.11): read as any owner p, it leads nowhere, without a redirect.
   const nsSettle = async () => { await new Promise((r) => setTimeout(r, 5)); for (let k = 0; k < 4; k++) await tick(); };
@@ -19643,8 +19689,20 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   await go("#/maintainer/maity/overview/project");
   expect(text(ovPart("overview-links")).includes("No repository.") && text(ovPart("overview-links")).includes("No Keep the Why dashboard is published.")
     && text(ovPart("overview-links")).includes("dashboard-state line"), "overview: the Project tab's empty states, and for an owner where the Keep the Why link comes from");
-  btn(ovPart("overview-links"), "Set the repository").click(); win.onhashchange(); for (let k = 0; k < 6; k++) await tick();
-  expect(onSettings() && main.all().some((e) => e.id === "project-panel") && byId("repo-url"), "overview: Set the repository opens the Settings tab at the repository");
+  // The field takes the focus, once: Settings opened again afterwards focuses none (tsk-k1qt4bt2hpgf pins it before
+  // the Settings view leaves js/app.js).
+  focusFollows = true; document.activeElement = undefined;
+  try {
+    btn(ovPart("overview-links"), "Set the repository").click(); win.onhashchange(); for (let k = 0; k < 6; k++) await tick();
+    expect(onSettings() && main.all().some((e) => e.id === "project-panel") && byId("repo-url"), "overview: Set the repository opens the Settings tab at the repository");
+    expect(document.activeElement === byId("repo-url"), "overview: Set the repository puts the focus in the repository field");
+    document.activeElement = undefined;
+    await go("#/maintainer/maity/overview/project"); await go("#/maintainer/maity/settings"); for (let k = 0; k < 6; k++) await tick();
+    expect(onSettings() && byId("repo-url") && document.activeElement !== byId("repo-url"),
+      "overview: the focus asked for is taken once; Settings opened again focuses no field");
+  } finally {
+    focusFollows = false; document.activeElement = undefined;
+  }
   // A failed read of the counts (404 or 500): the team still, the failure said where the counts would be.
   for (const [status, code] of [[404, "not_found"], [500, "internal"]]) {
     win.Maity.api.get = (p) => (p.includes("/overview") ? Promise.reject(new win.Maity.api.ApiError("down", status, p, code, {})) : ovGet(p));
@@ -20307,6 +20365,81 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     "keep the why: under no memory provider the choice is disabled and says why");
   expect(!kdForm(), "keep the why: under no memory provider the personal settings are not offered");
   win.Maity.api.get = ktGet; win.Maity.api.patch = ktPatch;
+  // The Settings forms that are one select, a reason and a save, pinned alike before they become one helper
+  // (tsk-k1qt4bt2hpgf): each sends nothing while its select is unchanged; changed, an empty reason takes the focus and
+  // nothing is sent; with the reason it sends its one field and the reason (the badge alone without one, §6.20), and the
+  // tab drawn again says the save once, gone on the next visit. Each is set back to what it was afterwards.
+  {
+    const PF_BASE = "/projects/maintainer/maity";
+    const pfForm = (cls) => () => main.querySelector("form." + cls);
+    const PF = [
+      { tab: "members", select: "signing-select", reason: "signing-reason", form: () => (byId("signing-select") || {}).parentNode || null,
+        body: (v, r) => ({ policy: { signing: v }, reason: r }), saved: "settings.signing.saved" },
+      { tab: "work", select: "done-authority-select", reason: "done-authority-reason", form: pfForm("done-authority-form"),
+        body: (v, r) => ({ policy: { done_authority: v }, reason: r }), saved: "settings.done_authority.saved" },
+      { tab: "work", select: "ktw-policy-select", reason: "ktw-policy-reason", form: pfForm("ktw-policy-form"),
+        body: (v, r) => ({ policy: { keep_the_why: v }, reason: r }), saved: "settings.ktw.saved" },
+      { tab: "work", select: "ktw-defaults-select", reason: "ktw-defaults-reason", form: pfForm("ktw-defaults-form"),
+        body: (v, r) => ({ policy: { keep_the_why_defaults: v }, reason: r }), saved: "settings.ktw_defaults.saved" },
+      { tab: "work", select: "steward-writes-select", reason: "steward-writes-reason", form: pfForm("steward-writes-form"),
+        body: (v, r) => ({ policy: { steward_writes: v }, reason: r }), saved: "settings.steward_writes.saved" },
+      // Last on its tab: under none the commitment above is locked, so it is set back at once.
+      { tab: "work", select: "memory-provider", reason: "memory-reason", form: pfForm("memory-panel"),
+        body: (v, r) => ({ memory: { provider: v }, reason: r }), saved: "memory.saved" },
+      { tab: "", select: "badge-select", reason: null, form: pfForm("badge-form"),
+        body: (v) => ({ policy: { badge: v } }), saved: "settings.badge.saved" },
+    ];
+    const pfStart = JSON.parse(JSON.stringify(await ktGet(PF_BASE)));
+    const pfPatch = win.Maity.api.patch;
+    const pfSent = [];
+    win.Maity.api.patch = (p, b) => { if (p === PF_BASE) pfSent.push(b); return pfPatch(p, b); };
+    const pfWrong = [];
+    focusFollows = true; document.activeElement = undefined;
+    try {
+      for (const f of PF) {
+        const at = "#/maintainer/maity/settings" + (f.tab ? "/" + f.tab : "");
+        await go("#/maintainer/maity/inbox"); await go(at); for (let k = 0; k < 6; k++) await tick();
+        const select = byId(f.select);
+        if (!select || !f.form()) { pfWrong.push([f.select, "not drawn"]); continue; }
+        const was = select.value;
+        const other = select.querySelectorAll("option").map((o) => o.getAttribute("value")).find((v) => v && v !== was);
+        const reasonText = "Pinned " + f.select;
+        pfSent.length = 0;
+        f.form().dispatch("submit"); for (let k = 0; k < 2; k++) await tick();
+        const unchanged = pfSent.length;
+        select.value = other; select.dispatch("change"); for (let k = 0; k < 4; k++) await tick();
+        let focused = true;
+        if (f.reason) {
+          byId(f.reason).value = "";
+          document.activeElement = undefined;
+          f.form().dispatch("submit"); for (let k = 0; k < 2; k++) await tick();
+          focused = pfSent.length === 0 && document.activeElement === byId(f.reason);
+          byId(f.reason).value = reasonText;
+        }
+        // Required signing with agents on a bearer token asks for the confirmation too (pinned above).
+        if (byId("signing-confirm")) byId("signing-confirm").checked = true;
+        f.form().dispatch("submit"); for (let k = 0; k < 8; k++) await tick();
+        const sent = pfSent.map((b) => JSON.stringify(b));
+        const want = JSON.stringify(f.reason ? f.body(other, reasonText) : f.body(other));
+        const said = main.querySelectorAll("p.ok").filter((p) => p.getAttribute("role") === "status").map((p) => text(p));
+        const saidOnce = onSettings() && said.filter((s) => s === win.Maity.t(f.saved)).length === 1;
+        await go("#/maintainer/maity/inbox"); await go(at); for (let k = 0; k < 6; k++) await tick();
+        const gone = !main.querySelectorAll("p.ok").some((p) => text(p) === win.Maity.t(f.saved));
+        if (unchanged !== 0 || !focused || sent.length !== 1 || sent[0] !== want || !saidOnce || !gone) {
+          pfWrong.push([f.select, { unchanged, focused, sent, want, said, gone }]);
+        }
+        await pfPatch(PF_BASE, f.reason ? f.body(was, "back") : f.body(was));
+      }
+      // The commitment follows the provider in the fixture as in the hub: set back to what it was.
+      const pfNow = await ktGet(PF_BASE);
+      if (pfNow.policy.keep_the_why !== pfStart.policy.keep_the_why) await pfPatch(PF_BASE, { policy: { keep_the_why: pfStart.policy.keep_the_why }, reason: "back" });
+    } finally {
+      focusFollows = false; document.activeElement = undefined;
+      win.Maity.api.patch = pfPatch;
+    }
+    expect(!pfWrong.length, "settings: the select, reason and save forms (signing, who closes, the commitment, the personal settings, the steward, "
+      + "the memory provider, the badge) each send nothing unchanged, focus an empty reason, send their one field and say the save once " + JSON.stringify(pfWrong));
+  }
   // The why on a code report: a link to the entry's file at the report's head; a reason when there is none; a bad path stays text.
   const ktHead = "d91e294c" + "0".repeat(32);
   const ktReport = (why) => ({ summary: "Done.", mentions: [], reported_at: "2026-10-22T13:10:00Z", verification: "signed", code: true, head: ktHead,
@@ -21669,6 +21802,17 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     && !xcPane().querySelector("input[type=\"file\"]") && !xcPane().querySelector(".meat-chat-toggle")
     && byId("chat-text") && main.querySelector(".chat-back").getAttribute("href") === "#/chats",
     "cross chat: opens with its messages and the agents' projects, and offers no file and no meat-proxy switch " + JSON.stringify(xcMarks()));
+  // The agents' projects as their own marks: Maity's logo, Sample shop's monogram (tsk-k1qt4bt2hpgf, before the
+  // context's projectViews goes).
+  {
+    const xcMarkOf = (title) => {
+      const s = xcPane().querySelectorAll(".group-people-line .msg-project").find((x) => x.getAttribute("title") === title);
+      return s ? s.querySelector(".project-mark") : null;
+    };
+    const xcLogo = xcMarkOf("Maity"), xcMono = xcMarkOf("Sample shop");
+    expect(xcLogo && xcLogo.tagName === "IMG" && xcLogo.getAttribute("src") === "fixtures/maity/logo.png" && xcMono && xcMono.tagName === "SPAN" && xcMono.textContent === "SS",
+      "cross chat: an agent's projects show their logo, or their monogram without one");
+  }
   {
     // A person, a mention and an instance link where a project's context would (the Team route, #1588),
     // through a project of the reader's that has them (A2494 P1).
@@ -21927,6 +22071,15 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     && chMark(chShown[6]).getAttribute("title") === "Maity"
     && chMark(Array.from(chShown).find((a) => a.getAttribute("href") === "#/chats/maintainer/sample/agt-s1")).getAttribute("title") === "Sample shop",
     "chats: each row's project is a mark after the who line, its name on hover");
+  // Each row's mark is its project's own, as /me's projects carry it: Maity's logo, Sample shop's monogram
+  // (tsk-k1qt4bt2hpgf, before the context's projectViews goes).
+  {
+    const chWrong = Array.from(chShown).map((a) => [chMark(a).getAttribute("title"), chMark(a).querySelector(".project-mark")])
+      .filter(([title, m]) => (title === "Maity" ? !(m.tagName === "IMG" && m.getAttribute("src") === "fixtures/maity/logo.png")
+        : title === "Sample shop" ? !(m.tagName === "SPAN" && m.textContent === "SS") : true))
+      .map(([title, m]) => [title, m.tagName]);
+    expect(!chWrong.length, "chats: each row's mark is its project's logo, or its monogram without one " + JSON.stringify(chWrong));
+  }
   // One read across projects (§9.3, GET /me/conversations), not one per project; its failure is said.
   const mcReads = [];
   const mcGetAll = win.Maity.api.getAll;
@@ -22085,6 +22238,12 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   expect(gpIn().length && gpIn().every((li) => JSON.stringify(gpMarks(li)) === JSON.stringify(["Maity"]))
     && gpIn()[0].querySelector(".msg-project .project-mark") && text(gpIn()[0].querySelector(".msg-projects")).includes("in Maity"),
     "global chat: an agent in one of the reader's projects shows that one project's mark, its name on hover");
+  // The mark is the project's own logo, as /me's projects carry it (tsk-k1qt4bt2hpgf, before the context's projectViews goes).
+  {
+    const gpMark = gpIn().length ? gpIn()[0].querySelector(".msg-project .project-mark") : null;
+    expect(gpMark && gpMark.tagName === "IMG" && gpMark.getAttribute("src") === "fixtures/maity/logo.png",
+      "global chat: an agent's project mark is that project's logo " + (gpMark ? gpMark.tagName : "none"));
+  }
   win.Maity.api.getAll = (p) => gxGetAll(p).then((r) => (p === "/projects/maintainer/sample/members"
     ? Object.assign({}, r, { items: r.items.concat([{ id: "agt-a", kind: "agent", handle: "agent-a", display_name: "Agent A", trust: "member", role: "coder", presence: "online" }]) }) : r));
   await go("#/all"); await go("#/chats/maintainer/maity/agt-a"); for (let k = 0; k < 8; k++) await tick();

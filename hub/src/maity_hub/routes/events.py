@@ -1189,7 +1189,7 @@ def _roles(conn: Connection, project_id: str, principals: list[str]) -> dict[str
             t.membership.c.agent_id.in_(principals) | t.membership.c.human_id.in_(principals),
         )
     ).all()
-    return {(r.agent_id or r.human_id): tokens_of(r.trust, r.role, r.role_base) for r in rows}
+    return {member_id(r): tokens_of(r.trust, r.role, r.role_base) for r in rows}
 
 
 def writer(

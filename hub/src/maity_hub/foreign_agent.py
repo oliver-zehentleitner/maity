@@ -255,8 +255,7 @@ def _summary(
             )
             continue
         if name == "dormant":
-            held = _credential(conn, target.id, instance)
-            now = "dormant" if held is not None and held.dormant_since is not None else "awake"
+            now = "dormant" if _current(conn, target, name, instance) else "awake"
             label = f"dormant (instance {instance})" if instance else "dormant"
             rows.append(
                 (
@@ -266,23 +265,7 @@ def _summary(
                 )
             )
             continue
-        if name == "paused":
-            current: Any = (
-                target.paused_reason
-                if instance is None and target.paused_since is not None
-                else None
-            )
-            if instance is not None:
-                cred = _credential(conn, target.id, instance)
-                current = (
-                    cred.paused_reason
-                    if cred is not None and cred.paused_since is not None
-                    else None
-                )
-        elif name == "availability_policy":
-            current = availability.policy_of(target)
-        else:
-            current = getattr(target, name)
+        current = _current(conn, target, name, instance)
         rows.append(
             (name, _Piece(index, False, _quote(current)), _Piece(index, True, _quote(shown[name])))
         )
@@ -496,13 +479,7 @@ def settle(conn: Connection, s: proposals.Settlement) -> None:
     if dormant is not None:
         # One instance's rest, with the owner's `go` (§6.17); an instance revoked meanwhile
         # leaves nothing to change.
-        held = conn.execute(
-            instances.credential_rows().where(
-                t.instance_attachment.c.membership_id == target.id,
-                t.credential.c.instance == proposal.get("instance"),
-                instances.attached_now(),
-            )
-        ).first()
+        held = _credential(conn, target.id, proposal.get("instance"))
         if held is not None:
             instances.set_dormant(conn, target, held, bool(dormant), by, s.proposer, own=False)
     if asker.agent_id is not None:
@@ -517,11 +494,11 @@ def _proposed(proposal: dict[str, Any], name: str) -> Any:
     return proposal["values"][name]
 
 
-def _current(conn: Connection, target: Any, name: str, proposal: dict[str, Any]) -> Any:
-    """The member's value at the time of the read."""
+def _current(conn: Connection, target: Any, name: str, instance: str | None) -> Any:
+    """The member's value now, or that of its `instance` for `paused` and `dormant`: for the
+    summary at filing and for `agent_change` on the request read."""
     if target is None:
         return None
-    instance = proposal.get("instance")
     if name == "paused":
         if instance is None:
             return target.paused_reason if target.paused_since is not None else None
@@ -562,7 +539,7 @@ def _agent_change(conn: Connection, request: Any, proposal: dict[str, Any]) -> d
         fields.append(
             {
                 "name": name,
-                "current": _current(conn, target, name, proposal),
+                "current": _current(conn, target, name, proposal.get("instance")),
                 "proposed": proposed,
                 "canonical": canonical,
                 "sha256": digest,
