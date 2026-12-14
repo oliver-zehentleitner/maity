@@ -37,7 +37,8 @@ window.Maity = window.Maity || {};
     return err;
   }
 
-  const titleOf = (ctx, view) => view.title || M.fmt.list(view.participants.filter((p) => p.member_id !== ctx.me.id).map((p) => ctx.nameOf(p.member_id))) || M.t("cross.untitled");
+  // The title, or the names of the others, without bidi controls, as a member's name is drawn (tsk-4t267a0r0272).
+  const titleOf = (ctx, view) => M.dom.bareName(view.title || M.fmt.list(view.participants.filter((p) => p.member_id !== ctx.me.id).map((p) => ctx.nameOf(p.member_id))) || M.t("cross.untitled"));
 
   // One's own agent profiles (§6.3). A profile with no membership cannot be added.
   async function profiles(ctx) {
@@ -175,7 +176,7 @@ window.Maity = window.Maity || {};
 
     const section = h("section", { class: "chat-pane cross-chat", "aria-label": M.t("cross.pane", { title: titleOf(ctx, view) }) });
     append(holder, section);
-    const heading = h("h2", { class: "group-title", tabindex: "-1" }, titleOf(ctx, view));
+    const heading = h("h2", { class: "group-title", tabindex: "-1" }, M.dom.isolated(titleOf(ctx, view)));
     const offered = () => view.participants.map((p) => {
       const member = ctx.memberById[p.member_id] || {};
       return Object.assign({}, member, { id: p.member_id, kind: p.kind, handle: p.handle, display_name: member.display_name || p.handle });
@@ -323,7 +324,7 @@ window.Maity = window.Maity || {};
     const head = h("div", { class: "group-head" });
     function drawHead() {
       const had = document.activeElement && head.contains(document.activeElement) ? document.activeElement.id : null;
-      heading.textContent = titleOf(ctx, view);
+      append(clear(heading), M.dom.isolated(titleOf(ctx, view)));
       section.setAttribute("aria-label", M.t("cross.pane", { title: titleOf(ctx, view) }));
       append(clear(head), people(), manage());
       const again = had && Array.from(head.querySelectorAll("input, select, button")).find((e) => e.id === had);

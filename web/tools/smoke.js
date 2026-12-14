@@ -24506,6 +24506,38 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     expect(text(plainRef) === "Zo\u00eb \u0645\u0631\u062d\u0628\u0627 \u200d\ud83d\udc69", "names: other characters of a name, a joiner and Arabic letters included, stay");
   }
   // An unknown direct chat's link is an error.
+  // The pin button of a row names the chat in its accessible name, with the title cleaned too; a group chat's and a
+  // cross-project chat's title is drawn in the open chat's heading without bidi controls, in a bdi (review of #2710).
+  {
+    const bd = "\u061c\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069";
+    const dirtyT = "Ann\u202eBob" + bd + "Cy", cleanT = "AnnBobCy";
+    const hasBidi = (t) => /[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/.test(String(t || ""));
+    const pinRow = win.Maity.chatParts.listItem({ slug: "cross", me: { id: "hum-m", kind: "human" }, link: () => "/chats", memberById: {} },
+      { id: "grp-2", kind: "group", title: dirtyT, unread: 0, mentions: 0, last_message: null, last_message_at: null, pinned: false,
+        participants: [{ id: "agt-r", kind: "agent", handle: "agent-r", display_name: "Agent R" }] }, null, () => {});
+    const pinBtn2 = pinRow.querySelector("button.pin-toggle");
+    expect(pinBtn2 && !hasBidi(pinBtn2.getAttribute("aria-label")) && pinBtn2.getAttribute("aria-label").includes(cleanT),
+      "names: a chat row's pin button names the chat without bidi controls " + JSON.stringify(pinBtn2 && pinBtn2.getAttribute("aria-label")));
+    // The live store, changed in place and put back, so the state earlier cases left stays.
+    const live = win.Maity.api.fixturesLive();
+    const gcView = live["maity/group-chats.json"]["cnv-0007"].view, gcWas = gcView.title;
+    gcView.title = dirtyT;
+    const xcFind = (o) => { if (!o || typeof o !== "object") return null; if (o.id === "xch-0001" && "title" in o) return o; for (const v of Object.values(o)) { const f = xcFind(v); if (f) return f; } return null; };
+    const xcOne = xcFind(live["cross-chats.json"]);
+    const xcWas = xcOne && xcOne.title;
+    if (xcOne) xcOne.title = dirtyT;
+    await go("#/maintainer/maity/inbox"); await go("#/maintainer/maity/chat/cnv-0007"); for (let k = 0; k < 8; k++) await tick();
+    const gcH = main.querySelector(".group-chat .group-title");
+    expect(gcH && text(gcH) === cleanT && gcH.querySelector("bdi") && !hasBidi(main.querySelector(".group-chat").getAttribute("aria-label")),
+      "names: a group chat's heading shows its title without bidi controls, in a bdi " + JSON.stringify(gcH && text(gcH)));
+    await go("#/chats/cross/xch-0001"); for (let k = 0; k < 8; k++) await tick();
+    const xcH = main.querySelector(".cross-chat .group-title");
+    expect(xcOne && xcH && text(xcH) === cleanT && xcH.querySelector("bdi") && !hasBidi(main.querySelector(".cross-chat").getAttribute("aria-label")),
+      "names: a cross-project chat's heading shows its title without bidi controls, in a bdi " + JSON.stringify([!!xcOne, xcH && text(xcH)]));
+    gcView.title = gcWas;
+    if (xcOne) xcOne.title = xcWas;
+    await go("#/maintainer/maity/inbox");
+  }
   await go("#/maintainer/maity/inbox"); await go("#/maintainer/maity/chat/agt-gone"); for (let k = 0; k < 6; k++) await tick();
   expect(text(main).includes("No conversation of yours with the id agt-gone."), "chat: an unknown direct chat is an error");
   await go("#/maintainer/maity/inbox");

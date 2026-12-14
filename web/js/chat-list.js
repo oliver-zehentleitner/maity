@@ -170,7 +170,7 @@ window.Maity = window.Maity || {};
     sub.line ? [apart(": "), h("span", { class: "preview" + (sub.draft ? " draft" : "") }, sub.line)] : null),
     // Beside the link, not in it: a button inside a link is no button.
     onPin ? h("button", { type: "button", class: "icon-button pin-toggle", "aria-pressed": String(!!chat.pinned),
-      "aria-label": chat.pinned ? M.t("pin.unpin_label", { title: chat.title }) : M.t("pin.pin_label", { title: chat.title }),
+      "aria-label": chat.pinned ? M.t("pin.unpin_label", { title: M.dom.bareName(chat.title) }) : M.t("pin.pin_label", { title: M.dom.bareName(chat.title) }),
       title: chat.pinned ? M.t("pin.unpin") : M.t("pin.pin"), onclick: () => onPin(chat) }, "📌") : null);
   }
 

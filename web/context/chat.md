@@ -1064,7 +1064,7 @@ kind, so a later renderer or a mail reads them as breaks too.
 **Status:** active
 **Evidence:** inferred
 **Source:** card tsk-4t267a0r0272, item 4, PR B after #2699, 2026-12-14; web/js/member-ref.js (bareName, isolated); web/tools/smoke.js ("names:" pins); hub/tests/test_plain_text.py (test_no_display_name_takes_a_bidi_control)
-**Revisit when:** a view draws a member's name outside memberRef, memberChip, the chat's sender line, a chat list row or the quote (then it takes the same helper), or the hub starts to allow a bidi control in a name
+**Revisit when:** a view draws a member's name outside memberRef, memberChip, the chat's sender line, a chat list row, the quote, a row's pin button or a chat's heading (then it takes the same helper), or the hub starts to allow a bidi control in a name
 
 A member's reference, a member's chip, a message's sender line, a chat list row and a quote's first line draw a
 name without the bidi controls (LRM, RLM, ALM, U+202A to U+202E, U+2066 to U+2069). Where a name is a text of its own
@@ -1072,6 +1072,11 @@ name without the bidi controls (LRM, RLM, ALM, U+202A to U+202E, U+2066 to U+206
 text beside it, such as an instance's #id or the time. The hub already refuses these characters in a display name
 (hub/tests/test_plain_text.py now pins every one of them); the dashboard does the same for a name stored before that, or
 read from another project.
+
+Since the review of #2710, the chat list row's pin button names its chat without bidi controls, and the heading of an open
+group chat or cross-project chat (and the pane's accessible name) draws the chat's title, or the names of the others, without
+them, in a bdi. The hub takes a group chat's and a cross-project chat's title only as one line of plain text, as a name
+(hub/context/plain-text.md); a title stored before that is drawn cleaned.
 
 **Reason:** one helper pair (bareName, isolated) in js/member-ref.js is read by every view that names a member through
 memberRef or memberChip, and by the chat's row and quote, so a name reads the same wherever it stands.
