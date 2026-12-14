@@ -12,9 +12,6 @@ window.Maity = window.Maity || {};
 
   // Presence emits no event (docs/api.md §5.3): the list re-reads it.
   const LIST_MS = 30000;
-  // The global chat's "read what is shown again" (js/chats.js), in place of
-  // the project feed's events it does not hold.
-  const RESYNC = "chat_resync";
   const PRESENCE_LABELS = {
     online: () => M.t("chat.presence.online"), away: () => M.t("chat.presence.away"),
     offline: () => M.t("chat.presence.offline"), paused: () => M.t("chat.presence.paused"),
@@ -271,6 +268,6 @@ window.Maity = window.Maity || {};
   const ownChatAgents = (ctx, members) => members.filter((m) => m.kind === "agent" && m.owner_id === ctx.me.id
     && (!M.trust.outsider(ctx) || m.trust === "outside"));
 
-  Object.assign(M.chatParts, { chatsOf, ordered, listItem, togglePin, pinColumn, iconLink, LIST_MS, RESYNC, chatAgent, outsideChats,
+  Object.assign(M.chatParts, { chatsOf, ordered, listItem, togglePin, pinColumn, iconLink, LIST_MS, chatAgent, outsideChats,
     presenceWord, conversations, ownChatAgents });
 })(window.Maity);
