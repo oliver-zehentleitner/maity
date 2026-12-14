@@ -723,3 +723,26 @@ def test_a_request_per_episode_from_before_is_withdrawn_at_the_first_digest_hour
     assert statuses[old] == "withdrawn"
     assert s.session().not_listening_since is not None
     assert s.session().not_listening_request_id is None
+
+
+def test_an_agent_without_an_owner_adds_no_owner_to_the_audience(setup: Setup) -> None:
+    """`audience_of` as `commitment.audience`: an agent id that names no profile has no owner,
+    and that owner reads nothing, so no `member:None` from the project's agent memberships
+    (whose `human_id` is NULL), and no read of the owner's membership. Unreachable through the
+    membership's foreign key; a guard for consistency. An agent with an owner: as before."""
+    from types import SimpleNamespace
+
+    from tests.statements import count_statements
+
+    s = setup
+    with s.engine.connect() as conn:
+        member = conn.execute(
+            select(t.membership).where(t.membership.c.agent_id == s.agent.id)
+        ).one()
+        orphan = SimpleNamespace(**{**member._asdict(), "agent_id": "agt-nobody000000"})
+        not_listening.audience_of(conn, member)  # the transaction's own BEGIN, not counted
+        assert not_listening.audience_of(conn, member) == ["trust:admin", f"member:{s.owner.id}"]
+        assert not_listening.audience_of(conn, orphan) == ["trust:admin"]
+        owned = count_statements(s.engine, lambda: not_listening.audience_of(conn, member))
+        ownerless = count_statements(s.engine, lambda: not_listening.audience_of(conn, orphan))
+        assert ownerless == owned - 1

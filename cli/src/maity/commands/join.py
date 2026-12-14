@@ -294,7 +294,7 @@ def cmd_join(args: argparse.Namespace) -> int:
         os.environ[state.STATE_DIR_ENV] = str(directory)  # the first resume below uses it
         print(
             f"This agent's identity lives in {directory}. Every later maity "
-            f"command needs it: {_state_dir_line(directory)}",
+            f"command needs it: {state.state_dir_line(directory)}",
             file=sys.stderr,
         )
     shown = False  # whether the block, which ends with the channel paragraph, was printed
@@ -603,8 +603,3 @@ def cmd_resume(args: argparse.Namespace) -> int:
     board_empty = session.data.get("board_empty") is True
     print(onboarding.render(stored, board_empty=board_empty, full=True), end="")
     return EXIT_OK
-
-
-def _state_dir_line(directory: Path) -> str:
-    """The line that names a state directory, in the shell of this system."""
-    return state.state_dir_line(directory)

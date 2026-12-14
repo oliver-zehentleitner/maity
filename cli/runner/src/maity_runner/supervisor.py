@@ -156,7 +156,6 @@ CAUSE_WORDS = {
 }
 LIMIT_BACKOFF = 15 * 60.0  # reset_unknown: 15 min, doubling ...
 LIMIT_BACKOFF_MAX = 2 * 3600.0  # ... up to 2 h
-PLACEMENT_ID = clonecheck.PLACEMENT_ID  # one pattern, beside clonecheck.placement_id
 HARNESS_ID = re.compile(r"^[a-z0-9-]{1,40}$")
 
 
@@ -168,7 +167,7 @@ def valid(p: Any) -> bool:
     generation = p.get("generation")
     return (
         isinstance(p.get("id"), str)
-        and PLACEMENT_ID.fullmatch(p["id"]) is not None
+        and clonecheck.PLACEMENT_ID.fullmatch(p["id"]) is not None
         and isinstance(p.get("project"), str)
         and workspace.FULL_NAME.fullmatch(p["project"]) is not None
         and isinstance(p.get("project_id"), str)
@@ -1198,7 +1197,8 @@ class Supervisor:
         good = [
             p for p in placements
             if isinstance(p, dict) and isinstance(p.get("id"), str)
-            and PLACEMENT_ID.fullmatch(p["id"]) is not None and p.get("active") is False
+            and clonecheck.PLACEMENT_ID.fullmatch(p["id"]) is not None
+            and p.get("active") is False
             and isinstance(p.get("project_id"), str)
             and workspace.TOKEN.fullmatch(p["project_id"]) is not None
         ]  # fmt: skip
@@ -1567,7 +1567,7 @@ class Supervisor:
         """The closed placement's test cluster password file removed from the holder on
         `target` (its name only, never through a link); False when it could not be, so the
         sweep tries again. The password itself is never logged."""
-        if not workspace.SCRATCH_ID.fullmatch(p["id"]):
+        if not clonecheck.PLACEMENT_ID.fullmatch(p["id"]):
             return True
         root = workspace.agents_root(target.workspaces, target.host)
         leaf = root / scratchop.PG_HOLDER / p["id"]

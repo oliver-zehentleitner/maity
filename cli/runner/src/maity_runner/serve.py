@@ -28,7 +28,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from maity import hub, sign, state, textsafe
+from maity import clonecheck, hub, sign, state, textsafe
 from maity.redact import safe_url
 from maity.stamp import stamp as utc_stamp
 
@@ -297,7 +297,7 @@ class Service:
                     }
                     for p in self.placements
                     # never a path or a line from an unchecked id
-                    if isinstance(p.get("id"), str) and supervisor.PLACEMENT_ID.fullmatch(p["id"])
+                    if isinstance(p.get("id"), str) and clonecheck.PLACEMENT_ID.fullmatch(p["id"])
                 ],
                 "updated_at": utc(),
             },

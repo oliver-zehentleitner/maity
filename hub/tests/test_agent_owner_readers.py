@@ -319,7 +319,9 @@ def test_the_remaining_strict_reads_still_raise_no_result_found(
     """The strict reads now on `require_owner` raise for an agent id that names no profile,
     as their `scalar_one()` did: `availability._owner_member`, `instances.max_instances_limit`,
     `routes/requests` `_refuse_outside_ask`, `file_personal` and `file_hub_notice`. Each read
-    comes first, so nothing else is needed of the arguments."""
+    comes first, so nothing else is needed of the arguments, except in
+    `instances.max_instances_limit`, which reads the project (`t.project`) before
+    `require_owner`: `unknown.project_id` names a real project for that."""
     unknown = SimpleNamespace(agent_id=UNKNOWN, project_id=world.project_id, max_instances=None)
     nothing = cast(Any, None)
     with migrated.connect() as conn:
