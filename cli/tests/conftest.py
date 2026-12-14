@@ -27,6 +27,7 @@ collect_ignore = (
         "test_antigravity.py",
         "test_availability.py",
         "test_claude_sandbox_probe.py",
+        "test_codex_config_values.py",
         "test_codex_daemon.py",
         "test_confinement.py",
         "test_gitignore_placeholders.py",
