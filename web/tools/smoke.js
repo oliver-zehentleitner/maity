@@ -1434,6 +1434,29 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   const fenceText = [["~~~\n@a\n~~~ then\n@b", [[0, 16]]], ["```\n@a\n```js\n@b", [[0, 13]]], ["~~~\n@a\n~~~~x\n@b", [[0, 13]]],
     ["~~~\n@a\n~~~ end `c`\n@b", [[0, 19]]]];
   expect(!fenceWrong(fenceText).length, "mentions: a fence line with text after it closes the fence, as the hub reads it " + JSON.stringify(fenceWrong(fenceText)));
+  // The code-range finder over one table, each case's ranges what the hub's code_ranges answers ([start, end) in
+  // UTF-16 indices, an astral character two): inline runs of different lengths, unmatched runs, nested and adjacent
+  // spans, fences of ``` and ~~~ with info strings and closing lines with text, unclosed fences, CRLF (tsk-z35f1csb31jx).
+  const crTable = [["", []], ["a `b` c", [[2, 5]]], ["x `a` ``b`` ```c``` y", [[2, 5], [6, 11], [12, 19]]], ["`a ``b", []],
+    ["a`b``c`d", [[1, 7]]], ["`` a `b` c", [[5, 8]]], ["``a `b` c``", [[0, 11]]], ["`a` `b`", [[0, 3], [4, 7]]], ["`a``b`", [[0, 6]]],
+    ["a ```b``` c", [[2, 9]]], ["`a\nb`", [[0, 5]]], ["```\n@a\n```\n@b", [[0, 11]]], ["```\n`a`", [[0, 7]]], ["````\n@a\n```\n@b", [[0, 14]]],
+    ["```js `x`\n@a\n```", [[0, 16]]], ["```\r\n@a\r\n```\r\n`b` @c", [[0, 14], [14, 17]]], ["a `b`\r\n`c`", [[2, 5], [7, 10]]],
+    ["\u{1F600} `x` @a", [[3, 6]]], ["\u{1F600}\n```\n\u{1F600}\n```\n`\u{1F600}`", [[3, 14], [14, 18]]], ["```\nx\n```\n", [[0, 10]]],
+    ["~~~\n@a\n~~~ then\n@b", [[0, 16]]], ["`a\n```\nb\n```\nc`", [[3, 13]]], ["x\r\n~~~\r\n@a\r\n~~~\r\n@b", [[3, 17]]],
+    ["`a`@b `c`", [[0, 3], [6, 9]]], ["@a`b` x", [[2, 5]]]];
+  expect(!fenceWrong(crTable).length, "mentions: the code-range finder answers the hub's ranges for every case of the table " + JSON.stringify(fenceWrong(crTable)));
+  // The mentions the chats' hints read (mentionsIn) over code, each case's handles what the hub's candidates answers.
+  const miTable = [["", []], ["```\n@a\n```\n@b", ["b"]], ["```\r\n@a\r\n```\r\n`b` @c", ["c"]], ["\u{1F600} `x` @a", ["a"]],
+    ["`@a` @b ``@c`` @d", ["b", "d"]], ["@a `x` @b\n```\n@c\n```\n@d `@e", ["a", "b", "d", "e"]], ["\u{1F600} `@a` @b", ["b"]],
+    ["x\r\n~~~\r\n@a\r\n~~~\r\n@b", ["b"]], ["`a`@b `c`", ["b"]], ["@a`b` x", ["a"]]];
+  const miOf = (t) => win.Maity.chatParts.mentionsIn(t).map((x) => x.text);
+  const miWrong = miTable.filter(([t, want]) => JSON.stringify(miOf(t)) !== JSON.stringify(want)).map(([t]) => [t, miOf(t)]);
+  expect(!miWrong.length, "mentions: the chats' hints read the mentions outside code as the hub does " + JSON.stringify(miWrong));
+  // Today the hints' reader keeps a fence open past a closing line with text after it, and pairs a backtick before a
+  // fenced block with one after it; the hub does neither, so both texts hold a mention for it.
+  expect(JSON.stringify(miOf("~~~\nx\n~~~ then\n@agent-c")) === "[]" && JSON.stringify(miOf("`a\n```\nb\n```\n@x c`")) === "[]",
+    "mentions: the hints' reader keeps a fence open past a closing line with text, and pairs backticks across a fenced block "
+    + JSON.stringify([miOf("~~~\nx\n~~~ then\n@agent-c"), miOf("`a\n```\nb\n```\n@x c`")]));
   // The group word as the hub scans it, the cases of hub/tests/test_chat_at_all.py (§8.6, A3104).
   const allCases = [["@all release is tagged", [0]], ["ping @all.", [5]], ["(@all) and @all again", [1, 11]], ["@all-", [0]],
     ["@all-- now", [0]], ["@all-x", []], ["@All @ALL", []], ["@all#wqe2", []], ["@all/agent-b", []], ["x@all a/@all @allx @all_", []],
@@ -9023,6 +9046,9 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   expect(hintEl().hidden, "message: an @ inside a word gives no hint");
   chatText.value = "run `@agent-c` or\n```\n@agent-c\n```"; chatText.dispatch("input");
   expect(hintEl().hidden, "message: an @name in code gives no hint, as the hub skips code");
+  // A fence closed by a line with text after it: today the hint's reader keeps it open, so the @name after it gives no hint.
+  chatText.value = "~~~\nx\n~~~ then\nAsk @agent-c"; chatText.dispatch("input");
+  expect(hintEl().hidden, "message: after a fence closed by a line with text after it, no hint yet " + text(hintEl()));
   chatText.value = ""; chatText.dispatch("input");
   // Opened from a chat with the @name in it.
   await go("#/maintainer/maity/message/" + encodeURIComponent("@agent-c"));
@@ -19738,6 +19764,8 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     // A fence closes on a line that starts with the opening's character at least as often (mentions.py `_fenced`),
     // whatever follows it on that line: the mention after it is outside the code.
     const mnFence = await mnSay("~~~\n~~~ text\n@agent-a look");
+    // Spans of two lengths, an astral character (offsets in code points) and a tilde fence closed by a line with text.
+    const mnSpans = await mnSay("``x`` `@agent-a` @agent-a \u{1F600}\n~~~\n@agent-a\n~~~ end\n@agent-a");
     // Earlier handles: a member's and an owner's answer as its current ones, the entry names the current handle and name.
     const mnChat = await win.Maity.api.post("/me/cross-chats", { participants: ["agt-a", "agt-x"] });
     const mnAlias = await win.Maity.api.post("/me/cross-chats/" + encodeURIComponent(mnChat.id) + "/messages", { body: "@spare @boss-old/spare-two @boss-old/spare" })
@@ -19756,6 +19784,8 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     vm.runInContext(fs.readFileSync(path.join(WEB, "js/api.js"), "utf8"), ctx);
     expect(JSON.stringify(mnFence) === JSON.stringify([mnEntry("agt-a", "agent-a", "maintainer/agent-a", null, 13, 8)]),
       "mentions: the fixture hub closes a fence as the hub does, on a fence line with text after it " + JSON.stringify(mnFence));
+    expect(JSON.stringify(mnSpans) === JSON.stringify([mnEntry("agt-a", "agent-a", "maintainer/agent-a", null, 17, 8), mnEntry("agt-a", "agent-a", "maintainer/agent-a", null, 49, 8)]),
+      "mentions: the fixture hub skips code spans and a fence as the hub does, offsets in code points " + JSON.stringify(mnSpans));
     expect(JSON.stringify(mnAlias) === JSON.stringify([mnEntry("agt-x", "spare-two", "maintainer/spare-two", null, 0, 6),
       mnEntry("agt-x", "spare-two", "maintainer/spare-two", null, 7, 19), mnEntry("agt-x", "spare-two", "maintainer/spare-two", null, 27, 15)]),
       "mentions: the fixture hub reads a member's and an owner's earlier handles, naming the current ones " + JSON.stringify(mnAlias));
