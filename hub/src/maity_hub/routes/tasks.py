@@ -19,6 +19,7 @@ from sqlalchemy.exc import IntegrityError
 from maity_hub import (
     access,
     availability,
+    card_events,
     card_search,
     card_watches,
     cards,
@@ -52,6 +53,9 @@ from maity_hub.access import Membership, member_row, membership
 from maity_hub.auth.caller import Caller
 from maity_hub.board import history
 from maity_hub.board import links as card_links
+
+# Its own home is `card_events`; the modules that read it from here keep doing so.
+from maity_hub.card_events import audience as audience
 from maity_hub.db import read_transaction
 from maity_hub.deps import AnyCaller, HumanCaller, engine_of, reader_of, settings_of
 from maity_hub.errors import ApiError, forbidden, humans_only, invalid, not_found, require_open
@@ -67,7 +71,6 @@ from maity_hub.views import (
     human_paused,
     paused,
     principal_id,
-    principal_ids,
     task_view,
     task_views,
 )
@@ -327,44 +330,6 @@ def _member(row: Any) -> list[str]:
     return [f"member:{row}"] if row else []
 
 
-Party = int | tuple[int | None, str | None] | None  # a membership, or one with its instance
-
-
-def audience(conn: Connection, card: Any, *extra: Party) -> list[str]:
-    """creator, assignee, area owner, holder, and whoever else the event concerns (§8.2).
-    The holder is its holding instance's token, an assignee with `assigned_instance`
-    that instance's; the team still reads them, only the waking narrows."""
-    parties: list[Party] = [
-        card.created_by,
-        (card.assigned_to, card.assigned_instance),
-        cards.area_owner(conn, card.project_id, card.area),
-        (card.claim_holder, card.claim_instance),
-        *extra,
-    ]
-    pairs = [party if isinstance(party, tuple) else (party, None) for party in parties]
-    # One query for every party's member id. When a row is missing, the parties are read one
-    # by one in their order, so the `LookupError` names the first missing one, as it always has.
-    wanted = [membership_id for membership_id, _ in pairs]
-    try:
-        principals = principal_ids(conn, wanted)
-    except LookupError:
-        principals = {}
-        for membership_id in wanted:
-            principal = principal_id(conn, membership_id)
-            if principal is not None and membership_id is not None:
-                principals[membership_id] = principal
-    members: list[str] = []
-    for membership_id, instance in pairs:
-        principal = principals[membership_id] if membership_id is not None else None
-        token = instances.token(principal, instance) if principal else None
-        if token and token not in members:
-            members.append(token)
-    for watcher in (card.contract or {}).get("watchers", []):  # contract cards (§6.8)
-        if f"member:{watcher}" not in members:
-            members.append(f"member:{watcher}")
-    return members
-
-
 def _new_release(conn: Connection, mine: Membership, body: ReleaseIn | None) -> dict[str, Any]:
     """Columns of a new release card (§6.7): one version per project, one in flight."""
     mine.require("releases:write")
@@ -456,18 +421,6 @@ def _is_arbiter(conn: Connection, mine: Membership, contract: dict[str, Any]) ->
     if arbiter == "trust:admin":
         return in_admin_team(mine.trust, mine.role)
     return bool(arbiter == mine.principal_id)
-
-
-def _closing(card: Any) -> dict[str, Any]:
-    """Columns every close sets: blocked by nothing any more (§7), no release in flight."""
-    values: dict[str, Any] = {
-        "closed_at": clock.now(),
-        "status_before_block": None,
-        "blocked_by_request": None,
-    }
-    if card.kind == "release":
-        values["release_in_flight"] = None
-    return values
 
 
 def _refuse_paused(conn: Connection, membership_id: int, instance: str | None = None) -> None:
@@ -758,28 +711,15 @@ def _verification(caller: Caller) -> str:
     return "signed" if caller.via == "signed" else "bearer"
 
 
-def _touch_parents(
-    conn: Connection, mine: Membership, caller: Caller, parents: set[str], fg: Forge
-) -> None:
+def _touch_parents(conn: Connection, mine: Membership, caller: Caller, parents: set[str]) -> None:
     """Counts are computed, announced on the parent, and never card history."""
-    for parent_id in sorted(parents):
-        conn.execute(update(t.card).where(t.card.c.id == parent_id).values(updated_at=clock.now()))
-        parent = _card(conn, parent_id)
-        emit(
-            conn,
-            mine.project.id,
-            "task_updated",
-            audience(conn, parent),
-            {
-                "id": parent_id,
-                "fields": ["children"],
-                "children": task_view(conn, parent, fg)["children"],
-                "history": [],
-                "project_state": mine.project.state,
-            },
-            actor=caller.actor(mine.id),
-            subject=("task", parent_id),
-        )
+    card_events.touch_parents(
+        conn,
+        mine.project.state,
+        sorted(parents),
+        caller.actor(mine.id),
+        project_id=mine.project.id,
+    )
 
 
 def _subtasks_proposed() -> ApiError:
@@ -1399,7 +1339,7 @@ def create_card(
     )
     history.stamp(conn, [entry], seq)
     if body.parent is not None:
-        _touch_parents(conn, mine, caller, {body.parent}, fg)
+        _touch_parents(conn, mine, caller, {body.parent})
     _ping(conn, mine, caller, card, found, "body", before=[])
     released = release_from_outside(conn, card_id, caller.actor(mine.id))
     releases.recheck(conn, mine.project.id, fg)  # a release may be ready from the start
@@ -1642,7 +1582,7 @@ def patch_task(
                     )
                 values["status"] = body.status
                 if body.status in cards.CLOSED:
-                    values.update(_closing(card))
+                    values.update(card_events.closing(card))
         previous_mentions = card.mentions or []
         changed = {k: v for k, v in values.items() if getattr(card, k) != v}
         signature = (
@@ -1748,7 +1688,7 @@ def patch_task(
             and ((before_card.status in cards.CLOSED) != (card.status in cards.CLOSED))
         ):
             touched_parents.add(card.parent)
-        _touch_parents(conn, mine, caller, touched_parents, fg)
+        _touch_parents(conn, mine, caller, touched_parents)
         if found is not None:
             _ping(conn, mine, caller, card, found, "body", before=previous_mentions)
         if changed.get("status") in cards.CLOSED:
@@ -1899,7 +1839,7 @@ def cancel_by_moderation(conn: Connection, card_id: str, actor: Actor, fg: Forge
     if card is None or card.status in cards.CLOSED:
         return
     project = lock_project(conn, card.project_id)
-    changed = {"status": "cancelled", **_closing(card)}
+    changed = {"status": "cancelled", **card_events.closing(card)}
     conn.execute(
         update(t.card)
         .where(t.card.c.id == card.id)
@@ -1925,25 +1865,7 @@ def cancel_by_moderation(conn: Connection, card_id: str, actor: Actor, fg: Forge
     )
     history.stamp(conn, entries, seq)
     if card.parent is not None:
-        conn.execute(
-            update(t.card).where(t.card.c.id == card.parent).values(updated_at=clock.now())
-        )
-        parent = _card(conn, card.parent)
-        emit(
-            conn,
-            project.id,
-            "task_updated",
-            audience(conn, parent),
-            {
-                "id": parent.id,
-                "fields": ["children"],
-                "children": task_view(conn, parent, fg)["children"],
-                "history": [],
-                "project_state": project.state,
-            },
-            actor=actor,
-            subject=("task", parent.id),
-        )
+        card_events.touch_parents(conn, project.state, [card.parent], actor, project_id=project.id)
     takeovers.reconcile(conn, card.id, actor, decided=False)
     if card.kind == "release":
         releases.close(conn, card.id, fg)
@@ -2973,7 +2895,7 @@ def report(
             values.update({"status": back, "closed_at": None})
         elif not already_done:  # §6.6: a done card keeps its closure and claim.
             if closing:
-                values.update({**_closing(card), "status": "done", "closed_at": now})
+                values.update({**card_events.closing(card, at=now), "status": "done"})
             elif card.status == "blocked":
                 values["status_before_block"] = "review"  # the answer restores review (§7)
             else:
@@ -3039,7 +2961,7 @@ def report(
             )
         _ping(conn, mine, caller, card, found, "report.summary", before=[])
         if card.parent is not None and was_closed != (card.status in cards.CLOSED):
-            _touch_parents(conn, mine, caller, {card.parent}, fg)
+            _touch_parents(conn, mine, caller, {card.parent})
         if closing:
             takeovers.reconcile(conn, card.id, caller.actor(mine.id), decided=False)
         if closing and card.kind == "release":

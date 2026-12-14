@@ -279,6 +279,89 @@ def test_closing_a_child_tells_its_parent(
     assert _card(owner, parent["id"])["children"] == {"open": 0, "total": 1}
 
 
+def test_the_auto_close_shares_its_moment_keeps_the_writer_and_tells_the_parent_last(
+    owner: flow.Human,
+    make_client: ClientFactory,
+    migrated: Engine,
+    github: FakeGitHub,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The hub's own close (§6.15): `closed_at` is its `updated_at`, the card keeps the
+    credential of the write before it, and the parent hears its counts after the reconcile,
+    from nobody, with its own card's audience."""
+    from maity_hub import takeovers
+    from maity_hub.routes.tasks import audience
+
+    _policy(owner, done_authority="holder", merged_closes="auto")
+    github.pull(7, merged=True)
+    parent = owner.post(f"{BASE}/tasks", {"title": "The parent"}).json()
+    child = owner.post(f"{BASE}/tasks", {"title": "The child", "parent": parent["id"]}).json()
+    github.name(7, child["id"])
+    agent = flow.agent(make_client, owner)
+    assert agent.post(f"{BASE}/tasks/{child['id']}/claim", {}).status_code == 200
+    stored = agent.post(f"{BASE}/tasks/{child['id']}/report", _report())
+    assert stored.status_code == 200, stored.text
+    with migrated.connect() as conn:
+        written = conn.execute(select(t.card).where(t.card.c.id == child["id"])).one()
+        before = conn.execute(
+            select(t.event.c.seq).order_by(t.event.c.seq.desc()).limit(1)
+        ).scalar_one()
+    seen: list[int] = []
+    real = takeovers.reconcile
+
+    def watching(conn: Any, *args: Any, **kwargs: Any) -> Any:
+        seen.append(conn.execute(select(t.event.c.seq).order_by(t.event.c.seq.desc())).first()[0])
+        return real(conn, *args, **kwargs)
+
+    monkeypatch.setattr(takeovers, "reconcile", watching)
+    probe.observe_report(migrated, READER, child["id"])
+    with migrated.connect() as conn:
+        after = list(
+            conn.execute(select(t.event).where(t.event.c.seq > before).order_by(t.event.c.seq))
+        )
+        closed = conn.execute(select(t.card).where(t.card.c.id == child["id"])).one()
+        parent_row = conn.execute(select(t.card).where(t.card.c.id == parent["id"])).one()
+        parent_audience = audience(conn, parent_row)
+        child_audience = audience(conn, closed)
+    cards = [(e.kind, e.subject_id) for e in after if e.kind in ("task_merged", "task_updated")]
+    assert cards == [
+        ("task_merged", child["id"]),
+        ("task_updated", child["id"]),
+        ("task_updated", parent["id"]),
+    ]
+    _, child_event, parent_event = (e for e in after if e.kind in ("task_merged", "task_updated"))
+    assert seen == [child_event.seq]  # the reconcile before the parent's event
+    assert child_event.audience == [*child_audience, f"watchers:{child['id']}"]
+    assert child_event.actor_membership is None
+    assert parent_event.audience == parent_audience
+    assert parent_event.actor_membership is None and parent_event.actor_credential_id is None
+    assert parent_event.payload == {
+        "id": parent["id"],
+        "fields": ["children"],
+        "children": {"open": 0, "total": 1},
+        "history": [],
+        "project_state": "build",
+    }
+    if migrated.dialect.name != "postgresql":  # JSONB keeps no key order
+        assert list(parent_event.payload) == [
+            "id",
+            "fields",
+            "children",
+            "history",
+            "project_state",
+        ]
+        assert list(child_event.payload) == ["id", "status", "fields", "history", "project_state"]
+    assert closed.status == "done"
+    assert closed.closed_at == closed.updated_at  # one moment
+    assert (closed.status_before_block, closed.blocked_by_request) == (None, None)
+    assert (closed.changed_by_credential, closed.changed_via) == (
+        written.changed_by_credential,
+        written.changed_via,
+    )
+    assert written.changed_by_credential is not None
+    assert parent_row.updated_at >= closed.updated_at
+
+
 def test_closing_cancels_an_open_takeover(
     owner: flow.Human, make_client: ClientFactory, migrated: Engine, github: FakeGitHub
 ) -> None:
