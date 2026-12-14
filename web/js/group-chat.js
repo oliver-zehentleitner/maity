@@ -136,8 +136,8 @@ window.Maity = window.Maity || {};
     let earlier = first.earlier;
     let cursor = first.cursor || 0;
     await list.refresh(false);
-    const theirs = all.filter((m) => m.from !== ctx.me.id);
-    const firstUnread = !observer && unreadBefore && theirs.length >= unreadBefore ? theirs[theirs.length - unreadBefore].seq : null;
+    // The rule of every open chat (js/chat.js firstUnreadSeq): more unread than the page holds puts the line at its first.
+    const firstUnread = observer ? null : parts.firstUnreadSeq(all, unreadBefore, (m) => m.from !== ctx.me.id);
 
     // A human in the room removes a message for everyone (§8.5); never an
     // observer, and no agent uses this page.
@@ -433,12 +433,12 @@ window.Maity = window.Maity || {};
       text = h("textarea", { id: "chat-text", rows: "3", placeholder: M.t("group.compose.placeholder") });
       text.value = parts.drafts.get(key) || "";
       const hint = h("p", { class: "hint mention-hint", "aria-live": "polite", hidden: true });
-      // A short @handle only: a global name (@owner/agent) is not checked here, the hub resolves it (§8.6).
-      // Read from the view each time: someone added in place is reachable at once.
+      // A short @handle only, an instance's by its handle: a global name (@owner/agent) is not checked here,
+      // the hub resolves it (§8.6). Read from the view each time: someone added in place is reachable at once.
       hintMention = () => {
         const handles = new Set(view.participants.map((p) => p.handle));
         // @all is no handle here: it mentions everyone in the chat (§8.6), never a name to check.
-        const outside = parts.shortMentions(text.value).filter((hd) => hd !== "all" && !handles.has(hd));
+        const outside = parts.mentionsIn(text.value).filter((x) => !x.owner && x.handle !== "all" && !handles.has(x.handle)).map((x) => x.handle);
         clear(hint);
         hint.hidden = !outside.length;
         if (outside.length) append(hint, M.t("group.compose.outside", { handle: outside[0] }));

@@ -626,21 +626,45 @@ window.Maity = window.Maity || {};
     return out.join("\n").replace(/(?<!`)(`+)(?!`)[\s\S]*?[^`]\1(?!`)/g, " ");
   }
 
-  // The short @handles of a text outside code, read as the hub reads them (§8.6, mentions.py):
-  // the whole [a-z0-9-] run, never part of it; a run followed by /name is a global
-  // @owner/agent name and left out; a trailing - is not the handle's; a handle with a
-  // letter, digit or _ right after it is no mention.
-  function shortMentions(value) {
+  // The mentions of a text outside code, read as the hub reads them (§8.6, mentions.py `candidates`):
+  // @handle or the global @owner/handle, each run the whole [a-z0-9-] run, never part of it, a
+  // trailing - not the handle's; an instance's #id right after it when no letter, digit or _
+  // follows the id; a letter, digit or _ right after the mention makes it none. Each as
+  // { text, owner, handle, instance }, `text` as written without its @. The one reader of the
+  // chats' hints: a direct chat's takes the first, a group or cross chat's the short ones
+  // (tsk-vtgb0dxefkrn); it moves to js/mentions.js with the code ranges (the card's #46).
+  function mentionsIn(value) {
     const s = withoutCode(value);
+    const word = /[A-Za-z0-9_]/;
     const found = [];
     for (const m of s.matchAll(/(^|[^A-Za-z0-9_.@/+-])@([a-z0-9-]+)/g)) {
-      const end = m.index + m[0].length;
-      if (s[end] === "/" && /^[a-z0-9-]*[a-z0-9]/.test(s.slice(end + 1))) continue;
-      const handle = m[2].replace(/-+$/, "");
-      if (!handle || (handle === m[2] && /[A-Za-z0-9_]/.test(s[end] || ""))) continue;
-      found.push(handle);
+      const runEnd = m.index + m[0].length;
+      const second = s[runEnd] === "/" ? /^[a-z0-9-]+/.exec(s.slice(runEnd + 1)) : null;
+      const long = !!second && second[0].replace(/-+$/, "") !== "";
+      const owner = long ? m[2] : null;
+      const handle = (long ? second[0] : m[2]).replace(/-+$/, "");
+      if (!handle) continue;
+      let end = long ? runEnd + 1 + handle.length : runEnd - m[2].length + handle.length;
+      let instance = null;
+      const suffix = /^#([2-9a-hjkmnp-z]{4,5})/.exec(s.slice(end));
+      if (suffix && !word.test(s[end + suffix[0].length] || "")) {
+        instance = suffix[1];
+        end += suffix[0].length;
+      }
+      if (word.test(s[end] || "")) continue;
+      found.push({ text: (owner ? owner + "/" : "") + handle + (instance ? "#" + instance : ""), owner, handle, instance });
     }
     return found;
+  }
+
+  // Where the "New messages" line goes (context/chat.md, abe93ad2 and fcc59a72): before the first
+  // of the other side's messages that were unread when the chat opened, the last `unread` of
+  // theirs on the page read then. More unread than that page holds puts it before the first of
+  // theirs on it, every one of which was unread. One rule for every open chat (tsk-vtgb0dxefkrn).
+  function firstUnreadSeq(items, unread, isTheirs) {
+    if (!unread) return null;
+    const theirs = items.filter(isTheirs);
+    return theirs.length ? theirs[Math.max(0, theirs.length - unread)].seq : null;
   }
 
   // The quote of a message, as Markdown: each line behind "> ", the sender first.
@@ -952,7 +976,7 @@ window.Maity = window.Maity || {};
 
   // What js/group-chat.js draws with: the same history, Markdown, quotes,
   // drafts, sizing and the same reading of mentions.
-  M.chatParts = { applyVerdict, verdictRedacted, takeVerdicts, actionRow, composeHead, newestPage, PAGE, KEEP, NEAR_TOP, timeline, quoteOf, withoutCode, shortMentions, atBottom, follower, fitToScreen, fullScreen, drafts, isRemoved, askReason, HISTORY_PAGE,
+  M.chatParts = { applyVerdict, verdictRedacted, takeVerdicts, actionRow, composeHead, newestPage, PAGE, KEEP, NEAR_TOP, timeline, quoteOf, mentionsIn, firstUnreadSeq, atBottom, follower, fitToScreen, fullScreen, drafts, isRemoved, askReason, HISTORY_PAGE,
     chatsOf, ordered, listItem, togglePin, pinColumn, iconLink, LIST_MS, RESYNC, reveal, chatAgent, outsideChats };
 
   // One focus handler for the page; it serves the chat view on screen.
@@ -1024,9 +1048,7 @@ window.Maity = window.Maity || {};
     // What is drawn, oldest first; `earlier`: the seq to read before, or null.
     const loaded = conv.items;
     let earlier = conv.earlier;
-    const theirs = loaded.filter((m) => m.from === agent.id);
-    // More unread than the page holds: the line stands at its top.
-    const firstUnread = unreadBefore && theirs.length ? theirs[Math.max(0, theirs.length - unreadBefore)].seq : null;
+    const firstUnread = firstUnreadSeq(loaded, unreadBefore, (m) => m.from === agent.id);
     // Read after the messages, so that this conversation's unread is gone.
     await list.refresh(false);
     let cursor = conv.cursor || 0;
@@ -1266,17 +1288,16 @@ window.Maity = window.Maity || {};
     // When one is being written, the page says so and offers a project
     // message with it, where it would reach the member.
     const mentionHint = h("p", { class: "hint mention-hint", "aria-live": "polite", hidden: true });
-    // What the hub would take as a mention (§8.6): nothing inside code.
-    // A short handle or owner/handle, either with an instance's #id (§6.17).
-    const MENTIONED = /(^|[^A-Za-z0-9_.@/+-])@([a-z0-9-]*[a-z0-9](?:\/[a-z0-9-]*[a-z0-9])?(?:#[2-9a-hjkmnp-z]{4,5})?)(?![A-Za-z0-9_])/;
+    // What the hub would take as a mention (§8.6, mentionsIn): a short handle or owner/handle,
+    // either with an instance's #id (§6.17), nothing inside code; the first one is named.
     function hintMention() {
       // An owner outside the project writes no project message, so the hint has nowhere to lead.
-      const found = outsideOwner ? null : MENTIONED.exec(withoutCode(text.value));
+      const found = outsideOwner ? null : mentionsIn(text.value)[0];
       clear(mentionHint);
       mentionHint.hidden = !found;
       if (!found) return;
-      append(mentionHint, M.tn("chat.mention_hint", { handle: found[2],
-        link: h("a", { href: ctx.link("message", "@" + found[2]) }, M.t("chat.mention_hint.link")) }));
+      append(mentionHint, M.tn("chat.mention_hint", { handle: found.text,
+        link: h("a", { href: ctx.link("message", "@" + found.text) }, M.t("chat.mention_hint.link")) }));
     }
     const typedInChat = () => {
       if (text.value.trim()) drafts.set(key, text.value); else drafts.delete(key);

@@ -302,7 +302,12 @@ What abe93ad2 set for the drawing stays: a separator per day, a
 sender's messages within five minutes grouped, the "New messages" line
 before what was unread when the chat opened (the unread count read from
 the conversation list first), and the button back to the newest with
-the count of what arrived meanwhile.
+the count of what arrived meanwhile. More unread than the newest page
+holds puts that line before the first of the other side's messages on
+the page, every one of which was unread, in a direct, a group and a
+cross chat alike (`firstUnreadSeq` in `web/js/chat.js`, tsk-vtgb0dxefkrn):
+a group or cross chat that drew no line then, as it did until 2026-12,
+opened at its end and hid that everything shown was new.
 
 **Reason:** a request whose cost grows with history slows every opening
 of a long chat and, multiplied by readers, loads the hub; two requests

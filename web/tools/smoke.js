@@ -8987,6 +8987,11 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   chatText.value = "Ask @agent-c- now"; chatText.dispatch("input");
   expect(!hintEl().hidden && text(hintEl()).includes("In this chat @agent-c notifies nobody.")
     && hintEl().querySelector("a").getAttribute("href") === "#/maintainer/maity/message/%40agent-c", "message: a trailing - is not the handle's in a chat's hint");
+  // The hub takes the whole run: a run with _ after it is no mention, never its first part (tsk-vtgb0dxefkrn).
+  chatText.value = "Ask @agent-c_foo now"; chatText.dispatch("input");
+  expect(hintEl().hidden, "message: a run with _ after it gives no hint in a chat, as the hub reads no mention there");
+  chatText.value = "Ask @agent-c_foo or @agent-d"; chatText.dispatch("input");
+  expect(!hintEl().hidden && text(hintEl()).includes("In this chat @agent-d notifies nobody."), "message: a chat's hint names the first mention the hub would read " + text(hintEl()));
   chatText.value = "mail me@agent-c"; chatText.dispatch("input");
   expect(hintEl().hidden, "message: an @ inside a word gives no hint");
   chatText.value = "run `@agent-c` or\n```\n@agent-c\n```"; chatText.dispatch("input");
@@ -17297,6 +17302,31 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   win.Maity.api.get = (p, o) => { gets.push(p); return realGet(p, o); };
   win.Maity.api.post = realPost;
 
+  // A group chat with more unread than its newest page holds draws the line as a direct chat does (tsk-vtgb0dxefkrn):
+  // once, before the first of the others' messages on that page, every one of which was unread (context/chat.md).
+  {
+    const muAt = (n) => new Date(Date.parse("2026-10-21T10:00:00Z") + n * 60000).toISOString();
+    const muAll = Array.from({ length: 120 }, (_, i) => ({ id: "evt-mu" + (i + 1), seq: i + 1, conversation_id: "cnv-0007", from: i % 10 === 0 ? "hum-maintainer" : "agt-a",
+      to: "cnv-0007", body: "m" + (i + 1), sent_at: muAt(i), mentions: [], redacted: false, redaction: null }));
+    const muGet = win.Maity.api.get, muGetAll = win.Maity.api.getAll;
+    win.Maity.api.get = (p) => {
+      if (!p.startsWith("/projects/maintainer/maity/conversations/cnv-0007/messages?")) return muGet(p);
+      const q = new URLSearchParams(p.split("?")[1]);
+      const limit = Number(q.get("limit") || 50);
+      const items = q.get("before") !== null ? muAll.filter((m) => m.seq < Number(q.get("before"))).slice(-limit) : muAll.filter((m) => m.seq > Number(q.get("after") || 0)).slice(0, limit);
+      return Promise.resolve({ items, cursor: q.get("before") !== null ? 0 : (items.length ? items[items.length - 1].seq : 0), earlier: items.length && items[0].seq > 1 ? items[0].seq : null });
+    };
+    win.Maity.api.getAll = (p) => (p === "/projects/maintainer/maity/conversations?observed=true"
+      ? muGetAll(p).then((r) => ({ items: r.items.map((c) => (c.id === "cnv-0007" ? Object.assign({}, c, { unread: 100, last_message: { seq: 120, from: "agt-a", body: "m120", sent_at: muAt(119), redacted: false } }) : c)), next_cursor: null }))
+      : muGetAll(p));
+    await go("#/maintainer/maity/chat/cnv-0007");
+    const ol = main.querySelector(".group-chat ol.messages");
+    const line = ol ? ol.childNodes.findIndex((li) => li.className === "new-line") : -1;
+    expect(ol && ol.querySelectorAll("li.new-line").length === 1 && line >= 0 && ol.childNodes[line + 1].attrs["data-seq"] === "72" && ol.querySelectorAll("li.msg").length === 50,
+      "group chat: more unread than the page holds puts the line before the first of the others' messages on it " + line);
+    win.Maity.api.get = muGet; win.Maity.api.getAll = muGetAll;
+    await go("#/maintainer/maity/inbox");
+  }
   // Group chats (docs/api.md §9.2): in the list, open, write, manage, remove, read along.
   await go("#/maintainer/maity/chat");
   const gcConv = () => main.querySelectorAll(".chat-list a.conv").find((a) => a.getAttribute("href") === "#/maintainer/maity/chat/cnv-0007");
