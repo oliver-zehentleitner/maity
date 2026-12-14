@@ -18,7 +18,8 @@ must end in a nonzero status with no `sha` output, a commit of main in exactly o
 the checked one.
 
 It also holds the report job's ci-red issue: the close decision reads only the body and comments the
-workflow's own token wrote (its jq filter run on a sample where jq is installed), and a red run locks
+workflow's own token wrote, by the REST user id and type of github-actions[bot] (its jq filters run on
+samples where jq is installed, the close run against stand-ins for gh and git), and a red run locks
 the issue it opened or commented on (the script run against a stand-in for gh).
 
 What it does not cover: a checkout made another way than an `actions/checkout` step (a `git
@@ -434,15 +435,13 @@ def decision_problems(script: str) -> list[str]:
 
 
 # The ci-red issue. The close decision reads the `red at <sha>` lines of the issue, so it reads only the text the
-# workflow's own token wrote: gh names that account `app/github-actions` (is_bot true) as the issue's author and
-# `github-actions` as a comment's, the REST API `github-actions[bot]`. An author gh marks is_bot false never counts.
-# A red run locks the issue it opened or commented on.
-OURS = (
-    'def ours: .author.is_bot != false and ((.author.login // "") | ltrimstr("app/") | rtrimstr("[bot]"))'
-    ' == "github-actions"; '
-)
-READ_FILTER = OURS + '[(select(ours) | .body), (.comments[] | select(ours) | .body)] | join("\\n")'
-READ = "gh issue view \"$num\" --repo \"$GITHUB_REPOSITORY\" --json author,body,comments --jq '%s'" % READ_FILTER
+# workflow's own token wrote, read from the REST API by the author's id and type: github-actions[bot] is user
+# 41898282 of type Bot. A login alone does not count. A red run locks the issue it opened or commented on.
+OURS = 'select(.user.id == 41898282 and .user.type == "Bot") | .body // ""'
+ISSUE_FILTER = OURS
+COMMENTS_FILTER = ".[] | " + OURS
+READ_ISSUE = 'gh api "repos/$GITHUB_REPOSITORY/issues/$num" --jq \'%s\'' % ISSUE_FILTER
+READ_COMMENTS = 'gh api --paginate "repos/$GITHUB_REPOSITORY/issues/$num/comments" --jq \'%s\'' % COMMENTS_FILTER
 LOCK = "gh api --method PUT repos/example/repository/issues/%s/lock --silent"
 
 
@@ -460,23 +459,55 @@ def red(c: str) -> str:
     return "hub-mariadb is red at %s (run)." % sha(c)
 
 
-# A ci-red issue as `gh issue view --json author,body,comments` gives it: the issue's author as gh writes a bot
-# (`app/` and is_bot), the workflow's comments, and beside them a person, a user named like the bot, an author
-# gh marks as no bot, a deleted account (author null), and the REST spelling.
-BOT_ISSUE_AUTHOR = {"id": "MDM6Qm90NDE4OTgyODI=", "is_bot": True, "login": "app/github-actions", "name": ""}
-ISSUE = {
-    "author": BOT_ISSUE_AUTHOR,
-    "body": red("1"),
-    "comments": [
-        {"id": "IC_1", "author": {"login": "github-actions", "is_bot": True}, "authorAssociation": "NONE", "body": red("2")},
-        {"id": "IC_2", "author": {"login": "someone", "is_bot": False}, "authorAssociation": "NONE", "body": red("3")},
-        {"id": "IC_3", "author": {"login": "github-actions-x", "is_bot": False}, "authorAssociation": "NONE", "body": red("4")},
-        {"id": "IC_4", "author": {"login": "github-actions", "is_bot": False}, "authorAssociation": "NONE", "body": red("6")},
-        {"id": "IC_5", "author": None, "authorAssociation": "NONE", "body": red("7")},
-        {"id": "IC_6", "author": {"login": "github-actions[bot]"}, "authorAssociation": "NONE", "body": red("5")},
-    ],
-}
-ISSUE_OURS = "\n".join((red("1"), red("2"), red("5")))
+# The REST API's issue and a page of its comments: the workflow's body and comments, and beside them a person,
+# a user whose login reads as the bot's, another bot, and a deleted account (user null).
+BOT = {"login": "github-actions[bot]", "id": 41898282, "type": "Bot"}
+ISSUE = {"number": 5, "user": BOT, "body": red("1")}
+COMMENTS = [
+    {"id": 1, "user": BOT, "body": red("2")},
+    {"id": 2, "user": {"login": "someone", "id": 7, "type": "User"}, "body": red("3")},
+    {"id": 3, "user": {"login": "github-actions", "id": 123, "type": "User"}, "body": red("4")},
+    {"id": 4, "user": {"login": "github-actions[bot]", "id": 99, "type": "Bot"}, "body": red("6")},
+    {"id": 5, "user": None, "body": red("7")},
+    {"id": 6, "user": BOT, "body": red("5")},
+]
+
+# gh for the report's green path: the two reads answer what --jq would have printed, FAKE_BODY and FAKE_COMMENTS.
+FAKE_GH_GREEN = """\
+import os, sys
+args = sys.argv[1:]
+with open(os.environ["FAKE_LOG"], "a") as f:
+    f.write("gh " + " ".join(args) + "\\n")
+if args[:2] == ["issue", "list"]:
+    print("5"); sys.exit(0)
+if args[:2] == ["api", "repos/example/repository/issues/5"]:
+    print(os.environ["FAKE_BODY"]); sys.exit(0)
+if args[:3] == ["api", "--paginate", "repos/example/repository/issues/5/comments"]:
+    print(os.environ["FAKE_COMMENTS"]); sys.exit(0)
+if args[:3] == ["issue", "close", "5"]:
+    sys.exit(0)
+sys.exit(97)
+"""
+# git for the green path: every commit exists, FAKE_CONTAINED are the ones the green commit contains.
+FAKE_GIT_GREEN = """\
+import os, sys
+args = sys.argv[1:]
+if args[:2] == ["cat-file", "-e"]:
+    sys.exit(0)
+if args[:2] == ["merge-base", "--is-ancestor"]:
+    sys.exit(0 if args[2] in os.environ["FAKE_CONTAINED"].split() else 1)
+sys.exit(97)
+"""
+
+
+def green_closes(script: str, body: str, comments: str, contained: list[str]) -> bool:
+    env = {
+        "RESULT": "success", "SHA": sha("a"), "BASE": sha("c"), "RUN_URL": "https://example/run",
+        "FAKE_BODY": body, "FAKE_COMMENTS": comments, "FAKE_CONTAINED": " ".join(contained),
+    }
+    status, _, log = run_bash(script, False, (("gh", FAKE_GH_GREEN), ("git", FAKE_GIT_GREEN)), env)
+    assert status == 0, (status, log)
+    return any(c.startswith("gh issue close 5") for c in log.splitlines())
 
 # gh for the report's red path: the open ci-red issue from FAKE_OPEN (empty: none), a new issue is number 7.
 FAKE_GH_REPORT = """\
@@ -518,26 +549,38 @@ class CiRedIssue(unittest.TestCase):
     def setUp(self) -> None:
         self.script = report_step(Yaml(WORKFLOW.read_text(encoding="utf-8")).parse())["run"]
 
-    def test_the_close_reads_only_the_workflows_own_text(self) -> None:
-        self.assertEqual(self.script.count("gh issue view"), 1)
-        self.assertIn(READ, self.script)
+    def test_the_close_reads_only_the_workflows_own_text_from_every_page(self) -> None:
+        self.assertNotIn('gh issue view "', self.script)
+        self.assertEqual(self.script.count(READ_ISSUE), 1)
+        self.assertEqual(self.script.count(READ_COMMENTS), 1)
 
-    def test_the_filter_keeps_only_the_workflows_body_and_comments(self) -> None:
+    def test_the_filters_keep_only_the_bot_by_id_and_type(self) -> None:
         jq = shutil.which("jq")
         if not jq:
             self.skipTest("jq is not installed (GitHub's hosted runners have it)")
-        cases = {
-            "the workflow's issue": (ISSUE, ISSUE_OURS),
-            "only its opening body": ({"author": BOT_ISSUE_AUTHOR, "body": red("1"), "comments": []}, red("1")),
-            "an issue someone else opened": (
-                {**ISSUE, "author": {"id": "U_1", "is_bot": False, "login": "someone", "name": "Some One"}},
-                "\n".join((red("2"), red("5"))),
-            ),
-        }
-        for what, (doc, want) in cases.items():
-            with self.subTest(issue=what):
-                done = subprocess.run([jq, "-r", READ_FILTER], input=json.dumps(doc), capture_output=True, text=True, check=True)
-                self.assertEqual(done.stdout.rstrip("\n"), want)
+
+        def run(flt: str, doc: Any) -> str:
+            done = subprocess.run([jq, "-r", flt], input=json.dumps(doc), capture_output=True, text=True, check=True)
+            return done.stdout.rstrip("\n")
+
+        self.assertEqual(run(ISSUE_FILTER, ISSUE), red("1"))
+        self.assertEqual(run(COMMENTS_FILTER, COMMENTS), "\n".join((red("2"), red("5"))))
+        for user in ({"login": "github-actions", "id": 123, "type": "User"}, {"login": "x", "id": 99, "type": "Bot"}, None):
+            with self.subTest(issue_user=user):
+                self.assertEqual(run(ISSUE_FILTER, {**ISSUE, "user": user}), "")
+        self.assertEqual(run(COMMENTS_FILTER, []), "")
+
+    def test_the_close_needs_every_red_commit_of_the_body_and_the_comments(self) -> None:
+        # only its opening body: its red line keeps the issue open until the green commit contains it
+        self.assertFalse(green_closes(self.script, red("1"), "", []))
+        self.assertTrue(green_closes(self.script, red("1"), "", [sha("1")]))
+        # an issue someone else opened: no body, the workflow's comments decide
+        both = "\n".join((red("2"), red("5")))
+        self.assertFalse(green_closes(self.script, "", both, [sha("2")]))
+        self.assertTrue(green_closes(self.script, "", both, [sha("2"), sha("5")]))
+        # body and comments together
+        self.assertFalse(green_closes(self.script, red("1"), red("2"), [sha("2")]))
+        self.assertTrue(green_closes(self.script, red("1"), red("2"), [sha("1"), sha("2")]))
 
     def test_a_red_run_locks_the_issue_it_opened_or_commented_on(self) -> None:
         self.assertEqual(lock_problems(self.script), [])
