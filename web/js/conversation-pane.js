@@ -1,9 +1,9 @@
-// One open conversation, for a direct and a group chat alike (js/chat.js, js/group-chat.js): its
-// messages, older pages and the trim at the newest, what arrives, the walk back of a refresh from
-// Chats, a removal, Quote, the composer, and opening at the unread line or at one message. Each kind
-// keeps its head and its own rules, given here as options; what the two did differently is one way
-// now (context/chat.md, "One conversation pane"). Drawn with the parts of js/chat-parts.js, read from
-// M.chatParts at each call.
+// One open conversation, for a direct, a group and a cross-project chat alike (js/chat.js,
+// js/group-chat.js, js/cross-chat.js): its messages, older pages and the trim at the newest, what
+// arrives, the walk back of a refresh from Chats, a removal, Quote, the composer, and opening at the
+// unread line or at one message. Each kind keeps its head and its own rules, given here as options;
+// what the kinds did differently is one way now (context/chat.md, "One conversation pane"). Drawn
+// with the parts of js/chat-parts.js, read from M.chatParts at each call.
 "use strict";
 
 window.Maity = window.Maity || {};
@@ -12,18 +12,23 @@ window.Maity = window.Maity || {};
   const { h, append, clear } = M.dom;
 
   // ctx: the chat's context. o:
-  //   path: the conversation's messages; kind: "direct" or "group"; id: the conversation's id in events;
+  //   path: the conversation's messages; kind: "direct", "group" or "cross"; id: the conversation's id in events;
   //   list: the conversation list (refresh); newest: the seq after the list's last message, or null;
+  //   listByCaller: true where the caller reads the list after each events round (Chats, for a cross
+  //     chat), so that what the round reads of what is new reads it not a second time;
   //   unread, isTheirs(msg): the "New messages" line (firstUnreadSeq), none for unread 0;
   //   pending: seq -> update of one's own message's delivery (a direct chat; js/chat.js);
   //   heading: the chat's heading, focused on a phone and by Newest where there is no composer;
   //   fit: the layout to fit to the window, or null where the caller fits it (Chats);
-  //   mayRedact, redactSaid(err): Remove offered, and the hub's refusal in words;
+  //   mayRedact, redactSaid(err): Remove offered, and the hub's refusal in words; redactPath(msg): where
+  //     Remove posts, the project's events route (§8.5) where it is not given (a cross chat's own, §9.5);
   //   canDeleteFile(), verdictPath: as the timeline takes them (js/chat-parts.js);
   //   empty(earlier): the empty list's words; words: the kind's catalog texts;
   //   compose: the composer's options, or null with `readonly`, the line that stands in its place;
   //   gone(err): true when the kind has dealt with a failed read of what is new (a chat that closed);
-  //   roundFirst(events), roundLast(events): the kind's own part of an events round, before and after the pane's.
+  //   roundFirst(events), roundLast(events): the kind's own part of an events round, before and after the pane's;
+  //     roundLast answering false ends the round there, before what is new is read (a cross chat whose
+  //     own read failed, or that is drawn anew).
   async function conversationPane(ctx, o) {
     const P = M.chatParts;
     const w = o.words;
@@ -120,7 +125,7 @@ window.Maity = window.Maity || {};
     }
 
     // ---- the messages ----------------------------------------------------
-    const opts = { group: o.kind === "group", onRedact: o.mayRedact ? redact : null, canDeleteFile: o.canDeleteFile,
+    const opts = { group: o.kind !== "direct", onRedact: o.mayRedact ? redact : null, canDeleteFile: o.canDeleteFile,
       target: M.route.seqTarget(), verdictPath: o.verdictPath || null, verdictDraws, verdictForms };
     // tabindex -1: the focus goes to the list once Show earlier messages has read the last page, and a
     // scroll container is not focusable in every browser; without it the focus fell to the page.
@@ -228,7 +233,7 @@ window.Maity = window.Maity || {};
       if (reason === null) return;
       status.busy(w.removeBusy);
       try {
-        await M.api.post(ctx.base + "/events/" + encodeURIComponent(msg.seq) + "/redact", { reason });
+        await M.api.post(o.redactPath ? o.redactPath(msg) : ctx.base + "/events/" + encodeURIComponent(msg.seq) + "/redact", { reason });
         markRemoved(msg.seq, ctx.me.id, reason);
         status.ok(w.removeDone);
         // The button that had the focus is gone with the text.
@@ -249,7 +254,7 @@ window.Maity = window.Maity || {};
         if (fresh.cursor && fresh.cursor > cursor) cursor = fresh.cursor;
         pollStatus.done();
         // The list read on the same event may predate this read.
-        if (!onRound) list.refresh(false);
+        if (!onRound && !o.listByCaller) list.refresh(false);
       } catch (err) {
         if (o.gone && o.gone(err)) return;
         pollStatus.fail(w.newFailed, err);
@@ -291,7 +296,7 @@ window.Maity = window.Maity || {};
         .forEach((e) => P.applyVerdict(loaded, verdictDraws, e));
       events.filter((e) => e.kind === "attachment_deleted" && e.payload)
         .forEach((e) => M.attachments.markDeleted(messages, e.payload.attachment_id));
-      if (o.roundLast) await o.roundLast(events);
+      if (o.roundLast && (await o.roundLast(events)) === false) return;
       if (!events.some(isNew)) return;
       await readNew();
     });
