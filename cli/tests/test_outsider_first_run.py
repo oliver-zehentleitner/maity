@@ -65,7 +65,7 @@ def test_outside_a_clone_with_no_join_the_hint_names_the_real_layout(outside: Pa
     text = str(info.value)
     sep = "\\" if sys.platform == "win32" else "/"
     assert f"{outside}{sep}<hub host>{sep}<agent-handle>" in text
-    assert state.state_dir_example(f"<hub host>{sep}<agent-handle>") in text
+    assert state.state_dir_example("<hub host>", "<agent-handle>") in text
     assert "no agent has joined outside a clone on this machine yet" in text
 
 
@@ -85,18 +85,18 @@ def _no_join_refusal(base: Path, where: str, example: str) -> str:
 def test_outside_a_clone_with_no_join_the_whole_refusal(outside: Path) -> None:
     base = Path.cwd()
     where = f"{outside}/<hub host>/<agent-handle>"
-    example = "export MAITY_STATE_DIR=~/.local/state/maity/<hub host>/<agent-handle>"
+    example = f"export MAITY_STATE_DIR='{where}'"
     assert state.not_in_clone(base) == _no_join_refusal(base, where, example)
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="the POSIX shell's line")
-def test_outside_a_clone_with_xdg_state_home_today_two_roots(
+def test_outside_a_clone_with_xdg_state_home_one_root(
     outside: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "xdg"))
     base = Path.cwd()
     where = f"{(tmp_path / 'xdg').resolve()}/maity/<hub host>/<agent-handle>"
-    example = "export MAITY_STATE_DIR=~/.local/state/maity/<hub host>/<agent-handle>"
+    example = f"export MAITY_STATE_DIR='{where}'"
     assert state.not_in_clone(base) == _no_join_refusal(base, where, example)
 
 
@@ -107,8 +107,8 @@ def test_outside_a_clone_on_windows_the_whole_refusal(
     monkeypatch.setattr(sys, "platform", "win32")
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "appdata"))
     base = Path.cwd()
-    where = f"{(tmp_path / 'appdata').resolve() / 'maity'}\\<hub host>\\<agent-handle>"
-    example = '$env:MAITY_STATE_DIR = "$env:LOCALAPPDATA\\maity\\<hub host>\\<agent-handle>"'
+    where = str((tmp_path / "appdata").resolve() / "maity" / "<hub host>" / "<agent-handle>")
+    example = f"$env:MAITY_STATE_DIR = '{where}'"
     assert state.not_in_clone(base) == _no_join_refusal(base, where, example)
 
 

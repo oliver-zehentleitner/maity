@@ -233,11 +233,16 @@ def test_a_secret_someone_else_can_reach_is_not_used(tmp_path: Path) -> None:
         state.secret_once(path)
 
 
-def test_the_example_line_fits_the_shell(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(sys, "platform", "linux")
-    assert state.state_dir_example("a") == "export MAITY_STATE_DIR=~/.local/state/maity/a"
-    monkeypatch.setattr(sys, "platform", "win32")
-    assert state.state_dir_example("a") == '$env:MAITY_STATE_DIR = "$env:LOCALAPPDATA\\maity\\a"'
+def test_the_example_line_is_the_state_dir_line_under_the_state_home(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One root and one quoting rule in each shell (tsk-hpk1yat6apze): the example named
+    `~/.local/state` even where XDG_STATE_HOME put the state home elsewhere."""
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
+    under = tmp_path.resolve() / "maity" / "a"
+    for platform in ("linux", "win32"):
+        monkeypatch.setattr(sys, "platform", platform)
+        assert state.state_dir_example("a") == state.state_dir_line(under)
 
 
 def test_a_pipe_on_windows_speaks_utf8(monkeypatch: pytest.MonkeyPatch) -> None:

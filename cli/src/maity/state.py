@@ -185,14 +185,13 @@ def not_in_clone(base: Path) -> str:
             f"directory each: {shown}{f', … {more} more' if more > 0 else ''}. Set this agent's "
             f"own for every maity command, e.g. {state_dir_use(found[0])}"
         )
-    sep = "\\" if sys.platform == "win32" else "/"
+    layout = ("<hub host>", "<agent-handle>")
     return (
         f"{lead}Run maity from the clone the agent works in. Without one, `maity join` keeps "
-        f"the identity in {_state_home() / 'maity'}{sep}<hub host>{sep}<agent-handle> and "
+        f"the identity in {_state_home().joinpath('maity', *layout)} and "
         "prints the line that sets it for every later command; no agent has joined outside a "
         f"clone on this machine yet. A directory of your choosing is set the same way, e.g. "
-        f"`{state_dir_example(f'<hub host>{sep}<agent-handle>')}` (one directory per agent "
-        "identity, never shared)"
+        f"`{state_dir_example(*layout)}` (one directory per agent identity, never shared)"
     )
 
 
@@ -298,11 +297,10 @@ def _subdirs(directory: Path) -> list[Path]:
     return [e for e in entries if not e.is_symlink() and e.is_dir()]
 
 
-def state_dir_example(name: str) -> str:
-    """The line that sets a state directory of an agent's own, in the shell of this system."""
-    if sys.platform == "win32":
-        return f'$env:{STATE_DIR_ENV} = "$env:LOCALAPPDATA\\maity\\{name}"'
-    return f"export {STATE_DIR_ENV}=~/.local/state/maity/{name}"
+def state_dir_example(*names: str) -> str:
+    """The line that sets a state directory of an agent's own below the state home's `maity`,
+    by `state_dir_line`: one root and one quoting rule for every directory a message names."""
+    return state_dir_line(_state_home().joinpath("maity", *names))
 
 
 def identity_dir(hub_host: str, handle: str) -> Path:
