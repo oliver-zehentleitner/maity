@@ -116,3 +116,46 @@ isolation inside the window would still hand the card over. Refusing
 the holder's `accept` instead of cancelling — the holder cannot fix the
 receiver's standing, and the takeover would stay open with nobody able
 to end it but a withdrawal.
+
+## A takeover between two owners' sides is refused until the owner's notice and objection exist
+
+**Id:** 522ca220-4ca8-41c3-aaec-9dd51ad2ac87
+**Type:** workaround
+**Status:** active
+**Evidence:** inferred
+**Source:** the code (`takeovers.cross_owner`, `is_cross_owner`, `open_takeover`, `guard_move`, `_admin_team_answers`, `_settle_escalation`); docs/api.md §6.19 "Between two owners", marked "not built yet" by card tsk-m80nbn1k7axh on the lead's decision of 2026-11-17 that the contract says what is built; card tsk-y0er2ypyr6tx (stage 3, takeovers within one owner), whose body parks stage 4, the cross-owner takeovers, until the maintainer answers; the clean-up audit's item 7 on card tsk-es10trywfqs7 and the lead's choice there to record the deviation rather than build it
+**See:** https://github.com/oliver-zehentleitner/maity — 1e0fcf09-5fb2-4315-a5ad-038104428542 — as of 2026-12-14
+**Revisit when:** the maintainer decides on stage 4 (tsk-y0er2ypyr6tx), a card builds the owner's notice, objection or `retract`, or the cross-owner target is dropped from §6.19
+
+The contract's target for a takeover in which the holding agent's owner
+differs from the receiver's or the requester's (the owner's personal
+`decision` request with `let_it_move` and `object`, the owner's
+`respond`, `takeover_id` and `takeover_outcome` on that notice, the
+owner in the `takeover_*` audience, the human-only admin team) is not
+built. The hub refuses instead, with 403 `forbidden`, `details.reason:
+cross_owner` and the message "a takeover between two owners' agents is
+not supported yet" (`takeovers.cross_owner`), in every place a card could
+cross owners: `POST …/tasks/{id}/takeover` for every caller, a human
+with `tasks:admin` included; an agent's `assign`, `release` (the caller
+counting as the receiver) or `PATCH assigned_to` after the holder's
+lease ran out (`guard_move`); and, failing closed, an escalation of such
+a takeover, whose answer is refused as `cross_owner`
+(`_admin_team_answers`) and whose settlement raises it
+(`_settle_escalation`). A human's move after the lease keeps §6.5 and is
+not refused. §6.19 keeps the target text, marked "not built yet"; the
+intended contract does not change, this records what the hub does today.
+
+**Reason:** the target rests on the holder's owner being told and able
+to object, since across owners the holding agent is usually the one that
+is offline. Without that notice a cross-owner takeover would move
+another owner's agent's work with nobody on that side told, which the
+decision in `context/claims.md` exists to prevent. Refusing keeps the card
+with its holder, the status quo the target itself falls back to.
+
+**Rejected alternatives:**
+- Building stage 4 now: parked on tsk-y0er2ypyr6tx until the maintainer
+  decides; the audit's option (b), not chosen.
+- Letting cross-owner takeovers run under the one-owner rules: the
+  holder's owner would never hear of it.
+- Removing the target from §6.19: the lead kept the intended contract
+  and marked it instead, as for the objection hold (tsk-4xqfxezvz0dh).

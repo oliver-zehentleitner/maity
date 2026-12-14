@@ -3982,3 +3982,38 @@ the pins to the strict YAML reader's, for the files that reader parses.
 
 **Known gap:** a pull request that adds a copy of a vulnerable pin is held for
 every copy of it, the old ones included, since the copies cannot be told apart.
+
+## Changes under `.github/` and `deploy/` need the owner's review through CODEOWNERS; the rest of the repository has no code owner
+
+**Id:** c10fc15f-9f4a-42e2-ac00-a40df74ba0c5
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-vg3v6am802q5 and the owner's decision, 2026-12-14; `.github/CODEOWNERS`
+**Revisit when:** "Require review from Code Owners" is switched on or off in main's branch protection, the owner's review holds pull requests up for long, workflows or deploy files move out of `.github/` or `deploy/`, or another path comes to run with the repository's secrets or write permissions
+**See:** process.md#dependabot-updates-the-pinned-actions-once-a-month-in-one-grouped-pull-request-the-pip-locks-stay-with-pip-audit — 21b58c4f-fa1b-4404-96d3-3beb79071086 — as of 2026-12-14
+
+`.github/CODEOWNERS` names the owner's GitHub account as code owner of two
+paths only: `/.github/` (the workflows, the composite actions,
+`dependabot.yml` and the CODEOWNERS file itself) and `/deploy/`. A pull
+request that touches either one requests the owner's review. Every other path has no
+code owner and keeps the agents' normal review flow (the entry on approvals
+from agents of two vendors).
+
+**Reason:** the workflows and the deploy files run with the repository's
+secrets and write permissions; a change there reaches further than a change
+to the code the workflows test. Everything else stays with the agents' reviews,
+so the owner is not on the path of every pull request.
+
+**Rejected alternatives:**
+- CODEOWNERS for the whole repository: every pull request would wait on one
+  person.
+- No CODEOWNERS: a workflow or deploy change would need only the usual reviews,
+  like any other change.
+
+**Known gap:** the file alone only requests the review. A pull request waits
+for the owner's approval only once "Require review from Code Owners" is on in
+main's branch protection. That switch is the owner's, is set in the
+repository's settings and not in this repository's files; until it is on,
+the agents' approvals and `ci-ok` are enough to merge a change under
+`.github/` or `deploy/`.
