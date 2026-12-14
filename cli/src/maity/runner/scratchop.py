@@ -33,7 +33,7 @@ import sys
 from collections.abc import Callable, Iterator, Sequence
 from pathlib import PurePath
 
-from maity.clonecheck import PLACEMENT_ID as PLACEMENT_ID
+from maity import clonecheck
 from maity.names import TOKEN as TOKEN
 
 OPS = ("make", "size", "remove", "holder")
@@ -64,8 +64,6 @@ TMP_OPS = ("make", "size", "remove")
 # the placements that made it are gone. A clone's name starts with a letter or digit (TOKEN), so
 # `.scratch` is never a clone or a project.
 SCRATCH = ".scratch"
-# A placement id, as the supervisor takes it: the one pattern, matched in full.
-SCRATCH_ID = PLACEMENT_ID
 LINK = 4  # the exit code for a link (or no directory) on the way: nothing was done
 _FOLDER = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_CLOEXEC", 0)
 # A path descriptor opens a directory without needing read or search on it (O_PATH, Linux), so
@@ -101,14 +99,14 @@ def supported() -> bool:
 def _below(path: str, under: str, former: bool = False) -> list[str]:
     """The names from `under` down to `path`, which must be a scratch's path and nothing
     else: `<under>/.scratch/<project>/<placement id>`, each level matched literally (the holder
-    name, TOKEN, SCRATCH_ID). With `former` (size and remove only) the former shape
+    name, TOKEN, clonecheck.PLACEMENT_ID). With `former` (size and remove only) the former shape
     `<under>/<project>/.scratch/<placement id>` is taken too."""
     try:
         names = PurePath(path).relative_to(PurePath(under)).parts
     except ValueError:
         raise OSError(f"{path} is not inside {under}") from None
     wrong = OSError(f"{path} is not a placement's scratch under {under}")
-    if len(names) != 3 or not SCRATCH_ID.fullmatch(names[2]):
+    if len(names) != 3 or not clonecheck.PLACEMENT_ID.fullmatch(names[2]):
         raise wrong
     new = names[0] == SCRATCH and TOKEN.fullmatch(names[1])
     old = former and names[1] == SCRATCH and TOKEN.fullmatch(names[0])
@@ -238,7 +236,7 @@ def _pg_parts(path: str, under: str) -> list[str]:
         not names
         or names[0] != PG_HOLDER
         or len(names) > 2
-        or (len(names) == 2 and not SCRATCH_ID.fullmatch(names[1]))
+        or (len(names) == 2 and not clonecheck.PLACEMENT_ID.fullmatch(names[1]))
     ):
         raise OSError(f"{path} is not the test clusters' password holder or a file in it")
     return names
