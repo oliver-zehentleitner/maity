@@ -55,7 +55,9 @@ dev:
 # `make lock` after changing requirements/release.in or the dev extra, with the uv that
 # hub/requirements/tools.txt pins. `lock-check` recompiles copies without their hashes, so every
 # hash is fetched again and compared, and checks that pyproject.toml's build backend and dev
-# extra pin the same setuptools (../tools/lock_check.py, the one recipe of the four lock checks).
+# extra and runner/pyproject.toml's build backend (it has no dev extra) pin release.in's
+# setuptools, which release-build builds both packages with (../tools/lock_check.py, the one
+# recipe of the four lock checks).
 # Python 3.11: the oldest the CLI supports and the release build's.
 UV ?= uv
 LOCK = $(UV) pip compile --quiet --generate-hashes --universal --python-version 3.11 \
@@ -71,6 +73,7 @@ lock-check:
 		--lock requirements/release.txt requirements/dev.txt \
 		-- $(MAKE) -s --no-print-directory -f "$(CURDIR)/Makefile" lock \
 	&& python3 ../tools/lock_check.py pins setuptools pyproject.toml requirements/release.in --extra dev \
+	&& python3 ../tools/lock_check.py pins setuptools runner/pyproject.toml requirements/release.in \
 	&& echo "lock-check: requirements/release.txt and dev.txt match release.in, pyproject.toml and the hub's dev pins"
 
 # The sdists and wheels from the locked tools only: a fresh environment with nothing but
