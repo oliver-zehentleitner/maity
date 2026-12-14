@@ -621,3 +621,36 @@ setting's description points at `hub/README.md` on GitHub, as the product line's
 - A tab of its own: two sections answering what this hub runs, one of them only the version.
 - Values as inputs for the settings an admin can also set: those have their own sections, where the
   environment's value wins; the overview names that section instead.
+
+## The admin sections are read at once into places drawn first; the lists and tab rows share one helper; the site file reads lazily
+
+**Id:** 58236949-5b32-42ae-a194-767faab797c6
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-4e7ctx876pqg (the web clean-up audit, area 17, findings #68 and #70); the go request with its default decisions and the lead's go of 2026-12-14
+**See:** admin.md#the-instance-admin-area-shows-one-section-at-a-time — 4c499cf2-cd9d-4ce1-be8d-639aa32306b6 — as of 2026-12-14
+**See:** admin.md#the-whole-site-is-one-json-maity-site1-checked-part-by-part-and-saved-in-turn-by-the-dashboard — 3b7c4d67-90b2-497a-9dd7-1f7a7ddfb7bd — as of 2026-12-14
+**Revisit when:** a section needs what another section read first, or the hub offers one read of the whole admin area
+
+`js/instance-admin.js` draws the row of section buttons and every section's empty place first, in
+the order of before, then reads all sections at once (`Promise.allSettled`); a section that fails says
+so in its own place with the same line as before. The view still resolves only after every section has
+settled, because `js/app.js` renders after it and smoke reads the page then. The Pages tab does the same
+for its sub-tabs and the whole site's file. `M.pagedList` (`js/admin-parts.js`) is the one cursor list
+of Users, Reports and the maintenance changes, with the stale-answer guard each had or lacked;
+`M.sectionTabs` is the one tab row of the area and of Pages. The whole site's file reads only its
+values on open and every other setting when it checks, exports or downloads, which it already did.
+
+**Reason:** the area waited for nine sections in turn, each a round trip, before the row of buttons
+appeared, and the site file read landing, legal, registration and the sign-in pages a second time
+beside their own editors. The sections share no state that would need an order (the sign-in and
+sign-up editors already share one read), so reading them together changes no answer.
+
+**Rejected alternatives:**
+- Resolving the view before the sections settle: the render step in `js/app.js` and smoke's "ready once it
+  resolves" would no longer hold.
+- Keeping the site file's read on open for its overview: nothing on open uses it, and a check, an
+  export and a download read again anyway, because another section may have saved since. The cost: a
+  failed read of one of those settings is said when the file is checked or exported, not on open.
+- One file per helper: the shell's file count and budget grow for two small parts used only here.
