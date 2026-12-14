@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import os
 import re
+import subprocess
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
@@ -202,7 +203,8 @@ def probe_remote(
     one fixed `sh -c` template whose arguments are the configured binary names; with the
     harnesses whose sandbox is off for their version alone (capabilities.sandbox_held). As
     the local probe reads them, but on the host's PATH throughout (the Codex trial too), at
-    the remote timeouts, with no cache, and a timeout is not caught."""
+    the remote timeouts, with no cache. A timeout reads as the local probe reads it: the
+    version `version_failed`, the trial off."""
     found: dict[str, capabilities.Probe] = {}
     linux = capabilities.LINUX_SANDBOX_TOOLS  # every ssh host is Linux
     names = sorted({h.binary for h in harnesses.values() if h.binary} | set(linux))
@@ -216,14 +218,20 @@ def probe_remote(
             found[harness.id] = capabilities.Probe(None, None, "binary_not_found")
         else:
             timeout = capabilities.REMOTE_VERSION_TIMEOUT
-            found[harness.id] = capabilities.version_of(as_user, path, agent_path, timeout)
+            try:
+                found[harness.id] = capabilities.version_of(as_user, path, agent_path, timeout)
+            except subprocess.TimeoutExpired:
+                found[harness.id] = capabilities.Probe(path, None, "version_failed")
     tools = all(paths.get(tool) for tool in linux)
     sandbox: dict[str, bool] = {}
     held: set[str] = set()
 
     def codex() -> bool:
         binary = found["codex"].path
-        return binary is not None and capabilities.codex_starts(as_user, binary, env)
+        try:
+            return binary is not None and capabilities.codex_starts(as_user, binary, env)
+        except subprocess.TimeoutExpired:
+            return False
 
     for harness in harnesses.values():
         available = capabilities.sandbox_switch(harness.id, codex, lambda: tools)
