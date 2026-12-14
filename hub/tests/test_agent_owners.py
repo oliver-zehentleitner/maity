@@ -9,6 +9,7 @@ from typing import Any
 
 import pytest
 from sqlalchemy import Engine, func, select, update
+from sqlalchemy.exc import NoResultFound
 
 from maity_hub import agent_owners, clock, events
 from maity_hub import tables as t
@@ -900,3 +901,52 @@ def test_check_policy_counts_the_agents_at_work_held_to_the_list(
     assert answer("blue-team") == "outside_owner"
     _agent_set(migrated, made["blue_admin"].agent_id, isolated_since=clock.now())
     assert answer("blue-team") is None
+
+
+def _orphan(engine: Engine, agent_id: str) -> None:
+    """The agent's membership names a profile that does not exist: a state the foreign key
+    rules out, written past it, so that the answer for it stays pinned (`require_owner`)."""
+    if engine.dialect.name != "sqlite":
+        pytest.skip("written past the foreign key on SQLite alone")
+    raw = engine.raw_connection()
+    try:
+        cursor = raw.cursor()
+        cursor.execute("PRAGMA foreign_keys=OFF")
+        cursor.execute(
+            "UPDATE membership SET agent_id = 'agt-nobody' WHERE agent_id = ?", (agent_id,)
+        )
+        raw.commit()
+        cursor.execute("PRAGMA foreign_keys=ON")
+    finally:
+        raw.close()
+
+
+def test_an_agent_without_a_profile_raises_where_its_owner_is_asked(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine
+) -> None:
+    """`NoResultFound`, as `require_owner` answers: from `reconcile` and `check_policy` when
+    they ask its owner, and not where `check_policy` passes it over first (trust `outside`,
+    `blue-team` with trust member)."""
+    project_id = _project(migrated)
+    made = factory.agent(migrated, project_id, owner.id)
+    _orphan(migrated, made.agent_id)
+
+    def policy() -> str | None:
+        with migrated.connect() as conn:
+            project = conn.execute(select(t.project)).one()
+            return agent_owners.check_policy(conn, project, ["coder"])
+
+    def passes() -> None:
+        with events.transaction(migrated) as conn:
+            agent_owners.reconcile(conn, project_id, runners=False)
+
+    with pytest.raises(NoResultFound):
+        policy()
+    with pytest.raises(NoResultFound):
+        passes()
+    _agent_set(migrated, "agt-nobody", role="blue-team", role_base="blue-team")
+    assert policy() is None
+    _agent_set(migrated, "agt-nobody", role="coder", role_base="coder", trust="outside")
+    assert policy() is None
+    _agent_set(migrated, "agt-nobody", role="designer", role_base="designer")
+    assert policy() == "outside_owner"
