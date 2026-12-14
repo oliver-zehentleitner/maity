@@ -19627,6 +19627,54 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     && owAreas.status === 403 && owAreas.details.scope === "members:admin" && owNotOwn.status === 403 && owNotOwn.details.scope === "members:admin",
     "mock as an owner with trust member: their agent's role within the limits, a project role by its base; ops, one on ops, areas and another's agent refused "
     + JSON.stringify([owDocs.role_base, owDeployer.details, owNone.details]));
+  {
+    // The fixture hub's mentions as the hub resolves them (mentions.py, cross_chats.py `_resolve`), on a
+    // copy of the fixtures: a renamed agent (agt-x, earlier handle "spare"), an owner with an earlier
+    // handle, an agent whose earlier handle is another member's current one, and instances of agt-c:
+    // one revoked and replaced by a successor, one revoked and never replaced.
+    const mnFixtures = win.MAITY_FIXTURES;
+    const mnF = JSON.parse(JSON.stringify(mnFixtures));
+    mnF["me.json"].member.aliases = ["boss-old"];
+    mnF["agents.json"].items.forEach((a) => {
+      if (a.id === "agt-x") Object.assign(a, { handle: "spare-two", name: "maintainer/spare-two", aliases: ["spare"] });
+      if (a.id === "agt-b") a.aliases = ["agent-d"];
+    });
+    const mnC = mnF["maity/members.json"].items.find((x) => x.id === "agt-c");
+    const mnInst = (id, revoked, replaces) => Object.assign({}, mnC.instances[0], { id, address: "agt-c#" + id, label: "agent-c#" + id, name: "maintainer/agent-c#" + id,
+      revoked_at: revoked ? "2026-10-21T11:00:00Z" : null, replaces });
+    mnC.instances = mnC.instances.concat([mnInst("m4qr", true, null), mnInst("n5st", false, "m4qr"), mnInst("p6uv", true, null)]);
+    win.MAITY_FIXTURES = mnF;
+    vm.runInContext(fs.readFileSync(path.join(WEB, "js/api.js"), "utf8"), ctx);
+    const mnEntry = (id, handle, name, instance, offset, length) => ({ member_id: id, handle, name, instance, group: null, field: "body", offset, length });
+    const mnSay = (body) => win.Maity.api.post("/projects/maintainer/maity/events", { kind: "message", type: "notice", to: "all", body })
+      .then((e) => e.payload.mentions, (err) => [err.code, err.details && err.details.fields, err.details && err.details.mentions]);
+    // A fence closes on a line that starts with the opening's character at least as often (mentions.py `_fenced`),
+    // whatever follows it on that line: the mention after it is outside the code.
+    const mnFence = await mnSay("~~~\n~~~ text\n@agent-a look");
+    // Earlier handles: a member's and an owner's answer as its current ones, the entry names the current handle and name.
+    const mnChat = await win.Maity.api.post("/me/cross-chats", { participants: ["agt-a", "agt-x"] });
+    const mnAlias = await win.Maity.api.post("/me/cross-chats/" + encodeURIComponent(mnChat.id) + "/messages", { body: "@spare @boss-old/spare-two @boss-old/spare" })
+      .then((m) => m.mentions, (err) => [err.code, err.details]);
+    // A short handle that is one member's current handle and another's earlier one names two: refused.
+    const mnShared = await mnSay("@agent-d hi");
+    // An instance replaced by a successor in the membership still resolves; one revoked and never replaced, and an unknown one, stay text.
+    const mnReplaced = await mnSay("@agent-c#m4qr look");
+    const mnRevoked = await mnSay("@agent-c#p6uv look");
+    const mnUnknown = await mnSay("@agent-c#zzzz look");
+    win.MAITY_FIXTURES = mnFixtures;
+    vm.runInContext(fs.readFileSync(path.join(WEB, "js/api.js"), "utf8"), ctx);
+    expect(JSON.stringify(mnFence) === JSON.stringify([mnEntry("agt-a", "agent-a", "maintainer/agent-a", null, 13, 8)]),
+      "mentions: the fixture hub closes a fence as the hub does, on a fence line with text after it " + JSON.stringify(mnFence));
+    expect(JSON.stringify(mnAlias) === JSON.stringify([mnEntry("agt-x", "spare-two", "maintainer/spare-two", null, 0, 6),
+      mnEntry("agt-x", "spare-two", "maintainer/spare-two", null, 7, 19), mnEntry("agt-x", "spare-two", "maintainer/spare-two", null, 27, 15)]),
+      "mentions: the fixture hub reads a member's and an owner's earlier handles, naming the current ones " + JSON.stringify(mnAlias));
+    expect(JSON.stringify(mnShared) === JSON.stringify(["invalid", { body: "ambiguous_mention" }, { "agent-d": ["maintainer/agent-b", "maintainer/agent-d"] }]),
+      "mentions: the fixture hub refuses a short handle that is one member's handle and another's earlier one " + JSON.stringify(mnShared));
+    expect(JSON.stringify(mnReplaced) === JSON.stringify([mnEntry("agt-c", "agent-c", "maintainer/agent-c", "m4qr", 0, 13)]),
+      "mentions: the fixture hub keeps an instance a successor replaced " + JSON.stringify(mnReplaced));
+    expect(JSON.stringify(mnRevoked) === "[]" && JSON.stringify(mnUnknown) === "[]",
+      "mentions: an instance revoked and never replaced, and an unknown one, stay text " + JSON.stringify([mnRevoked, mnUnknown]));
+  }
 
   // The Keep the Why commitment (docs/api.md §6.23): the policy in Settings, the Members mark, the why on a report,
   // the notification's way to the agent. Quiet where the commitment is optional.
