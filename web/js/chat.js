@@ -75,11 +75,12 @@ window.Maity = window.Maity || {};
   // In the hub's order (§9.3: four bands, pinned with unread, quietly pinned,
   // unpinned with unread, the rest; `rank` its position in the list read),
   // which the dashboard never re-sorts; one's own agents without a
-  // conversation yet after them, by title.
-  function ordered(chats) {
-    const ranked = (c) => typeof c.rank === "number";
-    return chats.slice().sort((a, b) => (ranked(a) && ranked(b) ? a.rank - b.rank
-      : ranked(a) ? -1 : ranked(b) ? 1 : a.title.localeCompare(b.title)));
+  // conversation yet after them, by title. `chatOf` gives an entry's chat where the entries
+  // carry more (js/chats.js: one across projects, `rank` its place in GET /me/conversations).
+  function ordered(entries, chatOf = (c) => c) {
+    const ranked = (x) => typeof chatOf(x).rank === "number";
+    return entries.slice().sort((a, b) => (ranked(a) && ranked(b) ? chatOf(a).rank - chatOf(b).rank
+      : ranked(a) ? -1 : ranked(b) ? 1 : chatOf(a).title.localeCompare(chatOf(b).title)));
   }
 
   // A pin's refusal (§9.3), in words.

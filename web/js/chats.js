@@ -31,14 +31,6 @@ window.Maity = window.Maity || {};
   const NOTICE_MS = 15000;
   const chatLink = (full, id) => "/chats" + (id ? "/" + M.api.projectPath(full) + "/" + encodeURIComponent(id) : "");
 
-  // The hub's order across projects (`rank`, its position in GET
-  // /me/conversations), never re-sorted; agents without a conversation after it, by title.
-  function ordered(all) {
-    const ranked = (x) => typeof x.chat.rank === "number";
-    return all.slice().sort((a, b) => (ranked(a) && ranked(b) ? a.chat.rank - b.chat.rank
-      : ranked(a) ? -1 : ranked(b) ? 1 : a.chat.title.localeCompare(b.chat.title)));
-  }
-
   // The merged list. pctxs: full name -> the project's context; opened: what
   // gives the open conversation, a project's {slug: its full name, id} or a cross
   // chat's {cross: id}, or null. Shaped as chat.js's own list.
@@ -102,7 +94,8 @@ window.Maity = window.Maity || {};
       const fresh = h("div");
       const all = [];
       Object.keys(read).forEach((slug) => read[slug].chats.forEach((chat) => all.push({ slug, chat, key: slug + "/" + chat.id })));
-      ordered(all).forEach((x) => {
+      // The hub's order across projects, never re-sorted (js/chat.js ordered).
+      P.ordered(all, (x) => x.chat).forEach((x) => {
         const pctx = pctxs[x.slug];
         const onPin = pctx.me.kind === "human" && P.pinColumn.isShown() ? (chat) => P.togglePin(pctx, chat, status, () => refresh()) : null;
         const li = P.listItem(pctx, x.chat, x.key === currentKey ? x.chat.id : null, onPin);
