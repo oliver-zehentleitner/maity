@@ -2836,10 +2836,13 @@ window.Maity = window.Maity || {};
     if (new Set(out.map((x) => x.member_id)).size > 10 || out.length > 50) fail(400, "invalid", "too many mentions", path, { fields: { body: "too_many_mentions" } });
     return out;
   }
-  // An agent's instance in the given members lists, not revoked: the hub's `_known_instances`
-  // (attached now, or replaced) as far as the fixtures say.
-  const instanceIn = (lists) => (memberId, id) => lists.some((items) => (items || [])
-    .some((x) => x.id === memberId && (x.instances || []).some((i) => i.id === id && !i.revoked_at)));
+  // An agent's instance in the given members lists, as the hub's `_known_instances` reads one:
+  // live (not revoked), or replaced by a successor in the same membership (one whose `replaces`
+  // names it), whose mention pings that successor. Revoked and never replaced, or unknown: none.
+  const instanceIn = (lists) => (memberId, id) => lists.some((items) => (items || []).some((x) => {
+    const own = x.id === memberId ? x.instances || [] : [];
+    return own.some((i) => i.id === id && (!i.revoked_at || own.some((s) => s.replaces === id)));
+  }));
   function allMemberLists() {
     const all = fixtures();
     return Object.keys(all).filter((k) => k.endsWith("/members.json")).map((k) => (all[k] || {}).items);
