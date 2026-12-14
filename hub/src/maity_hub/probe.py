@@ -696,8 +696,9 @@ def observe_report(engine: Engine, fg: forge.Forge, card_id: str, max_age: int =
 
 
 def _core(report: dict[str, Any]) -> dict[str, Any]:
-    """The report as the agent sent it: two reports in the same second still differ."""
-    return {k: v for k, v in report.items() if k not in ("observed", "mismatch")}
+    """The report as the agent sent it: two reports in the same second still differ. Compared
+    as dicts, never as `merged.report_key` digests, which tell `1` from `1.0`."""
+    return merged.as_sent(report)
 
 
 def _never_observed(report: dict[str, Any]) -> bool:

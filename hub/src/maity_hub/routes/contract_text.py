@@ -11,7 +11,7 @@ from maity_hub.access import Membership, membership
 from maity_hub.deps import AnyCaller, engine_of, reader_of
 from maity_hub.errors import ApiError, invalid, rate_limited
 from maity_hub.namespace import ProjectRoute
-from maity_hub.routes.tasks import _project_card
+from maity_hub.routes.tasks import project_card
 
 router = APIRouter(route_class=ProjectRoute)
 
@@ -37,7 +37,7 @@ def read_contract(slug: str, card_id: str, request: Request, caller: AnyCaller) 
     with engine_of(request).begin() as conn:
         mine = membership(conn, caller, slug)
         mine.require("project:read")
-        card = _project_card(conn, mine, card_id)
+        card = project_card(conn, mine, card_id)
     if card.kind != "contract":
         raise invalid({"contract": "contracts_only"})
     contract = card.contract

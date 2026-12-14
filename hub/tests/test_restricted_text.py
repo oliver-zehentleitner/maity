@@ -452,18 +452,18 @@ def test_a_set_change_before_the_project_lock_stops_the_write(
     closed = dict(project.settings or {}) | {
         "restricted_access": {"mode": "nobody_except", "members": []}
     }
-    real = tasks_routes._locked
+    real = tasks_routes.locked_membership
 
     def closing_first(conn: Any, mine: Any) -> Any:
         conn.execute(update(t.project).where(t.project.c.id == project.id).values(settings=closed))
         return real(conn, mine)
 
-    monkeypatch.setattr(routes, "_locked", closing_first)
+    monkeypatch.setattr(routes, "locked_membership", closing_first)
     written = put(owner, card["id"], {"text": "after", "base_version": 1})
     cleared = delete(owner, card["id"], base=1)
     for response in (written, cleared):
         assert response.status_code == 403 and _reason(response) == "restricted"
-    monkeypatch.setattr(routes, "_locked", real)
+    monkeypatch.setattr(routes, "locked_membership", real)
     after = get(owner, card["id"]).json()
     assert after["text"] == MARKER and after["version"] == 1
 
@@ -539,7 +539,7 @@ def test_an_agent_removed_from_the_set_inside_the_run_writes_nothing(
     closed = dict(project.settings or {}) | {
         "restricted_access": {"mode": "nobody_except", "members": []}
     }
-    real, pause = tasks_routes._locked, db._again_after
+    real, pause = tasks_routes.locked_membership, db._again_after
     runs: list[list[str]] = []  # the set as each run's first read of the project found it
 
     def locking(conn: Any, mine: Any) -> Any:
@@ -557,7 +557,7 @@ def test_an_agent_removed_from_the_set_inside_the_run_writes_nothing(
         _set(migrated, "nobody_except", [])  # committed between the run and the run again
         return wait
 
-    monkeypatch.setattr(routes, "_locked", locking)
+    monkeypatch.setattr(routes, "locked_membership", locking)
     monkeypatch.setattr(db, "_again_after", paused)
     if call == "write":
         response = put(agent, card["id"], {"text": "after", "base_version": 1})
@@ -565,7 +565,7 @@ def test_an_agent_removed_from_the_set_inside_the_run_writes_nothing(
         response = delete(agent, card["id"], base=1)
     assert response.status_code == 403 and _reason(response) == "restricted", response.text
     assert runs == ([[agent.id]] if moment == "before the lock" else [[agent.id], []])
-    monkeypatch.setattr(routes, "_locked", real)
+    monkeypatch.setattr(routes, "locked_membership", real)
     monkeypatch.setattr(db, "_again_after", pause)
     _set(migrated, "nobody_except", [agent.id])
     after = get(agent, card["id"]).json()
