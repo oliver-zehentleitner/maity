@@ -134,7 +134,9 @@ window.Maity = window.Maity || {};
     // ---- the messages ----------------------------------------------------
     const opts = { group: o.kind !== "direct", onRedact: o.mayRedact ? redact : null, canDeleteFile: o.canDeleteFile,
       target: M.route.seqTarget(), verdictPath: o.verdictPath || null, verdictDraws, verdictForms };
-    const messages = h("ol", { class: "messages", "aria-live": "polite" });
+    // tabindex -1: the focus goes to the list once Show earlier messages has read the last page, and a
+    // scroll container is not focusable in every browser; without it the focus fell to the page.
+    const messages = h("ol", { class: "messages", "aria-live": "polite", tabindex: "-1" });
     // At the newest unless the reader scrolled up; then a pill counts what came. Newest leaves the
     // focus in the composer, or on the heading where there is none.
     const follow = P.follower(messages, () => (text || o.heading).focus());

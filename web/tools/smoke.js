@@ -17487,6 +17487,9 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
           "pane (" + kind + "): Show earlier messages reads the 50 before, one page a press, and goes once nothing is left " + JSON.stringify([once.reads, once.seqs.length, twice.seqs.length]));
         expect(once.at === once.button && once.enabled && twice.at === pnOl(),
           "pane (" + kind + "): after Show earlier messages the focus is on the new button, on the list once nothing earlier is left");
+        // The mock lets every element take focus; a browser's scroll container may not, so the list says it takes it.
+        expect(twice.at && twice.at.getAttribute("tabindex") === "-1",
+          "pane (" + kind + "): the list the focus goes to takes it (tabindex -1) " + (twice.at && twice.at.getAttribute("tabindex")));
       };
       for (const [kind, id] of PN_PROJECT) {
         pnReset(id, 120);
