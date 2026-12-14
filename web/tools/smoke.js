@@ -1951,10 +1951,10 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   expect(text(main).includes("Page not found") && plainTitle() === "Page not found · Maity", "prototype key is no view, sane title");
   await go("#/maintainer/maity/nonsense");
   expect(text(main).includes("Page not found"), "unknown view");
-  // Every scope as the router draws it today: the view's class, the page's title and the header's words beside the
-  // logo (tsk-k1qt4bt2hpgf pins them before the scopes become one table). /invite is drawn as `invitations` though
-  // drawing()'s list of known scopes leaves it out; the Chats page, Notifications and All projects' Jour fixe and Why
-  // have no header words of their own and read as All projects does. Explore is pinned with its tab (its own case).
+  // Every scope as the router draws it: the view's class, the page's title and the header's words beside the logo
+  // (tsk-k1qt4bt2hpgf pinned them before the scopes became app.js's one SCOPES table, tsk-mmsdq9h8p3bg). The Chats
+  // page, Notifications and All projects' Jour fixe and Why have no header words of their own and read as All
+  // projects does. Explore is pinned with its tab (its own case).
   {
     const ALL = "Everything waiting for you";
     const SCOPES = [
@@ -1966,6 +1966,8 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       ["#/new", "view view-new", "New project · Maity", "New project"],
       ["#/account", "view view-account form-column", "Your account · Maity", "Your account"],
       ["#/account/orgs", "view view-orgs form-column", "Organisations · Maity", "Organisations"],
+      // The account's Forge access at the address the hub's setup redirect lands on: the account scope.
+      ["#/settings/forge", "view view-account form-column", "Your account · Maity", "Your account"],
       ["#/agents", "view view-agents", "Your agents · Maity", "Your agents"],
       ["#/runners", "view view-runners", "Runners · Maity", "Runners"],
       ["#/admin", "view view-instance-admin", "Instance administration · Maity", "Instance administration"],
@@ -1976,6 +1978,9 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       // A view word the project has not is never a page (neverAPage, the hub's rule): scope `never`, no
       // project in the header, which reads as All projects does.
       ["#/maintainer/maity/nonsense", "view view-unknown", "Page not found · Maity", ALL],
+      // Under one of the dashboard's own first words but no route of it: scope `unknown`, not found, the
+      // header as All projects reads.
+      ["#/admin/nonsense", "view view-unknown", "Page not found · Maity", ALL],
     ];
     const scWrong = [];
     for (const [at, cls, title, words] of SCOPES) {
@@ -7445,6 +7450,17 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   expect(text(raSection().querySelector(".restricted-errors")) === "Agent C (@agent-c), agent of Maintainer (@maintainer): This agent's owner is no member of the project, or a guest.",
     "restricted: the hub's refusal named at its member " + text(raSection().querySelector(".restricted-errors")));
   win.Maity.api.patch = raPatch;
+  // An id in the address is looked up only among the board's cards (tsk-4t267a0r0272): an id that names no card
+  // opens no panel, and the board says the card could not be opened.
+  {
+    for (const wanted of ["constructor", "__proto__", "toString", "hasOwnProperty"]) {
+      await go("#/maintainer/maity/board"); await go("#/maintainer/maity/tasks/" + wanted); for (let k = 0; k < 8; k++) await tick();
+      expect(!main.querySelector("aside.card-panel") && text(main).includes("Card " + wanted + " could not be opened"),
+        "board: the address names " + wanted + ", which is no card: no panel, said as not opened " + text(main.querySelector(".wanted-note") || main).slice(0, 120));
+    }
+    await go("#/maintainer/maity/tasks/tsk-0004"); for (let k = 0; k < 8; k++) await tick();
+    expect(main.querySelector("aside.card-panel") && text(main.querySelector("aside.card-panel")).includes("tsk-0004"), "board: a card the board holds still opens from the address");
+  }
   // The box on a card: read when the card opens, plain text, a refused text kept, a conflict, a clear.
   await go("#/maintainer/maity/tasks/tsk-0004"); for (let k = 0; k < 8; k++) await tick();
   const raBox = () => main.querySelector("section.card-restricted");
@@ -12367,6 +12383,21 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   quoteBtn.click(); await tick();
   expect(byId("chat-text").value.startsWith("> Agent A:\n> Endpoints for join, tasks and requests are drafted.\n> Messages and presence follow this afternoon.\n\n"),
     "chat: Quote puts the message into the composer as a quote");
+  // Quote puts every kind of line break behind "> ", not only the line feed (tsk-4t267a0r0272): CR, CR LF, LF, U+2028 and
+  // U+2029 each end a quoted line, and the sender's name is one line. One helper serves a direct, a group and the
+  // cross-project chat, so one pin is enough for the three.
+  {
+    const qNames = { "agt-a": "Agent A", "agt-n": "Agent\r\nN\u2028X" };
+    const qCtx = { nameOf: (id) => qNames[id] };
+    const quoteOf = (from, body) => win.Maity.chatParts.quoteOf(qCtx, { from, body });
+    expect(quoteOf("agt-a", "one\rtwo\r\nthree\nfour\u2028five\u2029six") === "> Agent A:\n> one\n> two\n> three\n> four\n> five\n> six\n\n",
+      "quote: a lone CR, CR LF, LF, U+2028 and U+2029 each start a new quoted line " + JSON.stringify(quoteOf("agt-a", "one\rtwo\r\nthree\nfour\u2028five\u2029six")));
+    expect(quoteOf("agt-a", "a\r\rb\n\nc") === "> Agent A:\n> a\n> \n> b\n> \n> c\n\n" && quoteOf("agt-a", "x\r\n") === "> Agent A:\n> x\n> \n\n",
+      "quote: empty lines between and after keep their prefix, a CR LF is one break and not two");
+    expect(quoteOf("agt-a", "p\u000bq\u000cr\u0085s") === "> Agent A:\n> p\n> q\n> r\n> s\n\n", "quote: VT, FF and NEL end a quoted line too");
+    expect(quoteOf("agt-n", "hi") === "> Agent N X:\n> hi\n\n" && quoteOf("agt-a", null) === "> Agent A:\n> \n\n",
+      "quote: a name with line breaks is one line, a removed body quotes as one empty line");
+  }
   expect(win.Maity.newVersion.unsentInput(), "chat: a quoted draft is input a reload would lose");
   byId("chat-text").value = "   "; byId("chat-text").dispatch("input");
   expect(!win.Maity.newVersion.unsentInput(), "chat: a draft of blanks alone is no input");
@@ -14498,6 +14529,17 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     expect(fgBox() && text(fgBox()).includes("That installation belongs to another GitHub account") && win.location.hash === "#/settings/forge"
       && text(main).includes("Your account") && text(main.querySelector("nav.security-tabs").querySelectorAll("a").find((a) => a.getAttribute("aria-current") === "page")) === "Forge access",
       "forge: /settings/forge is Security's Forge access; the hub's ?error= said in words, then dropped from the address");
+    // The reason in the address is said only if the page has words for it (tsk-4t267a0r0272): any other ?error= gets a
+    // general sentence.
+    {
+      const fgOwn = "<b>Call +1 555 0100</b> or visit https://evil.example/pay";
+      await go("#/settings/forge?error=" + encodeURIComponent(fgOwn)); for (let k = 0; k < 6; k++) await tick();
+      const fgOdd = main.querySelector("section.forge-access");
+      expect(fgOdd && !text(fgOdd).includes("evil.example") && !text(fgOdd).includes("Call +1") && !text(main).includes("evil.example")
+        && text(fgOdd).includes("GitHub sent you back with a reason this page does not know") && win.location.hash === "#/settings/forge",
+        "forge: a ?error= the page does not know is not shown, a general sentence stands there, the address is cleaned " + (fgOdd ? text(fgOdd).slice(0, 160) : "no section"));
+      await go("#/settings/forge?error=installation_not_yours"); for (let k = 0; k < 6; k++) await tick();
+    }
     expect(text(fgBox()).includes("@maintainer") && text(fgBox()).includes("active") && text(fgBox()).includes("2 repositories it covers")
       && text(fgBox()).includes("maintainer/sample") && text(fgBox()).includes("No token is stored.") && !text(fgBox()).includes("ghp_"),
       "forge: the linked installation with its status and repositories; no token stored");
@@ -17137,6 +17179,12 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   expect(text(main).includes("No projects yet") && !main.querySelector("li.entry") && !text(main).includes("Nothing waits for you")
     && !text(main).includes("Waiting for you"),
     "no project and nothing personal: only the empty state");
+  // The empty state keeps All projects' view class and header words; only the title is its own
+  // (tsk-mmsdq9h8p3bg pins it before the scopes become one table).
+  const npView = main.querySelector("section.view");
+  const npSaid = header.querySelector(".bar .project");
+  expect(npView && npView.className === "view view-all" && plainTitle() === "No projects yet · Maity" && npSaid && text(npSaid) === "Everything waiting for you",
+    "no project: the view class and header words of All projects, the title No projects yet");
   win.Maity.api.getAll = npGetAll;
   const createLink = main.querySelectorAll("a").find((a) => a.textContent === "Create a project");
   expect(createLink && createLink.getAttribute("href") === "#/new", "empty state offers Create a project");
@@ -19903,10 +19951,36 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     btn(ovPart("overview-links"), "Set the repository").click(); win.onhashchange(); for (let k = 0; k < 6; k++) await tick();
     expect(onSettings() && main.all().some((e) => e.id === "project-panel") && byId("repo-url"), "overview: Set the repository opens the Settings tab at the repository");
     expect(document.activeElement === byId("repo-url"), "overview: Set the repository puts the focus in the repository field");
+    // Once drawn, the address is the Settings tab's own, so a reload or a save drawn again focuses nothing
+    // (tsk-d71wpe521wts pins it before the field to focus travels in the route).
+    expect(win.location.hash === "#/maintainer/maity/settings", "overview: after Set the repository the address is Settings itself " + win.location.hash);
     document.activeElement = undefined;
     await go("#/maintainer/maity/overview/project"); await go("#/maintainer/maity/settings"); for (let k = 0; k < 6; k++) await tick();
     expect(onSettings() && byId("repo-url") && document.activeElement !== byId("repo-url"),
       "overview: the focus asked for is taken once; Settings opened again focuses no field");
+    // Only a listed field takes the focus (tsk-d71wpe521wts review): an empty value is none, though a
+    // browser's input without an id has id "" (each input made here starts with one, as there), and
+    // another field's id focuses nothing; the address is stripped all the same, on Mine too.
+    const fcMake = document.createElement;
+    document.createElement = (tag) => { const el = fcMake(tag); if (String(tag).toLowerCase() === "input") el.id = ""; return el; };
+    try {
+      for (const fcAsk of ["focus=", "focus", "focus=state-note"]) {
+        await go("#/maintainer/maity/overview/project");
+        const fcAt = document.activeElement;
+        await go("#/maintainer/maity/settings?" + fcAsk); for (let k = 0; k < 6; k++) await tick();
+        const fcBare = main.querySelectorAll("input").some((e) => e.id === "");
+        expect(onSettings() && byId("state-note") && fcBare && document.activeElement === fcAt && win.location.hash === "#/maintainer/maity/settings",
+          "settings: ?" + fcAsk + " focuses no field, an input with id \"\" there, and the address is Settings itself "
+            + JSON.stringify([fcBare, document.activeElement === fcAt, document.activeElement && document.activeElement.id, win.location.hash]));
+      }
+    } finally {
+      document.createElement = fcMake;
+    }
+    await go("#/maintainer/maity/overview/project");
+    const fcMineAt = document.activeElement;
+    await go("#/maintainer/maity/settings/mine?focus=repo-url"); for (let k = 0; k < 6; k++) await tick();
+    expect(win.location.hash === "#/maintainer/maity/settings/mine" && document.activeElement === fcMineAt,
+      "settings: Mine strips the focus asked for from the address too " + win.location.hash);
   } finally {
     focusFollows = false; document.activeElement = undefined;
   }
@@ -20571,6 +20645,10 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     && btn(ktForm(), "Change").getAttribute("disabled") !== null && text(ktForm()).includes("no memory provider"),
     "keep the why: under no memory provider the choice is disabled and says why");
   expect(!kdForm(), "keep the why: under no memory provider the personal settings are not offered");
+  // The steward's setting is left out the same way, with nothing in its place (tsk-d71wpe521wts pins it before the
+  // select, reason and save forms become one helper).
+  expect(!main.querySelector("form.steward-writes-form") && !byId("steward-writes-select") && !byId("steward-writes-reason"),
+    "keep the why: under no memory provider the steward setting is not offered");
   win.Maity.api.get = ktGet; win.Maity.api.patch = ktPatch;
   // The Settings forms that are one select, a reason and a save, pinned alike before they become one helper
   // (tsk-k1qt4bt2hpgf): each sends nothing while its select is unchanged; changed, an empty reason takes the focus and
@@ -22813,8 +22891,22 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       projects: x.projects.map((y) => (y.slug === "maity" ? Object.assign({}, y, { trust: "admin" }) : y)) })) : msGet(p));
     await go("#/maintainer/maity/inbox"); await go("#/maintainer/maity/settings/mine"); for (let k = 0; k < 6; k++) await tick();
     const agentTabs = msTabs();
+    const agentLedTo = win.location.hash;
+    // On Way of working it reads the memory provider and changes nothing: a section with the provider and the
+    // read-only hint, no select, reason or button, and no policy form beside it (tsk-d71wpe521wts pins it before the
+    // select, reason and save forms become one helper).
+    await go("#/maintainer/maity/settings/work"); for (let k = 0; k < 6; k++) await tick();
+    const agentMemory = main.querySelector(".memory-panel");
+    const agentMemoryRead = [win.location.hash, agentMemory ? agentMemory.tagName : null, agentMemory ? text(agentMemory) : "",
+      !!byId("memory-provider"), !!byId("memory-reason"), agentMemory ? agentMemory.querySelectorAll("button").length : -1,
+      main.querySelectorAll("form").map((f) => f.className)];
     win.Maity.api.get = msGet;
-    expect(!/Mine=/.test(agentTabs) && /^General=#\/maintainer\/maity\/settings\*,/.test(agentTabs) && win.location.hash === "#/maintainer/maity/settings",
+    expect(agentMemoryRead[0] === "#/maintainer/maity/settings/work" && agentMemoryRead[1] === "SECTION"
+      && agentMemoryRead[2].includes(win.Maity.t("memory.hint.read")) && agentMemoryRead[2].includes(win.Maity.t("memory.title"))
+      && !agentMemoryRead[3] && !agentMemoryRead[4] && agentMemoryRead[5] === 0
+      && !agentMemoryRead[6].some((c) => /memory-panel|ktw-policy-form|ktw-defaults-form|steward-writes-form|done-authority-form/.test(c)),
+    "settings: an admin agent reads the memory provider on Way of working, with no select, reason or save, and no policy form " + JSON.stringify(agentMemoryRead));
+    expect(!/Mine=/.test(agentTabs) && /^General=#\/maintainer\/maity\/settings\*,/.test(agentTabs) && agentLedTo === "#/maintainer/maity/settings",
       "settings: an admin agent sees no Mine; its address leads to General " + agentTabs);
     // An agent neither admin nor owner: the project's row offers it no Settings (NAV's `when`, the
     // same on the one page), so a typed address is the page-not-found page, never an empty one.
@@ -23648,6 +23740,40 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     && !text(dgOpen).includes("Meanwhile") && text(dgOpen).includes("agent-c (k3pa) in maintainer/maity"),
     "not listening: the digest is Maity's, lists the instances, links to one's agents, and has no Meanwhile line though the hub sets while_open wait");
   win.Maity.api.getAll = dgAll; win.Maity.api.get = dgGet;
+  // The label of a request the hub filed itself is a badge of its own, not the word alone (tsk-4t267a0r0272); a
+  // member's display name stays plain text and carries no badge.
+  {
+    const hbAll = win.Maity.api.getAll, hbGet = win.Maity.api.get;
+    const hbBase = { class: "info", summary: "A line.", tried: null, options: [{ id: "seen", label: "Seen" }], replies: [{ id: "seen", label: "Seen" }], priority: "normal",
+      to: "human:hum-maintainer", on_behalf_of: null, task_id: null, task: null, while_open: "wait", needs_in_session: null, ktw_ref: null,
+      personal: true, status: "open", answer: null, created_at: "2026-10-29T15:00:00Z", answered_at: null, project: null, org: null };
+    const hbHub = Object.assign({}, hbBase, { id: "req-hb01", title: "The hub says hello", asked_by: null, filed_by: "hub" });
+    const hbMember = Object.assign({}, hbBase, { id: "req-hb02", title: "A member says hello", filed_by: "agent",
+      asked_by: { member_id: "agt-member", display_name: "Maity, on its own", trust: "member", role: "coder", session_id: null } });
+    const hbPlain = Object.assign({}, hbMember, { id: "req-hb03", title: "A member named Maity says hello",
+      asked_by: { member_id: "agt-plain", display_name: "Maity", trust: "member", role: "coder", session_id: null } });
+    win.Maity.api.getAll = (p) => (p === "/requests" ? hbAll(p).then((r) => Object.assign({}, r, { items: [hbHub, hbMember, hbPlain].concat(r.items) })) : hbAll(p));
+    win.Maity.api.get = (p) => (/^\/requests\/req-hb0[123]$/.test(p) ? Promise.resolve([hbHub, hbMember, hbPlain].find((x) => p.endsWith(x.id))) : hbGet(p));
+    await go("#/maintainer/maity/inbox"); await go("#/all"); for (let k = 0; k < 6; k++) await tick();
+    // One entry is open at a time: each is opened, then read.
+    const hbEntry = (id) => main.querySelectorAll("li.entry").find((li) => li.getAttribute("data-request") === id);
+    const hbOpen = async (id) => {
+      const li = hbEntry(id);
+      if (li && !li.classList.contains("current")) { li.querySelector("button.entry-head").click(); for (let k = 0; k < 4; k++) await tick(); }
+      return hbEntry(id);
+    };
+    const badges = (li) => li.querySelectorAll(".badge.by-hub");
+    const hbHubLi = await hbOpen("req-hb01");
+    expect(hbHubLi && badges(hbHubLi).length === 2 && badges(hbHubLi).every((b) => b.getAttribute("aria-label") === "Maity, on its own")
+      && text(hbHubLi.querySelector(".entry-head")).includes("Maity"),
+      "inbox: a request the hub filed carries the hub badge in its row and in its facts, named Maity, on its own " + (hbHubLi ? badges(hbHubLi).length : "none"));
+    const hbMemberLi = await hbOpen("req-hb02");
+    const hbPlainLi = await hbOpen("req-hb03");
+    expect(hbMemberLi && !badges(hbMemberLi).length && text(hbMemberLi.querySelector(".entry-head")).includes("Maity, on its own")
+      && hbPlainLi && !badges(hbPlainLi).length && text(hbPlainLi.querySelector(".entry-head")).includes("Maity"),
+      "inbox: a member named Maity, or Maity, on its own, reads the same as text and carries no hub badge");
+    win.Maity.api.getAll = hbAll; win.Maity.api.get = hbGet;
+  }
 
   // Sessions (docs/api.md §2.6.5, §2.6.7): where one is signed in, This was me, End, a held address change.
   await go("#/account/security/sessions"); for (let k = 0; k < 6; k++) await tick();
@@ -29370,6 +29496,99 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     expect(apUsersAsked.filter((p) => p.includes("q=zz")).length === 1 && apUserRows() === 0, "users: the edited search is read once the pause is over " + JSON.stringify(apUsersAsked));
     win.Maity.api.get = apGet;
     await go("#/admin"); for (let k = 0; k < 10; k++) await tick();
+  }
+
+  // The four settings forms (tsk-4e7ctx876pqg, part B): limits, registration, sign-in and mail settings read, diff and save
+  // alike, pinned before one helper serves them: a failed read says so in the section's own place and draws no form; Save
+  // with nothing changed says it in the status line (span.ok) and sends nothing; a step-up the person cancels is silent and
+  // leaves the form as typed; a save sends only what changed and says "saved" in the section's own words.
+  {
+    const sfGet = win.Maity.api.get, sfPatch = win.Maity.api.patch, sfRun = win.Maity.stepUp.run;
+    const sfDown = new Set();
+    const sfSent = [];
+    win.Maity.api.get = (p, o) => (sfDown.has(p) ? Promise.reject(new win.Maity.api.ApiError("sf down", 500, p, "internal", {})) : sfGet(p, o));
+    win.Maity.api.patch = (p, b) => { sfSent.push([p, JSON.parse(JSON.stringify(b))]); return sfGet(p); };
+    const sfSection = (key) => main.querySelectorAll(".admin-section").find((x) => x.id === "admin-" + key);
+    const sfOpen = async () => { await go("#/all"); await go("#/admin"); for (let k = 0; k < 16; k++) await tick(); };
+    const sfSettle = async () => { for (let k = 0; k < 8; k++) await tick(); };
+    const sfT = win.Maity.t;
+    const FORMS = [
+      { key: "limits", path: "/admin/settings/limits", form: "form.admin-limits", read: sfT("admin.section_failed", { section: sfT("limits.section"), reason: "sf down" }) },
+      { key: "registration", path: "/admin/settings/registration", form: "form.reg-form", read: sfT("admin.section_failed", { section: sfT("admin.section.registration"), reason: "sf down" }) },
+      { key: "sign-in", path: "/admin/settings/sign-in", form: "form.admin-sign-in", read: sfT("admin.section_failed", { section: sfT("admin.section.sign_in"), reason: "sf down" }) },
+      { key: "mail-settings", path: "/admin/settings/mail", form: "form.admin-mail-form", read: sfT("mail.read_failed", { reason: "sf down" }) },
+    ];
+    try {
+      for (const f of FORMS) {
+        sfDown.add(f.path);
+        await sfOpen();
+        expect(text(sfSection(f.key)).includes(f.read) && !sfSection(f.key).querySelector(f.form) && sfSection(f.key).querySelector(".send-status.failed"),
+          "settings form (" + f.key + "): a failed read is said in the section's own place and draws no form " + text(sfSection(f.key)).slice(0, 160));
+        sfDown.delete(f.path);
+      }
+      await sfOpen();
+      const sfStatus = (key, mail) => (mail ? sfSection(key).querySelector(".send-status") : sfSection(key).querySelector("form").querySelector(".send-status"));
+      const sfSubmit = async (key, form) => { sfSection(key).querySelector(form).dispatch("submit"); await sfSettle(); };
+      // What each form changes for the pin: its control and the patch it must send.
+      const CASES = [
+        { f: FORMS[0], unchanged: sfT("settings.unchanged"), saved: sfT("settings.saved"), mail: false,
+          change: () => { const m = byId("limits-max_agents_per_human-mode"); const to = m.value === "unlimited" ? "default" : "unlimited"; m.value = to; m.dispatch("change");
+            return { max_agents_per_human: to === "default" ? null : "unlimited" }; } },
+        { f: FORMS[1], unchanged: sfT("settings.unchanged"), saved: sfT("settings.saved"), mail: false,
+          change: () => { const m = byId("reg-mode"); const to = m.value === "open" ? "closed" : "open"; m.value = to; return { mode: to }; } },
+        { f: FORMS[2], unchanged: sfT("settings.unchanged"), saved: sfT("settings.saved"), mail: false,
+          change: () => { const b = byId("admin-sign-in-device_code"); b.checked = !b.checked; return { device_code: b.checked }; } },
+        { f: FORMS[3], unchanged: sfT("mail.unchanged"), saved: sfT("mail.saved"), mail: true,
+          change: () => { byId("mail-reply_to").value = "pin-b@example.org"; return { reply_to: "pin-b@example.org" }; } },
+      ];
+      for (const c of CASES) {
+        const key = c.f.key;
+        sfSent.length = 0;
+        await sfSubmit(key, c.f.form);
+        const line = sfStatus(key, c.mail);
+        expect(!sfSent.length && text(line) === c.unchanged && line.querySelector("span.ok") && !line.classList.contains("failed"),
+          "settings form (" + key + "): Save with nothing changed says so (span.ok) and sends nothing " + JSON.stringify([text(line), sfSent.length]));
+        // A step-up the person cancels: nothing said, the button free again, the typed value stays, nothing sent.
+        win.Maity.stepUp.run = () => Promise.reject(Object.assign(new Error("cancelled"), { code: "cancelled" }));
+        const want = c.change();
+        await sfSubmit(key, c.f.form);
+        const after = sfStatus(key, c.mail);
+        const submit = sfSection(key).querySelector(c.f.form).querySelectorAll("button").filter((b) => b.getAttribute("type") === "submit")[0];
+        expect(!sfSent.length && text(after) === "" && !after.classList.contains("failed") && submit && submit.attrs.disabled === undefined
+          && !text(sfSection(key)).includes("Not saved") && sfSection(key).querySelector(c.f.form),
+          "settings form (" + key + "): a cancelled step-up is silent, sends nothing and frees the button " + JSON.stringify([text(after), sfSent.length]));
+        win.Maity.stepUp.run = sfRun;
+        // Saved: only what changed is sent, once, and the section says so in its own words.
+        await sfSubmit(key, c.f.form);
+        expect(sfSent.length === 1 && sfSent[0][0] === c.f.path && JSON.stringify(sfSent[0][1]) === JSON.stringify(want) && text(sfSection(key)).includes(c.saved)
+          && sfSection(key).querySelector(c.f.form),
+          "settings form (" + key + "): Save sends the changed value alone and says it is saved " + JSON.stringify(sfSent));
+        // The form is drawn again from the answer: Save with nothing changed after it sends nothing.
+        sfSent.length = 0;
+        await sfSubmit(key, c.f.form);
+        expect(!sfSent.length, "settings form (" + key + "): after a save the form is drawn again from the hub's answer");
+      }
+      // A refusal at a field is said there and not in the line; a refusal naming no field is said in the line, the button free again.
+      win.Maity.api.patch = (p, b) => Promise.reject(new win.Maity.api.ApiError("x", 400, p, "invalid", { fields: { device_code: "invalid" } }));
+      await sfOpen();
+      byId("admin-sign-in-device_code").checked = !byId("admin-sign-in-device_code").checked;
+      await sfSubmit("sign-in", "form.admin-sign-in");
+      expect(text(byId("admin-sign-in-device_code-error")) === sfT("admin_sign_in.error.invalid") && !text(sfSection("sign-in")).includes("Not saved"),
+        "settings form (sign-in): a refusal at a field is said there alone");
+      win.Maity.api.patch = (p, b) => Promise.reject(new win.Maity.api.ApiError("sf nope", 500, p, "internal", {}));
+      await sfSubmit("sign-in", "form.admin-sign-in");
+      const siLine = sfSection("sign-in").querySelector("form").querySelector(".send-status");
+      expect(text(siLine) === sfT("admin_sign_in.not_saved", { reason: "sf nope" }) && siLine.classList.contains("failed"),
+        "settings form (sign-in): a refusal naming no field is said in the status line " + text(siLine));
+      byId("mail-reply_to").value = "pin-c@example.org";
+      await sfSubmit("mail-settings", "form.admin-mail-form");
+      expect(text(sfSection("mail-settings").querySelector(".send-status")) === sfT("mail.save_failed", { reason: "sf nope" })
+        && sfSection("mail-settings").querySelector(".send-status").classList.contains("failed") && byId("mail-reply_to").value === "pin-c@example.org",
+        "settings form (mail): a failed save is said in its own words and keeps what is typed " + text(sfSection("mail-settings").querySelector(".send-status")));
+    } finally {
+      win.Maity.api.get = sfGet; win.Maity.api.patch = sfPatch; win.Maity.stepUp.run = sfRun;
+    }
+    await go("#/all"); await go("#/admin"); for (let k = 0; k < 10; k++) await tick();
   }
 
   // Unified instance administration: source-aware mail editing and isolated capabilities.

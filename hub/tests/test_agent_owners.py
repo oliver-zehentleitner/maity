@@ -175,6 +175,37 @@ def test_the_setting_coming_to_read_members_isolates_the_agents_of_outsiders(
     assert _isolated(migrated, lent) and _row(migrated, lent).isolated_by == HUB
 
 
+def test_the_hubs_isolation_withdraws_the_open_requests_to_the_owner_about_the_agent(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine
+) -> None:
+    """§6.2: the owner's consent for a change of the agent and the pair of its cross-owner
+    `reports_to` end with the isolation (`owner_not_member`)."""
+    friend = _friend(make_client, migrated, member=False)
+    lent = factory.agent(migrated, _project(migrated), friend.id).agent_id
+    _set(owner, agent_owners="anyone")
+    asked = owner.patch(f"{PROJECT}/members/{lent}", {"areas": ["web/"], "reports_to": owner.id})
+    assert asked.status_code == 202, asked.text
+    with migrated.connect() as conn:
+        open_before = conn.execute(
+            select(t.request.c.id, t.request.c.proposal).where(
+                t.request.c.status == "open", t.request.c.proposal.is_not(None)
+            )
+        ).all()
+    assert sorted(r.proposal["kind"] for r in open_before) == [
+        "cross_owner_reports_to",
+        "foreign_agent_change",
+    ]
+    _set(owner, agent_owners="members")
+    assert _isolated(migrated, lent)
+    with migrated.connect() as conn:
+        after = conn.execute(
+            select(t.request.c.status, t.request.c.withdraw_reason).where(
+                t.request.c.id.in_([r.id for r in open_before])
+            )
+        ).all()
+    assert [tuple(r) for r in after] == [("withdrawn", "owner_not_member")] * 2
+
+
 def test_an_unset_setting_follows_the_public_page(
     owner: flow.Human, make_client: ClientFactory, migrated: Engine
 ) -> None:
