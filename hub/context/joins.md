@@ -1442,7 +1442,7 @@ caller.
 **Evidence:** confirmed
 **Source:** card tsk-cegwjfz94y97 and the lead's order on it (pins first, one grouped helper, a statement count for 1, 3 and 10 chats, portable SQL); `outside_chat.chats`, `owner_marks`, `unread_by_project`, `entries`; `tests/test_outside_chat_grouped.py`, `tests/test_outside_chat_statements.py`
 **Revisit when:** a human may own so many agents with trust `outside` that a list of their membership ids nears an engine's bind-parameter limit; the unread count of such a chat is to count anything but the agent's own messages past the mark; or the window functions of every supported engine are wanted elsewhere too
-**See:** joins.md#an-outsiders-agent-reads-at-most-what-its-owner-reads-from-outside-plus-its-own-cards-a-hidden-card-is-taken-from-it-and-its-joins-are-bounded — ca6ae088-db3e-4689-9f5a-48e08912ad4b — as of 55c2253f
+**See:** joins.md#an-outsiders-agent-reads-at-most-what-its-owner-reads-from-outside-plus-its-own-cards-a-hidden-card-is-taken-from-it-and-its-joins-are-bounded — ca6ae088-db3e-4689-9f5a-48e08912ad4b — as of 2026-12-14
 
 The bell (`notifications.listing.counts`), the bell's read marks (`items._chat_marks`), the
 conversation lists and `GET /me/conversations` read a human's outside chats through
