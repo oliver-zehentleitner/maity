@@ -10493,8 +10493,8 @@ The empty user goes to the runner's own user because that is what
 **Type:** decision
 **Status:** active
 **Evidence:** inferred
-**Source:** card tsk-hk9fhc23955d (the harness probe written once for local hosts and once for ssh hosts); pins in `cli/tests/test_harness_probe.py` taken on the code before the change
-**Revisit when:** an ssh host's probe should catch a timeout or cache the Codex trial as the local one does, or `which` should ask an ssh host instead of the runner's machine
+**Source:** card tsk-hk9fhc23955d (the harness probe written once for local hosts and once for ssh hosts); pins in `cli/tests/test_harness_probe.py` taken on the code before the change; card tsk-7gpz8r3wncb5 (an ssh host's timeout escaped `Target.connect`, `which` looked on the runner's machine for an ssh host, a failed lookup was read), 2026-12-14
+**Revisit when:** an ssh host's probe should cache the Codex trial as the local one does, or a supervisor reconnect should log a host's unavailable harnesses too
 
 One copy each, in `capabilities`, serves both host kinds: `WHICH` and
 `which_paths` find the binaries (the ssh probe, `pin_maity`, the host
@@ -10512,32 +10512,41 @@ between the copies is kept, each at its call site:
   the agents' PATH, except the agents' user's Codex trial, which gets no
   PATH (its binary is absolute);
 - `--version` waits 10 s here and 15 s on a host; the trial 30 s on both;
-- here a timeout or a missing program is `version_failed`, and a trial
-  that fails to run is off; on a host neither is caught, so a timeout
-  leaves `Target.connect` as before;
+- a timeout is `version_failed` and a trial that times out is off on
+  both host kinds; here a missing program reads so too (`proc.ToolError`,
+  which an ssh host's call does not raise). At `serve`'s start a host's
+  unavailable harness is logged as the local one is, with the target in
+  front: `target <name>: harness <id> is advertised as unavailable
+  (<reason>)` (`serve.connect_hosts`);
 - the trial is cached per binary and user here, tried at every probe on
   a host; here a managed Codex is tried, and `codex` is the binary when
   none is configured;
-- `which` as the runner's own user is Python's `shutil.which`; it still
-  answers that way for an ssh host, which has no agents' user (looked up
-  on the runner's machine, not the host).
+- `which` here as the runner's own user (`as_user.direct`) is Python's
+  `shutil.which`; as the agents' user and for an ssh host it is the
+  `WHICH` template on that side, so the host check's agy and nested user
+  namespace probes find `unshare` and `bwrap` on the host.
 
-`which` as the agents' user now sends the `WHICH` template for one name.
-It answers as before: found when the line names a path, not found when
-sudo refuses (no line) or exits with 255. Only a non-zero exit whose
-output still holds a line with a path would now count as found.
+A lookup that exits non-zero, other than ssh's 255, finds nothing: a
+failed lookup is not read. ssh's 255 raises `Unreachable`, or with
+`partial` (the host check alone) keeps the rows that arrived.
 
 **Reason:** the version reading, the lookup's parsing and the sandbox
 rules had drifted apart once already (the ssh copy had its own tools and
 switch); one copy keeps what is advertised the same on both host kinds.
 The differences in running the commands are each the behaviour of a
 host kind, and folding them would change what one of them advertises or
-when it fails, which this change was not to do.
+when it fails, which this change was not to do. The ssh host's timeout
+was the exception: it is no `OSError`, so it passed every handler of
+`Target.connect` and could end `serve` or a supervisor tick; read as the
+local probe reads it, the host stays reachable and the harness is
+advertised unavailable with its reason, the same answer as here.
 
 **Rejected alternatives:**
 - One `probe(runner, harnesses, agent_path)` for both: the local probe
   also takes managed tools, finds a binary with `shutil.which`, catches
   timeouts and caches the trial; one function would need a flag for each.
-- Catching an ssh host's timeout as the local probe does: it would turn
-  a hanging host's harness into `version_failed` instead of an error the
-  caller sees, a change in behaviour left for its own decision.
+- Leaving an ssh host's timeout uncaught: one hanging harness would
+  take the whole runner down instead of only that harness.
+- A wording of its own for a host's timeout (`version_timed_out`): the
+  local probe says `version_failed` for it, and the hub's reasons are the
+  same for both host kinds.

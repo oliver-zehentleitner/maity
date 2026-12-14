@@ -7,14 +7,16 @@ from __future__ import annotations
 
 import dataclasses
 import os
+import shutil
 import subprocess
 from collections.abc import Iterator, Sequence
 from pathlib import Path
 from typing import Any, cast
 
 import pytest
-from maity_runner import asuser, capabilities, commands, config, targets
+from maity_runner import asuser, capabilities, commands, config, serve, targets
 from maity_runner.asuser import AsUser, Ssh, Unreachable
+from test_ssh import CONFIG as SSH_CONFIG
 from test_ssh import fake_ssh, load  # noqa: F401 - the fixture, used by name
 
 from maity import proc
@@ -250,12 +252,36 @@ def test_an_agents_user_version_that_times_out_failed(
     assert found == capabilities.Probe(str(path), None, "version_failed")
 
 
-def test_an_ssh_version_that_times_out_is_not_caught(bin_dir: Path) -> None:
-    """Today the ssh probe lets the timeout through (it is no OSError, so `connect`'s callers
-    do not catch it either); kept as it is, pinned so a change is seen."""
-    tool(bin_dir, "tool-a", "echo 1.0.0")
-    with pytest.raises(subprocess.TimeoutExpired):
-        remote(Host(hang=("tool-a",)), {"tool-a": harness("tool-a")}, str(bin_dir))
+def test_an_ssh_version_that_times_out_failed(bin_dir: Path) -> None:
+    """As here: the version failed, so the harness is advertised unavailable; the timeout no
+    longer leaves `connect` past its callers' `except OSError`."""
+    path = tool(bin_dir, "tool-a", "echo 1.0.0")
+    probes, _, _ = remote(Host(hang=("tool-a",)), {"tool-a": harness("tool-a")}, str(bin_dir))
+    assert probes == {"tool-a": capabilities.Probe(str(path), None, "version_failed")}
+
+
+@pytest.mark.usefixtures("fake_ssh")
+def test_serve_logs_a_hosts_harness_whose_version_timed_out(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The host stays reachable, the harness is advertised unavailable and logged with its
+    reason as the local target's is; a host that does not answer is logged unreachable."""
+    monkeypatch.setattr(capabilities, "REMOTE_VERSION_TIMEOUT", 0.5)
+    path = tmp_path / "runner.toml"
+    path.write_text(SSH_CONFIG.format(root=tmp_path) + '\n[harness.opencode]\nbinary = "slow"\n')
+    (tmp_path / "st").mkdir(mode=0o700)
+    tool(tmp_path / "remote" / "bin", "slow", "sleep 2; echo 1.0.0")
+    (tmp_path / "down-b1.lan").touch()
+    cfg = config.load(path)
+    hosts = targets.ssh_hosts(cfg)
+    said: list[str] = []
+    serve.connect_hosts(cfg, hosts, said.append)
+    assert [t.reachable for t in hosts] == [False, True]
+    assert hosts[1].probes["opencode"].reason == "version_failed"
+    assert said[0].startswith("target build-1: unreachable (")
+    assert said[1:] == [
+        "target build-2: harness opencode is advertised as unavailable (version_failed)"
+    ]
 
 
 def test_an_ssh_host_that_does_not_answer_is_unreachable(bin_dir: Path) -> None:
@@ -304,29 +330,36 @@ def test_which_as_the_agents_user_that_sudo_refuses_is_none(
 FAILED_ROWS = subprocess.CompletedProcess([], 1, "tool-a\t/opt/bin/tool-a\n", "sh: broken\n")
 
 
-def test_a_lookup_that_exits_non_zero_reads_its_rows(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Today a lookup that exits non-zero (not ssh's 255) still reads the rows it printed, as
-    the agents' user and on an ssh host. Pinned so a change is seen."""
+def test_a_lookup_that_exits_non_zero_finds_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A lookup that exits non-zero (not ssh's 255) failed: the rows it printed are not read,
+    as the agents' user and on an ssh host."""
     monkeypatch.setattr(AsUser, "run", lambda self, *a, **kw: FAILED_ROWS)
     monkeypatch.setattr(Ssh, "run", lambda self, *a, **kw: FAILED_ROWS)
     agents, host = AsUser("agents"), Ssh(name="h")
-    assert capabilities.which_paths(agents, ["tool-a"], "/usr/bin") == {"tool-a": "/opt/bin/tool-a"}
-    assert capabilities.which_paths(host, ["tool-a"], "/usr/bin") == {"tool-a": "/opt/bin/tool-a"}
-    assert capabilities.which("tool-a", "/usr/bin", agents) == "/opt/bin/tool-a"
+    assert capabilities.which_paths(agents, ["tool-a"], "/usr/bin") == {}
+    assert capabilities.which_paths(host, ["tool-a"], "/usr/bin") == {}
+    assert capabilities.which_paths(host, ["tool-a"], "/usr/bin", partial=True) == {}
+    assert capabilities.which("tool-a", "/usr/bin", agents) is None
     probes, _, _ = remote(cast(Host, host), {"tool-a": harness("tool-a")}, "/usr/bin")
-    assert probes["tool-a"].path == "/opt/bin/tool-a"
+    assert probes["tool-a"] == capabilities.Probe(None, None, "binary_not_found")
 
 
-def test_which_with_an_ssh_host_looks_here(bin_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Today `which` asks the agents' user's name, which an ssh host has none of: it looks on the
-    runner's own machine. Kept as it is, pinned so a change is seen."""
-    path = tool(bin_dir, "tool-a", "true")
-
-    def no_call(self: Ssh, *a: Any, **kw: Any) -> Any:
-        raise AssertionError("not asked on the host")
-
-    monkeypatch.setattr(Ssh, "run", no_call)
-    assert capabilities.which("tool-a", str(bin_dir), Ssh(name="h")) == str(path)
+def test_which_with_an_ssh_host_looks_on_the_host(
+    bin_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Asked on the host, through ssh, never on the runner's machine; a host that does not
+    answer finds nothing."""
+    found = tool(bin_dir, "tool-a", "true")
+    host = Host()
+    monkeypatch.setattr(Ssh, "run", lambda self, *a, **kw: host.run(*a, **kw))
+    monkeypatch.setattr(shutil, "which", lambda *a, **kw: "/runner/tool-a")
+    ssh = Ssh(name="h")
+    assert capabilities.which("tool-a", str(bin_dir), ssh) == str(found)
+    assert capabilities.which("tool-b", str(bin_dir), ssh) is None
+    assert [c.argv[:3] for c in host.calls] == 2 * [["sh", "-c", capabilities.WHICH]]
+    unreachable = Host(unreachable=True)
+    monkeypatch.setattr(Ssh, "run", lambda self, *a, **kw: unreachable.run(*a, **kw))
+    assert capabilities.which("tool-a", str(bin_dir), ssh) is None
 
 
 def _ssh(monkeypatch: pytest.MonkeyPatch, host: Host) -> Ssh:
@@ -479,7 +512,7 @@ def test_a_missing_codex_has_no_sandbox_on_either_host_kind(bin_dir: Path) -> No
     assert sandbox == {"codex": False} and not host.of("codex")
 
 
-def test_a_codex_trial_that_times_out_is_off_here_and_not_caught_on_a_host(
+def test_a_codex_trial_that_times_out_is_off_here_and_on_a_host(
     bin_dir: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     tool(bin_dir, "codex", CODEX.format(code=0))
@@ -497,8 +530,8 @@ def test_a_codex_trial_that_times_out_is_off_here_and_not_caught_on_a_host(
         def run(self, argv: Sequence[str], *a: Any, **kw: Any) -> Any:
             return hang(RUNNER_SIDE, argv, *a, **kw)
 
-    with pytest.raises(subprocess.TimeoutExpired):
-        remote(Hangs(), {"codex": harness("codex")}, str(bin_dir))
+    probes, sandbox, _ = remote(Hangs(), {"codex": harness("codex")}, str(bin_dir))
+    assert probes["codex"].available and sandbox == {"codex": False}
 
 
 # --- the Claude Code sandbox tools --------------------------------------------------------------

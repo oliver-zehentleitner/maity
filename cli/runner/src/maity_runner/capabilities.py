@@ -482,17 +482,21 @@ def which_paths(
 ) -> dict[str, str]:
     """Each of `names` with where `path` finds it on the agents' side ("" for nowhere), in one
     call of the fixed WHICH template. Unreachable when ssh fails (its exit 255); with
-    `partial`, the rows that arrived before it failed instead (the host check's lines)."""
+    `partial`, the rows that arrived before it failed instead (the host check's lines). Any
+    other non-zero exit finds nothing: a lookup that failed is not read."""
     done = as_user.run(["sh", "-c", WHICH, "sh", *names], env={"PATH": path}, timeout=timeout)
     if done.returncode == asuser.SSH_UNREACHABLE and not partial:
         raise asuser.Unreachable(done.stderr.strip()[:200])
+    if done.returncode not in (0, asuser.SSH_UNREACHABLE):
+        return {}
     return dict(line.split("\t", 1) for line in done.stdout.splitlines() if "\t" in line)
 
 
 def which(name: str, path: str | None, as_user: AsUser = RUNNER) -> str | None:
-    """`name` on the agents' PATH as the agents' user finds it: a binary under that user's
-    home, or one only it may run, is found the way its sessions find it."""
-    if not as_user.user:
+    """`name` on the agents' PATH as the agents' user finds it, on the agents' side (an ssh
+    host's own, through it): a binary under that user's home, or one only it may run, is
+    found the way its sessions find it."""
+    if as_user.direct:
         return shutil.which(name, path=path)
     try:
         found = which_paths(as_user, [name], path or "", VERSION_TIMEOUT)
