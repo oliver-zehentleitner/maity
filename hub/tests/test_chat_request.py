@@ -134,6 +134,20 @@ def test_one_request_per_owner_pair_names_the_chats(
     assert row.id in [i["id"] for i in listed]
 
 
+def test_only_the_owner_of_the_waiting_agents_answers_it(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine
+) -> None:
+    other = other_human(make_client, migrated, "other")
+    theirs = flow.agent(make_client, other)
+    create(owner, theirs.id)
+    row = the_request(migrated, other.id)
+    assert answer(owner, row.id, reply_id="allow_day").status_code in (403, 404)  # the side
+    stranger = other_human(make_client, migrated, "stranger")
+    assert answer(stranger, row.id, reply_id="allow_day").status_code in (403, 404)
+    assert the_request(migrated, other.id).id == row.id  # still open
+    assert answer(other, row.id, reply_id="no").status_code == 200
+
+
 def test_an_allow_with_the_human_ticked_admits_and_closes_it(
     owner: flow.Human, make_client: ClientFactory, migrated: Engine
 ) -> None:

@@ -67,11 +67,6 @@ def custom_of(project: Any, role: str, base: str | None = None) -> dict[str, Any
     return next((r for r in of(project) if r["name"] == role), None)
 
 
-def on_base(project: Any, base: str) -> list[str]:
-    """The project roles built on `base`."""
-    return [r["name"] for r in of(project) if r["base"] == base]
-
-
 def view(project: Any) -> dict[str, Any]:
     """The `custom` half of `GET …/roles` and its version: `{custom: [{name, base,
     description, guide, guide_by}], version}` (§2.3 "Version."). The route (routes/roles.py

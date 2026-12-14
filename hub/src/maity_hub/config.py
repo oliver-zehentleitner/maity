@@ -13,7 +13,7 @@ from urllib.parse import urlsplit
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import ArgumentError
 
-from maity_hub import github_app, secretbox
+from maity_hub import github_app, policy, secretbox
 from maity_hub.github_app import GitHubApp
 from maity_hub.mail import environment as mail_environment
 from maity_hub.mail.environment import MailEnvironment
@@ -345,7 +345,7 @@ class Settings:
             sign_in_github_client=parse_provider_client(env, "github"),
             sign_in_gitlab_client=parse_provider_client(env, "gitlab"),
             on_runner_revoke=parse_choice(
-                env, "MAITY_ON_RUNNER_REVOKE", ("keep", "stop", "stop_floor"), "keep"
+                env, "MAITY_ON_RUNNER_REVOKE", policy.INSTANCE_RULES, "keep"
             ),
             ktw_skill_source=parse_skill_source(env.get("MAITY_KTW_SKILL_SOURCE", "")),
             ktw_skill_commit=parse_skill_commit(
