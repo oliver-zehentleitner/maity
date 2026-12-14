@@ -184,7 +184,9 @@ window.Maity = window.Maity || {};
     const stepSlot = h("div", { class: "step-up-slot" });
     stepSlot.hidden = true;
     const overview = h("div", { class: "site-overview", "aria-live": "polite" });
-    let now = await readNow();
+    // Only the values are read on open: the rest is read when it is used, by a check, an export or a
+    // download, so the sections beside this one are not read twice.
+    let now = { values: (await M.api.get(VALUES)).values };
     const STATE_WORDS = { get missing() { return M.t("site.state.missing"); }, get same() { return M.t("site.state.same"); },
       get changes() { return M.t("site.state.changes"); }, get refused() { return M.t("site.state.refused"); } };
 
@@ -269,8 +271,7 @@ window.Maity = window.Maity || {};
       id: "site-json",
       hint: M.t("site.hint", { format: FORMAT }),
       loadLabel: M.t("site.check"),
-      // Read again first: the admin page builds every section when it opens, so the
-      // first read would miss an edit saved since in another section.
+      // Read when asked: an edit saved since the page opened, in another section, is in it.
       body: async () => bundleOf(now = await readNow()),
       load: async (data, io) => {
         io.busy(M.t("site.checking"));
