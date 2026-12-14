@@ -2264,6 +2264,7 @@ web/
 ├── js/not-found.js             "Not found" at an address that shows nothing (§16.11)
 ├── js/chat-parts.js            what every open chat draws with: drafts, messages and verdicts, the newest page, sizing (M.chatParts)
 ├── js/chat-list.js             a project's conversation list, and the rows, order and pins Chats uses too
+├── js/conversation-pane.js     the open direct, group or cross-project chat: messages, older pages, removal, Quote, the composer (M.conversationPane)
 ├── js/chat.js                  (6) chat
 ├── js/chats.js                 every chat across the projects (/chats)
 ├── js/all-pages.js             Jour fixe and Why across the projects (/all/jour-fixe, /all/why)

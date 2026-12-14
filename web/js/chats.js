@@ -329,10 +329,9 @@ window.Maity = window.Maity || {};
         let drawn = false;
         const paneList = Object.assign({}, list, { refresh: (...a) => (drawn ? list.refresh(...a) : Promise.resolve()) });
         const holder = h("div");
-        const parts = Object.assign({}, M.chatParts, { fitToScreen: () => {} });
         try {
           if (open.cross === "new") await M.crossChat.create(sub, holder);
-          else await M.crossChat.open(sub, holder, paneList, open.cross, parts);
+          else await M.crossChat.open(sub, holder, paneList, open.cross);
         } catch (err) {
           if (stale()) return false;
           throw err;
