@@ -9399,8 +9399,8 @@ venv for each at the start, because the session cannot reach PyPI. The runner ru
 sandbox, so the build is held to running nothing the clone holds:
 
 - The lock is `<sub>/requirements/dev.txt` as the placement's branch has it in the project's
-  repository, fetched into a bare repository of the runner's own (`skills._git`: no hooks, no
-  user or system configuration), one per placement so two starts never share a FETCH_HEAD. The
+  repository, fetched into a bare repository of the runner's own (`skills.bare_fetch`: no hooks,
+  no user or system configuration), one per placement so two starts never share a FETCH_HEAD. The
   runner runs no git in a clone (workspace.py), and the work tree's copy is the agent's to edit.
 - Only `name==version` lines with sha256 hashes pass, extras and markers allowed; an option
   (any token starting with `-` but a sha256 `--hash`, also after a marker), a URL, a path or an
@@ -9410,7 +9410,10 @@ sandbox, so the build is held to running nothing the clone holds:
   environment is no hold against an option on a lock line, for which a pip 24.0 started a source
   build all the same, so refusing that line in the lock check is the one hold) into a venv the runner's
   python3 (the first on its PATH, which may be a pyenv or uv one) made just now, so no build
-  script of any package runs.
+  script of any package runs. The venv and pip runs keep the same proxy and trust-root
+  variables as the fetch for the lock (`skills.NETWORK_ENV`, git adding only its own two trust
+  roots), so on a host that sets only `ALL_PROXY` pip goes through the proxy as the fetch does
+  (tsk-x4vdrp4452x0).
 - The clone's own package is not built (hatch_build.py and setup.py are clone code): a `.pth`
   names `<sub>/src`. The hub, run from a checkout, reads `web/` and `docs/join-page.md` from the
   repository (`config.checkout_web_dir`, `joins.py`), as tools/guards.sh already runs it with
