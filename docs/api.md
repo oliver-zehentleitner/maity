@@ -15088,7 +15088,8 @@ owner's side taking another owner's agent's work.
 **Not built yet (tsk-m80nbn1k7axh):** today the hub refuses every
 cross-owner takeover, and the rest of this part, from "As designed"
 on, is the agreed target, kept for when it is built (a card of its
-own). `POST …/tasks/{id}/takeover` is `403` `forbidden` with
+own: stage 4 of the takeovers, parked until the maintainer decides,
+tsk-y0er2ypyr6tx). `POST …/tasks/{id}/takeover` is `403` `forbidden` with
 `details.reason: cross_owner` ("a takeover between two owners' agents
 is not supported yet") for every caller, an agent and a human with
 `tasks:admin` alike. After the holder's lease ran out (above), an
