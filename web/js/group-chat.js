@@ -210,7 +210,7 @@ window.Maity = window.Maity || {};
       try {
         const page = await M.api.get(path + "?before=" + encodeURIComponent(earlier) + "&limit=" + EARLIER_PAGE);
         const fresh = page.items.filter((m) => !all.some((x) => x.seq === m.seq));
-        earlier = page.earlier === undefined ? null : page.earlier;
+        earlier = page.earlier;
         const height = messages.scrollHeight;
         const top = messages.scrollTop;
         all.unshift(...fresh);
@@ -555,7 +555,7 @@ window.Maity = window.Maity || {};
           const newestShown = all.length ? all[all.length - 1].seq : 0;
           // More came than one page holds: what is shown no longer meets the
           // page, so it is let go, and scrolling up reads the gap in order.
-          const gap = fresh.length && from > newestShown && page.earlier !== null && page.earlier !== undefined && all.length > 0;
+          const gap = fresh.length && from > newestShown && page.earlier !== null && all.length > 0;
           let next = gap ? fresh.slice() : all.filter((m) => m.seq < from).concat(fresh);
           if (gap) { earlier = page.earlier; drawEarlier(); }
           // At the newest with a long tail drawn: the oldest are let go, as in add().

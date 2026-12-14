@@ -43,7 +43,7 @@ window.Maity = window.Maity || {};
   // member list leaves the agent out (isolated) or cannot be read (the project no longer public). Such an
   // agent is put into the context's member index, so its name reads there too (reviews A2831, A2832).
   function chatAgent(ctx, c) {
-    const id = c.agent_id || c.id;
+    const id = c.agent_id;
     const known = (ctx.memberById || {})[id];
     if (known) return known;
     const p = (c.participants || []).find((x) => x && x.member_id === id) || {};
@@ -244,7 +244,7 @@ window.Maity = window.Maity || {};
     ]).then(([list, members]) => {
       byAgent = {};
       groups = [];
-      list.items.forEach((c, i) => { c.rank = i; if (c.kind === "direct") byAgent[c.agent_id || c.id] = c; else groups.push(c); });
+      list.items.forEach((c, i) => { c.rank = i; if (c.kind === "direct") byAgent[c.agent_id] = c; else groups.push(c); });
       if (members) mine = ownChatAgents(ctx, members.items);
       listRead = true;
       draw();
@@ -561,9 +561,9 @@ window.Maity = window.Maity || {};
     const bySeq = new Map();
     back.items.filter((m) => m.seq >= start).concat(fwd.items).forEach((m) => bySeq.set(m.seq, Object.assign(bySeq.get(m.seq) || {}, m)));
     const items = Array.from(bySeq.values()).sort((a, b) => a.seq - b.seq);
-    const backEarlier = back.earlier === undefined ? null : back.earlier;
+    // `earlier` is in every page the hub answers (§9.1), null where nothing lies before it.
     let earlier = null;
-    if (items.length) earlier = backEarlier !== null || back.items.some((m) => m.seq < items[0].seq) ? items[0].seq : null;
+    if (items.length) earlier = back.earlier !== null || back.items.some((m) => m.seq < items[0].seq) ? items[0].seq : null;
     else if (back.items.length) earlier = back.items[back.items.length - 1].seq + 1;
     return { items, earlier, cursor: Math.max(fwd.cursor || 0, items.length ? items[items.length - 1].seq : 0) };
   }
@@ -1015,7 +1015,7 @@ window.Maity = window.Maity || {};
     // its agent out (isolated) or be made from the chat's item alone (reviews A2831, A2832).
     if (!agent && args[0] && ctx.outsideViews) {
       if (!given) await list.refresh(false);
-      const c = list.conversations().find((x) => x.kind === "direct" && (x.agent_id || x.id) === args[0]);
+      const c = list.conversations().find((x) => x.kind === "direct" && x.agent_id === args[0]);
       if (c) agent = chatAgent(ctx, c);
     }
     if (!agent && args[0]) {
@@ -1040,10 +1040,11 @@ window.Maity = window.Maity || {};
     // A caller's list holds them already, and what came since is read below.
     const before = given && given.holder ? { items: list.conversations() }
       : await M.api.getAll(ctx.base + "/conversations?observed=true").catch((err) => { unreadFailed = err; return { items: [] }; });
-    const unreadBefore = ((before.items.find((c) => (c.agent_id || c.id) === agent.id) || {}).unread) || 0;
+    // The hub names a direct chat's agent in every item (§9.3 agent_id).
+    const listed = before.items.find((c) => c.kind === "direct" && c.agent_id === agent.id);
+    const unreadBefore = (listed && listed.unread) || 0;
     // The newest page only (docs/api.md §9); older ones on scroll-up. The
     // list's last message says where the newest is.
-    const listed = before.items.find((c) => (c.agent_id || c.id) === agent.id);
     const newest = listed && listed.last_message && listed.last_message.seq ? listed.last_message.seq + 1 : null;
     const conv = await newestPage(path, newest, ctx.stale);
     // What is drawn, oldest first; `earlier`: the seq to read before, or null.
@@ -1094,7 +1095,7 @@ window.Maity = window.Maity || {};
       try {
         const page = await M.api.get(path + "?before=" + encodeURIComponent(earlier) + "&limit=" + PAGE);
         const fresh = page.items.filter((m) => !shown.has(m.seq));
-        earlier = page.earlier === undefined ? null : page.earlier;
+        earlier = page.earlier;
         const height = messages.scrollHeight;
         const top = messages.scrollTop;
         loaded.unshift(...fresh);
@@ -1202,7 +1203,7 @@ window.Maity = window.Maity || {};
     // what came after on the list's round, and on Chats the notifications stream says so (js/chats.js).
     // A successful list read that no longer holds this chat closes it too, as on Chats (js/chats.js), not only
     // a not_found of its messages (review A2833); the list is the one the view's own round reads.
-    const stillListed = () => list.conversations().some((c) => c.kind === "direct" && (c.agent_id || c.id) === agent.id);
+    const stillListed = () => list.conversations().some((c) => c.kind === "direct" && c.agent_id === agent.id);
     if (outsideOwner && !given) ctx.every(LIST_MS, () => (document.visibilityState === "hidden" || goneSaid ? null : readNew(true).then(() => {
       if (goneSaid) return null;
       if (list.read && list.read() && !stillListed()) { closeGone(); return null; }

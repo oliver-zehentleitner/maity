@@ -235,7 +235,7 @@ window.Maity = window.Maity || {};
       try {
         const page = await M.api.get(path + "?before=" + encodeURIComponent(earlier) + "&limit=" + EARLIER_PAGE);
         const fresh = page.items.filter((m) => !all.some((x) => x.seq === m.seq));
-        earlier = page.earlier === undefined ? null : page.earlier;
+        earlier = page.earlier;
         const height = messages.scrollHeight;
         const top = messages.scrollTop;
         all.unshift(...fresh);

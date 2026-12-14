@@ -125,7 +125,7 @@ window.Maity = window.Maity || {};
       const pctx = pctxs[slug];
       const byAgent = {};
       const groups = [];
-      items.forEach((c) => { if (c.kind === "direct") byAgent[c.agent_id || c.id] = c; else groups.push(c); });
+      items.forEach((c) => { if (c.kind === "direct") byAgent[c.agent_id] = c; else groups.push(c); });
       // Outside a project, the direct chats the hub lists and only those (§9.1): no row is made up from the
       // member list, read once, leaving an isolated agent out, or not readable once the project is no longer
       // public; the agent is named as the member list does where it can (P.chatAgent; reviews A2831, A2832).
