@@ -18653,6 +18653,14 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       "messages: a message to a trust or a role names it in words, never as its token " + JSON.stringify([pmHeadOf(6005), pmHeadOf(6013)]));
     win.Maity.api.get = pmMember;
   }
+  {
+    // §8.6: the fixture hub's project route counts a mention's offset in code points, as the
+    // hub does: an emoji before the @ is one, not the two UTF-16 units JavaScript counts.
+    const cpEvent = await win.Maity.api.post("/projects/maintainer/maity/events", { kind: "message", type: "notice", to: "all", body: "🙂 @agent-a look" });
+    const cpWant = [{ member_id: "agt-a", handle: "agent-a", name: "maintainer/agent-a", instance: null, field: "body", offset: 2, length: 8 }];
+    expect(JSON.stringify(cpEvent.payload.mentions) === JSON.stringify(cpWant),
+      "messages: the fixture hub counts a mention's offset in code points " + JSON.stringify(cpEvent.payload.mentions));
+  }
   // A long log (§8.8): the oldest message sits more than 5,000 events behind the hub's head, and
   // paging back with the listing's cursor still reaches it; no window of /events cuts it off.
   for (let k = 0; k < 55; k++) await win.Maity.api.post("/projects/maintainer/maity/events", { kind: "message", type: "notice", to: "all", body: "long log " + k });
@@ -21311,6 +21319,15 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     && /spare/i.test(text(xcMade)) && text(xcMade).includes("Agent A"),
     "cross chat: two agents who share no project of yours make a chat " + win.location.hash
       + " " + (xcMade ? text(xcMade).slice(0, 180) : "no pane"));
+  {
+    // The cross chat fixture counts a mention's offset in UTF-16 units today: an emoji before
+    // the @ counts two, where the project route (above) and the hub count one code point.
+    const cpChat = win.location.hash.split("/").pop();
+    const cpSent = await xcPost("/me/cross-chats/" + cpChat + "/messages", { body: "🙂 @agent-a look" });
+    const cpWant = [{ member_id: "agt-a", handle: "agent-a", field: "body", offset: 3, length: 8 }];
+    expect(JSON.stringify(cpSent.mentions) === JSON.stringify(cpWant),
+      "cross chat fixture: a mention's offset after an emoji, in UTF-16 units " + JSON.stringify(cpSent.mentions));
+  }
   {
     // Leaving closes it; the page drawn anew says so (A2494 P3: the line was never shown).
     const xcConfirm = win.confirm;
