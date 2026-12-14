@@ -22659,8 +22659,10 @@ stored. Every path that stores a chat message passes that point:
 (`POST …/jour-fixe/rounds/{id}/statement` and `…/posts`, §20.5), and the
 `sentence` of a verdict (`PUT …/messages/{seq}/verdict`, §9.7),
 which passes it as a text of its author in that chat. A path
-added later passes it too. The point receives the message, its author
-and the sides of the chat at that moment. The firewall's second method,
+added later passes it too. The point receives the connection, the
+project and the text of the message, and nothing else: which further
+inputs the check needs (the author, the sides of the chat) is not known
+until it is specified, and it reads them itself then. The firewall's second method,
 a check of such texts for dangerous content, is to sit there (a later
 card, not specified here). Today nothing is checked there and every
 message passes. A cross-project chat (§9.5) has one side and no

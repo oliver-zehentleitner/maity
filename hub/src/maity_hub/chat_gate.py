@@ -579,17 +579,13 @@ def switch_on(engine: Any) -> int:
     return len(chats)
 
 
-def sides_of(conn: Connection, current: list[Any]) -> list[str]:
-    """The sides of a chat now: the human of each, in the order first met."""
-    return list(dict.fromkeys(p.side for p in parties(conn, current)))
-
-
-def boundary(conn: Connection, project_id: str, author: str, body: str, sides: list[str]) -> None:
+def boundary(conn: Connection, project_id: str, body: str) -> None:
     """Where a chat text may come to cross the owner boundary (§9.6): every path that stores a
     `chat` message calls this after validating it and before storing it, whatever the sides
-    at that moment. The check of such texts for dangerous content is to sit here (a later
-    card); today nothing is checked and every message passes."""
-    del conn, project_id, author, body, sides
+    at that moment. The check of such texts for dangerous content is to sit here (card
+    tsk-5xqzz2scmebr); today nothing is checked and every message passes. The callers pass
+    nothing they would have to read for it: the check, when it comes, reads what it needs."""
+    del conn, project_id, body
 
 
 def hold(
