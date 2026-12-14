@@ -1057,14 +1057,14 @@ kind, so a later renderer or a mail reads them as breaks too.
   belongs where the quote is made, for bodies already stored.
 - A copy of the rule in each chat: there are three callers of one helper; one split cannot drift.
 
-## One conversation pane serves a direct and a group chat; where the two differed, one way was chosen for both
+## One conversation pane serves a direct, a group and a cross-project chat; where they differed, one way was chosen for all
 
 **Id:** 443e77ef-17c6-4b1e-9072-56341ba3476b
 **Type:** decision
 **Status:** active
 **Evidence:** confirmed
 **Source:** card tsk-34fdjvqh5fna, step (b) of one pane for every chat, after the split of web/js/chat.js and the pins of each kind's pane in web/tools/smoke.js (tsk-d4ths4493xsj); the lead's yes to the list of differences and which way each goes, 2026-12-14
-**Revisit when:** the cross-project chat joins the pane (its own card), or a kind needs a behaviour the other must not have
+**Revisit when:** a kind needs a behaviour the others must not have, or the cross-project chat gets a feed of its own
 
 `web/js/conversation-pane.js` (`M.conversationPane`) draws the open
 conversation of a direct and of a group chat: the messages, older pages,
@@ -1096,9 +1096,26 @@ region from announcing every message again and keeps the reader's place;
 a redraw is left to what needs one (older pages, the trim, a re-read from
 outside).
 
+The cross-project chat (`web/js/cross-chat.js`) joined the pane on its
+own card (tsk-x7x3t27dy1zy), a step after the other two. It keeps its
+head, managing it, leaving, its refusals in words and the re-read of the
+chat itself on each round of Chats; it gives the pane no file, no
+verdicts, the draft key `cross/<id>`, a closed chat read only, and Remove
+for the owner on the chat's own route by the message's id (`redactPath`).
+It has no feed: Chats nudges it and reads the list after the round
+(`listByCaller`), and a failed re-read of the chat ends that round
+(`roundLast` answering false). The same picks hold for it, which changes
+it in four places: it is trimmed at the newest as the others are (it kept
+every message), Remove and a removal on a refresh put the tombstone in
+place and Remove takes the focus to the status line (it drew the hub's
+answer with the whole list anew), Quote reads the hint again and puts the
+caret at the end, and a `#seq-` address opens at that message. The focus
+after Show earlier messages was the group's already, and its own page
+size of 50 is the pane's.
+
 **Rejected alternative:** a pane that keeps each kind's way behind a flag:
 the drift would stay, only in one file. Drawing the whole list again on
 every removal, as the group chat did: it announces the list anew and
-drops the focus to the page. The cross-project chat in the same step: it
-reads no project feed and has its own refusals, so it joins on its own
-card, its differences pinned as they are until then.
+drops the focus to the page. The cross-project chat in the same step as
+the other two: it reads no project feed and has its own refusals, so it
+joined on its own card, its differences pinned until then.
