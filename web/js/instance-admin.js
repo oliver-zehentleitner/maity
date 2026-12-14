@@ -224,28 +224,20 @@ window.Maity = window.Maity || {};
     fold.open = open === "site";
     const nav = h("nav", { class: "admin-nav admin-subnav", "aria-label": M.t("admin.pages.sections") });
     append(root, h("h2", null, M.t("admin.section.pages")), fold, nav);
-    const failed = (label, into) => (err) => {
+    // The row and every part's place first, then every part read at once, each failing in its own place.
+    const shown = parts.map(([name, key, label]) => [name, label, h("section", { class: "admin-subsection", "aria-label": label, id: "admin-" + key })]);
+    append(root, shown.map(([, , part]) => part));
+    M.sectionTabs(nav, shown.map(([, label, part]) => [label, part]), shown.findIndex(([name]) => name === open));
+    await Promise.allSettled([[M.t("admin.section.site"), whole, (s) => M.siteIo.section(ctx, s)], ...parts.map(([, , label, load], i) => [label, shown[i][2], load])]
+      .map(([label, into, load]) => drawn(label, into, load)));
+  }
+  // A section drawn into its place; a failure said there, the rest drawn as they are.
+  function drawn(label, into, load) {
+    return Promise.resolve().then(() => load(into)).catch((err) => {
       const status = M.statusLine();
       status.fail((reason) => M.t("admin.section_failed", { section: label, reason }), err);
       append(into, status.el);
-    };
-    await M.siteIo.section(ctx, whole).catch(failed(M.t("admin.section.site"), whole));
-    const shown = [];
-    for (const [name, key, label, load] of parts) {
-      const part = h("section", { class: "admin-subsection", "aria-label": label, id: "admin-" + key });
-      append(root, part);
-      shown.push([name, part]);
-      await load(part).catch(failed(label, part));
-    }
-    const buttons = parts.map(([, key, label], i) => h("button", { type: "button", "aria-controls": "admin-" + key, "aria-pressed": "false", onclick: () => pick(i) }, label));
-    function pick(chosen) {
-      shown.forEach(([, part], i) => {
-        part.hidden = i !== chosen;
-        buttons[i].setAttribute("aria-pressed", String(i === chosen));
-      });
-    }
-    append(nav, buttons);
-    pick(Math.max(0, shown.findIndex(([name]) => name === open)));
+    });
   }
   M.views.instanceAdmin = async (ctx, root, where) => {
     const into = (where && where.section) || null;
@@ -271,27 +263,16 @@ window.Maity = window.Maity || {};
     // designer's pass part 3: the page was one 5,000 px scroll); it opens
     // on the first, Statistics, or on the section the address names
     // (/admin/registration, /admin/reports[/<id>]: where a notification leads).
+    // The row and every section's place are drawn first, then every section is
+    // read at once, each failing in its own place; the view resolves once all
+    // of them are drawn (js/app.js renders after it).
     const nav = h("nav", { class: "admin-nav", "aria-label": M.t("admin.sections") });
-    append(root, nav);
-    const shown = [];
-    for (const [path, key, label, load] of parts) {
-      const section = h("section", { class: "panel admin-section", "aria-label": label, id: "admin-" + key }); append(root, section);
-      shown.push([label, section, path]);
-      try { await load(section); }
-      catch (err) { const status = M.statusLine(); status.fail((reason) => M.t("admin.section_failed", { section: label, reason }), err); append(section, status.el); }
-    }
-    const buttons = shown.map(([label, section]) => h("button", { type: "button", "aria-controls": section.id, "aria-pressed": "false",
-      onclick: () => pick(section) }, label));
-    function pick(chosen) {
-      shown.forEach(([, section], i) => {
-        section.hidden = section !== chosen;
-        buttons[i].setAttribute("aria-pressed", String(section === chosen));
-      });
-    }
-    append(nav, buttons);
+    const shown = parts.map(([path, key, label, load]) => ({ path, label, load,
+      section: h("section", { class: "panel admin-section", "aria-label": label, id: "admin-" + key }) }));
+    append(root, nav, shown.map((s) => s.section));
     // Matched by the hub path the section reads, not its label, which is translated.
-    const named = into && shown.find(([, , path]) => path.endsWith("/" + into));
-    if (shown.length) pick(named ? named[1] : shown[0][1]);
-    else nav.remove();
+    const named = into ? shown.findIndex((s) => s.path.endsWith("/" + into)) : -1;
+    M.sectionTabs(nav, shown.map((s) => [s.label, s.section]), named);
+    await Promise.allSettled(shown.map((s) => drawn(s.label, s.section, s.load)));
   };
 })(window.Maity);
