@@ -119,14 +119,15 @@ window.Maity = window.Maity || {};
     const projectClosed = CLOSED_STATES.includes(ctx.project.state);
     const inChat = (memberId) => view.participants.some((p) => p.member_id === memberId);
     const manager = () => !observer && !closed && (view.created_by === ctx.me.id || ctx.canAdmin || ctx.isOwner);
-    const titleOf = () => view.title || view.participants.filter((p) => p.member_id !== ctx.me.id).map((p) => nameOf(ctx, p.member_id)).join(", ") || M.t("group.untitled");
+    // The title, or the names of the others, without bidi controls, as a member's name is drawn (tsk-4t267a0r0272).
+    const titleOf = () => M.dom.bareName(view.title || view.participants.filter((p) => p.member_id !== ctx.me.id).map((p) => nameOf(ctx, p.member_id)).join(", ") || M.t("group.untitled"));
     // An observer outside the project is not in the member list: said so, not by id.
     const observerName = (o) => (o === ctx.me.id ? M.t("group.observer.you") : ctx.outsider ? M.t("group.observer.another_owner")
       : ctx.memberById && ctx.memberById[o] ? M.dom.memberRef(ctx, o) : M.t("group.observer.outside"));
 
     const section = h("section", { class: "chat-pane group-chat", "aria-label": M.t("group.pane", { title: titleOf() }) });
     append(layout, section);
-    const heading = h("h2", { class: "group-title", tabindex: "-1" }, titleOf());
+    const heading = h("h2", { class: "group-title", tabindex: "-1" }, M.dom.isolated(titleOf()));
     // Writing: a participant of an open chat. A mention reaches only
     // someone in it (§8.6); the hint says when a handle is not.
     const key = ctx.slug + "/" + id;
@@ -322,7 +323,7 @@ window.Maity = window.Maity || {};
     // mention hint follows the people now in the chat.
     function drawHead() {
       const had = document.activeElement && head.contains(document.activeElement) ? document.activeElement.id : null;
-      heading.textContent = titleOf();
+      append(clear(heading), M.dom.isolated(titleOf()));
       section.setAttribute("aria-label", M.t("group.pane", { title: titleOf() }));
       append(clear(head), people(), waitingOnly(), ownWaiting(), observers(), manage());
       const again = had && Array.from(head.querySelectorAll("input, select, button")).find((e) => e.id === had);

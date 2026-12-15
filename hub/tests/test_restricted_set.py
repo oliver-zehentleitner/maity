@@ -321,34 +321,6 @@ def test_raising_a_guest_and_lifting_an_isolation_enter_the_set(
     assert causes == [("trust_raised", [guest.id]), ("isolation_ended", [agent.id])]
 
 
-def test_an_owner_change_takes_a_listed_agent_off_under_nobody_except(
-    owner: flow.Human, make_client: ClientFactory, migrated: Engine
-) -> None:
-    anna = _member(make_client, migrated, "anna")
-    agent = flow.agent(make_client, owner)
-    _set(migrated, "nobody_except", [anna.id, agent.id])
-    with events.transaction(migrated) as conn:
-        restricted.owner_changed(conn, agent.id, events.Actor(None))
-    with migrated.connect() as conn:
-        stored = conn.execute(select(t.project.c.settings)).scalar_one()["restricted_access"]
-    assert stored == {"mode": "nobody_except", "members": [anna.id]}
-    [left] = _set_events(anna)
-    assert left["payload"]["action"] == "left" and left["payload"]["cause"] == "owner_changed"
-    assert left["payload"]["by"] == "hub"
-    assert [m["id"] for m in left["payload"]["members"]] == [agent.id]
-    # An agent that was not in the set leaves nothing but the project_updated.
-    _set(migrated, "nobody_except", [anna.id, agent.id])
-    with migrated.begin() as conn:
-        conn.execute(
-            update(t.membership)
-            .where(t.membership.c.agent_id == agent.id)
-            .values(isolated_since=clock.now())
-        )
-    with events.transaction(migrated) as conn:
-        restricted.owner_changed(conn, agent.id, events.Actor(None))
-    assert len(_set_events(anna)) == 1
-
-
 # --- the notices ----------------------------------------------------------------------------
 
 

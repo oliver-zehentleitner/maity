@@ -27,8 +27,8 @@ from typing import Any
 from maity import clonecheck, gitfacts, inclone, proc, textsafe
 
 # What the runner writes for a clone whose repository's grant has `pull_requests = true`:
-# the repository (`host/owner/name`) and the runner's PATH, where `maity gh` looks gh up at
-# each call (an older runner wrote the gh it found), one per line. Empty: not granted.
+# the repository (`host/<path>`, `REPOSITORY`) and the runner's PATH, where `maity gh` looks
+# gh up at each call (an older runner wrote the gh it found), one per line. Empty: not granted.
 # A record of the runner's, in its directory for the agent (`clonecheck.runner_record`); only
 # for Codex, which is never granted pull requests, at PULL_REQUESTS_PATH in the clone.
 PULL_REQUESTS = "pull_requests"
@@ -40,7 +40,11 @@ BODY_MAX = 65536  # bytes; the forge's own limit for a pull request's body
 JSON_FIELDS = re.compile(r"[A-Za-z]+(,[A-Za-z]+)*")
 # A pull request named by its number or its head branch; never a URL or `owner:branch`.
 SELECTOR = re.compile(r"[0-9]+|[A-Za-z0-9._][A-Za-z0-9._/-]{0,254}")
-REPOSITORY = re.compile(r"[a-z0-9.-]+/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
+# A repository as the runner records it: a lowercase host and a path of 2 to 22 segments, as
+# many as the hub stores (`repourl.PATH_SEGMENTS`; GitLab's subgroups). gh takes `owner/name`
+# only, so every gh call takes the host, owner and name through `owner_name`, which refuses a
+# longer path in words.
+REPOSITORY = re.compile(r"[a-z0-9.-]+(?:/[A-Za-z0-9_.-]+){2,22}")
 # What `pr view` without `--json` asks gh for. gh's own text view is never used: its query
 # depends on gh's version, and older ones (2.46, a distribution's package) ask for a field
 # the forge refuses today (`projectCards`), so every plain `gh pr view` fails there. These
@@ -296,7 +300,22 @@ def granted(root: Path, dot_git: int | None = None) -> tuple[str, str]:
         )
     if len(lines) != 2 or not REPOSITORY.fullmatch(lines[0]):
         raise Refused(f"the runner's record {PULL_REQUESTS} is not one it writes")
+    owner_name(lines[0])
     return lines[0], find_gh(lines[1], root, dot_git)
+
+
+def owner_name(repository: str) -> tuple[str, str, str]:
+    """The host, owner and name of the pinned repository (`REPOSITORY`), for gh's `--repo`, its
+    REST paths and its GraphQL variables, which take `owner/name` only. A longer path (a GitLab
+    project in a subgroup, which the runner may clone) is refused in words, never split."""
+    host, _, path = repository.partition("/")
+    owner, _, name = path.partition("/")
+    if not owner or not name or "/" in name:
+        raise Refused(
+            f"maity gh works on a repository of owner/name only; {repository} has "
+            f"{len(path.split('/'))} path segments (a project in a group's subgroup)"
+        )
+    return host, owner, name
 
 
 def find_gh(recorded: str, root: Path, dot_git: int | None = None) -> str:
@@ -599,7 +618,7 @@ def _edit_command(
     fields["body"] = _lead_body(args, root, opened)
     selector = _selector(args, root)
     number = selector if NUMBER.fullmatch(selector) else pr_number(gh, repository, selector)
-    host, owner, name = repository.split("/")
+    host, owner, name = owner_name(repository)
     argv = [gh, "api", f"--hostname={host}", "--method=PATCH",
             f"repos/{owner}/{name}/pulls/{number}", "--input=-"]  # fmt: skip
     return argv, json.dumps(fields).encode("utf-8"), number
@@ -641,7 +660,7 @@ def _own_edit_command(
         raise Refused("the body is not UTF-8 text") from None
     number = args.selector
     own_pull_request(gh, repository, number, current_branch(root), lead_only)
-    host, owner, name = repository.split("/")
+    host, owner, name = owner_name(repository)
     argv = [gh, "api", f"--hostname={host}", "--method=PATCH",
             f"repos/{owner}/{name}/pulls/{number}", "--input=-"]  # fmt: skip
     return argv, json.dumps({"body": text}).encode("utf-8"), number
@@ -653,7 +672,7 @@ def own_pull_request(gh: str, repository: str, number: str, branch: str, lead_on
     pull request, or one whose fork is gone, has another or none) and has `branch` as its head
     branch. Owner and name compare without ASCII case, as the forge's do; the branch exactly. A
     failed read or an answer of another shape refuses (fail closed)."""
-    host, owner, name = repository.split("/")
+    host, owner, name = owner_name(repository)
     argv = [gh, "api", f"--hostname={host}", f"repos/{owner}/{name}/pulls/{number}"]
     with tempfile.TemporaryDirectory(prefix="maity-gh-") as empty:
         answer = _gh_json(gh, argv, empty)
@@ -1086,7 +1105,7 @@ def direct_merge_only(gh: str, repository: str, number: str, head: str, cwd: str
     `isMergeQueueEnabled` and `isInMergeQueue` are literally false and `headRefOid` is
     `head`. A failed read, no JSON, an `errors` member, a missing pull request or a field
     that is missing or of another type refuses (fail closed)."""
-    host, owner, name = repository.split("/")
+    host, owner, name = owner_name(repository)
     argv = [gh, "api", "graphql", f"--hostname={host}", "-f", f"query={MERGE_QUERY}",
             "-f", f"owner={owner}", "-f", f"name={name}", "-F", f"number={number}"]  # fmt: skip
     answer = _gh_json(gh, argv, cwd)

@@ -837,7 +837,7 @@ def create_request(
         if on_behalf is not None and _is_addressee(conn, mine, to, on_behalf):
             # They could never answer it (self_answer): the request would be dead on arrival.
             raise invalid({"on_behalf_of": "is_the_addressee"})
-        if body.class_ == "consent" and not inbox.consent_target_ok(conn, mine.project.id, to):
+        if body.class_ == "consent" and not inbox.consent_target_ok(conn, to):
             raise invalid(
                 {"to": "cannot_answer_consent"}, "a consent goes to a role that may answer it"
             )
@@ -1035,9 +1035,9 @@ def _is_addressee(conn: Connection, mine: Membership, to: inbox.Addressee, membe
 
 def _locked(conn: Connection, mine: Membership) -> Membership:
     """The caller's membership with the project row and its own row as read under the
-    project lock, as `tasks._locked`: a role change takes the same lock, so a scope checked
-    on what this returns holds until the write commits (§2.3 "The expert"), and a demotion
-    or a removal that commits first is never overtaken (as #271 and #283)."""
+    project lock, as `tasks.locked_membership`: a role change takes the same lock, so a scope
+    checked on what this returns holds until the write commits (§2.3 "The expert"), and a
+    demotion or a removal that commits first is never overtaken (as #271 and #283)."""
     project = lock_project(conn, mine.project.id)
     row = conn.execute(
         select(t.membership).where(t.membership.c.id == mine.id, t.membership.c.active.is_(True))
@@ -1170,7 +1170,7 @@ def _decided(
     `to=me` as `addressed`, `to=all` as `listed_to_all`, a target as `addressed_as` with
     `may_read`. A change here is a change there."""
     if to == "me":
-        return [r for r in rows if inbox.addressed_to(conn, r, mine)]
+        return [r for r in rows if inbox.addressed_to(r, mine)]
     if to == "all":
         return listed_to_all(conn, mine, rows)
     assert target is not None
@@ -1213,7 +1213,7 @@ def listed_to_all(conn: Connection, mine: Membership, rows: list[Any]) -> list[A
             if (r.id not in alone and not inbox.held_back(r, mine.principal_id))
             or inbox.may_read(conn, r, mine)
         ]
-    return [r for r in rows if inbox.is_asker(r, mine) or inbox.addressed_to(conn, r, mine)]
+    return [r for r in rows if inbox.is_asker(r, mine) or inbox.addressed_to(r, mine)]
 
 
 def _sorted(views: list[dict[str, Any]], sort: str) -> list[dict[str, Any]]:
@@ -2340,7 +2340,7 @@ def answer(
         if body.talk:
             conversation_id = _talk_allowed(conn, row, caller)
         addressee = inbox.addressee_of(row)
-        in_own_right = inbox.answered_in_own_right(conn, row, mine)
+        in_own_right = inbox.answered_in_own_right(row, mine)
         on_behalf = None
         if relayed is not None:
             on_behalf = relayed
@@ -2425,7 +2425,7 @@ def _holds(conn: Connection, row: Any, mine: Membership) -> bool:
         return False
     if row.holder_member is not None:
         return bool(row.holder_member == mine.id)
-    return inbox.originally_addressed(conn, row, mine)
+    return inbox.originally_addressed(row, mine)
 
 
 def _holder_audience(conn: Connection, mine: Membership, row: Any) -> list[str]:

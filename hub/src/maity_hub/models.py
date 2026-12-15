@@ -88,7 +88,8 @@ def _plain(value: str) -> str:
 
 
 Name = Annotated[str, AfterValidator(_plain)]
-"""A name field (a project's `name`, an agent's `display_name`): `control_character`
+"""A name field (a project's `name`, an agent's `display_name`, a group chat's or a
+cross-project chat's `title`): `control_character`
 for a character `plain_name` refuses (§1.7.1)."""
 
 

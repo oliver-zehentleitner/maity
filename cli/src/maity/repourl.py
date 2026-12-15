@@ -67,8 +67,14 @@ _NAME = re.compile(r"[A-Za-z0-9._-]+")
 # host name.
 _LABEL = r"[a-z0-9](?:[a-z0-9-]*[a-z0-9])?"
 _HOST = re.compile(rf"{_LABEL}(?:\.{_LABEL})*")
-# One segment of `owner/name`, the hub's own (hub/src/maity_hub/forge.py `_SEGMENT`, §6.1).
+# One segment of a repository's path, the hub's own (hub/src/maity_hub/forge.py `_SEGMENT`, §6.1).
 _SEGMENT = re.compile(r"[A-Za-z0-9._-]{1,255}")
+# Hosts whose repository is always exactly `owner/name`, the hub's own
+# (hub/src/maity_hub/forge.py `TWO_SEGMENTS`, §6.1): a longer path there is one of its pages.
+TWO_SEGMENTS = frozenset({"github.com", "bitbucket.org"})
+# How many segments a repository's path has on every other host: a group, any subgroups and the
+# project, the hub's own (hub/src/maity_hub/gitlab.py `PATH_SEGMENTS`, §6.1, §17.4.1).
+PATH_SEGMENTS = (2, 22)
 _UPPER = str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz")
 
 
@@ -303,11 +309,36 @@ def host(url: str) -> str | None:
     return repo.host.strip("[]") if repo is not None else None
 
 
+def segments_ok(host: str, count: int) -> bool:
+    """Whether a repository on `host` (lowercased, without a port) may have a path of `count`
+    segments, as the hub stores it (§6.1): exactly two on `TWO_SEGMENTS`, `PATH_SEGMENTS`
+    (2 to 22) on every other host."""
+    if host in TWO_SEGMENTS:
+        return count == 2
+    low, high = PATH_SEGMENTS
+    return low <= count <= high
+
+
+def _count_problem(host: str, count: int) -> str | None:
+    """What `segments_ok` refuses, in words; None when it accepts."""
+    if segments_ok(host, count):
+        return None
+    if host in TWO_SEGMENTS:
+        return f"expected owner/name after the host, found {count} path segment(s)"
+    low, high = PATH_SEGMENTS
+    return (
+        f"expected {low} to {high} path segments after the host (owner/name, or a group, its "
+        f"subgroups and the name), found {count}"
+    )
+
+
 def problem(value: str, wildcard: bool = False) -> str | None:
-    """Why `value` is not a repository entry of the runner's configuration, `host/owner/name`
-    in any form `parse` reads (`host/owner/*` too with `wildcard`), or None. Owner and name
-    are no wider than the hub takes them (§6.1): one segment each of letters, digits, `.`, `_`
-    and `-`, never `.` or `..`, not ending in `.git` or `.atom`."""
+    """Why `value` is not a repository entry of the runner's configuration, `host/<path>` in
+    any form `parse` reads (`host/<group path>/*` too with `wildcard`), or None. The path is
+    no wider than the hub takes it (§6.1, `segments_ok`): exactly `owner/name` on github.com
+    and bitbucket.org, 2 to 22 segments on every other host; each segment letters, digits,
+    `.`, `_` and `-`, never `.`, `..` or a bare `-` (GitLab's `/-/` begins a page), not ending
+    in `.git` or `.atom`. `*` stands only for the whole last segment and counts as one."""
     if not value.strip():
         return "empty"
     if _AMBIGUOUS.search(value.strip()):
@@ -321,23 +352,27 @@ def problem(value: str, wildcard: bool = False) -> str | None:
     if not _HOST.fullmatch(repo.host):
         return f"the host {repo.host!r} is not a host name (letters, digits, `.` and `-`)"
     segments = repo.path.split("/") if repo.path else []
-    if len(segments) != 2:
-        return f"expected owner/name after the host, found {len(segments)} path segment(s)"
-    owner, name = segments
-    if wildcard and name == "*":
-        segments = [owner]
+    wrong = _count_problem(repo.host, len(segments))
+    if wrong:
+        return wrong
+    if wildcard and segments[-1] == "*":
+        segments = segments[:-1]
     elif "*" in repo.path:
         if wildcard:
-            return "`*` stands only for the whole name, as host/owner/*"
+            return "`*` stands only for the whole name, as host/owner/* or host/group/sub/*"
         return "no wildcard here"
     for segment in segments:
         if segment in (".", ".."):
-            return f"{segment!r} is no owner or name"
+            return f"{segment!r} is no owner, group or name"
+        if segment == "":
+            return "an empty path segment"
+        if segment == "-":
+            return "'-' is no owner, group or name (it begins a page under a GitLab project)"
         if not _SEGMENT.fullmatch(segment):
             return (
-                f"{segment!r}: owner and name take letters, digits, `.`, `_` and `-` only "
+                f"{segment!r}: a path segment takes letters, digits, `.`, `_` and `-` only "
                 "(1 to 255)"
             )
         if segment.lower().endswith((".git", ".atom")):
-            return f"{segment!r}: owner and name do not end in `.git` or `.atom`"
+            return f"{segment!r}: a path segment does not end in `.git` or `.atom`"
     return None

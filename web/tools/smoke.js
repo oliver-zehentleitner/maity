@@ -1951,10 +1951,10 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   expect(text(main).includes("Page not found") && plainTitle() === "Page not found · Maity", "prototype key is no view, sane title");
   await go("#/maintainer/maity/nonsense");
   expect(text(main).includes("Page not found"), "unknown view");
-  // Every scope as the router draws it today: the view's class, the page's title and the header's words beside the
-  // logo (tsk-k1qt4bt2hpgf pins them before the scopes become one table). /invite is drawn as `invitations` though
-  // drawing()'s list of known scopes leaves it out; the Chats page, Notifications and All projects' Jour fixe and Why
-  // have no header words of their own and read as All projects does. Explore is pinned with its tab (its own case).
+  // Every scope as the router draws it: the view's class, the page's title and the header's words beside the logo
+  // (tsk-k1qt4bt2hpgf pinned them before the scopes became app.js's one SCOPES table, tsk-mmsdq9h8p3bg). The Chats
+  // page, Notifications and All projects' Jour fixe and Why have no header words of their own and read as All
+  // projects does. Explore is pinned with its tab (its own case).
   {
     const ALL = "Everything waiting for you";
     const SCOPES = [
@@ -1966,6 +1966,8 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       ["#/new", "view view-new", "New project · Maity", "New project"],
       ["#/account", "view view-account form-column", "Your account · Maity", "Your account"],
       ["#/account/orgs", "view view-orgs form-column", "Organisations · Maity", "Organisations"],
+      // The account's Forge access at the address the hub's setup redirect lands on: the account scope.
+      ["#/settings/forge", "view view-account form-column", "Your account · Maity", "Your account"],
       ["#/agents", "view view-agents", "Your agents · Maity", "Your agents"],
       ["#/runners", "view view-runners", "Runners · Maity", "Runners"],
       ["#/admin", "view view-instance-admin", "Instance administration · Maity", "Instance administration"],
@@ -1976,6 +1978,9 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       // A view word the project has not is never a page (neverAPage, the hub's rule): scope `never`, no
       // project in the header, which reads as All projects does.
       ["#/maintainer/maity/nonsense", "view view-unknown", "Page not found · Maity", ALL],
+      // Under one of the dashboard's own first words but no route of it: scope `unknown`, not found, the
+      // header as All projects reads.
+      ["#/admin/nonsense", "view view-unknown", "Page not found · Maity", ALL],
     ];
     const scWrong = [];
     for (const [at, cls, title, words] of SCOPES) {
@@ -14218,9 +14223,9 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   }
   // Your data (docs/api.md §2.9): the export and the deletion request, each a sensitive call (§2.8): the page asks for the
   // password or a code where the hub says so, proves it and makes the call again.
-  const ydGet = win.Maity.api.get, ydPost = win.Maity.api.post, ydSave = win.Maity.yourData.save;
+  const ydGet = win.Maity.api.get, ydPost = win.Maity.api.post, ydSave = win.Maity.dom.saveFile;
   const ydSaved = [], ydProofs = [];
-  win.Maity.yourData.save = (name, textOf) => { ydSaved.push([name, textOf]); };
+  win.Maity.dom.saveFile = (name, textOf) => { ydSaved.push([name, textOf]); };
   let ydNeed = "step_up_required";
   win.Maity.api.get = (p) => {
     if (p === "/me/export" && ydNeed) { const r = ydNeed; return Promise.reject(new win.Maity.api.ApiError("x", 403, p, "forbidden", { reason: r })); }
@@ -14307,7 +14312,83 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   byId("step-up-step_up_required").value = "482 913"; ydForm().dispatch("submit"); for (let k = 0; k < 4; k++) await tick();
   expect(JSON.stringify(ydProofs[0]) === JSON.stringify(["/auth/second-factor/verify", { code: "482913" }]), "your data: a code typed with a space goes as a code");
   if (ydForm()) { btn(ydForm(), "Cancel").click(); for (let k = 0; k < 4; k++) await tick(); }
-  win.Maity.api.get = ydGet; win.Maity.api.post = ydPost; win.Maity.yourData.save = ydSave;
+  win.Maity.api.get = ydGet; win.Maity.api.post = ydPost; win.Maity.dom.saveFile = ydSave;
+  // The shared helpers of the account's clean-up (tsk-eed6xxgbssxn, PR B): M.dom.typedConfirm, M.dom.saveFile,
+  // M.sessions.markRead and M.sessions.current.
+  const hpDom = win.Maity.dom;
+  const hpRuns = [];
+  let hpRelease = null;
+  const hpForm = hpDom.typedConfirm({ id: "hp-confirm", className: "hp-confirm inline-form", handle: "zed", label: "Type zed", button: "Delete zed", busy: "Deleting zed…",
+    run: (line) => new Promise((resolve) => { hpRuns.push(line); hpRelease = resolve; }), onError: () => {} });
+  const hpIn = hpForm.querySelector("input"), hpGo = hpForm.querySelector("button");
+  expect(hpIn.getAttribute("placeholder") === "@zed" && hpIn.getAttribute("id") === "hp-confirm" && hpGo.disabled && text(hpForm).includes("Type zed") && hpForm.className === "hp-confirm inline-form"
+    && hpGo.className === "danger", "typed confirm: the field, its label and placeholder, the danger button off until the handle is typed");
+  hpIn.value = "zedd"; hpIn.dispatch("input");
+  const hpWrong = hpGo.disabled;
+  hpIn.value = "  @zed "; hpIn.dispatch("input");
+  const hpRight = !hpGo.disabled;
+  hpIn.value = "zed"; hpIn.dispatch("input");
+  expect(hpWrong && hpRight && !hpGo.disabled, "typed confirm: another handle keeps the button off; with or without the @, spaces trimmed, it is on");
+  hpIn.value = "other"; hpIn.dispatch("input"); hpForm.dispatch("submit"); await tick();
+  expect(hpRuns.length === 0, "typed confirm: submitted with another handle it makes no call");
+  hpIn.value = "zed"; hpIn.dispatch("input"); hpForm.dispatch("submit"); hpForm.dispatch("submit"); await tick();
+  expect(hpRuns.length === 1 && hpIn.disabled && hpGo.disabled && text(hpForm).includes("Deleting zed…") && typeof hpRuns[0].fail === "function",
+    "typed confirm: one call at a time, the field locked and the running line said while it runs, the form's status line handed to run");
+  hpRelease(); await tick();
+  expect(hpIn.disabled && hpGo.disabled, "typed confirm: after a call that went through the field stays locked");
+  const hpErrors = [];
+  const hpBad = hpDom.typedConfirm({ id: "hp-confirm-2", className: "hp-confirm inline-form", handle: "zed", label: "Type zed", button: "Delete zed", busy: "Deleting zed…",
+    run: () => Promise.reject(new Error("refused")), onError: (err, line) => { hpErrors.push([err.message, typeof line.fail]); } });
+  const hpBadIn = hpBad.querySelector("input"), hpBadGo = hpBad.querySelector("button");
+  hpBadIn.value = "@zed"; hpBadIn.dispatch("input"); hpBad.dispatch("submit"); for (let k = 0; k < 3; k++) await tick();
+  expect(JSON.stringify(hpErrors) === JSON.stringify([["refused", "function"]]) && !hpBadIn.disabled && !hpBadGo.disabled,
+    "typed confirm: a refused call opens the field and the button again and goes to onError with the status line " + JSON.stringify(hpErrors));
+  const hpUrl = { create: URL.createObjectURL, revoke: URL.revokeObjectURL }, hpMade = [], hpRevoked = [], hpAppended = [];
+  const hpAppend = body.appendChild;
+  ctx.Blob = Blob;
+  URL.createObjectURL = (blob) => { hpMade.push(blob); return "blob:hp-" + hpMade.length; };
+  URL.revokeObjectURL = (url) => { hpRevoked.push(url); };
+  let hpClicks = 0;
+  body.appendChild = function (node) {
+    hpAppended.push(node);
+    const hpClick = node.click;
+    node.click = function () { if (this.parentNode) hpClicks++; return hpClick.call(this); };
+    return hpAppend.call(this, node);
+  };
+  hpDom.saveFile("hp.json", "{\"a\":1}");
+  hpDom.saveFile("hp.txt", "words", "text/plain");
+  body.appendChild = hpAppend;
+  expect(hpMade.length === 2 && hpMade[0].type === "application/json" && hpMade[1].type === "text/plain" && (await hpMade[0].text()) === "{\"a\":1}" && (await hpMade[1].text()) === "words",
+    "save file: the text is a Blob of the given type, application/json when none is given");
+  expect(hpAppended.length === 2 && hpAppended[0].getAttribute("download") === "hp.json" && hpAppended[0].getAttribute("href") === "blob:hp-1" && hpAppended[1].getAttribute("download") === "hp.txt"
+    && hpClicks === 2 && hpAppended.every((a) => !a.parentNode), "save file: a link with the name and the blob address is clicked while it is in the page, then taken out again " + hpClicks);
+  await new Promise((r) => setTimeout(r, 1100));
+  expect(JSON.stringify(hpRevoked) === JSON.stringify(["blob:hp-1", "blob:hp-2"]), "save file: each blob address is let go a second later " + JSON.stringify(hpRevoked));
+  URL.createObjectURL = hpUrl.create; URL.revokeObjectURL = hpUrl.revoke; delete ctx.Blob;
+  const hpPost = win.Maity.api.post, hpPosts = [];
+  let hpAnswer = { skipped: [{ id: "ntf-a", reason: "not_earlier" }] };
+  win.Maity.api.post = (p, b) => (p === "/me/notifications/read" ? (hpPosts.push([p, b]), Promise.resolve(hpAnswer)) : hpPost(p, b));
+  const hpLeft = await win.Maity.sessions.markRead({ ids: ["ntf-b", "ntf-a"] });
+  hpAnswer = { skipped: [] };
+  const hpNone = await win.Maity.sessions.markRead({ ids: ["ntf-b"] });
+  hpAnswer = null;
+  const hpNull = await win.Maity.sessions.markRead({ up_to: "4300.1" });
+  win.Maity.api.post = hpPost;
+  expect(hpLeft && hpLeft.skipped[0].id === "ntf-a" && hpNone && hpNone.skipped.length === 0 && hpNull === null
+    && JSON.stringify(hpPosts.map((x) => x[1])) === JSON.stringify([{ ids: ["ntf-b", "ntf-a"] }, { ids: ["ntf-b"] }, { up_to: "4300.1" }]),
+    "mark read: one call, it answers what the hub answered, an answer with no body as it is; each place reads skipped itself " + JSON.stringify(hpPosts));
+  const hpGetNow = win.Maity.api.get, hpReads = [];
+  let hpItems = [{ id: "hss-1", current: false }, { id: "hss-2", current: true }];
+  win.Maity.api.get = (p) => (p === "/auth/sessions" ? (hpReads.push(p), hpItems ? Promise.resolve({ items: hpItems }) : Promise.reject(new Error("down"))) : hpGetNow(p));
+  const hpCurrent = await win.Maity.sessions.current();
+  hpItems = [{ id: "hss-1", current: false }];
+  const hpNoCurrent = await win.Maity.sessions.current();
+  hpItems = null;
+  let hpDown = null;
+  try { await win.Maity.sessions.current(); } catch (err) { hpDown = err.message; }
+  win.Maity.api.get = hpGetNow;
+  expect(hpCurrent && hpCurrent.id === "hss-2" && hpNoCurrent === null && hpDown === "down" && hpReads.length === 3,
+    "current session: read without the ended ones, null when none is current, a failed read rejects " + JSON.stringify(hpReads));
   // Two-factor sign-in on the account (§2.8.1, §2.8.7): off, set up with QR and key, the codes once, new codes, off again.
   const secBox = () => main.querySelector("section.security");
   const secBtn = (name) => secBox().querySelectorAll("button").find((x) => x.textContent === name);
@@ -14316,8 +14397,8 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   await go("#/account/security"); await secPass();
   expect(secBox() && text(secBox()).includes("Off.") && secBtn("Set up two-factor sign-in"), "security: off, and the setup is offered");
   const secSaved = [];
-  const secSave = win.Maity.yourData.save;
-  win.Maity.yourData.save = (name, words, type) => { secSaved.push([name, words, type]); };
+  const secSave = win.Maity.dom.saveFile;
+  win.Maity.dom.saveFile = (name, words, type) => { secSaved.push([name, words, type]); };
   secBtn("Set up two-factor sign-in").click(); await secPass();
   expect(secBox().querySelector(".qr-box svg") && text(secBox()).includes("JBSWY3DPEHPK3PXP"), "security: the QR and the key to type");
   secBtn("Cancel").click(); await secPass();
@@ -14357,7 +14438,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   win.Maity.api.get = (p) => (p === "/auth/second-factor" ? Promise.reject(new win.Maity.api.ApiError("x", 409, p, "secret_key_missing")) : secGet(p));
   await go("#/account/security"); await secPass();
   expect(text(secBox()).includes("no instance key") && !secBtn("Set up two-factor sign-in"), "security: no instance key, nothing offered");
-  win.Maity.api.get = secGet; win.Maity.yourData.save = secSave;
+  win.Maity.api.get = secGet; win.Maity.dom.saveFile = secSave;
   // A required factor has no Turn off, and the hub's refusal is said in words.
   win.Maity.api.get = (p) => (p === "/auth/second-factor" ? Promise.resolve({ enrolled: true, enrolled_at: "2026-10-20T09:00:00Z", recovery_codes_left: 3, last_used_at: null, required: true, via: "totp" }) : secGet(p));
   await go("#/account/security"); await secPass();
@@ -17174,6 +17255,12 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   expect(text(main).includes("No projects yet") && !main.querySelector("li.entry") && !text(main).includes("Nothing waits for you")
     && !text(main).includes("Waiting for you"),
     "no project and nothing personal: only the empty state");
+  // The empty state keeps All projects' view class and header words; only the title is its own
+  // (tsk-mmsdq9h8p3bg pins it before the scopes become one table).
+  const npView = main.querySelector("section.view");
+  const npSaid = header.querySelector(".bar .project");
+  expect(npView && npView.className === "view view-all" && plainTitle() === "No projects yet · Maity" && npSaid && text(npSaid) === "Everything waiting for you",
+    "no project: the view class and header words of All projects, the title No projects yet");
   win.Maity.api.getAll = npGetAll;
   const createLink = main.querySelectorAll("a").find((a) => a.textContent === "Create a project");
   expect(createLink && createLink.getAttribute("href") === "#/new", "empty state offers Create a project");
@@ -22683,7 +22770,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   win.confirm = nConfirmWin;
   bellBtn().dispatch("keydown", { key: "Escape" });
   win.Maity.api.post = nPost;
-  // A second-factor alert pinned: the sessions are read, ended ones too, and it gets
+  // A second-factor alert pinned: the current session is read (the ended ones are not needed), and it gets
   // Mark read, sent by its id (§18.3, §18.8).
   const alertOf = (id, title, target, at) => ({ id, record: id.slice(4), kind: "security", at, project: null, actor: null,
     title, target, url: "https://maity.team/account", read: false, redacted: false });
@@ -22700,8 +22787,8 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   const pinPosts = [];
   win.Maity.api.post = (p, b) => (p === "/me/notifications/read" ? (pinPosts.push([p, b]), Promise.resolve({ skipped: [] })) : pinPost(p, b));
   bellBtn().click(); for (let k = 0; k < 4; k++) await tick();
-  expect(pinGets.includes("/auth/sessions?ended=true") && btn(bellPinned(), "Mark read") && !btn(bellPinned(), "This was me"),
-    "notifications: with only a second-factor alert pinned the sessions are read (ended too) and it offers Mark read " + JSON.stringify(pinGets));
+  expect(pinGets.includes("/auth/sessions") && !pinGets.includes("/auth/sessions?ended=true") && btn(bellPinned(), "Mark read") && !btn(bellPinned(), "This was me"),
+    "notifications: with only a second-factor alert pinned the current session is read (no ended ones) and it offers Mark read " + JSON.stringify(pinGets));
   btn(bellPinned(), "Mark read").click(); for (let k = 0; k < 6; k++) await tick();
   expect(JSON.stringify(pinPosts) === JSON.stringify([["/me/notifications/read", { ids: ["ntf-sfc-1"] }]]),
     "notifications: Mark read on the pinned second-factor alert posts its id " + JSON.stringify(pinPosts));
@@ -22715,18 +22802,27 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     && !text(bellPanel()).includes("Marked read."),
     "notifications: a Mark read the hub skips says why and claims nothing " + text(bellPanel()).slice(0, 200));
   bellBtn().dispatch("keydown", { key: "Escape" });
+  // An answer with no body (204, a JSON null) is no answer that it was marked: said as not marked, as before.
+  win.Maity.api.post = (p, b) => (p === "/me/notifications/read" ? (pinPosts.push([p, b]), Promise.resolve(null)) : pinPost(p, b));
+  bellBtn().click(); for (let k = 0; k < 4; k++) await tick();
+  btn(bellPinned(), "Mark read").click(); for (let k = 0; k < 6; k++) await tick();
+  expect(pinPosts.length === 3 && !bellPanel().hidden && text(bellPanel()).includes("Not marked:") && !text(bellPanel()).includes("Marked read."),
+    "notifications: a Mark read answered with no body is said as not marked " + pinPosts.length + " " + text(bellPanel()).slice(0, 200));
+  bellBtn().dispatch("keydown", { key: "Escape" });
+  win.Maity.api.post = (p, b) => (p === "/me/notifications/read"
+    ? (pinPosts.push([p, b]), Promise.resolve({ skipped: [{ id: "ntf-sfc-1", reason: "not_earlier" }] })) : pinPost(p, b));
   // Mark all read with it pinned: asked first, naming it; declined, nothing is sent.
   const pinAsked = [];
   const pinConfirm = win.confirm;
   win.confirm = (q) => { pinAsked.push(q); return false; };
   bellBtn().click(); for (let k = 0; k < 4; k++) await tick();
   btn(bellPanel(), "Mark all read").click(); for (let k = 0; k < 4; k++) await tick();
-  expect(pinAsked.length === 1 && pinAsked[0].includes("1 security alert is included") && pinAsked[0].includes("Second factor changed") && pinPosts.length === 2,
+  expect(pinAsked.length === 1 && pinAsked[0].includes("1 security alert is included") && pinAsked[0].includes("Second factor changed") && pinPosts.length === 3,
     "notifications: Mark all read asks first when a security alert is pinned, and names it; declined, nothing is sent " + JSON.stringify(pinAsked));
   // Accepted: sent with include_security (§18.3); what the hub left is said with its reason, the panel stays.
   win.confirm = (q) => { pinAsked.push(q); return true; };
   btn(bellPanel(), "Mark all read").click(); for (let k = 0; k < 6; k++) await tick();
-  expect(JSON.stringify(pinPosts[2]) === JSON.stringify(["/me/notifications/read", { up_to: "4300.1", include_security: true }])
+  expect(JSON.stringify(pinPosts[3]) === JSON.stringify(["/me/notifications/read", { up_to: "4300.1", include_security: true }])
     && !bellPanel().hidden && text(bellPanel()).includes("1 alert was left unread: Second factor changed: only a session older than it may mark it"),
     "notifications: Mark all read, accepted, sends include_security; what the hub left unread is named with its reason " + JSON.stringify(pinPosts) + text(bellPanel()).slice(0, 300));
   win.confirm = pinConfirm;
@@ -23881,6 +23977,13 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   btn(sesLoose, "Mark read").click(); for (let k = 0; k < 6; k++) await tick();
   expect(JSON.stringify(sesLoosePosts) === JSON.stringify([{ ids: ["ntf-acr-8"] }]) && text(sesBox()).includes("only a session that signed in before it may do that")
     && !text(sesBox()).includes("Marked read"), "sessions: a skipped mark is said with its reason, not claimed " + JSON.stringify(sesLoosePosts));
+  // An answer with no body (204, a JSON null) is no answer that it was marked: said as not marked, as before.
+  win.Maity.api.post = (p, b) => (p === "/me/notifications/read" ? (sesLoosePosts.push(b), Promise.resolve(null)) : sesLoosePost(p, b));
+  await go("#/account/security/sessions"); for (let k = 0; k < 6; k++) await tick();
+  const sesLoose2 = sesBox().querySelectorAll(".session-alerts li").find((li) => li.getAttribute("data-alert") === "ntf-acr-8");
+  btn(sesLoose2, "Mark read").click(); for (let k = 0; k < 6; k++) await tick();
+  expect(sesLoosePosts.length === 2 && text(sesBox()).includes("Not done:") && !text(sesBox()).includes("Marked read"),
+    "sessions: a mark read answered with no body is said as not marked " + JSON.stringify(sesLoosePosts) + " " + text(sesBox()).slice(0, 300));
   win.Maity.api.post = sesLoosePost;
   win.Maity.api.get = sesGet;
   // The hub's refusals in words.
@@ -23898,6 +24001,76 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   expect(text(sesBox()).includes("replaced by a newer change") && text(main.querySelector(".address-change")).includes("other@example.net"),
     "sessions: a change replaced meanwhile is not approved; the one that replaced it is shown");
   win.Maity.api.post = sesPost;
+  win.Maity.api.get = sesGet;
+  // A failed read of the notification settings never hides a held address change (§2.6.3): the section says
+  // it could not be read, with the reason, keeps the sessions, and the three reads are made together.
+  const sesOpen = new Set();
+  let sesTogether = null;
+  win.Maity.api.get = (p) => {
+    const part = p === "/auth/sessions?ended=true" ? "sessions" : p === "/me/notifications?limit=0" ? "alerts" : p === "/me/notification-settings" ? "settings" : null;
+    if (part === "settings" && sesTogether === null) sesTogether = sesOpen.has("sessions") && sesOpen.has("alerts");
+    const answer = part === "settings" ? Promise.reject(new win.Maity.api.ApiError("the hub is not answering", 500, p, "unavailable", {})) : sesGet(p);
+    if (part) { sesOpen.add(part); answer.then(() => sesOpen.delete(part), () => sesOpen.delete(part)); }
+    return answer;
+  };
+  await go("#/account/security/sessions"); for (let k = 0; k < 8; k++) await tick();
+  const sesUnread = sesBox().querySelector(".address-change-unread");
+  expect(!sesBox().querySelector(".address-change") && sesUnread && text(sesUnread).includes("Could not check whether an address change is waiting for you: the hub is not answering")
+    && sesBox().querySelector(".session-list") && !text(sesBox()).includes("Could not read your sessions"),
+  "sessions: a failed read of the settings says so where the held change would be, and the sessions stay");
+  expect(sesTogether === true, "sessions: the sessions, the alerts and the settings are read together, not one after another");
+  win.Maity.api.get = sesGet;
+  await go("#/account/security/sessions"); for (let k = 0; k < 6; k++) await tick();
+  expect(main.querySelector(".address-change") && !sesBox().querySelector(".address-change-unread"), "sessions: read again, the held change is shown and the line is gone");
+  // When the alerts read fails first and the sessions read fails on a later tick, the section says the sessions reason,
+  // as it did when the sessions were read before the alerts, and neither failure is left unhandled.
+  const sesLateThrown = [];
+  const sesLateOnThrown = (err) => { sesLateThrown.push(String((err && err.message) || err)); };
+  process.on("unhandledRejection", sesLateOnThrown);
+  const sesLateStarted = new Set();
+  win.Maity.api.get = (p) => {
+    if (p === "/me/notifications?limit=0") { sesLateStarted.add("alerts"); return Promise.reject(new win.Maity.api.ApiError("alerts failed", 500, p, "unavailable", {})); }
+    if (p === "/auth/sessions?ended=true") {
+      sesLateStarted.add("sessions");
+      return new Promise((resolve, reject) => { setTimeout(() => reject(new win.Maity.api.ApiError("sessions failed", 503, p, "unavailable", {})), 60); });
+    }
+    return sesGet(p);
+  };
+  await go("#/account/security/sessions"); for (let k = 0; k < 12; k++) await tick();
+  await new Promise((r) => setTimeout(r, 0)); await tick();
+  process.removeListener("unhandledRejection", sesLateOnThrown);
+  const sesLateText = text(sesBox());
+  expect(sesLateStarted.has("alerts") && sesLateStarted.has("sessions") && sesLateText.includes("Could not read your sessions: sessions failed") && !sesLateText.includes("alerts failed"),
+    "sessions: alerts failing first and the sessions later, the sessions reason is shown " + JSON.stringify(sesLateText));
+  expect(sesLateThrown.length === 0, "sessions: neither failed read is left unhandled " + JSON.stringify(sesLateThrown));
+  win.Maity.api.get = sesGet;
+  // A read that failed is said as soon as it is known: a settings read that never answers does not keep the
+  // section waiting once the sessions, or the alerts, are known to have failed.
+  const sesPendThrown = [];
+  const sesPendOnThrown = (err) => { sesPendThrown.push(String((err && err.message) || err)); };
+  process.on("unhandledRejection", sesPendOnThrown);
+  let sesPendSettings = 0;
+  const sesNever = () => { sesPendSettings++; return new Promise(() => {}); };
+  win.Maity.api.get = (p) => {
+    if (p === "/auth/sessions?ended=true") return Promise.reject(new win.Maity.api.ApiError("sessions failed", 503, p, "unavailable", {}));
+    if (p === "/me/notification-settings") return sesNever();
+    return sesGet(p);
+  };
+  await go("#/account/security/sessions"); for (let k = 0; k < 8; k++) await tick();
+  expect(sesPendSettings > 0 && text(sesBox()).includes("Could not read your sessions: sessions failed"),
+    "sessions: the sessions failing while the settings never answer, the sessions reason is shown " + JSON.stringify(text(sesBox())));
+  sesPendSettings = 0;
+  win.Maity.api.get = (p) => {
+    if (p === "/me/notifications?limit=0") return Promise.reject(new win.Maity.api.ApiError("alerts failed", 500, p, "unavailable", {}));
+    if (p === "/me/notification-settings") return sesNever();
+    return sesGet(p);
+  };
+  await go("#/account/security/sessions"); for (let k = 0; k < 8; k++) await tick();
+  expect(sesPendSettings > 0 && text(sesBox()).includes("Could not read your sessions: alerts failed"),
+    "sessions: the alerts failing while the settings never answer, the alerts reason is shown " + JSON.stringify(text(sesBox())));
+  await new Promise((r) => setTimeout(r, 0)); await tick();
+  process.removeListener("unhandledRejection", sesPendOnThrown);
+  expect(sesPendThrown.length === 0, "sessions: no failed read is left unhandled while the settings are pending " + JSON.stringify(sesPendThrown));
   win.Maity.api.get = sesGet;
   await go("#/account/security/sessions"); for (let k = 0; k < 6; k++) await tick();
   // This was me, from a confirmed older session: the mock confirms the sign-in.
@@ -24462,7 +24635,94 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   expect(!inMsgs[0].classList.contains("grouped") && !inMsgs[1].classList.contains("grouped") && inMsgs[2].classList.contains("grouped")
     && text(inMsgs[0].querySelector(".meta")).includes("agent-b#wqe2") && text(inMsgs[1].querySelector(".meta")).includes("agent-b#k7mq"),
     "instances: two instances of one agent in a chat are two senders, each named <handle>#<id>");
+  // A display name beside other text reads as written (tsk-4t267a0r0272): the central helpers (a member's reference and chip,
+  // the chat's sender line, a chat list row, the quote's first line) take the bidi controls out of a name, a name that is
+  // stored from before the hub refused them or comes from another project, and draw the name in its own <bdi> so that
+  // its direction never reaches the text around it. The hub refuses them in a name (hub/tests/test_plain_text.py).
+  {
+    const bidiAll = "\u061c\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069";
+    const dirty = "Ann\u202eBob" + bidiAll + "Cy";
+    const clean = "AnnBobCy";
+    const bdCtx = { memberById: { "agt-r": { id: "agt-r", kind: "agent", handle: "agent-r", display_name: dirty, presence: "online" } },
+      link: (k, ...rest) => "/maintainer/maity/" + [k].concat(rest).join("/"), nameOf: (id) => (id === "agt-r" ? dirty : id) };
+    const bdRef = win.Maity.dom.memberRef(bdCtx, "agt-r");
+    const bdAnchor = bdRef;
+    expect(text(bdRef) === clean && bdAnchor.getAttribute("title") === clean && bdRef.querySelector("bdi") && text(bdRef.querySelector("bdi")) === clean,
+      "names: a member's reference shows the name without bidi controls, in its own bdi, and as its tooltip too " + JSON.stringify([text(bdRef), bdAnchor.getAttribute("title")]));
+    const bdPlain = win.Maity.dom.memberRef({ memberById: {}, link: () => "/x", nameOf: () => dirty }, { member_id: "agt-x", display_name: dirty });
+    expect(text(bdPlain) === clean && bdPlain.getAttribute("title") === clean && bdPlain.querySelector("bdi"),
+      "names: a reference to a member the project does not list is cleaned and isolated as well");
+    const bdInst = win.Maity.dom.memberRef({ memberById: {}, link: () => "/x", nameOf: (id) => id }, { member_id: "agt-q", display_name: dirty }, { instance: "k7mq" });
+    expect(text(bdInst) === clean + "#k7mq" && bdInst.querySelector(".member-ref bdi"),
+      "names: the name before an instance's #id is isolated from it");
+    const bdChip = win.Maity.dom.memberChip(bdCtx, "agt-r");
+    expect(!/[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/.test(bdChip.getAttribute("title") + bdChip.getAttribute("aria-label") + text(bdChip))
+      && bdChip.getAttribute("title").startsWith(clean + " · "),
+      "names: a member's chip says the name without bidi controls in its tooltip and accessible name " + JSON.stringify(bdChip.getAttribute("title")));
+    const bdMsg = win.Maity.chatParts.timeline(Object.assign({ me: { id: "hum-m" } }, bdCtx), new Map(), null, null, {})(
+      { seq: 9, from: "agt-r", body: "Hi.", sent_at: "2026-10-27T10:00:00Z", delivered_at: null }).find((li) => li.classList.contains("msg"));
+    expect(text(bdMsg.querySelector(".meta")).startsWith(clean) && bdMsg.querySelector(".meta bdi") && !/[\u202a-\u202e\u2066-\u2069]/.test(text(bdMsg)),
+      "names: a message's sender line names the sender without bidi controls, in a bdi " + JSON.stringify(text(bdMsg.querySelector(".meta"))));
+    expect(win.Maity.chatParts.quoteOf(bdCtx, { from: "agt-r", body: "x" }) === "> " + clean + ":\n> x\n\n",
+      "names: a quote's first line names the sender without bidi controls");
+    const bdRow = (chat) => win.Maity.chatParts.listItem({ slug: "cross", me: { id: "hum-m", kind: "human" }, link: () => "/chats", memberById: {} }, chat, null, null);
+    const bdOne = bdRow({ id: "agt-r", kind: "direct", title: dirty, unread: 0, mentions: 0, last_message: null, last_message_at: null,
+      participants: [{ id: "agt-r", kind: "agent", handle: "agent-r", display_name: dirty, presence: "online" }] });
+    const bdTitle = bdOne.querySelector(".conv-title");
+    expect(text(bdTitle) === clean && bdTitle.getAttribute("title") === clean && bdTitle.querySelector("bdi"),
+      "names: a chat list row's title is the name without bidi controls, in a bdi " + JSON.stringify([text(bdTitle), bdTitle.getAttribute("title")]));
+    const bdGroup = bdRow({ id: "grp-1", kind: "group", title: dirty, unread: 0, mentions: 0, last_message: null, last_message_at: null,
+      participants: [{ id: "agt-r", kind: "agent", handle: "agent-r", display_name: dirty }, { id: "agt-s", kind: "agent", handle: "agent-s", display_name: "Sam" }] });
+    expect(text(bdGroup.querySelector(".conv-sub")).includes(clean + ", Sam") && !/[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/.test(text(bdGroup)),
+      "names: a group row's list of people has no bidi controls " + JSON.stringify(text(bdGroup.querySelector(".conv-sub"))));
+    const plainRef = win.Maity.dom.memberRef(bdCtx, { member_id: "agt-z", display_name: "Zo\u00eb \u0645\u0631\u062d\u0628\u0627 \u200d\ud83d\udc69" });
+    expect(text(plainRef) === "Zo\u00eb \u0645\u0631\u062d\u0628\u0627 \u200d\ud83d\udc69", "names: other characters of a name, a joiner and Arabic letters included, stay");
+  }
   // An unknown direct chat's link is an error.
+  // The pin button of a row names the chat in its accessible name, with the title cleaned too; a group chat's and a
+  // cross-project chat's title is drawn in the open chat's heading without bidi controls, in a bdi (review of #2710).
+  {
+    const bd = "\u061c\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069";
+    const dirtyT = "Ann\u202eBob" + bd + "Cy", cleanT = "AnnBobCy";
+    const hasBidi = (t) => /[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/.test(String(t || ""));
+    const pinRow = win.Maity.chatParts.listItem({ slug: "cross", me: { id: "hum-m", kind: "human" }, link: () => "/chats", memberById: {} },
+      { id: "grp-2", kind: "group", title: dirtyT, unread: 0, mentions: 0, last_message: null, last_message_at: null, pinned: false,
+        participants: [{ id: "agt-r", kind: "agent", handle: "agent-r", display_name: "Agent R" }] }, null, () => {});
+    const pinBtn2 = pinRow.querySelector("button.pin-toggle");
+    expect(pinBtn2 && !hasBidi(pinBtn2.getAttribute("aria-label")) && pinBtn2.getAttribute("aria-label").includes(cleanT),
+      "names: a chat row's pin button names the chat without bidi controls " + JSON.stringify(pinBtn2 && pinBtn2.getAttribute("aria-label")));
+    // The live store, changed in place and put back, so the state earlier cases left stays.
+    const live = win.Maity.api.fixturesLive();
+    const gcView = live["maity/group-chats.json"]["cnv-0007"].view, gcWas = gcView.title;
+    gcView.title = dirtyT;
+    const xcFind = (o) => { if (!o || typeof o !== "object") return null; if (o.id === "xch-0001" && "title" in o) return o; for (const v of Object.values(o)) { const f = xcFind(v); if (f) return f; } return null; };
+    const xcOne = xcFind(live["cross-chats.json"]);
+    const xcWas = xcOne && xcOne.title;
+    if (xcOne) xcOne.title = dirtyT;
+    await go("#/maintainer/maity/inbox"); await go("#/maintainer/maity/chat/cnv-0007"); for (let k = 0; k < 8; k++) await tick();
+    const gcH = main.querySelector(".group-chat .group-title");
+    expect(gcH && text(gcH) === cleanT && gcH.querySelector("bdi") && !hasBidi(main.querySelector(".group-chat").getAttribute("aria-label")),
+      "names: a group chat's heading shows its title without bidi controls, in a bdi " + JSON.stringify(gcH && text(gcH)));
+    await go("#/chats/cross/xch-0001"); for (let k = 0; k < 8; k++) await tick();
+    const xcH = main.querySelector(".cross-chat .group-title");
+    expect(xcOne && xcH && text(xcH) === cleanT && xcH.querySelector("bdi") && !hasBidi(main.querySelector(".cross-chat").getAttribute("aria-label")),
+      "names: a cross-project chat's heading shows its title without bidi controls, in a bdi " + JSON.stringify([!!xcOne, xcH && text(xcH)]));
+    // A direct chat's pane names its agent without bidi controls, as the group and cross-project panes do.
+    const agList = live["maity/agents.json"];
+    const agFind = (o) => { if (!o || typeof o !== "object") return null; if (o.id === "agt-a" && "display_name" in o) return o; for (const v of Object.values(o)) { const f = agFind(v); if (f) return f; } return null; };
+    const agA = (live["maity/members.json"].items || []).find((x) => x.id === "agt-a");
+    const agWas = agA && agA.display_name;
+    if (agA) agA.display_name = dirtyT;
+    // Members are kept while one stays in the project, so the project is left and opened again.
+    await go("#/all"); await go("#/maintainer/maity/chat/agt-a"); for (let k = 0; k < 8; k++) await tick();
+    const dcPane = main.querySelector("section.chat-pane");
+    expect(agA && dcPane && dcPane.getAttribute("aria-label") === "Chat with " + cleanT,
+      "names: a direct chat's pane names its agent without bidi controls " + JSON.stringify([!!agA, dcPane && dcPane.getAttribute("aria-label")]));
+    if (agA) agA.display_name = agWas;
+    gcView.title = gcWas;
+    if (xcOne) xcOne.title = xcWas;
+    await go("#/maintainer/maity/inbox");
+  }
   await go("#/maintainer/maity/inbox"); await go("#/maintainer/maity/chat/agt-gone"); for (let k = 0; k < 6; k++) await tick();
   expect(text(main).includes("No conversation of yours with the id agt-gone."), "chat: an unknown direct chat is an error");
   await go("#/maintainer/maity/inbox");
@@ -26693,6 +26953,15 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
         && exCard("maintainer/maity") && exHref(exCard("maintainer/maity")) === "/maintainer/maity/inbox" && text(exCard("maintainer/maity").querySelector(".explore-mark")) === "member"
         && !main.querySelector(".tab-star"),
         "explore: a card per project, a member's to its inbox and marked so, another's to its Overview; no star on a card");
+      // A member's card shows its project's logo, as /me's projects carry it; another's a monogram (tsk-ng5zc4nnrqjk,
+      // before the context's projectViews goes).
+      {
+        const exMark = (full) => (exCard(full) ? exCard(full).querySelector(".project-mark") : null);
+        const exLogo = exMark("maintainer/maity"), exMono = exMark("stranger/tool");
+        expect(exLogo && exLogo.tagName === "IMG" && exLogo.getAttribute("src") === "fixtures/maity/logo.png"
+          && exMono && exMono.tagName === "SPAN" && /\bmonogram\b/.test(exMono.getAttribute("class") || ""),
+          "explore: a member's card shows its project's logo, another's a monogram " + JSON.stringify([exLogo && exLogo.tagName, exMono && exMono.tagName]));
+      }
       // A project one is no member of opens from Explore as the dashed tab; its star reads nothing more than the view did and sends PATCH /me.
       otPatches.length = 0;
       const exViewFrom = viAll.length;
@@ -27772,7 +28041,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   let waitCurrent = "hss-41c0";
   win.Maity.api.get = (p) => (p.startsWith("/me/notifications?limit=50") && waitWrites.length === 1
     ? waitGet(p).then((r) => Object.assign({}, r, { items: [waitReport].concat(r.items.map((x) => (x.id === "ntf-4237" ? Object.assign({}, x, { read: false }) : x))) }))
-    : p === "/auth/sessions?ended=true" ? waitGet(p).then((r) => Object.assign({}, r, { items: r.items.map((x) => Object.assign({}, x, { current: x.id === waitCurrent })) }))
+    : p === "/auth/sessions" ? waitGet(p).then((r) => Object.assign({}, r, { items: r.items.map((x) => Object.assign({}, x, { current: x.id === waitCurrent })) }))
     : waitGet(p));
   await go("#/all"); await go("#/notifications"); for (let k = 0; k < 6; k++) await tick();
   const waitRow = (id) => waitItems().find((li) => li.getAttribute("data-notification") === id);
@@ -27801,7 +28070,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   const waitGet2 = win.Maity.api.get;
   win.Maity.api.get = (p) => (p.startsWith("/me/notifications?limit=50")
     ? waitGet2(p).then((r) => Object.assign({}, r, { items: [waitFactor].concat(r.items) }))
-    : p === "/auth/sessions?ended=true" // this session not confirmed, whatever earlier cases confirmed
+    : p === "/auth/sessions" // this session not confirmed, whatever earlier cases confirmed
       ? waitGet2(p).then((r) => Object.assign({}, r, { items: r.items.map((x) => (x.current ? Object.assign({}, x, { good_standing: false }) : x)) }))
       : waitGet2(p));
   win.Maity.api.post = (p, b) => (p === "/me/notifications/read" && b.ids
@@ -27812,6 +28081,12 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   expect(JSON.stringify(waitWrites[waitWrites.length - 1]) === JSON.stringify({ ids: ["ntf-sfc-9"] }) && waitRow("ntf-sfc-9").classList.contains("unread")
     && waitMark("ntf-sfc-9") && text(main).includes("only a session older than it may mark it"),
     "notifications: an id the hub skips is said and the row stays unread " + JSON.stringify(waitWrites));
+  // An answer with no body (204, a JSON null) was taken as marked here before, and still is.
+  win.Maity.api.post = (p, b) => (p === "/me/notifications/read" && b.ids ? (waitWrites.push(b), Promise.resolve(null)) : waitPost(p, b));
+  waitMark("ntf-sfc-9").click(); for (let k = 0; k < 8; k++) await tick();
+  expect(JSON.stringify(waitWrites[waitWrites.length - 1]) === JSON.stringify({ ids: ["ntf-sfc-9"] }) && waitRow("ntf-sfc-9") && waitRow("ntf-sfc-9").classList.contains("read")
+    && !waitMark("ntf-sfc-9"),
+    "notifications: a Mark read answered with no body is taken as marked on this page, as before " + JSON.stringify(waitWrites) + " " + (waitRow("ntf-sfc-9") ? waitRow("ntf-sfc-9").className : "gone"));
   win.Maity.api.get = waitGet; win.Maity.api.post = waitPost;
 
   // The human's only unread item is a mention: the bell announces it, and nothing else does (the maintainer, 2026-11-16,
@@ -29386,12 +29661,12 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     const apSite = ["/admin/settings/landing", "/admin/settings/legal", "/admin/settings/registration", "/admin/settings/auth-pages", "/admin/settings/site-values"];
     const apOpenCounts = apSite.map(apCount);
     expect(JSON.stringify(apOpenCounts) === JSON.stringify(AP_SITE_OPEN), "admin: the whole site's file reads on open " + JSON.stringify(apOpenCounts));
-    const apSave = win.Maity.yourData && win.Maity.yourData.save;
+    const apSave = win.Maity.dom.saveFile;
     let apSaved = null;
-    if (win.Maity.yourData) win.Maity.yourData.save = (name, body) => { apSaved = [name, body]; };
+    win.Maity.dom.saveFile = (name, body) => { apSaved = [name, body]; };
     btn(main.all().find((e) => e.id === "admin-whole-site"), "Download as a file").click(); for (let k = 0; k < 6; k++) await tick();
-    if (win.Maity.yourData) win.Maity.yourData.save = apSave;
-    expect(apSite.every((p, i) => apCount(p) === apOpenCounts[i] + 1) && (!win.Maity.yourData || (apSaved && apSaved[0] === "maity-site.json" && JSON.parse(apSaved[1]).format === "maity-site/1")),
+    win.Maity.dom.saveFile = apSave;
+    expect(apSite.every((p, i) => apCount(p) === apOpenCounts[i] + 1) && (apSaved && apSaved[0] === "maity-site.json" && JSON.parse(apSaved[1]).format === "maity-site/1"),
       "admin: a download of the whole site's file reads every part again " + JSON.stringify(apSite.map(apCount)));
     // The two tab rows: one pressed, its section alone shown.
     btn(main.querySelector("nav.admin-nav"), "Pages").click(); await tick();

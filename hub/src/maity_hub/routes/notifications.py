@@ -499,11 +499,11 @@ def _watch(request: Request, caller: Caller, slug: str, task_id: str, *, on: boo
     dependency cannot be ended here."""
     with engine_of(request).begin() as conn:
         mine = membership(conn, caller, slug)
-        from maity_hub.routes.tasks import _locked, _project_card
+        from maity_hub.routes.tasks import locked_membership, project_card
 
         if reads_from_outside(mine):
-            mine = _locked(conn, mine)
-        card = _project_card(conn, mine, task_id)
+            mine = locked_membership(conn, mine)
+        card = project_card(conn, mine, task_id)
         if not on and card.id in card_watches.implied(conn, [card.id], mine.id):
             raise ApiError(
                 400,

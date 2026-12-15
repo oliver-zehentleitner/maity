@@ -40,11 +40,15 @@ since agents need `maity join` but not the runner.
 **Type:** decision
 **Status:** active
 **Evidence:** confirmed
-**Source:** the coordinator's binding answers on the runner configuration, 2026-10-22; the coordinator's decisions on the scp form and the port for the clean-up card tsk-90ck9k4f24gd, 2026-12-08; the coordinator's bundled fix order after reviews 294813 and 295092 (fail closed on an ambiguous value, remotes read by their transport), 2026-12-08; the coordinator's round 2 fix order after reviews 295179 and 295211 (a remote read raw, the helper form refused before any branch), 2026-12-08; the coordinator's round 3 order after reviews 295291 and 295309 (the remote as git prints it, not stripped), and its round 4 order after reviews 295421 and 295408 (read as bytes, no newline translation), 2026-12-08
-**Revisit when:** the runner is to clone a repository whose path is not `owner/name` (the hub stores nested groups off github.com), or owners ask for a narrower glob
+**Source:** the lead's card tsk-7rerkwkedrzp (re-check after the first condition of **Revisit when** fired; the one normalisation stands, its path count now follows the hub), 2026-12-14; the coordinator's binding answers on the runner configuration, 2026-10-22; the coordinator's decisions on the scp form and the port for the clean-up card tsk-90ck9k4f24gd, 2026-12-08; the coordinator's bundled fix order after reviews 294813 and 295092 (fail closed on an ambiguous value, remotes read by their transport), 2026-12-08; the coordinator's round 2 fix order after reviews 295179 and 295211 (a remote read raw, the helper form refused before any branch), 2026-12-08; the coordinator's round 3 order after reviews 295291 and 295309 (the remote as git prints it, not stripped), and its round 4 order after reviews 295421 and 295408 (read as bytes, no newline translation), 2026-12-08
+**Revisit when:** owners ask for a narrower glob, or the hub changes how many path segments it stores
+**See:** runner.md#a-repositorys-path-takes-the-hubs-segment-rule-2-to-22-segments-exactly-two-on-githubcom-and-bitbucketorg — 7940aa32-4600-44d3-8766-ded3ae30c5f4 — as of 2026-12-14
 
-`limits.repositories` accepts `host/owner/name` and one wildcard form,
-`host/owner/*`. Config entries (`limits.repositories` and the keys of
+`limits.repositories` accepts `host/<path>` and one wildcard form,
+`host/<group path>/*`; how many segments a path has follows the hub
+(see the entry linked above: `owner/name` on github.com and bitbucket.org,
+2 to 22 segments elsewhere; this entry first allowed `owner/name` only).
+Config entries (`limits.repositories` and the keys of
 `[repositories.*]`), the project's `repository.url`, the clone's `origin`,
 the join's advisory check against the clone's remotes and the host of a
 remote that `maity report` asks gh about are all read by one grammar in
@@ -59,8 +63,9 @@ their case.
 
 - The scp form `git@host:owner/name` is accepted in config entries and
   normalised to `host/owner/name`. `repository_url_ok` stays the gate for
-  what the runner may clone (https or ssh URLs of `owner/name`) and is not
-  widened by it.
+  what the runner may clone (https or ssh URLs whose host and path
+  `repourl.problem` takes, every segment checked) and is not widened by
+  it.
 - The port is kept: `host:2222/owner/name` and `host/owner/name` are two
   repositories, for the runner's allowlist and for the join's check alike.
 - Digits after an scp-style colon are a port only in a configuration
@@ -109,9 +114,9 @@ their case.
   `o/n//`, `//o/n` and `o/*.git` keep their empty or extra segments and
   are refused, as the hub refuses an empty segment and an empty last name
   once `.git` is dropped.
-- Owner and name are no wider than the hub takes them (§6.1): one segment
-  each of letters, digits, `.`, `_` and `-`, at most 255, never `.` or
-  `..`, not ending in `.git` or `.atom`. A config entry's host is labels
+- Each path segment is no wider than the hub takes it (§6.1): letters,
+  digits, `.`, `_` and `-`, at most 255, never `.`, `..` or a bare `-`,
+  not ending in `.git` or `.atom`. A config entry's host is labels
   of letters and digits with hyphens only inside, so a local path (`/x`,
   `./x`, `../x`, `~/x`, a drive path `C:/x` on any system) is refused. A
   malformed entry is refused with what is wrong with it
@@ -146,6 +151,8 @@ reading is in doubt must not match anything.
   would count as one repository for the runner's allowlist.
 - Widening `repository_url_ok` to clone the scp form or nested paths: the
   clone gate is a security boundary, not part of this normalisation.
+  (Nested paths were later adopted as a decision of their own, with the
+  hub's count, in the entry linked above; the scp form still is not.)
 - The port convention for Git remotes too (the first version of this
   module, review 295092): git reads the digits as path, so the key would
   name a repository other than the one the remote fetches.
@@ -181,6 +188,53 @@ reading is in doubt must not match anything.
 - Refusing whitespace around configuration entries too: the runner has
   always taken them and a TOML string may carry it; the entry is the
   operator's text, not a value git reads.
+
+## A repository's path takes the hub's segment rule: 2 to 22 segments, exactly two on github.com and bitbucket.org
+
+**Id:** 7940aa32-4600-44d3-8766-ded3ae30c5f4
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the lead's card tsk-7rerkwkedrzp, card 1 of the GitLab agent-side design (design proposal `docs/design/gitlab-agent-side.md`, gap 4, PR #2717; card tsk-3557n384pvqd), 2026-12-14
+**Revisit when:** the hub changes `forge.TWO_SEGMENTS`, `gitlab.PATH_SEGMENTS` or `forge.valid_segment`, or operators ask for a wildcard that reaches into subgroups
+**See:** runner.md#repository-entries-project-urls-and-git-remotes-go-through-one-normalisation — b1571548-5a54-476c-bb1c-b32a669cf7e7 — as of 2026-12-14
+
+A repository's path, wherever the runner and the CLI read one
+(`repourl.problem` for configuration entries, and through it
+`config.repository_url_ok` for the clone gate, so a wildcard entry admits
+no URL with a segment the hub would refuse, `ghpr.REPOSITORY` and `gitpush.plain_repository` for
+the runner's records), has exactly two segments on github.com and
+bitbucket.org and 2 to 22 on every other host (`repourl.TWO_SEGMENTS`,
+`repourl.PATH_SEGMENTS`, `repourl.segments_ok`). Each segment is the hub's
+`valid_segment` and never a bare `-`. `*` stays one whole last segment and
+counts as one: `host/g/sub/*` allows the projects directly in `g/sub`,
+nothing deeper. `maity gh` takes the host, owner and name only through
+`ghpr.owner_name`, which refuses a longer path in words, since gh's
+`--repo`, REST paths and GraphQL variables take `owner/name`.
+`gitfacts`' own `owner/name` reading stays as it is: it is gh's. In the
+scp form a numeric first segment followed by two more stays a port, so
+`docs/runners.md` asks for GitLab entries as `https://` or bare
+`host/path`.
+
+**Reason:** a GitLab project in a subgroup could be stored on the hub but
+not granted, cloned, recorded or pushed by a runner; every later GitLab
+card depends on that. The numbers and the segment rule are the hub's own
+(`hub/src/maity_hub/forge.py` `TWO_SEGMENTS`, `valid_segment` and
+`stored_repository_url`; `hub/src/maity_hub/gitlab.py` `PATH_SEGMENTS` and
+`valid_path`), so the hub never hands the runner a repository it cannot
+read, and no host is widened that the hub keeps at two. One grammar in
+`repourl` keeps the one normalisation of the entry linked above.
+
+**Rejected alternatives:**
+- More than two segments only on hosts the runner knows as GitLab: it
+  needs the runner's forge kind first, and a project on an unlisted host
+  would not be cloned at all although the hub stores it.
+- Any number of segments: looser than the hub, for no gain.
+- A recursive wildcard (`**`) or `*` reaching into subgroups: a narrower
+  glob is safer; a wider one can come later if operators ask for it.
+- Splitting a longer path into owner and name for gh (the first segment as
+  owner, the rest as name, or the reverse): gh would be pointed at a
+  repository the runner never recorded.
 
 ## `pair` reads only `[hub]` of an existing file and refuses before sending
 

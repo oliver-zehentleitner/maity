@@ -8,9 +8,12 @@ without an entry is a programming error. A rename of a name is a migration of it
 every read names the fields it wants, so no row is served by accident. Whether the
 environment wins is decided in `effective`, nowhere else.
 
-No secret is ever a setting. A secret an admin may set (today the SMTP password, §16.2)
-has an entry in `SECRETS` and lives sealed in `instance_secret`, so nothing that reads
-settings can serve one.
+No secret is ever a setting. Every secret has an entry in `SECRETS` and lives in
+`instance_secret`, so nothing that reads settings can serve one. Today these are the SMTP
+password an admin sets (§16.2, `mail.settings`), sealed with the instance key, and two keys
+the hub makes itself at first use when no instance key is set, stored unsealed since there
+is no key to seal them with (`secretbox.prepare_fallback`): the address lock's pepper
+(`mail.address`) and the notification positions' key (`notifications.positions`).
 """
 
 from __future__ import annotations

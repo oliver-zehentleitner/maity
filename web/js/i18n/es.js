@@ -5027,6 +5027,7 @@ window.MAITY_I18N["es"] = {
   "sessions.address.asked_from_unconfirmed": "solicitado {when} desde {device}, {ip}, sin confirmar.",
   "sessions.address.change": "Cambiar la dirección de inicio de sesión a {address}",
   "sessions.address.confirmed_only": "Solo una sesión confirmada puede decidirlo.",
+  "sessions.address.read_failed": "No se pudo comprobar si hay un cambio de dirección esperando tu decisión: {reason}",
   "sessions.address.reject": "Rechazar",
   "sessions.address.rejected": "Rechazado.",
   "sessions.address.rejecting": "Rechazando…",

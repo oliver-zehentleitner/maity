@@ -67,6 +67,25 @@ def stays(conn: Any, chat_id: str, *, current: bool = True) -> list[Any]:
     return list(conn.execute(query).all())
 
 
+def stays_of(conn: Any, chat_ids: list[str]) -> dict[str, list[Any]]:
+    """The current stays of several chats in one read, each chat's in the order of `stays`;
+    a chat with none is missing. A page of the list names at most 200 (routes.cross_chats.PAGE_MAX).
+    """
+    if not chat_ids:
+        return {}
+    found: dict[str, list[Any]] = {}
+    for row in conn.execute(
+        select(t.cross_chat_participant)
+        .where(
+            t.cross_chat_participant.c.conversation_id.in_(chat_ids),
+            t.cross_chat_participant.c.here.is_(True),
+        )
+        .order_by(t.cross_chat_participant.c.joined_at, t.cross_chat_participant.c.id)
+    ):
+        found.setdefault(row.conversation_id, []).append(row)
+    return found
+
+
 def stay(conn: Any, chat_id: str, member_id: str) -> Any:
     return conn.execute(
         select(t.cross_chat_participant).where(
@@ -428,6 +447,12 @@ def _access(chat: Any, reader_id: str, current: list[Any]) -> str | None:
     return None
 
 
+def may_read(conn: Any, chat: Any, reader_id: str) -> bool:
+    """Whether this reader may see the chat, as `view` decides it, from the stays alone: the
+    check of the routes that answer not_found for a chat one cannot see."""
+    return _access(chat, reader_id, stays(conn, chat.id)) is not None
+
+
 def view(conn: Any, chat: Any, reader_id: str) -> dict[str, Any] | None:
     """The conversation view, or None when this reader may not see the chat."""
     current = stays(conn, chat.id)
@@ -618,15 +643,14 @@ def _windows_for(conn: Any, chats: list[Any], reader_id: str, *, as_owner: bool)
 
 
 def _list_item(
-    conn: Any,
     chat: Any,
+    current: list[Any],
     reader_id: str,
     people: dict[str, dict[str, Any]],
     preview: Any,
     unread: int,
     mentions_unread: int,
 ) -> dict[str, Any]:
-    current = stays(conn, chat.id)
     access = _access(chat, reader_id, current)
     return {
         "id": chat.id,
@@ -681,12 +705,12 @@ def listing(
     seen = {cid: max(reads.get(cid, 0), after) for cid, after in windows.items()}
     unread, mentioned = _unreads(conn, reader_id, seen)
     previews = _latest(conn, windows)
-    member_ids = [s.member_id for chat in page for s in stays(conn, chat.id)]
-    people = _people(conn, member_ids)
+    current = stays_of(conn, [c.id for c in page])
+    people = _people(conn, [s.member_id for chat in page for s in current.get(chat.id, [])])
     items = [
         _list_item(
-            conn,
             chat,
+            current.get(chat.id, []),
             reader_id,
             people,
             previews.get(chat.id),
@@ -716,7 +740,7 @@ def resume_packet(conn: Any, agent_id: str) -> list[dict[str, Any]]:
     ]
 
 
-def _message(row: Any, *, show_reason: bool) -> dict[str, Any]:
+def message_view(row: Any, *, show_reason: bool) -> dict[str, Any]:
     mark = row.redaction if row.redacted else None
     if isinstance(mark, dict) and not show_reason:
         mark = {**mark, "reason": None}
@@ -734,10 +758,6 @@ def _message(row: Any, *, show_reason: bool) -> dict[str, Any]:
         "redacted": bool(row.redacted),
         "redaction": mark,
     }
-
-
-def message_view(row: Any, *, show_reason: bool) -> dict[str, Any]:
-    return _message(row, show_reason=show_reason)
 
 
 def messages(
@@ -787,7 +807,7 @@ def messages(
         earlier = int(rows[0].seq) if older is not None else None
     show = reader_id == chat.owner_id
     return {
-        "items": [_message(row, show_reason=show) for row in rows],
+        "items": [message_view(row, show_reason=show) for row in rows],
         "cursor": cursor,
         "earlier": earlier,
     }
@@ -1032,7 +1052,7 @@ def post(
     row = conn.execute(
         select(t.cross_chat_message).where(t.cross_chat_message.c.id == message_id)
     ).one()
-    return _message(row, show_reason=reader == chat.owner_id)
+    return message_view(row, show_reason=reader == chat.owner_id)
 
 
 def message_row(conn: Any, chat_id: str, message_id: str) -> Any:
@@ -1065,7 +1085,7 @@ def redact(conn: Any, chat: Any, row: Any, reason: str, by: str) -> dict[str, An
     updated = conn.execute(
         select(t.cross_chat_message).where(t.cross_chat_message.c.id == row.id)
     ).one()
-    return _message(updated, show_reason=True)
+    return message_view(updated, show_reason=True)
 
 
 def _current_chats(conn: Any, member_id: str, *, owner_id: str | None = None) -> list[Any]:
@@ -1124,13 +1144,6 @@ def isolation_settled(conn: Any, agent_id: str, by: str | None) -> None:
     profile_left(conn, agent_id, by, "membership_isolated")
 
 
-def owner_changed(conn: Any, agent_id: str, old_owner_id: str) -> None:
-    """The profile leaves every cross-project group chat of its old owner. It is not
-    added to a chat of the new owner. No route changes an owner yet: the change that
-    does calls this, as it moves the not-listening digest (§5.3, §9.5)."""
-    profile_left(conn, agent_id, None, "owner_changed", owner_id=old_owner_id)
-
-
 def remove_owned(conn: Any, human_id: str) -> None:
     """The owner's account is gone: the chats go with it (§2.9, §9.5)."""
     ids = list(
@@ -1169,7 +1182,7 @@ def export_of(conn: Any, human_id: str) -> list[dict[str, Any]]:
                 "created_at": ts(chat.created_at),
                 "closed_at": ts(chat.closed_at),
                 "closed_reason": chat.closed_reason,
-                "messages": [_message(row, show_reason=True) for row in rows],
+                "messages": [message_view(row, show_reason=True) for row in rows],
             }
         )
     return found

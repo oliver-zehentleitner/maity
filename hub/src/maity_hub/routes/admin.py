@@ -12,11 +12,11 @@ from sqlalchemy import func, select
 
 from maity_hub import __version__, avatars, handles, settings_overview, statistics
 from maity_hub import tables as t
-from maity_hub.admin import instance_admin_id
+from maity_hub.admin import require_instance_admin
 from maity_hub.auth import second_factor_reset
 from maity_hub.db import current_revision
 from maity_hub.deps import HumanCaller, engine_of, settings_of
-from maity_hub.errors import forbidden, invalid
+from maity_hub.errors import invalid
 from maity_hub.views import ts
 
 router = APIRouter()
@@ -34,9 +34,8 @@ def list_users(
     cursor: str | None = Query(default=None, max_length=64),
 ) -> JSONResponse:
     with engine_of(request).begin() as conn:
-        admin = instance_admin_id(conn)
-        if caller.principal_id != admin:
-            raise forbidden("instance:admin")
+        require_instance_admin(conn, caller.principal_id)
+        admin = caller.principal_id  # past the guard, the caller is the instance admin
         if disabled is True:  # no account is disabled before the accounts design (§16.1)
             return JSONResponse({"items": [], "next_cursor": None})
         # A deleted account is not listed: the operator learns only the count (§2.9, §16.6).
@@ -132,8 +131,7 @@ def get_statistics(
     """§16.6: counts of the instance's use, for the instance admin; computed at most once
     an hour per window, never stored."""
     with engine_of(request).begin() as conn:
-        if caller.principal_id != instance_admin_id(conn):
-            raise forbidden("instance:admin")
+        require_instance_admin(conn, caller.principal_id)
         return JSONResponse(statistics.CACHE.get(conn, days))
 
 
@@ -142,8 +140,7 @@ def get_instance(request: Request, caller: HumanCaller) -> JSONResponse:
     """§16.14: the hub's version, its schema and every `MAITY_*` setting with its value and
     source, a secret only as set or not set; read-only."""
     with engine_of(request).begin() as conn:
-        if caller.principal_id != instance_admin_id(conn):
-            raise forbidden("instance:admin")
+        require_instance_admin(conn, caller.principal_id)
     revision = current_revision(engine_of(request))
     return JSONResponse(
         {
@@ -168,8 +165,7 @@ def reset_second_factor(
     """§2.8.3: mail the human a link that resets their second factor when they press its
     button. Nothing changes until then; the admin's own factor is never reset here."""
     with engine_of(request).begin() as conn:
-        if caller.principal_id != instance_admin_id(conn):
-            raise forbidden("instance:admin")
+        require_instance_admin(conn, caller.principal_id)
         expires = second_factor_reset.request(
             conn, settings_of(request), caller, human_id, body.reason
         )

@@ -1231,6 +1231,18 @@ def _claim_requests(conn: Connection, card_ids: Sequence[str]) -> dict[str, list
     return found
 
 
+def children_counts(conn: Connection, card_ids: Sequence[str]) -> dict[str, dict[str, int]]:
+    """Each card's `children` (§6.4 Child cards): `{open, total}` of the cards that name it as
+    their `parent`, `open` those not done or cancelled; one query for all of them."""
+    children = {card_id: {"open": 0, "total": 0} for card_id in card_ids}
+    for child in conn.execute(
+        select(t.card.c.parent, t.card.c.status).where(t.card.c.parent.in_(children))
+    ):
+        children[child.parent]["total"] += 1
+        children[child.parent]["open"] += child.status not in CLOSED
+    return children
+
+
 def _task_views(conn: Connection, rows: Sequence[Any], fg: forge.Forge) -> list[dict[str, Any]]:
     edges: dict[str, dict[str, list[str]]] = {
         r.id: {"depends_on": [], "ships_with": [], "related": []} for r in rows
@@ -1241,12 +1253,7 @@ def _task_views(conn: Connection, rows: Sequence[Any], fg: forge.Forge) -> list[
         )
     ):
         edges[edge.from_card].setdefault(edge.kind, []).append(edge.to_card)
-    children = {r.id: {"open": 0, "total": 0} for r in rows}
-    for child in conn.execute(
-        select(t.card.c.parent, t.card.c.status).where(t.card.c.parent.in_(children))
-    ):
-        children[child.parent]["total"] += 1
-        children[child.parent]["open"] += child.status not in CLOSED
+    children = children_counts(conn, [r.id for r in rows])
     members = principal_ids(
         conn, (m for r in rows for m in (r.claim_holder, r.created_by, r.assigned_to))
     )

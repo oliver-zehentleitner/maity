@@ -554,7 +554,7 @@ def add(conn: Connection, conversation: Any, member_id: str, by: str, actor: Act
     row = _members(conn, conversation.project_id, [member_id])[member_id]
     if stay(conn, conversation.id, row.id) is not None:
         return False
-    if not conversation.hub_thread and len(stays(conn, conversation.id)) >= MAX_PARTICIPANTS:
+    if len(stays(conn, conversation.id)) >= MAX_PARTICIPANTS:
         raise invalid({"participants": "too_many"}, "a group chat has at most twelve")
     _join(conn, conversation.id, row.id, by, newest_seq(conn, conversation.project_id))
     said_yes = False

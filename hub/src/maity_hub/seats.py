@@ -16,7 +16,7 @@ from sqlalchemy import Connection, or_, select, update
 
 from maity_hub import availability, cards, clock, policy, rules
 from maity_hub import tables as t
-from maity_hub.events import Actor, emit
+from maity_hub.events import Actor
 from maity_hub.restricted import SEATED_TRUSTS
 from maity_hub.scopes import counts_as, in_admin_team
 from maity_hub.views import member_id
@@ -249,7 +249,7 @@ def _reset_card_arbiters(
 ) -> None:
     """An open contract card's arbiter: the policy's after the reset for an agent, the
     owner for a human — never `trust:admin`. A closed card keeps it, as a record."""
-    from maity_hub.routes.tasks import audience
+    from maity_hub.card_events import audience, emit_task_updated
 
     fallback = (
         new_policy["contract_arbiter"] if removed.agent_id is not None else _owner(conn, project.id)
@@ -275,17 +275,18 @@ def _reset_card_arbiters(
         )
         updated = conn.execute(select(t.card).where(t.card.c.id == card.id)).one()
         usual = audience(conn, updated)
-        emit(
+        emit_task_updated(
             conn,
             project.id,
-            "task_updated",
-            [*usual, *(d for d in deciders if d not in usual)],
+            updated,
             {
                 "id": card.id,
                 "fields": ["contract"],
                 "contract": contract,
+                # The hub's own change: an event, not history (§6.15), so no entry to name.
+                "history": [],
                 "project_state": project.state,
             },
             actor=actor,
-            subject=("task", card.id),
+            readers=[*usual, *(d for d in deciders if d not in usual)],
         )

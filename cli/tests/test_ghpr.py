@@ -335,6 +335,31 @@ def test_a_record_the_runner_does_not_write_is_refused(
     assert ran(placed) is None
 
 
+def test_a_subgroup_repository_is_refused_in_words_and_gh_never_runs(
+    placed: dict[str, Any], capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The runner may now record a GitLab project in a subgroup (2 to 22 segments); gh takes
+    `owner/name` only, so `maity gh` says so instead of passing a longer path or calling the
+    record one it does not write (tsk-7rerkwkedrzp)."""
+    placed["record"].write_text(f"gitlab.example/g/sub/n\n{Path(placed['gh']).parent}\n")
+    err = refused(["gh", "pr", "view"], capsys)
+    assert "owner/name only" in err and "gitlab.example/g/sub/n has 3 path segments" in err
+    assert "not one it writes" not in err
+    assert ran(placed) is None
+
+
+def test_owner_name_splits_two_segments_and_refuses_more() -> None:
+    assert ghpr.owner_name("github.com/o/n") == ("github.com", "o", "n")
+    assert ghpr.REPOSITORY.fullmatch("gitlab.example/g/sub/n")
+    deep = "gitlab.example/" + "/".join(f"g{i}" for i in range(1, 22)) + "/n"  # 22
+    assert ghpr.REPOSITORY.fullmatch(deep)
+    assert not ghpr.REPOSITORY.fullmatch(deep.replace("/n", "/g22/n"))  # 23
+    assert not ghpr.REPOSITORY.fullmatch("github.com/o")
+    for repository in ("gitlab.example/g/sub/n", deep):
+        with pytest.raises(ghpr.Refused, match="owner/name only"):
+            ghpr.owner_name(repository)
+
+
 def refused_without_waiting(fifo: Path, argv: list[str], capsys: pytest.CaptureFixture[str]) -> str:
     """`refused(argv)` where `fifo` stands in for a runner record: the call must refuse and
     not wait on the FIFO. Should it wait (a record opened without O_NONBLOCK), the test opens

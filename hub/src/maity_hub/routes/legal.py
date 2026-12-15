@@ -7,28 +7,22 @@ from typing import Annotated, Any
 
 from fastapi import APIRouter, Body, Request
 from fastapi.responses import HTMLResponse, JSONResponse, Response
-from sqlalchemy import Connection
 
 from maity_hub import clock, landing, legal, previews, render, visitor_language
-from maity_hub.admin import instance_admin_id
+from maity_hub.admin import require_instance_admin
 from maity_hub.auth import second_factor
 from maity_hub.deps import HumanCaller, engine_of, settings_of
-from maity_hub.errors import forbidden, invalid
+from maity_hub.errors import invalid
 from maity_hub.frame import frame_inputs
 from maity_hub.routes.pages import LEGAL_CSP
 
 router = APIRouter()
 
 
-def _require_admin(conn: Connection, caller: HumanCaller) -> None:
-    if caller.principal_id != instance_admin_id(conn):
-        raise forbidden("instance:admin")
-
-
 @router.get("/admin/settings/legal")
 def get_legal_settings(request: Request, caller: HumanCaller) -> JSONResponse:
     with engine_of(request).begin() as conn:
-        _require_admin(conn, caller)
+        require_instance_admin(conn, caller.principal_id)
         return JSONResponse(legal.stored(conn))
 
 
@@ -37,7 +31,7 @@ def patch_legal_settings(
     request: Request, caller: HumanCaller, body: Annotated[dict[str, Any], Body()]
 ) -> JSONResponse:
     with engine_of(request).begin() as conn:
-        _require_admin(conn, caller)
+        require_instance_admin(conn, caller.principal_id)
         second_factor.require_step_up(conn, settings_of(request), caller)  # §2.8.4
         change = legal.check(body)  # after who may edit: a refusal never tells a stranger a rule
         legal.lock(conn)  # before the read: a version is decided on the setting as locked
@@ -64,7 +58,7 @@ def create_legal_preview(
     if page not in legal.PAGES:
         raise invalid({"page": "invalid"})
     with engine_of(request).begin() as conn:
-        _require_admin(conn, caller)
+        require_instance_admin(conn, caller.principal_id)
         change = legal.check({page: body})
         if change.languages is None:
             raise invalid({page: "invalid"})
@@ -88,7 +82,7 @@ def show_legal_preview(
     """The page the hub would serve for that draft, with "Draft" where it says "as of …"
     and no list of earlier versions."""
     with engine_of(request).begin() as conn:
-        _require_admin(conn, caller)
+        require_instance_admin(conn, caller.principal_id)
         row = previews.read(conn, draft_id, caller.human_session or "", "legal")
         texts = row.payload
         setting = legal.stored(conn)
