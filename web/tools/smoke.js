@@ -14348,14 +14348,20 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   ctx.Blob = Blob;
   URL.createObjectURL = (blob) => { hpMade.push(blob); return "blob:hp-" + hpMade.length; };
   URL.revokeObjectURL = (url) => { hpRevoked.push(url); };
-  body.appendChild = function (node) { hpAppended.push(node); return hpAppend.call(this, node); };
+  let hpClicks = 0;
+  body.appendChild = function (node) {
+    hpAppended.push(node);
+    const hpClick = node.click;
+    node.click = function () { if (this.parentNode) hpClicks++; return hpClick.call(this); };
+    return hpAppend.call(this, node);
+  };
   hpDom.saveFile("hp.json", "{\"a\":1}");
   hpDom.saveFile("hp.txt", "words", "text/plain");
   body.appendChild = hpAppend;
   expect(hpMade.length === 2 && hpMade[0].type === "application/json" && hpMade[1].type === "text/plain" && (await hpMade[0].text()) === "{\"a\":1}" && (await hpMade[1].text()) === "words",
     "save file: the text is a Blob of the given type, application/json when none is given");
   expect(hpAppended.length === 2 && hpAppended[0].getAttribute("download") === "hp.json" && hpAppended[0].getAttribute("href") === "blob:hp-1" && hpAppended[1].getAttribute("download") === "hp.txt"
-    && hpAppended.every((a) => !a.parentNode), "save file: a link with the name and the blob address is clicked and taken out again");
+    && hpClicks === 2 && hpAppended.every((a) => !a.parentNode), "save file: a link with the name and the blob address is clicked while it is in the page, then taken out again " + hpClicks);
   await new Promise((r) => setTimeout(r, 1100));
   expect(JSON.stringify(hpRevoked) === JSON.stringify(["blob:hp-1", "blob:hp-2"]), "save file: each blob address is let go a second later " + JSON.stringify(hpRevoked));
   URL.createObjectURL = hpUrl.create; URL.revokeObjectURL = hpUrl.revoke; delete ctx.Blob;
@@ -14363,14 +14369,14 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   let hpAnswer = { skipped: [{ id: "ntf-a", reason: "not_earlier" }] };
   win.Maity.api.post = (p, b) => (p === "/me/notifications/read" ? (hpPosts.push([p, b]), Promise.resolve(hpAnswer)) : hpPost(p, b));
   const hpLeft = await win.Maity.sessions.markRead({ ids: ["ntf-b", "ntf-a"] });
+  hpAnswer = { skipped: [] };
   const hpNone = await win.Maity.sessions.markRead({ ids: ["ntf-b"] });
-  const hpUpTo = await win.Maity.sessions.markRead({ up_to: "4300.1" });
-  hpAnswer = undefined;
-  const hpBare = await win.Maity.sessions.markRead({ ids: ["ntf-a"] });
+  hpAnswer = null;
+  const hpNull = await win.Maity.sessions.markRead({ up_to: "4300.1" });
   win.Maity.api.post = hpPost;
-  expect(hpLeft && hpLeft.id === "ntf-a" && hpLeft.reason === "not_earlier" && hpNone === null && hpUpTo === null && hpBare === null
-    && JSON.stringify(hpPosts.map((x) => x[1])) === JSON.stringify([{ ids: ["ntf-b", "ntf-a"] }, { ids: ["ntf-b"] }, { up_to: "4300.1" }, { ids: ["ntf-a"] }]),
-    "mark read: one call, it answers the entry the hub left of the ids asked, or null; marking up to a position answers null " + JSON.stringify(hpPosts));
+  expect(hpLeft && hpLeft.skipped[0].id === "ntf-a" && hpNone && hpNone.skipped.length === 0 && hpNull === null
+    && JSON.stringify(hpPosts.map((x) => x[1])) === JSON.stringify([{ ids: ["ntf-b", "ntf-a"] }, { ids: ["ntf-b"] }, { up_to: "4300.1" }]),
+    "mark read: one call, it answers what the hub answered, an answer with no body as it is; each place reads skipped itself " + JSON.stringify(hpPosts));
   const hpGetNow = win.Maity.api.get, hpReads = [];
   let hpItems = [{ id: "hss-1", current: false }, { id: "hss-2", current: true }];
   win.Maity.api.get = (p) => (p === "/auth/sessions" ? (hpReads.push(p), hpItems ? Promise.resolve({ items: hpItems }) : Promise.reject(new Error("down"))) : hpGetNow(p));
@@ -22796,18 +22802,27 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     && !text(bellPanel()).includes("Marked read."),
     "notifications: a Mark read the hub skips says why and claims nothing " + text(bellPanel()).slice(0, 200));
   bellBtn().dispatch("keydown", { key: "Escape" });
+  // An answer with no body (204, a JSON null) is no answer that it was marked: said as not marked, as before.
+  win.Maity.api.post = (p, b) => (p === "/me/notifications/read" ? (pinPosts.push([p, b]), Promise.resolve(null)) : pinPost(p, b));
+  bellBtn().click(); for (let k = 0; k < 4; k++) await tick();
+  btn(bellPinned(), "Mark read").click(); for (let k = 0; k < 6; k++) await tick();
+  expect(pinPosts.length === 3 && !bellPanel().hidden && text(bellPanel()).includes("Not marked:") && !text(bellPanel()).includes("Marked read."),
+    "notifications: a Mark read answered with no body is said as not marked " + pinPosts.length + " " + text(bellPanel()).slice(0, 200));
+  bellBtn().dispatch("keydown", { key: "Escape" });
+  win.Maity.api.post = (p, b) => (p === "/me/notifications/read"
+    ? (pinPosts.push([p, b]), Promise.resolve({ skipped: [{ id: "ntf-sfc-1", reason: "not_earlier" }] })) : pinPost(p, b));
   // Mark all read with it pinned: asked first, naming it; declined, nothing is sent.
   const pinAsked = [];
   const pinConfirm = win.confirm;
   win.confirm = (q) => { pinAsked.push(q); return false; };
   bellBtn().click(); for (let k = 0; k < 4; k++) await tick();
   btn(bellPanel(), "Mark all read").click(); for (let k = 0; k < 4; k++) await tick();
-  expect(pinAsked.length === 1 && pinAsked[0].includes("1 security alert is included") && pinAsked[0].includes("Second factor changed") && pinPosts.length === 2,
+  expect(pinAsked.length === 1 && pinAsked[0].includes("1 security alert is included") && pinAsked[0].includes("Second factor changed") && pinPosts.length === 3,
     "notifications: Mark all read asks first when a security alert is pinned, and names it; declined, nothing is sent " + JSON.stringify(pinAsked));
   // Accepted: sent with include_security (§18.3); what the hub left is said with its reason, the panel stays.
   win.confirm = (q) => { pinAsked.push(q); return true; };
   btn(bellPanel(), "Mark all read").click(); for (let k = 0; k < 6; k++) await tick();
-  expect(JSON.stringify(pinPosts[2]) === JSON.stringify(["/me/notifications/read", { up_to: "4300.1", include_security: true }])
+  expect(JSON.stringify(pinPosts[3]) === JSON.stringify(["/me/notifications/read", { up_to: "4300.1", include_security: true }])
     && !bellPanel().hidden && text(bellPanel()).includes("1 alert was left unread: Second factor changed: only a session older than it may mark it"),
     "notifications: Mark all read, accepted, sends include_security; what the hub left unread is named with its reason " + JSON.stringify(pinPosts) + text(bellPanel()).slice(0, 300));
   win.confirm = pinConfirm;
@@ -23962,6 +23977,13 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   btn(sesLoose, "Mark read").click(); for (let k = 0; k < 6; k++) await tick();
   expect(JSON.stringify(sesLoosePosts) === JSON.stringify([{ ids: ["ntf-acr-8"] }]) && text(sesBox()).includes("only a session that signed in before it may do that")
     && !text(sesBox()).includes("Marked read"), "sessions: a skipped mark is said with its reason, not claimed " + JSON.stringify(sesLoosePosts));
+  // An answer with no body (204, a JSON null) is no answer that it was marked: said as not marked, as before.
+  win.Maity.api.post = (p, b) => (p === "/me/notifications/read" ? (sesLoosePosts.push(b), Promise.resolve(null)) : sesLoosePost(p, b));
+  await go("#/account/security/sessions"); for (let k = 0; k < 6; k++) await tick();
+  const sesLoose2 = sesBox().querySelectorAll(".session-alerts li").find((li) => li.getAttribute("data-alert") === "ntf-acr-8");
+  btn(sesLoose2, "Mark read").click(); for (let k = 0; k < 6; k++) await tick();
+  expect(sesLoosePosts.length === 2 && text(sesBox()).includes("Not done:") && !text(sesBox()).includes("Marked read"),
+    "sessions: a mark read answered with no body is said as not marked " + JSON.stringify(sesLoosePosts) + " " + text(sesBox()).slice(0, 300));
   win.Maity.api.post = sesLoosePost;
   win.Maity.api.get = sesGet;
   // The hub's refusals in words.
@@ -28059,6 +28081,12 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   expect(JSON.stringify(waitWrites[waitWrites.length - 1]) === JSON.stringify({ ids: ["ntf-sfc-9"] }) && waitRow("ntf-sfc-9").classList.contains("unread")
     && waitMark("ntf-sfc-9") && text(main).includes("only a session older than it may mark it"),
     "notifications: an id the hub skips is said and the row stays unread " + JSON.stringify(waitWrites));
+  // An answer with no body (204, a JSON null) was taken as marked here before, and still is.
+  win.Maity.api.post = (p, b) => (p === "/me/notifications/read" && b.ids ? (waitWrites.push(b), Promise.resolve(null)) : waitPost(p, b));
+  waitMark("ntf-sfc-9").click(); for (let k = 0; k < 8; k++) await tick();
+  expect(JSON.stringify(waitWrites[waitWrites.length - 1]) === JSON.stringify({ ids: ["ntf-sfc-9"] }) && waitRow("ntf-sfc-9") && waitRow("ntf-sfc-9").classList.contains("read")
+    && !waitMark("ntf-sfc-9"),
+    "notifications: a Mark read answered with no body is taken as marked on this page, as before " + JSON.stringify(waitWrites) + " " + (waitRow("ntf-sfc-9") ? waitRow("ntf-sfc-9").className : "gone"));
   win.Maity.api.get = waitGet; win.Maity.api.post = waitPost;
 
   // The human's only unread item is a mention: the bell announces it, and nothing else does (the maintainer, 2026-11-16,

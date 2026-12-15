@@ -850,10 +850,15 @@ rejection that carries nothing is still a failure.
 
 The section's Mark read, the bell's pinned alert and the notifications page
 each posted `/me/notifications/read` and looked in `skipped` for the ids they
-asked. `M.sessions.markRead(body)` is that call: it answers the entry the hub
-left, or null, and each place says it as it did (the section and the bell
-throw, the bell with the hub's reason in words and the section with its own
-line, and the page puts it in its status line and keeps the row unread).
+asked. `M.sessions.markRead(body)` is that call, and it hands on the hub's
+answer as it came. Each place reads `skipped` from it as it did (the section
+and the bell throw, the bell with the hub's reason in words and the section
+with its own line, and the page puts it in its status line and keeps the row
+unread). The first version of the helper answered the left entry itself and
+took an answer with no body (204, a JSON null) for "nothing skipped"; the
+section and the bell read `skipped` from the answer itself, so such an answer
+was a failure there, while the page read it through `answer &&`, so it was
+taken as marked. Handing on the answer keeps both as they were.
 `M.sessions.current()` reads `/auth/sessions` without the ended ones and answers
 the current session: the bell and the notifications page only judge an alert
 against it, and the ended sessions of 30 days were sixteen kilobytes more for
@@ -866,6 +871,11 @@ The current session is in the active list by definition, so the same alert is
 judged by the same session.
 
 **Rejected alternatives:**
+- The helper answering the left entry and the callers telling an answer with
+  no body apart by a marker: a second kind of answer for one rare case, where
+  handing on the hub's answer is what each place read before.
+- Treating an answer with no body the same everywhere: that changes what one
+  of the places says, and a clean-up changes nothing a person sees.
 - The helper throwing for the skipped id: the places do not word it the same,
   and the page does not throw at all.
 - One shared sentence for a skipped id: it would change a text in ten languages.

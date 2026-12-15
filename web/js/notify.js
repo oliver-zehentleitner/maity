@@ -287,7 +287,8 @@ window.Maity = window.Maity || {};
         h("span", { class: "muted" }, " · " + formatAgo(x.at)), " ",
         mark ? h("button", { type: "button", class: "small", "aria-label": M.t("bell.mark_read.label", { what: x.title }),
             onclick: run(M.t("bell.marking"), async () => {
-              const left = await M.sessions.markRead({ ids: [x.id] });
+              const answer = await M.sessions.markRead({ ids: [x.id] });
+              const left = (answer.skipped || []).find((y) => y.id === x.id);
               if (left) throw Object.assign(new Error(skippedWhy(left.reason)), { details: {} });
             }, M.t("bell.marked_read")) }, M.t("bell.mark_read")) : null);
     }

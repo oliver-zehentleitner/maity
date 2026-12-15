@@ -114,15 +114,16 @@ window.Maity = window.Maity || {};
     // True once the hub took it; the counts follow. Mark all read reads
     // the list again, since it reaches items on pages not shown.
     async function mark(body) {
-      let left;
+      let answer;
       try {
-        left = await M.sessions.markRead(body);
+        answer = await M.sessions.markRead(body);
       } catch (err) {
         status.fail(M.t("waiting.not_marked"), err);
         return false;
       }
       // An id the hub left unread (§18.3 `skipped`, e.g. an address change made
       // from this session, which the page cannot see) is said, not shown read.
+      const left = body.ids ? ((answer && answer.skipped) || []).find((y) => body.ids.includes(y.id)) : null;
       if (left) {
         status.fail(M.t("waiting.not_marked"), Object.assign(new Error(M.notify.skippedWhy(left.reason)), { details: {} }));
         return false;
