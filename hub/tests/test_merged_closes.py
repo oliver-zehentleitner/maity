@@ -192,6 +192,36 @@ def test_auto_under_holder_closes_the_card_itself(
     assert updated[-1].payload["history"] == []  # §6.15: the auto-close writes no entry
 
 
+def test_the_auto_close_writes_its_close_columns_and_nothing_else(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine, github: FakeGitHub
+) -> None:
+    """The merge's close (§6.15) writes the status, the close columns and `updated_at`, and
+    no other column: not `release_in_flight` (a merge never closes a release, §6.7) and not
+    the credential columns (the last writer's stay). Read from the UPDATE the close sends,
+    so a column it writes with the value already stored counts too."""
+    import re
+
+    from tests.statements import listening
+
+    _policy(owner, done_authority="holder", merged_closes="auto")
+    github.pull(7, merged=True)
+    _, card_id = _reported(github, owner, make_client)
+    sent: list[str] = []
+    with listening(migrated, lambda _conn, _cursor, statement, *_: sent.append(statement), False):
+        probe.observe_report(migrated, READER, card_id)
+    assert _card(owner, card_id)["status"] == "done"
+    closes = [s for s in sent if s.lstrip().upper().startswith("UPDATE CARD ") and "closed_at" in s]
+    assert len(closes) == 1, closes
+    written = closes[0].split(" SET ", 1)[1].split(" WHERE ", 1)[0]
+    assert set(re.findall(r"(\w+)\s*=", written)) == {
+        "status",
+        "closed_at",
+        "status_before_block",
+        "blocked_by_request",
+        "updated_at",
+    }
+
+
 RELEASE = {"title": "0.1.0", "kind": "release", "release": {"version": "0.1.0"}}
 
 
@@ -277,6 +307,89 @@ def test_closing_a_child_tells_its_parent(
     assert told[-1].payload["fields"] == ["children"]
     assert told[-1].payload["children"] == {"open": 0, "total": 1}
     assert _card(owner, parent["id"])["children"] == {"open": 0, "total": 1}
+
+
+def test_the_auto_close_shares_its_moment_keeps_the_writer_and_tells_the_parent_last(
+    owner: flow.Human,
+    make_client: ClientFactory,
+    migrated: Engine,
+    github: FakeGitHub,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The hub's own close (§6.15): `closed_at` is its `updated_at`, the card keeps the
+    credential of the write before it, and the parent hears its counts after the reconcile,
+    from nobody, with its own card's audience."""
+    from maity_hub import takeovers
+    from maity_hub.routes.tasks import audience
+
+    _policy(owner, done_authority="holder", merged_closes="auto")
+    github.pull(7, merged=True)
+    parent = owner.post(f"{BASE}/tasks", {"title": "The parent"}).json()
+    child = owner.post(f"{BASE}/tasks", {"title": "The child", "parent": parent["id"]}).json()
+    github.name(7, child["id"])
+    agent = flow.agent(make_client, owner)
+    assert agent.post(f"{BASE}/tasks/{child['id']}/claim", {}).status_code == 200
+    stored = agent.post(f"{BASE}/tasks/{child['id']}/report", _report())
+    assert stored.status_code == 200, stored.text
+    with migrated.connect() as conn:
+        written = conn.execute(select(t.card).where(t.card.c.id == child["id"])).one()
+        before = conn.execute(
+            select(t.event.c.seq).order_by(t.event.c.seq.desc()).limit(1)
+        ).scalar_one()
+    seen: list[int] = []
+    real = takeovers.reconcile
+
+    def watching(conn: Any, *args: Any, **kwargs: Any) -> Any:
+        seen.append(conn.execute(select(t.event.c.seq).order_by(t.event.c.seq.desc())).first()[0])
+        return real(conn, *args, **kwargs)
+
+    monkeypatch.setattr(takeovers, "reconcile", watching)
+    probe.observe_report(migrated, READER, child["id"])
+    with migrated.connect() as conn:
+        after = list(
+            conn.execute(select(t.event).where(t.event.c.seq > before).order_by(t.event.c.seq))
+        )
+        closed = conn.execute(select(t.card).where(t.card.c.id == child["id"])).one()
+        parent_row = conn.execute(select(t.card).where(t.card.c.id == parent["id"])).one()
+        parent_audience = audience(conn, parent_row)
+        child_audience = audience(conn, closed)
+    cards = [(e.kind, e.subject_id) for e in after if e.kind in ("task_merged", "task_updated")]
+    assert cards == [
+        ("task_merged", child["id"]),
+        ("task_updated", child["id"]),
+        ("task_updated", parent["id"]),
+    ]
+    _, child_event, parent_event = (e for e in after if e.kind in ("task_merged", "task_updated"))
+    assert seen == [child_event.seq]  # the reconcile before the parent's event
+    assert child_event.audience == [*child_audience, f"watchers:{child['id']}"]
+    assert child_event.actor_membership is None
+    assert parent_event.audience == parent_audience
+    assert parent_event.actor_membership is None and parent_event.actor_credential_id is None
+    assert parent_event.payload == {
+        "id": parent["id"],
+        "fields": ["children"],
+        "children": {"open": 0, "total": 1},
+        "history": [],
+        "project_state": "build",
+    }
+    if migrated.dialect.name != "postgresql":  # JSONB keeps no key order
+        assert list(parent_event.payload) == [
+            "id",
+            "fields",
+            "children",
+            "history",
+            "project_state",
+        ]
+        assert list(child_event.payload) == ["id", "status", "fields", "history", "project_state"]
+    assert closed.status == "done"
+    assert closed.closed_at == closed.updated_at  # one moment
+    assert (closed.status_before_block, closed.blocked_by_request) == (None, None)
+    assert (closed.changed_by_credential, closed.changed_via) == (
+        written.changed_by_credential,
+        written.changed_via,
+    )
+    assert written.changed_by_credential is not None
+    assert parent_row.updated_at >= closed.updated_at
 
 
 def test_closing_cancels_an_open_takeover(
