@@ -2912,7 +2912,10 @@ def test_a_github_pull_requests_record_is_the_two_lines_it_always_was(
     gh = Path(placed["gh"])
     assert placed["record"].read_text() == f"{REPOSITORY}\n{gh.parent}\n"
     repository, found = ghpr.granted(placed["clone"])
-    assert repository == REPOSITORY and Path(found).name == gh.name
+    # On Windows gh is found by its PATHEXT suffix as listed there (`gh.EXE`), so the name is
+    # compared as the system compares file names.
+    assert repository == REPOSITORY
+    assert os.path.normcase(Path(found).name) == os.path.normcase(gh.name)
 
 
 def test_a_pull_requests_record_of_kind_gitlab_is_refused_before_gh_runs(
@@ -2978,7 +2981,10 @@ def test_an_older_maity_takes_the_new_runners_github_records_and_refuses_its_git
 ) -> None:
     from maity_runner import adapters, config
 
-    monkeypatch.setenv("PATH", "/usr/bin")
+    # An absolute directory on every system: the runner records only PATH's absolute entries
+    # (proc.search_path), and `/usr/bin` has no drive, so is none on Windows from Python 3.13.
+    bin_dir = str(tmp_path / "bin")
+    monkeypatch.setenv("PATH", bin_dir)
     harness = config.Harness("claude-code", ("interactive",), "interactive", ("opus",))
     lead = config.RepositoryGrant(pull_requests=True, lead=True)
 
@@ -2992,12 +2998,12 @@ def test_an_older_maity_takes_the_new_runners_github_records_and_refuses_its_git
                 adapters.lead_record(ctx))  # fmt: skip
 
     pulls, push, lead_text = records(f"https://{REPOSITORY}.git", ghpr.GITHUB)
-    assert pulls == push == f"{REPOSITORY}\n/usr/bin\n"  # byte for byte as before
+    assert pulls == push == f"{REPOSITORY}\n{bin_dir}\n"  # byte for byte as before
     assert lead_text == "lead\n"
     assert _older_maity_takes(pulls) and _older_maity_takes(push)
     lead_bytes = lead_text.replace("\n", os.linesep).encode("ascii")  # the runner's text write
     assert _older_maity_takes(pulls, lead_bytes)
     pulls, push, lead_text = records("https://gitlab.com/g/p", ghpr.GITLAB)
-    assert pulls == push == "gitlab\ngitlab.com/g/p\n/usr/bin\n"
+    assert pulls == push == f"gitlab\ngitlab.com/g/p\n{bin_dir}\n"
     assert lead_text == "lead\n"
     assert not _older_maity_takes(pulls) and not _older_maity_takes(push)
