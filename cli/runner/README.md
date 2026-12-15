@@ -124,12 +124,22 @@ entry may also be written as an https or ssh URL or in git's scp form,
 git reads them as part of the path, so the runner does too. A clone's
 remote is read as git holds it: with whitespace around it, or as a
 transport helper (`helper::address`), it matches no repository. Spaces
-around an entry are dropped. Owner and
-name are one segment each, as the hub takes them: letters, digits, `.`,
-`_` and `-`, never `.` or `..`, not ending in `.git` or `.atom`. A local
-path, a value with a space, a control character, `?`, `#`, `\` or `%`,
-an empty path segment and a malformed user, host or port are refused,
-each with what is wrong with it. `host/owner/*` is the only wildcard.
+around an entry are dropped. The path has as many segments as the hub
+stores: exactly `owner/name` on github.com and bitbucket.org, 2 to 22
+on every other host (a GitLab group, its subgroups and the project,
+`gitlab.com/group/sub/name`). Each segment is as the hub takes it:
+letters, digits, `.`, `_` and `-`, never `.`, `..` or a bare `-`, not
+ending in `.git` or `.atom`. A local path, a value with a space, a
+control character, `?`, `#`, `\` or `%`, an empty path segment, a path
+with too few or too many segments and a malformed user, host or port
+are refused, each with what is wrong with it. The only wildcard is `*`
+as the whole last segment: `host/owner/*`, or `host/group/sub/*` for
+the projects directly in `group/sub`, not those in its subgroups. Write
+a GitLab entry as an `https://` URL or bare `host/path`: in the scp
+form, a first segment of digits followed by two more is read as a port
+(`git@host:2222/group/name`), and GitLab allows numeric group names.
+The clone gate checks the project's URL by the same rule, every
+segment included.
 
 A repository can get more than the default grant, in a table of its own:
 

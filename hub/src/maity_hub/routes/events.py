@@ -705,7 +705,6 @@ def post_message(
     group: Any = None
     agent: Any = None  # a direct chat's parties (`chat_parties`)
     human: Any = None
-    sides: list[str] = []  # a chat's sides as it is written (§9.6)
     review: dict[str, Any] | None = None
     if body.type == "review_result":
         review, problems = reviews.check(body.review)
@@ -752,7 +751,6 @@ def post_message(
         to = group.id
         current = group_chats.stays(conn, group.id)
         audience = group_chats.audience(current)
-        sides = chat_gate.sides_of(conn, current)
     elif body.type == "chat":
         assert body.conversation_id is not None
         if caller.bridge is not None:
@@ -782,7 +780,6 @@ def post_message(
             # outsider's chat, the owner's own channel (§9.1, the lead's ruling of 2026-11-28).
             raise invalid({"to": "isolated"}, "the agent is isolated")
         audience = [f"member:{p}" for p in parties]
-        sides = [human.human_id]  # the agent's owner: one side
         if body.to_instance is not None:
             # The human's message wakes exactly one instance of the agent, resolved as an
             # address in a message's `to` is; the whole team still reads it (§9.1, §8.2).
@@ -935,7 +932,7 @@ def post_message(
         passes = [a for a, m in agents.items() if m in own]
         derived = {a: m for a, m in agents.items() if m not in own}
     if body.type == "chat":  # where a chat text may cross the owner boundary (§9.6)
-        chat_gate.boundary(conn, mine.project.id, me, body.body, sides)
+        chat_gate.boundary(conn, mine.project.id, body.body)
     # A work message from another side reaches an agent only on its owner's yes (§9.6).
     audience, held = chat_gate.hold(
         conn, mine.project.id, mine, body.type, audience, passes, derived
@@ -1023,7 +1020,7 @@ def _watching_agents(conn: Connection, watching: list[int]) -> dict[str, int]:
 
 def _locked(conn: Connection, mine: Membership) -> Membership:
     """The caller's membership with the project row and its own row as read under the
-    project lock, as `tasks._locked`: a setting, a restriction or a member's state committed
+    project lock, as `locked_membership`: a setting, a restriction or a member's state committed
     before this is seen, and none commits after it until the event is written."""
     project = events.lock_project(conn, mine.project.id)
     row = conn.execute(

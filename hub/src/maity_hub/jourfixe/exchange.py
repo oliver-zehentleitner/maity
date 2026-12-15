@@ -150,14 +150,8 @@ def _post_message(
     # The participants, and every human owner, or an owner's series' `circle_owner`, who
     # reads along (§20.5); a waiting agent as `waiting:` (§9.6).
     audience = [*group_chats.audience(current), *circle.owners(round_row)]
-    author = principal_ids(conn, [actor.membership_id] if actor and actor.membership_id else [])
-    chat_gate.boundary(  # where a chat text may cross the owner boundary (§9.6)
-        conn,
-        round_row.project_id,
-        next(iter(author.values()), ""),
-        body,
-        chat_gate.sides_of(conn, current),
-    )
+    # where a chat text may cross the owner boundary (§9.6)
+    chat_gate.boundary(conn, round_row.project_id, body)
     payload = {
         "type": "chat",
         "to": conversation.id,

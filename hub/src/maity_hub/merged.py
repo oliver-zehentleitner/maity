@@ -29,6 +29,7 @@ from sqlalchemy import Connection, select, update
 
 from maity_hub import (
     agent_owners,
+    card_events,
     cards,
     clock,
     forge,
@@ -60,9 +61,19 @@ AUTHORITY = {
 AUTO_UNDER = {"holder": True, "admin": False}
 
 
+# What the probe adds to a stored report (§6.6); everything else is the agent's.
+PROBE_FIELDS = ("observed", "mismatch")
+
+
+def as_sent(report: dict[str, Any]) -> dict[str, Any]:
+    """The report as the agent sent it, without what the probe added: two reports differ in
+    their time. The probe compares these dicts (`probe._core`), `report_key` digests one."""
+    return {k: v for k, v in report.items() if k not in PROBE_FIELDS}
+
+
 def report_key(report: dict[str, Any]) -> str:
     """The report as the agent sent it, as a digest: two reports differ in their time."""
-    core = {k: v for k, v in report.items() if k not in ("observed", "mismatch")}
+    core = as_sent(report)
     return hashlib.sha256(json.dumps(core, sort_keys=True, default=str).encode()).hexdigest()
 
 
@@ -316,8 +327,6 @@ def _holder_may_close(conn: Connection, card: Any, project: Any) -> bool:
 
 
 def _tell(conn: Connection, card_id: str, merge_sha: str | None) -> None:
-    from maity_hub.routes.tasks import audience as card_audience
-
     card = conn.execute(select(t.card).where(t.card.c.id == card_id)).one()
     project = conn.execute(select(t.project).where(t.project.c.id == card.project_id)).one()
     authority = project.done_authority
@@ -357,11 +366,10 @@ def _tell(conn: Connection, card_id: str, merge_sha: str | None) -> None:
     conn.execute(update(t.card).where(t.card.c.id == card.id).values(merge_told=True))
     if closed:
         after = conn.execute(select(t.card).where(t.card.c.id == card.id)).one()
-        emit(
+        card_events.emit_task_updated(
             conn,
             card.project_id,
-            "task_updated",
-            card_audience(conn, after),
+            after,
             {
                 "id": card.id,
                 "status": "done",
@@ -369,50 +377,25 @@ def _tell(conn: Connection, card_id: str, merge_sha: str | None) -> None:
                 "history": [],  # the auto-close writes no history entry (§6.15)
                 "project_state": project.state,
             },
-            subject=("task", card.id),
         )
         takeovers.reconcile(conn, card.id, None, decided=False)  # §6.19: holder done
         if card.parent is not None:
-            _touch_parent(conn, card.parent, project.state)
-
-
-def _touch_parent(conn: Connection, parent_id: str, state: str) -> None:
-    """A child's status change reaches its parent as `task_updated` with `children`
-    (§6.4 Child cards), as when an agent closes the child."""
-    from maity_hub.routes.tasks import audience as card_audience
-
-    conn.execute(update(t.card).where(t.card.c.id == parent_id).values(updated_at=clock.now()))
-    parent = conn.execute(select(t.card).where(t.card.c.id == parent_id)).one()
-    children = {"open": 0, "total": 0}
-    for (status,) in conn.execute(select(t.card.c.status).where(t.card.c.parent == parent_id)):
-        children["total"] += 1
-        children["open"] += status not in cards.CLOSED
-    emit(
-        conn,
-        parent.project_id,
-        "task_updated",
-        card_audience(conn, parent),
-        {
-            "id": parent_id,
-            "fields": ["children"],
-            "children": children,
-            "history": [],
-            "project_state": state,
-        },
-        subject=("task", parent_id),
-    )
+            # A child's status change reaches its parent as `task_updated` with `children`
+            # (§6.4 Child cards), as when an agent closes the child: from nobody, the counts
+            # read before the parent's audience.
+            card_events.touch_parents(conn, project.state, [card.parent], None, counted_first=True)
 
 
 def _close(conn: Connection, card: Any) -> None:
     """The move to done the hub makes on its own (§6.15): no history entry; its record
     is `task_merged` with `closed: true` and the `task_updated` that every status change
-    emits; an open takeover of the card is cancelled after it, as on any move to done."""
+    emits; an open takeover of the card is cancelled after it, as on any move to done.
+    One moment for `closed_at` and `updated_at`; the credential columns keep the last
+    writer's; `release_in_flight` is left alone, as a release card never closes here (§6.7)."""
     now = clock.now()
     values: dict[str, Any] = {
         "status": "done",
-        "closed_at": now,
-        "status_before_block": None,
-        "blocked_by_request": None,
+        **card_events.closing(card, at=now, release_in_flight=False),
         "updated_at": now,
     }
     conn.execute(update(t.card).where(t.card.c.id == card.id).values(**values))

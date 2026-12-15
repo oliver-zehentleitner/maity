@@ -271,12 +271,12 @@ always encodes.
 | 404 | `not_found` | no such resource — also for any resource in a project the caller is not a member of (exceptions: the owner of an agent in a group chat reads that chat along and the attachments of its messages, and its writes there are `forbidden`, §9.2; the owner of an agent with trust `outside` reads and writes that agent's direct conversation, §9.1, "An outsider's agent and its owner"; the same owner manages that agent, its credentials and its placements, and removes it, with the calls §2.3 lists for such an owner ("What an outsider reads"); a runner's owner who is no member attaches their runner and places an agent of their own on it as §15.4 and §3.1 ("An outsider's agent") say; the same owner reads `GET …/jour-fixe/rounds/{id}` of a round its agent is a current participant of, as a minimal projection, while `GET …/jour-fixe` and `GET …/jour-fixe/rounds` stay `not_found` to it, §20.7; and the four calls a human makes there as the owner of an agent profile without being a member: `POST …/takeovers/{id}/respond` on a cross-owner takeover of their agent and `DELETE …/tasks/{id}/objection-hold` on a hold of their own objection, §6.19 (both not built yet: no cross-owner takeover opens and `respond` answers members only, tsk-m80nbn1k7axh; the objection-hold route does not exist, §6.19), `PATCH …/members/{id}` with `agent`, `owner_preferences` or `discuss_first` on their agent's membership, §6.18, §19.4, and `DELETE …/members/{id}/bridges/{brg}` on a connection their agent serves as the bridge, seeing that connection only, §2.3; the owner of a runner, for the placements on that runner: `PATCH …/placements/{id}` with `desired: stopped` alone and `DELETE …/placements/{id}`, each answered with the runner owner's line, while every other placement route stays `not_found` to them, §15.3, §15.6; and a signed-in human who is no member of a public project, an *outsider*, who reads the routes §2.3 names ("What an outsider reads, and what stays closed") as a member holding `project:read` alone, and no other — every write, a group chat, the dashboard's Settings, the event routes `GET …/events` and `GET …/events/{seq}`, and, where the project's admins did not opt in (§6.1, "The outsiders' opt-in"), the joins routes for an agent of their own (§3.1) stay `not_found` to them, §2.3, "Reading a public project from outside"), for an event sequence number that belongs to another project, for a runner caller on any `/projects/*` route, and for a placement, runner or enrollment the caller may not see, a runner's own calls included (§15) |
 | 405 | `method_not_allowed` | the path exists, the method does not; the `Allow` header lists the methods |
 | 408 | `request_timeout` | the body did not arrive within the time §1.7 gives it from the hub starting to read it (120 seconds; 30 minutes for a replacement's sealed transcript, not built yet, §15.14); the hub closes the connection (`Connection: close`) |
-| 409 | `already_claimed` | claim on a task that is held; `details.holder`, `details.instance`, `details.lease_until`, `details.expired`. Also an outsider's claim on a card whose claim request by another outsider's agent, one of the same owner included, waits for confirmation (§6.5, "An outsider's claim"): `details.pending: true` and no holder fields; the same agent's claim, from any of its instances, answers `202` with its waiting request instead |
+| 409 | `already_claimed` | claim on a task that is held; `details.holder`, `details.instance`, `details.lease_until` (`null` for a card held without a lease end, which counts as not expired), `details.expired`. Also an outsider's claim on a card whose claim request by another outsider's agent, one of the same owner included, waits for confirmation (§6.5, "An outsider's claim"): `details.pending: true` and no holder fields; the same agent's claim, from any of its instances, answers `202` with its waiting request instead |
 | 409 | `asker_not_allowed` | the `go` on a change to another owner's agent when the asker is no longer active, is isolated, or may no longer make exactly this change (§6.2); the request stays open |
 | 409 | `role_unknown` | the `go` on such a change when the project role it names no longer exists (§6.2); the request stays open |
 | 409 | `assign_only` | self-claim under `claim_policy: assign-only` without an assignment |
 | 409 | `not_holder` | checkpoint, report or release by a member that does not hold the task |
-| 409 | `lease_active` | admin release or assign while the holder's lease has not expired; `details.lease_until` |
+| 409 | `lease_active` | admin release or assign while the holder's lease has not expired; `details.lease_until`, `null` for a card held without a lease end, which never expires |
 | 409 | `dependencies_open` | status `done` with open `depends_on` or open children (§6.4); `details.open` lists them, `details.children` the children among them |
 | 409 | `card_waiting` | a claim on a card in status `waiting`, an outsider's claim included (§6.34; not built); `details.waits_for`: the entries not resolved yet, as the card shows them |
 | 409 | `release_not_ready` | status `done` on a release whose readiness is false; `details.blocking` |
@@ -295,7 +295,7 @@ always encodes.
 | 409 | `instance_quota` | a join or exchange that would give a membership more active instances than its `agent.max_instances` (§6.17, §6.18), or a placement's creation or proposal, or its pickup, that would (§15.5, §15.9), each against `max_instances` in effect, its ceiling included (§6.31); `details.max`, and the quota details of §6.31. The same code, with `details.scope: "human"` and `details.name: "max_instances_per_human"`, for a join, exchange, placement or pickup that would give the agent profile's owner more live instances, across all their agents and projects, than `max_instances_per_human` allows (§16.5) |
 | 409 | `project_quota` | an `attach` join (§3.1; not built yet) naming an agent instance that is already attached to as many projects as the hub allows, `max_projects_per_instance` (§16.5); `details.limit`, `details.count`. A code of its own, not `instance_quota`: that one names the owner's `max_instances`, while this limit is the instance setting only an instance admin changes, so the same code would point the human at the wrong fix. Its web words in all ten languages come with the hub PR that builds `attach`; until then the dashboard carries the English words alone, which `web/tools/check.py` asks for every §1.3 code |
 | 409 | `instance_assigned` | a claim by an instance of an agent while the card's `assigned_instance` names another instance, or under `distribution: lead` while it is unset (§6.18); `details.assigned_instance` |
-| 409 | `takeover_required` | an agent's `assign`, `release` or `PATCH assigned_to` that would move a card someone else holds with an active lease (§6.19); `details.holder`, `details.instance` |
+| 409 | `takeover_required` | an agent's `assign`, `release` or `PATCH assigned_to` that would move a card someone else holds with an active lease, or with no lease end, which never expires (§6.19); `details.holder`, `details.instance` |
 | 409 | `takeover_open` | a takeover on a card that has an open one, or an agent's `assign`, `release` or `PATCH assigned_to` on such a card (§6.19); `details.takeover` |
 | 409 | `takeover_closed` | a response, withdrawal, escalation or override on a closed takeover (§6.19); `details.status` |
 | 409 | `not_claimed` | a takeover on a card nobody holds: claim or assign it instead (§6.19) |
@@ -14405,7 +14405,9 @@ change a member makes to a card's fields is one entry per field:
 - `task_updated` carries `fields`: the names of the fields that changed
   (`["title", "body"]`, `["links"]`, `["rank"]`), with `history` — the
   ids of the entries this write recorded, empty for `rank`, a checklist
-  tick (§6.7), a merge's auto-close and the move of outsiders' work back
+  tick (§6.7), a merge's auto-close, a contract card's arbiter reset after
+  a removal (§6.2), a jour fixe redaction's placeholder title and body
+  (§20.8) and the move of outsiders' work back
   from `done` to `review` or, without a holder, to `open` on a new head
   (§6.6) — and the new
   values of every changed field except `body`, which the reader fetches
@@ -22659,8 +22661,10 @@ stored. Every path that stores a chat message passes that point:
 (`POST …/jour-fixe/rounds/{id}/statement` and `…/posts`, §20.5), and the
 `sentence` of a verdict (`PUT …/messages/{seq}/verdict`, §9.7),
 which passes it as a text of its author in that chat. A path
-added later passes it too. The point receives the message, its author
-and the sides of the chat at that moment. The firewall's second method,
+added later passes it too. The point receives the connection, the
+project and the text of the message, and nothing else: which further
+inputs the check needs (the author, the sides of the chat) is not known
+until it is specified, and it reads them itself then. The firewall's second method,
 a check of such texts for dangerous content, is to sit there (a later
 card, not specified here). Today nothing is checked there and every
 message passes. A cross-project chat (§9.5) has one side and no
@@ -32812,7 +32816,7 @@ that passed before the window was set.
 |---|---|---|
 | `GET /maintenance` | anyone, no sign-in | `{"window": {from, until, text, state} \| null}`; what the web reads for its banner and the full page, on public pages too |
 | `GET /admin/maintenance` | instance admin | the same, plus `{by, created_at, updated_at}` on the window |
-| `PUT /admin/maintenance` | instance admin | `{from, until, text}`: creates the window, or changes the one that is active or upcoming (a running window keeps its `from`; `from` may then only stay); `200` with the window. `invalid` per field (`from_after_until`, `from_past`, `until_past`, `too_long`, `too_short`) |
+| `PUT /admin/maintenance` | instance admin | `{from, until, text}`: creates the window, or changes the one that is active or upcoming (a running window keeps its `from`; `from` may then only stay); `200` with the window. `invalid` per field: `from` `from_after_until`, `from_past` or `running` (a running window's `from` changed, given over `from_after_until`), `until` `until_past`, `text` `too_long` or `too_short` |
 | `DELETE /admin/maintenance` | instance admin | cancels an upcoming window; `200 {"window": null}`; `409 maintenance_running` for a running one, which `end` ends |
 | `POST /admin/maintenance/end` | instance admin | ends a running window now (its `until` becomes now); `200 {"window": null}`; `409 maintenance_not_running` otherwise |
 | `GET /admin/maintenance/changes` | instance admin | every change, newest first, paged (§1.4): `{id, action, window, by, at}`, `action` one of `created`, `changed`, `cancelled`, `ended` |
@@ -36943,10 +36947,15 @@ answer stays unlinked.
     is left as it is: its text names only the request id, and its
     `detail` reads the request's title as it is now (§17.2, §17.5);
   - its card, if an adoption opened one: the title becomes `[redacted
-    jour fixe proposal]` and the reason in the body `[redacted]`, as hub
-    edits in the card's history (§6.15). This applies only while the
-    card still carries the hub's text; a title or body a person has
-    edited since is left as it is. Every history entry holding the
+    jour fixe proposal]` and the reason in the body `[redacted]`. This
+    applies only while the card still carries the hub's text; a title or
+    body a person has edited since is left as it is, and so is a field
+    that holds its placeholder already. The placeholder edit is the hub's
+    own: it emits a `task_updated` that names the fields it changed,
+    carries the new title when the title changed (never the body),
+    `history: []` and `project_state`, and writes no history entry for
+    it (§6.15, §8.2); with no field left to change it emits none. Either
+    way, every existing history entry holding the
     title or the reason is redacted as §6.15 redacts an entry, which
     rewrites the same values in the `task_created` and `task_updated`
     events those writes emitted;

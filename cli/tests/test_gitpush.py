@@ -502,6 +502,32 @@ def test_the_runner_records_the_repository_and_its_path_for_claude_code(
     assert not (ctx.clone / ".git" / "maity" / gitpush.PUSH).exists()
 
 
+def test_a_gitlab_subgroup_project_is_recorded_and_pushed_to_by_its_whole_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """2 to 22 segments off github.com and bitbucket.org, as the hub stores a repository: the
+    record holds the whole path and the push goes to its https URL (tsk-7rerkwkedrzp)."""
+    monkeypatch.setenv("PATH", "/usr/bin")
+    ctx = context(tmp_path, "claude-code", "https://gitlab.example/g/sub/name.git")
+    assert adapters.push_record(ctx) == "gitlab.example/g/sub/name\n/usr/bin\n"
+    assert gitpush.url_of("gitlab.example/g/sub/name") == "https://gitlab.example/g/sub/name.git"
+    assert gitpush.url_of(REPOSITORY) == f"https://{REPOSITORY}.git"
+    deep = "gitlab.example/" + "/".join(f"g{i}" for i in range(1, 22)) + "/n"  # 22 segments
+    assert gitpush.plain_repository(deep)
+    assert gitpush.url_of(deep) == f"https://{deep}.git"
+
+
+@pytest.mark.parametrize(
+    "repository",
+    ["github.com/o/sub/n", "bitbucket.org/o/sub/n", "gitlab.example/g",
+     "gitlab.example/" + "/".join(f"g{i}" for i in range(1, 23)) + "/n",  # 23 segments
+     "gitlab.example/g/-/n", "gitlab.example/g//n", "gitlab.example:2222/g/sub/n",
+     "gitlab.example/g/./n"],
+)  # fmt: skip
+def test_a_path_the_hub_does_not_store_is_no_push_record(repository: str) -> None:
+    assert not gitpush.plain_repository(repository)
+
+
 @pytest.mark.parametrize(
     ("harness_id", "repository"),
     [("codex", REPOSITORY), ("opencode", REPOSITORY), ("antigravity", REPOSITORY),

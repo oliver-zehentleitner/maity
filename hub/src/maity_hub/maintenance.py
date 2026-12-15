@@ -73,15 +73,19 @@ def state(row: Any, now: datetime | None = None) -> str:
     return "running" if row.starts_at <= (now or clock.now()) else "upcoming"
 
 
+def window_fields(starts_at: datetime, ends_at: datetime, text: str) -> dict[str, Any]:
+    """`{from, until, text}` of a window, in that order: the part its view, its broadcast and
+    each row of the admin's change list share (§16.12)."""
+    return {"from": clock.rfc3339(starts_at), "until": clock.rfc3339(ends_at), "text": text}
+
+
 def view(row: Any | None, *, admin: bool = False) -> dict[str, Any] | None:
     """`{from, until, text, state}` of a window, for `GET /maintenance`, `/me` and the packet;
     the admin's read adds who set it and when."""
     if row is None:
         return None
     found: dict[str, Any] = {
-        "from": clock.rfc3339(row.starts_at),
-        "until": clock.rfc3339(row.ends_at),
-        "text": row.text,
+        **window_fields(row.starts_at, row.ends_at, row.text),
         "state": state(row),
     }
     if admin:
@@ -225,8 +229,6 @@ def refusal_page(
     """The `503` page of the hub's own pages while a window runs (§16.12): in the landing page's
     header and footer around the door (§16.7.5) where `frame` could be read, else the small page
     with the product line, so it never depends on more than the window it reports."""
-    from html import escape
-
     from starlette.responses import HTMLResponse
 
     from maity_hub import product_line, render
@@ -641,14 +643,7 @@ def broadcast(conn: Connection, kind: str, row: Any, by: str) -> None:
     for m in members:
         if accepts(choices.get(owners.get(m.agent_id)), m.agent_id):
             audience.setdefault(m.project_id, []).append(f"member:{m.agent_id}")
-    payload = {
-        "window": {
-            "from": clock.rfc3339(row.starts_at),
-            "until": clock.rfc3339(row.ends_at),
-            "text": row.text,
-        },
-        "by": by,
-    }
+    payload = {"window": window_fields(row.starts_at, row.ends_at, row.text), "by": by}
     for project_id, tokens in audience.items():
         events.emit(conn, project_id, kind, tokens, payload, actor=events.Actor(None, human_id=by))
 

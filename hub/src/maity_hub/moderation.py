@@ -438,6 +438,12 @@ def _remove(
     if report.target_type == "message":
         from maity_hub.routes.events import tombstone
 
+        # The project's lock before the event's row, as a chat's own redaction takes it
+        # (`routes.events._redact_in_group`): a statement's removal goes on to its round, its
+        # requests and its cards (§20.8), each written under that lock. After the report's
+        # row, as every removal here takes it (`reports.resolve`).
+        if report.project_id is not None:
+            lock_project(conn, report.project_id)
         row = conn.execute(
             select(t.event).where(
                 t.event.c.seq == int(report.target_id),

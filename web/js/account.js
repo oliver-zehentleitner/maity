@@ -184,46 +184,30 @@ window.Maity = window.Maity || {};
   // ?cascade=true, which ends those memberships; the projects are named first.
   // who: the profile as GET /agents has it; done(tombstone, words).
   function profileDelete(who, done) {
-    const status = M.statusLine();
-    const id = "profile-delete-" + who.id;
     const where = (who.memberships || []).map((x) => x.project);
-    const typed = h("input", { id, autocomplete: "off", spellcheck: "false", placeholder: "@" + who.handle });
-    const go = h("button", { type: "submit", class: "danger" }, M.t("profile_delete.submit"));
-    // One deletion at a time, and only for the handle as it is typed now: the
-    // field is locked while the call runs, and the button follows the field.
-    let busy = false;
-    const confirmed = () => typed.value.trim().replace(/^@/, "") === who.handle;
-    const settle = () => { go.disabled = busy || !confirmed(); };
-    settle();
-    typed.addEventListener("input", settle);
-    const form = h("form", {
-      class: "profile-delete inline-form",
-      onsubmit: async (e) => {
-        e.preventDefault();
-        if (busy || !confirmed()) return;
-        busy = true;
-        typed.disabled = true;
-        settle();
-        status.busy(M.t("profile_delete.busy"));
-        try {
-          const answer = await M.api.del("/agents/" + encodeURIComponent(who.id) + (where.length ? "?cascade=true" : ""));
-          status.done();
-          done(answer, where.length ? M.t("profile_delete.done_ended", { handle: who.handle }) : M.t("profile_delete.done", { handle: who.handle }));
-        } catch (err) {
-          busy = false;
-          typed.disabled = false;
-          settle();
-          // In use (§6.3): its memberships, or, with none, an active placement that would admit it (A2571).
-          const inUse = err.code === "profile_in_use" && err.details ? err.details : null;
-          const members = inUse && Array.isArray(inUse.memberships) ? inUse.memberships : [];
-          const placed = inUse && Array.isArray(inUse.placements) ? inUse.placements : [];
-          const words = members.length ? M.t("profile_delete.in_use", { projects: names(members.map((x) => x.project)) })
-            : placed.length ? M.t("profile_delete.in_use_placement") : null;
-          status.fail(M.t("profile_delete.failed"), words ? { message: words } : err);
-        }
+    // One deletion at a time, and only for the handle as it is typed now.
+    const form = M.dom.typedConfirm({
+      id: "profile-delete-" + who.id,
+      className: "profile-delete inline-form",
+      handle: who.handle,
+      label: M.t("profile_delete.type", { handle: who.handle }),
+      button: M.t("profile_delete.submit"),
+      busy: M.t("profile_delete.busy"),
+      run: async (status) => {
+        const answer = await M.api.del("/agents/" + encodeURIComponent(who.id) + (where.length ? "?cascade=true" : ""));
+        status.done();
+        done(answer, where.length ? M.t("profile_delete.done_ended", { handle: who.handle }) : M.t("profile_delete.done", { handle: who.handle }));
       },
-    },
-    h("label", { for: id }, M.t("profile_delete.type", { handle: who.handle })), typed, go, status.el);
+      onError: (err, status) => {
+        // In use (§6.3): its memberships, or, with none, an active placement that would admit it (A2571).
+        const inUse = err.code === "profile_in_use" && err.details ? err.details : null;
+        const members = inUse && Array.isArray(inUse.memberships) ? inUse.memberships : [];
+        const placed = inUse && Array.isArray(inUse.placements) ? inUse.placements : [];
+        const words = members.length ? M.t("profile_delete.in_use", { projects: names(members.map((x) => x.project)) })
+          : placed.length ? M.t("profile_delete.in_use_placement") : null;
+        status.fail(M.t("profile_delete.failed"), words ? { message: words } : err);
+      },
+    });
     return h("div", { class: "profile-delete-box" },
       h("h4", { class: "profile-delete-title" }, M.t("profile_delete.title")),
       h("p", { class: "hint" }, where.length ? M.t("profile_delete.hint_member", { projects: names(where) }) : M.t("profile_delete.hint_none")),

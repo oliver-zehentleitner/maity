@@ -29,7 +29,7 @@ from maity_hub.auth.caller import Caller
 from maity_hub.deps import AnyCaller, engine_of
 from maity_hub.errors import ApiError, invalid, rate_limited, require_open
 from maity_hub.namespace import ProjectRoute
-from maity_hub.routes.tasks import _locked, _project_card
+from maity_hub.routes.tasks import locked_membership, project_card
 from maity_hub.views import deleted, ts
 
 router = APIRouter(route_class=ProjectRoute)
@@ -57,7 +57,7 @@ def _admit(conn: Connection, caller: Caller, slug: str, card_id: str) -> tuple[M
     standing. The answer outside the set is the same whether or not the card has a text."""
     mine = membership(conn, caller, slug)
     mine.require("project:read")
-    card = _project_card(conn, mine, card_id)
+    card = project_card(conn, mine, card_id)
     if mine.bridged or caller.bridge is not None:
         raise _refused("bridge_no_restricted", "a bridged call reaches no restricted text")
     if not restricted.in_set(conn, mine.project, mine.id):
@@ -297,7 +297,7 @@ def _admit_locked(
     """The project lock first, then the access check inside it (§6.4 "Access"): a set or
     membership change committed before the lock is seen, so a caller it removed writes
     nothing. The project the write decides on is the one read under the lock."""
-    locked = _locked(conn, membership(conn, caller, slug))
+    locked = locked_membership(conn, membership(conn, caller, slug))
     mine, card = _admit(conn, caller, slug, card_id)
     return replace(mine, project=locked.project), card
 

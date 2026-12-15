@@ -1834,6 +1834,44 @@ twenty-six: a visible change in ten languages, which is the owner's to
 want, not a clean-up's to bring. Leaving the eleven places as they were:
 the next Copy would have been a twelfth copy of the same lines.
 
+## The typed-handle confirm and the file download are one helper each in dom.js; each place keeps its words and its way of ending
+
+**Id:** d87ce43f-400d-414b-b0e6-553141f79894
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the clean-up audit's findings #53 and #54 (card tsk-eed6xxgbssxn); the lead's go for them as a clean-up without a change of behaviour, 2026-12-14
+**Revisit when:** a fourth place asks for a typed handle, or a place wants its confirm to end differently from the three below
+
+Deleting an agent profile (account.js), the account (your-data.js) and an
+organisation (orgs.js) each ask for the handle to be typed, with the same
+field, the same button that stays off until the handle is typed (with or
+without its @), the same one-call-at-a-time lock and the same way of opening
+the field again when the call fails. `M.dom.typedConfirm(opts)` is that form
+once. What differs stays with the place, through `opts`: the field's id and
+the form's classes (the smoke test and the e2e steps find them), the words
+(label, button, running line), `run(status)` (the call and how it ends: the
+profile says done and tells its list, the account redraws its page, the
+organisation changes the route) and `onError(err, status)` (the profile says
+which projects keep it, the other two say a cancelled step-up is no failure).
+The generic file download left your-data.js for `M.dom.saveFile`: the
+recovery codes (security.js) called it without a guard and the site's bundle
+(site-io.js) behind `if (M.yourData)`, so two of its three callers depended on
+a file that loads later.
+
+**Reason:** the lock and the comparison are the part that must not drift: a
+fourth copy with the check on the untrimmed value, or without the lock, would
+let a second call go out or a wrong handle through. A clean-up changes no
+text and no id, so nothing a person sees or a test finds is different.
+
+**Rejected alternatives:**
+- One catalog sentence and one set of classes for the three forms: a visible
+  change in ten languages, and the ids and classes other tests rely on.
+- The helper doing the ending too (done, redraw, route): the three endings
+  differ in kind, and a parameter for each would be the three forms again.
+- Keeping the download in your-data.js and guarding it everywhere: the guard
+  only hides that a file for an unrelated page is needed to save a text.
+
 ## The three size formatters stay apart: each puts a different unit into its own catalog sentence
 
 **Id:** c502d9ee-0b6c-4183-9585-5520e52cb64a

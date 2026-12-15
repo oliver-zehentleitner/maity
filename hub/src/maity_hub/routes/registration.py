@@ -32,10 +32,10 @@ from maity_hub import (
     registration_mail,
 )
 from maity_hub import tables as t
-from maity_hub.admin import instance_admin_id
+from maity_hub.admin import require_instance_admin
 from maity_hub.auth import anonymous, known_sources, passwords, second_factor, single_use
 from maity_hub.deps import HumanCaller, engine_of, origin_of, settings_of
-from maity_hub.errors import ApiError, forbidden, invalid, not_found, rate_limited
+from maity_hub.errors import ApiError, invalid, not_found, rate_limited
 from maity_hub.ids import new_id
 from maity_hub.mail import address
 from maity_hub.net import limit_key
@@ -295,15 +295,10 @@ def _void_earlier(conn: Connection, normalized: str, source: str, now: Any) -> N
 # --- the instance admin's side (§16.4) ------------------------------------------------
 
 
-def _require_admin(conn: Connection, caller: HumanCaller) -> None:
-    if caller.principal_id != instance_admin_id(conn):
-        raise forbidden("instance:admin")
-
-
 @router.get("/admin/settings/registration")
 def get_settings(request: Request, caller: HumanCaller) -> JSONResponse:
     with engine_of(request).begin() as conn:
-        _require_admin(conn, caller)
+        require_instance_admin(conn, caller.principal_id)
         return JSONResponse(registration.view(conn, _resolved(conn, settings_of(request))))
 
 
@@ -312,7 +307,7 @@ def patch_settings(
     request: Request, caller: HumanCaller, body: Annotated[dict[str, Any], Body()]
 ) -> JSONResponse:
     with engine_of(request).begin() as conn:
-        _require_admin(conn, caller)
+        require_instance_admin(conn, caller.principal_id)
         second_factor.require_step_up(conn, settings_of(request), caller)  # §2.8.4
         ready = registration.mail_ready(conn, settings_of(request))
         registration.patch(conn, _environment(request), ready, body, caller.principal_id)
@@ -323,7 +318,7 @@ def patch_settings(
 def lift_block(blocked: str, request: Request, caller: HumanCaller) -> Response:
     """Lift a block early; idempotent (§16.4)."""
     with engine_of(request).begin() as conn:
-        _require_admin(conn, caller)
+        require_instance_admin(conn, caller.principal_id)
         conn.execute(
             delete(t.registration_block).where(
                 t.registration_block.c.address_normalized == registration.normalized(blocked)
@@ -347,7 +342,7 @@ def list_registrations(
 ) -> JSONResponse:
     """The accounts that wait for approval, oldest first (§16.4)."""
     with engine_of(request).begin() as conn:
-        _require_admin(conn, caller)
+        require_instance_admin(conn, caller.principal_id)
         registration_accounts.expire(conn, settings_of(request))
         c = t.account_registration.c
         query = select(t.account_registration).where(c.status == "pending")
@@ -387,7 +382,7 @@ def _decidable(conn: Connection, human_id: str, hub: Any) -> Any:
 @router.post("/admin/registrations/{human_id}/approve")
 def approve_registration(human_id: str, request: Request, caller: HumanCaller) -> JSONResponse:
     with engine_of(request).begin() as conn:
-        _require_admin(conn, caller)
+        require_instance_admin(conn, caller.principal_id)
         row = _decidable(conn, human_id, settings_of(request))
         registration_accounts.approve(conn, row, caller.principal_id, settings_of(request))
         return JSONResponse({**registration_accounts.item(conn, row), "account_status": "active"})
@@ -400,7 +395,7 @@ def reject_registration(
     if any(ord(c) < 32 and c not in "\n\t" or ord(c) == 127 for c in body.reason):
         raise invalid({"reason": "invalid"})
     with engine_of(request).begin() as conn:
-        _require_admin(conn, caller)
+        require_instance_admin(conn, caller.principal_id)
         row = _decidable(conn, human_id, settings_of(request))
         registration_accounts.remove(
             conn, row, "rejected", caller.principal_id, body.reason, settings_of(request)

@@ -4,14 +4,17 @@ outside within `outside_roles` (tsk-kkgk4cpksrvx)."""
 
 from __future__ import annotations
 
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from sqlalchemy import Engine, select, update
+from sqlalchemy import Engine, func, select, update
+from sqlalchemy.exc import NoResultFound
 
 from maity_hub import agent_owners, clock, events
 from maity_hub import tables as t
-from tests import factory, flow
+from maity_hub.errors import ApiError
+from tests import factory, flow, statements
 from tests.conftest import ClientFactory
 
 PROJECT = "/projects/maintainer/maity"
@@ -620,3 +623,425 @@ def test_a_narrower_list_is_not_refused_for_a_blue_team_agent(
     narrowed = _set(owner, outside_roles=["coder"])
     assert narrowed.status_code == 200, narrowed.text
     assert _row(migrated, made.agent_id).role == "coder"  # the pass after the change
+
+
+# --- the rules as the functions answer them -------------------------------------------------------
+#
+# `within_limits` and `check_assignment` judge trust and role by one rule; `reconcile` and
+# `check_policy` read one set of agents at work; `is_outside` asks the owner's membership alone.
+# Pinned at the edges, the reply of each refusal included (tsk-5whysgm79amz, item 9).
+
+_LISTED = SimpleNamespace(
+    # `ghost` is on a stored list but names no role of the project; `blue-team` reads without.
+    outside_roles=["coder", "doc-writer", "ghost", "blue-team"],
+    roles=[{"name": "doc-writer", "base": "writer"}],
+)
+
+
+@pytest.mark.parametrize(
+    ("trust", "role", "role_base", "allowed"),
+    [
+        ("member", "coder", None, True),
+        ("guest", "coder", None, True),
+        ("admin", "coder", None, False),
+        ("owner", "coder", None, False),
+        (None, "coder", None, False),
+        ("member", "designer", None, False),  # a working base, but not on the list
+        ("member", "doc-writer", None, True),  # the project role's base
+        ("member", "doc-writer", "reviewer", False),  # the given base wins over the stored one
+        ("member", "doc-writer", "designer", True),
+        ("member", "coder", "reviewer", False),  # for a built-in role too
+        ("member", "ghost", None, False),  # no base at all
+        ("member", "ghost", "coder", True),
+        ("member", "blue-team", None, False),  # read without it
+        ("outside", "coder", None, True),
+        ("outside", "designer", None, False),
+        ("outside", "doc-writer", "reviewer", False),
+        ("outside", "ghost", "coder", True),
+        ("outside", "blue-team", "blue-team", False),
+    ],
+)
+def test_within_limits_at_its_edges(
+    trust: str | None, role: str, role_base: str | None, allowed: bool
+) -> None:
+    # A trust of None is outside the signature; the rule still answers it.
+    within = agent_owners.within_limits(_LISTED, trust, role, role_base)  # type: ignore[arg-type]
+    assert within is allowed
+    if trust == "outside":  # `scopes.OUTSIDE`
+        assert agent_owners.outside_role_allowed(_LISTED, role, role_base) is allowed
+
+
+_OUTSIDER = "an agent of an owner from outside stays within outside_roles"
+_OUTSIDE_TRUST = "an outsider's agent stays within outside_roles"
+
+
+def _assignment(engine: Engine, principal: str, values: dict[str, Any]) -> Any:
+    """What `check_assignment` answers: None, or the refusal as `(status, code, message,
+    fields)`, the fields in the order they were named."""
+    with engine.connect() as conn:
+        project = conn.execute(select(t.project)).one()
+        row = conn.execute(
+            select(t.membership).where(
+                (t.membership.c.agent_id == principal) | (t.membership.c.human_id == principal)
+            )
+        ).one()
+        try:
+            agent_owners.check_assignment(conn, project, row, values)
+        except ApiError as refused:
+            fields = refused.details["fields"]
+            return (refused.status, refused.code, refused.message, list(fields.items()))
+    return None
+
+
+def test_check_assignment_answers_each_refusal_as_before(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine
+) -> None:
+    _roles(owner, [{"name": "doc-writer", "base": "writer"}])
+    assert (
+        _set(owner, agent_owners="anyone", outside_roles=["coder", "doc-writer"]).status_code == 200
+    )
+    friend = _friend(make_client, migrated, member=False)
+    lent = factory.agent(migrated, _project(migrated), friend.id).agent_id
+    mine = factory.agent(migrated, _project(migrated), owner.id).agent_id
+    role = [("role", "outside_owner")]
+    trust = [("trust", "outside_owner")]
+    for values, answer in (
+        ({}, None),
+        ({"areas": ["web/"], "role_base": "reviewer"}, None),  # neither trust nor role
+        ({"trust": "guest"}, None),
+        ({"trust": "member", "role": "coder"}, None),
+        ({"role": "doc-writer"}, None),
+        ({"role": "coder", "role_base": "designer"}, None),  # a given base that works
+        ({"trust": "admin"}, (400, "invalid", _OUTSIDER, trust)),
+        ({"trust": None}, (400, "invalid", _OUTSIDER, trust)),
+        ({"role": "reviewer"}, (400, "invalid", _OUTSIDER, role)),
+        ({"role": "designer"}, (400, "invalid", _OUTSIDER, role)),  # not on the list
+        ({"role": "doc-writer", "role_base": "reviewer"}, (400, "invalid", _OUTSIDER, role)),
+        ({"role": "reviewer", "trust": "admin"}, (400, "invalid", _OUTSIDER, trust + role)),
+    ):
+        assert _assignment(migrated, lent, values) == answer, values
+    # A member's agent, a human, and the setting `members` hold no limits.
+    assert _assignment(migrated, mine, {"trust": "admin", "role": "reviewer"}) is None
+    assert _assignment(migrated, owner.id, {"trust": "admin", "role": "reviewer"}) is None
+    assert _set(owner, agent_owners="members").status_code == 200
+    with migrated.begin() as conn:  # the pass isolated it; the check does not ask
+        conn.execute(
+            update(t.membership).where(t.membership.c.agent_id == lent).values(isolated_since=None)
+        )
+    assert _assignment(migrated, lent, {"trust": "admin", "role": "reviewer"}) is None
+    # Trust `outside` is held to the list whatever the setting and the owner; its trust field
+    # is not judged here.
+    with migrated.begin() as conn:
+        conn.execute(
+            update(t.membership).where(t.membership.c.agent_id == mine).values(trust="outside")
+        )
+    for values, answer in (
+        ({"trust": "admin"}, None),
+        ({"role": "coder"}, None),
+        ({"role": "doc-writer"}, None),
+        ({"trust": "admin", "role": "reviewer"}, (400, "invalid", _OUTSIDE_TRUST, role)),
+        ({"role": "designer"}, (400, "invalid", _OUTSIDE_TRUST, role)),
+        ({"role": "doc-writer", "role_base": "reviewer"}, (400, "invalid", _OUTSIDE_TRUST, role)),
+    ):
+        assert _assignment(migrated, mine, values) == answer, values
+
+
+def _membership_of(engine: Engine, human_id: str, **values: Any) -> None:
+    project_id = _project(engine)  # not inside the transaction: SQLite has one writer
+    with engine.begin() as conn:
+        conn.execute(
+            update(t.membership)
+            .where(t.membership.c.human_id == human_id, t.membership.c.project_id == project_id)
+            .values(**values)
+        )
+
+
+def _agent_set(engine: Engine, agent_id: str, **values: Any) -> None:
+    with engine.begin() as conn:
+        conn.execute(
+            update(t.membership).where(t.membership.c.agent_id == agent_id).values(**values)
+        )
+
+
+def _owners(engine: Engine) -> dict[str, str]:
+    """An agent's owner in each state the outside rule may meet, by name: the human's id."""
+    project_id = _project(engine)
+    owners = {}
+    for name in ("member", "ended", "isolated", "paused", "never", "deleted"):
+        owners[name] = factory.human(engine, f"o-{name}")
+        if name != "never":
+            factory.membership(engine, project_id, "member", human_id=owners[name])
+    _membership_of(engine, owners["ended"], active=None, removed_at=clock.now())
+    _membership_of(engine, owners["isolated"], isolated_since=clock.now())  # not read for a human
+    _membership_of(engine, owners["paused"], paused_since=clock.now(), paused_reason="away")
+    return owners
+
+
+def _agents_of(engine: Engine, owners: dict[str, str]) -> dict[str, str]:
+    """An agent of each owner of `_owners`, by the same name; the one of `deleted` has its
+    profile deleted, which keeps its owner."""
+    agents = {
+        name: factory.agent(engine, _project(engine), human).agent_id
+        for name, human in owners.items()
+    }
+    with engine.begin() as conn:
+        conn.execute(
+            update(t.agent_profile)
+            .where(t.agent_profile.c.id == agents["deleted"])
+            .values(deleted_at=clock.now(), live=None)
+        )
+    return agents
+
+
+def test_is_outside_asks_the_owners_active_membership_alone(
+    owner: flow.Human, migrated: Engine
+) -> None:
+    agents = _agents_of(migrated, _owners(migrated))
+    rows = {name: _row(migrated, agent) for name, agent in agents.items()}
+    with migrated.connect() as conn:
+        project = conn.execute(select(t.project)).one()
+        outside = {name: agent_owners.is_outside(conn, project, row) for name, row in rows.items()}
+    assert outside == {
+        "member": False,
+        "ended": True,
+        "isolated": False,
+        "paused": False,
+        "never": True,
+        "deleted": False,
+    }
+
+
+def test_is_outside_answers_a_row_read_for_its_project_from_the_row(
+    owner: flow.Human, migrated: Engine
+) -> None:
+    """A row `_agents_at_work` read for the project carries the answer: `is_outside` sends no
+    statement for it and answers as for the membership row alone (tsk-5whysgm79amz)."""
+    agents = _agents_of(migrated, _owners(migrated))
+    alone = {agent: _row(migrated, agent) for agent in agents.values()}
+    with migrated.connect() as conn:
+        project = conn.execute(select(t.project)).one()
+        rows = agent_owners._agents_at_work(conn, project.id)
+        assert {row.agent_id for row in rows} == set(alone)
+        carried: dict[str, bool] = {}
+
+        def read() -> None:
+            for row in rows:
+                carried[row.agent_id] = agent_owners.is_outside(conn, project, row)
+
+        assert statements.count_statements(migrated, read, async_engines=False) == 0
+        asked = {agent: agent_owners.is_outside(conn, project, row) for agent, row in alone.items()}
+    assert carried == asked
+
+
+def test_is_outside_asks_again_for_a_row_read_for_another_project(
+    owner: flow.Human, migrated: Engine
+) -> None:
+    """A row `_agents_at_work` read for one project, asked for another, is answered by the
+    owner's membership in that other project, as the membership row alone is: what the row
+    carries is its own project's answer (tsk-5whysgm79amz)."""
+    agents = _agents_of(migrated, _owners(migrated))
+    home = _project(migrated)
+    other = factory.project(migrated, "other")  # none of the owners is a member of it
+    plain = {agent: _row(migrated, agent) for agent in agents.values()}
+    with migrated.connect() as conn:
+        there = conn.execute(select(t.project).where(t.project.c.id == other)).one()
+        rows = agent_owners._agents_at_work(conn, home)
+        answers = {row.agent_id: agent_owners.is_outside(conn, there, row) for row in rows}
+        alone = {agent: agent_owners.is_outside(conn, there, row) for agent, row in plain.items()}
+    assert answers == alone == dict.fromkeys(agents.values(), True)
+
+
+def test_reconcile_isolates_the_outsiders_at_work_in_membership_order(
+    owner: flow.Human, migrated: Engine
+) -> None:
+    """The agents at work: active and not isolated, paused or not. Each outsider's agent is
+    isolated in the order of its membership; an agent of an owner who counts as a member stays."""
+    owners = _owners(migrated)
+    agents = _agents_of(migrated, owners)
+    gone = factory.agent(migrated, _project(migrated), owners["never"]).agent_id
+    held = factory.agent(migrated, _project(migrated), owners["never"]).agent_id
+    paused = factory.agent(migrated, _project(migrated), owners["ended"]).agent_id
+    _agent_set(migrated, gone, active=None, removed_at=clock.now())
+    _agent_set(
+        migrated, held, isolated_since=clock.now(), isolated_reason="kept", isolated_by=owner.id
+    )
+    _agent_set(migrated, paused, paused_since=clock.now(), paused_reason="away")
+    with migrated.connect() as conn:
+        before = conn.execute(select(func.max(t.event.c.seq))).scalar()
+    assert _set(owner, agent_owners="members").status_code == 200
+    isolated = {
+        name for name, agent in agents.items() if _row(migrated, agent).isolated_since is not None
+    }
+    assert isolated == {"ended", "never"}
+    assert _row(migrated, paused).isolated_by == HUB
+    assert _row(migrated, held).isolated_reason == "kept"  # an isolation in place stays
+    with migrated.connect() as conn:
+        assert (
+            conn.execute(
+                select(t.membership.c.isolated_since).where(t.membership.c.agent_id == gone)
+            ).scalar()
+            is None
+        )  # an ended membership is not at work
+        told = [
+            e.payload["id"]
+            for e in conn.execute(
+                select(t.event)
+                .where(t.event.c.kind == "member_updated", t.event.c.seq > before)
+                .order_by(t.event.c.seq)
+            )
+            if e.payload.get("changed") == ["isolated"]
+        ]
+    assert told == [agents["ended"], agents["never"], paused]
+
+
+def test_check_policy_counts_the_agents_at_work_held_to_the_list(
+    owner: flow.Human, migrated: Engine
+) -> None:
+    """Each agent holds a role of its own, so a list without that one role says whether
+    `check_policy` counts the agent."""
+    owners = _owners(migrated)
+    project_id = _project(migrated)
+    made = {
+        "outsider": factory.agent(migrated, project_id, owners["never"]),
+        "member": factory.agent(migrated, project_id, owners["member"]),
+        "paused_owner": factory.agent(migrated, project_id, owners["paused"]),
+        "ended_owner": factory.agent(migrated, project_id, owners["ended"]),
+        "paused": factory.agent(migrated, project_id, owners["never"]),
+        "isolated": factory.agent(migrated, project_id, owners["never"]),
+        "inactive": factory.agent(migrated, project_id, owners["never"]),
+        "blue_member": factory.agent(migrated, project_id, owners["never"], "blue-team"),
+        "blue_guest": factory.agent(
+            migrated, project_id, owners["never"], "blue-team", trust="guest"
+        ),
+        "blue_admin": factory.agent(
+            migrated, project_id, owners["never"], "blue-team", trust="admin"
+        ),
+        "outside_trust": factory.agent(
+            migrated, project_id, owners["member"], "coder", trust="outside"
+        ),
+    }
+    roles = {name: "blue-team" if name.startswith("blue") else f"r-{name}" for name in made}
+    for name, agent in made.items():
+        if not name.startswith("blue"):
+            _agent_set(migrated, agent.agent_id, role=roles[name], role_base="coder")
+    _agent_set(migrated, made["paused"].agent_id, paused_since=clock.now(), paused_reason="away")
+    _agent_set(migrated, made["isolated"].agent_id, isolated_since=clock.now())
+    _agent_set(migrated, made["inactive"].agent_id, active=None, removed_at=clock.now())
+    every = sorted(set(roles.values()))
+
+    def answer(without: str) -> str | None:
+        with migrated.connect() as conn:
+            project = conn.execute(select(t.project)).one()
+            return agent_owners.check_policy(conn, project, [r for r in every if r != without])
+
+    assert answer("none of them") is None
+    counted = {name for name in made if not name.startswith("blue") and answer(roles[name])}
+    assert counted == {"outsider", "ended_owner", "paused", "outside_trust"}
+    # `blue-team` with trust admin is counted; with member or guest it waits for the pass.
+    assert answer("blue-team") == "outside_owner"
+    _agent_set(migrated, made["blue_admin"].agent_id, isolated_since=clock.now())
+    assert answer("blue-team") is None
+
+
+def _orphan(engine: Engine, agent_id: str) -> None:
+    """The agent's membership names a profile that does not exist: a state the foreign key
+    rules out, written past it, so that the answer for it stays pinned (`require_owner`)."""
+    if engine.dialect.name != "sqlite":
+        pytest.skip("written past the foreign key on SQLite alone")
+    raw = engine.raw_connection()
+    try:
+        cursor = raw.cursor()
+        cursor.execute("PRAGMA foreign_keys=OFF")
+        try:
+            cursor.execute(
+                "UPDATE membership SET agent_id = 'agt-nobody' WHERE agent_id = ?", (agent_id,)
+            )
+            raw.commit()
+        finally:
+            # On again before the connection goes back to the pool, whatever happened above;
+            # SQLite ignores the pragma inside a transaction, so a failed write is undone first.
+            raw.rollback()
+            cursor.execute("PRAGMA foreign_keys=ON")
+    finally:
+        raw.close()
+
+
+def test_an_agent_without_a_profile_raises_where_its_owner_is_asked(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine
+) -> None:
+    """`NoResultFound`, as `require_owner` answers: from `reconcile` and `check_policy` when
+    they ask its owner, and not where `check_policy` passes it over first (trust `outside`,
+    `blue-team` with trust member)."""
+    project_id = _project(migrated)
+    made = factory.agent(migrated, project_id, owner.id)
+    _orphan(migrated, made.agent_id)
+
+    def policy() -> str | None:
+        with migrated.connect() as conn:
+            project = conn.execute(select(t.project)).one()
+            return agent_owners.check_policy(conn, project, ["coder"])
+
+    def passes() -> None:
+        with events.transaction(migrated) as conn:
+            agent_owners.reconcile(conn, project_id, runners=False)
+
+    with pytest.raises(NoResultFound):
+        policy()
+    with pytest.raises(NoResultFound):
+        passes()
+    _agent_set(migrated, "agt-nobody", role="blue-team", role_base="blue-team")
+    assert policy() is None
+    _agent_set(migrated, "agt-nobody", role="coder", role_base="coder", trust="outside")
+    assert policy() is None
+    _agent_set(migrated, "agt-nobody", role="designer", role_base="designer")
+    assert policy() == "outside_owner"
+
+
+def _costs(migrated: Engine, project_id: str) -> tuple[int, int]:
+    """The statements of `check_policy` and of `reconcile` (without the runners) as they stand."""
+
+    def policy() -> None:
+        with migrated.connect() as conn:
+            project = conn.execute(select(t.project)).one()
+            assert agent_owners.check_policy(conn, project, ["coder"]) is None
+
+    def passes() -> None:
+        with events.transaction(migrated) as conn:
+            agent_owners.reconcile(conn, project_id, runners=False)
+
+    return (
+        statements.count_statements(migrated, policy),
+        statements.count_statements(migrated, passes),
+    )
+
+
+def test_check_policy_reads_the_agents_at_work_once_not_per_agent(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine
+) -> None:
+    """`check_policy` reads the agents at work and their owners in statements that do not grow
+    with their number, whether their owners are members or not."""
+    friend = _friend(make_client, migrated, member=False)
+    project_id = _project(migrated)
+    assert _set(owner, agent_owners="anyone").status_code == 200
+    factory.agent(migrated, project_id, owner.id)
+    factory.agent(migrated, project_id, friend.id)
+    once = _costs(migrated, project_id)[0]
+    for _ in range(4):
+        factory.agent(migrated, project_id, owner.id)
+        factory.agent(migrated, project_id, friend.id)
+    assert _costs(migrated, project_id)[0] == once
+
+
+def test_reconcile_reads_each_owner_at_its_rows_turn(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine
+) -> None:
+    """`reconcile` asks each agent's owner when it comes to that agent, not up front: two
+    statements per agent (the profile's owner, then the owner's membership). On the
+    moderation path it runs without the project lock (see the comment in `reconcile`)."""
+    project_id = _project(migrated)
+    assert _set(owner, agent_owners="anyone").status_code == 200
+    factory.agent(migrated, project_id, owner.id)
+    once = _costs(migrated, project_id)[1]
+    for _ in range(4):
+        factory.agent(migrated, project_id, owner.id)
+    assert _costs(migrated, project_id)[1] == once + 4 * 2
