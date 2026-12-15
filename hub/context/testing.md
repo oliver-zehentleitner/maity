@@ -915,3 +915,34 @@ slow the runner is, and no assertion is loosened. A deliberate break of the dead
 - Letting the test clock or `routes.POLL` carry the timing: the wait's deadline is read from
   `time.monotonic()`, which the tests do not control, and the poll is already set past the
   wait.
+
+## The frame's byte snapshots are rewritten by one pytest option, never by a test on its own
+
+**Id:** 5e1c9a47-3b2d-4f86-9c0e-7a41d2b86f53
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-phjz93fq73zn and the lead's go for it, 2026-12-14 (one documented regenerate command, named by the failing test with the variant); `hub/tests/test_public_frame_bytes.py`, `pytest_addoption` in `hub/tests/conftest.py`
+**Revisit when:** a second test module keeps byte snapshots and wants the same option, or the frame's pages stop being pinned in full bytes
+
+`hub/tests/test_public_frame_bytes.py` compares the full body of every page served in the
+landing page's frame with one file per variant under `hub/tests/data/public_frame/`, from
+fixed inputs and with nothing normalised. A change meant to change those bytes regenerates
+them with one command, from the repository's root:
+
+    hub/.venv/bin/python -m pytest hub/tests/test_public_frame_bytes.py --update-public-frame
+
+It rewrites the files that differ, writes a missing one and leaves the others untouched. Without
+the option, each variant that differs fails with its file name, a diff and that command, and a
+missing file fails the same way.
+
+**Reason:** one change to the frame touches many of the files, so the way to rewrite them must be
+one line that the failure itself prints. A rewrite is asked for by name, and its diff is reviewed
+in the change.
+
+**Rejected alternatives:**
+- A missing file that writes itself and fails once: a deleted file came back silently on the next
+  run, and regeneration meant deleting files by hand.
+- An environment variable: the suite's variables (`MAITY_TEST_DATABASE_URL`, `MAITY_TEST_SHARD`)
+  describe the environment a run happens in, not an action, and a variable left set in a shell
+  would rewrite the snapshots on every run.

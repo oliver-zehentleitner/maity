@@ -69,7 +69,7 @@ def participants_now(conn: Connection, round_rows: list[Any]) -> dict[str, set[s
         return {}
     project_ids = {r.project_id for r in round_rows}
     active = {
-        (r.project_id, r.agent_id or r.human_id)
+        (r.project_id, member_id(r))
         for r in conn.execute(
             select(
                 t.membership.c.project_id, t.membership.c.agent_id, t.membership.c.human_id
@@ -150,14 +150,8 @@ def _post_message(
     # The participants, and every human owner, or an owner's series' `circle_owner`, who
     # reads along (§20.5); a waiting agent as `waiting:` (§9.6).
     audience = [*group_chats.audience(current), *circle.owners(round_row)]
-    author = principal_ids(conn, [actor.membership_id] if actor and actor.membership_id else [])
-    chat_gate.boundary(  # where a chat text may cross the owner boundary (§9.6)
-        conn,
-        round_row.project_id,
-        next(iter(author.values()), ""),
-        body,
-        chat_gate.sides_of(conn, current),
-    )
+    # where a chat text may cross the owner boundary (§9.6)
+    chat_gate.boundary(conn, round_row.project_id, body)
     payload = {
         "type": "chat",
         "to": conversation.id,

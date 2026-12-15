@@ -53,24 +53,6 @@ LEASE_MIN, LEASE_MAX, LEASE_DEFAULT = 600, 86400, 7200
 MAX_PLACEMENTS_DEFAULT = 8  # within the ceiling of §6.31 (ceilings.py)
 WINDOW_MIN, WINDOW_MAX, WINDOW_DEFAULT = 5, 1440, 60  # takeover_window_minutes (§6.19)
 MEMBER_AGENTS_MAX_DEFAULT = 3  # member_agents_max (§3.1), within its ceiling (ceilings.py)
-FIELDS = (
-    "preset",
-    *CHOICES,
-    "contract_arbiter",
-    "lease_seconds",
-    "max_placements",
-    "coordinator",
-    "coordinator_substitute",
-    "review_lead",
-    "takeover_window_minutes",
-    "member_agents_max",
-    "agent_owners",
-    "outside_roles",
-    "own_approvals",
-    "own_agents",
-    "outside_claims_max",
-    "outside_claim_requests_open_max",
-)
 # Kept when a preset changes: a preset must not quietly loosen signing or who may start
 # agents, reset the placement limit, the coordinator seats, the review lead or the takeover
 # window, or publish a badge, or change who may bring agents; only the field itself

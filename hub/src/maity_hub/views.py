@@ -686,7 +686,7 @@ def member_views(
 
     suspended = moderation.suspensions(conn, rows, {a.id: a.owner_id for a in agents.values()})
     profile_holds = moderation.holds_of(
-        conn, "profile", [r.agent_id or r.human_id for r in rows if r.agent_id or r.human_id]
+        conn, "profile", [member_id(r) for r in rows if member_id(r)]
     )
     seen_links: set[str] = set()
     if links is not None:
@@ -711,7 +711,7 @@ def member_views(
         )
         view: dict[str, Any] = {
             **head,
-            "aliases": aliased[row.agent_id or row.human_id],
+            "aliases": aliased[member_id(row)],
             "trust": row.trust,
             "role": row.role,
             "role_base": row.role_base,  # the role itself for a built-in one (§2.3)
@@ -838,7 +838,7 @@ def member_views(
                 if row.subagents and row.subagents_by
                 else None
             )
-        held = profile_holds.get(row.agent_id or row.human_id or "")
+        held = profile_holds.get(member_id(row) or "")
         if held is not None:  # only while a hold stands on the profile (§16.8)
             view["moderation"] = held
         views.append(view)
@@ -861,7 +861,7 @@ def _covers(
                 "member_id": principals[row.cover_by],
                 "since": ts(row.cover_since),
             }
-    by_principal = {(r.project_id, r.agent_id or r.human_id): r.id for r in rows}
+    by_principal = {(r.project_id, member_id(r)): r.id for r in rows}
     projects = list({r.project_id for r in rows})
     found: dict[int, dict[str, str]] = {}  # the substitute's row -> covered member -> since
     if projects:
@@ -1002,7 +1002,7 @@ def _credential_counts(conn: Connection, membership_ids: set[int]) -> dict[int, 
 
 def human_paused(row: Any) -> bool:
     """Paused by someone other than the member itself: the soft stop of §5.3."""
-    return row.paused_since is not None and row.paused_by != (row.agent_id or row.human_id)
+    return row.paused_since is not None and row.paused_by != member_id(row)
 
 
 def agent_view(
@@ -1213,7 +1213,9 @@ def _claim_requests(conn: Connection, card_ids: Sequence[str]) -> dict[str, list
     table's key. Every reader of the card reads it, an outsider included; the reason and who
     settled a request never appear here. The public HTML card does not show it (the lead's
     ruling of 2026-11-25, Q14: `public_cards.render_card` builds its page from its own
-    fields)."""
+    fields). Each item is `claim_requests.item`, the request's own view."""
+    from maity_hub import claim_requests  # it reads views; imported here, not at the top
+
     c = t.claim_request.c
     found: dict[str, list[dict[str, Any]]] = {}
     rows = conn.execute(
@@ -1224,14 +1226,21 @@ def _claim_requests(conn: Connection, card_ids: Sequence[str]) -> dict[str, list
     members = principal_ids(conn, (row.member_id for row in rows))
     for row in rows:
         found.setdefault(row.task_id, []).append(
-            {
-                "id": row.id,
-                "member_id": members.get(row.member_id),
-                "instance": row.instance,
-                "requested_at": ts(row.requested_at),
-            }
+            claim_requests.item(row, members.get(row.member_id))
         )
     return found
+
+
+def children_counts(conn: Connection, card_ids: Sequence[str]) -> dict[str, dict[str, int]]:
+    """Each card's `children` (§6.4 Child cards): `{open, total}` of the cards that name it as
+    their `parent`, `open` those not done or cancelled; one query for all of them."""
+    children = {card_id: {"open": 0, "total": 0} for card_id in card_ids}
+    for child in conn.execute(
+        select(t.card.c.parent, t.card.c.status).where(t.card.c.parent.in_(children))
+    ):
+        children[child.parent]["total"] += 1
+        children[child.parent]["open"] += child.status not in CLOSED
+    return children
 
 
 def _task_views(conn: Connection, rows: Sequence[Any], fg: forge.Forge) -> list[dict[str, Any]]:
@@ -1244,12 +1253,7 @@ def _task_views(conn: Connection, rows: Sequence[Any], fg: forge.Forge) -> list[
         )
     ):
         edges[edge.from_card].setdefault(edge.kind, []).append(edge.to_card)
-    children = {r.id: {"open": 0, "total": 0} for r in rows}
-    for child in conn.execute(
-        select(t.card.c.parent, t.card.c.status).where(t.card.c.parent.in_(children))
-    ):
-        children[child.parent]["total"] += 1
-        children[child.parent]["open"] += child.status not in CLOSED
+    children = children_counts(conn, [r.id for r in rows])
     members = principal_ids(
         conn, (m for r in rows for m in (r.claim_holder, r.created_by, r.assigned_to))
     )

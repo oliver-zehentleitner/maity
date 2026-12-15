@@ -28,7 +28,7 @@ from maity_hub import (
 from maity_hub import tables as t
 from maity_hub.errors import ApiError
 from maity_hub.events import Actor, emit, lock_project, newest_seq, on_commit
-from maity_hub.views import isolated, member_view
+from maity_hub.views import isolated, member_id, member_view
 
 REASON = "membership_isolated"
 BY_HUB = "hub"  # `isolated.by` of an isolation the hub made itself (§6.2)
@@ -132,6 +132,11 @@ def release_claims(conn: Connection, membership_id: int) -> Released:
     )
 
 
+def _state(conn: Connection, project_id: str) -> Any:
+    """The project's state as the database holds it now."""
+    return conn.execute(select(t.project.c.state).where(t.project.c.id == project_id)).scalar_one()
+
+
 def tell_released(conn: Connection, released: Released, actor: Actor | None, project: Any) -> None:
     """The status change of cards `release_claims` gave back, for their watchers (§6.4),
     which renders their public pages too; a card back in `review` from a block tells a merge
@@ -149,11 +154,14 @@ def tell_released(conn: Connection, released: Released, actor: Actor | None, pro
         return
     from maity_hub.routes.tasks import status_moved  # tasks reads availability, and this
 
+    # The state as the database holds it, read once: every caller holds the project lock
+    # here, so it cannot change during the loop, and `project` may be a row read before that
+    # lock (tsk-5whysgm79amz item 10). The released cards are the project's; a card of
+    # another one, which a membership never holds, would read its own as before.
+    state = _state(conn, project.id)
     for card in conn.execute(select(t.card).where(t.card.c.id.in_(released.moved))).all():
-        state = conn.execute(
-            select(t.project.c.state).where(t.project.c.id == card.project_id)
-        ).scalar_one()
-        status_moved(conn, card, state, actor)
+        told = state if card.project_id == project.id else _state(conn, card.project_id)
+        status_moved(conn, card, told, actor)
         if card.status == "review":  # only from `blocked`: `in_progress` went to `open`
             from maity_hub import merged
 
@@ -224,7 +232,7 @@ def isolate(
         cross_chats.isolation_settled(conn, target.agent_id, human_id)
     placements.membership_isolated(conn, target.id, actor, human_id)
     _announce(conn, project, target, actor)
-    cards.drop_signatures(conn, project.id, target.agent_id or target.human_id, actor)  # §6.4
+    cards.drop_signatures(conn, project.id, member_id(target), actor)  # §6.4
     tell_released(conn, released, actor, project)
     tell_owner(
         conn,

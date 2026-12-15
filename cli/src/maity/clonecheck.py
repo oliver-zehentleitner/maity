@@ -65,9 +65,9 @@ ENV_KEPT = ("HOME", "LANG", "TMPDIR")
 # one set, a failed git or gh shows its exit code and class only, gitfacts._failure): without it
 # `git ls-remote` cannot reach the remote. A planted proxy reads no credential, since git's
 # https still verifies the server through the tunnel; a planted trust root (SSL_CERT_FILE,
-# GIT_SSL_CAINFO) would, so none is kept. The skill fetch (runner/skills.py _KEPT_ENV) keeps
-# the same names; `maity gh` passes only the HTTP(S) and no-proxy ones (ghpr.ENV_PASSED, with
-# `kept_env(..., proxy=False)`).
+# GIT_SSL_CAINFO) would, so none is kept. The runner's network calls (runner/skills.py
+# NETWORK_ENV) keep the same names; `maity gh` passes only the HTTP(S) and no-proxy ones
+# (ghpr.ENV_PASSED, with `kept_env(..., proxy=False)`).
 ENV_PROXY = (
     "https_proxy", "HTTPS_PROXY", "http_proxy", "HTTP_PROXY", "all_proxy", "ALL_PROXY",
     "no_proxy", "NO_PROXY",

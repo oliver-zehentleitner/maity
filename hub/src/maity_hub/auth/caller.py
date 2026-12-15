@@ -682,8 +682,8 @@ def _signed(conn: Connection, facts: RequestFacts, credential_id: str) -> Caller
         timestamp,
         nonce,
         facts.body,
-        facts.headers.get("maity-for"),
-        facts.headers.get("maity-on-request"),
+        on_request=facts.headers.get("maity-on-request"),
+        for_member=facts.headers.get("maity-for"),
     )
     verifier = _verifier(row)
     if verifier is None or not credentials.signature_matches(verifier, canonical, signature):

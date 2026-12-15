@@ -237,6 +237,37 @@ def settle(
     )
 
 
+def open_of_kind(
+    conn: Connection, kind: str, membership_id: int, named_as: tuple[str, ...] = ("target",)
+) -> list[Any]:
+    """The open personal requests of `kind` whose proposal names the membership under one of
+    the keys `named_as` (its `target`; a pair's `boss` too), oldest first. Such a request is
+    filed in the project of the members it names (§6.2), so only that project's requests are
+    read, not the whole hub's. The kind and the member are compared here, in Python, as for
+    every proposal read elsewhere."""
+    project_id = conn.execute(
+        select(t.membership.c.project_id).where(t.membership.c.id == membership_id)
+    ).scalar()
+    if project_id is None:
+        return []
+    rows = conn.execute(
+        select(t.request)
+        .where(
+            t.request.c.project_id == project_id,
+            t.request.c.status == "open",
+            t.request.c.proposal.is_not(None),
+            t.request.c.personal.is_(True),
+        )
+        .order_by(t.request.c.created_at, t.request.c.id)
+    ).all()
+    return [
+        r
+        for r in rows
+        if (r.proposal or {}).get("kind") == kind
+        and any((r.proposal or {}).get(key) == membership_id for key in named_as)
+    ]
+
+
 def proposer_row(conn: Connection, request: Any) -> Any | None:
     """The membership that asked, while it still stands: active, not isolated, not a
     guest, and its account (a human's own, an agent's owner's) not suspended (§2.3, §6.2,

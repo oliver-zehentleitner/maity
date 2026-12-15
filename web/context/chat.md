@@ -302,7 +302,12 @@ What abe93ad2 set for the drawing stays: a separator per day, a
 sender's messages within five minutes grouped, the "New messages" line
 before what was unread when the chat opened (the unread count read from
 the conversation list first), and the button back to the newest with
-the count of what arrived meanwhile.
+the count of what arrived meanwhile. More unread than the newest page
+holds puts that line before the first of the other side's messages on
+the page, every one of which was unread, in a direct, a group and a
+cross chat alike (`firstUnreadSeq` in `web/js/chat.js`, tsk-vtgb0dxefkrn):
+a group or cross chat that drew no line then, as it did until 2026-12,
+opened at its end and hid that everything shown was new.
 
 **Reason:** a request whose cost grows with history slows every opening
 of a long chat and, multiplied by readers, loads the hub; two requests
@@ -1028,3 +1033,151 @@ pointer, and a file dropped there would open in the browser instead.
 The mark left to the next leave or drop after the chooser went, also as
 the first version had it: the form went on inviting a drop the page no
 longer takes.
+
+## Quote puts every kind of line break behind "> ", one helper for every chat
+
+**Id:** 71515e0b-ed21-4453-8b12-a08e75a586e6
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-4t267a0r0272, 2026-12-14; web/js/chat-parts.js; web/tools/smoke.js ("quote:" pins)
+**Revisit when:** the composer or the Markdown renderer changes which characters end a line, or a message body is normalised where it is stored
+
+Quote (a direct, a group and the cross-project chat all call `M.chatParts.quoteOf`) splits the body on CR LF,
+a lone CR, LF, VT, FF, NEL, U+2028 and U+2029, and puts "> " before each part. The sender's name, which may
+carry the same characters, is folded to one line first, as it was.
+
+**Reason:** a quote should keep every line of the quoted message inside it, whichever character ends that line.
+The other breaks (the Unicode line and paragraph separators, VT, FF, NEL) are listed because the card asks for every
+kind, so a later renderer or a mail reads them as breaks too.
+
+**Rejected alternatives:**
+- Splitting on `/\r?\n/`: covers CR LF and LF only, not the other kinds of line break.
+- Normalising line breaks where messages are stored or sent: the hub keeps a message as written, and the fix
+  belongs where the quote is made, for bodies already stored.
+- A copy of the rule in each chat: there are three callers of one helper; one split cannot drift.
+
+## A name is drawn without bidi controls and in its own bdi, in the central helpers only
+
+**Id:** 8c7bc588-3196-4e4c-b791-a50e99e8fc21
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-4t267a0r0272, item 4, PR B after #2699, 2026-12-14; web/js/member-ref.js (bareName, isolated); web/tools/smoke.js ("names:" pins); hub/tests/test_plain_text.py (test_no_display_name_takes_a_bidi_control)
+**Revisit when:** a view draws a member's name outside memberRef, memberChip, the chat's sender line, a chat list row, the quote, a row's pin button or a chat's heading (then it takes the same helper), or the hub starts to allow a bidi control in a name
+
+A member's reference, a member's chip, a message's sender line, a chat list row and a quote's first line draw a
+name without the bidi controls (LRM, RLM, ALM, U+202A to U+202E, U+2066 to U+2069). Where a name is a text of its own
+(a reference, a row's title) it is drawn in a bdi, so its direction stays with the name and never turns the
+text beside it, such as an instance's #id or the time. The hub already refuses these characters in a display name
+(hub/tests/test_plain_text.py now pins every one of them); the dashboard does the same for a name stored before that, or
+read from another project.
+
+Since the review of #2710, the chat list row's pin button names its chat without bidi controls, and the heading of an open
+group chat or cross-project chat (and the pane's accessible name) draws the chat's title, or the names of the others, without
+them, in a bdi. The hub takes a group chat's and a cross-project chat's title only as one line of plain text, as a name
+(hub/context/plain-text.md); a title stored before that is drawn cleaned.
+
+**Reason:** one helper pair (bareName, isolated) in js/member-ref.js is read by every view that names a member through
+memberRef or memberChip, and by the chat's row and quote, so a name reads the same wherever it stands.
+
+**Rejected alternatives:**
+- Cleaning each name where the dashboard reads it from the hub (nameOf, the member index): more places, and a name that
+  arrives by another way would stay as it was.
+- A copy of the character list in each view: one list cannot drift.
+- Only the bdi, with the characters kept: a control inside the name can still reach past the bdi in a tooltip or a
+  plain-text line.
+
+## One conversation pane serves a direct, a group and a cross-project chat; where they differed, one way was chosen for all
+
+**Id:** 443e77ef-17c6-4b1e-9072-56341ba3476b
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-34fdjvqh5fna, step (b) of one pane for every chat, after the split of web/js/chat.js and the pins of each kind's pane in web/tools/smoke.js (tsk-d4ths4493xsj); the lead's yes to the list of differences and which way each goes, 2026-12-14; Chats driving the pane through pull and resync on card tsk-rv7vhc2fj3e5 (step (c), item 14 of the review), 2026-12-14
+**Revisit when:** a kind needs a behaviour the others must not have, or the cross-project chat gets a feed of its own
+
+`web/js/conversation-pane.js` (`M.conversationPane`) draws the open
+conversation of a direct and of a group chat: the messages, older pages,
+the trim at the newest, what arrives, the walk back of a refresh from
+Chats, a removal, Quote, the composer, and opening at the unread line or
+at a `#seq-` message. A direct chat (`web/js/chat.js`) keeps its head,
+the delivery line and its closing when the chat is gone; a group chat
+(`web/js/group-chat.js`) keeps its head, managing it and the re-reads of
+one who reads along. Each passes its catalog words and rules as options;
+DOM classes, ids and catalog keys are unchanged. Where the two did a
+thing differently, one way now holds for both: after **Show earlier
+messages** the focus goes to the new button, or to the list once nothing
+earlier is left (the group's); more than 300 drawn at the newest are cut
+to 100 (both did); **Remove** and a removal from the feed or a refresh
+put the tombstone in place, and Remove takes the focus to the status line
+and reads the list again (the direct's); Quote reads the mention hint
+again and puts the caret at the end (the direct's); a half-typed
+Disagree sentence outlives the list being drawn again (the group's,
+`verdictForms`); the first message in an empty chat is appended (the
+direct's); duplicates are told by a set of the seqs drawn (the direct's);
+one walk back, the group's reading of the chat itself before it as an
+option; one page size, 50.
+
+**Reason:** two copies of the same pane had drifted apart in small ways a
+reader notices when switching chats (the focus after Show earlier
+messages, a removal that redrew the list and lost the reader's place),
+and every fix had to be made twice. Patching in place keeps the live
+region from announcing every message again and keeps the reader's place;
+a redraw is left to what needs one (older pages, the trim, a re-read from
+outside).
+
+The cross-project chat (`web/js/cross-chat.js`) joined the pane on its
+own card (tsk-x7x3t27dy1zy), a step after the other two. It keeps its
+head, managing it, leaving, its refusals in words and the re-read of the
+chat itself on each round of Chats; it gives the pane no file, no
+verdicts, the draft key `cross/<id>`, a closed chat read only, and Remove
+for the owner on the chat's own route by the message's id (`redactPath`).
+It has no feed: Chats drives it and reads the list after each pull
+(`listByCaller`), and a failed re-read of the chat ends that pull
+(`onPull` answering false). The same picks hold for it, which changes
+it in four places: it is trimmed at the newest as the others are (it kept
+every message), Remove and a removal on a refresh put the tombstone in
+place and Remove takes the focus to the status line (it drew the hub's
+answer with the whole list anew), Quote reads the hint again and puts the
+caret at the end, and a `#seq-` address opens at that message. The focus
+after Show earlier messages was the group's already, and its own page
+size of 50 is the pane's.
+
+Chats drives the open pane through the pane itself (card
+tsk-rv7vhc2fj3e5): the pane returns `pull()`, `resync()` and `close()`,
+each kind's view returns its pane, and on every update Chats calls
+`await pane.resync()` and then `await pane.pull()`. A resync is the
+kind's part (a group chat reads itself again, `onResync`) and the walk
+back; a pull is the kind's part (a direct chat's delivery check, a cross
+chat's re-read of itself, `onPull`) and the read of what is new. Neither
+throws: whatever fails is said on the pane's status line, and a failure
+said by the resync or the kind's part stays there through the same
+pull's read of what is new, until a pull without a failure clears it.
+The pane on Chats gets no events at all. A closed pane neither reads,
+marks read nor reacts to a late failure: one closed while the kind's
+part, a read or its mount's deferred focus and `#seq-` reads were pending
+does nothing more, as an after-cursor read would mark a chat already left
+as read, and a read rejected after it closed says nothing and calls no
+`gone` of the kind's. A kind's own reads stop the same way on Chats'
+`stale`: a direct chat's delivery check rejected with not_found after the
+reader left neither closes the chat nor refreshes the shared list, and a
+group or cross chat's re-read of itself draws no page anew.
+
+**Reason (pull and resync):** Chats used to make up a `message` event
+(seq `MAX_SAFE_INTEGER`, the open chat's id as its actor) and a private
+`chat_resync` kind, and called the pane's listeners with them, each
+failure swallowed. For a group chat that put a `cnv-` id where an actor
+id belongs, every listener had to know the private kind, and a failed
+walk back or delivery check was cleared at once by the read of what is
+new in the same round, so the reader never saw it.
+
+**Rejected alternative:** a pane that keeps each kind's way behind a flag:
+the drift would stay, only in one file. Drawing the whole list again on
+every removal, as the group chat did: it announces the list anew and
+drops the focus to the page. The cross-project chat in the same step as
+the other two: it reads no project feed and has its own refusals, so it
+joined on its own card, its differences pinned until then. For Chats,
+keeping the made-up events and only fixing their actor: every kind would
+still need the private kind, and the events path would still have to
+tell a real event from one Chats invented.

@@ -11,7 +11,7 @@ from typing import Any
 import pytest
 from sqlalchemy import Engine, func, select, update
 
-from maity_hub import chat_gate, clock
+from maity_hub import chat_gate, chat_request, clock, events
 from maity_hub import tables as t
 from tests import factory, flow
 from tests.conftest import ClientFactory
@@ -132,6 +132,20 @@ def test_one_request_per_owner_pair_names_the_chats(
     }
     listed = other.get("/requests").json()["items"]
     assert row.id in [i["id"] for i in listed]
+
+
+def test_only_the_owner_of_the_waiting_agents_answers_it(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine
+) -> None:
+    other = other_human(make_client, migrated, "other")
+    theirs = flow.agent(make_client, other)
+    create(owner, theirs.id)
+    row = the_request(migrated, other.id)
+    assert answer(owner, row.id, reply_id="allow_day").status_code in (403, 404)  # the side
+    stranger = other_human(make_client, migrated, "stranger")
+    assert answer(stranger, row.id, reply_id="allow_day").status_code in (403, 404)
+    assert the_request(migrated, other.id).id == row.id  # still open
+    assert answer(other, row.id, reply_id="no").status_code == 200
 
 
 def test_an_allow_with_the_human_ticked_admits_and_closes_it(
@@ -745,3 +759,79 @@ def test_a_human_only_entry_still_asks_when_an_agent_of_that_side_sends_a_work_m
     assert_one_open_request(migrated, other.id, guest.id, mine.id)
     [row] = requests(migrated, other.id)
     assert [h["agents"] for h in row.proposal["held"]] == [[mine.id]]
+
+
+def _renamed_in_between(monkeypatch: Any, chat_id: str, after: str) -> None:
+    """Make a chat's rename commit-equivalent (a write in the sync's own transaction, the
+    only writer SQLite allows) right after `chat_request.<after>` returns, once."""
+    from maity_hub import chat_request
+
+    original = getattr(chat_request, after)
+    done: list[bool] = []
+
+    def wrapped(conn: Any, *args: Any, **kwargs: Any) -> Any:
+        found = original(conn, *args, **kwargs)
+        if not done and (after != "_open" or kwargs.get("lock") == "skip"):
+            done.append(True)
+            conn.execute(
+                update(t.conversation)
+                .where(t.conversation.c.id == chat_id)
+                .values(title="Renamed meanwhile")
+            )
+        return found
+
+    monkeypatch.setattr(chat_request, after, wrapped)
+
+
+def test_a_rename_after_the_requests_are_locked_is_in_the_refreshed_summary(
+    make_client: ClientFactory, migrated: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A clean-up of the sync's reads must not change what a request says: who waits, with the
+    chats' titles, is read after the open requests are selected and locked, so a rename that
+    came between them and the first read of an earlier version is in the summary."""
+    owner = flow.human(make_client, migrated)
+    flow.project(owner)
+    other = other_human(make_client, migrated, "other")
+    theirs = flow.agent(make_client, other)
+    chat = create(owner, theirs.id, title="Before")
+    assert '"Before"' in the_request(migrated, other.id).summary
+    _renamed_in_between(monkeypatch, chat["id"], "_open")
+    with events.transaction(migrated) as conn:
+        chat_request.sync(conn, other.id)
+    assert '"Renamed meanwhile"' in the_request(migrated, other.id).summary
+
+
+def test_a_filing_that_collides_reads_who_waits_again(
+    make_client: ClientFactory, migrated: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A filing that collides with another's (`_file` returns None) builds its next attempt
+    from a fresh read of who waits: a rename that committed after the first attempt is in the
+    request it files."""
+    owner = flow.human(make_client, migrated)
+    flow.project(owner)
+    other = other_human(make_client, migrated, "other")
+    theirs = flow.agent(make_client, other)
+    chat = create(owner, theirs.id, title="Before")
+    with events.transaction(migrated) as conn:
+        conn.execute(
+            update(t.request).where(t.request.c.to_human == other.id).values(status="withdrawn")
+        )
+    original = chat_request._file
+    calls: list[bool] = []
+
+    def collide_once(conn: Any, *args: Any) -> Any:
+        if calls:
+            return original(conn, *args)
+        calls.append(True)
+        conn.execute(
+            update(t.conversation)
+            .where(t.conversation.c.id == chat["id"])
+            .values(title="Renamed meanwhile")
+        )
+        return None  # as if another transaction had filed the id first
+
+    monkeypatch.setattr(chat_request, "_file", collide_once)
+    with events.transaction(migrated) as conn:
+        chat_request.sync(conn, other.id)
+    assert len(calls) == 1
+    assert '"Renamed meanwhile"' in the_request(migrated, other.id).summary

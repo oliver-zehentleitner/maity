@@ -37,6 +37,18 @@ def test_sealing_verifiers_is_opt_in_and_needs_the_key() -> None:
         Settings.from_env({**on, "MAITY_SEAL_VERIFIERS": "maybe"})
 
 
+def test_on_runner_revoke_takes_the_instance_rules() -> None:
+    """MAITY_ON_RUNNER_REVOKE (§15.3): `keep` when unset, one of the three rules, else the
+    hub does not start."""
+    assert Settings.from_env({}).on_runner_revoke == "keep"
+    for rule in ("keep", "stop", "stop_floor"):
+        assert Settings.from_env({"MAITY_ON_RUNNER_REVOKE": rule}).on_runner_revoke == rule
+    with pytest.raises(
+        ConfigError, match="MAITY_ON_RUNNER_REVOKE must be one of keep, stop, stop_floor: 'inherit'"
+    ):
+        Settings.from_env({"MAITY_ON_RUNNER_REVOKE": "inherit"})
+
+
 def test_sealed_verifiers_only_is_off_by_default_and_needs_sealing() -> None:
     """MAITY_SEALED_VERIFIERS_ONLY (§2.2): off by default, also with sealing on; on, it needs
     sealing on, or every new join would write a plain row and be refused at once."""

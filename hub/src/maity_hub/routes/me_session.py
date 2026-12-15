@@ -91,6 +91,7 @@ from maity_hub.views import (
     human_languages,
     isolated,
     meat_proxy_view,
+    member_id,
     member_views,
     memory_of,
     paused,
@@ -903,7 +904,7 @@ def _principals(conn: Connection, people: dict[int, Any]) -> set[str]:
     if not people:
         return set()
     return {
-        row.agent_id or row.human_id
+        member_id(row)
         for row in conn.execute(
             select(t.membership.c.agent_id, t.membership.c.human_id).where(
                 t.membership.c.id.in_(list(people))
@@ -985,7 +986,7 @@ def _requests_block(conn: Connection, mine: Membership, cursor: int) -> dict[str
         and r.status == "open"
         and not inbox.is_asker(r, mine)
         and inbox.may_answer(conn, r, mine)
-        and (inbox.addressed_to(conn, r, mine) or mine.may("requests:answer"))
+        and (inbox.addressed_to(r, mine) or mine.may("requests:answer"))
     ]
     # Bounded like the rest of the packet (§5.2): an admin may answer everything open.
     return {

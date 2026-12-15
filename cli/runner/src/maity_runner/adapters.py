@@ -1,9 +1,12 @@
 """Harness adapters (runner design §6): what the runner starts for a placement.
 
 An adapter turns a placement into a launch: the argv for tmux, the environment added to the
-session's clean one, and the files it needs, written by the runner outside the workspace
-(`<state_dir>/agents/<placement>/`) so the agent cannot change them. It takes nothing from
-the hub but the validated tokens of the placement; the prompt is a fixed text.
+session's clean one, and the files it needs, written by the runner outside the workspace, in
+`agents/<placement>/` of the agents' files directory (`config.Local.agent_files`: the
+runner's state directory in the `single` layout, `~/.maity-runner` of the agents' user in the
+`agent_user` layout and on an ssh host), so they are not in the clone the agent works in. It
+takes nothing from the hub but the validated tokens of the placement; the prompt is a fixed
+text.
 
 `interactive`: the harness's own UI in the tmux pane, started with the prompt. `supervised`:
 `maity.runner.loop` in the pane, which runs the harness headless on each event (§6.2); the
@@ -29,10 +32,11 @@ from pathlib import Path
 from typing import Any
 
 from maity import __version__, clonecheck, ghpr, gitpush, proc
-from maity.runner import skillop, trust
+from maity.runner import plaincall, skillop, trust
 
 from . import capabilities, config, scratch, skills, stub
 from .asuser import AsUser
+from .tomltext import toml_str
 from .workspace import SCRATCH, TMP_SCRATCH_HARNESSES
 
 # The Keep the Why sentence comes from the owner's side, in the start prompt, because a careful
@@ -270,7 +274,7 @@ class Context:
     harness: config.Harness
     binary: str | None  # the probed absolute path; None for stub
     clone: Path
-    agent_dir: Path  # <state_dir>/agents/<placement>, the runner's, never the agent's
+    agent_dir: Path  # agents/<placement> in the agents' files directory, never in the clone
     grant: config.RepositoryGrant
     restart: config.Restart
     sandbox: bool = False  # the harness's own OS sandbox can be switched on here
@@ -644,7 +648,7 @@ def launch(ctx: Context) -> Launch:
     # clone's real .git: a `.git/commondir` the agent writes from the sandbox redirects
     # nothing. The agent can unset it for its own commands, which stay in the sandbox.
     env = {
-        "MAITY_PLACEMENT": ctx.placement["id"],
+        clonecheck.PLACEMENT_ENV: ctx.placement["id"],
         # The agent's `maity resume` sends it, and the hub answers a supervised session
         # (§15.11): no `maity wait`, a narrower wake set. Only where the loop wakes the
         # harness: an interactive session told not to wait would miss every later event.
@@ -815,6 +819,16 @@ def python_tools_dirs(ctx: Context) -> tuple[str, ...]:
     return ctx.grant.python_tools
 
 
+def uuid_hint(grant: config.RepositoryGrant) -> bool:
+    """Whether the hook gets `--uuid-hint`: only when the grant allows none of the programs
+    of its two forms (plaincall.UUID_PROGRAMS), by any path or Windows extension
+    (config.allowed_programs) and also by any name whose part before its first `.` is one of
+    them. A grant that may allow one of them gets no hint, so the hint never refuses a call
+    the grant lets through (cli/context/runner.md)."""
+    names = config.allowed_programs(grant)
+    return not any(n.split(".", 1)[0] in plaincall.UUID_PROGRAMS for n in names)
+
+
 def claude_settings(ctx: Context) -> dict[str, Any]:
     """The grant (§6.1): maity, git, the repository's own allow list, and file tools inside
     the clone and the placement's scratch only. Absolute paths take a double slash in Claude
@@ -970,6 +984,12 @@ def claude_settings(ctx: Context) -> dict[str, Any]:
         # version that predates exec form runs it too; `|| exit 2` refuses on any version
         # when the hook cannot start or fails.
         words = ctx.as_user.runner_module("plaincall")
+        if ctx.as_user.here and uuid_hint(ctx.grant):
+            # The hint for `uuidgen` and a read of the kernel's uuid file, which the rules
+            # refuse without naming `maity uuid` (plaincall.uuid_command). One flag, whatever
+            # the grant holds. Only for the runner's own hook: an ssh host's `maity` may not
+            # know it (python_tools_dirs).
+            words += ["--uuid-hint"]
         if python_tools_dirs(ctx):
             # What the hook holds a python3 tool line to: this clone, its tool directories, and
             # the paths the session may write besides it, where no accepted python3 may lie: the
@@ -1242,7 +1262,7 @@ def codex_home(ctx: Context) -> Path:
     home (bwrap mounts over it), and then Codex runs no command at all, so `maity resume`
     never starts (card tsk-hv7jbgy75zjt). Without a scratch (no workspaces root to carve, or
     one that could not be made) it stays in the runner's directory as before, where the
-    sandbox hides it; `maity runner check` verifies from the local configuration that Codex is
+    sandbox hides it; `maity-runner check` verifies from the local configuration that Codex is
     given a scratch and the workspaces root is outside the state directory, but does not catch
     a runtime fall-back to no scratch."""
     return codex_home_of(ctx.scratch, ctx.agent_dir)
@@ -1259,9 +1279,11 @@ def codex_home_of(scratch: Path | None, agent_dir: Path) -> Path:
 def codex_config(ctx: Context) -> str:
     """`config.toml` in the placement's own CODEX_HOME (§6.1): Codex's sandbox with the
     workspace profile, the clone's `.git` writable (commits need it), no approvals asked,
-    network to the hub, the forge and the model provider only."""
+    network to the hub, the forge and the model provider only. Every host, path and the
+    effort is quoted by `toml_str`, never `json.dumps`, whose surrogate pair for a character
+    outside the BMP would make the whole file unreadable."""
     hosts = sorted({*ctx.hosts, *CODEX_PROVIDER_HOSTS, *ctx.grant.network})
-    domains = "".join(f'{json.dumps(host)} = "allow"\n' for host in hosts)
+    domains = "".join(f'{toml_str(host)} = "allow"\n' for host in hosts)
     # Unreadable: other clones (the workspaces root), the runner's state and the secrets in
     # the agents' home. The clone's own rules are more specific and win; its credential
     # stays readable, since the agent's `maity` runs inside the sandbox. Every directory
@@ -1275,7 +1297,7 @@ def codex_config(ctx: Context) -> str:
     shared = (ctx.tmp_scratch_parent,) if ctx.tmp_scratch_parent is not None else ()
     roots = outermost((*((ctx.workspaces,) if ctx.workspaces else ()), *ctx.private, *shared),
                       opened=reopened)  # fmt: skip
-    hidden = "".join(f'{json.dumps(str(path))} = "none"\n' for path in roots)
+    hidden = "".join(f'{toml_str(str(path))} = "none"\n' for path in roots)
     # The placement's effort, a top-level key before any table. In this file, not a `-c` flag:
     # a resume reads the same home, so the first start and every resume run the same level.
     effort = ctx.placement.get("effort")
@@ -1284,25 +1306,25 @@ def codex_config(ctx: Context) -> str:
         'default_permissions = "maity"\n'
         # One poll covers Maity's 600-second wait with time for the response (docs/agents.md).
         "background_terminal_max_timeout = 660000\n"
-        + (f"model_reasoning_effort = {json.dumps(effort)}\n" if effort else "")
+        + (f"model_reasoning_effort = {toml_str(effort)}\n" if effort else "")
         # A version the runner manages is never swapped by Codex itself (§15.16).
         + ("check_for_update_on_startup = false\n" if managed(ctx) else "") + "\n"
         # The clone's own .codex/config.toml would override this profile; an untrusted
         # project's configuration layers are not loaded.
-        f'[projects.{json.dumps(str(ctx.clone))}]\ntrust_level = "untrusted"\n\n'
+        f'[projects.{toml_str(str(ctx.clone))}]\ntrust_level = "untrusted"\n\n'
         "[features]\nnetwork_proxy = true\n\n"
         '[permissions.maity]\nextends = ":workspace"\n\n'
-        "[permissions.maity.filesystem]\n" + hidden + f'{json.dumps(str(ctx.clone))} = "write"\n'
-        f"{json.dumps(str(ctx.clone / '.git'))} = \"write\"\n"
+        "[permissions.maity.filesystem]\n" + hidden + f'{toml_str(str(ctx.clone))} = "write"\n'
+        f"{toml_str(str(ctx.clone / '.git'))} = \"write\"\n"
         # Commits need .git (lock files are created there, so the directory stays writable).
         # Its hooks and config are read-only; a `commondir` the agent writes is ignored by
         # every git outside the sandbox, which runs with GIT_COMMON_DIR set (launch()).
-        f"{json.dumps(str(ctx.clone / '.git' / 'hooks'))} = \"read\"\n"
-        f"{json.dumps(str(ctx.clone / '.git' / 'config'))} = \"read\"\n"
+        f"{toml_str(str(ctx.clone / '.git' / 'hooks'))} = \"read\"\n"
+        f"{toml_str(str(ctx.clone / '.git' / 'config'))} = \"read\"\n"
         # The placement's scratch (§15.5), under the hidden workspaces root, opened again.
-        + (f'{json.dumps(str(ctx.scratch))} = "write"\n' if ctx.scratch is not None else "")
+        + (f'{toml_str(str(ctx.scratch))} = "write"\n' if ctx.scratch is not None else "")
         # Its own TMPDIR leaf, under the hidden per-user `/tmp` parent, opened again.
-        + (f'{json.dumps(str(own_tmp))} = "write"\n' if own_tmp is not None else "")
+        + (f'{toml_str(str(own_tmp))} = "write"\n' if own_tmp is not None else "")
         # Codex's own CODEX_HOME sits inside that writable scratch (codex_home), so the profile
         # names it read, not write: a sandboxed command may read the home — its config.toml,
         # any rules file, the auth.json link, and the per-command helper under tmp, which it
@@ -1311,12 +1333,11 @@ def codex_config(ctx: Context) -> str:
         # restart reads. Read also keeps the home reachable (not hidden), so the helper stays
         # readable and runnable. The same single source builds the launch env's CODEX_HOME, so
         # the two never drift. Omitted when there is no scratch to carve: CODEX_HOME then stays
-        # in the runner's directory, which this profile hides, and `maity runner check` verifies
+        # in the runner's directory, which this profile hides, and `maity-runner check` verifies
         # the configuration before a placement starts (Codex is given a scratch, the workspaces
         # root is outside the state directory), though a runtime fall-back to no scratch is
         # beyond what it catches.
-        + (f'{json.dumps(str(codex_home(ctx)))} = "read"\n' if ctx.scratch is not None else "")
-        + "\n"
+        + (f'{toml_str(str(codex_home(ctx)))} = "read"\n' if ctx.scratch is not None else "") + "\n"
         "[permissions.maity.network]\nenabled = true\n\n"
         "[permissions.maity.network.domains]\n" + domains
         # Nobody answers a headless run: the question tool is not offered (cli/context/runner.md).
@@ -1339,10 +1360,13 @@ def codex_skill(ctx: Context, home: Path) -> bool:
     copy stays, one the runner wrote from a checked copy."""
     if ctx.scratch is None:
         return False
-    errors = (OSError, ValueError, KeyError, subprocess.SubprocessError, skillop.Mismatch)
+    errors = (
+        OSError, ValueError, KeyError, subprocess.SubprocessError, skillop.Mismatch,
+        skills.Unavailable,
+    )  # fmt: skip
     if ctx.skill_source is not None:
         try:
-            payload = skillop.payload(ctx.skill_source, ctx.skill_source.name)
+            payload = skills.payload(ctx.skill_source)
             scratch.write_codex_skill(home, payload, ctx.as_user)
             return True
         except errors:
@@ -1459,7 +1483,7 @@ def _opencode(ctx: Context, env: dict[str, str]) -> Launch:
     # .opencode/ directories bring agents, commands and plugins.
     env = {**env, "OPENCODE_DISABLE_PROJECT_CONFIG": "1", "OPENCODE_CONFIG": str(path)}
     prompt = START_PROMPT + _sandbox_prompt(ctx)
-    # The flags here are the ones `maity runner check` probes for (capabilities.OPENCODE_FLAGS).
+    # The flags here are the ones `maity-runner check` probes for (capabilities.OPENCODE_FLAGS).
     if ctx.placement.get("mode") == "interactive":
         # `--standalone`: without it 2.3's TUI attaches to the user's shared background service
         # (`opencode serve --service`), which has its own configuration, so neither
@@ -1515,7 +1539,7 @@ AGY_COMMAND_LEFT_OUT = "agy does not match a command grant the way Claude Code d
 @dataclass(frozen=True)
 class AgyGrants:
     """The command grants mapped for agy: every one is left out with why. agy gets no
-    `command(...)` allow from them; `maity runner check` names those it leaves out."""
+    `command(...)` allow from them; `maity-runner check` names those it leaves out."""
 
     left_out: tuple[tuple[str, str], ...] = ()
 
@@ -1531,7 +1555,7 @@ def agy_grants(rules: Sequence[str]) -> AgyGrants:
     """agy reads the invoked command from a line, stepping over a leading environment
     assignment or command wrapper, before it compares any `command(...)` rule, so a rule
     cannot say what Claude Code's grant says. Neither an exact entry (`a b`) nor a ` *` prefix
-    entry (`a b *`) is given to agy: each is left out, named by `maity runner check`, and runs
+    entry (`a b *`) is given to agy: each is left out, named by `maity-runner check`, and runs
     in agy's sandbox like every unlisted command. An entry with another `*` (`a *.py`,
     `npm run test:*`) is left out without a word, since a rule word is matched on its own, so
     no rule says what it says. agy therefore gets no `command(...)` allow from a grant's
@@ -1560,7 +1584,7 @@ def antigravity_settings(ctx: Context) -> dict[str, Any]:
     skill; no `write_file` allow.
     A grant's `allow` command list is not given to agy (agy_grants):
     agy does not match a `command(...)` rule the way Claude Code does, so each such entry is
-    left out and runs in agy's sandbox, named by `maity runner check`.
+    left out and runs in agy's sandbox, named by `maity-runner check`.
 
     Denied: the clone's credential (`.git/maity`), writing what makes git run something
     (GIT_PROTECTED), the other clones' credentials, the runner's private paths and writing the

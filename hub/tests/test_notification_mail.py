@@ -746,6 +746,9 @@ def test_a_sign_in_alert_in_a_digest_travels_with_it(
     run(migrated)
     [digest] = notifications(migrated)
     assert "New sign-in:" in digest.body  # the sign-in itself, not a link every digest has
+    # Its link is the sessions page's current address, not the one before its tabs.
+    assert f" {PUBLIC}/account/security/sessions\n" in digest.body
+    assert "/account/sessions" not in digest.body
     waiting = [r for r in outbox_rows(migrated) if r.kind == "security" and r.status == "waiting"]
     assert waiting == []  # no mail of its own: it went in the digest
 
@@ -994,7 +997,8 @@ def test_the_security_mails_read_exactly_as_composed(
     assert sign_in.body == (
         f"A new session signed in to your account at {PUBLIC}.\n\n"
         f"Time: {stamps['session_created']}\nMethod: password\nBrowser: Firefox\nSystem: Linux\n"
-        f"Address: 203.0.113.9\n\nIf this was not you, end it here: {PUBLIC}/account/sessions\n"
+        f"Address: 203.0.113.9\n\nIf this was not you, end it here: "
+        f"{PUBLIC}/account/security/sessions\n"
         f"\nStop these mails (security): {stop}" + only
     )
     assert sign_in.headers["List-Unsubscribe"] == f"<{stop}>"

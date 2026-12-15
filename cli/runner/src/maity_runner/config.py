@@ -4,7 +4,7 @@ TOML, read with `tomllib`. Unknown
 keys are refused, like unknown fields in the API, so a typo fails at `check` instead of
 silently meaning a default. Keys left out take the defaults below; `~` is expanded in paths.
 What a runner may do at all — projects, repositories, harnesses, how many agents — is this
-file, and the hub cannot widen it. Every default is listed by `maity runner check --explain`.
+file, and the hub cannot widen it. Every default is listed by `maity-runner check --explain`.
 """
 
 from __future__ import annotations
@@ -26,8 +26,11 @@ from maity.names import FULL_NAME as FULL_NAME
 from maity.names import SLUG as SLUG
 from maity.runner.restart import Restart as Restart
 
+from .asuser import REMOTE_PATH as REMOTE_PATH
+from .asuser import AsUser
+
 DEFAULT_PATH = Path("~/.config/maity-runner/runner.toml")
-# The configuration `maity runner install` writes (install.CONFIG): named when the default is
+# The configuration `maity-runner install` writes (install.CONFIG): named when the default is
 # missing, never read in its place.
 SERVICE_PATH = Path("/etc/maity-runner/runner.toml")
 DEFAULT_STATE_DIR = "~/.local/state/maity-runner"
@@ -125,6 +128,11 @@ class Local:
     # each one's hash-locked requirements/dev.txt (venvs.py; cli/context/runner.md).
     clone_venvs: tuple[str, ...] = ()
 
+    def as_user(self) -> AsUser:
+        """Who runs the agents' commands: their own user in the agent_user layout, else (and
+        for an empty user, which `parse` refuses) the runner's own user."""
+        return AsUser(self.agent_user if self.layout == "agent_user" and self.agent_user else None)
+
 
 @dataclass(frozen=True)
 class SshHost:
@@ -181,7 +189,7 @@ class RepositoryGrant:
     # and reads CI through `maity gh`; only together with `pull_requests` (cli/context/runner.md).
     lead: bool = False
     # `allow` entries for gh, which no session runs any more: left out of `allow`, named by
-    # `maity runner check`, never a reason to stop the runner or its other placements.
+    # `maity-runner check`, never a reason to stop the runner or its other placements.
     refused: tuple[str, ...] = ()
     # Directories of the clone (PYTHON_TOOLS_DIR) whose `<name>.py` scripts a sandboxed Claude
     # Code session may run as `python3 <dir>/<name>.py …` from the clone's root, held to that
@@ -220,6 +228,11 @@ class Config:
     # The dev venvs the runner builds for its coders' clones (`clone_venvs`, venvs.py): beside
     # state_dir too, a session reads its own and writes nothing there.
     venvs_dir: Path = Path(DEFAULT_VENVS_DIR).expanduser()
+
+    def as_user(self) -> AsUser:
+        """Who runs the agents' commands on this machine (Local.as_user); the runner's own user
+        without a local backend."""
+        return self.local.as_user() if self.local is not None else AsUser()
 
 
 # --- reading ---------------------------------------------------------------------------------
@@ -337,6 +350,13 @@ def plain_command(rule: str) -> bool:
 # What can stand between the parts of an argument: path separators, a drive's or a rule's
 # colon, an option's `=`, list separators.
 _ARGUMENT_PARTS = re.compile(r"[/:=@%+,]")
+
+
+def allowed_programs(grant: RepositoryGrant) -> tuple[str, ...]:
+    """The programs the grant's allow rules name (`plain_command`), each once and in order, as
+    a program is found by (`_program_name`)."""
+    names = (_program_name(rule.split(" ")[0]) for rule in grant.allow if plain_command(rule))
+    return tuple(dict.fromkeys(name for name in names if name))
 
 
 def _names_maity(argument: str) -> bool:
@@ -734,7 +754,7 @@ def _no_glob(value: Any) -> str | None:
 def home_of(user: str) -> Path:
     """A user's home directory; `/home/<user>` when this host does not know the user (the
     check reports that separately)."""
-    import pwd  # POSIX only, and every maity command imports this module
+    import pwd  # POSIX only: maity_runner.cli loads this module before its Windows refusal
 
     try:
         return Path(pwd.getpwnam(user).pw_dir)
@@ -764,7 +784,6 @@ HOST_ADDRESS = re.compile(
     r"^[A-Za-z0-9][A-Za-z0-9.:-]{0,252}$"
 )  # a name or an address, never an option
 REMOTE_USER = re.compile(r"^[a-z_][a-z0-9_-]{0,31}$")
-REMOTE_PATH = re.compile(r"^/[A-Za-z0-9._/-]*$")
 
 
 def _ssh(table: _Reader, problems: list[str]) -> Ssh:

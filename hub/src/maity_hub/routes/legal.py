@@ -86,9 +86,8 @@ def show_legal_preview(
         row = previews.read(conn, draft_id, caller.human_session or "", "legal")
         texts = row.payload
         setting = legal.stored(conn)
-        chosen = visitor_language.choose_language(
-            list(texts), setting["default_language"], lang, None
-        )
+        tags = visitor_language.ordered_languages(texts, setting["default_language"])
+        chosen = visitor_language.choose_language(tags, setting["default_language"], lang, None)
         body = render.legal_document(
             page=row.page,
             lang=chosen,
@@ -96,7 +95,7 @@ def show_legal_preview(
             source=texts[chosen]["markdown"],
             version=None,
             current=None,
-            languages=list(texts),
+            languages=tags,
             inputs=frame_inputs(conn, setting),
             public_url=settings_of(request).public_url,
         )

@@ -13,13 +13,12 @@ from datetime import datetime
 from typing import Any
 
 from sqlalchemy import and_, func, insert, or_, select, update
-from sqlalchemy.orm import aliased
 
 from maity_hub import clock, mentions, namespace, paging
 from maity_hub import tables as t
 from maity_hub.auth.caller import Caller, attachment_in, in_attachment
-from maity_hub.errors import ApiError, invalid, not_found, rate_limited
-from maity_hub.events import Actor, emit, on_rollback
+from maity_hub.errors import ApiError, invalid, not_found
+from maity_hub.events import Actor, emit
 from maity_hub.ids import new_id
 from maity_hub.mentions import PING_WINDOW, PINGS_PER_WINDOW, global_name
 from maity_hub.policy import CLOSED_STATES
@@ -66,6 +65,25 @@ def stays(conn: Any, chat_id: str, *, current: bool = True) -> list[Any]:
     if current:
         query = query.where(t.cross_chat_participant.c.here.is_(True))
     return list(conn.execute(query).all())
+
+
+def stays_of(conn: Any, chat_ids: list[str]) -> dict[str, list[Any]]:
+    """The current stays of several chats in one read, each chat's in the order of `stays`;
+    a chat with none is missing. A page of the list names at most 200 (routes.cross_chats.PAGE_MAX).
+    """
+    if not chat_ids:
+        return {}
+    found: dict[str, list[Any]] = {}
+    for row in conn.execute(
+        select(t.cross_chat_participant)
+        .where(
+            t.cross_chat_participant.c.conversation_id.in_(chat_ids),
+            t.cross_chat_participant.c.here.is_(True),
+        )
+        .order_by(t.cross_chat_participant.c.joined_at, t.cross_chat_participant.c.id)
+    ):
+        found.setdefault(row.conversation_id, []).append(row)
+    return found
 
 
 def stay(conn: Any, chat_id: str, member_id: str) -> Any:
@@ -429,6 +447,12 @@ def _access(chat: Any, reader_id: str, current: list[Any]) -> str | None:
     return None
 
 
+def may_read(conn: Any, chat: Any, reader_id: str) -> bool:
+    """Whether this reader may see the chat, as `view` decides it, from the stays alone: the
+    check of the routes that answer not_found for a chat one cannot see."""
+    return _access(chat, reader_id, stays(conn, chat.id)) is not None
+
+
 def view(conn: Any, chat: Any, reader_id: str) -> dict[str, Any] | None:
     """The conversation view, or None when this reader may not see the chat."""
     current = stays(conn, chat.id)
@@ -619,15 +643,14 @@ def _windows_for(conn: Any, chats: list[Any], reader_id: str, *, as_owner: bool)
 
 
 def _list_item(
-    conn: Any,
     chat: Any,
+    current: list[Any],
     reader_id: str,
     people: dict[str, dict[str, Any]],
     preview: Any,
     unread: int,
     mentions_unread: int,
 ) -> dict[str, Any]:
-    current = stays(conn, chat.id)
     access = _access(chat, reader_id, current)
     return {
         "id": chat.id,
@@ -682,12 +705,12 @@ def listing(
     seen = {cid: max(reads.get(cid, 0), after) for cid, after in windows.items()}
     unread, mentioned = _unreads(conn, reader_id, seen)
     previews = _latest(conn, windows)
-    member_ids = [s.member_id for chat in page for s in stays(conn, chat.id)]
-    people = _people(conn, member_ids)
+    current = stays_of(conn, [c.id for c in page])
+    people = _people(conn, [s.member_id for chat in page for s in current.get(chat.id, [])])
     items = [
         _list_item(
-            conn,
             chat,
+            current.get(chat.id, []),
             reader_id,
             people,
             previews.get(chat.id),
@@ -717,7 +740,7 @@ def resume_packet(conn: Any, agent_id: str) -> list[dict[str, Any]]:
     ]
 
 
-def _message(row: Any, *, show_reason: bool) -> dict[str, Any]:
+def message_view(row: Any, *, show_reason: bool) -> dict[str, Any]:
     mark = row.redaction if row.redacted else None
     if isinstance(mark, dict) and not show_reason:
         mark = {**mark, "reason": None}
@@ -735,10 +758,6 @@ def _message(row: Any, *, show_reason: bool) -> dict[str, Any]:
         "redacted": bool(row.redacted),
         "redaction": mark,
     }
-
-
-def message_view(row: Any, *, show_reason: bool) -> dict[str, Any]:
-    return _message(row, show_reason=show_reason)
 
 
 def messages(
@@ -788,7 +807,7 @@ def messages(
         earlier = int(rows[0].seq) if older is not None else None
     show = reader_id == chat.owner_id
     return {
-        "items": [_message(row, show_reason=show) for row in rows],
+        "items": [message_view(row, show_reason=show) for row in rows],
         "cursor": cursor,
         "earlier": earlier,
     }
@@ -802,19 +821,17 @@ def _charge(conn: Any, caller: Caller, count: int, project: str | None) -> None:
     if count <= 0:
         return
     if caller.kind == "human":
-        key = caller.principal_id
-        wait, mark = OWNER_PINGS.place(key, count)
-        if wait:
-            raise rate_limited(wait)
-        on_rollback(conn, lambda: OWNER_PINGS.release(key, mark, count))
+        mentions.charge(conn, OWNER_PINGS, caller.principal_id, count)
         return
     from maity_hub import attached
 
-    mentions.charge(conn, attached.one(conn, caller, project).membership_id, count)
+    membership_id = attached.one(conn, caller, project).membership_id
+    mentions.charge(conn, mentions.PINGS, membership_id, count)
 
 
 def _resolve(conn: Any, chat_id: str, text: str) -> list[dict[str, Any]]:
-    """Mentions of current participants only (§8.6, §9.5). Anyone else stays text."""
+    """Mentions of current participants only (§8.6, §9.5), by the rule of
+    `mentions.resolve_among`. Anyone else stays text, and so does `@all` (§9.5)."""
     found = mentions.candidates(text)
     if not found:
         return []
@@ -825,114 +842,28 @@ def _resolve(conn: Any, chat_id: str, text: str) -> list[dict[str, Any]]:
     aliased = handles.aliases(
         conn, [*people, *(p["owner_id"] for p in people.values() if p.get("owner_id"))]
     )
-    humans = {p["handle"]: p["member_id"] for p in people.values() if p["kind"] == "human"}
     members = []
     for person in people.values():
-        names = {person["handle"], *aliased.get(person["member_id"], [])}
-        names.discard(None)
+        names = {person["handle"], *aliased.get(person["member_id"], [])} - {None}
         if person["kind"] == "agent":
             owners = {person["name"].split("/", 1)[0], *aliased.get(person["owner_id"], [])}
-            members.append((person, names, owners))
+            shown = person["name"]
         else:
-            members.append((person, names, set()))
-
-    def matches(candidate: Any) -> list[dict[str, Any]]:
-        hit = []
-        for person, names, owners in members:
-            if candidate.handle not in names:
-                continue
-            if candidate.owner is not None and (
-                person["kind"] != "agent" or candidate.owner not in owners
-            ):
-                continue
-            hit.append(person)
-        return hit
-
-    resolved: dict[tuple[str | None, str], dict[str, Any] | None] = {}
-    shared: dict[str, list[str]] = {}
-    for candidate in sorted(found, key=lambda c: c.handle):
-        hit = matches(candidate)
-        first = [
-            p
-            for p in hit
-            if p["kind"] == "human" and humans.get(candidate.handle) == p["member_id"]
-        ]
-        pick: list[dict[str, Any]] | None
-        pick = hit if len(hit) <= 1 else (first if len(first) == 1 else None)
-        if pick is None:
-            key = (
-                candidate.handle
-                if candidate.owner is None
-                else f"{candidate.owner}/{candidate.handle}"
-            )
-            shared[key] = sorted(p["name"] if p["kind"] == "agent" else p["handle"] for p in hit)
-            continue
-        resolved[(candidate.owner, candidate.handle)] = pick[0] if pick else None
-    if shared:
-        raise ApiError(
-            400,
-            "invalid",
-            "a short handle names more than one member: use the global name",
-            {"fields": {"body": "ambiguous_mention"}, "mentions": shared},
+            owners, shown = set(), person["handle"]
+        member = mentions.Member(
+            person["member_id"], person["kind"] == "human", person["handle"], shown, names, owners
         )
-    agents = {p["member_id"] for p in people.values() if p["kind"] == "agent"}
-    known = _known_instances(conn, agents, {c.instance for c in found if c.instance})
-    stored = []
-    for candidate in found:
-        named = resolved.get((candidate.owner, candidate.handle))
-        if named is None:
-            continue
-        if candidate.instance is not None and (named["member_id"], candidate.instance) not in known:
-            continue
-        stored.append(
-            {
-                "member_id": named["member_id"],
-                "handle": named["handle"],
-                "name": named.get("name"),
-                "instance": candidate.instance,
-                "group": None,  # `@all` stays text in a cross-project chat (§9.5)
-                "field": "body",
-                "offset": candidate.offset,
-                "length": candidate.length,
-            }
+        members.append(member)
+    agents = [p["member_id"] for p in people.values() if p["kind"] == "agent"]
+    # An instance of any of the agent's active memberships: the chat is no project's (§9.5).
+    memberships = (
+        select(t.membership.c.id).where(
+            t.membership.c.agent_id.in_(agents), t.membership.c.active.is_(True)
         )
-    if (
-        len({m["member_id"] for m in stored}) > mentions.MAX_MEMBERS
-        or len(stored) > mentions.MAX_OCCURRENCES
-    ):
-        raise invalid({"body": "too_many_mentions"}, "too many mentions in one text")
-    return stored
-
-
-def _known_instances(conn: Any, agent_ids: set[str], wanted: set[str]) -> set[tuple[str, str]]:
-    if not agent_ids or not wanted:
-        return set()
-    from maity_hub import instances  # instances imports what this module's imports import
-
-    a = t.instance_attachment
-    successor = aliased(t.credential)
-    successor_in = aliased(a)
-    replaced = (
-        select(successor.c.id)
-        .join(successor_in, successor_in.c.credential_id == successor.c.id)
-        .where(
-            successor_in.c.membership_id == a.c.membership_id,
-            successor.c.replaces == t.credential.c.instance,
-        )
-        .exists()
+        if agents
+        else None
     )
-    rows = conn.execute(
-        select(t.membership.c.agent_id, t.credential.c.instance)
-        .select_from(instances.credential_join())
-        .join(t.membership, t.membership.c.id == a.c.membership_id)
-        .where(
-            t.membership.c.agent_id.in_(agent_ids),
-            t.membership.c.active.is_(True),
-            t.credential.c.instance.in_(wanted),
-            or_(instances.attached_now(), replaced),
-        )
-    )
-    return {(r.agent_id, r.instance) for r in rows}
+    return mentions.resolve_among(conn, found, members, "body", memberships)
 
 
 def _author_actor(conn: Any, caller: Caller, project_id: str) -> Actor:
@@ -1121,7 +1052,7 @@ def post(
     row = conn.execute(
         select(t.cross_chat_message).where(t.cross_chat_message.c.id == message_id)
     ).one()
-    return _message(row, show_reason=reader == chat.owner_id)
+    return message_view(row, show_reason=reader == chat.owner_id)
 
 
 def message_row(conn: Any, chat_id: str, message_id: str) -> Any:
@@ -1154,7 +1085,7 @@ def redact(conn: Any, chat: Any, row: Any, reason: str, by: str) -> dict[str, An
     updated = conn.execute(
         select(t.cross_chat_message).where(t.cross_chat_message.c.id == row.id)
     ).one()
-    return _message(updated, show_reason=True)
+    return message_view(updated, show_reason=True)
 
 
 def _current_chats(conn: Any, member_id: str, *, owner_id: str | None = None) -> list[Any]:
@@ -1213,13 +1144,6 @@ def isolation_settled(conn: Any, agent_id: str, by: str | None) -> None:
     profile_left(conn, agent_id, by, "membership_isolated")
 
 
-def owner_changed(conn: Any, agent_id: str, old_owner_id: str) -> None:
-    """The profile leaves every cross-project group chat of its old owner. It is not
-    added to a chat of the new owner. No route changes an owner yet: the change that
-    does calls this, as it moves the not-listening digest (§5.3, §9.5)."""
-    profile_left(conn, agent_id, None, "owner_changed", owner_id=old_owner_id)
-
-
 def remove_owned(conn: Any, human_id: str) -> None:
     """The owner's account is gone: the chats go with it (§2.9, §9.5)."""
     ids = list(
@@ -1258,7 +1182,7 @@ def export_of(conn: Any, human_id: str) -> list[dict[str, Any]]:
                 "created_at": ts(chat.created_at),
                 "closed_at": ts(chat.closed_at),
                 "closed_reason": chat.closed_reason,
-                "messages": [_message(row, show_reason=True) for row in rows],
+                "messages": [message_view(row, show_reason=True) for row in rows],
             }
         )
     return found

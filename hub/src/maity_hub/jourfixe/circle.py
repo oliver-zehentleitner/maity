@@ -24,6 +24,7 @@ from sqlalchemy import Connection, select
 from maity_hub import agent_owners
 from maity_hub import tables as t
 from maity_hub.jourfixe import series as series_mod
+from maity_hub.views import member_id
 
 
 def owner_of(round_row: Any) -> str | None:
@@ -87,18 +88,18 @@ def reads(conn: Connection, round_row: Any, mine: Any) -> bool:
         return True
     if mine.principal_id == owner or moderates(conn, round_row, mine):
         return True
-    return mine.kind == "agent" and agent_owners.owner_of(conn, mine.principal_id) == owner
+    return mine.kind == "agent" and agent_owners.owns(conn, owner, mine.principal_id)
 
 
 def reads_member(conn: Connection, round_row: Any, member: Any) -> bool:
     """`reads` for a membership row rather than a caller."""
-    who = member.agent_id or member.human_id
+    who = member_id(member)
     owner = owner_of(round_row)
     if owner is None:
         return True
     if who == owner or (who == _moderator(round_row) and holds_right(conn, round_row, member.id)):
         return True
-    return member.agent_id is not None and agent_owners.owner_of(conn, member.agent_id) == owner
+    return agent_owners.owns(conn, owner, member.agent_id)
 
 
 def audience(conn: Connection, round_row: Any, default: list[str]) -> list[str]:

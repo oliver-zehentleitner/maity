@@ -99,7 +99,7 @@ def forwarded(request: Any) -> bool:
     return request.holder_member is not None or bool(request.holder_pool)
 
 
-def addressed_to(conn: Connection, request: Any, mine: Reader) -> bool:
+def addressed_to(request: Any, mine: Reader) -> bool:
     """`to=me`: whoever holds the request now (§7). Before a forward that is `to`;
     after one, the holding member, or every admin while the admins hold it as a pool;
     an earlier holder no longer. Never an agent it is held for (§9.6).
@@ -112,7 +112,7 @@ def addressed_to(conn: Connection, request: Any, mine: Reader) -> bool:
         return bool(request.holder_member == mine.id)
     if request.holder_pool:
         return "trust:admin" in tokens_of(mine.trust, mine.role, mine.role_base)
-    return originally_addressed(conn, request, mine) or relays_for_owner(request, mine)
+    return originally_addressed(request, mine) or relays_for_owner(request, mine)
 
 
 def open_requests(conn: Connection, membership_id: int) -> int:
@@ -129,7 +129,7 @@ def open_requests(conn: Connection, membership_id: int) -> int:
             t.request.c.personal.is_(False),
         )
     ).all()
-    return sum(1 for r in open_rows if addressed_to(conn, r, mine))
+    return sum(1 for r in open_rows if addressed_to(r, mine))
 
 
 def held_back(request: Any, principal: str | None) -> bool:
@@ -139,7 +139,7 @@ def held_back(request: Any, principal: str | None) -> bool:
     return principal is not None and principal in (getattr(request, "held", None) or ())
 
 
-def originally_addressed(conn: Connection, request: Any, mine: Reader) -> bool:
+def originally_addressed(request: Any, mine: Reader) -> bool:
     """`to` as filed: the caller's member id, `owner` for the owner, a role the caller
     holds, or the substitute covering the addressee (§6.12). A personal request is
     addressed to a human, never through a project (§7); one held for the caller is not
@@ -268,7 +268,7 @@ def may_read(conn: Connection, request: Any, mine: Reader, alone: set[str] | Non
     if held_back(request, mine.principal_id):  # no scope opens it to the agent held (§9.6)
         return False
     # `originally_addressed`: it follows what it passed on.
-    if addressed_to(conn, request, mine) or originally_addressed(conn, request, mine):
+    if addressed_to(request, mine) or originally_addressed(request, mine):
         return True
     if not mine.may("requests:answer"):
         return False
@@ -350,12 +350,12 @@ def may_answer(conn: Connection, request: Any, mine: Membership) -> bool:
     if forwarded(request):  # once forwarded, only its holder answers (§7)
         return bool(request.holder_member == mine.id)
     if owners_alone(conn, [request]):  # a scope opens nothing here (§20.7)
-        return addressed_to(conn, request, mine)
+        return addressed_to(request, mine)
     if proposals.of(request) is not None:
         return mine.may(answer_scope(request))
     if mine.may("requests:answer"):
         return True
-    return getattr(request, "class") != "consent" and addressed_to(conn, request, mine)
+    return getattr(request, "class") != "consent" and addressed_to(request, mine)
 
 
 def covers(request: Any, mine: Reader) -> bool:
@@ -370,12 +370,12 @@ def covers(request: Any, mine: Reader) -> bool:
     )
 
 
-def answered_in_own_right(conn: Connection, request: Any, mine: Membership) -> bool:
+def answered_in_own_right(request: Any, mine: Membership) -> bool:
     """Addressed to the caller itself, not only through a cover it holds."""
     return not request.personal and _in_own_right(request, mine)
 
 
-def consent_target_ok(conn: Connection, project_id: str, to: Addressee) -> bool:
+def consent_target_ok(conn: Connection, to: Addressee) -> bool:
     """A consent goes only to a role that may answer it (§7, architecture §5)."""
     if to.kind == "owner":
         return True

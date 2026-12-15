@@ -84,6 +84,81 @@ def test_two_members_sign_and_only_the_second_closes_the_card(
     assert second.json()["approvals"] is None  # only while it is in review
 
 
+def _last_updated(engine: Engine) -> Any:
+    with engine.connect() as conn:
+        return conn.execute(
+            select(t.event).where(t.event.c.kind == "task_updated").order_by(t.event.c.seq.desc())
+        ).first()
+
+
+def _member_of(engine: Engine, human_id: str) -> int:
+    with engine.connect() as conn:
+        found: int = conn.execute(
+            select(t.membership.c.id).where(t.membership.c.human_id == human_id)
+        ).scalar_one()
+    return found
+
+
+def test_a_signature_by_patch_and_by_report_is_told_as_it_is_written(
+    owner: flow.Human, team: dict[str, Any], migrated: Engine
+) -> None:
+    """§8.2: the `task_updated` of a signature, its payload keys in their order where the
+    database keeps it, its audience and actor."""
+    ordered = migrated.dialect.name != "postgresql"  # JSONB keeps no key order
+    card = _in_review(owner, team["worker"])
+    signed = _sign(team["reviewer"], card)
+    assert signed.status_code == 200, signed.text
+    event = _last_updated(migrated)
+    assert event.payload == {
+        "approvals": signed.json()["approvals"],
+        "signature": {"slot": "review", "revision": 1},
+        "id": card["id"],
+        "fields": ["approvals"],
+        "history": [],  # a signature is no history entry (§6.15)
+        "project_state": "build",
+    }
+    if ordered:
+        assert list(event.payload) == [
+            "approvals",
+            "signature",
+            "id",
+            "fields",
+            "history",
+            "project_state",
+        ]
+    assert (event.subject_type, event.subject_id) == ("task", card["id"])
+    assert event.actor_membership == _member_of(migrated, team["reviewer"].id)
+    holder = f"member:{team['worker'].id}"
+    assert event.audience == [f"member:{owner.id}", holder]
+
+    other = task(owner)
+    path = f"{BASE}/tasks/{other['id']}"
+    assert team["reviewer"].post(f"{path}/claim", {}).status_code == 200
+    reported = team["reviewer"].post(f"{path}/report", _report(done=True))
+    assert reported.status_code == 200, reported.text
+    event = _last_updated(migrated)
+    assert event.payload == {
+        "id": other["id"],
+        "fields": ["approvals"],
+        "approvals": reported.json()["approvals"],
+        "signature": {"slot": "review", "revision": 1},
+        "history": [],
+        "project_state": "build",
+    }
+    if ordered:
+        assert list(event.payload) == [
+            "id",
+            "fields",
+            "approvals",
+            "signature",
+            "history",
+            "project_state",
+        ]
+    assert (event.subject_type, event.subject_id) == ("task", other["id"])
+    assert event.actor_membership == _member_of(migrated, team["reviewer"].id)
+    assert event.audience == [f"member:{owner.id}", f"member:{team['reviewer'].id}"]
+
+
 def test_a_caller_holding_both_says_which_and_never_fills_both(
     owner: flow.Human, team: dict[str, Any]
 ) -> None:

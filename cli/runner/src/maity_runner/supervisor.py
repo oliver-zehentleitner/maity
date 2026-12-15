@@ -108,7 +108,6 @@ TMP_NAMES_FILE = "tmp_scratch.json"
 # retried at every start and at the close, so a failed removal orphans nothing (review A1769).
 TMP_STALE_FILE = "tmp_scratch_stale.json"
 APPROVED_FILE = "approved.json"
-LOGS = "logs"
 ADVERTISE_EVERY = 60.0  # at most one PATCH /runner for a changed `running` per this
 SIZE_EVERY = 600.0  # a placement's clone and scratch are measured at most this often
 # After a failed measure, wait this long before retrying. TICK is 5 s and
@@ -127,7 +126,7 @@ REPLY_WITHIN_MINUTES = 10
 TYPED_TRIES, TYPED_PAUSE = 10, 0.2  # up to 2 s for the nudge's line to show in the pane
 NUDGE_CAP = 3  # nudges answered in a row without a `maity wait`: the next quiet spell ends it
 NUDGE_LINE = (
-    "maity runner: you have not been listening for a while: no `maity wait` ran and nothing "
+    "maity-runner: you have not been listening for a while: no `maity wait` ran and nothing "
     "changed on this screen. Run `maity resume` if you lost track, then go back to your wait "
     "loop."
 )
@@ -156,7 +155,6 @@ CAUSE_WORDS = {
 }
 LIMIT_BACKOFF = 15 * 60.0  # reset_unknown: 15 min, doubling ...
 LIMIT_BACKOFF_MAX = 2 * 3600.0  # ... up to 2 h
-PLACEMENT_ID = clonecheck.PLACEMENT_ID  # one pattern, beside clonecheck.placement_id
 HARNESS_ID = re.compile(r"^[a-z0-9-]{1,40}$")
 
 
@@ -168,7 +166,7 @@ def valid(p: Any) -> bool:
     generation = p.get("generation")
     return (
         isinstance(p.get("id"), str)
-        and PLACEMENT_ID.fullmatch(p["id"]) is not None
+        and clonecheck.PLACEMENT_ID.fullmatch(p["id"]) is not None
         and isinstance(p.get("project"), str)
         and workspace.FULL_NAME.fullmatch(p["project"]) is not None
         and isinstance(p.get("project_id"), str)
@@ -350,6 +348,10 @@ class Record:
     # The copy this start got (skills.key), so `gc --skills` keeps it while the session runs,
     # even after the hub names another commit; None when it started without one.
     skill_key: str | None = None
+    # Whether `skill_key` is this record's start's own answer; False for a session adopted from
+    # before (a state directory made anew, a record from before the field): its copy is unknown,
+    # and while it runs no copy is replaced (`_skill`, the review of #2669).
+    skill_known: bool = False
     resume: bool = False  # the next start resumes the harness's session (after `hung`)
     # Fresh sessions started in this generation (§15.7 `sessions`), and whether the hub reads
     # them: one whose placement carries `fresh_session` (§15.6) takes the field in a report.
@@ -358,7 +360,7 @@ class Record:
     nudges: int = 0  # nudges answered since a `maity wait` was last seen
     unsent: bool = False  # the nudge's line is typed but did not show yet: Enter waits for it
     left_typed: bool = False  # a dropped nudge's line may still sit in the input: not again
-    # The sizes of its clone and its scratch as last measured (§15.5), for `maity runner
+    # The sizes of its clone and its scratch as last measured (§15.5), for `maity-runner
     # status`; None until measured or where there is none.
     clone_bytes: int | None = None
     scratch_bytes: int | None = None
@@ -559,6 +561,9 @@ class Supervisor:
     records: dict[str, Record] = field(default_factory=dict)
     tasks: dict[str, threading.Thread] = field(default_factory=dict)
     orphans: dict[str, float] = field(default_factory=dict)
+    # A session of a placement this runner no longer has is still running (its grace, `_orphans`):
+    # its record is gone, so the copy it reads is not known (`_skill`).
+    orphans_live: bool = False
     lock: threading.RLock = field(default_factory=threading.RLock)
     first_tick: bool = True  # until the first tick after the hub's placements were read
     capabilities: dict[str, Any] | None = None  # for PATCH /runner when `running` changes
@@ -1198,7 +1203,8 @@ class Supervisor:
         good = [
             p for p in placements
             if isinstance(p, dict) and isinstance(p.get("id"), str)
-            and PLACEMENT_ID.fullmatch(p["id"]) is not None and p.get("active") is False
+            and clonecheck.PLACEMENT_ID.fullmatch(p["id"]) is not None
+            and p.get("active") is False
             and isinstance(p.get("project_id"), str)
             and workspace.TOKEN.fullmatch(p["project_id"]) is not None
         ]  # fmt: skip
@@ -1217,8 +1223,6 @@ class Supervisor:
     # --- persistence -----------------------------------------------------------------------
 
     def load(self) -> None:
-        if not self.cfg.state_dir.is_dir():
-            return
         for pid, data in state.load_state(self.cfg.state_dir, name=ACTUAL_FILE).items():
             if isinstance(data, dict):
                 known = {k: v for k, v in data.items() if k in Record.__dataclass_fields__}
@@ -1328,6 +1332,11 @@ class Supervisor:
                 wanted = {p["id"] for p in desired}
                 for name, found in snapshots.items():
                     self._orphans(self.targets[name], found, wanted, now)
+                self.orphans_live = any(
+                    session in self.orphans and not s.dead
+                    for found in snapshots.values()
+                    for session, s in found.items()
+                )
                 for pid in [pid for pid in self.records if pid not in wanted]:
                     if pid not in self.tasks:
                         del self.records[pid]  # closed or gone: nothing left to report
@@ -1567,7 +1576,7 @@ class Supervisor:
         """The closed placement's test cluster password file removed from the holder on
         `target` (its name only, never through a link); False when it could not be, so the
         sweep tries again. The password itself is never logged."""
-        if not workspace.SCRATCH_ID.fullmatch(p["id"]):
+        if not clonecheck.PLACEMENT_ID.fullmatch(p["id"]):
             return True
         root = workspace.agents_root(target.workspaces, target.host)
         leaf = root / scratchop.PG_HOLDER / p["id"]
@@ -1586,7 +1595,7 @@ class Supervisor:
 
     def _measure(self, desired: list[dict[str, Any]], now: float) -> None:
         """The sizes of each placement's clone and scratch on its target, at most every
-        SIZE_EVERY after a success, or SIZE_RETRY after a failure, for `maity runner
+        SIZE_EVERY after a success, or SIZE_RETRY after a failure, for `maity-runner
         status` (§15.5); never sent to the hub. A failed measure does not set sized_at
         and does not clear the last good size. A scratch that is missing is not a failed
         measure, only one that could not be measured is (scratch.Measured)."""
@@ -1829,7 +1838,7 @@ class Supervisor:
             return 0
         if self.cfg.limits.require_local_approval and pid not in approved(self.cfg.state_dir):
             Supervisor._wait_after_exit(rec)
-            rec.enter(now, "pending", "awaiting_operator")  # §7.1: `maity runner approve`
+            rec.enter(now, "pending", "awaiting_operator")  # §7.1: `maity-runner approve`
             return 0
         # A restart at retry_at takes the slot it kept: it never waits for capacity (§15.7).
         own = rec.state == "rate_limited"
@@ -2623,6 +2632,7 @@ class Supervisor:
                 # Any value but null names a skill, a malformed one included (skills.named).
                 rec.skill_missing = skill is None and p.get("keep_the_why") is not None
                 rec.skill_key = skill.parent.name if skill is not None else None
+                rec.skill_known = True
             # Before `_context` removes the old TMPDIR leaf and before the session starts.
             self._stop_codex_daemon(p, harness, target, scratch, view)
             self._stop_former_codex_daemon(p, harness, target, scratch, view)
@@ -2960,13 +2970,27 @@ class Supervisor:
             return None
         if wanted is None:
             return None
+        # The copies a session may be reading by path: never swapped for a fresh fetch under it
+        # (skills.ensure, tsk-xn6m7cx4ft16). Every record's, this placement's earlier one too, as
+        # `gc --skills` keeps them; a record outlives its session, which only keeps more. A
+        # running session whose copy is unknown (adopted, `skill_known` False) may read any:
+        # then None, and no copy is replaced, as `gc` keeps every copy then (the review of
+        # #2669). A `starting` record has no session yet, so it holds nothing. A session ending
+        # in its orphan grace has no record any more: unknown too (tsk-6y750whjf96m).
+        with self.lock:
+            unknown = self.orphans_live or any(
+                r.state in LIVE and r.state != "starting" and not r.skill_known
+                for r in self.records.values()
+            )
+            keys = {r.skill_key for r in self.records.values() if r.skill_key}
+        in_use: set[str] | None = None if unknown else keys
         try:
             if target.as_user.direct and target.as_user.here and not target.host:
-                found = skills.ensure(self.cfg.skills_dir, self.cfg.state_dir, *wanted)
+                found = skills.ensure(self.cfg.skills_dir, self.cfg.state_dir, *wanted, in_use)
             else:
                 home = self._agents_home(target)
                 found = skills.deliver(
-                    target.as_user, home, self.cfg.skills_dir, self.cfg.state_dir, *wanted
+                    target.as_user, home, self.cfg.skills_dir, self.cfg.state_dir, *wanted, in_use
                 )
             # Resolved on this machine, as the workspaces are (`_context`): a link above the
             # skills directory (a linked home) would otherwise give MAITY_KTW_SKILL_DIR and every
@@ -3806,12 +3830,6 @@ def scratch_layout(scratch: Path | None) -> str | None:
     return "former" if holder == scratch.parent else "holder"
 
 
-def agents_user(cfg: config.Config) -> AsUser:
-    """Who runs the agents' commands on this machine: their user in the agent_user layout."""
-    local = cfg.local
-    return AsUser(local.agent_user if local and local.layout == "agent_user" else None)
-
-
 def local_backend(cfg: config.Config) -> Tmux:
     """The tmux server of `cfg`'s local backend (also for `stop-all`, without the hub)."""
     backend = targets.local(cfg, {}).backend
@@ -3820,8 +3838,8 @@ def local_backend(cfg: config.Config) -> Tmux:
 
 
 def approved(state_dir: Path) -> dict[str, Any]:
-    """Placements the operator approved on this host (`maity runner approve`)."""
-    return state.load_state(state_dir, name=APPROVED_FILE) if state_dir.is_dir() else {}
+    """Placements the operator approved on this host (`maity-runner approve`)."""
+    return state.load_state(state_dir, name=APPROVED_FILE)
 
 
 def build(cfg: config.Config, client: hub.Client | None, log: Log,

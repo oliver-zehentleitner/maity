@@ -90,7 +90,7 @@ def request_counts(conn: Connection, mine: Membership) -> dict[str, Any]:
     for row in listed_to_all(conn, mine, leftover):
         by_priority[row.priority] = by_priority.get(row.priority, 0) + 1
         total += 1
-        to_me += int(inbox.addressed_to(conn, row, mine))
+        to_me += int(inbox.addressed_to(row, mine))
         oldest = row.created_at if oldest is None or row.created_at < oldest else oldest
     return {
         "open": total,

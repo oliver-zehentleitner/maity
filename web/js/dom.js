@@ -395,7 +395,61 @@ window.Maity = window.Maity || {};
     return button;
   }
 
+  // A file the page makes, saved through a link it clicks (docs/api.md §2.9): the export, the recovery
+  // codes, the site's bundle. A blob: address is this page's own and made here; h() rightly takes no such href.
+  function saveFile(name, text, type) {
+    const url = URL.createObjectURL(new Blob([text], { type: type || "application/json" }));
+    const a = h("a", { download: name });
+    a.setAttribute("href", url);
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  // A destructive call asked by typing the handle (an agent profile, the account, an organisation): a form
+  // with the field, the button that stays off until the field says the handle (with or without its @), one
+  // call at a time, the field locked while it runs. Each place keeps its own words and its own ways through opts:
+  //   id, className   the field's id and the form's classes
+  //   handle          what must be typed; label, button, busy   the field's label, the button's and the
+  //                   running line's words
+  //   run(status)     the call and what follows it; it says how it ended (status.done(), a redraw, a route);
+  //                   a throw opens the field again and goes to onError
+  //   onError(err, status)  says why it failed
+  // Returns the form.
+  function typedConfirm(opts) {
+    const status = M.statusLine();
+    const typed = h("input", { id: opts.id, autocomplete: "off", spellcheck: "false", placeholder: "@" + opts.handle });
+    const go = h("button", { type: "submit", class: "danger" }, opts.button);
+    // One call at a time, and only for the handle as it is typed now: the field is locked while the
+    // call runs, and the button follows the field.
+    let busy = false;
+    const confirmed = () => typed.value.trim().replace(/^@/, "") === opts.handle;
+    const settle = () => { go.disabled = busy || !confirmed(); };
+    settle();
+    typed.addEventListener("input", settle);
+    return h("form", {
+      class: opts.className,
+      onsubmit: async (e) => {
+        e.preventDefault();
+        if (busy || !confirmed()) return;
+        busy = true;
+        typed.disabled = true;
+        settle();
+        status.busy(opts.busy);
+        try {
+          await opts.run(status);
+        } catch (err) {
+          busy = false;
+          typed.disabled = false;
+          settle();
+          opts.onError(err, status);
+        }
+      },
+    }, h("label", { for: opts.id }, opts.label), typed, go, status.el);
+  }
+
   // The member helpers (memberRef, handleOf, mentionSpans, …) are js/member-ref.js's and the
   // contract's words js/words.js's; each adds its names to M.dom as it loads (web/context/rendering.md).
-  M.dom = { isOwnImage, h, svg, append, clear, sameTree, keepImages, safeUrl, formatTime, formatAgo, NAME_RULES, PASSWORD_MIN, sniffImage, IMAGE_MAX, get SEND_KEYS() { return sendKeys(); }, sendKeysFor, showSendKeys, sendOnCtrlEnter, invalidFields, field, copy, copyButton };
+  M.dom = { isOwnImage, h, svg, append, clear, sameTree, keepImages, safeUrl, formatTime, formatAgo, NAME_RULES, PASSWORD_MIN, sniffImage, IMAGE_MAX, get SEND_KEYS() { return sendKeys(); }, sendKeysFor, showSendKeys, sendOnCtrlEnter, invalidFields, field, copy, copyButton, saveFile, typedConfirm };
 })(window.Maity);

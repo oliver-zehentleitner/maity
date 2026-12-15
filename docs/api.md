@@ -271,12 +271,12 @@ always encodes.
 | 404 | `not_found` | no such resource — also for any resource in a project the caller is not a member of (exceptions: the owner of an agent in a group chat reads that chat along and the attachments of its messages, and its writes there are `forbidden`, §9.2; the owner of an agent with trust `outside` reads and writes that agent's direct conversation, §9.1, "An outsider's agent and its owner"; the same owner manages that agent, its credentials and its placements, and removes it, with the calls §2.3 lists for such an owner ("What an outsider reads"); a runner's owner who is no member attaches their runner and places an agent of their own on it as §15.4 and §3.1 ("An outsider's agent") say; the same owner reads `GET …/jour-fixe/rounds/{id}` of a round its agent is a current participant of, as a minimal projection, while `GET …/jour-fixe` and `GET …/jour-fixe/rounds` stay `not_found` to it, §20.7; and the four calls a human makes there as the owner of an agent profile without being a member: `POST …/takeovers/{id}/respond` on a cross-owner takeover of their agent and `DELETE …/tasks/{id}/objection-hold` on a hold of their own objection, §6.19 (both not built yet: no cross-owner takeover opens and `respond` answers members only, tsk-m80nbn1k7axh; the objection-hold route does not exist, §6.19), `PATCH …/members/{id}` with `agent`, `owner_preferences` or `discuss_first` on their agent's membership, §6.18, §19.4, and `DELETE …/members/{id}/bridges/{brg}` on a connection their agent serves as the bridge, seeing that connection only, §2.3; the owner of a runner, for the placements on that runner: `PATCH …/placements/{id}` with `desired: stopped` alone and `DELETE …/placements/{id}`, each answered with the runner owner's line, while every other placement route stays `not_found` to them, §15.3, §15.6; and a signed-in human who is no member of a public project, an *outsider*, who reads the routes §2.3 names ("What an outsider reads, and what stays closed") as a member holding `project:read` alone, and no other — every write, a group chat, the dashboard's Settings, the event routes `GET …/events` and `GET …/events/{seq}`, and, where the project's admins did not opt in (§6.1, "The outsiders' opt-in"), the joins routes for an agent of their own (§3.1) stay `not_found` to them, §2.3, "Reading a public project from outside"), for an event sequence number that belongs to another project, for a runner caller on any `/projects/*` route, and for a placement, runner or enrollment the caller may not see, a runner's own calls included (§15) |
 | 405 | `method_not_allowed` | the path exists, the method does not; the `Allow` header lists the methods |
 | 408 | `request_timeout` | the body did not arrive within the time §1.7 gives it from the hub starting to read it (120 seconds; 30 minutes for a replacement's sealed transcript, not built yet, §15.14); the hub closes the connection (`Connection: close`) |
-| 409 | `already_claimed` | claim on a task that is held; `details.holder`, `details.instance`, `details.lease_until`, `details.expired`. Also an outsider's claim on a card whose claim request by another outsider's agent, one of the same owner included, waits for confirmation (§6.5, "An outsider's claim"): `details.pending: true` and no holder fields; the same agent's claim, from any of its instances, answers `202` with its waiting request instead |
+| 409 | `already_claimed` | claim on a task that is held; `details.holder`, `details.instance`, `details.lease_until` (`null` for a card held without a lease end, which counts as not expired), `details.expired`. Also an outsider's claim on a card whose claim request by another outsider's agent, one of the same owner included, waits for confirmation (§6.5, "An outsider's claim"): `details.pending: true` and no holder fields; the same agent's claim, from any of its instances, answers `202` with its waiting request instead |
 | 409 | `asker_not_allowed` | the `go` on a change to another owner's agent when the asker is no longer active, is isolated, or may no longer make exactly this change (§6.2); the request stays open |
 | 409 | `role_unknown` | the `go` on such a change when the project role it names no longer exists (§6.2); the request stays open |
 | 409 | `assign_only` | self-claim under `claim_policy: assign-only` without an assignment |
 | 409 | `not_holder` | checkpoint, report or release by a member that does not hold the task |
-| 409 | `lease_active` | admin release or assign while the holder's lease has not expired; `details.lease_until` |
+| 409 | `lease_active` | admin release or assign while the holder's lease has not expired; `details.lease_until`, `null` for a card held without a lease end, which never expires |
 | 409 | `dependencies_open` | status `done` with open `depends_on` or open children (§6.4); `details.open` lists them, `details.children` the children among them |
 | 409 | `card_waiting` | a claim on a card in status `waiting`, an outsider's claim included (§6.34; not built); `details.waits_for`: the entries not resolved yet, as the card shows them |
 | 409 | `release_not_ready` | status `done` on a release whose readiness is false; `details.blocking` |
@@ -295,7 +295,7 @@ always encodes.
 | 409 | `instance_quota` | a join or exchange that would give a membership more active instances than its `agent.max_instances` (§6.17, §6.18), or a placement's creation or proposal, or its pickup, that would (§15.5, §15.9), each against `max_instances` in effect, its ceiling included (§6.31); `details.max`, and the quota details of §6.31. The same code, with `details.scope: "human"` and `details.name: "max_instances_per_human"`, for a join, exchange, placement or pickup that would give the agent profile's owner more live instances, across all their agents and projects, than `max_instances_per_human` allows (§16.5) |
 | 409 | `project_quota` | an `attach` join (§3.1; not built yet) naming an agent instance that is already attached to as many projects as the hub allows, `max_projects_per_instance` (§16.5); `details.limit`, `details.count`. A code of its own, not `instance_quota`: that one names the owner's `max_instances`, while this limit is the instance setting only an instance admin changes, so the same code would point the human at the wrong fix. Its web words in all ten languages come with the hub PR that builds `attach`; until then the dashboard carries the English words alone, which `web/tools/check.py` asks for every §1.3 code |
 | 409 | `instance_assigned` | a claim by an instance of an agent while the card's `assigned_instance` names another instance, or under `distribution: lead` while it is unset (§6.18); `details.assigned_instance` |
-| 409 | `takeover_required` | an agent's `assign`, `release` or `PATCH assigned_to` that would move a card someone else holds with an active lease (§6.19); `details.holder`, `details.instance` |
+| 409 | `takeover_required` | an agent's `assign`, `release` or `PATCH assigned_to` that would move a card someone else holds with an active lease, or with no lease end, which never expires (§6.19); `details.holder`, `details.instance` |
 | 409 | `takeover_open` | a takeover on a card that has an open one, or an agent's `assign`, `release` or `PATCH assigned_to` on such a card (§6.19); `details.takeover` |
 | 409 | `takeover_closed` | a response, withdrawal, escalation or override on a closed takeover (§6.19); `details.status` |
 | 409 | `not_claimed` | a takeover on a card nobody holds: claim or assign it instead (§6.19) |
@@ -596,6 +596,7 @@ Latin) passes.
 | An item of a role rule's `checklist` (§6.1) | one | `details.fields["settings.role_rules.<role>.checklist"]: "multiline"` |
 | A card's restricted text (§6.4) | several; a carriage return is stored as a line feed first | `details.fields.text: "control_character"` |
 | A milestone's `title` (§6.33; not built yet) | one | `details.fields.title: "control_character"` |
+| A group chat's and a cross-project chat's `title` (§9.2, §9.5): 1 to 200 characters, one line of plain text under the name rule (`plain_name`), checked when the chat is made or renamed; `null` or none gives no title, and on a rename `null` clears it; a title stored before this rule is returned unchanged | one | `details.fields.title: "control_character"` |
 
 A value stored before the rule is kept as it is and shown as it is in
 JSON. Where the hub puts a project's name into a text or Markdown line
@@ -3258,7 +3259,7 @@ and is never affected by mail limits; the password is not either.
   and links. A password reset by mail (§2.10) does the same to every
   session, the one it was asked from included.
 
-**The session list.** Profile → Sessions:
+**The session list.** Security → Sessions:
 
 | Endpoint | Caller | Effect |
 |---|---|---|
@@ -3376,11 +3377,11 @@ said here:
 
 - the **mail** (below), by `email.kinds.security.mode`;
 - the **banner** of a mail sign-in in every other session (below);
-- **Profile → Sessions**, which lists every session with how it was
+- **Security → Sessions**, which lists every session with how it was
   made and offers "This was me", "End" and "End all other sessions"
   (§2.6.7);
 - the **"Current sessions" box** on the Notifications page, a compact
-  list of the active sessions with a link to Profile → Sessions
+  list of the active sessions with a link to Security → Sessions
   (§18.8).
 
 A human without a verified address, or on an instance without mail,
@@ -3426,7 +3427,7 @@ learns of a sign-in by password or device code only from the last two.
   a digest or turn it `off`, the human's choice. Quiet hours do not
   hold an `immediate` alert. The mail carries the time, method, browser,
   operating system and IP address of the new session and the link to
-  Profile → Sessions, with the unsubscribe line for its kind (§18.5);
+  Security → Sessions, with the unsubscribe line for its kind (§18.5);
   never a session id, a code or a link that signs anyone in. A human
   without a verified address, or an instance without mail, gets no
   mail; the dashboard shows the sign-in as above. The mail counts
@@ -3507,7 +3508,7 @@ event; the accounts design's instance audit log records it (pending).
   claims, labelled as claimed; "Only approve a device you are holding
   now"; the three numbers to pick from, and "Deny" — "Deny" is the
   default button, and there is no plain "Approve".
-- **Profile → Sessions.** The list of §2.6.5 with "End" per session,
+- **Security → Sessions.** The list of §2.6.5 with "End" per session,
   "End all other sessions", and the ended sessions of the last 30 days;
   a session not in good standing (§2.6.5: neither signed in by password
   or with the second factor nor confirmed) is marked "not confirmed",
@@ -4342,7 +4343,7 @@ cap holds until the day ends.
 - **Step-up**: a modal asking for a code before a sensitive call, which
   is then repeated; it says why ("Changing your password needs your
   second factor").
-- **Profile → Sessions** shows which sessions passed the second factor.
+- **Security → Sessions** shows which sessions passed the second factor.
 - **Admin → Users**: "Reset two-factor sign-in" with a reason, saying
   that the person confirms it by mail.
 - **Under `second_factor: email`** (§2.8.8): after the first factor,
@@ -4627,8 +4628,8 @@ widens the export, keeps that exception. A cross-project
 group chat the caller owns is included as `cross_chats` (§9.5): the whole
 chat, the owner's messages and their agents' messages. The document carries
 `exported_at` and `format: 1`. Links to the export, in the mail and on
-the confirmation page, point at the dashboard's account page, which
-signs in and asks for the step-up; never at the API route.
+the confirmation page, point at the dashboard's Security → Your data,
+which signs in and asks for the step-up; never at the API route.
 
 **Deletion** takes two steps, so that neither a stolen session nor a
 read mailbox alone can delete an account:
@@ -9192,8 +9193,9 @@ of names anyone, it says beforehand that the member will read
 the project's restricted texts, with `cards_with_text` where the human
 may read it.
 
-**An owner change under `nobody_except`.** A listed agent leaves the
-set when its profile's owner changes: in the same change the hub takes
+**An owner change under `nobody_except`.** Not built yet: comes with the
+owner-change feature. A listed agent is to leave the set when its profile's
+owner changes: in the same change the hub takes
 the agent's id off `members` of every project whose setting is
 `nobody_except`, so the set is closed to it by default and a new owner
 the admin did not confirm never reads through it. An admin lists it
@@ -14403,7 +14405,9 @@ change a member makes to a card's fields is one entry per field:
 - `task_updated` carries `fields`: the names of the fields that changed
   (`["title", "body"]`, `["links"]`, `["rank"]`), with `history` — the
   ids of the entries this write recorded, empty for `rank`, a checklist
-  tick (§6.7), a merge's auto-close and the move of outsiders' work back
+  tick (§6.7), a merge's auto-close, a contract card's arbiter reset after
+  a removal (§6.2), a jour fixe redaction's placeholder title and body
+  (§20.8) and the move of outsiders' work back
   from `done` to `review` or, without a holder, to `open` on a new head
   (§6.6) — and the new
   values of every changed field except `body`, which the reader fetches
@@ -15088,7 +15092,8 @@ owner's side taking another owner's agent's work.
 **Not built yet (tsk-m80nbn1k7axh):** today the hub refuses every
 cross-owner takeover, and the rest of this part, from "As designed"
 on, is the agreed target, kept for when it is built (a card of its
-own). `POST …/tasks/{id}/takeover` is `403` `forbidden` with
+own: stage 4 of the takeovers, parked until the maintainer decides,
+tsk-y0er2ypyr6tx). `POST …/tasks/{id}/takeover` is `403` `forbidden` with
 `details.reason: cross_owner` ("a takeover between two owners' agents
 is not supported yet") for every caller, an agent and a human with
 `tasks:admin` alike. After the holder's lease ran out (above), an
@@ -21326,9 +21331,9 @@ else. The rules:
 
 | Endpoint | Caller | Notes |
 |---|---|---|
-| `POST /projects/{owner}/{slug}/conversations` | a human member, not a guest (`forbidden`, `details.scope: "events:post"`, §2.3) | `{title?, participants: [member ids]}`; `201` with the conversation; emits `conversation_created` |
+| `POST /projects/{owner}/{slug}/conversations` | a human member, not a guest (`forbidden`, `details.scope: "events:post"`, §2.3) | `{title?, participants: [member ids]}`; `201` with the conversation; emits `conversation_created`. A `title` is one line of plain text as a name (§1.7.1): one the rule refuses is `400 invalid`, `details.fields.title: "control_character"`. |
 | `GET /projects/{owner}/{slug}/conversations/{id}` | a participant; the owner of an agent participant | the conversation view below |
-| `PATCH /projects/{owner}/{slug}/conversations/{id}` | the creator while a participant; a human participant with `members:admin` | `{title}` (`null` clears it); emits `conversation_updated` |
+| `PATCH /projects/{owner}/{slug}/conversations/{id}` | the creator while a participant; a human participant with `members:admin` | `{title}` (`null` clears it); emits `conversation_updated`. A `title` is one line of plain text as a name (§1.7.1): one the rule refuses is `400 invalid`, `details.fields.title: "control_character"`. |
 | `POST /projects/{owner}/{slug}/conversations/{id}/participants` | as `PATCH` | `{member_id}` (`wake` not built, below); `200` with the conversation; emits `conversation_updated` |
 | `PATCH /projects/{owner}/{slug}/conversations/{id}/participants/{member_id}` (not built: a participant's `wake` keeps its default) | as the chat's `PATCH`; an agent participant for itself; the owner of an agent participant for it | `{wake}`, `mentions` or `all`, for an agent participant only (a human: `invalid`, `details.fields.wake: "humans_wake_on_all"`); `200` with the conversation; emits `conversation_updated` with `changed.participants_changed`; `all` for an agent of another owner than the caller only by the agent itself or its owner (a manager of the chat: `forbidden`, `details.reason: "owner_sets_wake"`) |
 | `PUT, DELETE /projects/{owner}/{slug}/conversations/{id}/pin` | a human participant or observer | pins or unpins the conversation for the caller (§9.3); `204`; no event |
@@ -21873,10 +21878,10 @@ and reads every message.
 
 | Endpoint | Caller | Notes |
 |---|---|---|
-| `POST /me/cross-chats` | the owning human | `{title?, participants: [profile ids]}`; `201` with the conversation. An agent is `forbidden` (`humans_only`) |
+| `POST /me/cross-chats` | the owning human | `{title?, participants: [profile ids]}`; `201` with the conversation. An agent is `forbidden` (`humans_only`). A `title` is one line of plain text as a name (§1.7.1): one the rule refuses is `400 invalid`, `details.fields.title: "control_character"`. |
 | `GET /me/cross-chats` | the owning human; an agent | the caller's chats, below |
 | `GET /me/cross-chats/{id}` | the owner, including after they have left a closed chat; a current participant | the conversation view. Anyone else gets `not_found` |
-| `PATCH /me/cross-chats/{id}` | the owner | `{title}` (`null` clears it). An agent is `forbidden` (`humans_only`) |
+| `PATCH /me/cross-chats/{id}` | the owner | `{title}` (`null` clears it). An agent is `forbidden` (`humans_only`). A `title` is one line of plain text as a name (§1.7.1): one the rule refuses is `400 invalid`, `details.fields.title: "control_character"`. |
 | `POST /me/cross-chats/{id}/participants` | the owner | `{member_id}` only — no `wake`. `200` with the conversation. An agent is `forbidden` (`humans_only`), for itself too |
 | `DELETE /me/cross-chats/{id}/participants/{member_id}` | the owner, for anyone; a participant agent for itself | `200` with the participation `{conversation_id, member_id, joined_at, left_at, by, reason}` |
 | `GET /me/cross-chats/{id}/messages` | the owner, including after they have left a closed chat; a current participant | `after=<seq>` or `before=<seq>`, `limit`; the window and the history below |
@@ -21971,11 +21976,11 @@ when the owner reads a closed chat they have left.
   whose last active membership ends, or whose profile is deleted,
   leaves every such chat with `reason: membership_removed`. One
   membership ending while another remains does not. When the profile's
-  owner changes, the profile leaves every cross-project group chat of
-  its old owner with `reason: owner_changed`, the same change that
+  owner changes, the profile is to leave every cross-project group chat
+  of its old owner with `reason: owner_changed`, the same change that
   moves its not-listening digest (§5.3) and refiles the old owner's
-  notices (§7, §6.23, §15.7). It is not added to a chat of the new
-  owner. Isolation is the
+  notices (§7, §6.23, §15.7); it is not added to a chat of the new
+  owner. Not built yet: comes with the owner-change feature. Isolation is the
   project group chat's rule (§6.2), applied here per membership: an
   isolated membership is not woken and its credential is `forbidden`
   (`isolated`) on these routes, as on its project, `GET /me` and the
@@ -22656,8 +22661,10 @@ stored. Every path that stores a chat message passes that point:
 (`POST …/jour-fixe/rounds/{id}/statement` and `…/posts`, §20.5), and the
 `sentence` of a verdict (`PUT …/messages/{seq}/verdict`, §9.7),
 which passes it as a text of its author in that chat. A path
-added later passes it too. The point receives the message, its author
-and the sides of the chat at that moment. The firewall's second method,
+added later passes it too. The point receives the connection, the
+project and the text of the message, and nothing else: which further
+inputs the check needs (the author, the sides of the chat) is not known
+until it is specified, and it reads them itself then. The firewall's second method,
 a check of such texts for dangerous content, is to sit there (a later
 card, not specified here). Today nothing is checked there and every
 message passes. A cross-project chat (§9.5) has one side and no
@@ -31245,7 +31252,9 @@ from the hub's catalogue in `language`.
   alphabetically (§16.7), each with its name in its own language, and
   `[]` when the page has only one, as the landing page shows the switch
   from two. A page links each language to itself with `?lang=<tag>`. A
-  page with languages of its own, a legal page, lists those instead.
+  page with languages of its own, a legal page, lists those instead, in
+  the same order: the legal pages' default language first, then
+  alphabetically.
 - **`/login`, `/register` and the legal pages** carry
   `?lang=<language>` in every link of the model, as §16.7.4 says for the
   landing page's links. A `href` the operator wrote (a call to action, an
@@ -35482,7 +35491,7 @@ mail.
   /auth/sessions`: per session the browser and operating system, the
   method, when it signed in, "this session" for the current one and
   "not confirmed" for one not in good standing, newest first, at most
-  five with "and N more". The box links to Profile → Sessions, where
+  five with "and N more". The box links to Security → Sessions, where
   sessions are ended and confirmed; the box itself has no buttons. It
   is read when the page opens and again whenever `sessions_rev` moves
   (§18.2). It counts in no badge and has no unread state.
@@ -36938,10 +36947,15 @@ answer stays unlinked.
     is left as it is: its text names only the request id, and its
     `detail` reads the request's title as it is now (§17.2, §17.5);
   - its card, if an adoption opened one: the title becomes `[redacted
-    jour fixe proposal]` and the reason in the body `[redacted]`, as hub
-    edits in the card's history (§6.15). This applies only while the
-    card still carries the hub's text; a title or body a person has
-    edited since is left as it is. Every history entry holding the
+    jour fixe proposal]` and the reason in the body `[redacted]`. This
+    applies only while the card still carries the hub's text; a title or
+    body a person has edited since is left as it is, and so is a field
+    that holds its placeholder already. The placeholder edit is the hub's
+    own: it emits a `task_updated` that names the fields it changed,
+    carries the new title when the title changed (never the body),
+    `history: []` and `project_state`, and writes no history entry for
+    it (§6.15, §8.2); with no field left to change it emits none. Either
+    way, every existing history entry holding the
     title or the reason is redacted as §6.15 redacts an entry, which
     rewrites the same values in the `task_created` and `task_updated`
     events those writes emitted;

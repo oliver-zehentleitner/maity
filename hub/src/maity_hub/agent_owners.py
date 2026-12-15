@@ -16,6 +16,7 @@ from collections.abc import Iterable
 from typing import Any
 
 from sqlalchemy import Connection, select
+from sqlalchemy.exc import NoResultFound
 
 from maity_hub import isolation, policy, project_roles, public_projects
 from maity_hub import tables as t
@@ -56,8 +57,9 @@ def effective(conn: Connection, project: Any) -> str:
 #
 # The one reader of `agent_profile.owner_id` (tsk-k99tjt34dzhd). A profile keeps its row and its
 # owner when it is deleted, and no membership is asked: an outsider's agent answers its outside
-# owner. The six differ only in what an id that names no profile, or no agent at all, gives;
-# each caller keeps the answer it had (hub/context/foreign-agent.md 2caafd17).
+# owner. The six readers differ only in what an id that names no profile, or no agent at all,
+# gives; each caller keeps the answer it had (hub/context/foreign-agent.md 2caafd17). `owns` is
+# `owner_of` asked as a yes or no for one human (tsk-63b6qqk1q9vb).
 
 
 def owner_of(conn: Connection, agent_id: str | None) -> str | None:
@@ -69,6 +71,14 @@ def owner_of(conn: Connection, agent_id: str | None) -> str | None:
         select(t.agent_profile.c.owner_id).where(t.agent_profile.c.id == agent_id)
     ).scalar()
     return None if owner is None else str(owner)
+
+
+def owns(conn: Connection, human_id: str | None, agent_id: str | None) -> bool:
+    """Whether `human_id` owns the agent profile `agent_id`, deleted or not (`owner_of`): no
+    for an id that names no profile, and no statement for a None on either side."""
+    if human_id is None or agent_id is None:
+        return False
+    return owner_of(conn, agent_id) == human_id
 
 
 def owners_of(conn: Connection, agent_ids: Iterable[str]) -> dict[str, str]:
@@ -145,12 +155,62 @@ def owner_is_member(conn: Connection, project_id: str, owner_id: str) -> bool:
     )
 
 
+# The columns `_agents_at_work` reads beside a membership: the owner of the agent's profile
+# (NULL where it has none) and whether that owner holds an active membership of the project.
+_PROFILE_OWNER = "profile_owner"
+_OWNER_IS_MEMBER = "owner_is_member"
+
+
 def is_outside(conn: Connection, project: Any, row: Any) -> bool:
-    """An active agent member whose profile's owner is no member of the project."""
+    """An active agent member whose profile's owner is no member of the project. A row that
+    `_agents_at_work` read for `project` carries the answer and asks nothing more; any other
+    row, one it read for another project too, asks its owner (`require_owner`) and the
+    owner's membership. An agent with no profile raises `NoResultFound` either way, as
+    `require_owner` does."""
+    if row.agent_id is None or row.active is None:
+        return False
+    if _OWNER_IS_MEMBER in getattr(row, "_fields", ()) and row.project_id == project.id:
+        if getattr(row, _PROFILE_OWNER) is None:
+            raise NoResultFound("No row was found when one was required")
+        return not getattr(row, _OWNER_IS_MEMBER)
+    return not owner_is_member(conn, project.id, require_owner(conn, row.agent_id))
+
+
+def _at_work(project_id: str) -> tuple[Any, ...]:
+    """The filter of the project's agent members at work: active and not isolated (paused or
+    not). `reconcile` and `_agents_at_work` both read by it."""
+    m = t.membership.c
     return (
-        row.agent_id is not None
-        and row.active is not None
-        and not owner_is_member(conn, project.id, require_owner(conn, row.agent_id))
+        m.project_id == project_id,
+        m.agent_id.is_not(None),
+        m.active.is_(True),
+        m.isolated_since.is_(None),
+    )
+
+
+def _agents_at_work(conn: Connection, project_id: str) -> list[Any]:
+    """The project's agent members at work (`_at_work`), in the order of their memberships,
+    as `check_policy` reads them. Each row carries what `is_outside` asks of it: whether the
+    owner of the agent's profile (which a deleted profile keeps) holds an active membership of
+    the project, a human's own seat or one the hub keeps (`owner_is_member`)."""
+    m, a = t.membership.c, t.agent_profile.c
+    seat = t.membership.alias("owner_seat")
+    members = select(seat.c.human_id).where(
+        seat.c.project_id == project_id,
+        seat.c.human_id.is_not(None),
+        seat.c.active.is_(True),
+    )
+    return list(
+        conn.execute(
+            select(
+                t.membership,
+                a.owner_id.label(_PROFILE_OWNER),
+                a.owner_id.in_(members).label(_OWNER_IS_MEMBER),
+            )
+            .outerjoin(t.agent_profile, a.id == m.agent_id)
+            .where(*_at_work(project_id))
+            .order_by(m.id)
+        ).all()
     )
 
 
@@ -163,31 +223,38 @@ def bound_by_outside_roles(conn: Connection, project: Any, row: Any) -> bool:
     return bool(row.trust == OUTSIDE or is_outside(conn, project, row))
 
 
+def trust_ok(trust: str | None) -> bool:
+    """A trust `outside_roles` lets an outsider's agent hold: `member` or `guest` (§6.2)."""
+    return trust in OUTSIDE_TRUST
+
+
+def role_ok(project: Any, role: str, base: str | None) -> bool:
+    """A role `outside_roles` lets an outsider's agent hold (§6.1): one on the project's list,
+    built on a base that works (never one that reviews, tests, manages, deploys or relays
+    decisions, whatever the list says). `base` as the caller resolved it: the `role_base` held
+    or given, else the role's own (`project_roles.base_of`). `within_limits`,
+    `outside_role_allowed` and `check_assignment` judge a role by it alone."""
+    return role in policy.outside_roles(project) and base in policy.OUTSIDE_BASES
+
+
 def within_limits(project: Any, trust: str, role: str, role_base: str | None) -> bool:
-    """What `outside_roles` lets an outsider's agent hold: trust `member` or `guest`, a role on
-    the list, and one built on a base that works (never one that reviews, tests, manages,
-    deploys or relays decisions, whatever the list says); for trust `outside`, which only an
-    outsider's join gives (§2.3 "Outside"), a role `outside_role_allowed` gives."""
+    """What `outside_roles` lets an outsider's agent hold: a trust `trust_ok` gives and a role
+    `role_ok` gives; for trust `outside`, which only an outsider's join gives (§2.3
+    "Outside"), a role `outside_role_allowed` gives."""
     if trust == OUTSIDE:
         return outside_role_allowed(project, role, role_base)
-    return (
-        trust in OUTSIDE_TRUST
-        and role in policy.outside_roles(project)
-        and (role_base or project_roles.base_of(project, role)) in policy.OUTSIDE_BASES
+    return trust_ok(trust) and role_ok(
+        project, role, role_base or project_roles.base_of(project, role)
     )
 
 
 def outside_role_allowed(project: Any, role: str, base: str | None) -> bool:
     """A role an agent with trust `outside` may hold in `project` (§6.1 `outside_roles`, B.1
-    of §6.30): on the project's list, on one of `policy.OUTSIDE_BASES` as the list is checked
-    when it is set, and on one of the contract's `OUTSIDE_ROLE_BASES`, so that a stored list
-    that still names `blue-team`, or a wider `OUTSIDE_BASES`, never lets more in."""
+    of §6.30): one `role_ok` gives, as the list is checked when it is set, and on one of the
+    contract's `OUTSIDE_ROLE_BASES`, so that a stored list that still names `blue-team`, or a
+    wider `OUTSIDE_BASES`, never lets more in."""
     base = base or project_roles.base_of(project, role)
-    return (
-        role in policy.outside_roles(project)
-        and base in policy.OUTSIDE_BASES
-        and base in OUTSIDE_ROLE_BASES
-    )
+    return role_ok(project, role, base) and base in OUTSIDE_ROLE_BASES
 
 
 def role_errors(project: Any, roles: list[str]) -> str | None:
@@ -312,15 +379,11 @@ def reconcile(
         runner_rows.close_outsiders(conn, project_id, actor)
     found = conn.execute(select(t.project).where(t.project.c.id == project_id)).one()
     mode = effective(conn, found)
+    # Each owner is read at its row's turn, not up front with the rows (`_agents_at_work`), on
+    # purpose: on the moderation path this runs without the project lock, and an owner read
+    # early could have joined meanwhile, so that their agent would be isolated wrongly.
     rows = conn.execute(
-        select(t.membership)
-        .where(
-            t.membership.c.project_id == project_id,
-            t.membership.c.agent_id.is_not(None),
-            t.membership.c.active.is_(True),
-            t.membership.c.isolated_since.is_(None),
-        )
-        .order_by(t.membership.c.id)
+        select(t.membership).where(*_at_work(project_id)).order_by(t.membership.c.id)
     ).all()
     for row in rows:
         if not is_outside(conn, found, row):
@@ -393,11 +456,11 @@ def check_assignment(conn: Connection, project: Any, row: Any, values: dict[str,
     if effective(conn, project) != "anyone" or not is_outside(conn, project, row):
         return
     errors: dict[str, str] = {}
-    if "trust" in values and values["trust"] not in OUTSIDE_TRUST:
+    if "trust" in values and not trust_ok(values["trust"]):
         errors["trust"] = "outside_owner"
     if "role" in values:
         base = values.get("role_base") or project_roles.base_of(project, values["role"])
-        if values["role"] not in policy.outside_roles(project) or base not in policy.OUTSIDE_BASES:
+        if not role_ok(project, values["role"], base):
             errors["role"] = "outside_owner"
     if errors:
         raise invalid(errors, "an agent of an owner from outside stays within outside_roles")
@@ -452,14 +515,7 @@ def check_policy(conn: Connection, project: Any, roles: list[str]) -> str | None
     """`outside_owner` when a new `outside_roles` would leave an outsider's agent that is at
     work with a role not on it. An agent on `blue-team` is not counted: no list holds that
     role any more, and the pass after the change settles it (`fall_back`, §6.2)."""
-    for row in conn.execute(
-        select(t.membership).where(
-            t.membership.c.project_id == project.id,
-            t.membership.c.agent_id.is_not(None),
-            t.membership.c.active.is_(True),
-            t.membership.c.isolated_since.is_(None),
-        )
-    ):
+    for row in _agents_at_work(conn, project.id):
         if row.role == policy.OUTSIDE_CLOSED and row.trust in OUTSIDE_TRUST:
             continue
         if bound_by_outside_roles(conn, project, row) and row.role not in roles:

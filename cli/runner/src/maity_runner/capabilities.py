@@ -16,6 +16,7 @@ import re
 import shutil
 import subprocess
 import sys
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -26,12 +27,18 @@ from . import asuser, config, tools
 from .asuser import RUNNER, AsUser
 
 VERSION_TIMEOUT = 10.0
+# An ssh host's `--version`: longer than here, the connection's own time comes on top.
+REMOTE_VERSION_TIMEOUT = 15.0
+CODEX_TRIAL_TIMEOUT = 30.0
+# Each argument with where the PATH finds it (empty when nowhere); names are data.
+WHICH = 'for b; do printf "%s\\t%s\\n" "$b" "$(command -v -- "$b")"; done'
+# What Claude Code's sandbox needs on Linux, every ssh host included (`claude_sandbox_tools`).
+LINUX_SANDBOX_TOOLS = ("bwrap", "socat")
 # A version as a harness prints it, whole: its prerelease and build metadata may hold `-`
 # (`2.1.295--rc`), so neither is cut short into a release. It is a token of its own: after
 # the start, a blank, `(` or `v`, and before the end, a blank, `)`, `,` or `;`. A token with
 # anything else (`2.1.295+`, `2.1.295-_dev`) is no version here; the probe keeps the whole
-# line, which no gate reads as a version. Both probes read with it (local here, ssh in
-# targets).
+# line, which no gate reads as a version. Every probe reads with it (`version_of`).
 VERSION = re.compile(
     r"(?<![^\s(v])\d+(?:\.\d+)+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?(?![^\s),;])"
 )
@@ -114,6 +121,24 @@ def sandbox_held(harness_id: str, tools: bool, version: str | None) -> bool:
     """Claude Code whose sandbox tools are there, at a version the gate does not take (older
     than CLAUDE_SANDBOX_MIN, or unknown): its sandbox is off for the version alone."""
     return harness_id == "claude-code" and tools and not sandbox_version_ok(harness_id, version)
+
+
+def sandbox_switch(harness_id: str, codex: Callable[[], bool], tools: Callable[[], bool]) -> bool:
+    """Whether the harness's own OS sandbox can be switched on, its version aside, on any host:
+    Codex's when its trial starts (`codex`), Claude Code's when its tools are there (`tools`).
+    agy's stays off until the runner sees it start (`agy_sandbox`); nothing else has one."""
+    if harness_id == "codex":
+        return codex()
+    if harness_id == "claude-code":
+        return tools()
+    return False
+
+
+def sandbox_state(harness_id: str, available: bool, version: str | None) -> tuple[bool, bool]:
+    """From `sandbox_switch` and the probed version: whether the sandbox is on, and whether it
+    is off for the version alone (`sandbox_held`)."""
+    on = available and sandbox_version_ok(harness_id, version)
+    return on, sandbox_held(harness_id, available, version)
 
 
 def sandbox_refused(harness: config.Harness, on: bool, held: bool) -> bool:
@@ -295,7 +320,7 @@ def unchecked_warning(
     harness: config.Harness, version: str | None, tools_dir: Path | None
 ) -> str | None:
     """`unchecked` with the way back, for a version above the checked one under
-    `track = "checked"`; the one text `maity runner check`, an ssh host's check and the
+    `track = "checked"`; the one text `maity-runner check`, an ssh host's check and the
     runner's start log give. `tools_dir` is None where the runner manages no tool (an ssh
     host): there the way back is to install the checked version by hand."""
     warning = unchecked(harness.id, version, harness.track)
@@ -362,18 +387,48 @@ def probe(
     if found is None:
         return Probe(None, None, "binary_not_found")
     try:
-        if as_user.user:
-            done = as_user.run([found, "--version"], env={"PATH": agent_path},
-                               timeout=VERSION_TIMEOUT)  # fmt: skip
-        else:
-            done = proc.run([found, "--version"], cwd=Path.home(), timeout=VERSION_TIMEOUT)
-    except (proc.ToolError, subprocess.TimeoutExpired):
+        return version_of(as_user if as_user.user else FROM_HOME, found, agent_path,
+                          VERSION_TIMEOUT)  # fmt: skip
+    except (proc.ToolError, subprocess.TimeoutExpired):  # as an ssh host's (probe_remote)
         return Probe(found, None, "version_failed")
+
+
+@dataclass(frozen=True)
+class _FromHome(AsUser):
+    """The runner's own user as the probes run it here: through proc.run, from the runner's
+    home, with the runner's environment (`env` is not passed on)."""
+
+    def run(
+        self,
+        argv: Sequence[str],
+        env: dict[str, str] | None = None,
+        input: str | None = None,  # noqa: A002 - AsUser.run's name
+        cwd: Path | None = None,
+        timeout: float = asuser.TIMEOUT,
+    ) -> subprocess.CompletedProcess[str]:
+        return proc.run(list(argv), cwd=Path.home(), timeout=timeout)
+
+
+FROM_HOME = _FromHome()
+
+
+def version_of(runner: AsUser, path: str, agent_path: str, timeout: float) -> Probe:
+    """`path --version` as `runner` runs it, on `agent_path`, read: the first line printed
+    (stdout, else stderr), its version token or the whole line, printable and cut at 80; a
+    non-zero exit or nothing printed is `version_failed`. Raises what `runner.run` raises."""
+    done = runner.run([path, "--version"], env={"PATH": agent_path}, timeout=timeout)
     lines = (done.stdout or done.stderr).strip().splitlines()
     if done.returncode != 0 or not lines:
-        return Probe(found, None, "version_failed")
+        return Probe(path, None, "version_failed")
     match = VERSION.search(lines[0])
-    return Probe(found, ascii_text(match.group(0) if match else lines[0], 80), None)
+    return Probe(path, ascii_text(match.group(0) if match else lines[0], 80), None)
+
+
+def codex_starts(runner: AsUser, binary: str, env: dict[str, str] | None) -> bool:
+    """Codex's sandbox trial (`codex sandbox -- true`) as `runner` runs it. Raises what
+    `runner.run` raises."""
+    done = runner.run([binary, "sandbox", "--", "true"], env=env, timeout=CODEX_TRIAL_TIMEOUT)
+    return done.returncode == 0
 
 
 def claude_sandbox_tools(platform: str | None = None) -> tuple[str, ...] | None:
@@ -382,7 +437,7 @@ def claude_sandbox_tools(platform: str | None = None) -> tuple[str, ...] | None:
     Claude Code has no OS sandbox, so its agents run unsandboxed (cli/context/runner.md)."""
     platform = sys.platform if platform is None else platform
     if platform.startswith("linux"):
-        return ("bwrap", "socat")
+        return LINUX_SANDBOX_TOOLS
     if platform == "darwin":
         return ("sandbox-exec",)
     return None
@@ -401,44 +456,93 @@ def sandbox_available(
     that sees agy's own sandbox start (§15.3, `agy_sandbox`). Nothing else is switched on
     yet. A Codex the runner manages (§15.16) is tried as the binary its sessions start with,
     from `tools_dir`, never one the PATH finds, as `probe` does."""
-    if harness.id == "codex":
+
+    def codex() -> bool:
         if tools_dir is not None and (harness.install or harness.update != "never"):
             managed = tools.binary(tools_dir, harness.id)
             binary = str(managed) if managed is not None else None
         else:
             binary = which(harness.binary or "codex", path, as_user)
         return binary is not None and _codex_sandbox_starts(binary, as_user.user)
-    if harness.id == "antigravity":
-        return False  # not seen starting: the namespaces it needs are a diagnostic only
-    needed = claude_sandbox_tools()
-    if harness.id != "claude-code" or needed is None:
-        return False
-    return all(which(tool, path, as_user) for tool in needed)
+
+    def claude_tools() -> bool:
+        needed = claude_sandbox_tools()
+        return needed is not None and all(which(tool, path, as_user) for tool in needed)
+
+    return sandbox_switch(harness.id, codex, claude_tools)
+
+
+def which_paths(
+    as_user: AsUser,
+    names: Sequence[str],
+    path: str,
+    timeout: float = asuser.TIMEOUT,
+    *,
+    partial: bool = False,
+) -> dict[str, str]:
+    """Each of `names` with where `path` finds it on the agents' side ("" for nowhere), in one
+    call of the fixed WHICH template. Unreachable when ssh fails (its exit 255) or an ssh host
+    does not answer in time; with `partial`, the complete rows that arrived before instead
+    (the host check's lines). Any other non-zero exit finds nothing: a lookup that failed is
+    not read. A timeout here (sudo) is raised as it is, for the callers that handle it."""
+    try:
+        done = as_user.run(["sh", "-c", WHICH, "sh", *names], env={"PATH": path},
+                           timeout=timeout)  # fmt: skip
+    except subprocess.TimeoutExpired as exc:
+        if as_user.here:
+            raise
+        if partial:
+            return _rows(_arrived(exc.stdout), complete=False)
+        raise asuser.Unreachable("no answer within the timeout") from None
+    if done.returncode == asuser.SSH_UNREACHABLE and not partial:
+        raise asuser.Unreachable(done.stderr.strip()[:200])
+    if done.returncode not in (0, asuser.SSH_UNREACHABLE):
+        return {}
+    return _rows(done.stdout, complete=done.returncode == 0)
+
+
+def _arrived(output: bytes | str | None) -> str:
+    """What a timed-out call had written: CPython hands it over as bytes even with text=True,
+    maybe cut inside a character, so undecodable bytes are replaced, never raised."""
+    if isinstance(output, bytes):
+        return output.decode("utf-8", errors="replace")
+    return output or ""
+
+
+def _rows(stdout: str, complete: bool) -> dict[str, str]:
+    """The lookup's rows; from output cut short, only the lines that ended (a last line without
+    its newline may hold half a path)."""
+    if not complete:
+        stdout = stdout[: stdout.rfind("\n") + 1]
+    return dict(line.split("\t", 1) for line in stdout.splitlines() if "\t" in line)
 
 
 def which(name: str, path: str | None, as_user: AsUser = RUNNER) -> str | None:
-    """`name` on the agents' PATH as the agents' user finds it: a binary under that user's
-    home, or one only it may run, is found the way its sessions find it."""
-    if not as_user.user:
+    """`name` on the agents' PATH as the agents' user finds it, on the agents' side (an ssh
+    host's own, through it): a binary under that user's home, or one only it may run, is
+    found the way its sessions find it. An ssh host is given the time of every other lookup
+    there (`asuser.TIMEOUT`, above ssh's own ConnectTimeout); one that does not answer, or
+    not in time, finds nothing."""
+    if as_user.direct:
         return shutil.which(name, path=path)
-    done = as_user.run(["sh", "-c", 'command -v -- "$1"', "sh", name],
-                       env={"PATH": path or ""}, timeout=VERSION_TIMEOUT)  # fmt: skip
-    return done.stdout.strip() or None if done.returncode == 0 else None
+    timeout = VERSION_TIMEOUT if as_user.here else asuser.TIMEOUT
+    try:
+        found = which_paths(as_user, [name], path or "", timeout)
+    except asuser.Unreachable:  # ssh's 255 or no answer in time; 255 through sudo too
+        return None
+    return found.get(name, "").strip() or None
 
 
 @functools.lru_cache(maxsize=8)
 def _codex_sandbox_starts(binary: str, user: str | None = None) -> bool:
     """Once per binary path and agents' user for the service's lifetime: after upgrading
     Codex in place, or when the host's sandbox support changes, restart the runner. Tried as
-    the user the agents run as, whose namespaces are the ones that count."""
+    the user the agents run as, whose namespaces are the ones that count, without the agents'
+    PATH (an ssh host's trial is given it, and is tried on every probe)."""
     try:
-        if user:
-            done = AsUser(user).run([binary, "sandbox", "--", "true"], timeout=30)
-        else:
-            done = proc.run([binary, "sandbox", "--", "true"], cwd=Path.home(), timeout=30)
+        return codex_starts(AsUser(user) if user else FROM_HOME, binary, None)
     except (proc.ToolError, subprocess.TimeoutExpired):
         return False
-    return done.returncode == 0
 
 
 # agy's terminal sandbox on Linux runs each command in kernel namespaces of its own, which
@@ -622,7 +726,7 @@ def apparmor_profiles(as_user: AsUser = RUNNER) -> tuple[set[str], bool] | None:
 # The flags the opencode adapter passes (adapters._opencode), by the command that must take
 # them: the TUI (no subcommand) for an interactive placement, `run` for a supervised one.
 # OpenCode 2.3 dropped `--model` from the TUI, and every interactive start exited on it; its
-# `run` has no `--dir` (tsk-daa6e0gfncg0). `maity runner check` reads each command's `--help`
+# `run` has no `--dir` (tsk-daa6e0gfncg0). `maity-runner check` reads each command's `--help`
 # for these, so the next such change shows before a start (cli/context/runner.md, the opencode
 # model fail-closed).
 OPENCODE_FLAGS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
@@ -634,7 +738,7 @@ OPENCODE_FLAGS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
 def opencode_missing_flags(
     binary: str, path: str, modes: tuple[str, ...], as_user: AsUser = RUNNER
 ) -> dict[str, tuple[str, ...] | None]:
-    """A diagnostic for `maity runner check`: per mode of `modes`, the OPENCODE_FLAGS its
+    """A diagnostic for `maity-runner check`: per mode of `modes`, the OPENCODE_FLAGS its
     command's `--help` does not name, as the agents' user; None where the help could not be
     read (a failed or timed-out call). It starts no session and needs no sign-in."""
     missing: dict[str, tuple[str, ...] | None] = {}
@@ -664,7 +768,7 @@ def opencode_missing_flags(
 # every capability to what bwrap starts: the nested step then fails ("write /proc/self/setgroups
 # ... caller must provide CAP_SYS_ADMIN") and so does every sandboxed command, a subagent's
 # included, while the session itself starts. Checking bwrap and socat alone says nothing about
-# it, so `maity runner check` starts the same nesting once (cli/context/runner.md).
+# it, so `maity-runner check` starts the same nesting once (cli/context/runner.md).
 CLAUDE_NESTED_USERNS = ("--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc",
                         "--unshare-user", "--unshare-pid", "--")  # fmt: skip
 # The refusal itself: unshare could create the inner namespace but not map the user in it.
@@ -684,7 +788,7 @@ class NestedUserns:
 
 
 def claude_nested_userns(path: str, as_user: AsUser = RUNNER) -> NestedUserns:
-    """A diagnostic for `maity runner check`, Linux only: whether a user namespace with the
+    """A diagnostic for `maity-runner check`, Linux only: whether a user namespace with the
     user mapped starts inside bubblewrap, as the agents' user, with their PATH and every
     command by its absolute path. It never changes a capability."""
     found = {name: which(name, path, as_user) for name in ("bwrap", "unshare", "true")}
@@ -828,7 +932,7 @@ def claude_seccomp_line(found: ClaudeSeccomp) -> str:
 
 
 # The static preflight above sees what the host gives the seccomp step, not whether Claude Code
-# hands its built-in helper in. `maity runner check` (never a placement start: it spends one
+# hands its built-in helper in. `maity-runner check` (never a placement start: it spends one
 # small prompt on the agents' Claude login) therefore runs the installed Claude Code once
 # headless, with the sandbox on as a placement has it (socket blocking on, no
 # allowAllUnixSockets) and the sandbox runtime's debug log on, and reads its standard error
@@ -858,7 +962,7 @@ class SocketProbe:
 
 
 def claude_socket_probe(binary: str, path: str, as_user: AsUser = RUNNER) -> SocketProbe:
-    """One headless Claude Code run as the agents' user, Linux only, for `maity runner check`:
+    """One headless Claude Code run as the agents' user, Linux only, for `maity-runner check`:
     whether its sandbox applies the seccomp filter that blocks Unix sockets. Never at a start."""
     argv = [binary, "--setting-sources", "user",
             "--settings", json.dumps(SOCKET_PROBE_SETTINGS, separators=(",", ":")),
@@ -989,8 +1093,7 @@ def build(
             "repositories": list(limits.repositories),
             "require_local_approval": limits.require_local_approval,
         }
-    local = cfg.local
-    agents_user = local.agent_user if local and local.layout == "agent_user" else None
+    as_user = cfg.as_user()
     # `running` (top-level and per target) starts at 0; the supervisor refreshes both after every
     # `PATCH /runner`.
     return {
@@ -1006,14 +1109,14 @@ def build(
                 "unreachable_since": None,
                 "isolation": {
                     "kind": "shared_user",  # every agent of the target as one OS user
-                    "user": ascii_text(agents_user or getpass.getuser()),
-                    "runner_separate": agents_user is not None,
+                    "user": ascii_text(as_user.user or getpass.getuser()),
+                    "runner_separate": not as_user.direct,
                 },
             }
         ],
         "harnesses": [
             harness_entry(h, probes[h.id], agent_path(cfg, os.environ.get("PATH", "")),
-                          as_user=AsUser(agents_user), tools_dir=cfg.tools_dir)  # fmt: skip
+                          as_user=as_user, tools_dir=cfg.tools_dir)  # fmt: skip
             for h in cfg.harnesses.values()
         ],
         "projects": list(limits.projects),

@@ -48,6 +48,7 @@ from maity_hub.auth.caller import Caller
 from maity_hub.config import Settings
 from maity_hub.deps import AnyCaller, EventsCaller, engine_of, settings_of, wait_of
 from maity_hub.errors import ApiError, forbidden, humans_only, invalid, not_found
+from maity_hub.ids import INSTANCE_PATTERN
 from maity_hub.models import Strict, Written, markdown
 from maity_hub.namespace import ProjectRoute
 from maity_hub.scopes import OUTSIDE
@@ -704,7 +705,6 @@ def post_message(
     group: Any = None
     agent: Any = None  # a direct chat's parties (`chat_parties`)
     human: Any = None
-    sides: list[str] = []  # a chat's sides as it is written (§9.6)
     review: dict[str, Any] | None = None
     if body.type == "review_result":
         review, problems = reviews.check(body.review)
@@ -751,7 +751,6 @@ def post_message(
         to = group.id
         current = group_chats.stays(conn, group.id)
         audience = group_chats.audience(current)
-        sides = chat_gate.sides_of(conn, current)
     elif body.type == "chat":
         assert body.conversation_id is not None
         if caller.bridge is not None:
@@ -781,13 +780,12 @@ def post_message(
             # outsider's chat, the owner's own channel (§9.1, the lead's ruling of 2026-11-28).
             raise invalid({"to": "isolated"}, "the agent is isolated")
         audience = [f"member:{p}" for p in parties]
-        sides = [human.human_id]  # the agent's owner: one side
         if body.to_instance is not None:
             # The human's message wakes exactly one instance of the agent, resolved as an
             # address in a message's `to` is; the whole team still reads it (§9.1, §8.2).
             if me != parties[1]:
                 raise invalid({"to_instance": "human_only"}, "only the human names an instance")
-            if not instances.INSTANCE_PATTERN.fullmatch(body.to_instance):
+            if not INSTANCE_PATTERN.fullmatch(body.to_instance):
                 raise invalid({"to_instance": "not_an_instance"})
             target = instances.addressed(
                 conn, agent.id, parties[0], body.to_instance, "to_instance"
@@ -873,7 +871,7 @@ def post_message(
                 for s in current
                 if not s.waiting and not (s.agent_id and s.trust == OUTSIDE)
             }
-        mentions.charge(conn, mine.id, len(charged - {me}))
+        mentions.charge(conn, mentions.PINGS, mine.id, len(charged - {me}))
         # An instance mention wakes the instance it comes down to, a successor when the one
         # named was replaced (§8.2, §8.6): `events.wakes` reads that token, not the written id.
         audience = list(
@@ -912,7 +910,7 @@ def post_message(
                 reached = token in audience  # a dormant instance is reached by its token alone
             if not reached:
                 pinged[token] = m["member_id"]
-        mentions.charge(conn, mine.id, len({m for m in pinged.values() if m != me}))
+        mentions.charge(conn, mentions.PINGS, mine.id, len({m for m in pinged.values() if m != me}))
         audience = list(dict.fromkeys([*audience, *pinged]))
     # The card's own flow stays open (§9.6, "The work channel stays open"): an update's
     # watchers by a watch of their own, a review result's author and two leads (§8.4). `to`
@@ -934,7 +932,7 @@ def post_message(
         passes = [a for a, m in agents.items() if m in own]
         derived = {a: m for a, m in agents.items() if m not in own}
     if body.type == "chat":  # where a chat text may cross the owner boundary (§9.6)
-        chat_gate.boundary(conn, mine.project.id, me, body.body, sides)
+        chat_gate.boundary(conn, mine.project.id, body.body)
     # A work message from another side reaches an agent only on its owner's yes (§9.6).
     audience, held = chat_gate.hold(
         conn, mine.project.id, mine, body.type, audience, passes, derived
@@ -1022,7 +1020,7 @@ def _watching_agents(conn: Connection, watching: list[int]) -> dict[str, int]:
 
 def _locked(conn: Connection, mine: Membership) -> Membership:
     """The caller's membership with the project row and its own row as read under the
-    project lock, as `tasks._locked`: a setting, a restriction or a member's state committed
+    project lock, as `locked_membership`: a setting, a restriction or a member's state committed
     before this is seen, and none commits after it until the event is written."""
     project = events.lock_project(conn, mine.project.id)
     row = conn.execute(
@@ -1188,7 +1186,7 @@ def _roles(conn: Connection, project_id: str, principals: list[str]) -> dict[str
             t.membership.c.agent_id.in_(principals) | t.membership.c.human_id.in_(principals),
         )
     ).all()
-    return {(r.agent_id or r.human_id): tokens_of(r.trust, r.role, r.role_base) for r in rows}
+    return {member_id(r): tokens_of(r.trust, r.role, r.role_base) for r in rows}
 
 
 def writer(

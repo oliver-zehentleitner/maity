@@ -97,6 +97,14 @@ window.Maity = window.Maity || {};
     return { message: (parts.length ? parts.join("; ") : M.t("mention.ambiguous_unnamed")) + "." };
   }
 
+  // A name as the views draw it beside other text (tsk-4t267a0r0272): without the bidi controls (the marks LRM, RLM
+  // and ALM, the embeddings and overrides U+202A to U+202E, the isolates U+2066 to U+2069), which would turn the text
+  // around it. The hub refuses them in a name; this covers a name stored before that, or read from another project.
+  // The name is drawn in a <bdi> (isolated), so its own direction never reaches what stands beside it.
+  const BIDI_CONTROLS = /[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g;
+  const bareName = (name) => String(name == null ? "" : name).replace(BIDI_CONTROLS, "");
+  const isolated = (name) => h("bdi", null, bareName(name));
+
   // A member as every view names them: always a way to their view in the
   // project (the maintainer's rule: a member is always clickable), the full
   // name as tooltip. `who` is a member id or a reference carrying
@@ -115,7 +123,7 @@ window.Maity = window.Maity || {};
     const o = opts || {};
     const id = typeof who === "string" ? who : who && (who.member_id || who.id);
     const m = id && ctx.memberById ? ctx.memberById[id] : null;
-    const name = (m && m.display_name) || (who && who.display_name) || (id && ctx.nameOf ? ctx.nameOf(id) : id) || "—";
+    const name = bareName((m && m.display_name) || (who && who.display_name) || (id && ctx.nameOf ? ctx.nameOf(id) : id) || "—");
     const handle = (m && handleOf(ctx, m)) || (who && who.handle);
     const inst = instanceOf(o.instance);
     const agent = !(m && m.kind === "human") && !(who && who.kind === "human");
@@ -130,16 +138,17 @@ window.Maity = window.Maity || {};
       : null;
     const label = suffix && handle ? (o.text === "handle" ? "@" : "") + handle
       : o.text === "handle" ? (handle ? "@" + handle : name) : (o.text || name);
+    const shown = isolated(label);
     const pic = o.avatar && m && M.avatar ? M.avatar(m, o.avatar) : null;
     const ref = !linkable
-      ? h("span", { class: "member-ref plain", title: name }, pic, label)
-      : h("a", { class: "member-ref", href: ctx.link("team", id), title: name, "data-member": id }, pic, label);
+      ? h("span", { class: "member-ref plain", title: name }, pic, shown)
+      : h("a", { class: "member-ref", href: ctx.link("team", id), title: name, "data-member": id }, pic, shown);
     // The #id is a link of its own beside the handle's, never inside it.
     return suffix ? h("span", { class: "member-ref-instance" }, ref, suffix) : ref;
   }
   // Whether the project's views open for this reader (js/trust.js `opensViews`), so a name links
-  // into them; where trust.js is not loaded, a reader from outside gets no link, as before.
-  const opensViews = (ctx) => (M.trust ? M.trust.opensViews(ctx) : !ctx.outsider);
+  // into them. Every page that draws a member reference loads trust.js (index.html).
+  const opensViews = (ctx) => M.trust.opensViews(ctx);
   // Where an instance's #id leads: its member's page, Sessions, with it chosen.
   const instanceHref = (ctx, memberId, instanceId) => ctx.link("team", memberId, "sessions", instanceId);
   // Where a member's Chat leads, one rule for Team's rows and a member's page (tsk-3jt5w07yskb6):
@@ -154,11 +163,11 @@ window.Maity = window.Maity || {};
     const groupOk = !!M.groupChat && !M.trust.guest(ctx) && ctx.project.state !== "archived";
     return groupOk ? ctx.link("chat", "new") + "?with=" + encodeURIComponent(m.id) : null;
   }
-  const INSTANCE = /^[2-9a-hjkmnp-z]{4,5}$/; // an instance id (§6.17)
+  // An instance id (§6.17) as js/mentions.js writes its letters once; read when called, as that file loads after this one.
   function instanceOf(x) {
     const src = typeof x === "string" ? { instance: x } : x;
     const iid = src && src.instance;
-    return typeof iid === "string" && INSTANCE.test(iid) ? { id: iid, harness: src.harness, model: src.model } : null;
+    return typeof iid === "string" && M.mentionPattern.INSTANCE.test(iid) ? { id: iid, harness: src.harness, model: src.model } : null;
   }
   function instanceTitle(inst) {
     const said = [inst.harness, inst.model].filter((x) => typeof x === "string" && x);
@@ -181,9 +190,9 @@ window.Maity = window.Maity || {};
     const handle = handleOf(ctx, m) || m.handle || id;
     // An outsider reads no presence (§2.3): where none came, no dot and no presence word, never
     // "offline" (a read-along's own agents, /observe, still carry theirs).
-    const outside = M.trust ? M.trust.outsider(ctx) : !!ctx.outsider;
+    const outside = M.trust.outsider(ctx);
     const presence = m.presence || (outside ? null : "offline");
-    const said = [m.display_name || handle, M.trust ? M.trust.words(m) : m.role, Object.hasOwn(KIND_WORDS, m.kind) ? KIND_WORDS[m.kind]() : m.kind,
+    const said = [bareName(m.display_name) || handle, M.trust.words(m),Object.hasOwn(KIND_WORDS, m.kind) ? KIND_WORDS[m.kind]() : m.kind,
       presence ? (Object.hasOwn(PRESENCE_WORDS, presence) ? PRESENCE_WORDS[presence]() : presence) : null].filter(Boolean).join(" · ");
     const face = [
       h("span", { class: "chip-avatar " + (m.kind === "agent" ? "agent" : "human") }, M.avatar ? M.avatar(m, 22) : null,
@@ -230,7 +239,7 @@ window.Maity = window.Maity || {};
     return [M.t("manages.members", { count: c.members }), c.instances ? M.t("manages.instances", { count: c.instances }) + live : null].filter(Boolean).join(" · ");
   };
 
-  M.memberRefs = { handleOf, handleIn, ambiguousMention, isSilentAgent, silentSince, dormantOf, dormantNote, managesText, memberRef, instanceHref, chatHref, memberChip, mentionSpans };
+  M.memberRefs = { bareName, isolated, handleOf, handleIn, ambiguousMention, isSilentAgent, silentSince, dormantOf, dormantNote, managesText, memberRef, instanceHref, chatHref, memberChip, mentionSpans };
   // The names the views read on M.dom since before the split, kept there.
   Object.assign(M.dom, M.memberRefs);
 })(window.Maity);

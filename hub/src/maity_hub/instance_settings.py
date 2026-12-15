@@ -108,6 +108,17 @@ def put(conn: Connection, name: str, value: object, by: str | None) -> None:
 
 def sealed(conn: Connection, name: str) -> bytes | None:
     """A stored secret as `secretbox` sealed it, or None."""
+    return _read(conn, name)
+
+
+def stored_key(conn: Connection, name: str) -> bytes | None:
+    """A key stored as it is, not sealed (a fallback key of `secretbox.prepare_fallback`,
+    made where no instance key is set to seal it with), or None. The same row and the
+    same encoding as a sealed secret: only what the bytes are differs."""
+    return _read(conn, name)
+
+
+def _read(conn: Connection, name: str) -> bytes | None:
     if name not in SECRETS:
         raise KeyError(name)
     text = conn.execute(
@@ -138,9 +149,14 @@ def put_sealed(conn: Connection, name: str, value: bytes | None, by: str | None)
         )
 
 
-def add_sealed(conn: Connection, name: str, value: bytes) -> None:
-    """Store a secret only if none is stored; a concurrent first one raises
-    `IntegrityError` and wins (the caller re-reads in a fresh transaction)."""
+def remove_stored_key(conn: Connection, name: str) -> None:
+    """Remove a key stored as it is (`stored_key`), if one is stored."""
+    put_sealed(conn, name, None, None)
+
+
+def add_stored_key(conn: Connection, name: str, value: bytes) -> None:
+    """Store a key as it is (`stored_key`) only if none is stored; a concurrent first one
+    raises `IntegrityError` and wins (the caller re-reads in a fresh transaction)."""
     if name not in SECRETS:
         raise KeyError(name)
     conn.execute(

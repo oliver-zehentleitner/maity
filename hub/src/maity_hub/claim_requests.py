@@ -77,16 +77,23 @@ def pending(conn: Connection, card_id: str) -> Any | None:
     ).first()
 
 
-def view(conn: Connection, row: Any) -> dict[str, Any]:
-    """`{id, member_id, instance, requested_at}`, the item of the card's `claim_requests`."""
-    from maity_hub.views import principal_id
-
+def item(row: Any, member_id: str | None) -> dict[str, Any]:
+    """`{id, member_id, instance, requested_at}` in this order, the one shape of a request's
+    item: its own view (`view`) and the card's `claim_requests` (`views._claim_requests`). The
+    caller resolves `member_id`, one request or a batch at a time."""
     return {
         "id": row.id,
-        "member_id": principal_id(conn, row.member_id),
+        "member_id": member_id,
         "instance": row.instance,
-        "requested_at": clock.rfc3339(row.requested_at),
+        "requested_at": clock.rfc3339(row.requested_at),  # NOT NULL
     }
+
+
+def view(conn: Connection, row: Any) -> dict[str, Any]:
+    """`item`, the item of the card's `claim_requests`, for one request row."""
+    from maity_hub.views import principal_id
+
+    return item(row, principal_id(conn, row.member_id))
 
 
 def _member(conn: Connection, membership_id: int) -> Any:
@@ -228,8 +235,10 @@ def confirmers(conn: Connection, project: Any, owner_id: str | None) -> list[Any
     return sorted(found, key=lambda r: r.id)
 
 
-def tokens(conn: Connection, rows: Iterable[Any]) -> list[str]:
-    return [f"member:{r.agent_id or r.human_id}" for r in rows]
+def tokens(rows: Iterable[Any]) -> list[str]:
+    from maity_hub.views import member_id
+
+    return [f"member:{member_id(r)}" for r in rows]
 
 
 def not_a_confirmer() -> ApiError:
@@ -625,7 +634,7 @@ def file(conn: Connection, mine: Any, card: Any, actor: Actor) -> Any:
     row = conn.execute(select(t.claim_request).where(t.claim_request.c.id == request_id)).one()
     shown = view(conn, row)
     audience = [
-        *tokens(conn, confirmers(conn, project, owner)),
+        *tokens(confirmers(conn, project, owner)),
         instances.token(mine.principal_id, mine.instance),
     ]
     emit(
@@ -758,14 +767,14 @@ def confirm(
     it now (§6.5): `task_claimed` with `confirmed_by`, then the status's `task_updated`
     naming `claim_requests`. `by` is the confirming membership row. Returns the card."""
     from maity_hub.routes import tasks as task_routes  # the routes import this module
-    from maity_hub.views import principal_id
+    from maity_hub.views import member_id, principal_id
 
     reason = recheck(conn, project, card, req)
     if reason is not None:
         raise Declined(req.id, reason, by.id, actor, project.outside_claims_max)
     # Refusals that leave it pending (§6.5): a paused agent or instance, a suspended owner.
     task_routes._refuse_paused(conn, req.member_id, req.instance)
-    audience_extra = tokens(conn, confirmers(conn, project, req.owner_id))
+    audience_extra = tokens(confirmers(conn, project, req.owner_id))
     if not _settle(conn, req, "confirmed", None, by.id):
         # Settled by another write since it was read (every caller holds the project lock
         # today, so none can): no card moves, and the request answers as one no longer
@@ -802,7 +811,7 @@ def confirm(
             "instance": req.instance,
             "lease_until": clock.rfc3339(lease_until),
             "project_state": project.state,
-            "confirmed_by": {"member_id": by.agent_id or by.human_id, "instance": by_instance},
+            "confirmed_by": {"member_id": member_id(by), "instance": by_instance},
         },
         actor=actor,
         subject=("task", card.id),
@@ -863,17 +872,17 @@ def decline(
     confirmers of this moment (unless the caller's own `task_updated` names it, `False`:
     then it gets those confirmers' tokens back), the owner's notice, and the lapse request
     withdrawn. None when it was settled already."""
-    from maity_hub.views import principal_id
+    from maity_hub.views import member_id, principal_id
 
     project = conn.execute(select(t.project).where(t.project.c.id == req.project_id)).one()
-    extra = tokens(conn, confirmers(conn, project, req.owner_id))
+    extra = tokens(confirmers(conn, project, req.owner_id))
     if not _settle(conn, req, "declined", reason, decided_by):
         return None
     by = None
     if decided_by is not None:
         decider = _member(conn, decided_by)
         by = {
-            "member_id": decider.agent_id or decider.human_id,
+            "member_id": member_id(decider),
             "instance": (
                 _actor_instance(conn, actor)
                 if decider.agent_id is not None and actor is not None
@@ -912,14 +921,14 @@ def settled_event(
 ) -> None:
     """The `task_updated` that settles a request (§6.5, "The claim request"): `fields:
     ["claim_requests"]`, to the card's readers and the confirmers of that moment."""
+    from maity_hub.card_events import emit_task_updated
     from maity_hub.routes import tasks as task_routes
 
     card = task_routes._card(conn, card_id)
-    emit(
+    emit_task_updated(
         conn,
         project.id,
-        "task_updated",
-        list(dict.fromkeys([*task_routes.audience(conn, card), *extra])),
+        card,
         {
             "id": card.id,
             "fields": ["claim_requests"],
@@ -928,7 +937,7 @@ def settled_event(
             "project_state": project.state,
         },
         actor=actor,
-        subject=("task", card.id),
+        extra_audience=extra,
     )
 
 

@@ -775,7 +775,7 @@ def _request_concerns(look: Lookup, request: Any, mine: Membership, row: Any) ->
     admin after another admin claimed it, no longer; an answer or a withdrawal of a
     request they asked."""
     if row.kind in ADDRESSED:
-        return inbox.addressed_to(look.conn, request, mine)
+        return inbox.addressed_to(request, mine)
     return inbox.is_asker(request, mine)
 
 
@@ -902,7 +902,7 @@ def _record_items(conn: Connection, where: Scope, now: datetime, rows: Sequence[
                         )
                     ),
                     target={"type": "session", "id": str(data.get("session_id"))},
-                    url=_url(where, "/account/sessions"),
+                    url=_url(where, "/account/security/sessions"),
                     read=row.read_at is not None,
                     record_type=row.type,
                     session_id=data.get("session_id"),

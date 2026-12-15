@@ -40,8 +40,6 @@ class Refused(Exception):
 
 
 def _status(cfg: config.Config) -> dict[str, Any]:
-    if not cfg.state_dir.is_dir():
-        return {}
     return state.load_state(cfg.state_dir, name=serve.STATUS_FILE)
 
 
@@ -51,7 +49,7 @@ def _placement_id(cfg: config.Config, which: str) -> str:
     known = [
         p for p in _status(cfg).get("placements") or []
         if isinstance(p, dict) and isinstance(p.get("id"), str)
-        and supervisor.PLACEMENT_ID.fullmatch(p["id"])
+        and clonecheck.PLACEMENT_ID.fullmatch(p["id"])
     ]  # fmt: skip
     if any(p["id"] == which for p in known):
         return which
@@ -60,17 +58,12 @@ def _placement_id(cfg: config.Config, which: str) -> str:
         raise Refused(f"{textsafe.inline(which)} names more than one placement; use the id")
     if by_agent:
         return str(by_agent[0])
-    if supervisor.PLACEMENT_ID.fullmatch(which):
+    if clonecheck.PLACEMENT_ID.fullmatch(which):
         return which
     raise Refused(f"no placement {textsafe.inline(which)} on this runner")
 
 
 # --- logs ------------------------------------------------------------------------------------
-
-
-def _as_user(cfg: config.Config) -> AsUser:
-    local = cfg.local
-    return AsUser(local.agent_user if local and local.layout == "agent_user" else None)
 
 
 def _targets(cfg: config.Config) -> list[targets.Target]:
@@ -100,7 +93,7 @@ def cmd_logs(cfg: config.Config, args: argparse.Namespace) -> int:
     pid = _placement_id(cfg, args.which)
     target = _target_of(cfg, pid)
     assert target.agent_files is not None  # noqa: S101 - set by connect
-    path = target.agent_files / supervisor.LOGS / f"{pid}.log"
+    path = target.agent_files / targets.LOGS / f"{pid}.log"
     as_user = target.as_user
     if not as_user.exists(path, "-f"):
         raise Refused(f"no log for {pid} in {path.parent}")
@@ -376,7 +369,9 @@ def _skills_running(cfg: config.Config) -> set[str] | None:
     kept even when the hub names another commit by now. None when the sessions cannot be read,
     or when a running session's copy is not known: no record of it, or a record without the
     field, as one from before this version or one not saved yet after its start (the review of
-    #2093). A record holds the field always, null for a session started without the skill."""
+    #2093). A record holds the field always, null for a session started without the skill; a
+    null is that only when the start set it (`skill_known`, as supervisor._skill reads it): an
+    adopted session's null, or one from before that field, is not known."""
     running = _running(cfg, "skills")
     if running is None:
         return None
@@ -385,7 +380,7 @@ def _skills_running(cfg: config.Config) -> set[str] | None:
     for pid in sorted(running):
         record = records.get(pid)
         key = record.get("skill_key", 0) if isinstance(record, dict) else 0
-        if key is None:
+        if key is None and isinstance(record, dict) and record.get("skill_known") is True:
             continue
         if not isinstance(key, str) or not skills.KEY.fullmatch(key):
             print(f"skills   none listed: the copy {pid}'s running session started with is not "
@@ -410,9 +405,13 @@ def _collect_skills(cfg: config.Config, named: set[str] | None, remove: bool) ->
     if running is None:  # _skills_running said why
         return
     keep = named | running
-    found = [name for name, *_rest in skills.copies(cfg.skills_dir, cfg.state_dir)]
+    try:
+        found = [name for name, *_rest in skills.copies(cfg.skills_dir, cfg.state_dir)]
+    except skills.Unavailable as exc:  # a link, or no directory, where the copies are kept
+        print(f"skills   none listed: {textsafe.inline(str(exc))[:200]}")
+        found = []  # remove_unused refuses it too; the agents' side is still collected
     unused = [name for name in found if name not in keep]
-    as_user = _as_user(cfg)
+    as_user = cfg.as_user()
     if not remove:
         for name in unused:
             print(f"skills   {cfg.skills_dir / skills.NAME / name}: removable (no active "
@@ -423,12 +422,10 @@ def _collect_skills(cfg: config.Config, named: set[str] | None, remove: bool) ->
         return
     failed: list[str] = []
     removed: list[str] = []
-    try:
-        removed = skills.remove_unused(cfg.skills_dir, keep, failed)
+    try:  # the records of exactly the ones that went are forgotten in the same step
+        removed = skills.remove_unused(cfg.skills_dir, keep, failed, cfg.state_dir)
     except OSError as exc:  # a link, or no directory, where the copies are kept
         failed.append(f"{cfg.skills_dir / skills.NAME} ({exc})")
-    finally:
-        skills.forget(cfg.state_dir, set(removed))  # exactly the ones that went
     for name in removed:
         if skills.KEY.fullmatch(name):
             print(f"skills   {cfg.skills_dir / skills.NAME / name}: removed")
@@ -459,7 +456,7 @@ def _collect_scratch(cfg: config.Config, active: set[str] | None, remove: bool) 
     running = _running(cfg)
     if running is None:
         return
-    as_user = _as_user(cfg)
+    as_user = cfg.as_user()
     root = cfg.local.workspaces
     # Each scratch in the holder `<root>/.scratch/<project>/`, and in a project's former
     # `.scratch` while any is left (tsk-c7zzd440x8pn), listed as the agents' user: in the
@@ -481,7 +478,7 @@ def _collect_scratch(cfg: config.Config, active: set[str] | None, remove: bool) 
         if entry.name in running:
             print(f"scratch  {entry}: kept (a session of the placement is still there)")
             continue
-        if not workspace.SCRATCH_ID.fullmatch(entry.name) or kind != "d":
+        if not clonecheck.PLACEMENT_ID.fullmatch(entry.name) or kind != "d":
             print(f"scratch  {textsafe.inline(str(entry))}: not a placement's; left as it is")
             continue
         if not remove:
@@ -550,7 +547,7 @@ def _collect(
     if not isinstance(record, dict):
         return False
     path = Path(path_text)
-    as_user = _as_user(cfg)
+    as_user = cfg.as_user()
     try:
         expected = workspace.locate(cfg.local.workspaces, str(record.get("project")), path.name,
                                     folder=workspace.recorded_layout(record))  # fmt: skip
@@ -605,7 +602,7 @@ def cmd_workspace_claim(cfg: config.Config, args: argparse.Namespace) -> int:
         if refused_.why:  # a resolved-path refusal (e.g. a wildcard char) explains itself
             raise Refused(refused_.why) from None
         raise Refused(f"not <project id>/<clone>: {textsafe.inline(args.where)}") from None
-    as_user = _as_user(cfg)
+    as_user = cfg.as_user()
     if not as_user.exists(place.path / ".git", "-d"):
         # A workspace folder (§15.5) holds the clone as `repo`, and is recorded as one.
         folder = workspace.locate(cfg.local.workspaces, project, clone, folder=True)

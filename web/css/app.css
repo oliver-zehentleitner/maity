@@ -776,6 +776,7 @@ a.id-ref:hover, a.id-ref:focus-visible { text-decoration: underline; }
 .availability-limited { color: var(--text); }
 .badge.member-owner-outside { color: var(--muted); }
 .badge.setup { color: var(--muted); }
+.badge.by-hub { color: var(--accent); }
 .badge.maintenance_round { color: var(--muted); }
 .expired { color: var(--bad); }
 .checkpoint, .report { margin-top: 6px; font-size: 0.88rem; }
@@ -998,9 +999,9 @@ pre.paste-line { white-space: pre-wrap; margin: 4px 0; }
 .card-table tr.disabled { color: var(--muted); }
 .user-name { font-weight: 600; }
 .user-email { overflow-wrap: anywhere; }
-.users-filter { display: flex; flex-wrap: wrap; align-items: end; gap: 6px 12px; margin-bottom: 12px; }
-.users-filter label { font-size: 0.85rem; color: var(--muted); flex-basis: 100%; margin-bottom: -4px; }
-.users-filter label + input, .users-filter label + select { flex: 0 1 18rem; }
+.admin-filter { display: flex; flex-wrap: wrap; align-items: end; gap: 6px 12px; margin-bottom: 12px; }
+.admin-filter label { font-size: 0.85rem; color: var(--muted); flex-basis: 100%; margin-bottom: -4px; }
+.admin-filter label + input, .admin-filter label + select { flex: 0 1 18rem; }
 @media (max-width: 600px) {
   .card-table, .card-table tbody, .card-table tr, .card-table th, .card-table td { display: block; width: auto; }
   .card-table thead { display: none; }

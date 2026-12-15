@@ -61,7 +61,9 @@ _REALPATHS = r"""for p; do
 done"""
 REALPATHS = _REALPATHS % ":"
 REALPATHS_STRICT = _REALPATHS % '[ -e "$r" ] || exit 3'
-REMOTE_HOME = re.compile(r"^/[A-Za-z0-9._/-]*$")
+# An absolute path on an ssh host, as plain as the runner puts it into a command line: the
+# remote home learned on connecting, and the configured workspaces (config.REMOTE_PATH).
+REMOTE_PATH = re.compile(r"^/[A-Za-z0-9._/-]*$")
 SSH_UNREACHABLE = 255  # ssh's own exit code when the connection fails
 # A listing on the agents' side: one `find` walk with no `-printf` (GNU only; BSD, macOS and
 # busybox refuse it). Each entry is printed by printf(1) through `-exec … {} +`, a batch at a
@@ -185,7 +187,7 @@ class AsUser:
     def home(self) -> Path:
         if self.direct:
             return Path.home()
-        import pwd  # POSIX only, and every maity command imports this module
+        import pwd  # POSIX only: maity_runner.cli loads this module before its Windows refusal
 
         return Path(pwd.getpwnam(str(self.user)).pw_dir)
 
@@ -198,7 +200,7 @@ class AsUser:
             if getuid is None:
                 raise OSError("this system has no uid; no /tmp scratch here")
             return int(getuid())
-        import pwd  # POSIX only, and every maity command imports this module
+        import pwd  # POSIX only: maity_runner.cli loads this module before its Windows refusal
 
         try:
             return pwd.getpwnam(str(self.user)).pw_uid
@@ -752,13 +754,16 @@ class Ssh(AsUser):
         raise OSError(f"{self.name}: a /tmp scratch is not made on an ssh host")
 
     def home(self) -> Path:
-        done = self.run(["printenv", "HOME"])
+        try:
+            done = self.run(["printenv", "HOME"])
+        except subprocess.TimeoutExpired:  # an OSError for the callers, as tmux's sessions
+            raise Unreachable(f"cannot reach {self.name}: no answer within the timeout") from None
         if done.returncode == SSH_UNREACHABLE:
             raise Unreachable(f"cannot reach {self.name}: {done.stderr.strip()[:200]}")
         home = done.stdout.strip()
         # The remote account is the agents': its shell start-up files can set HOME to
         # anything, and the runner builds paths and the attach hint from it.
-        if done.returncode != 0 or not REMOTE_HOME.fullmatch(home) or ".." in home.split("/"):
+        if done.returncode != 0 or not REMOTE_PATH.fullmatch(home) or ".." in home.split("/"):
             raise OSError(
                 f"{self.name}: {self.login}'s home is not a plain absolute path "
                 f"({home[:80]!r}); the runner refuses the host"

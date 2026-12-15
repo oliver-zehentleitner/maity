@@ -28,7 +28,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from maity import hub, sign, state, textsafe
+from maity import clonecheck, hub, sign, state, textsafe
+from maity.redact import safe_url
 from maity.stamp import stamp as utc_stamp
 
 from . import capabilities, config, keeper, supervisor, targets
@@ -296,7 +297,7 @@ class Service:
                     }
                     for p in self.placements
                     # never a path or a line from an unchecked id
-                    if isinstance(p.get("id"), str) and supervisor.PLACEMENT_ID.fullmatch(p["id"])
+                    if isinstance(p.get("id"), str) and clonecheck.PLACEMENT_ID.fullmatch(p["id"])
                 ],
                 "updated_at": utc(),
             },
@@ -335,13 +336,32 @@ def hold_lock(state_dir: Path) -> Any:
     return handle
 
 
+def connect_hosts(
+    cfg: config.Config, hosts: list[targets.Target], say: Callable[[str], None]
+) -> None:
+    """Each ssh host reached once before the first hello, so what is advertised is what the
+    hosts have; one that does not answer is advertised unreachable. A harness a host has
+    unavailable is logged with its reason, as the local target's is."""
+    for target in hosts:
+        try:
+            target.connect(cfg.harnesses)
+            target.reachable = True
+        except OSError as exc:
+            say(f"target {target.name}: unreachable ({exc})")
+            continue
+        for harness_id, found in target.probes.items():
+            if not found.available:
+                say(f"target {target.name}: harness {harness_id} is advertised as "
+                    f"unavailable ({found.reason})")  # fmt: skip
+
+
 def open_service(cfg: config.Config, runner_state: dict[str, Any]) -> Service:
     """The service for `cfg`; Fatal when the state directory cannot be used."""
     base = hub.hub_base(cfg.hub_url)
     paired = runner_state.get("hub")
     if paired and paired != base:
         raise Fatal(
-            f"the credential in {cfg.state_dir} was issued by {hub.safe_url(paired)}, not by "
+            f"the credential in {cfg.state_dir} was issued by {safe_url(paired)}, not by "
             f"{base}; pair again for this hub"
         )
     try:
@@ -355,18 +375,11 @@ def open_service(cfg: config.Config, runner_state: dict[str, Any]) -> Service:
     probes: dict[str, capabilities.Probe] = {}
     found_targets = None
     if cfg.backend == "ssh":
-        # Each host is reached once before the first hello, so what is advertised is what
-        # the hosts have; one that does not answer is advertised unreachable.
         found_targets = targets.build(cfg, probes)
-        for target in found_targets:
-            try:
-                target.connect(cfg.harnesses)
-                target.reachable = True
-            except OSError as exc:
-                log(f"target {target.name}: unreachable ({exc})")
+        connect_hosts(cfg, found_targets, log)
     else:
         path = capabilities.agent_path(cfg, os.environ.get("PATH", ""))
-        as_user = supervisor.agents_user(cfg)
+        as_user = cfg.as_user()
         probes = {
             h.id: capabilities.probe(h, path, as_user, cfg.tools_dir)
             for h in cfg.harnesses.values()
@@ -394,7 +407,7 @@ def open_service(cfg: config.Config, runner_state: dict[str, Any]) -> Service:
             probes,
             service.advertised,
             capabilities.agent_path(cfg, os.environ.get("PATH", "")),
-            supervisor.agents_user(cfg),
+            cfg.as_user(),
             sessions_on=sup.sessions_on,
             advertise=sup.advertise_now,
             sandbox=sup.targets["local"].sandbox if "local" in sup.targets else {},
@@ -425,7 +438,7 @@ def serve(config_path: Path) -> int:
     except (Fatal, state.StateError, hub.HubError, OSError) as exc:
         log(f"cannot start: {exc}")
         return EXIT_CONFIG
-    log(f"serving {hub.safe_url(cfg.hub_url)} from {config_path}")
+    log(f"serving {safe_url(cfg.hub_url)} from {config_path}")
     stopping = threading.Event()
     if service.supervisor is not None:
         threading.Thread(

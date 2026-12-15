@@ -79,7 +79,7 @@ agents and runners (`js/placements.js`); its head is the Team page's
 outsider head (`M.outsiderHead` in `js/members.js`), no New agent
 profile. And Chat (`outsider: "owner"` in `NAV`), the direct chat with that agent
 (§9.1), which stands on Chats too, its chats taken from the hub's
-conversation list (`chatAgent` in `js/chat.js`, `M.outsiderProjectContext`
+conversation list (`chatAgent` in `js/chat-list.js`, `M.outsiderProjectContext`
 in `js/app.js`; `web/context/chat.md` efdc7f10). Once the project is no
 longer public, both make the chat's context from its item of
 `GET /me/conversations` (`fromConversation` in `js/app.js`): the tab's
@@ -1457,7 +1457,8 @@ where the human is signed in, newest first, from `GET /auth/sessions?ended=true`
   naming the change's id and address, and saying which session asked for
   it and whether that one is confirmed; one replaced meanwhile
   (`conflict`) is said, not approved, and the change that replaced it is
-  shown.
+  shown. Where the settings that carry it cannot be read, a line says the
+  page could not check for it, with the hub's reason, in the block's place.
 - **The mail sign-in banner**: while a sign-in by mail is unconfirmed and
   its session, or a session it approved by device code, is active, every
   other session shows it at the top of every page, and says which
@@ -1904,7 +1905,7 @@ key not yet translated. `make check` fails on a code of `docs/api.md` §1.3 with
   it asks "You have unsent input. Reload anyway?" by a simple rule, not a
   complete one (`context/refresh.md` 9d7aee6c): a text field typed into (a
   trusted `input` event) that still holds text, or a chat draft that is not
-  blank (`M.newVersion.holds`, js/chat.js). **Later** holds for each version
+  blank (`M.newVersion.holds`, js/chat-parts.js). **Later** holds for each version
   it was chosen for. No request of its own: it reads the header of the
   answers above.
 - In a project, the project's events (`docs/api.md` §8.3): the head is
@@ -2236,7 +2237,8 @@ web/
 ├── js/lead-chat.js             the header's Lead button and whom it reaches
 ├── js/maintenance.js           the maintenance window (§16.12): the banner above the header, the full page while it runs
 ├── js/new-version.js           a new deploy under an open page (Maity-Web-Version, §1.1)
-├── js/app.js                   the shell: sign-in page, project switcher, header, navigation, router, the Settings view, the refresh loop, the failure page
+├── js/app.js                   the shell: sign-in page, project switcher, header, navigation, router, the refresh loop, the failure page
+├── js/project-settings.js      a project's Settings view (§16.11): its sub-tabs and the forms of every section
 ├── js/product-line.js          the product line at the end of every page (§16.13)
 ├── js/waiting.js               All notifications (/notifications): paged, Mark read, Mark all read
 ├── js/inbox.js                 (1) inbox, per project and across all
@@ -2261,6 +2263,9 @@ web/
 ├── js/public-page.js           the public pages one decides on: a project's, a person's (§16.9)
 ├── js/visitor.js               a public project as a reader who is no member sees it (§16.9)
 ├── js/not-found.js             "Not found" at an address that shows nothing (§16.11)
+├── js/chat-parts.js            what every open chat draws with: drafts, messages and verdicts, the newest page, sizing (M.chatParts)
+├── js/chat-list.js             a project's conversation list, and the rows, order and pins Chats uses too
+├── js/conversation-pane.js     the open direct, group or cross-project chat: messages, older pages, removal, Quote, the composer (M.conversationPane)
 ├── js/chat.js                  (6) chat
 ├── js/chats.js                 every chat across the projects (/chats)
 ├── js/all-pages.js             Jour fixe and Why across the projects (/all/jour-fixe, /all/why)
@@ -2306,10 +2311,12 @@ web/
 ├── js/orgs.js                  organisations under the account: /account/orgs (§6.26)
 ├── js/person.js                a person or an organisation at /<handle> (§6.27)
 ├── js/runners.js               the runners: pair, list, rename, revoke, remove
+├── js/admin-parts.js           /admin: the settings form, the paged list and the row of section buttons the sections share
 ├── js/admin-users.js           /admin Users: the humans of this hub
 ├── js/admin-reports.js         /admin Reports: abuse reports and their resolution (§16.8)
 ├── js/admin-limits.js          /admin Limits: the caps per person, project and hub (§16.5)
 ├── js/admin-sign-in.js         /admin Sign-in: the ways into this hub (§2.6.6)
+├── js/admin-mail.js            /admin Mail settings: the outgoing mail, its limits, the test mail (§16.2, §16.3)
 ├── js/statistics.js            /admin Statistics: the instance's counts, never a name (§16.6)
 ├── js/json-io.js               import and export of an admin setting as JSON
 ├── js/landing.js               /admin Pages: the landing page, its variants and campaigns, the legal pages (§16.7)
@@ -2317,7 +2324,7 @@ web/
 ├── js/site-chrome.js           the landing's header and footer around the pages without a session (§16.7.5)
 ├── js/site-io.js               /admin Pages: the whole site as one JSON (maity-site/1)
 ├── js/admin-registration.js    /admin Registration: the mode, the allowlist, approval, the terms, the waiting accounts
-├── js/instance-admin.js        /admin: the sections, one at a time, mail settings and instance information
+├── js/instance-admin.js        /admin: the sections, one at a time, and the instance information
 ├── js/project-runners.js       Settings → Runners: allow and detach
 ├── fixtures/         me.json, auth-session.json, agents.json, <slug>/ per endpoint, fixtures.js
 ├── tools/check.py    make check
@@ -2336,7 +2343,8 @@ Beside it, the **Lead** button reaches the lead (`js/lead-chat.js`). In a
 project that is the lead the policy names now (the current lead or
 substitute) and one's own proxy; without a lead, the admin agents and
 one's own proxy. Outside a project it
-gathers them from every project, each named with its project. With one to
+gathers them from every project, each named with its project; a project
+whose leads cannot be read is named in the header with the reason. With one to
 reach, a click opens that chat. With several, a small menu lists them, and
 for each project with more than one, a **Group chat with all leads**.
 With none, there is no Lead button. There is no lead strip above the tabs

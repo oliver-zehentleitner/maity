@@ -12,7 +12,6 @@ last open one sets the edge, a `no` or a withdrawal of either withdraws the othe
 
 from __future__ import annotations
 
-from types import SimpleNamespace
 from typing import Any
 
 from sqlalchemy import Connection, select, update
@@ -57,11 +56,6 @@ def notice_boss(conn: Connection, member: Any) -> str | None:
     return boss_id if same_side(conn, member, boss) else None
 
 
-def new_agent(agent_id: str | None) -> Any:
-    """A stand-in for the agent a join is about to create, for `owners`."""
-    return SimpleNamespace(agent_id=agent_id, human_id=None)
-
-
 def owners(conn: Connection, target: Any, boss: Any) -> tuple[str, str] | None:
     """(the subordinate's owner, the boss's side) when the edge is cross-owner, else None:
     a human's own `reports_to` is never one, nor an edge to its owner or to another agent of
@@ -77,22 +71,7 @@ def owners(conn: Connection, target: Any, boss: Any) -> tuple[str, str] | None:
 
 def open_pair(conn: Connection, target_id: int, *, besides: str | None = None) -> list[Any]:
     """The open requests of a member's cross-owner edge, oldest first."""
-    rows = conn.execute(
-        select(t.request)
-        .where(
-            t.request.c.status == "open",
-            t.request.c.proposal.is_not(None),
-            t.request.c.personal.is_(True),
-        )
-        .order_by(t.request.c.created_at, t.request.c.id)
-    ).all()
-    return [
-        r
-        for r in rows
-        if (r.proposal or {}).get("kind") == KIND
-        and (r.proposal or {}).get("target") == target_id
-        and r.id != besides
-    ]
+    return [r for r in proposals.open_of_kind(conn, KIND, target_id) if r.id != besides]
 
 
 def withdraw_for_member(
@@ -102,31 +81,22 @@ def withdraw_for_member(
     does an owner that is no member any more (`owner_not_member`, §6.2)."""
     from maity_hub.routes.requests import close_request
 
-    rows = conn.execute(
-        select(t.request)
-        .where(
-            t.request.c.status == "open",
-            t.request.c.proposal.is_not(None),
-            t.request.c.personal.is_(True),
-        )
-        .order_by(t.request.c.created_at, t.request.c.id)
-    ).all()
-    for row in rows:
-        proposal = row.proposal or {}
-        if proposal.get("kind") == KIND and member_id in (proposal["target"], proposal["boss"]):
-            close_request(conn, row.id, "withdrawn", actor, reason=reason)
+    for row in proposals.open_of_kind(conn, KIND, member_id, ("target", "boss")):
+        close_request(conn, row.id, "withdrawn", actor, reason=reason)
 
 
 def join_waits(conn: Connection, row: Any) -> bool:
     """Whether a join's `reports_to` would be cross-owner for the agent it creates (§3.1):
-    the membership then starts without it, and the join page says so."""
+    the membership then starts without it, and the join page says so. The subordinate's owner
+    is the profile's owner for a join that names an agent (None for an id that names no
+    profile), else the join's creator, whose agent the join creates."""
     if row.reports_to is None:
         return False
     boss = conn.execute(select(t.membership).where(t.membership.c.id == row.reports_to)).first()
     if boss is None:
         return False
     owner = (
-        agent_owners.human_behind(conn, new_agent(row.agent_id))
+        agent_owners.owner_of(conn, row.agent_id)
         if row.agent_id is not None
         else str(row.created_by)
     )
@@ -350,15 +320,8 @@ def may_withdraw(conn: Connection, row: Any, mine: Membership) -> bool | None:
     return True if mine.principal_id in owners or mine.principal_id == row.to_human else None
 
 
-def _addressee_only(conn: Connection, request: Any, mine: Any) -> str | None:
-    return None
-
-
 proposals.register(
     KIND,
     settle,
-    proposals.Answerer(
-        refusal="only the human this consent is addressed to answers it",
-        predicate=_addressee_only,
-    ),
+    proposals.Answerer(refusal="only the human this consent is addressed to answers it"),
 )

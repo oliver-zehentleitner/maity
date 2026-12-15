@@ -22,6 +22,7 @@ from maity_hub.events import Actor
 from maity_hub.ids import new_id
 from maity_hub.jourfixe import schedule
 from maity_hub.scopes import has_scope
+from maity_hub.views import member_id
 
 CIRCLES = ("owner", "humans", "all")
 EVERYONE = ["all"]
@@ -153,7 +154,7 @@ def view(conn: Connection, series: Any, seen: Sight = "full") -> dict[str, Any]:
 
     def entry(r: Any) -> dict[str, Any]:
         return {
-            "member_id": r.agent_id or r.human_id,
+            "member_id": member_id(r),
             "granted_by": r.granted_by,
             "granted_at": clock.rfc3339(r.granted_at),
         }
@@ -198,7 +199,7 @@ def seen_by(conn: Connection, series: Any) -> list[str]:
     from maity_hub.jourfixe.circle import owner_agents
 
     agents = owner_agents(conn, series.project_id, series.circle_owner)
-    granted = [r.agent_id or r.human_id for r in grants(conn, series.id) if r.active]
+    granted = [member_id(r) for r in grants(conn, series.id) if r.active]
     admins = _human_admins(conn, series.project_id)
     members = dict.fromkeys([series.circle_owner, *agents, *granted, *admins])
     return [f"member:{who}" for who in members if who]
@@ -450,7 +451,7 @@ def grant_at_once(
                 keeper_consent=True,
             )
         )
-    principal = member.agent_id or member.human_id
+    principal = member_id(member)
     announce(conn, project, series, "moderator_granted", actor, mine.principal_id, principal)
     return find(conn, project.id, series.id)
 
@@ -463,7 +464,7 @@ def end_right(
     row = next((r for r in grants(conn, series.id) if r.membership_id == member.id), None)
     if row is None:
         raise not_found()
-    principal = member.agent_id or member.human_id
+    principal = member_id(member)
     allowed = mine.principal_id in (
         principal,
         row.granted_by,

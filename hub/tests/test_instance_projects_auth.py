@@ -979,7 +979,16 @@ def chat(make_client: ClientFactory, migrated: Engine, monkeypatch: pytest.Monke
     body = created.json()
     handle = next(p["handle"] for p in body["participants"] if p["member_id"] == other.id)
     charged: list[tuple[int, int]] = []
-    monkeypatch.setattr(mentions, "charge", lambda _c, m, n: charged.append((m, n)))
+    real = mentions.charge
+
+    def charge(conn: Any, limiter: Any, key: Any, count: int) -> None:
+        """A membership's pings are recorded, not counted; an owner's own budget runs as is."""
+        if limiter is mentions.PINGS:
+            charged.append((key, count))
+        else:
+            real(conn, limiter, key, count)
+
+    monkeypatch.setattr(mentions, "charge", charge)
     return {
         "owner": owner,
         "author": author,
