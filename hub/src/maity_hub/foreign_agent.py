@@ -25,6 +25,7 @@ from maity_hub import (
     admin_agents,
     agent_owners,
     availability,
+    cross_owner,
     handles,
     instances,
     jcs,
@@ -81,24 +82,11 @@ def is_foreign(conn: Connection, who: Any, target: Any) -> bool:
 
 def consented(values: dict[str, Any], pause: tuple[bool, str | None]) -> dict[str, Any]:
     """The fields of a change that wait for the owner. A cross-owner `reports_to` is not among
-    them: the caller leaves it out (`for_consent`)."""
+    them: `Split.ask_owner` leaves it out."""
     wanted = {k: v for k, v in values.items() if k in FIELDS or k == "reports_to"}
     if pause[0]:
         wanted["paused"] = pause[1]
     return wanted
-
-
-def for_consent(values: dict[str, Any], *, cross_reports_to: bool) -> dict[str, Any]:
-    """The values the owner's request holds. A cross-owner `reports_to` stays on the pair."""
-    held = {k: v for k, v in values.items() if k in FIELDS or k == "reports_to"}
-    if cross_reports_to:
-        held.pop("reports_to", None)
-    return held
-
-
-def without_consent(values: dict[str, Any], held: dict[str, Any]) -> dict[str, Any]:
-    """What still applies on the call once `held` waits for the owner."""
-    return {k: v for k, v in values.items() if k not in held}
 
 
 def reject_tokens(raw: bytes) -> None:
@@ -335,7 +323,7 @@ def file(
     )
 
 
-def remember_pair(conn: Connection, request_id: str, pair: list[str]) -> None:
+def _remember_pair(conn: Connection, request_id: str, pair: list[str]) -> None:
     """The cross-owner pair this change also filed, so a replay of the PATCH `202` lists the
     same ids. The request read and a replay of the owner's answer do not: only
     `load_member_patch`, which builds that `202`, adds them."""
@@ -345,6 +333,81 @@ def remember_pair(conn: Connection, request_id: str, pair: list[str]) -> None:
         .where(t.request.c.id == request_id)
         .values(proposal={**row.proposal, "cross_owner_reports_to": list(pair)})
     )
+
+
+def withdraw_pair(conn: Connection, target_id: int, actor: Actor | None) -> None:
+    """A newer change of `reports_to` ends the member's open pair (§6.2 "Pending")."""
+    cross_owner.withdraw_open(conn, target_id, actor, "superseded")
+
+
+@dataclass
+class Split:
+    """The consent split of a member change (§6.2): what waits for the agent's owner, what
+    waits for both owners as a cross-owner pair, and what applies now. The members `PATCH` and
+    an admin agent's change at its go (`admin_agents.settle`) both split through here, each in
+    its own order: the `PATCH` asks the owner, withdraws the pair and files the pair before it
+    applies the rest; the go withdraws the pair first, asks the owner, applies the rest and
+    files the pair after it. `ask_owner`, `withdraw_pair` and `file_pair` are those steps."""
+
+    values: dict[str, Any]
+    pause: tuple[bool, str | None]
+    instance: str | None
+    cross_boss: Any = None  # the boss's row when the edge crosses owners
+    consent_id: str | None = None  # the owner's request, once filed
+
+    @classmethod
+    def of(
+        cls,
+        conn: Connection,
+        target: Any,
+        boss: Any,
+        values: dict[str, Any],
+        pause: tuple[bool, str | None],
+        instance: str | None,
+    ) -> Split:
+        """`boss` is the row `reports_to` names, or None for no boss or no `reports_to`."""
+        crosses = boss is not None and cross_owner.owners(conn, target, boss) is not None
+        return cls(values, pause, instance, boss if crosses else None)
+
+    @property
+    def now(self) -> dict[str, Any]:
+        """What applies on the change: a cross-owner `reports_to` waits for the pair."""
+        if self.cross_boss is None:
+            return self.values
+        return {k: v for k, v in self.values.items() if k != "reports_to"}
+
+    def ask_owner(
+        self,
+        conn: Connection,
+        project: Any,
+        mine: Membership,
+        caller: Caller,
+        target: Any,
+        actor: Actor,
+    ) -> None:
+        """Another owner's agent: a newer change ends the open request and files one for the
+        fields it names, a cross-owner `reports_to` left to the pair; those fields and the
+        pause then wait, and the rest applies now."""
+        withdraw_open(conn, target.id, actor, "superseded")
+        held = {k: v for k, v in self.values.items() if k in FIELDS or k == "reports_to"}
+        if self.cross_boss is not None:
+            held.pop("reports_to", None)
+        self.consent_id = file(conn, project, mine, caller, target, held, self.pause, self.instance)
+        if self.consent_id is not None:
+            self.values = {k: v for k, v in self.values.items() if k not in held}
+            self.pause, self.instance = (False, None), None
+
+    def file_pair(
+        self, conn: Connection, project: Any, mine: Membership, caller: Caller, target: Any
+    ) -> list[str] | None:
+        """File the pair of a cross-owner edge, beside the owner's request when there is one;
+        its ids, None when the edge does not cross owners."""
+        if self.cross_boss is None:
+            return None
+        asked = cross_owner.file(conn, project, mine, caller, target, self.cross_boss)
+        if self.consent_id is not None and asked:
+            _remember_pair(conn, self.consent_id, asked)
+        return asked
 
 
 def _refuse(why: str) -> ApiError:
