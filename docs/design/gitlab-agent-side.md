@@ -209,9 +209,16 @@ with a warning where the host's name reads as GitLab (the hub's
 `[forges]` does not list it. The real cross-check is a follow-up card
 (card 2b, section 6): the hub adds the kind from its operator's list
 (`forge.listed_kind`, `forge.py` l.252, on `MAITY_FORGE_HOSTS`) to the
-placement's `workspace` and to the hello answer's projects, and `check`
-and the start warn when it differs from `[forges]`. The hub's word stays
-a warning there too: it never decides where a token goes.
+placement's `workspace` and to the hello answer's projects, and
+`maity-runner serve` warns in its log when that kind differs from
+`[forges]`: on each hello answer and at each placement start. `check`
+does not do it, because it would need the hello: `POST /runner/hello`
+changes state, ending the runner's live session and overwriting its
+stored capabilities (`hub/src/maity_hub/routes/runner.py` l.320–380), and
+no read-only runner endpoint lists the projects' kinds (`GET /runner`
+answers the runner's requests, l.407). `check` makes no state-changing
+call: it reads only `GET /health`, as today. The hub's word stays a
+warning there too: it never decides where a token goes.
 
 **The records.** `pull_requests`, `gh_lead` and `push` stay the grant
 (their names are on-disk names, not user-facing, so renaming them only
@@ -328,17 +335,20 @@ merge requests and pushes on this project go through the lead.
 **Doctor (`maity-runner check`).** For a grant on a GitLab host:
 - The host is on the runner's forge list (else: "repositories.X is on
   host H, which this runner does not list as GitLab; `maity glab` and
-  `maity git push` refuse there"). Runner-local only in card 2: the hub's
-  kind is compared in card 2b, once the hub sends it.
-- A GitLab grant with `pull_requests = true` on a runner that also
-  offers a harness that gets no GitLab parts (opencode, antigravity,
-  Codex, or Claude Code without its sandbox) is said as a warning, with
-  the reason (gap 2); the start of such a placement says it again in the
-  log.
-- With `pull_requests = true`: a credential for the host or the agent
-  exists (gap 2) and is the runner user's own, mode 0600, read through
-  no link. This is a file check, with no network, as the gh check is
-  today.
+  `maity git push` refuse there"). Runner-local only: the hub's kind is
+  compared by `serve` in card 2b, never by `check`, which makes no
+  state-changing call.
+- These checks apply to **every** GitLab grant, push-only ones too: the
+  `push` record does not look at `pull_requests` (`adapters.push_record`
+  l.1090–1103), so a grant without it still pushes with the credential.
+- A GitLab grant on a target that does not qualify (gap 2, "What
+  isolation this relies on": not every offered harness is Claude Code
+  with `require_sandbox = true`) is said as a warning, naming the
+  harnesses that keep it from qualifying; the start of such a placement
+  says it again in the log.
+- A credential for the host or the agent exists (gap 2) and is the
+  runner user's own, mode 0600, read through no link. This is a file
+  check, with no network, as the gh check is today.
 - A warning when the agents' home holds a GitLab login the sandbox could
   read: `~/.config/glab-cli/config.yml`, a `~/.git-credentials` line for
   the host, or a `credential.helper` in `~/.gitconfig` for it. On GitLab
@@ -441,15 +451,48 @@ mechanics are the same for every answer:
     MCP servers run outside its sandbox anyway (`docs/runners.md` l.512,
     l.516). Such a process on the same target reads every placement's
     `forge` record, the sandboxed Claude Code placement's included.
-  - *So the condition is per target, not per placement:* the GitLab
-    parts are written only where no unconfined harness runs as the same
-    agents' user. Today that means a target whose offered harnesses are
-    Claude Code with `require_sandbox = true` only: no `[harness.opencode]`
-    and no `[harness.antigravity]` (agy is always reported
-    `sandbox: off`, `docs/runners.md` l.516); Codex is left out until a
-    card shows its sandbox hides the agents' files directory. A second
-    runner (its own agents' user) carries the other harnesses. This is
-    option (A) of Q2, part two; the owner may choose otherwise.
+  - *So the condition is per target, not per placement, and an
+    allowlist:* a target qualifies **only if every harness it offers is
+    `claude-code` with `require_sandbox = true`**. Any other harness
+    offered there, whichever it is (opencode, antigravity, Codex, or one
+    added later), disqualifies the target, and so does Claude Code
+    without `require_sandbox = true`. Only a qualifying target's GitLab
+    placements get the GitLab parts. (agy is always reported
+    `sandbox: off`, `docs/runners.md` l.516; Codex stays outside the list
+    until a card shows its sandbox hides the agents' files directory.) A
+    second runner, with its own agents' user, carries the other
+    harnesses. This is option (A) of Q2, part two; the owner may choose
+    otherwise.
+  - *When a target stops qualifying while credentials exist (review
+    round 2, point 3).* Issuance covers only the placement being started.
+    If the operator later offers another harness on a target where
+    placements already hold a `forge` record (active, or stopped with
+    the record kept), that harness's sessions would run as the same OS
+    user and could read those older records. So the runner checks at
+    `serve` start, right after loading the configuration and before any
+    placement starts (the configuration is read only there; a change
+    needs a restart of the service), for each target that no longer
+    qualifies:
+    1. every placement on that target whose `forge` record is not empty,
+       active or stopped, is found by listing the agents' files directory
+       (`agents/<placement>/git/forge`), not from the runner's memory;
+    2. the active ones are stopped, and every such record is emptied
+       (0 bytes, as the agents' user) and checked empty, before any
+       placement of the new harness, or any other placement on that
+       target, starts;
+    3. those placements start again without the GitLab parts, with the
+       reason in the log, as any placement on a target that does not
+       qualify.
+    If listing, stopping or emptying fails, the runner starts nothing on
+    that target, says why in its log, and `check` reports it as an error.
+    Under part one's (B) the token itself lives in the runner's own file,
+    which no agent read; emptying the records removes every copy the
+    agents' user could reach, since no unconfined harness has run yet.
+    Under tsk-5zsfvk6f4kge's per-agent tokens the runner would also ask
+    the hub to revoke them; that is that card's to specify. The
+    alternative the operator chooses instead is a separate OS user: the
+    other harness goes on a second runner (or target) with its own
+    agents' user, and nothing on this target changes.
 - `maity git push` reads the record through the checked descriptors
   (`clonecheck.runner_record`, as `push` is read) and gives git the token
   through **maity's own credential helper**. The helper list is emptied,
@@ -559,10 +602,11 @@ are confirmed so far.
   (`textsafe`).
 - 401 or 403 said as "the forge refused the credential", without GitLab's
   text.
-- Every id taken from the command line (an iid, a pipeline id, a job id)
-  is checked as a positive decimal integer before any call, as
-  `ghpr.NUMBER` (l.97) checks a pull request's number, and goes into the
-  path only then. A branch never goes into the path: `view <branch>`
+- Every id taken from the command line is checked as a positive decimal
+  integer before any call, and goes into the path only then: a merge
+  request's iid as `ghpr.NUMBER` (l.97, up to 10 digits) checks a pull
+  request's number; a pipeline or job id as `ghpr.RUN_ID` (l.100, up to
+  19 digits) checks a CI run's or job's. A branch never goes into the path: `view <branch>`
   becomes `GET …/merge_requests?source_branch=<branch>&state=opened`,
   with the branch as a URL-encoded query parameter (a branch may hold
   `/`, `#`, `?` or `%`). The project path is URL-encoded as a whole, as
@@ -640,6 +684,13 @@ through its environment buys nothing over maity sending it itself.
 
 ### Q2. Where the credential comes from, and the separate Linux users
 
+Q2 has two parts. Part one (the options (A), (B) and (C) right below) is
+where the token comes from; part two (further below) is how it is kept
+from the agents' side, with options of its own. "Q2 B" elsewhere in
+this file means part one's (B).
+
+**Q2, part one: the source.**
+
 - **(A) Wait for tsk-5zsfvk6f4kge variant B** (a token per agent on the
   hub, fetched at placement start). Nothing GitLab-specific is built on
   the runner until B lands.
@@ -695,18 +746,21 @@ through its environment buys nothing over maity sending it itself.
     per-machine identity B exists to replace.
 
 **Q2, part two: keeping the token from the agents' side (review round 1,
-point 5).** Whatever the source above, the token has to be out of reach
+point 5).** Whatever part one's (A), (B) or (C) gives as the source, the
+token has to be out of reach
 of every unconfined process running as the agents' OS user, or the
 harness gets no GitLab write access. Open for the owner:
 
 - **(A) Enforced isolation, per target.** The `forge` record as in gap 2,
   written only where every harness that runs as that agents' user keeps
   its commands in a sandbox that hides the agents' files directory.
-  - Qualifies today: Claude Code with its sandbox on and required
-    (`require_sandbox = true`), on a target that offers no opencode and
-    no antigravity. Does not qualify: opencode (no sandbox), antigravity
-    (sandbox never verified), Claude Code without its sandbox; Codex is
-    unchecked.
+  - Qualifies today, as an allowlist: a target on which every offered
+    harness is `claude-code` with `require_sandbox = true`. Any other
+    harness offered there disqualifies the target: opencode (no
+    sandbox), antigravity (sandbox never verified), Codex (unchecked),
+    Claude Code without `require_sandbox = true`, or a harness added
+    later. When a target stops qualifying, the credentials already on it
+    are withdrawn first (gap 2, "When a target stops qualifying").
   - For: small, built on what exists (the denyRead of `ctx.private`), and
     fits tsk-5zsfvk6f4kge's record unchanged.
   - Against: the operator needs a second runner (another agents' user)
@@ -742,15 +796,16 @@ as a later card if GitLab write access for opencode or agy is wanted
 before their own confinement (tsk-nynpvag9zvhh, tsk-zjv2xyhyggnm) lands.**
 The cards below assume this.
 
-**How it relates to separate Linux users (tsk-5zsfvk6f4kge).** With (B) or
-(A), the identity follows the record in the agent's private directory, not
+**How it relates to separate Linux users (tsk-5zsfvk6f4kge).** With part
+one's (B) or (A), the identity follows the record in the agent's private directory, not
 the Linux user. A second Linux user or a second runner is then no longer
 needed for a second identity. Separate users only add OS-level separation
 between placements, which `agent_user` already gives between runner and
-agents. With (C), identity stays per Linux user.
+agents. With part one's (C), identity stays per Linux user.
 
-**Recommendation: (B) now, designed as B's fallback, and B replaces the
-source when it lands.** The scopes (B's open question 5) are the same
+**Recommendation for part one: part one's (B) now, designed as
+tsk-5zsfvk6f4kge variant B's fallback, and variant B replaces the source
+when it lands.** The scopes (B's open question 5) are the same
 either way:
 - `write_repository` for push;
 - `api` for merge requests, since GitLab has no narrower merge-request
@@ -805,16 +860,29 @@ hub's and the runner's tokens are never one.
   into maity would be a change for both forges, and a card of its own.
   - For: the same guarantees as `maity gh pr merge`, with one atomic
     server-side guard (`sha`) in place of a separate read.
-  - Against: `squash` depends on the project's squash setting. Whether
-    `never` makes GitLab refuse `squash=true` or ignore it is **not yet
-    checked** (section 3: only project access tokens and the 403 on
-    approval rules are confirmed). So maity does not rely on GitLab's
-    answer: before the merge call it reads the project's `squash_option`
-    (`GET /projects/{id}`) and refuses unless squashing is possible
-    (anything but `never`), and after a 2xx it checks that the merge
-    commit is a squash of the head (one parent on the target). Card 6
-    confirms the field on the test bed and tests that a refused merge
-    leaves the target branch's head unchanged.
+  - Against: the result depends on two project settings, so maity reads
+    both (`GET /projects/{id}`) and refuses **before** the merge call
+    unless each is on an allowlist; an unknown value refuses too.
+    - `merge_method` must be `ff` (fast-forward). GitLab's values are
+      `merge`, `rebase_merge` and `ff` (GitLab's Projects API,
+      https://docs.gitlab.com/api/projects/). With `merge` "a separate
+      merge commit is always created, regardless of whether or not
+      commits are squashed", and `rebase_merge` (semi-linear) also
+      creates "a merge commit … for every merge"; only fast-forward keeps
+      a linear history, squashing first into a single commit (GitLab's
+      merge methods page,
+      https://docs.gitlab.com/user/project/merge_requests/methods/). Both
+      pages read 2026-12-15. A check after the merge would come too late:
+      the target would already have moved.
+    - `squash_option` must permit `squash=true`: `always`, `default_on`
+      or `default_off`. GitLab's values are `never`, `always`,
+      `default_on` and `default_off` (the Projects API page above, on
+      create and update). `never` and anything else refuses.
+    None of this is run on the test bed yet (section 3: only project
+    access tokens and the 403 on approval rules are confirmed). Card 6
+    confirms the fields there. After a 2xx maity still checks that the
+    target's new head has the old target head as its one parent, and
+    says so if not, but the gate is the refusal before the call.
 - **(B) As (A), plus a `git merge-tree` check inside `maity glab mr merge`**
   against the fetched target branch.
   - For: one more gate in code.
@@ -850,8 +918,8 @@ hub's and the runner's tokens are never one.
 
 ## 6. Implementation cards (proposed split and order)
 
-Cards 1 and 2 need no owner decision and can start now; so can 2b, which
-is the hub's. Cards 3 to 7 assume Q1 = A and Q2 = B with part two's
+Cards 1 and 2 need no owner decision and can start now; so can 2b's hub
+half (its runner half waits for card 2). Cards 3 to 7 assume Q1 = A and Q2 part one's (B) with part two's
 recommendation ((A) where a target qualifies, else (C)), card 6 also Q3 = A,
 and they change shape if the owner decides otherwise.
 Each card carries a `Boundary:` paragraph (CONTRIBUTING, "Before the first
@@ -885,10 +953,13 @@ where it touches them, and records its decision in `cli/context/runner.md`.
    - Scope: the hub adds the kind from its operator's list
      (`forge.listed_kind` on `MAITY_FORGE_HOSTS`) to the placement's
      `workspace` (`placements.py` l.681–686) and to the hello answer's
-     projects (`routes/runner.py` l.288–297), with docs/api.md; the runner
-     warns in `check` and at the start when it differs from `[forges]`.
+     projects (`routes/runner.py` l.288–297), with docs/api.md. The
+     runner's `serve` warns in its log on each hello answer and at each
+     placement start when it differs from `[forges]`; `check` does not
+     call the hello (it changes state, l.320–380) and stays read-only.
      Only a warning: the runner's list decides.
-   - Depends on 2.
+   - The hub half needs nothing else and can start now; only the runner
+     half depends on 2.
 3. **runner: a GitLab credential per host or grant, into the agent's
    `forge` record** (Q2 B).
    - Scope: config key, file checks (owner, 0600, no link, no CR, LF or
@@ -899,10 +970,21 @@ where it touches them, and records its decision in `cli/context/runner.md`.
      the reason (gap 2, "Which harnesses"); doctor checks (credential
      present; a login readable in the agents' home warned; a GitLab grant
      with `pull_requests` on a runner offering a harness that gets no
-     GitLab parts warned). The per-target isolation condition of Q2 part
-     two (A): the GitLab parts only where the target offers Claude Code
-     with `require_sandbox = true` and no opencode or antigravity, and
-     `check` says which harness keeps a target from qualifying.
+     GitLab parts warned; all of these for push-only grants too). The
+     per-target isolation condition of Q2 part two (A), as an allowlist:
+     the GitLab parts only where every harness the target offers is
+     `claude-code` with `require_sandbox = true`; `check` names each
+     harness that keeps a target from qualifying. The withdrawal at
+     `serve` start when a target stops qualifying (gap 2): stop the
+     credential-bearing placements, empty every `forge` record on the
+     target, then start anything.
+   - Test: a target with one active and one stopped placement, each with
+     a `forge` record; `[harness.opencode]` (and, separately, a Codex
+     harness) is added and `serve` restarts. Both records are empty and
+     the active placement is stopped before any placement starts, the
+     opencode placement included; a failed emptying starts nothing on
+     the target. The same change with opencode on a second runner (its
+     own agents' user) leaves both records as they were.
    - Coordinate the record's format with tsk-5zsfvk6f4kge's runner card,
      so that B fills the same record.
    - Depends on 2.
@@ -929,14 +1011,18 @@ where it touches them, and records its decision in `cli/context/runner.md`.
 6. **cli: `maity glab` lead commands: merge with the exact head (Q3 A),
    edit, ready, `ci list` / `ci view`.**
    - Scope: the merge-train, draft and `detailed_merge_status` refusals,
-     the squash check before the merge (`squash_option` not `never`), the
+     the merge-method and squash checks before the merge call
+     (`merge_method` = `ff`; `squash_option` in `always`, `default_on`,
+     `default_off`; anything else refused), the
      footer filter, and the role gate as `maity gh`'s: the current
      membership from `/me`, then the project member view's `role_base`
      must be `manager` (report.py l.319–364, `ghpr.check_role`); `/me`
      alone does not say it. No read of GitLab's approvals (Q3, P4).
    - Test bed: merge with an exact head, a refused merge after a push, and
-     a refused merge (moved head, `squash_option = never`) that leaves the
-     target branch's head unchanged.
+     refused merges that each leave the target branch at its original
+     head: a moved head, `squash_option = never`, and with squash enabled
+     each incompatible method, `merge_method = merge` and
+     `merge_method = rebase_merge`.
    - Depends on 5, and on Q3 = A.
 7. **docs: the runner lab and the operator guide for a GitLab project.**
    - Scope: `docs/runners-lab.md` rows, step 7 of `docs/runners.md` for
