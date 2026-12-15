@@ -297,6 +297,30 @@ def test_a_gitlab_subgroup_project_is_an_entry_and_a_grant() -> None:
 
 
 @pytest.mark.parametrize(
+    "url",
+    ["https://gitlab.com/g/x//", "https://gitlab.com/g/./x", "https://gitlab.com/g/../x",
+     "https://gitlab.com/g/-", "https://gitlab.com/g/.git", "https://gitlab.com/g/*",
+     "https://gitlab.com/g/x.atom", "https://github.com./o/x", "https://github.com./o/x/y",
+     "https://bitbucket.org./o/x", "https://bitbucket.org./o/x/y",
+     "https://gitlab.com/g/sub//", "https://gitlab.com/g/sub/.", "https://gitlab.com/g/sub/..",
+     "https://gitlab.com/g/sub/deep/..", "https://gitlab.com/g/sub/deep/.",
+     "ssh://git@gitlab.com/g/sub/deep/..", "https://gitlab.com/g/sub/-",
+     "https://github.com/o/x" + chr(0), "https://github.com/o/x" + chr(0x7F)],
+)  # fmt: skip
+def test_a_wildcard_entry_refuses_malformed_path_segments(url: str) -> None:
+    """`host/<group>/*` matches by the URL's owner part; the URL's own segments are checked by
+    the clone gate first (`repourl.problem`), so a wildcard admits none the hub never stores."""
+    cfg = _parse(
+        '["gitlab.com/g/*", "gitlab.com/g/sub/*", "gitlab.com/g/sub/deep/*", "github.com/o/*",'
+        ' "bitbucket.org/o/*"]'
+    )
+    assert not config.repository_allowed(url, cfg.limits.repositories)
+    assert config.repository_allowed("https://gitlab.com/g/x", cfg.limits.repositories)
+    assert config.repository_allowed("https://gitlab.com/g/sub/deep/x", cfg.limits.repositories)
+    assert config.repository_allowed("https://github.com/o/x.git", cfg.limits.repositories)
+
+
+@pytest.mark.parametrize(
     "entry",
     ["github.com/o/sub/n", "bitbucket.org/o/sub/n", "github.com/o/sub/*", "gitlab.com/g",
      "gitlab.com/g/-/n", "gitlab.com/g/*/n", "gitlab.com/" + "/".join(["g"] * 23)],

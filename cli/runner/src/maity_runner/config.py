@@ -684,10 +684,13 @@ _URL_NOISE = re.compile(r"[\s#?\\%]")
 
 def repository_url_ok(url: str) -> bool:
     """A repository URL the runner may clone: https, or ssh with at most a user name, a host,
-    and a path of as many segments as the hub stores (`repourl.segments_ok`: `owner/name` on
-    github.com and bitbucket.org, 2 to 22 segments elsewhere, for GitLab's subgroups); nothing
-    a URL parser and git could read differently (`#`, `?`, `\\`, percent escapes, whitespace)
-    and no local or other transport (`file://`, `ext::`)."""
+    and a path the hub stores (`repourl.problem`: a host name, `owner/name` on github.com and
+    bitbucket.org, 2 to 22 segments elsewhere for GitLab's subgroups, every segment checked:
+    none empty, `.`, `..`, `-` or `*`, none ending in `.git` or `.atom` once one `.git` is
+    dropped from the last, no character outside the segment grammar, no control character);
+    nothing a URL parser and git could read differently (`#`, `?`, `\\`, percent escapes,
+    whitespace) and no local or other transport (`file://`, `ext::`). The wildcard of a
+    configuration entry is never a URL's: `repository_allowed` matches it only after this."""
     if not url or _URL_NOISE.search(url):
         return False
     try:
@@ -699,8 +702,7 @@ def repository_url_ok(url: str) -> bool:
         return False
     if parts.username is not None and parts.scheme != "ssh":
         return False
-    segments = [s for s in parts.path.split("/") if s]
-    return repourl.segments_ok(parts.hostname, len(segments))
+    return repourl.problem(url) is None
 
 
 def repository_allowed(url: str, allowed: tuple[str, ...]) -> bool:

@@ -138,7 +138,8 @@ the projects directly in `group/sub`, not those in its subgroups. Write
 a GitLab entry as an `https://` URL or bare `host/path`: in the scp
 form, a first segment of digits followed by two more is read as a port
 (`git@host:2222/group/name`), and GitLab allows numeric group names.
-The clone gate takes the same segment count.
+The clone gate checks the project's URL by the same rule, every
+segment included.
 
 A repository can get more than the default grant, in a table of its own:
 

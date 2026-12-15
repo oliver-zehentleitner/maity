@@ -63,8 +63,9 @@ their case.
 
 - The scp form `git@host:owner/name` is accepted in config entries and
   normalised to `host/owner/name`. `repository_url_ok` stays the gate for
-  what the runner may clone (https or ssh URLs, with the hub's segment
-  count) and is not widened by it.
+  what the runner may clone (https or ssh URLs whose host and path
+  `repourl.problem` takes, every segment checked) and is not widened by
+  it.
 - The port is kept: `host:2222/owner/name` and `host/owner/name` are two
   repositories, for the runner's allowlist and for the join's check alike.
 - Digits after an scp-style colon are a port only in a configuration
@@ -199,8 +200,9 @@ reading is in doubt must not match anything.
 **See:** runner.md#repository-entries-project-urls-and-git-remotes-go-through-one-normalisation — b1571548-5a54-476c-bb1c-b32a669cf7e7 — as of 2026-12-14
 
 A repository's path, wherever the runner and the CLI read one
-(`repourl.problem` for configuration entries, `config.repository_url_ok`
-for the clone gate, `ghpr.REPOSITORY` and `gitpush.plain_repository` for
+(`repourl.problem` for configuration entries, and through it
+`config.repository_url_ok` for the clone gate, so a wildcard entry admits
+no URL with a segment the hub would refuse, `ghpr.REPOSITORY` and `gitpush.plain_repository` for
 the runner's records), has exactly two segments on github.com and
 bitbucket.org and 2 to 22 on every other host (`repourl.TWO_SEGMENTS`,
 `repourl.PATH_SEGMENTS`, `repourl.segments_ok`). Each segment is the hub's
