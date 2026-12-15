@@ -189,6 +189,16 @@ window.Maity = window.Maity || {};
   // read-along. Card and request ids in text stay unlinked for any outsider (js/ids.js `where`).
   const opensViews = (ctx) => !!ctx && (!outsider(ctx) || ctx.outsideViews === true);
 
+  // "Is this my agent" (tsk-kgph82yystd8): an agent member whose owner is the reader. Ownership
+  // only: an outsider owns their agents as a member does, so no write access is asked here.
+  // `o.live` leaves out a removed member; without it a removed agent of one's own still counts,
+  // as Team counts it. A reader who is an agent owns none: its id is never an owner_id.
+  const ownAgent = (ctx, m, o) => m.kind === "agent" && m.owner_id === ctx.me.id && !(o && o.live && m.removed_at);
+  // One's own agent as a member who may act on it: a human reader with a membership here
+  // (`writes`). The gate of the controls an owner has on Team, Agents and a member's page.
+  // Removed agents count, as they did before this helper (Team's Manage and Only my agents).
+  const managesOwn = (ctx, m) => writes(ctx) && ctx.me.kind === "human" && ownAgent(ctx, m);
+
   // Reporting lines (§2.3, §6.2), asked the same way by Team's Manage, an owner's Reports to and
   // the join panel. Would `m` reporting to `boss` close a circle? `boss`'s chain is followed
   // upwards through `members`; a loop in the data that never reaches `m` closes nothing new.
@@ -204,7 +214,7 @@ window.Maity = window.Maity || {};
   }
   // A boss as its option names it to the caller, who owns the subordinate: oneself, one of one's
   // own agents, or anyone else, a cross-owner edge said as waiting for consent (§6.2 "Own consent").
-  const ownBoss = (ctx, x) => x.id === ctx.me.id || (x.kind === "agent" && x.owner_id === ctx.me.id);
+  const ownBoss = (ctx, x) => x.id === ctx.me.id || ownAgent(ctx, x);
   function bossLabel(ctx, x) {
     if (x.id === ctx.me.id) return M.t("members.reports.you", { name: x.display_name });
     const values = { name: x.display_name, handle: M.dom.handleOf(ctx, x) };
@@ -287,5 +297,5 @@ window.Maity = window.Maity || {};
     return { memberAdds, mayAdd: (ctx.canAdmin || memberAdds) && !!M.join, policy };
   };
 
-  M.trust = { trustWord, roleWord, keptCustom, customWord, memberRoleWord, keptValue, isKeptValue, currentValue, TRUSTS, ROLES, NEEDS_ROLES, MEMBER_TRUSTS, MEMBER_ROLES, EXPERT_FIELD_ROLES, STEWARD_EXPERT_FOR, STEWARD_SOURCES, offered, roleLabel, roleHelp, projectRoles, fillRoles, roleHint, governs, owner, guest, roleIs, reviews, tests, releases, outsider, writes, opensViews, closesCircle, ownBoss, bossLabel, isConsent, words, tokenWords, tokenWordsAny, bringing };
+  M.trust = { trustWord, roleWord, keptCustom, customWord, memberRoleWord, keptValue, isKeptValue, currentValue, TRUSTS, ROLES, NEEDS_ROLES, MEMBER_TRUSTS, MEMBER_ROLES, EXPERT_FIELD_ROLES, STEWARD_EXPERT_FOR, STEWARD_SOURCES, offered, roleLabel, roleHelp, projectRoles, fillRoles, roleHint, governs, owner, guest, roleIs, reviews, tests, releases, outsider, writes, opensViews, ownAgent, managesOwn, closesCircle, ownBoss, bossLabel, isConsent, words, tokenWords, tokenWordsAny, bringing };
 })(window.Maity);
