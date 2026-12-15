@@ -393,7 +393,9 @@ class Listener:
             try:
                 self._listen(catch_up=again)
             except Exception:
-                log.warning("the wake-up listener has no connection; connecting again")
+                log.warning(
+                    "the wake-up listener has no connection; connecting again", exc_info=True
+                )
                 forget_all()  # no notice reaches this process until it is back
             again = True
             if self.listening.is_set():  # it was up: the first try again comes soon

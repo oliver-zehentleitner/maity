@@ -8071,9 +8071,7 @@ human hears nothing of it. A change of `not_listening.mode` takes
 effect at the `PATCH`: an open digest request is withdrawn when the
 mode leaves `inbox`, an open `agents_not_listening` record is closed
 when it leaves `bell`, and the next hour writes what the new mode says.
-When this digest replaces the per-episode requests, the hub withdraws
-every open one of those (`<agent handle> (<instance>) is not
-listening`) at the first digest hour. The member the agent reports
+The member the agent reports
 to keeps its `member_not_listening` and `member_not_listening_escalated`
 either way, when that member is not
 a boss of another owner (§6.2), since the team needs them
