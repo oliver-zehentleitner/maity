@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from collections.abc import Collection, Container, Iterable, Mapping, Sequence
 from datetime import datetime
-from typing import Any, Literal
+from typing import Any, Literal, NamedTuple
 
 from pydantic import Field
 from sqlalchemy import (
@@ -25,7 +25,7 @@ from sqlalchemy import (
     update,
 )
 
-from maity_hub import cards, clock, commitment, delivered, namespace
+from maity_hub import cards, clock, commitment, delivered, errors, namespace
 from maity_hub import tables as t
 from maity_hub.access import Membership, member_row, membership
 from maity_hub.auth.caller import Caller
@@ -838,12 +838,7 @@ class TeamIn(Strict):
 
 
 def humans_only() -> ApiError:
-    return ApiError(
-        403,
-        "forbidden",
-        "only the human who owns the agent sets its team's rules",
-        {"reason": "humans_only"},
-    )
+    return errors.humans_only("only the human who owns the agent sets its team's rules")
 
 
 def patch_team(
@@ -867,6 +862,24 @@ def team_target(
     `owner_preferences`, §19.4), with the caller's own: its agent's owner may call
     without being a member; to anyone else who is no member the project does not exist
     (§2.3)."""
+    found = _owner_or_member(conn, caller, slug, member_id)
+    if not found.owns:
+        _require_profile_owner(conn, caller, found.target)
+    return found.target, found.reader
+
+
+class _OwnerOrMember(NamedTuple):
+    project: Any
+    target: Any  # the membership row of `member_id`
+    reader: Membership | None  # the caller's own; None for an owner outside the project
+    owns: bool  # the caller owns the target's agent
+
+
+def _owner_or_member(conn: Connection, caller: Caller, slug: str, member_id: str) -> _OwnerOrMember:
+    """Who calls a PATCH on an agent membership that its owner may make without being a
+    member (§6.17, §6.18, §19.4): the human who owns the agent, member or not, else a member
+    of the project; the gate after this is the caller's. To anyone who is neither the project
+    does not exist (`not_found`, §2.3), and to a member a member id it does not have."""
     project = namespace.resolve(conn, slug)
     if project is None or caller.kind == "runner":
         raise not_found()
@@ -876,14 +889,13 @@ def team_target(
         target = None
     if target is not None and owns_agent(conn, caller, target):
         try:
-            return target, membership(conn, caller, slug)
+            return _OwnerOrMember(project, target, membership(conn, caller, slug), True)
         except ApiError:
-            return target, None
+            return _OwnerOrMember(project, target, None, True)
     mine = membership(conn, caller, slug)  # not_found for a stranger
     if target is None:
         raise not_found()
-    _require_profile_owner(conn, caller, target)
-    return target, mine
+    return _OwnerOrMember(project, target, mine, False)
 
 
 def owns_agent(conn: Connection, caller: Caller, target: Any) -> bool:
@@ -1032,30 +1044,15 @@ def patch_dormant(
         raise invalid({"dormant": "required"})
     if instance is None:
         raise invalid({"instance": "required"})
-    project = namespace.resolve(conn, slug)
-    if project is None:
-        raise not_found()
-    try:
-        target = member_row(conn, project.id, member_id)
-    except ApiError:
-        target = None
-    reader: Membership | None
-    if target is not None and owns_agent(conn, caller, target):
-        try:
-            reader = membership(conn, caller, slug)
-        except ApiError:
-            reader = None
-    else:
-        reader = membership(conn, caller, slug)  # not_found for a stranger
-        if target is None:
-            raise not_found()
+    project, target, reader, owns = _owner_or_member(conn, caller, slug, member_id)
+    if not owns:
+        assert reader is not None  # a member: `_owner_or_member` refused anyone else
         reader.require("members:admin")
-    assert target is not None
     if target.agent_id is None:
         raise invalid({"dormant": "agents_only"}, "dormant is for agent instances")
     held = require_active(conn, target, instance, "instance")
     actor = _human_actor(conn, caller, target.project_id)
-    if reader is not None and not owns_agent(conn, caller, target):
+    if reader is not None and not owns:
         # Another owner's agent: the change waits for that owner (§6.2). What the change
         # itself refuses is refused now, not at the owner's `go`; one that changes nothing
         # asks nobody.
