@@ -157,11 +157,26 @@ def test_a_reviewers_role_change_waits_for_the_owners_go(
     assert event.actor_membership is not None  # the agent, not the approving human
 
 
-def test_no_changes_nothing(owner: flow.Human, make_client: ClientFactory) -> None:
+def _handle(engine: Engine, agent_id: str) -> str:
+    with engine.connect() as conn:
+        found: str = conn.execute(
+            select(t.agent_profile.c.handle).where(t.agent_profile.c.id == agent_id)
+        ).scalar_one()
+    return found
+
+
+def test_no_changes_nothing(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine
+) -> None:
     admin = flow.agent(make_client, owner, role="admin")
     reviewer = flow.agent(make_client, owner, role="reviewer")
     request = patch(admin, reviewer.id, {"paused": {"reason": "quota"}}).json()
-    assert request["title"].startswith("Pause ")
+    # Named by handle, the asker too, never by member id (tsk-kj17zr6m1mv2 item 4).
+    name = _handle(migrated, reviewer.id)
+    assert request["title"] == f"Pause {name}"
+    assert request["summary"] == (
+        f"{_handle(migrated, admin.id)} asks for this change of {name}'s membership."
+    )
     owner.post(f"/projects/maintainer/maity/requests/{request['id']}/answer", {"reply_id": "no"})
     assert owner.get(f"/projects/maintainer/maity/members/{reviewer.id}").json()["paused"] is None
 

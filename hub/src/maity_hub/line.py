@@ -17,7 +17,7 @@ from typing import Any
 
 from sqlalchemy import Connection, select, update
 
-from maity_hub import proposals
+from maity_hub import handles, proposals
 from maity_hub import tables as t
 from maity_hub.access import Membership, member_row
 from maity_hub.auth.caller import Caller
@@ -255,11 +255,11 @@ def propose(
     """File the consent request to the owner that applies `change` on its go."""
     from maity_hub.routes.requests import file_consent
 
-    handle = principal_id(conn, target.id)
+    handle = handles.named(conn, target.agent_id or target.human_id)
     title = f"Pause {handle}" if change["pause"][1] is not None else f"Change {handle}'s lead"
     summary = (
-        f"{principal_id(conn, mine.id)} asks, as the manager of {handle}, for this change "
-        "of its membership."
+        f"{handles.named(conn, mine.principal_id)} asks, as the manager of {handle}, for this "
+        "change of its membership."
     )
     proposal = {"kind": "line_change", "membership_id": target.id, **change}
     return file_consent(conn, mine, caller, title, summary, proposal=proposal)

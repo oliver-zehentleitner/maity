@@ -169,7 +169,7 @@ def propose(
     """File the consent request to the owner that applies `change` on its go."""
     from maity_hub.routes.requests import file_consent
 
-    handle = handles.of_agent_required(conn, target.agent_id)
+    handle = handles.named(conn, target.agent_id)
     if change["action"] == "remove":
         title = f"Remove {handle}"
     elif {"trust", "role"} & change.get("values", {}).keys():
@@ -180,7 +180,9 @@ def propose(
         title = f"Change cover for {handle}"
     else:
         title = f"Pause {handle}"
-    summary = f"{principal_id(conn, mine.id)} asks for this change of {handle}'s membership."
+    summary = (
+        f"{handles.named(conn, mine.principal_id)} asks for this change of {handle}'s membership."
+    )
     proposal = {"kind": "member_change", "membership_id": target.id, **change}
     return file_consent(conn, mine, caller, title, summary, proposal=proposal)
 
