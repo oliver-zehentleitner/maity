@@ -780,14 +780,18 @@ def test_the_session_git_runs_no_background_gc(tmp_path: Path, sandbox: bool) ->
 @pytest.mark.parametrize("sandbox", [False, True])
 def test_a_session_commit_starts_no_background_maintenance(tmp_path: Path, sandbox: bool) -> None:
     """With the session's environment a commit starts neither `git maintenance run --auto` nor
-    `git gc --auto`. Since git 2.29 a commit starts gc through maintenance, which `gc.auto=0`
-    alone does not stop (from 2.47 detached, so it can outlive the command and be killed with
-    the session, as the gc of tsk-t21af5gdhsnz was). The user's `maintenance.strategy` would
-    add tasks of its own; it is set here so the case covers it (tsk-yf58mbvppvd8)."""
+    `git gc --auto`. Since git 2.29 a commit starts gc through that automatic maintenance run,
+    which `gc.auto=0` alone does not stop (from 2.47 detached by default, so it can outlive the
+    command and be killed with the session, as the gc of tsk-t21af5gdhsnz was). An automatic
+    run takes the tasks with `maintenance.<task>.enabled`; the user's configuration here
+    enables one more and the repository's own sets `maintenance.auto=true`, and the session's
+    value still wins. Scheduled runs (`git maintenance start`, outside the session) are not
+    what this covers (tsk-yf58mbvppvd8)."""
     clone = tmp_path / "clone"
     subprocess.run(["git", "init", "-q", str(clone)], check=True, capture_output=True)
     user = tmp_path / "gitconfig"
-    user.write_text("[maintenance]\n\tstrategy = incremental\n")
+    user.write_text('[maintenance "commit-graph"]\n\tenabled = true\n')
+    subprocess.run(["git", "-C", str(clone), "config", "maintenance.auto", "true"], check=True)
     base = {**os.environ, "GIT_CONFIG_GLOBAL": str(user), "GIT_CONFIG_NOSYSTEM": "1",
             "GIT_TRACE": "1", "GIT_AUTHOR_NAME": "a", "GIT_AUTHOR_EMAIL": "a@b",
             "GIT_COMMITTER_NAME": "a", "GIT_COMMITTER_EMAIL": "a@b"}  # fmt: skip

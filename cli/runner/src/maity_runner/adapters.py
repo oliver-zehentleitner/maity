@@ -191,8 +191,9 @@ READY = ("stub", "claude-code", "codex", "opencode", "antigravity")  # harnesses
 # cannot remove (gitleftovers, tsk-t21af5gdhsnz). `maintenance.auto=false`: git 2.29 and
 # later start that gc through `git maintenance run --auto` (detached from 2.47), which
 # `gc.auto=0` does not stop: it is still started after every commit, can outlive the command,
-# and runs whatever other task the user's `maintenance.*` configuration enables, each with
-# locks of its own in `.git` (tsk-yf58mbvppvd8).
+# and runs every task the configuration enables (`maintenance.<task>.enabled`), each with
+# locks of its own in `.git`. Scheduled runs (`git maintenance start`) run outside the session
+# and are not affected (cli/context/runner.md, tsk-yf58mbvppvd8).
 # Set through the session's environment, so it changes neither the clone's `.git/config` nor
 # the user's own git configuration; fetches bring packs, so the clone's loose objects grow by
 # a few per commit only.
