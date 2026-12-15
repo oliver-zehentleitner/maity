@@ -8,9 +8,11 @@ into `docs/runners.md`, `docs/agents.md`, `cli/README.md` and Keep the Why
 entries in `cli/context/runner.md`, in the implementation pull requests. This
 file is then deleted. No `context/` entry is written for a proposal.
 
-Read at `main` 61163c42 (2026-12-14). Line numbers are from that commit. The
-card's own line numbers were read at b44247c, and most of them have moved by
-a line or two.
+Read at `main` 61163c42 (2026-12-14), and checked again at `main` c94e01b5
+(2026-12-15) for review round 1: no file under `cli/` changed between the
+two, and none of the hub files cited here did either, so the line numbers
+hold for both. The card's own line numbers were read at b44247c, and most of
+them have moved by a line or two.
 
 ## 1. Where things stand
 
@@ -32,7 +34,7 @@ bitbucket.org keep exactly two (`forge.TWO_SEGMENTS`).
 | `maity gh pr create/view/list/edit`, lead `merge/edit/ready`, `run list/view` | `cli/src/maity/ghpr.py` | starts `gh` with `--repo=<host/owner/name>`; the merge-queue read is GitHub GraphQL (`direct_merge_only`, l.1080); the edit is `gh api … PATCH repos/<owner>/<name>/pulls/<n>` (`_edit_command`, l.580) |
 | What may be pinned | `ghpr.REPOSITORY`, l.43 | exactly `host/owner/name`; `repository.split("/")` into three at l.602, 644, 656, 1089 |
 | `maity git push` | `cli/src/maity/gitpush.py` | the only credential is `gh auth git-credential` (docstring l.8, `helper` l.169); `plain_repository` l.112 uses `ghpr.REPOSITORY`; `url_of` l.163 splits into three |
-| The runner's records | `adapters.py`: `pull_requests_record` l.1062, `push_record` l.1090, `lead_record` l.1106 | each holds `repository` and the runner's `PATH`, where gh is looked up |
+| The runner's records | `cli/runner/src/maity_runner/adapters.py`: `pull_requests_record` l.1062, `push_record` l.1090 (Claude Code only, l.1097), `lead_record` l.1106 | `pull_requests` and `push` are two lines, `repository` and the runner's `PATH`, where gh is looked up; the CLI refuses any other line count (`ghpr.granted` l.297, `gitpush.granted` l.104). `gh_lead` is the single line `lead` (l.1111), compared as exact bytes (`ghpr.LEAD_RECORD` l.95, checked at l.423) |
 | Deny list and prompt | `adapters.py` l.121–132 (`GH_DENIED`, `PULL_REQUEST_PROMPT`), agy's prefixes l.1524 | `gh` denied, only `maity gh` named |
 | Doctor | `runner/commands.py`: `_check_repositories` l.289 (the `api.github.com` warning at l.323), `_check_grant_programs` l.437 (gh on PATH, `~/.config/gh/hosts.yml` at l.479–491) | gh only |
 | The clone gate | `runner/config.py` `repository_url_ok` l.685–701 | exactly 2 path segments |
@@ -40,7 +42,15 @@ bitbucket.org keep exactly two (`forge.TWO_SEGMENTS`).
 | Forge facts for `maity report` | `cli/src/maity/gitfacts.py` (`_pull_request` l.189, `_parent_repository` l.251, `pull_request_state` l.287, `gh_hosts` l.282) | gh only; a GitLab remote already falls back to the hub's probe (`_forge_unknown` l.314; `cli/context/report.md`, "Without a working gh…") |
 
 Already GitLab-aware on the agent side: `forgeurl.gitlab_merge_request`
-(2–22 segments, for `maity report --pr`), the log scrubber's `glpat-`
+(2–22 segments), which `maity report` uses to recognise a merge request
+the card links (`_pr_key`, `cli/src/maity/commands/report.py` l.118–133)
+and `maity link add` to file one as a `pr` link (`notes.link_kind`,
+`cli/src/maity/commands/notes.py` l.82). `maity report` has no option that
+names a merge request: the hub's probe is asked only about requests the
+card already links (`_probed_pr`, report.py l.172–183, "never one the agent
+names"). So on GitLab, as on GitHub, the agent links the new merge request
+to the card (`maity link add <MR URL>`) before it reports. Also aware: the
+log scrubber's `glpat-`
 pattern (`runner/watch.py` l.413), and the clone check's `.git/glab-cli`
 placeholder (`clonecheck.py` l.121–131).
 
@@ -48,7 +58,9 @@ placeholder (`clonecheck.py` l.121–131).
 variant **B** on 2026-12-14: a forge token per agent, stored on the hub and
 fetched by the runner when a placement starts. The draft on that card
 (note nte-smpah4rd98yy) puts the token in a `forge` record in the agent's
-private directory, which every sandbox already hides. maity's own credential
+private directory, which the draft says every sandbox already hides (this
+proposal narrows that claim in gap 2: Claude Code's sandbox hides it, and
+opencode has none). maity's own credential
 helper hands it to git, and gh gets it as `GH_TOKEN`. A `forge_fallback`
 setting chooses between `machine_login` and `refuse`. For GitLab the draft
 takes a personal, project or group token with `write_repository`, and
@@ -101,8 +113,14 @@ fada2113, d5121d92, 7c37d156), and the proposal keeps them for GitLab:
   passed through. Bodies are read through descriptors only (`inclone`).
   The attribution check on create and on the agent's own edit; the lead's
   footer filter on merge and edit.
-- Lead commands need `lead = true` in the grant, plus `manager` from
-  `GET /me` at each call.
+- Lead commands need `lead = true` in the grant, plus the base role
+  `manager` in the project at each call. `GET /me` does not give that role:
+  maity reads `/me` for the current membership (refused when isolated, or
+  when `/me` lists no membership in the placement's project), then the
+  project's member view for `role_base` (`_hub_role`,
+  `cli/src/maity/commands/report.py` l.319–364, the view read at l.358),
+  and `ghpr.check_role` (ghpr.py l.849) takes only a base of `manager`.
+  `maity glab` uses the same two reads.
 - A merge only by direct squash of the exact head the lead read. Nothing
   that hands the method or the moment to the forge.
 - No grant for Codex (its `maity` runs inside its sandbox), and none of
@@ -169,28 +187,128 @@ of its own.
   for links.
 - **(c) Probing the host** (`GET /api/v4/version`).
 
-**Recommendation: (a), with (b) only as a cross-check.** A token must
-never go somewhere because a member or a project admin typed a kind. The
-operator's list on the runner is the same trust model the hub uses for
-its own reads (`context/integrations.md`, "only hosts on the operator's
-list are ever read"). A probe is a network call at every start, and it
-proves nothing about intent. The runner then writes the kind into the
-records (below), and maity reads it from there, never from the
-environment. When the hub's declared kind differs from the runner's list,
-`maity-runner check` warns. Nothing is sent either way.
+**Recommendation: (a) now; (b) only as a later cross-check, which needs a
+hub change first.** A token must never go somewhere because a member or a
+project admin typed a kind. The operator's list on the runner is the same
+trust model the hub uses for its own reads (`context/integrations.md`,
+"only hosts on the operator's list are ever read"). A probe is a network
+call at every start, and it proves nothing about intent. The runner then
+writes the kind into the records (below), and maity reads it from there,
+never from the environment.
+
+The hub does not send a forge kind today, so (b) cannot be checked yet.
+The runner's hello answer gives each project `slug`, `full_name`, `name`
+and `repository` (`hub/src/maity_hub/routes/runner.py` l.288–297), the
+placement gives `workspace` as `clone`, `branch` and `repository`
+(`hub/src/maity_hub/placements.py` l.681–686), and `maity-runner check`
+calls only the hub's `GET /health` (`_check_hub`,
+`cli/runner/src/maity_runner/commands.py` l.1467–1470). So card 2 checks
+on the runner alone: each repository entry's host against `[forges]`,
+with a warning where the host's name reads as GitLab (the hub's
+`forge.kind_of` by name, `hub/src/maity_hub/forge.py` l.230) and
+`[forges]` does not list it. The real cross-check is a follow-up card
+(card 2b, section 6): the hub adds the kind from its operator's list
+(`forge.listed_kind`, `forge.py` l.252, on `MAITY_FORGE_HOSTS`) to the
+placement's `workspace` and to the hello answer's projects, and `check`
+and the start warn when it differs from `[forges]`. The hub's word stays
+a warning there too: it never decides where a token goes.
 
 **The records.** `pull_requests`, `gh_lead` and `push` stay the grant
 (their names are on-disk names, not user-facing, so renaming them only
-costs a migration). The proposal adds a kind line, so a record reads
-`<kind>\n<repository>\n<PATH>`, with an empty `PATH` line for GitLab under
-Q1 (A). The credential is a separate record (gap 2). `maity gh` refuses a
-record of kind `gitlab`, and `maity glab` refuses one of kind `github`, each
-saying which command fits. A record with the old two-line form reads as
-`github`, so a runner and maity of different versions keep working.
+costs a migration). Every maity in use today refuses a `pull_requests` or
+`push` record that is not exactly two lines, the first a repository
+(`ghpr.granted` l.297: `len(lines) != 2 or not REPOSITORY.fullmatch(…)`;
+`gitpush.granted` l.104: the same with `plain_repository`), and a
+`gh_lead` record that is not exactly the bytes `lead` and a line end
+(`ghpr.LEAD_RECORD` l.95, l.423). So the kind is carried like this:
+
+- **GitHub: the records stay byte for byte as today.** `pull_requests`
+  and `push` are `<repository>\n<PATH>\n`, two lines, and there is no
+  kind line for GitHub at all. A two-line record is GitHub's.
+- **GitLab: `pull_requests` and `push` get a first line `gitlab`**, so they
+  read `gitlab\n<repository>\n<PATH>\n`, three lines (the `PATH` line may
+  be empty under Q1 (A); it stays, so the form does not depend on Q1). An
+  older maity refuses that record twice over: three lines, and a first
+  line that is no repository (`ghpr.REPOSITORY` needs `host/owner/name`,
+  and `gitlab` has no `/`). It says "the runner's record … is not one it
+  writes", and starts neither gh nor git. A GitLab project fails closed
+  on an older maity, never as a gh call against a GitLab host.
+- **`gh_lead` stays the one line `lead` on every forge.** It carries no
+  kind: every lead command reads `pull_requests` first (`ghpr.granted`,
+  l.918, before `lead_granted`, l.923), and that record already says the
+  forge. A GitLab placement's `gh_lead` is therefore harmless on an older
+  maity, which refuses at `pull_requests` before it reads `gh_lead`.
+- A new maity reads: two lines, GitHub (today's checks unchanged); three
+  lines with the first exactly `gitlab`, GitLab; anything else, including
+  a first line `github`, "not one it writes". A later forge kind would
+  take the same three-line form with its own first line. `maity gh` and
+  `maity git push`'s gh path refuse a GitLab record, and `maity glab`
+  refuses a GitHub one, each saying which command fits.
+
+The credential is a separate record (gap 2).
+
+**Every legacy form, byte for byte** (as `adapters.py` writes them through
+the agents' user's text write, so the line end is `\n`, and `\r\n` on
+Windows, where `ghpr.LEAD_RECORD` is `lead\r\n`; maity reads with
+`splitlines`, which takes either). A missing file reads as an empty one.
+
+| Record | Form | Written by |
+|---|---|---|
+| `pull_requests` | empty (0 bytes) | no `pull_requests` in the grant, Codex, or no repository |
+| `pull_requests` | `<host>/<owner>/<name>\n<PATH entries joined by os.pathsep>\n` | today's runner (`_with_path`, l.1078–1087) |
+| `pull_requests` | `<host>/<owner>/<name>\n<absolute path of gh>\n` | an older runner that recorded gh itself; still taken (`ghpr.find_gh` l.301–309) |
+| `push` | empty (0 bytes) | every harness but Claude Code, or a repository that is not plain |
+| `push` | `<host>/<owner>/<name>\n<PATH entries joined by os.pathsep>\n` | today's runner, Claude Code only (l.1090–1103) |
+| `gh_lead` | empty (0 bytes) | no `lead`, or no `pull_requests` record |
+| `gh_lead` | `lead\n` | `lead_record` (l.1111) |
+
+The proposal adds exactly one form per record, for GitLab only:
+`gitlab\n<host>/<path>\n<PATH or empty>\n` for `pull_requests` and
+`push`. `gh_lead` gets none. Every form in the table stays valid and
+keeps its meaning in the new maity.
+
+**Compatibility order, both ways:**
+- *Older runner, newer maity:* the older runner writes only the two-line
+  form, which the newer maity reads as GitHub, as today. If such a runner
+  places an agent on a GitLab project with a two-segment path (it takes no
+  longer one, gap 4), the record is two lines, so `maity gh` behaves as
+  today (gh fails against that host) and `maity glab` refuses: "the runner
+  records this repository as GitHub's; update the runner and list the host
+  in `[forges]`".
+- *Newer runner, older maity:* GitHub records are unchanged, so nothing
+  changes there. GitLab records are refused by the older maity, as above.
+  No GitLab call happens until maity is updated.
+- *Rollout and upgrade order for card 2:*
+  1. Card 2 ships the runner and maity in one release. On GitHub nothing
+     is ordered: the runner's output there is the table above, unchanged.
+  2. On every target, maity is updated first or together with the runner.
+     On the ssh backend that is each host's own `maity` (each host is a
+     target that runs its own, `cli/context/runner.md` "On the ssh
+     backend each host is a target that runs its own `maity`").
+  3. Only then does the operator list a GitLab host in `[forges]`
+     (gitlab.com is built in, so a gitlab.com grant takes the new form at
+     the first start under the new runner). A host whose `maity` is still
+     older refuses those placements' `maity gh` / `maity git push` calls
+     ("not one it writes"); nothing reaches GitLab.
+  4. Records are written at each placement start, so a running placement
+     keeps its old record until its next start. No migration step runs.
+  5. Downgrade: an older runner writes only the two-line forms again
+     (GitLab then reads as GitHub, as before card 2); an older maity
+     refuses GitLab records. Neither direction sends a GitLab token
+     anywhere, because the `forge` record (card 3) has no reader before
+     card 4.
 
 **Deny list.** `GLAB_DENIED = ("glab", "glab *")` beside `GH_DENIED`, in
 Claude Code's rules (`claude_settings` l.877), opencode's (l.1428) and
-agy's prefixes (`AGY_DENIED_COMMANDS` l.1524). The reasons are the same as
+agy's prefixes (`AGY_DENIED_COMMANDS` l.1524). A grant's `allow` rule that
+starts glab is refused and left out, as gh's already is
+(`cli/runner/src/maity_runner/config.py` l.615, by `_program_name`, so
+`/usr/bin/glab` too), and `check` says so. glab's configuration directory,
+`.config/glab-cli`, goes into `HOME_SECRETS`
+(`cli/runner/src/maity_runner/private.py` l.16), so a sandbox cannot read
+a glab login an operator left in the agents' home. gh's stays out of that
+list only because plain `git push` needs it (the comment at l.13–15); no
+GitLab push in the sandbox needs glab's. The reasons are the same as
 for gh: glab carries a login that reaches every project the account may,
 and `--repo`, URLs and `glab api` defeat any glob. The deny applies
 whatever the kind, as `gh` is denied on a GitLab project too. What is
@@ -200,14 +318,23 @@ maity's own command and stays allowed, just as bare `gh` is denied while
 only by the lead's choice (gap 1); the two are not related.
 
 **Prompt.** A `GITLAB_PROMPT` beside `PULL_REQUEST_PROMPT`, chosen by the
-record's kind. It names `maity glab mr create/edit/view/list` and, because
-plain `git push` carries no credential there (gap 2),
-`maity git push`.
+record's kind. For a Claude Code placement with its sandbox on, it names
+`maity glab mr create/edit/view/list` and, because plain `git push`
+carries no credential there (gap 2), `maity git push`. Every other
+placement on a GitLab project starts without the GitLab parts (gap 2,
+"Which harnesses"), and its prompt names neither command; it says that
+merge requests and pushes on this project go through the lead.
 
 **Doctor (`maity-runner check`).** For a grant on a GitLab host:
 - The host is on the runner's forge list (else: "repositories.X is on
   host H, which this runner does not list as GitLab; `maity glab` and
-  `maity git push` refuse there").
+  `maity git push` refuse there"). Runner-local only in card 2: the hub's
+  kind is compared in card 2b, once the hub sends it.
+- A GitLab grant with `pull_requests = true` on a runner that also
+  offers a harness that gets no GitLab parts (opencode, antigravity,
+  Codex, or Claude Code without its sandbox) is said as a warning, with
+  the reason (gap 2); the start of such a placement says it again in the
+  log.
 - With `pull_requests = true`: a credential for the host or the agent
   exists (gap 2) and is the runner user's own, mode 0600, read through
   no link. This is a file check, with no network, as the gh check is
@@ -220,8 +347,14 @@ plain `git push` carries no credential there (gap 2),
   API host to warn about. The warning above takes its place.
 - Optional (open point P2): `check --online` reads
   `GET /api/v4/personal_access_tokens/self` and reports the scopes, the
-  expiry, `active`, and refuses `sudo` or `admin_mode`, as the hub's token
-  check does (`gitlab.read_token`). A project access token is expected to
+  expiry and `active`. It judges the scopes by an allowlist, as the hub's
+  token check does: the hub's lives in `forge_project_tokens.judge`
+  (`hub/src/maity_hub/forge_project_tokens.py` l.121–138), which takes a
+  project access token of the project with `read_api` and nothing else
+  (`too_broad` otherwise); `gitlab.read_token` (`gitlab.py` l.619) only
+  reads the token. The runner's check takes `write_repository` and `api`
+  and refuses any other scope, so `sudo`, `admin_mode` and any scope
+  GitLab adds later are refused without being named. A project access token is expected to
   answer there too (it is a token of the project's bot user), which the
   card confirms on the test bed. It is off by default, because `check`
   runs no live test today.
@@ -238,17 +371,95 @@ mechanics are the same for every answer:
 - The runner puts the token into a **`forge` record in the agent's private
   directory** (`ctx.agent_dir / "git"`, beside `push`), written as the
   agents' user with mode 0600. This is the same place and name as
-  tsk-5zsfvk6f4kge's draft, so B later only changes who fills it. Every
-  sandbox already denies reading that directory. Codex keeps its records
+  tsk-5zsfvk6f4kge's draft, so B later only changes who fills it.
+  What hides that directory, and from whom, is set out under "What
+  isolation this relies on" below; it is not every sandbox. Codex keeps its records
   in the clone, and its `maity` runs inside the sandbox, so Codex gets no
   `forge` record and no GitLab push, as it gets no `push` record today.
+- The record is written at every start, and **empty when the placement
+  gets no credential** (no token configured, the file refused by the
+  checks, or a harness below that gets none). An empty record also clears
+  one a former start left, as `push_record` and `lead_record` clear
+  theirs today.
+- **Which harnesses (review round 1, point 3).** On `main`, `push` is
+  written for Claude Code only (`adapters.push_record` l.1097: `if
+  ctx.harness.id != "claude-code": return ""`), and `maity git push`
+  refuses without it (`gitpush.granted` l.99–103). The reason is in the
+  docstring (l.1092–1094) and in `private.MAITY_OUTSIDE_HARNESSES`
+  (`private.py` l.27, `("claude-code",)`): Claude Code is the one harness
+  whose `maity` runs outside a sandbox the runner switches on. Codex's
+  `maity` runs inside its sandbox (`cli/context/runner.md`, 79837674, "Codex
+  starts without the grant parts it cannot enforce"); opencode has no sandbox, so its rules are no
+  boundary and it must be treated as able to run any command as the
+  agents' user (`cli/context/runner.md`, a94f2e01, "OpenCode (Grok) is
+  offered; its command rules are not a security boundary"); agy's
+  `command(maity)` is a residual risk the owner accepted, with its
+  confinement still to come (28ac82c8, tsk-zjv2xyhyggnm).
+  **Proposal: GitLab write access is not supported on opencode and
+  antigravity for now, and `push_record` is not widened.** Only a Claude
+  Code placement with its sandbox on (`ctx.sandbox`), on a target that
+  meets the isolation condition below, gets the GitLab records, the
+  `forge` record and the GitLab prompt. Every other placement on a GitLab
+  project (opencode, antigravity, Codex, Claude Code without its sandbox,
+  or any placement on a target that fails the condition) starts without
+  them, with the reason said in the start's log as `codex_left_out`
+  (l.1040) says Codex's. The reason is section 1: on GitLab the token in
+  the `forge` record is an API credential, and without a sandbox the
+  session, and any repository code it runs, can read that record and the
+  runner's other records. Widening `push_record` would put a
+  `write_repository` + `api` token where the session reads it. Those
+  placements can still work on a branch; the lead pushes and opens the
+  merge request. How (and whether) they get GitLab write access later is
+  the owner's choice in Q2, part two.
+- **What isolation this relies on (review round 1, point 5).** The
+  round-1 text said "every sandbox"; that was wrong. The facts on `main`:
+  - *Hidden from sandboxed commands of a Claude Code session.* The whole
+    agents' files directory (`target.agent_files`, of which
+    `agent_dir / "git"` is one placement's part) is passed as `extra` to
+    `private_paths` (`supervisor.py` l.3459–3465) and so lands in
+    `ctx.private`, which `claude_settings` writes into the sandbox's
+    `filesystem.denyRead` and `denyWrite` (`adapters.py` l.956–965). The
+    sandbox refuses to run without itself (`failIfUnavailable: True`,
+    `allowUnsandboxedCommands: False`, l.936–937). A test, a build or a
+    hook run by an allowed command therefore cannot read the `forge`
+    record.
+  - *Not an OS boundary for Claude Code's own file tools.* Read, Edit and
+    Write are allowed only on the clone, the scratch, the delivered skill
+    and the venvs (l.854–862) under the `dontAsk` allowlist; that is a
+    permission rule inside the harness, not the sandbox.
+  - *Readable by every unconfined process that runs as the agents' OS
+    user.* The record is the agents' user's own (mode 0600), and `maity`
+    must read it, so no file mode can keep it from that user's other
+    processes: the Claude Code process itself, the runner's hook, and
+    above all any other placement under the same user that runs
+    unconfined. In `agent_user` the agents share one OS user, which
+    separates the runner from the agents but not the agents from each
+    other (`cli/context/runner.md`, b2cbf1a7); in `single` the agents'
+    user is the operator's. An opencode agent can run any command as that
+    user and read its files (`docs/runners.md` l.545); agy may run its
+    commands unsandboxed without verified confinement, and its hooks and
+    MCP servers run outside its sandbox anyway (`docs/runners.md` l.512,
+    l.516). Such a process on the same target reads every placement's
+    `forge` record, the sandboxed Claude Code placement's included.
+  - *So the condition is per target, not per placement:* the GitLab
+    parts are written only where no unconfined harness runs as the same
+    agents' user. Today that means a target whose offered harnesses are
+    Claude Code with `require_sandbox = true` only: no `[harness.opencode]`
+    and no `[harness.antigravity]` (agy is always reported
+    `sandbox: off`, `docs/runners.md` l.516); Codex is left out until a
+    card shows its sandbox hides the agents' files directory. A second
+    runner (its own agents' user) carries the other harnesses. This is
+    option (A) of Q2, part two; the owner may choose otherwise.
 - `maity git push` reads the record through the checked descriptors
   (`clonecheck.runner_record`, as `push` is read) and gives git the token
   through **maity's own credential helper**. The helper list is emptied,
   then one helper is set that answers only for `https://{host}` and only
   `username=oauth2` (GitLab's form for a token over https) and
   `password=<token>`. The token reaches git on the helper's stdout, never
-  on a command line or in the environment. Everything else in
+  on a command line or in the environment. git's credential protocol is
+  one `key=value` per line, so the helper refuses a token that holds CR,
+  LF or NUL (and the runner refuses such a file when it writes the
+  record): a line end in the token would add a field of its own. Everything else in
   `gitpush.py` stays: https only, no redirect, no hook, the default branch
   refused, `--force-with-lease` with a full sha only.
 - `default_branch` (`ls-remote --symref`) uses the same helper, since a
@@ -325,15 +536,37 @@ only the existence of project access tokens and the 403 on approval rules
 are confirmed so far.
 
 **The transport.** The same rules as the hub's `gitlab.py`:
-- `https` only, and the certificate verified against the system store.
-  `SSL_CERT_FILE` and `SSL_CERT_DIR` from the session are honoured, as for
-  gh today (`ghpr.ENV_PASSED`).
+- `https` only, and the certificate verified against the system's trust
+  store only, as the hub's reads are (`gitlab.py` l.6–7, through
+  `outbound.read`). maity takes no `SSL_CERT_FILE` or `SSL_CERT_DIR` from
+  the session: a planted trust root would let a man in the middle read
+  the token. This is the rule `clonecheck.ENV_PROXY`'s comment states for
+  maity's git (`cli/src/maity/clonecheck.py` l.66–70: "a planted trust
+  root (SSL_CERT_FILE, GIT_SSL_CAINFO) would [read a credential], so none
+  is kept"), not the one `ghpr.ENV_PASSED` (l.59–62) applies to gh. Python's
+  `ssl.create_default_context()` reads those two variables through
+  OpenSSL's default paths, so the GitLab client builds its context with
+  them removed, and a test plants one and expects a refusal. If a
+  self-managed instance needs a CA of its own, it comes from the
+  operator's runner configuration only (a later key under `[forges]`,
+  checked like the token file and handed to maity in a runner record),
+  never from the session's environment or the clone. The proxy
+  variables stay as `clonecheck.ENV_PROXY` keeps them: a planted proxy
+  reads nothing while the certificate is verified.
 - No redirect followed.
 - The token sent only to `https://{host}/api/v4` of the record's host.
 - Answers capped, and every string from GitLab cleaned before printing
   (`textsafe`).
 - 401 or 403 said as "the forge refused the credential", without GitLab's
   text.
+- Every id taken from the command line (an iid, a pipeline id, a job id)
+  is checked as a positive decimal integer before any call, as
+  `ghpr.NUMBER` (l.97) checks a pull request's number, and goes into the
+  path only then. A branch never goes into the path: `view <branch>`
+  becomes `GET …/merge_requests?source_branch=<branch>&state=opened`,
+  with the branch as a URL-encoded query parameter (a branch may hold
+  `/`, `#`, `?` or `%`). The project path is URL-encoded as a whole, as
+  the table above says.
 - No path prefix and no own CA, the hub's known limits. The test bed has
   neither.
 
@@ -341,7 +574,8 @@ A moved project (GitLab answers under the old path) is refused when
 `path_with_namespace` differs from the record, as the hub does.
 
 **Runner record.** The card's "runner record like the one `maity gh`
-writes": the same three records with the kind line (gap 3), plus `forge`
+writes": the same three records, `pull_requests` and `push` with the
+`gitlab` first line and `gh_lead` unchanged (gap 3), plus `forge`
 (gap 2). The runner writes nothing new into the clone.
 
 **Fork MRs.** A placed agent pushes to the project itself, so `create`
@@ -421,18 +655,36 @@ through its environment buys nothing over maity sending it itself.
   replaces the file's in the same record.
   - The natural token for this file is a **project access token** of the
     granted project, with the scopes below. The test bed allows them
-    (section 1). It is bound to the one project, so a leaked file reaches
-    no other project of the account, unlike a personal token. A group
+    (section 1). It is scoped to its project, unlike a personal token,
+    but not strictly to that one project: per GitLab's documentation, as
+    cited in review, a project access token counts as an internal user,
+    and "if an internal user creates a project access token, that token
+    can access all projects that have visibility level set to Internal"
+    (https://docs.gitlab.com/user/project/settings/project_access_tokens/#create-a-project-access-token;
+    read 2026-12-15). On an instance with Internal projects a leaked file
+    can therefore reach those too, at least to read them; the test bed
+    card checks what such a token can do there. A group
     access token fits a grant with `*`, if the instance allows those (not
     checked).
   - For: unblocks GitLab now, and fits B exactly (same record, same
     reader).
-  - For: the token never enters the sandbox. The file is read by the
-    runner user and written into the agent's private directory, so in
-    `agent_user` and ssh layouts it is handed across with `AsUser.write`,
-    as the other records are.
+  - For: the token never enters Claude Code's sandbox. The file is read
+    by the runner user and written into the agent's private directory, so
+    in `agent_user` and ssh layouts it is handed across with
+    `AsUser.write`, as the other records are. It is still readable to
+    unconfined processes of the agents' user (gap 2), which part two
+    below decides about.
   - Against: one identity per host or grant until B arrives. The operator
     manages one more secret file.
+  - Against, and the reason the GitLab parts stay off harnesses without a
+    sandbox (gap 2, "Which harnesses"): the token is **shared** by every
+    placement on that host or grant, in each agent's own `forge` record.
+    Where a session can read its record (opencode; Claude Code without
+    its sandbox; agy while its `maity` is not confined), one agent, or
+    repository code it runs, holds the token every other agent on the
+    grant uses, and can act on the project as any of them, with `api`, in
+    the project's whole reach. Under B's per-agent tokens the same read
+    would expose only that agent's own token.
 - **(C) glab's own login for the agents' user** (`glab auth login`), the
   exact twin of today's gh setup.
   - For: no new config.
@@ -441,6 +693,54 @@ through its environment buys nothing over maity sending it itself.
   - Against: it needs glab (Q1 B), and with the separate Linux users of
     tsk-5zsfvk6f4kge each user needs its own login, which is the
     per-machine identity B exists to replace.
+
+**Q2, part two: keeping the token from the agents' side (review round 1,
+point 5).** Whatever the source above, the token has to be out of reach
+of every unconfined process running as the agents' OS user, or the
+harness gets no GitLab write access. Open for the owner:
+
+- **(A) Enforced isolation, per target.** The `forge` record as in gap 2,
+  written only where every harness that runs as that agents' user keeps
+  its commands in a sandbox that hides the agents' files directory.
+  - Qualifies today: Claude Code with its sandbox on and required
+    (`require_sandbox = true`), on a target that offers no opencode and
+    no antigravity. Does not qualify: opencode (no sandbox), antigravity
+    (sandbox never verified), Claude Code without its sandbox; Codex is
+    unchecked.
+  - For: small, built on what exists (the denyRead of `ctx.private`), and
+    fits tsk-5zsfvk6f4kge's record unchanged.
+  - Against: the operator needs a second runner (another agents' user)
+    for opencode or agy next to GitLab work. The token is still readable
+    by the Claude Code process and its file tools are held only by
+    permission rules. A misconfigured target is caught only by the check
+    card 3 adds.
+- **(B) A broker that never leaves the token readable.** The runner keeps
+  the token under its own user and does the GitLab work itself: `maity`
+  asks the supervisor over a per-placement socket to push this branch or
+  make this one REST call, and the supervisor runs it with the token.
+  - Handing the token out "for a short use" is not enough: given to git's
+    credential helper, it sits in a process of the agents' user, which
+    that user's other processes can read. GitLab has no short-lived,
+    narrowed token the runner could mint without a token that may create
+    tokens (`api` and Maintainer), which is wider still. So the broker
+    must make the network calls itself.
+  - For: works for every harness, opencode and agy included. A process of
+    the agents' user can at most *use* the broker as that placement,
+    inside its fixed shapes (pinned repository, no default branch, no
+    force but the lease), and cannot carry the token away.
+  - Against: a new privileged surface in the runner (request parsing,
+    the push from the runner's user out of the agent's clone, the ssh
+    backend's hosts), and only with `agent_user` (in `single` there is no
+    second user to hold it). Several cards, and a contract change.
+- **(C) Not supported.** A harness that meets neither (A) nor (B) gets no
+  GitLab write access: no `forge` record, no GitLab push, no
+  `maity glab` writes. The lead pushes and opens merge requests for it.
+
+**Recommendation (the owner decides): (A) for Claude Code on targets that
+qualify, (C) for opencode, antigravity and the rest for now, and (B) only
+as a later card if GitLab write access for opencode or agy is wanted
+before their own confinement (tsk-nynpvag9zvhh, tsk-zjv2xyhyggnm) lands.**
+The cards below assume this.
 
 **How it relates to separate Linux users (tsk-5zsfvk6f4kge).** With (B) or
 (A), the identity follows the record in the agent's private directory, not
@@ -460,11 +760,13 @@ either way:
   or "allowed to merge" on the target branch for a lead).
 
 On the test bed this is now a concrete choice, not only the preferred one:
-project access tokens are allowed there (section 1). Two points for the
-operator guide (card 7), from GitLab's documentation as the author knows
-it and not yet run on the test bed: creating a project access token needs
-the Maintainer role on the project, and such a token has an expiry date, so
-the operator renews it and replaces the file. `check --online` (P2) is
+project access tokens are allowed there (section 1). Three points for the
+operator guide (card 7), from GitLab's documentation (the page cited
+above) and not yet run on the test bed: creating a project access token
+needs the Maintainer or Owner role on the project; such a token expires
+(at most 365 days ahead by default), so the operator renews it and
+replaces the file; and on an instance with Internal projects it may reach
+those too. `check --online` (P2) is
 where an expiry close ahead would show. The hub's own read token for the
 same project stays a separate token (`read_api` only, section 1): the
 hub's and the runner's tokens are never one.
@@ -503,9 +805,16 @@ hub's and the runner's tokens are never one.
   into maity would be a change for both forges, and a card of its own.
   - For: the same guarantees as `maity gh pr merge`, with one atomic
     server-side guard (`sha`) in place of a separate read.
-  - Against: `squash` depends on the project's squash setting (`never`
-    makes GitLab refuse or ignore it; checked on the test bed). maity then
-    refuses rather than merge without squash.
+  - Against: `squash` depends on the project's squash setting. Whether
+    `never` makes GitLab refuse `squash=true` or ignore it is **not yet
+    checked** (section 3: only project access tokens and the 403 on
+    approval rules are confirmed). So maity does not rely on GitLab's
+    answer: before the merge call it reads the project's `squash_option`
+    (`GET /projects/{id}`) and refuses unless squashing is possible
+    (anything but `never`), and after a 2xx it checks that the merge
+    commit is a squash of the head (one parent on the target). Card 6
+    confirms the field on the test bed and tests that a refused merge
+    leaves the target branch's head unchanged.
 - **(B) As (A), plus a `git merge-tree` check inside `maity glab mr merge`**
   against the fetched target branch.
   - For: one more gate in code.
@@ -541,8 +850,10 @@ hub's and the runner's tokens are never one.
 
 ## 6. Implementation cards (proposed split and order)
 
-Cards 1 and 2 need no owner decision and can start now. Cards 3 to 7
-assume Q1 = A and Q2 = B, and change shape if the owner decides otherwise.
+Cards 1 and 2 need no owner decision and can start now; so can 2b, which
+is the hub's. Cards 3 to 7 assume Q1 = A and Q2 = B with part two's
+recommendation ((A) where a target qualifies, else (C)), card 6 also Q3 = A,
+and they change shape if the owner decides otherwise.
 Each card carries a `Boundary:` paragraph (CONTRIBUTING, "Before the first
 review"), updates `docs/runners.md`, `cli/README.md`, `docs/agents.md`
 where it touches them, and records its decision in `cli/context/runner.md`.
@@ -555,41 +866,78 @@ where it touches them, and records its decision in `cli/context/runner.md`.
      on the `https://` form, and the b1571548 entry.
    - Test bed: clone and record a `g/sub/name` project.
 2. **runner, cli: the forge kind on the runner.**
-   - Scope: `[forges]` in the runner config (gitlab.com built in), a kind
-     line in `pull_requests`, `gh_lead` and `push` (the old form reads as
-     github), `maity gh` refusing `gitlab`, `GLAB_DENIED` in Claude Code,
-     opencode and agy rules, and a `check` warning when the hub's declared
-     kind differs.
+   - Scope: `[forges]` in the runner config (gitlab.com built in); the
+     records as gap 3 has them: GitHub's unchanged, two lines, and
+     `gh_lead` the single line `lead` on every forge; GitLab's
+     `pull_requests` and `push` with the first line `gitlab`, three lines;
+     `maity gh` and `maity git push` refusing `gitlab`, and anything else
+     but those two forms; `GLAB_DENIED` in Claude Code, opencode and agy
+     rules; a glab `allow` rule refused (config.py l.615); `.config/glab-cli`
+     in `HOME_SECRETS`; runner-local `check` warnings only (a host that
+     reads as GitLab by name but is not in `[forges]`; a glab login in the
+     agents' home). No hub call.
+   - Tests: an older maity's checks (`len(lines) != 2`, `LEAD_RECORD`)
+     run against the new runner's GitHub records unchanged, and refuse its
+     GitLab ones.
    - Depends on 1.
+2b. **hub, runner: the hub's forge kind in the placement, and the
+   cross-check.**
+   - Scope: the hub adds the kind from its operator's list
+     (`forge.listed_kind` on `MAITY_FORGE_HOSTS`) to the placement's
+     `workspace` (`placements.py` l.681–686) and to the hello answer's
+     projects (`routes/runner.py` l.288–297), with docs/api.md; the runner
+     warns in `check` and at the start when it differs from `[forges]`.
+     Only a warning: the runner's list decides.
+   - Depends on 2.
 3. **runner: a GitLab credential per host or grant, into the agent's
    `forge` record** (Q2 B).
-   - Scope: config key, file checks (owner, 0600, no link), the record
-     written as the agents' user, Codex left out, doctor checks
-     (credential present; a login readable in the agents' home warned).
+   - Scope: config key, file checks (owner, 0600, no link, no CR, LF or
+     NUL in the token), the record written as the agents' user and
+     **emptied when there is no credential** (which also clears a former
+     start's); the GitLab records, `forge` and the GitLab prompt only for
+     Claude Code with its sandbox on, every other harness left out with
+     the reason (gap 2, "Which harnesses"); doctor checks (credential
+     present; a login readable in the agents' home warned; a GitLab grant
+     with `pull_requests` on a runner offering a harness that gets no
+     GitLab parts warned). The per-target isolation condition of Q2 part
+     two (A): the GitLab parts only where the target offers Claude Code
+     with `require_sandbox = true` and no opencode or antigravity, and
+     `check` says which harness keeps a target from qualifying.
    - Coordinate the record's format with tsk-5zsfvk6f4kge's runner card,
      so that B fills the same record.
    - Depends on 2.
 4. **cli: `maity git push` to a GitLab remote with maity's own credential
    helper.**
-   - Scope: the helper (host-bound, `oauth2` + token over stdout), push and
-     `ls-remote` through it, and the GitLab prompt line for
-     `maity git push`.
+   - Scope: the helper (host-bound, `oauth2` + token over stdout, a token
+     with CR, LF or NUL refused), push and `ls-remote` through it, and the
+     GitLab prompt line for `maity git push` (Claude Code with its sandbox
+     on only; `push_record` stays Claude Code only).
    - Test bed: push to a subgroup project with the new credential.
    - Depends on 3.
 5. **cli: `maity glab mr create/view/list/edit` (own) over GitLab's REST
    API.**
-   - Scope: the transport rules of section 3, the four-field list
+   - Scope: the transport rules of section 3 (system trust store only,
+     ids as positive integers, branches as encoded query parameters), the
+     four-field list
      compatible with `tools/overlap.sh --prs-file`, the GitLab prompt
      (`GITLAB_PROMPT`).
-   - Test bed: MR create, view and list.
+   - Test bed: MR create, view and list, and the full reporting sequence
+     with a test: push, `maity glab mr create`, `maity link add <MR URL>`,
+     `maity report`, which the hub's probe must settle on the reported
+     head (report.py l.172–183 asks only about linked requests).
    - Depends on 3.
 6. **cli: `maity glab` lead commands: merge with the exact head (Q3 A),
    edit, ready, `ci list` / `ci view`.**
    - Scope: the merge-train, draft and `detailed_merge_status` refusals,
-     the footer filter, and the role gate. No read of GitLab's approvals
-     (Q3, P4).
-   - Test bed: merge with an exact head, and a refused merge after a push.
-   - Depends on 5.
+     the squash check before the merge (`squash_option` not `never`), the
+     footer filter, and the role gate as `maity gh`'s: the current
+     membership from `/me`, then the project member view's `role_base`
+     must be `manager` (report.py l.319–364, `ghpr.check_role`); `/me`
+     alone does not say it. No read of GitLab's approvals (Q3, P4).
+   - Test bed: merge with an exact head, a refused merge after a push, and
+     a refused merge (moved head, `squash_option = never`) that leaves the
+     target branch's head unchanged.
+   - Depends on 5, and on Q3 = A.
 7. **docs: the runner lab and the operator guide for a GitLab project.**
    - Scope: `docs/runners-lab.md` rows, step 7 of `docs/runners.md` for
      GitLab (the token file with a project access token, its scopes, role
