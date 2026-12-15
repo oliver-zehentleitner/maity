@@ -102,6 +102,12 @@ def granted(root: Path, dot_git: int | None = None) -> tuple[str, str]:
             "the runner recorded no repository to push to for this placement (a Claude Code"
             " placement with a repository gets one at its start)"
         )
+    # Two lines are GitHub's; three with the first `gitlab` are GitLab's, from the runner's own
+    # `[forges]` list (`ghpr.record_kind`). The login is gh's, so GitLab's is refused here.
+    try:
+        text = ghpr.github_only(text, "maity git push", PUSH)
+    except ghpr.Refused as exc:
+        raise Refused(str(exc)) from None
     if len(text) != 2 or not plain_repository(text[0]):
         raise Refused(f"the runner's record {PUSH} is not one it writes")
     try:

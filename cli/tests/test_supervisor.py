@@ -6788,3 +6788,23 @@ def test_a_bug_reading_the_limit_file_is_not_taken_for_no_exit_code(
     monkeypatch.setattr(limitread, "read", broken)
     with pytest.raises(TypeError, match="a bug"):
         sup._limit_exit_code("plc-0003", target)
+
+
+def test_the_context_takes_the_forge_kind_from_the_runners_own_list(world: Any) -> None:
+    """tsk-hbe2rrx3h2ja: the kind the records carry is `[forges]`'s for the repository's host
+    (gitlab.com built in), never anything the placement says."""
+    sup, _, _, _, _ = world
+    target = sup.targets["local"]
+    place = workspace.locate(target.workspaces, "maity", "agent-3")
+    stub = sup.cfg.harnesses["stub"]
+
+    def kind(repository: str, **extra: Any) -> str:
+        p = placement()
+        p["workspace"] = {**p["workspace"], "repository": repository, **extra}
+        return str(sup._context(p, stub, place, target).forge)
+
+    assert kind("https://github.com/oliver-zehentleitner/maity") == "github"
+    assert kind("https://gitlab.com/g/p") == "gitlab"
+    assert kind("https://gitlab.example.org/g/p", forge="gitlab") == "github"  # not the hub's
+    sup.cfg = replace(sup.cfg, forges=(("gitlab.com", "gitlab"), ("gitlab.example.org", "gitlab")))
+    assert kind("https://gitlab.example.org/g/p") == "gitlab"

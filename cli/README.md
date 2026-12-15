@@ -1146,7 +1146,9 @@ request of the repository, its title too, by number or branch) are the
 lead commands, which also need `lead = true` there and a member whose
 role the hub names `manager` (or a project role built on it).
 [`docs/runners.md`](https://github.com/oliver-zehentleitner/maity/blob/main/docs/runners.md#git-in-an-agents-session)
-has the details.
+has the details. On a repository the runner lists as GitLab (its
+`[forges]`, gitlab.com built in), `maity gh` refuses and says so; maity
+has no GitLab commands yet.
 
 ## Exit codes
 

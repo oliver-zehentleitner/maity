@@ -2937,6 +2937,7 @@ class Supervisor:
             skill=skill,
             skill_source=self._skill_source(p) if skill is not None else None,
             venvs=venvs,
+            forge=config.forge_of(self.cfg.forges, p["workspace"].get("repository") or ""),
         )
 
     def _skill_source(self, p: dict[str, Any]) -> Path | None:

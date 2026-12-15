@@ -455,7 +455,8 @@ def test_the_claude_code_rules_are_exactly_the_expected_list(tmp_path: Path) -> 
         f"Edit(/{ws}/.git/objects/info/alternates)",
         f"Edit(/{ws}/.git/maity/**)", f"Read(/{ws}/.git/maity/**)",
         *(f"Bash(git {rule})" for rule in _GIT_DENIES),
-        "Bash(gh)", "Bash(gh *)", *(f"Bash({rule})" for rule in RUNNER_RULES),
+        "Bash(gh)", "Bash(gh *)", "Bash(glab)", "Bash(glab *)",
+        *(f"Bash({rule})" for rule in RUNNER_RULES),
         *(f"Bash(git -C {ws} {rule})" for rule in _GIT_DENIES),
         "EnterWorktree",
     ]  # fmt: skip
@@ -1522,7 +1523,8 @@ def test_opencode_launch(tmp_path: Path) -> None:
     assert rules["bash"]["*"] == "deny" and rules["bash"]["make test *"] == "allow"
     assert "git *" not in rules["bash"] and rules["bash"]["git commit *"] == "allow"
     denied = (*adapters.GIT_DENIED, *adapters.GIT_WORKTREE_DENIED, *adapters.GH_DENIED,
-              *adapters.MAITY_RUNNER_DENIED)  # fmt: skip
+              *adapters.GLAB_DENIED, *adapters.MAITY_RUNNER_DENIED)  # fmt: skip
+    assert {"glab", "glab *"} <= set(denied)
     maity = [f"maity *{char}*" for char in adapters.MAITY_NOT_PLAIN]
     # Denies last: the last match wins. `maity` only as one plain call, as for Claude Code.
     assert list(rules["bash"])[-len(maity) - len(denied) :] == [*denied, *maity]
@@ -2730,3 +2732,80 @@ def test_without_a_scratch_nothing_names_one(tmp_path: Path) -> None:
     assert "MAITY_SCRATCH" not in launched.env and "TMPDIR" not in launched.env
     assert not {"MAITY_RUN_SLOTS_DIR", "MAITY_PG_DIR", "MAITY_PG_PASSWORD",
                 "MAITY_RUN_NAME"} & set(launched.env)  # fmt: skip
+
+
+# The forge kind on the runner (tsk-hbe2rrx3h2ja): the runner's `[forges]` kind is the first line
+# of each record for maity, and a GitLab repository gets a prompt that names no command maity
+# does not have.
+
+GITLAB_REPOSITORY = "https://gitlab.example.org/g/sub/p"
+
+
+def test_a_gitlab_placement_records_the_gitlab_kind_and_gets_the_gitlab_prompt(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    gh = fake_gh(tmp_path, monkeypatch)
+    monkeypatch.setenv("PATH", str(Path(gh).parent))
+    placed = {**PLACEMENT, "workspace": {"repository": GITLAB_REPOSITORY}}
+    ctx = context(tmp_path, sandbox=True, grant=LEAD, placement=placed, forge=ghpr.GITLAB)
+    (ctx.clone / ".git").mkdir(parents=True)
+    launch = adapters.launch(ctx)
+    records = ctx.agent_dir / "git"
+    expected = f"gitlab\ngitlab.example.org/g/sub/p\n{Path(gh).parent}\n"
+    assert (records / ghpr.PULL_REQUESTS).read_text() == expected
+    assert (records / ghpr.LEAD).read_text() == "lead\n"  # no kind: pull_requests says it
+    assert launch.argv[-1] == adapters.START_PROMPT + SANDBOXED + adapters.GITLAB_PROMPT
+    assert "maity gh pr" not in launch.argv[-1] and "maity glab" not in launch.argv[-1]
+    assert "neither `gh` nor `glab` runs here" in adapters.GITLAB_PROMPT
+    assert "go through your lead" in adapters.GITLAB_PROMPT
+    # A GitHub repository's records stay exactly as before the forge kind.
+    github = dataclasses.replace(ctx, forge=ghpr.GITHUB)
+    assert (
+        adapters.pull_requests_record(github) == f"gitlab.example.org/g/sub/p\n{Path(gh).parent}\n"
+    )
+
+
+def test_a_github_placement_keeps_the_pull_request_prompt(tmp_path: Path) -> None:
+    placed = {**PLACEMENT, "workspace": {"repository": REPOSITORY}}
+    ctx = context(tmp_path, grant=PULLS, placement=placed)
+    assert ctx.forge == ghpr.GITHUB
+    assert adapters.PULL_REQUEST_PROMPT in adapters._sandbox_prompt(ctx)
+    assert adapters.GITLAB_PROMPT not in adapters._sandbox_prompt(ctx)
+    plain = context(tmp_path / "p", placement=placed, forge=ghpr.GITLAB)  # no pull requests
+    assert adapters.GITLAB_PROMPT not in adapters._sandbox_prompt(plain)
+
+
+def test_glab_is_denied_as_gh_in_each_harness_with_rules(tmp_path: Path) -> None:
+    """Claude Code, opencode and agy deny glab whatever the repository's forge: one agent can
+    have repositories on several forges. Codex has no command rules (codex_left_out)."""
+    for forge in (ghpr.GITHUB, ghpr.GITLAB):
+        where = tmp_path / forge
+        deny = adapters.claude_settings(context(where / "c", forge=forge))["permissions"]["deny"]
+        assert {"Bash(glab)", "Bash(glab *)", "Bash(gh)", "Bash(gh *)"} <= set(deny)
+        o_ctx = context(where / "o", "opencode", grant=PULLS, forge=forge)
+        bash = adapters.opencode_config(o_ctx)["permission"]["bash"]
+        assert bash["glab"] == "deny" and bash["glab *"] == "deny"
+        a_ctx = context(where / "a", "antigravity", forge=forge, folder=where / "a" / "ws")
+        agy = adapters.antigravity_settings(a_ctx)
+        assert "command(glab)" in agy["permissions"]["deny"]
+
+
+def test_a_glab_allow_in_a_grant_never_outranks_the_deny(tmp_path: Path) -> None:
+    """A grant's `allow` for glab is set aside by the configuration (config.FORGE_CLIS); were
+    one to reach opencode's rules, the deny still comes after it, and the last match wins."""
+    grant = config.RepositoryGrant(allow=("glab mr list",))
+    bash = adapters.opencode_config(context(tmp_path, "opencode", grant=grant))["permission"][
+        "bash"
+    ]
+    rules = list(bash)
+    assert rules.index("glab *") > rules.index("glab mr list *")
+    assert bash["glab *"] == "deny"
+
+
+def test_glabs_login_directory_is_hidden_from_every_sandbox_and_ghs_is_not(tmp_path: Path) -> None:
+    """glab's configuration holds a login that, on GitLab, reaches the API on the git host the
+    sandbox lets a session reach; no push in the sandbox needs it, unlike gh's (private.py)."""
+    home = tmp_path / "home"
+    found = supervisor.private_paths(tmp_path / "st", home, tmp_path / "ws" / "agent-3")
+    assert home / ".config" / "glab-cli" in found
+    assert home / ".config" / "gh" not in found

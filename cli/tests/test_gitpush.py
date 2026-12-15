@@ -9,6 +9,7 @@ hands every other command to the real git.
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import os
 import shlex
@@ -547,3 +548,56 @@ def test_a_former_push_record_is_cleared_at_the_next_start(tmp_path: Path) -> No
     (ctx.agent_dir / "git" / gitpush.PUSH).write_text("github.com/o/other\n/bin\n")
     adapters.launch(ctx)
     assert (ctx.agent_dir / "git" / gitpush.PUSH).read_text() == ""
+
+
+# The forge kind (tsk-hbe2rrx3h2ja): a GitHub push record is the two lines it always was; a
+# GitLab one has a first line `gitlab`; anything else is not one the runner writes.
+
+
+def test_a_github_push_record_is_the_two_lines_it_always_was(
+    placed: dict[str, Any], capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert placed["record"].read_text() == f"{REPOSITORY}\n{Path(placed['gh']).parent}\n"
+    assert cli.main(["git", "push"]) == 0
+    (push,) = calls(placed, "push")
+    assert URL in push["argv"]
+    assert f"pushed {BRANCH} to {REPOSITORY}" in capsys.readouterr().out
+
+
+def test_a_push_record_of_kind_gitlab_is_refused_before_git_runs(
+    placed: dict[str, Any], capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The login `maity git push` uses is gh's; a repository the runner lists as GitLab's is
+    refused in words, not tried with gh's credential helper."""
+    placed["record"].write_text(f"gitlab\ngitlab.com/g/p\n{Path(placed['gh']).parent}\n")
+    err = refused(["git", "push"], capsys)
+    assert "maity git push works on GitHub only" in err
+    assert "(gitlab.com/g/p) as gitlab" in err
+    assert calls(placed, "push") == [] and calls(placed, "ls-remote") == []
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        f"github\n{REPOSITORY}\n/bin\n",  # `github` is never a first line
+        "github\n",
+        "gitlab\n",
+        "gitlab\ngitlab.com/g/p\n",
+        "bitbucket\ngithub.com/o/n\n/bin\n",
+    ],
+)
+def test_any_other_push_record_is_not_one_the_runner_writes(
+    placed: dict[str, Any], content: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    placed["record"].write_text(content)
+    err = refused(["git", "push"], capsys)
+    assert f"the runner's record {gitpush.PUSH} is not one it writes" in err
+    assert calls(placed, "push") == []
+
+
+def test_the_runner_records_a_gitlab_repository_with_the_gitlab_line(tmp_path: Path) -> None:
+    ctx = context(tmp_path, "claude-code", "https://gitlab.com/g/p")
+    # Without `[forges]`' word in the context (Context.forge), GitHub's two-line form.
+    assert adapters.push_record(ctx).splitlines()[0] == "gitlab.com/g/p"
+    ctx = dataclasses.replace(ctx, forge=ghpr.GITLAB)
+    assert adapters.push_record(ctx).splitlines()[:2] == ["gitlab", "gitlab.com/g/p"]

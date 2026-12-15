@@ -95,7 +95,14 @@ LEAD = "gh_lead"
 LEAD_COMMANDS = frozenset({("pr", "merge"), ("pr", "edit"), ("pr", "ready"),
                            ("run", "list"), ("run", "view")})  # fmt: skip
 LEAD_ROLE = "manager"
-# The LEAD record's bytes as the runner's text write leaves them on this system.
+# The forge kinds, from the runner's own `[forges]` list, never the hub's word
+# (cli/context/runner.md). Only GITLAB is ever written: as the first line of a GitLab
+# repository's PULL_REQUESTS and `gitpush.PUSH` records, three lines then. A GitHub record has
+# no kind line and stays the two lines every maity reads; `github` is never a first line.
+GITHUB = "github"
+GITLAB = "gitlab"
+# The LEAD record's bytes as the runner's text write leaves them on this system, on every
+# forge: it carries no kind, since PULL_REQUESTS, read before it, already says the forge.
 LEAD_RECORD = ("lead" + os.linesep).encode("ascii")
 SHA = re.compile(r"[0-9a-f]{40}")  # a full commit id: a merge names exactly the head it read
 NUMBER = re.compile(r"[1-9][0-9]{0,9}")  # a pull request of this repository
@@ -277,6 +284,32 @@ def lead_or_why(
     return None
 
 
+def record_kind(lines: list[str]) -> tuple[str, list[str]]:
+    """The forge kind of a runner's PULL_REQUESTS or PUSH record and its lines after the kind
+    line: three lines with the first exactly GITLAB are GitLab's; every other record is GitHub's
+    with every line, for the caller's two-line check to take (a GitHub record, today's and an
+    older runner's alike) or refuse as "not one it writes" (anything else, a first line
+    `github` included)."""
+    if len(lines) == 3 and lines[0] == GITLAB:
+        return GITLAB, lines[1:]
+    return GITHUB, lines
+
+
+def github_only(lines: list[str], command: str, record: str) -> list[str]:
+    """A record's lines after its kind line (`record_kind`); Refused, naming the forge, when the
+    runner recorded the clone's repository as another forge's than GitHub's: `command` takes gh's
+    login and speaks gh's API, which a GitLab project has neither of."""
+    kind, rest = record_kind(lines)
+    if kind == GITHUB:
+        return rest
+    where = f" ({rest[0]})" if rest and REPOSITORY.fullmatch(rest[0]) else ""
+    raise Refused(
+        f"{command} works on GitHub only; the runner records this clone's repository{where} as "
+        f"{kind} (its {record} record): maity has no {kind} commands yet, and neither gh nor "
+        "glab runs here"
+    )
+
+
 def _record(root: Path, dot_git: int | None) -> bytes:
     """The runner's pull-request record (`clonecheck.runner_record`): in the runner's
     directory for the agent, never a file in the clone, which the agent can write."""
@@ -298,6 +331,7 @@ def granted(root: Path, dot_git: int | None = None) -> tuple[str, str]:
             "this clone's repository grants no pull requests: the runner's operator sets "
             "pull_requests = true in its repositories table"
         )
+    lines = github_only(lines, "maity gh", PULL_REQUESTS)
     if len(lines) != 2 or not REPOSITORY.fullmatch(lines[0]):
         raise Refused(f"the runner's record {PULL_REQUESTS} is not one it writes")
     owner_name(lines[0])

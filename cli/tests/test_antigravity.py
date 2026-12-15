@@ -192,7 +192,8 @@ def test_the_settings_profile(tmp_path: Path) -> None:
                 *(f"{tool}({path})" for path in hidden for tool in ("read_file", "write_file")),
                 *(f"write_file({git_dir / name})" for name in adapters.GIT_PROTECTED),
                 "command(git -c)", "command(git --config-env)", "command(git --exec-path)",
-                "command(gh)", "command(maity runner)",  # S201/S202: not from an agent's shell
+                "command(gh)", "command(glab)",  # the forges' tools, denied alike
+                "command(maity runner)",  # S201/S202: not from an agent's shell
                 "command(maity-runner)",  # the same commands, since the runner's own package
                 # and its module, by name and through python (A2981)
                 "command(maity_runner)", "command(python -m maity_runner)",

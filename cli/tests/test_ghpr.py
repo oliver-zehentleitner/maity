@@ -2899,3 +2899,111 @@ def test_the_lead_s_edit_is_unchanged(lead: dict[str, Any]) -> None:
     assert call is not None and call["argv"] == edit_patch("2045")
     assert json.loads(call["stdin"]) == {"title": "t", "body": "Text.\n"}
     assert merge_reads(lead) == [] and ROLE_READS == ["read"]
+
+
+# The forge kind (tsk-hbe2rrx3h2ja, docs/design/gitlab-agent-side.md gap 3): a GitHub record is
+# the two lines it always was; a GitLab one has a first line `gitlab`, three lines; anything else
+# is "not one it writes", a first line `github` included. `gh_lead` stays `lead` on every forge.
+
+
+def test_a_github_pull_requests_record_is_the_two_lines_it_always_was(
+    placed: dict[str, Any],
+) -> None:
+    gh = Path(placed["gh"])
+    assert placed["record"].read_text() == f"{REPOSITORY}\n{gh.parent}\n"
+    repository, found = ghpr.granted(placed["clone"])
+    # On Windows gh is found by its PATHEXT suffix as listed there (`gh.EXE`), so the name is
+    # compared as the system compares file names.
+    assert repository == REPOSITORY
+    assert os.path.normcase(Path(found).name) == os.path.normcase(gh.name)
+
+
+def test_a_pull_requests_record_of_kind_gitlab_is_refused_before_gh_runs(
+    placed: dict[str, Any], capsys: pytest.CaptureFixture[str]
+) -> None:
+    placed["record"].write_text(f"gitlab\ngitlab.com/g/p\n{Path(placed['gh']).parent}\n")
+    err = refused(["gh", "pr", "list"], capsys)
+    assert "maity gh works on GitHub only" in err
+    assert "(gitlab.com/g/p) as gitlab" in err and "maity has no gitlab commands yet" in err
+    assert ran(placed) is None
+
+
+def test_a_gitlab_record_with_an_empty_path_line_is_gitlab_s_too(
+    placed: dict[str, Any], capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The PATH line may be empty in the GitLab form; it is still three lines."""
+    placed["record"].write_text("gitlab\ngitlab.com/g/p\n\n")
+    err = refused(["gh", "pr", "list"], capsys)
+    assert "maity gh works on GitHub only" in err and ran(placed) is None
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        f"github\n{REPOSITORY}\n/bin\n",  # `github` is never a first line
+        "github\n",
+        "gitlab\n",
+        "gitlab\ngitlab.com/g/p\n",  # two lines: GitHub's form, and no repository first
+        "gitlab\ngitlab.com/g/p\n/bin\nmore\n",
+        "GitLab\ngitlab.com/g/p\n/bin\n",  # exactly `gitlab`
+        " gitlab\ngitlab.com/g/p\n/bin\n",
+        "bitbucket\nbitbucket.org/o/n\n/bin\n",
+    ],
+)
+def test_any_other_record_is_not_one_the_runner_writes(
+    placed: dict[str, Any], content: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    placed["record"].write_text(content)
+    err = refused(["gh", "pr", "list"], capsys)
+    assert f"the runner's record {ghpr.PULL_REQUESTS} is not one it writes" in err
+    assert ran(placed) is None
+
+
+def test_the_kind_is_gitlab_only_for_three_lines_with_the_first_exactly_gitlab() -> None:
+    assert ghpr.record_kind([REPOSITORY, "/bin"]) == (ghpr.GITHUB, [REPOSITORY, "/bin"])
+    assert ghpr.record_kind(["gitlab", "g.com/g/p", ""]) == (ghpr.GITLAB, ["g.com/g/p", ""])
+    assert ghpr.record_kind(["github", REPOSITORY, "/bin"])[0] == ghpr.GITHUB  # then refused
+    assert ghpr.record_kind(["gitlab", "x"]) == (ghpr.GITHUB, ["gitlab", "x"])
+    assert ghpr.record_kind([]) == (ghpr.GITHUB, [])
+
+
+def _older_maity_takes(record: str, lead: bytes | None = None) -> bool:
+    """main's checks before the forge kind, verbatim (ghpr.granted and lead_granted at
+    61163c42): exactly two lines, the first a repository; the lead record exactly LEAD_RECORD."""
+    lines = record.splitlines()
+    if len(lines) != 2 or not ghpr.REPOSITORY.fullmatch(lines[0]):
+        return False
+    return lead is None or lead == ("lead" + os.linesep).encode("ascii")
+
+
+def test_an_older_maity_takes_the_new_runners_github_records_and_refuses_its_gitlab_ones(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from maity_runner import adapters, config
+
+    # An absolute directory on every system: the runner records only PATH's absolute entries
+    # (proc.search_path), and `/usr/bin` has no drive, so is none on Windows from Python 3.13.
+    bin_dir = str(tmp_path / "bin")
+    monkeypatch.setenv("PATH", bin_dir)
+    harness = config.Harness("claude-code", ("interactive",), "interactive", ("opus",))
+    lead = config.RepositoryGrant(pull_requests=True, lead=True)
+
+    def records(repository: str, forge: str) -> tuple[str, str, str]:
+        ctx = adapters.Context(
+            placement={"id": "plc-0003", "workspace": {"repository": repository}},
+            harness=harness, binary="/usr/bin/claude", clone=tmp_path / "c",
+            agent_dir=tmp_path / "a", grant=lead, restart=config.Restart(), forge=forge,
+        )  # fmt: skip
+        return (adapters.pull_requests_record(ctx), adapters.push_record(ctx),
+                adapters.lead_record(ctx))  # fmt: skip
+
+    pulls, push, lead_text = records(f"https://{REPOSITORY}.git", ghpr.GITHUB)
+    assert pulls == push == f"{REPOSITORY}\n{bin_dir}\n"  # byte for byte as before
+    assert lead_text == "lead\n"
+    assert _older_maity_takes(pulls) and _older_maity_takes(push)
+    lead_bytes = lead_text.replace("\n", os.linesep).encode("ascii")  # the runner's text write
+    assert _older_maity_takes(pulls, lead_bytes)
+    pulls, push, lead_text = records("https://gitlab.com/g/p", ghpr.GITLAB)
+    assert pulls == push == f"gitlab\ngitlab.com/g/p\n{bin_dir}\n"
+    assert lead_text == "lead\n"
+    assert not _older_maity_takes(pulls) and not _older_maity_takes(push)

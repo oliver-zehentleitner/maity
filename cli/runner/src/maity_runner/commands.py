@@ -17,7 +17,7 @@ from importlib import resources
 from pathlib import Path
 from typing import Any
 
-from maity import hub, proc, state, textsafe
+from maity import ghpr, hub, proc, repourl, state, textsafe
 from maity.redact import safe_url
 from maity.runner import worktree
 
@@ -248,6 +248,11 @@ DEFAULTS = (
         f"{config.DEFAULT_GIT_NAME} <{config.DEFAULT_GIT_EMAIL}> "
         "(author and committer of every agent's commits)",
     ),
+    (
+        "forges",
+        'gitlab.com = "gitlab" built in; "<host>" = "gitlab" adds one (a host no entry lists '
+        "is GitHub's)",
+    ),
 )
 
 EXPLAIN = (
@@ -298,10 +303,21 @@ def _check_repositories(report: Report, cfg: config.Config) -> None:
     for name, grant in cfg.repositories.items():
         if grant.refused:
             listed = ", ".join(repr(rule) for rule in grant.refused)
+            # The remedy by the host's forge (config.forge_of, the runner's own `[forges]`):
+            # maity has no GitLab commands yet, so a GitLab grant is pointed at none.
+            if config.forge_of(cfg.forges, name) == ghpr.GITLAB:
+                remedy = (
+                    "remove it; merge requests and pushes on this GitLab repository go through "
+                    "the lead (maity has no GitLab commands yet)"
+                )
+            else:
+                remedy = (
+                    "remove it and set pull_requests = true to let agents open pull requests "
+                    "with `maity gh pr create`"
+                )
             report.warn(
-                f"repositories.{name}: allow {listed} is not applied: no session runs gh; "
-                "remove it and set pull_requests = true to let agents open pull requests "
-                "with `maity gh pr create`"
+                f"repositories.{name}: allow {listed} is not applied: no session runs gh or "
+                f"glab; {remedy}"
             )
         if "antigravity" in cfg.harnesses:
             # agy reads the command past a leading assignment/wrapper; no command grant is
@@ -327,6 +343,36 @@ def _check_repositories(report: Report, cfg: config.Config) -> None:
                 f"repositories.{name}: network api.github.com is not needed for pull requests "
                 "(`maity gh` runs outside the sandbox) and lets repository code reach the API"
             )
+
+
+def _hub_kind_by_name(host: str) -> str | None:
+    """The kind the hub gives a repository's host by its name alone when nothing else names it
+    (hub/src/maity_hub/forge.py `kind_of`, §6.1): `gitlab` for a leftmost label `gitlab`, else
+    None here. Only a hint for `check`: never what the runner records (config.forge_of)."""
+    return ghpr.GITLAB if host.split(".", 1)[0] == "gitlab" else None
+
+
+def _check_forges(report: Report, cfg: config.Config) -> None:
+    """The forge each repository entry's host is by this runner's `[forges]` (config.forge_of),
+    against the kind the hub gives that host by its name: a host the hub takes for GitLab and
+    this runner does not list is recorded as GitHub's, so `maity gh` and `maity git push` try
+    gh there. Said as a warning; the runner's list decides, and nothing is sent or changed
+    (cli/context/runner.md)."""
+    hosts: dict[str, str] = {}
+    for entry in (*cfg.limits.repositories, *cfg.repositories):
+        repo = repourl.parse(entry)
+        if repo is not None:
+            hosts.setdefault(repo.host, entry)
+    for host, entry in sorted(hosts.items()):
+        kind = config.forge_of(cfg.forges, entry)
+        if kind == ghpr.GITHUB and _hub_kind_by_name(host) == ghpr.GITLAB:
+            report.warn(
+                f"repositories: {host} is GitLab by its name as the hub reads it, but [forges] "
+                f"does not list it, so this runner records it as GitHub's; add "
+                f'"{host}" = "gitlab" to [forges] if it is GitLab'
+            )
+        elif kind == ghpr.GITLAB:
+            report.ok(f"repositories on {host} are recorded as GitLab's ([forges])")
 
 
 def _check_git(report: Report, cfg: config.Config) -> None:
@@ -441,6 +487,8 @@ def _check_grant_programs(report: Report, cfg: config.Config, agent_path: str) -
     backend; tsk-2k0jcaxfd0ja, a fresh host): a granted command whose program is not on
     agent_path, gh missing for `pull_requests = true`, and gh without a login stored where
     `maity gh` finds it (only HOME reaches gh: `~/.config/gh/hosts.yml` of the agents' user).
+    The gh checks are for a grant on a GitHub host only (`config.forge_of`, the runner's own
+    `[forges]`): `maity gh` refuses a GitLab repository, so gh is no part of it there.
     Warnings: the grant is not wrong, the host is not ready for it."""
     local = cfg.local
     if local is None:
@@ -465,7 +513,7 @@ def _check_grant_programs(report: Report, cfg: config.Config, agent_path: str) -
                     f"repositories.{name}: allow {rule!r}: `{program}` is not on agent_path "
                     f"({agent_path}) for {who}; install it, or the command fails in every session"
                 )
-        if not grant.pull_requests:
+        if not grant.pull_requests or config.forge_of(cfg.forges, name) != ghpr.GITHUB:
             continue
         if proc.program("gh") is None:
             # `maity gh` looks gh up on the runner's PATH at each call (ghpr.find_gh): once
@@ -492,6 +540,34 @@ def _check_grant_programs(report: Report, cfg: config.Config, agent_path: str) -
                 "gh auth setup-git (an agent's git push uses that login too: without it, "
                 '"could not read Username")'
             )
+
+
+# glab's login file under a home (glab's default config directory, `~/.config/glab-cli`).
+GLAB_LOGIN = Path(".config") / "glab-cli" / "config.yml"
+
+
+def _check_glab_login(report: Report, local: config.Local) -> None:
+    """A glab login in the agents' home (GLAB_LOGIN): every sandbox the runner sets up hides it
+    (private.HOME_SECRETS), but a session without one (opencode, a harness started unsandboxed)
+    reads it as the agents' user, and on GitLab the API is on the host git reaches, so that
+    login is an API credential in repository code's hands (cli/context/runner.md). No session
+    runs glab and maity does not use it, so it is warned about on every runner, whatever its
+    repositories. A file check only; nothing is read from it."""
+    as_user = local.as_user()
+    if not _reaches(as_user):
+        return  # the sudo error is said by _check_agent_user
+    agents_home = config.home_of(as_user.user) if as_user.user else Path(os.path.expanduser("~"))
+    login = agents_home / GLAB_LOGIN
+    seen = _seen(as_user, login, "-e")
+    if seen is None:
+        report.warn(f"glab's login {login} not checked: it cannot be looked at from this user")
+    elif seen:
+        report.warn(
+            f"{login} holds a glab login: the runner hides it from a session's sandbox, but a "
+            "session without one can read it, and on GitLab the API is on the same host as "
+            "git, so repository code could use it: remove it (no session runs glab, and maity "
+            "does not use it)"
+        )
 
 
 def _check_session_shell(report: Report, as_user: AsUser, where: str = "") -> None:
@@ -1501,6 +1577,7 @@ def cmd_check(args: argparse.Namespace) -> int:
     _check_config_file(report, path)
     _check_state(report, cfg)
     _check_repositories(report, cfg)
+    _check_forges(report, cfg)
     _check_git(report, cfg)
     _check_skills(report, cfg)
     if cfg.ssh is not None:
@@ -1515,6 +1592,7 @@ def cmd_check(args: argparse.Namespace) -> int:
         else:
             report.ok("maity found on agent_path")
         _check_grant_programs(report, cfg, agent_path)
+        _check_glab_login(report, cfg.local)
         binaries = {}
         as_user = cfg.local.as_user()
         for harness in cfg.harnesses.values():

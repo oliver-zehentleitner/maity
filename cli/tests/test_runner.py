@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import argparse
 import dataclasses
 import json
 import os
@@ -2934,3 +2935,188 @@ def test_check_names_a_hand_installed_keep_the_why_skill_and_refuses_nothing(
     commands._check_user_skill(report, RUNNER)
     [(level, text)] = report.lines
     assert level == "warn" and "keep-the-why:keep-the-why" in text and not report.failed
+
+
+# --- the forge kind on the runner, `[forges]` (tsk-hbe2rrx3h2ja) -------------------------------
+
+
+def test_forges_default_to_gitlab_com_and_every_other_host_is_github() -> None:
+    cfg = parse(minimal())
+    assert cfg.forges == (("gitlab.com", "gitlab"),)
+    assert config.forge_of(cfg.forges, "https://gitlab.com/g/p.git") == "gitlab"
+    assert config.forge_of(cfg.forges, "git@gitlab.com:g/p") == "gitlab"
+    assert config.forge_of(cfg.forges, "github.com/o/n") == "github"
+    # Only the runner's list: a host that is GitLab by its name alone is not taken for it.
+    assert config.forge_of(cfg.forges, "https://gitlab.example.org/g/p") == "github"
+    assert config.forge_of(cfg.forges, "") == "github"
+
+
+def test_a_listed_host_is_gitlab_with_or_without_a_port() -> None:
+    forges = '\n[forges]\n"gitlab.example.org" = "gitlab"\n"gitlab.com" = "gitlab"\n'
+    cfg = parse(minimal(forges=forges))
+    assert cfg.forges == (("gitlab.com", "gitlab"), ("gitlab.example.org", "gitlab"))
+    for spelling in ("https://gitlab.example.org/g/sub/p", "gitlab.example.org:2222/g/p",
+                     "ssh://git@GitLab.Example.org/g/p.git"):  # fmt: skip
+        assert config.forge_of(cfg.forges, spelling) == "gitlab", spelling
+    assert config.forge_of(cfg.forges, "https://example.org/g/p") == "github"
+
+
+@pytest.mark.parametrize(
+    ("entry", "said"),
+    [
+        ('"gitlab.example.org" = "github"', "forges.gitlab.example.org: one of gitlab"),
+        ('"gitlab.example.org" = "gitea"', "forges.gitlab.example.org: one of gitlab"),
+        ('"gitlab.example.org" = "GitLab"', "forges.gitlab.example.org: one of gitlab"),
+        ('"gitlab.example.org" = true', "forges.gitlab.example.org: expected a string"),
+        ('"gitlab.com" = "github"', "forges.gitlab.com: one of gitlab"),
+        ('"github.com" = "gitlab"', "github.com is GitHub's and is never listed"),
+        ('"GitLab.example.org" = "gitlab"', "not a host name in lower case"),
+        ('"gitlab.example.org:8443" = "gitlab"', "not a host name in lower case"),
+        ('"gitlab.example.org/g" = "gitlab"', "not a host name in lower case"),
+        ('"localhost" = "gitlab"', "not a host name in lower case"),
+        ('"10.0.0.1" = "gitlab"', "not a host name in lower case"),
+    ],
+)
+def test_a_forges_entry_of_another_kind_or_host_is_refused(entry: str, said: str) -> None:
+    found = problems(minimal(forges=f"\n[forges]\n{entry}\n"))
+    assert any(said in problem for problem in found), found
+
+
+def test_a_glab_rule_in_a_grant_is_set_aside_as_a_gh_rule_is() -> None:
+    grant = (
+        '\n[repositories."gitlab.com/g/p"]\n'
+        'allow = ["make test", "glab mr create *", "/usr/bin/glab api"]\n'
+    )
+    found = parse(minimal(grant=grant)).repositories["gitlab.com/g/p"]
+    assert found.allow == ("make test",)
+    assert found.refused == ("glab mr create *", "/usr/bin/glab api")
+    report = commands.Report()
+    commands._check_repositories(report, parse(minimal(grant=grant)))
+    (said,) = [text for level, text in report.lines if level == "warn"]
+    assert "'glab mr create *', '/usr/bin/glab api' is not applied" in said
+    assert "no session runs gh or glab" in said
+
+
+def test_runner_check_warns_about_a_gitlab_host_by_name_the_forges_list_misses() -> None:
+    """The kind the hub gives a host by its name against this runner's own list: a host the hub
+    takes for GitLab and the runner records as GitHub's is warned about, never an error."""
+    text = minimal().replace(
+        'repositories = ["github.com/oliver-zehentleitner/maity"]',
+        'repositories = ["github.com/o/n", "https://gitlab.example.org/g/p", "gitlab.com/g/*",'
+        ' "git.example.org/g/p"]',
+    )
+    report = commands.Report()
+    commands._check_forges(report, parse(text))
+    assert not report.failed
+    warned = [text for level, text in report.lines if level == "warn"]
+    assert len(warned) == 1, warned
+    assert "gitlab.example.org is GitLab by its name" in warned[0]
+    assert '"gitlab.example.org" = "gitlab"' in warned[0]
+    oks = [text for level, text in report.lines if level == "ok"]
+    assert oks == ["repositories on gitlab.com are recorded as GitLab's ([forges])"]
+    listed = text + '\n[forges]\n"gitlab.example.org" = "gitlab"\n'
+    report = commands.Report()
+    commands._check_forges(report, parse(listed))
+    assert [level for level, _ in report.lines] == ["ok", "ok"]
+
+
+def test_runner_check_runs_the_forge_check(
+    home: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    checked: list[str] = []
+    monkeypatch.setattr(commands, "_check_forges", lambda r, c: checked.append("forges"))
+    monkeypatch.setattr(commands, "_check_glab_login", lambda r, local: checked.append("glab"))
+    path = home / "runner.toml"
+    path.write_text(MINIMAL.format(url="https://hub.example", state_dir=home / "state"))
+    commands.cmd_check(
+        argparse.Namespace(config=str(path), explain=False, offline=True, target=None)
+    )
+    assert checked == ["forges", "glab"]
+
+
+def test_runner_check_warns_about_a_glab_login_in_the_agents_home(
+    home: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    cfg = parse(minimal())
+    assert cfg.local is not None
+    report = commands.Report()
+    commands._check_glab_login(report, cfg.local)
+    assert report.lines == []
+    login = home / ".config" / "glab-cli" / "config.yml"
+    login.parent.mkdir(parents=True)
+    login.write_text("hosts:\n")
+    commands._check_glab_login(report, cfg.local)
+    (said,) = [text for level, text in report.lines if level == "warn"]
+    assert said.startswith(f"{login} holds a glab login: the runner hides it from a session's")
+    assert "a session without one can read it" in said and "the same host as git" in said
+    assert not report.failed
+
+
+def test_check_explain_names_the_forges_default() -> None:
+    assert 'gitlab.com = "gitlab" built in' in commands.explain()
+
+
+@pytest.mark.parametrize("gh_found", [None, "/usr/bin/gh"])
+def test_check_asks_gh_and_its_login_only_of_a_grant_on_a_github_host(
+    home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, gh_found: str | None
+) -> None:
+    """Review of #2721: `maity gh` refuses a GitLab repository, so a GitLab grant with
+    `pull_requests = true` gets no gh install or login warning; which host is GitLab is the
+    runner's own `[forges]` (gitlab.com built in). A GitHub grant keeps today's warnings."""
+    from maity import proc
+
+    monkeypatch.setattr(proc, "program", lambda name: gh_found)
+    raw = {
+        "hub": {"url": "https://hub.example"},
+        "limits": {
+            "projects": ["ow/pr"],
+            "repositories": ["github.com/ow/pr", "gitlab.com/g/p", "git.example.org/g/*"],
+        },
+        "harness": {"stub": {}},
+        "forges": {"git.example.org": "gitlab"},
+        "repositories": {
+            "github.com/ow/pr": {"pull_requests": True},
+            "gitlab.com/g/p": {"pull_requests": True, "lead": True},
+            "git.example.org/g/q": {"pull_requests": True},
+        },
+    }
+    cfg = config.parse(raw, tmp_path / "runner.toml")
+    report = commands.Report()
+    commands._check_grant_programs(report, cfg, str(tmp_path))
+    said = [text for level, text in report.lines if level == "warn"]
+    assert len(said) == 1, said
+    assert said[0].startswith("repositories.github.com/ow/pr: pull_requests = true, but gh ")
+    expected = "is not on the runner's PATH" if gh_found is None else "has no login for"
+    assert expected in said[0]
+
+
+def test_a_refused_gh_or_glab_rule_names_the_remedy_of_the_hosts_forge() -> None:
+    """Review of #2721: the remedy follows the runner's own forge decision (`[forges]`,
+    gitlab.com built in). A GitHub grant keeps the `maity gh pr create` hint; a GitLab grant is
+    pointed at no command maity does not have. The other grant checks stay as they were."""
+    grants = (
+        '\n[repositories."github.com/o/n"]\nallow = ["make test", "glab mr list"]\n'
+        '\n[repositories."gitlab.com/g/p"]\nallow = ["make test", "glab mr list", "gh pr list"]\n'
+        '\n[repositories."git.example.org/g/q"]\nallow = ["/usr/bin/glab api"]\n'
+        "pull_requests = true\nlead = true\n"
+        '\n[forges]\n"git.example.org" = "gitlab"\n'
+    )
+    cfg = parse(minimal(grant=grants))
+    assert cfg.repositories["gitlab.com/g/p"].allow == ("make test",)  # the rest stays granted
+    report = commands.Report()
+    commands._check_repositories(report, cfg)
+    assert not report.failed
+    gitlab_remedy = (
+        "remove it; merge requests and pushes on this GitLab repository go through the lead "
+        "(maity has no GitLab commands yet)"
+    )
+    assert [text for level, text in report.lines if level == "warn"] == [
+        "repositories.github.com/o/n: allow 'glab mr list' is not applied: no session runs gh or"
+        " glab; remove it and set pull_requests = true to let agents open pull requests with"
+        " `maity gh pr create`",
+        "repositories.gitlab.com/g/p: allow 'glab mr list', 'gh pr list' is not applied: no"
+        f" session runs gh or glab; {gitlab_remedy}",
+        "repositories.git.example.org/g/q: allow '/usr/bin/glab api' is not applied: no session"
+        f" runs gh or glab; {gitlab_remedy}",
+    ]
+    assert not any("maity gh" in text for _, text in report.lines[1:])
