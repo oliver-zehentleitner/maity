@@ -2826,6 +2826,7 @@
   "md.copy_failed": "复制失败 —— 请选中文本",
   "md.goes_to": "（指向 {host}）",
   "md.invisible": "此代码含有不可见字符（双向或零宽）；你复制的内容可能与你看到的不同。",
+  "md.table": "表格 {n}",
   "meat.chat.follow": "跟随我的个人资料",
   "meat.chat.label": "此聊天中的 Meat Proxy",
   "meat.chat.not_saved": "Meat Proxy 未切换： {reason}",

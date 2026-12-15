@@ -12257,6 +12257,95 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     && text(atxHeads[0]).endsWith("b") && text(atxHeads[1]).endsWith("d#") && text(atxHeads[2]).endsWith("f")
     && text(atxHeads[0].querySelector(".md-number")) === "1",
     "markdown: a contract heading with a long run of spaces is read in bounded time, a closing sequence dropped (" + atxTook + " ms)");
+  // Tables (tsk-8bv5q0nb726c): GitHub's pipe tables, drawn as table nodes in a region that scrolls.
+  {
+    const tdTexts = (row) => row.querySelectorAll("td").map((c) => c.textContent);
+    const mdTable = MD("| a | b |\n|---|---|\n| 1 | 2 |");
+    const mdWrap = mdTable.querySelector("div.md-table-wrap");
+    expect(JSON.stringify(tagsOf(mdTable)) === '["div"]' && mdWrap && mdWrap.getAttribute("role") === "region" && mdWrap.getAttribute("tabindex") === "0"
+      && /^Table \d+$/.test(mdWrap.getAttribute("aria-label")) && mdWrap.querySelectorAll("table.md-table").length === 1
+      && mdTable.querySelectorAll("thead th").map((c) => text(c)).join() === "a,b" && mdTable.querySelectorAll("thead th").every((c) => c.getAttribute("scope") === "col")
+      && mdTable.querySelectorAll("tbody td").map((c) => text(c)).join() === "1,2" && !mdTable.querySelector("p"),
+      "markdown: a table, its header row and its body, in a named region that a keyboard can scroll");
+    const mdBare = MD("a | b\n-|-\n1 | 2");
+    const mdOne = MD("| a |\n|-|\n| 1 |");
+    expect(mdBare.querySelectorAll("thead th").map((c) => text(c)).join() === "a,b" && mdBare.querySelectorAll("tbody td").map((c) => text(c)).join() === "1,2"
+      && mdOne.querySelectorAll("th").length === 1 && text(mdOne.querySelector("td")) === "1",
+      "markdown: a table without pipes at the ends, a delimiter of one hyphen, a table of one column");
+    const mdAlign = MD("| l | c | r | d |\n|:--|:-:|--:|---|\n| 1 | 2 | 3 | 4 |");
+    const alignOf = (cs) => cs.map((c) => c.getAttribute("class")).join();
+    expect(alignOf(mdAlign.querySelectorAll("thead th")) === "md-align-left,md-align-center,md-align-right,"
+      && alignOf(mdAlign.querySelectorAll("tbody td")) === "md-align-left,md-align-center,md-align-right,"
+      && !mdAlign.all().some((n) => n.getAttribute("style") !== undefined || n.getAttribute("align") !== undefined),
+      "markdown: a column's alignment from the delimiter's colons, as a class on its header and its cells, never a style");
+    const mdEsc = MD("| a \\| b | c |\n|---|---|\n| `x\\|y` | z \\\\| w |");
+    const escCells = mdEsc.querySelectorAll("tbody td");
+    expect(mdEsc.querySelectorAll("thead th").map((c) => text(c)).join() === "a | b,c" && escCells.length === 2
+      && escCells[0].querySelector("code").textContent === "x|y" && escCells[1].textContent === "z \\| w",
+      "markdown: an escaped pipe is a pipe in its cell, in code too; a backslash before it stays");
+    const mdCodePipe = MD("| `a|b` | c |\n|-|-|-|");
+    expect(mdCodePipe.querySelectorAll("th").map((c) => text(c)).join() === "`a,b`,c" && !mdCodePipe.querySelector("code"),
+      "markdown: a pipe inside code ends the cell, as on GitHub");
+    const inlineBox = idBox(win.Maity.markdown("| **s** | *e* | `c` | [l](https://example.org/x) | tsk-0123456789ab | @agent-b |\n|---|---|---|---|---|---|", idAt,
+      { mentions: [{ member_id: "agt-b", handle: "agent-b", field: "body", offset: 70, length: 8 }], hrefOf: (id) => "/m/" + id }));
+    const inl = inlineBox.querySelectorAll("th");
+    expect(inl.length === 6 && text(inl[0].querySelector("strong")) === "s" && text(inl[1].querySelector("em")) === "e"
+      && text(inl[2].querySelector("code.md-inline-copy")) === "c" && inl[3].querySelector("a").getAttribute("href") === "https://example.org/x"
+      && inl[3].querySelector("a").getAttribute("rel") === "noopener noreferrer" && inl[4].querySelector("a.id-ref")
+      && text(inl[5].querySelector("a.mention")) === "@agent-b",
+      "markdown: a cell takes strong, em, code, links, ids and mentions, as a paragraph does");
+    const mdRagged = MD("| a | b | c |\n|---|---|---|\n| 1 |\n| 1 | 2 | 3 | 4 | 5 |\n||| x |");
+    const ragged = mdRagged.querySelectorAll("tbody tr");
+    expect(ragged.length === 3 && JSON.stringify(tdTexts(ragged[0])) === '["1","",""]' && JSON.stringify(tdTexts(ragged[1])) === '["1","2","3"]'
+      && JSON.stringify(tdTexts(ragged[2])) === '["","","x"]' && ragged[0].querySelectorAll("td")[1].childNodes.length === 0,
+      "markdown: a short row is filled with empty cells, a long one cut to the header's width, an empty cell is empty");
+    const mdAround = MD("Lead:\n| a |\n|---|\n| 1 |\nAfter");
+    expect(JSON.stringify(tagsOf(mdAround)) === '["p","div","p"]' && text(mdAround.childNodes[0]) === "Lead:" && text(mdAround.childNodes[2]) === "After"
+      && mdAround.querySelectorAll("tbody tr").length === 1,
+      "markdown: a table may follow a paragraph's line; a line without a pipe ends it and stays a sentence");
+    // What is no table is drawn as before: one paragraph, its lines as written.
+    const asText = (src, opts) => {
+      const box = document.createElement("div"); win.Maity.dom.append(box, win.Maity.markdown(src, null, opts));
+      return !box.querySelector("table") && JSON.stringify(tagsOf(box)) === '["p"]'
+        && box.childNodes[0].querySelectorAll("br").length === src.split("\n").length - 1 && box.childNodes[0].textContent === src.split("\n").join("");
+    };
+    expect(asText("| a | b |\n| 1 | 2 |") && asText("| a | b |\n|---|") && asText("a\n---") && asText("| a |\n|--x|") && asText("a \\| b\n|---|")
+      && JSON.stringify(tagsOf(MD("a | b\n- | -"))) === '["p","ul"]',
+      "markdown: no delimiter row, a delimiter of another width, no pipe, a malformed delimiter or one that is a list item: the lines stay text");
+    expect(JSON.stringify(tagsOf(MD("| a |\n|---|\n| 1 |\n```\nx | y\n```"))) === '["div","div"]' && MD("| a |\n|---|\n| 1 |\n```\nx | y\n```").querySelector("pre")
+      && JSON.stringify(tagsOf(MD("| a |\n|---|\n> | q |"))) === '["div","blockquote"]' && JSON.stringify(tagsOf(MD("| a |\n|---|\n- | i |"))) === '["div","ul"]'
+      && JSON.stringify(tagsOf(MD("| a |\n|---|\n\n| e |"))) === '["div","p"]' && !MD("| a |\n|---|").querySelector("tbody"),
+      "markdown: a fence, a quote, a list item and a blank line end a table; a table without rows has no body");
+    const mdQuoted = MD("> Sam:\n> | a |\n> |---|\n> | 1 |");
+    expect(JSON.stringify(tagsOf(mdQuoted.querySelector("blockquote"))) === '["p","div"]' && text(mdQuoted.querySelector("blockquote td")) === "1",
+      "markdown: a quoted table, its sender's line above it, is a table inside the quote");
+    // The visitor views draw a table as the hub's own page does, as text, in a quote too (docs/api.md §16.9).
+    expect(asText("| a | b |\n|---|---|\n| 1 | 2 |", { tables: false })
+      && !idBox(win.Maity.markdown("> | a |\n> |---|", null, { tables: false })).querySelector("table"),
+      "markdown: { tables: false } draws a table's lines as text, as before");
+    // The caps: 32 columns and 1000 rows; above either, the whole table is text.
+    const cols = (n) => "|" + Array.from({ length: n }, (_, k) => " c" + k + " |").join("") + "\n|" + "---|".repeat(n) + "\n|" + " x |".repeat(n);
+    const rowsOf = (n) => "| a | b |\n|---|---|\n" + Array.from({ length: n }, (_, k) => "| r" + k + " | x |").join("\n");
+    expect(MD(cols(32)).querySelectorAll("th").length === 32 && asText(cols(33)), "markdown: a table has at most 32 columns; one with 33 is text");
+    const capRows = MD(rowsOf(1000));
+    expect(capRows.querySelectorAll("tbody tr").length === 1000 && asText(rowsOf(1001)) && MD(rowsOf(1001)).textContent.includes("| r1000 | x |"),
+      "markdown: a table has at most 1000 rows; one with 1001 is text, all of it");
+    // Bounded work: a delimiter of 100 000 cells, a text of nothing but delimiter rows (each line a
+    // header for the rest, were they read again from every line), and a table at both caps.
+    const [wideError, wideTook] = mdTimed("|" + " a |".repeat(100000) + "\n|" + "-|".repeat(100000));
+    expect(!wideError && wideTook < 1000, "markdown: a delimiter row far over the column cap is read in bounded time (" + wideTook + " ms)");
+    const [trapError, trapShort] = mdTimed("|-|\n".repeat(8 * 1024));
+    const [trapError4, trapLong] = mdTimed("|-|\n".repeat(32 * 1024));
+    expect(!trapError && !trapError4 && trapLong < 8 * trapShort + 100,
+      "markdown: delimiter rows alone render in time that grows with their number (" + trapShort + " ms, four times as many " + trapLong + " ms)");
+    const fullTable = "|" + " h |".repeat(32) + "\n|" + "---|".repeat(32) + "\n" + Array.from({ length: 1000 }, () => "|" + " **v** |".repeat(32)).join("\n");
+    const [fullError, fullTook] = mdTimed(fullTable);
+    expect(!fullError && fullTook < 3000, "markdown: a table of 32 columns and 1000 rows renders in bounded time (" + fullTook + " ms)");
+    expect(thCss.includes(".md-table-wrap { margin: 6px 0; max-width: 100%; overflow-x: auto; }")
+      && thCss.includes(".md-table th, .md-table td { padding: 3px 8px; border: 1px solid var(--border); text-align: start; vertical-align: top; overflow-wrap: normal; }")
+      && thCss.includes(".md-table .md-align-right { text-align: right; }") && thCss.includes(".md-table thead th { background: var(--surface-2);"),
+      "markdown: a table scrolls in its box, its cells keep their words, its alignment outweighs a page's th, td rule");
+  }
 
   // A chat's rows are as tall as their message: the list fills the pane, its rows do not.
   expect(/\.messages \{[^}]*display: grid;[^}]*align-content: start;/.test(fs.readFileSync(path.join(WEB, "css/app.css"), "utf8")),
@@ -27136,7 +27225,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       // a tab's hero has only its crumb, tile and slug, and no band.
       const plain = viPages["/public/pages/stranger/tool"];
       viPages["/public/pages/stranger/tool"] = { path: "/stranger/tool", kind: "project", data: Object.assign({}, plain.data, {
-        name: "4tool", about: "Run it:\n\n```sh\nmake smoke\n```", repository_url: "https://github.com/stranger/tool", links: ["https://github.com/stranger/tool/issues", "https://t.me/tool_chat/", "javascript:alert(1)"],
+        name: "4tool", about: "Run it:\n\n```sh\nmake smoke\n```\n\n| a | b |\n|---|---|\n| 1 | 2 |", repository_url: "https://github.com/stranger/tool", links: ["https://github.com/stranger/tool/issues", "https://t.me/tool_chat/", "javascript:alert(1)"],
         online: { humans: 0, agents: 0, named: [], as_of: "2026-11-02T08:05:00Z" }, statistics: { totals: { cards_done: 0, reviews_given: null } } }) };
       await go("#/stranger/tool"); for (let k = 0; k < 4; k++) await tick();
       const h2 = viView().querySelector("section.phero");
@@ -27155,6 +27244,12 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       expect(h2.querySelector("div.sub pre.md-code") && /\.md-code \{[^}]*background: var\(--surface-2\)/.test(appCss)
         && /\.phero \{[^}]*--surface-2: var\(--surface2\)[^}]*--ok: #7ee2a0/.test(ppCss),
       "visitor: without a session, a code block in the about text stands in the hero on the dark zone's ground, the app's --surface-2 and --ok mapped there");
+      // A table in the about text is text, as the hub's own page draws it (§16.9, tsk-8bv5q0nb726c).
+      const viAbout = h2.querySelector("div.sub");
+      const viLast = viAbout ? viAbout.childNodes[viAbout.childNodes.length - 1] : null;
+      expect(viAbout && !viAbout.querySelector("table") && JSON.stringify(tagsOf(viAbout)) === '["p","div","p"]'
+        && viLast.textContent === "| a | b ||---|---|| 1 | 2 |" && viLast.querySelectorAll("br").length === 2,
+      "visitor: without a session, a table in the about text stays its lines of text, as on the hub's page");
       // The sections' stylesheet is the hub's, one of the frame's under /assets/landing/ (§16.7.5): site-chrome.js
       // links it with the other two, and index.html names no copy of it (tsk-zhyqdtt5v59c).
       const ppIndex = fs.readFileSync(path.join(WEB, "index.html"), "utf8");

@@ -203,8 +203,8 @@ missing picture.
 **Type:** decision
 **Status:** active
 **Evidence:** confirmed
-**Source:** the maintainer's chat feedback (Markdown with code blocks and a copy button, no raw HTML), relayed by the coordinator, 2026-10-22; the dashboard's implementation, 2026-10-22; card tsk-qzvb0c0abm3a (bounded work per line, 2026-11-04); card tsk-z35f1csb31jx (mentions read code by the hub's rule, one finder in js/mentions.js, the renderer as it is), 2026-12-14
-**Revisit when:** messages need tables or images, or another view wants Markdown beyond what the renderer covers, or the hub reads fences for mentions as CommonMark does
+**Source:** the maintainer's chat feedback (Markdown with code blocks and a copy button, no raw HTML), relayed by the coordinator, 2026-10-22; the dashboard's implementation, 2026-10-22; card tsk-qzvb0c0abm3a (bounded work per line, 2026-11-04); card tsk-z35f1csb31jx (mentions read code by the hub's rule, one finder in js/mentions.js, the renderer as it is), 2026-12-14; the owner's request for tables, card tsk-8bv5q0nb726c, and the lead's answers on its plan (the visitor views kept in step with the hub, a table ending at a line without a pipe, the caps), 2026-12-15
+**Revisit when:** messages need images, or another view wants Markdown beyond what the renderer covers, or the hub reads fences for mentions as CommonMark does, or the hub's renderer draws tables (then the visitor views draw them too)
 
 A chat message is drawn as Markdown by `js/markdown.js`: paragraphs
 with their line breaks, headings (a line of strong text, not a page
@@ -220,6 +220,32 @@ it goes. Every piece of text becomes a text node; raw HTML stays visible as
 text, and anything not understood is shown as written. Quote puts a
 message into the composer as `>` lines, which the renderer draws as a
 quote.
+
+Since 2026-12-15 it also draws GitHub's pipe tables (the owner's request,
+tsk-8bv5q0nb726c; until then "messages need tables" was this entry's
+revisit). A table is a header row and a delimiter row of as many cells
+(`---`, `:--`, `--:`, `:-:`, one hyphen or more), with or without pipes at
+the ends; a table may follow a paragraph's line directly, as on GitHub.
+`\|` is a pipe in a cell; any other `|` ends the cell, inside code too,
+as on GitHub, so a table reads the same there and here. A cell takes the
+paragraph's inline Markdown. A short row is filled with empty cells, the
+extra cells of a long one dropped. A column's alignment is a class
+(`md-align-*`), never a `style` attribute, which the page's policy
+refuses. The table stands in a focusable region named "Table n" that
+scrolls sideways, so a wide one never widens the message. A table ends at
+a blank line, a line that opens another block, or the first line without
+a pipe. That last one is not GitHub's rule, which makes such a line a row
+of one cell: a sentence written right under a table would be swallowed
+into its first column. At most 32 columns and 1000 rows: padding rows to
+the header makes columns × rows cells, and a browser lays out every cell
+before it draws the table. Above either cap, and wherever the rows are not
+a table, the lines stay text exactly as before; a table over the row cap
+is taken as text all at once and not read again from its next line, which
+for a text of nothing but delimiter rows would grow with the square of
+the lines. The signed-out visitor views (`js/visitor.js`) pass
+`{ tables: false }` and draw a table's lines as text, because docs/api.md
+§16.9 has them render a public `about` or card "as the page does", and the
+hub's renderer (`hub/src/maity_hub/markdown.py`) has no tables yet.
 
 Its work on one line grows with the line's length, since the contract
 view (§6.8) draws files of up to 4 MiB with it (card tsk-qzvb0c0abm3a).
@@ -254,7 +280,13 @@ sanitiser has to be trusted.
 **Rejected alternative:** a Markdown library that produces HTML plus a
 sanitiser — a dependency from a CDN, and the safety of the page would
 rest on the sanitiser's completeness. Plain text with `pre` wrapping, as
-before — code and lists from agents were unreadable.
+before — code and lists from agents were unreadable. For tables: GitHub's
+rule that any line after a table is a row (it swallows the next
+sentence); keeping pipes inside code in their cell (the same text would
+read differently here and on GitHub); a table cut at the row cap (it
+hides rows without saying so); alignment as a `style` attribute (refused
+by the policy); tables in the visitor views before the hub's renderer
+draws them (the two would differ, §16.9).
 
 ## Inline code copies itself on a click; no copy icon beside it
 

@@ -1338,6 +1338,17 @@ html.chat-full .chat-pane.chat-full-pane .compose > textarea { flex: 0 1 auto; m
 .md-code code { background: none; padding: 0; }
 .md-lang { font-size: 0.72rem; color: var(--muted); }
 .md-invisible { margin: 0 0 4px; font-size: 0.8rem; }
+/* A table (js/markdown.js) scrolls sideways in its own box and never widens the message. Its cells
+   keep their words: under .md's overflow-wrap: anywhere a wide table would shrink to a letter per
+   column instead of scrolling. Alignment is a class (the policy refuses style attributes), at
+   (0,2,0) so the hub's .stored-page th, td { text-align: left } on a visitor page does not undo it. */
+.md-table-wrap { margin: 6px 0; max-width: 100%; overflow-x: auto; }
+.md-table { border-collapse: collapse; font-size: 0.9em; }
+.md-table th, .md-table td { padding: 3px 8px; border: 1px solid var(--border); text-align: start; vertical-align: top; overflow-wrap: normal; }
+.md-table thead th { background: var(--surface-2); font-weight: 600; }
+.md-table .md-align-left { text-align: left; }
+.md-table .md-align-center { text-align: center; }
+.md-table .md-align-right { text-align: right; }
 .msg-quote { margin-top: 4px; font-size: 0.75rem; padding: 1px 6px; opacity: 0.85; }
 /* The history: day separators, the line before what was new, groups by sender. */
 .messages .day, .messages .new-line { list-style: none; display: flex; align-items: center; gap: 8px; margin: 6px 0; font-size: 0.78rem; color: var(--muted); }

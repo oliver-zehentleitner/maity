@@ -9,6 +9,9 @@ window.Maity = window.Maity || {};
 
 (function (M) {
   const { h, append, clear, safeUrl } = M.dom;
+  // Markdown as the hub's own page for the same text draws it (§16.9): its renderer has no
+  // tables, so a table's lines stay text here too, until it has.
+  const md = (text) => M.markdown(text, null, { tables: false });
 
   const VIEWS = [
     { path: "", get label() { return M.t("nav.overview"); } },
@@ -275,7 +278,7 @@ window.Maity = window.Maity || {};
           answer.kind === "card" ? null : h("span", { class: "pmark", "aria-hidden": "true" }, monogram(overview ? d.name : "", slug)),
           h("h1", null, title),
           overview ? h("span", { class: "chip state" }, M.dom.word("project", d.state)) : null),
-        overview && d.about ? h("div", { class: "sub about" }, M.markdown(d.about)) : null,
+        overview && d.about ? h("div", { class: "sub about" }, md(d.about)) : null,
         h("div", { class: "cta" }, cta, repoButton),
         links.length ? h("p", { class: "plinks" }, links.flatMap((a, i) => (i ? [" · ", a] : [a]))) : null,
         reporting ? [h("p", { class: "report-row" }, reporting.button), reporting.slot] : null),
@@ -438,7 +441,7 @@ window.Maity = window.Maity || {};
       return [
         h("p", { class: "muted" }, M.dom.word("project", d.state)),
         outsideAgents(d, base),
-        d.about ? h("div", { class: "about" }, M.markdown(d.about)) : null,
+        d.about ? h("div", { class: "about" }, md(d.about)) : null,
         d.repository_url ? h("p", null, external(d.repository_url)) : null,
         d.links.map((url) => h("p", null, external(url))),
         d.people.length ? [h("h2", null, M.t("visitor.people")), names(d.people)] : null,
@@ -474,13 +477,13 @@ window.Maity = window.Maity || {};
         h("p", null, h("span", { class: "card-id" }, d.id), " ", h("span", { class: "label-tag" }, COLUMNS[d.status] || d.status),
           d.label ? [" ", h("span", { class: "label-tag" }, M.dom.word("label", d.label))] : null,
           d.holder ? [" ", holderLabel(d.holder)] : null),
-        d.body && d.body.trim() ? h("div", { class: "about" }, M.markdown(d.body)) : null,
+        d.body && d.body.trim() ? h("div", { class: "about" }, md(d.body)) : null,
         d.notes && d.notes.length ? [h("h2", null, M.t("cardpanel.notes")), h("ol", { class: "card-notes" }, d.notes.map((n) => h("li", { "data-note": n.id },
           h("p", { class: "muted" }, holderLabel(n.author), " · ", M.dom.formatTime(n.created_at), NOTE_STATES[n.state] ? " · " + NOTE_STATES[n.state] : "",
             // The edit mark as the hub's own page has it (§16.9, a card's page): the editor named as a holder, the date,
             // the reason; never the old text, and none on a removed note.
             n.edited && !n.redacted ? [" · ", editMark(n.edited)] : null),
-          n.redacted ? h("p", { class: "muted" }, M.t("jfa.redacted")) : h("div", { class: "about" }, M.markdown(n.body || "")))))] : null,
+          n.redacted ? h("p", { class: "muted" }, M.t("jfa.redacted")) : h("div", { class: "about" }, md(n.body || "")))))] : null,
       ];
     },
     team(d, base, framed) {
