@@ -19,9 +19,9 @@ from maity_hub import (
     access,
     cards,
     clock,
-    errors,
     events,
     forge,
+    forge_reads,
     idempotency,
     mentions,
     namespace,
@@ -847,18 +847,11 @@ def import_issue(slug: str, body: ImportIn, request: Request, caller: AnyCaller)
         raise invalid({"issue_url": error.code}) from None
     if not links.is_own_repository(ref, project.repository_url):
         raise invalid({"issue_url": "foreign_repository"})  # the hub reads only its own
-    if not fg.configured_for(project.repository_url):
-        reason = forge.unread_reason(fg, project.repository_url)
-        raise errors.forge_refusal_for(caller, mine, reason)
+    forge_reads.require_configured(caller, mine, fg)
     at = clock.rfc3339(clock.now())
-    try:
-        assert ref.number is not None  # an issue's URL names its number
+    assert ref.number is not None  # an issue's URL names its number
+    with forge_reads.answering(caller, mine):  # a spent budget says when to read again (§11.4)
         issue = fg.issue(ref.repository, ref.number)
-    except forge.NotCoveredError as error:
-        raise errors.forge_refusal_for(caller, mine, error.reason) from None
-    except forge.ForgeUnavailableError as error:
-        # A spent budget says when the forge is read again (§11.4).
-        raise errors.probe_unavailable(error.retry_at) from None
     if issue is None:
         raise invalid({"issue_url": "not_found_on_forge"})
     if issue["is_pull_request"]:
