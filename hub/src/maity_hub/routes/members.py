@@ -1195,40 +1195,27 @@ def patch_member(
             return idempotency.Outcome(202, "request", request_id, _request(conn, request_id))
         change = change_of(mine, caller, line=line_lead)
         asked: list[str] | None = None
-        consent_id: str | None = None
-        cross_boss = None
+        named = None
         if "reports_to" in given and body.reports_to is not None:
             named = member_row(conn, mine.project.id, body.reports_to)
-            if cross_owner.owners(conn, target, named) is not None:
-                cross_boss = named
+        split = foreign_agent.Split.of(conn, target, named, values, pause, instance)
         if not line_lead and foreign_agent.is_foreign(conn, mine.row, target):
             # Another owner's agent: these fields, and a `reports_to` that stays inside
             # its owner, wait for that owner (§6.2). A cross-owner edge stays the pair.
-            # A further PATCH ends the open request and files a new one for the fields it names.
-            foreign_agent.withdraw_open(conn, target.id, change.actor, "superseded")
-            held = foreign_agent.for_consent(values, cross_reports_to=cross_boss is not None)
-            consent_id = foreign_agent.file(
-                conn, mine.project, mine, caller, target, held, pause, instance
-            )
-            if consent_id is not None:
-                values = foreign_agent.without_consent(values, held)
-                pause, instance = (False, None), None
+            split.ask_owner(conn, mine.project, mine, caller, target, change.actor)
         if "reports_to" in given:
             # §6.2 "Pending": a further PATCH of `reports_to` ends every open consent request
-            # of the member (who may do so is checked above).
-            cross_owner.withdraw_open(conn, target.id, change.actor, "superseded")
-            if cross_boss is not None:
-                # The edge waits for both owners and is not also a field of the owner's
-                # request. The other fields wait with that request when the caller must.
-                values = {k: v for k, v in values.items() if k != "reports_to"}
-                asked = cross_owner.file(conn, mine.project, mine, caller, target, cross_boss)
-        old = apply_patch(conn, change, target, values, pause, instance=instance)
+            # of the member (who may do so is checked above). A cross-owner edge waits for
+            # both owners; the other fields wait with the owner's request when the caller must.
+            foreign_agent.withdraw_pair(conn, target.id, change.actor)
+            asked = split.file_pair(conn, mine.project, mine, caller, target)
+        values = split.now
+        old = apply_patch(conn, change, target, values, split.pause, instance=split.instance)
         for field in ("trust", "role"):
             if agent_admin and field in old:
                 admin_agents.announce(conn, change, target, field, old[field], values[field])
+        consent_id = split.consent_id
         if consent_id is not None:
-            if asked:
-                foreign_agent.remember_pair(conn, consent_id, asked)
             return idempotency.Outcome(
                 202, "member_patch", consent_id, _member_patch_answer(conn, consent_id)
             )
