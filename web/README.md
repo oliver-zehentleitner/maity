@@ -1457,7 +1457,8 @@ where the human is signed in, newest first, from `GET /auth/sessions?ended=true`
   naming the change's id and address, and saying which session asked for
   it and whether that one is confirmed; one replaced meanwhile
   (`conflict`) is said, not approved, and the change that replaced it is
-  shown.
+  shown. Where the settings that carry it cannot be read, a line says the
+  page could not check for it, with the hub's reason, in the block's place.
 - **The mail sign-in banner**: while a sign-in by mail is unconfirmed and
   its session, or a session it approved by device code, is active, every
   other session shows it at the top of every page, and says which

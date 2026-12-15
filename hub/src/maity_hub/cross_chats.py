@@ -67,6 +67,25 @@ def stays(conn: Any, chat_id: str, *, current: bool = True) -> list[Any]:
     return list(conn.execute(query).all())
 
 
+def stays_of(conn: Any, chat_ids: list[str]) -> dict[str, list[Any]]:
+    """The current stays of several chats in one read, each chat's in the order of `stays`;
+    a chat with none is missing. A page of the list names at most 200 (routes.cross_chats.PAGE_MAX).
+    """
+    if not chat_ids:
+        return {}
+    found: dict[str, list[Any]] = {}
+    for row in conn.execute(
+        select(t.cross_chat_participant)
+        .where(
+            t.cross_chat_participant.c.conversation_id.in_(chat_ids),
+            t.cross_chat_participant.c.here.is_(True),
+        )
+        .order_by(t.cross_chat_participant.c.joined_at, t.cross_chat_participant.c.id)
+    ):
+        found.setdefault(row.conversation_id, []).append(row)
+    return found
+
+
 def stay(conn: Any, chat_id: str, member_id: str) -> Any:
     return conn.execute(
         select(t.cross_chat_participant).where(
@@ -428,6 +447,12 @@ def _access(chat: Any, reader_id: str, current: list[Any]) -> str | None:
     return None
 
 
+def may_read(conn: Any, chat: Any, reader_id: str) -> bool:
+    """Whether this reader may see the chat, as `view` decides it, from the stays alone: the
+    check of the routes that answer not_found for a chat one cannot see."""
+    return _access(chat, reader_id, stays(conn, chat.id)) is not None
+
+
 def view(conn: Any, chat: Any, reader_id: str) -> dict[str, Any] | None:
     """The conversation view, or None when this reader may not see the chat."""
     current = stays(conn, chat.id)
@@ -618,15 +643,14 @@ def _windows_for(conn: Any, chats: list[Any], reader_id: str, *, as_owner: bool)
 
 
 def _list_item(
-    conn: Any,
     chat: Any,
+    current: list[Any],
     reader_id: str,
     people: dict[str, dict[str, Any]],
     preview: Any,
     unread: int,
     mentions_unread: int,
 ) -> dict[str, Any]:
-    current = stays(conn, chat.id)
     access = _access(chat, reader_id, current)
     return {
         "id": chat.id,
@@ -681,12 +705,12 @@ def listing(
     seen = {cid: max(reads.get(cid, 0), after) for cid, after in windows.items()}
     unread, mentioned = _unreads(conn, reader_id, seen)
     previews = _latest(conn, windows)
-    member_ids = [s.member_id for chat in page for s in stays(conn, chat.id)]
-    people = _people(conn, member_ids)
+    current = stays_of(conn, [c.id for c in page])
+    people = _people(conn, [s.member_id for chat in page for s in current.get(chat.id, [])])
     items = [
         _list_item(
-            conn,
             chat,
+            current.get(chat.id, []),
             reader_id,
             people,
             previews.get(chat.id),

@@ -4907,6 +4907,7 @@ window.MAITY_I18N["ja"] = {
   "sessions.address.asked_from_unconfirmed": "{when} に {device} ({ip}) から依頼、未確認。",
   "sessions.address.change": "サインイン用アドレスを {address} に変更",
   "sessions.address.confirmed_only": "決められるのは、確認済みのセッションだけです。",
+  "sessions.address.read_failed": "アドレスの変更があなたの判断を待っているかどうかを確認できませんでした: {reason}",
   "sessions.address.reject": "却下",
   "sessions.address.rejected": "却下しました。",
   "sessions.address.rejecting": "却下しています…",

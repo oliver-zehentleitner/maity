@@ -758,3 +758,81 @@ took the keyboard focus off its link (third review of #1716).
   the change, and a page left open kept the claim.
 - Replacing the banner at every refresh (the third version): the same
   sentence drawn anew, and the focus on its link lost to the page.
+
+
+## A held address change is never left out unsaid: a failed read of the settings is a line in its place
+
+**Id:** b3452d2c-144c-495b-836c-226981ddbbb6
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the clean-up audit card for the web account (tsk-eed6xxgbssxn, item 57), and the lead's go for it as a bug fix of its own, 2026-12-14
+**Revisit when:** the hub carries the held address change on a read the section already makes (the sessions list or the notifications read), so that no read of the settings is needed
+**See:** account.md#sessions-say-what-this-session-may-not-do-and-a-sign-in-is-confirmed-by-its-own-call — 0d50b2d4-2841-4510-a204-90d3aa574927 — as of 2026-12-14
+
+The Sessions section reads the sessions, the unread security alerts and
+the notification settings together, in one round, on every draw and
+after every action. The held address change (§2.6.3) is in the settings,
+under `email.address_change`. When that one read fails, the place of the
+block holds a line that says the page could not check whether an address
+change is waiting, with the hub's reason. It is no button and no retry of
+its own: the next draw reads again, and shows the block if there is one.
+When the sessions or the alerts cannot be read, the section still says
+so as before and shows nothing else.
+When both of them fail, the sessions' reason is the one said, whichever
+of the two fails first.
+A failed sessions or alerts read is said as soon as it is known, even
+while the settings read is still waiting for its answer.
+
+**Reason:** approving or rejecting a held change is a security decision
+(§2.6.3), and the section is the one place to make it. A failed read
+used to return nothing for the block, so it looked the same as "no
+change is waiting": a person with a change held for them was told
+nothing and could not tell the page had not looked. A line in the same
+place, drawn by the same code, cannot be missed the way a status
+message elsewhere on the page can, and costs no extra read. The three
+reads do not depend on each other, so they run together; the settings
+read is the only one whose failure is kept apart, since the sessions and
+alerts are what the whole section stands on.
+
+Reading them together changed which failure a person sees when the
+sessions and the alerts both fail: a combined wait reports whichever
+fails first, and the serial reads had always read the sessions first, so
+their reason was the one said. Each outcome is now kept apart from the
+moment its read starts, and the sessions' failure is chosen before the
+alerts' is looked at, so the text a person sees does not depend on which
+answer arrives first. Keeping each outcome apart from the start also
+means a read that fails while another is still pending is never left
+without a handler.
+
+Waiting for all three answers together had a second cost: a failure of
+the sessions or of the alerts was known, yet the page kept loading until
+the settings answered too, and a settings read that never answered left
+the page loading with no message. The three reads are still started
+together, but their outcomes are awaited and checked one after another,
+sessions, then alerts, then settings, the order the reads had before.
+A failure of the sessions or the alerts is therefore said as soon as it
+is known, and the settings are waited for only when both succeeded, as
+when the reads were made one after another. The outcome of each read is
+told apart by an explicit flag, not by whether its error is truthy, so a
+rejection that carries nothing is still a failure.
+
+**Rejected alternatives:**
+- Keeping the block out on a failed read (the first version): the page
+  said "none" where it meant "unknown".
+- Failing the whole section when the settings cannot be read: the
+  sessions, End and This was me are still useful, and a person may need
+  them most when something else is not answering.
+- A message in the status line at the bottom: it goes with the next
+  action and is not where the block would have been.
+- Letting the first failure decide when the sessions and the alerts both
+  fail (the combined wait as first written): the order the hub answers in
+  is not something a person can see, and the same page could say a
+  different reason for the same two failures.
+- Waiting for all three answers together and then choosing which failure
+  to say (the second version): the choice was right, but a known failure
+  waited for the settings read, which the page does not need once the
+  sessions or the alerts have failed.
+- A retry on a timer or a button: the section already redraws after every
+  action and each minute where it needs to; a second path to the same read
+  adds a state to test for no gain.

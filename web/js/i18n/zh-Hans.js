@@ -4907,6 +4907,7 @@ window.MAITY_I18N["zh-Hans"] = {
   "sessions.address.asked_from_unconfirmed": "{when}由 {device}（{ip}）提出请求，未确认。",
   "sessions.address.change": "将登录地址更改为 {address}",
   "sessions.address.confirmed_only": "只有已确认的会话才能决定。",
+  "sessions.address.read_failed": "无法确认是否有地址更改在等待你的决定：{reason}",
   "sessions.address.reject": "驳回",
   "sessions.address.rejected": "已驳回。",
   "sessions.address.rejecting": "正在驳回…",
