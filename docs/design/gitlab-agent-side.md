@@ -347,8 +347,10 @@ merge requests and pushes on this project go through the lead.
   harnesses that keep it from qualifying; the start of such a placement
   says it again in the log.
 - A `forge_token_file` where agents run as the file's owner is an
-  **error**: the local backend in the `single` layout (gap 2, "The
-  credential's owner").
+  **error**: the local backend in the `single` layout, or an
+  `agent_user` whose UID equals the runner's or the token file's owner's
+  (gap 2, "The credential's owner"). `serve` refuses those starts itself;
+  `check` only says so in advance.
 - A credential for the host or the agent exists (gap 2) and is the
   runner user's own, mode 0600, read through no link. This is a file
   check, with no network, as the gh check is today.
@@ -489,17 +491,52 @@ mechanics are the same for every answer:
     run is either the local backend in the `agent_user` layout (agents
     as their own user, the runner's files out of their reach,
     b2cbf1a7) or an ssh host (the agents on another machine, where the
-    runner's file is not). On `single`, `check` refuses
-    `forge_token_file` as an error and `serve` issues no GitLab
-    credential (every `forge` record empty). As defence in depth, every
-    configured `forge_token_file` is added to `private_paths` wherever a
-    sandbox's private paths are built. Plainly: in the `single` layout no
+    runner's file is not). The layout name alone is not trusted: the
+    agents' UID (`pwd.getpwnam(agent_user).pw_uid`) must differ both from
+    the runner's own UID (`os.getuid()`) and from the token file's owner
+    (`st_uid` of the file, read through no link), each compared as
+    numbers. As defence in depth, every configured `forge_token_file` is
+    added to the private paths on the local branch of `_private`
+    (`supervisor.py` l.3462–3465), where the file is on the same machine;
+    the ssh branch (l.3458–3461) builds the host's paths, where the
+    runner's file does not exist. Plainly: in the `single` layout no
     unconfined harness is ever safe while a token file exists, and the
     proposal does not offer GitLab write access there.
-  - *When a runner stops qualifying while credentials exist (review
-    round 2, point 3).* Issuance covers only the placement being started.
-    If the operator later configures another harness, or switches the
-    layout to `single`, while placements already hold a `forge` record
+  - *The refusal, fail-closed (review round 4).* `serve` itself
+    **refuses to start any local placement** (GitLab or not) while
+    `forge_token_file` is configured and the local backend fails the
+    owner condition above: the `single` layout, or an `agent_user` whose
+    UID equals the runner's or the token file's owner's. This is a
+    refusal at each placement start, said in the log and in the
+    placement's status, not a warning in `check` (which reports the same
+    as an error in advance). It covers a direct start on `single` and a
+    switch to `single` alike, because it is judged on the configuration
+    `serve` loaded, with no memory of earlier ones.
+  - *Changing the layout or `agent_user` is not supported automatically
+    once GitLab credentials were issued.* The runner keeps no record of
+    earlier targets or users, on purpose: a sweep across old users is
+    more machinery than this needs. What `serve` can see is only the
+    current configuration's agents' files directory (`agent_files`:
+    `~<agent_user>/.maity-runner` in `agent_user`, the state directory in
+    `single`, `config.py` l.553–557). There it lists
+    `agents/*/git/forge` at its start, after `hold_lock`; when a record
+    is not empty and the runner does not qualify, it refuses every local
+    placement. Records under a **previous** `agent_user`'s home cannot be
+    seen and are not detected. Those stay readable to that old user's
+    processes, which is why the operator procedure is the rule, and the
+    refusal message names it:
+    "GitLab credentials may have been issued under an earlier layout or
+    agent_user: revoke the project access token in GitLab, replace
+    forge_token_file with a new token, delete every
+    `agents/*/git/forge` under the old agents' files directory, then
+    restart the runner." The operator follows the same procedure
+    *before* changing the layout or `agent_user`, which docs/runners.md
+    (card 7) says in so many words.
+  - *When a runner stops qualifying through its harnesses while
+    credentials exist (review round 2, point 3).* Issuance covers only the
+    placement being started. If the operator later configures another
+    harness (a layout or `agent_user` change is the refusal above, not
+    this), while placements already hold a `forge` record
     (active, or stopped with the record kept), that harness's sessions
     would run as the same OS user and could read those older records.
     Since qualification is judged on the configuration, it can change
@@ -795,12 +832,16 @@ harness gets no GitLab write access. Open for the owner:
   - Qualifies today, as an allowlist on the configuration: a runner on
     which every configured harness (`cfg.harnesses`, available or not)
     is `claude-code` with `require_sandbox = true`, and whose agents run
-    as a separate OS user (`agent_user` layout, or ssh hosts). Anything
-    else disqualifies it: opencode (no sandbox), antigravity (sandbox
-    never verified), Codex (unchecked), Claude Code without
+    as a separate OS user (`agent_user` layout with an agents' UID other
+    than the runner's and the token file owner's, or ssh hosts).
+    Anything else disqualifies it: opencode (no sandbox), antigravity
+    (sandbox never verified), Codex (unchecked), Claude Code without
     `require_sandbox = true`, a harness added later, or the `single`
-    layout. When a runner stops qualifying, the credentials already on
-    it are withdrawn first (gap 2, "When a runner stops qualifying").
+    layout, where `serve` refuses local placements outright while a
+    token file is configured. When a runner stops qualifying through
+    its harnesses, the credentials already on it are withdrawn first;
+    a layout or `agent_user` change needs the operator procedure (gap 2,
+    "Changing the layout").
   - For: small, built on what exists (the denyRead of `ctx.private`), and
     fits tsk-5zsfvk6f4kge's record unchanged.
   - Against: the operator needs a second runner (another agents' user)
@@ -1009,20 +1050,26 @@ where it touches them, and records its decision in `cli/context/runner.md`.
      Claude Code with its sandbox on, every other harness left out with
      the reason (gap 2, "Which harnesses"); doctor checks (credential
      present; a login readable in the agents' home warned; a GitLab grant
-     with `pull_requests` on a runner offering a harness that gets no
+     with `pull_requests` on a runner configuring a harness that gets no
      GitLab parts warned; all of these for push-only grants too). The
      per-runner isolation condition of Q2 part two (A), as an allowlist
      on the configuration: the GitLab parts only where every configured
      harness (`cfg.harnesses`, available or not) is `claude-code` with
      `require_sandbox = true` and the agents run as a separate OS user
      (`agent_user` or ssh); `check` names each harness that keeps the
-     runner from qualifying, and refuses `forge_token_file` on `single`
-     as an error; `serve` issues no GitLab credential there. Every
-     configured `forge_token_file` added to `private_paths`. The
-     withdrawal at `serve` start, after `hold_lock`, when the runner
-     stops qualifying (gap 2): stop the credential-bearing placements,
-     empty every `forge` record, then start anything; an ssh host
-     unreachable then is withdrawn at its first connect.
+     runner from qualifying, and reports `forge_token_file` on `single`
+     (or with an agents' UID equal to the runner's or the file owner's)
+     as an error. `serve` refuses every local placement in that case,
+     and when a non-empty `forge` record sits in the current agents'
+     files directory of a runner that does not qualify, with the
+     operator procedure in the message (gap 2, "The refusal" and
+     "Changing the layout"). Every configured `forge_token_file` added to
+     the private paths on `_private`'s local branch only. The withdrawal
+     at `serve` start, after `hold_lock`, when the runner stops
+     qualifying through its harnesses (gap 2): stop the
+     credential-bearing placements, empty every `forge` record, then
+     start anything; an ssh host unreachable then is withdrawn at its
+     first connect.
    - Tests:
      - one active and one stopped placement, each with a `forge` record;
        `[harness.opencode]` (and, separately, a Codex harness) is
@@ -1031,14 +1078,24 @@ where it touches them, and records its decision in `cli/context/runner.md`.
        failed emptying starts nothing on the target; the same change on
        a second runner (its own agents' user) leaves both records as
        they were;
-     - the same withdrawal when the layout changes to `single`, and
-       `check` refusing `forge_token_file` there;
-     - the transition without a restart: while `serve` runs, the keeper
-       installs a configured harness, and separately takes a login for
-       one; an ssh host unreachable at the start connects in a later
-       tick. Qualification does not change in any of them (it was
-       judged on the configuration), and a runner that qualified issues
-       credentials as before, one that did not issues none;
+     - a direct start on `single` with `forge_token_file` configured is
+       refused for every local placement (and `check` reports the error);
+     - a switch from `agent_user` to `single` with old records present
+       is refused, with the operator procedure in the message;
+     - an `agent_user` whose UID equals the runner's, and one whose UID
+       owns the token file, are both refused;
+     - the transition without a restart: an ssh host unreachable at the
+       start connects in a later tick; and, at unit level, the keeper
+       installing a configured harness and taking a login for one. Those
+       two are unit tests on the qualification function with a
+       constructed configuration and keeper state, because the keeper
+       manages tools only on the local backend outside `agent_user`
+       (`install`/`update` are refused on ssh and on `agent_user`,
+       `config.py` l.648–657, `keeper.managed` l.46–47), so a qualifying
+       runner never runs the keeper end to end. Qualification does not
+       change in any of them (it was judged on the configuration), and a
+       runner that qualified issues credentials as before, one that did
+       not issues none;
      - a second `serve` refused by `hold_lock` stops no placement and
        empties no record.
    - Coordinate the record's format with tsk-5zsfvk6f4kge's runner card,
