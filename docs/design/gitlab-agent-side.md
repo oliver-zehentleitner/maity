@@ -341,11 +341,14 @@ merge requests and pushes on this project go through the lead.
 - These checks apply to **every** GitLab grant, push-only ones too: the
   `push` record does not look at `pull_requests` (`adapters.push_record`
   l.1090–1103), so a grant without it still pushes with the credential.
-- A GitLab grant on a target that does not qualify (gap 2, "What
-  isolation this relies on": not every offered harness is Claude Code
-  with `require_sandbox = true`) is said as a warning, naming the
+- A GitLab grant on a runner that does not qualify (gap 2, "What
+  isolation this relies on": a configured harness that is not Claude
+  Code with `require_sandbox = true`) is said as a warning, naming the
   harnesses that keep it from qualifying; the start of such a placement
   says it again in the log.
+- A `forge_token_file` where agents run as the file's owner is an
+  **error**: the local backend in the `single` layout (gap 2, "The
+  credential's owner").
 - A credential for the host or the agent exists (gap 2) and is the
   runner user's own, mode 0600, read through no link. This is a file
   check, with no network, as the gh check is today.
@@ -407,11 +410,11 @@ mechanics are the same for every answer:
   confinement still to come (28ac82c8, tsk-zjv2xyhyggnm).
   **Proposal: GitLab write access is not supported on opencode and
   antigravity for now, and `push_record` is not widened.** Only a Claude
-  Code placement with its sandbox on (`ctx.sandbox`), on a target that
+  Code placement with its sandbox on (`ctx.sandbox`), on a runner that
   meets the isolation condition below, gets the GitLab records, the
   `forge` record and the GitLab prompt. Every other placement on a GitLab
   project (opencode, antigravity, Codex, Claude Code without its sandbox,
-  or any placement on a target that fails the condition) starts without
+  or any placement on a runner that fails the condition) starts without
   them, with the reason said in the start's log as `codex_left_out`
   (l.1040) says Codex's. The reason is section 1: on GitLab the token in
   the `forge` record is an API credential, and without a sandbox the
@@ -451,48 +454,82 @@ mechanics are the same for every answer:
     MCP servers run outside its sandbox anyway (`docs/runners.md` l.512,
     l.516). Such a process on the same target reads every placement's
     `forge` record, the sandboxed Claude Code placement's included.
-  - *So the condition is per target, not per placement, and an
-    allowlist:* a target qualifies **only if every harness it offers is
-    `claude-code` with `require_sandbox = true`**. Any other harness
-    offered there, whichever it is (opencode, antigravity, Codex, or one
-    added later), disqualifies the target, and so does Claude Code
-    without `require_sandbox = true`. Only a qualifying target's GitLab
-    placements get the GitLab parts. (agy is always reported
-    `sandbox: off`, `docs/runners.md` l.516; Codex stays outside the list
-    until a card shows its sandbox hides the agents' files directory.) A
-    second runner, with its own agents' user, carries the other
-    harnesses. This is option (A) of Q2, part two; the owner may choose
-    otherwise.
-  - *When a target stops qualifying while credentials exist (review
+  - *So the condition is per runner, not per placement, and an
+    allowlist judged on the configuration (review round 3, point 2):* a
+    runner qualifies **only if every harness it configures
+    (`cfg.harnesses`, `config.py` l.217, runner-wide) is `claude-code`
+    with `require_sandbox = true`**, whether that harness is available
+    right now or not. Any other configured harness, whichever it is
+    (opencode, antigravity, Codex, or one added later), disqualifies the
+    runner, and so does Claude Code without `require_sandbox = true`.
+    Availability is not asked, because it changes while `serve` runs: the
+    keeper installs a configured harness or takes a login given later
+    (`keeper.py` l.259–277, and the probe's update at l.190–196), and an
+    ssh host unreachable at the start connects in a later tick
+    (`supervisor.py` l.1287–1294, `target.connect(self.cfg.harnesses)`).
+    Judged on the configuration, none of those changes qualification; it
+    changes only with the configuration, which `serve` reads at its
+    start. Only a qualifying runner's GitLab placements get the GitLab
+    parts. (agy is always reported `sandbox: off`, `docs/runners.md`
+    l.516; Codex stays outside the list until a card shows its sandbox
+    hides the agents' files directory.) A second runner, with its own
+    agents' user, carries the other harnesses. This is option (A) of Q2,
+    part two; the owner may choose otherwise.
+  - *The credential's owner (review round 3, point 1).* Under part one's
+    (B) the runner reads `forge_token_file`, which its own user owns.
+    In the local `single` layout, the default, the agents run as that
+    same user (`config.py` l.122, l.132–134), so every agent's unconfined
+    process could read the source file itself, and emptying `forge`
+    records would remove no copy that matters. Inside Claude Code's
+    sandbox the file would also stay readable unless it is among the
+    private paths: `_private` passes only the runner's state directory,
+    its configuration file and the agents' files directory
+    (`supervisor.py` l.3462–3465). So qualification also needs a
+    **separate credential-owning OS user**: every target where agents
+    run is either the local backend in the `agent_user` layout (agents
+    as their own user, the runner's files out of their reach,
+    b2cbf1a7) or an ssh host (the agents on another machine, where the
+    runner's file is not). On `single`, `check` refuses
+    `forge_token_file` as an error and `serve` issues no GitLab
+    credential (every `forge` record empty). As defence in depth, every
+    configured `forge_token_file` is added to `private_paths` wherever a
+    sandbox's private paths are built. Plainly: in the `single` layout no
+    unconfined harness is ever safe while a token file exists, and the
+    proposal does not offer GitLab write access there.
+  - *When a runner stops qualifying while credentials exist (review
     round 2, point 3).* Issuance covers only the placement being started.
-    If the operator later offers another harness on a target where
-    placements already hold a `forge` record (active, or stopped with
-    the record kept), that harness's sessions would run as the same OS
-    user and could read those older records. So the runner checks at
-    `serve` start, right after loading the configuration and before any
-    placement starts (the configuration is read only there; a change
-    needs a restart of the service), for each target that no longer
-    qualifies:
-    1. every placement on that target whose `forge` record is not empty,
-       active or stopped, is found by listing the agents' files directory
+    If the operator later configures another harness, or switches the
+    layout to `single`, while placements already hold a `forge` record
+    (active, or stopped with the record kept), that harness's sessions
+    would run as the same OS user and could read those older records.
+    Since qualification is judged on the configuration, it can change
+    only when `serve` starts with a new one. So at `serve` start, after
+    the configuration is loaded and after `hold_lock` (`serve.py` l.437:
+    a second `serve` refused there never reaches this step, so it cannot
+    stop the live placements), and before any placement starts, a runner
+    that no longer qualifies withdraws on every target:
+    1. every placement whose `forge` record is not empty, active or
+       stopped, is found by listing the agents' files directory
        (`agents/<placement>/git/forge`), not from the runner's memory;
     2. the active ones are stopped, and every such record is emptied
        (0 bytes, as the agents' user) and checked empty, before any
-       placement of the new harness, or any other placement on that
-       target, starts;
+       placement starts;
     3. those placements start again without the GitLab parts, with the
-       reason in the log, as any placement on a target that does not
+       reason in the log, as any placement on a runner that does not
        qualify.
-    If listing, stopping or emptying fails, the runner starts nothing on
-    that target, says why in its log, and `check` reports it as an error.
+    An ssh host unreachable at that moment is withdrawn when it first
+    connects in a tick (`supervisor.py` l.1287–1294), before any
+    placement starts there. If listing, stopping or emptying fails, the
+    runner starts nothing on that target, says why in its log, and
+    `check` reports it as an error.
     Under part one's (B) the token itself lives in the runner's own file,
     which no agent read; emptying the records removes every copy the
     agents' user could reach, since no unconfined harness has run yet.
     Under tsk-5zsfvk6f4kge's per-agent tokens the runner would also ask
     the hub to revoke them; that is that card's to specify. The
     alternative the operator chooses instead is a separate OS user: the
-    other harness goes on a second runner (or target) with its own
-    agents' user, and nothing on this target changes.
+    other harness goes on a second runner with its own agents' user, and
+    nothing on this runner changes.
 - `maity git push` reads the record through the checked descriptors
   (`clonecheck.runner_record`, as `push` is read) and gives git the token
   through **maity's own credential helper**. The helper list is emptied,
@@ -751,22 +788,25 @@ token has to be out of reach
 of every unconfined process running as the agents' OS user, or the
 harness gets no GitLab write access. Open for the owner:
 
-- **(A) Enforced isolation, per target.** The `forge` record as in gap 2,
+- **(A) Enforced isolation, per runner.** The `forge` record as in gap 2,
   written only where every harness that runs as that agents' user keeps
-  its commands in a sandbox that hides the agents' files directory.
-  - Qualifies today, as an allowlist: a target on which every offered
-    harness is `claude-code` with `require_sandbox = true`. Any other
-    harness offered there disqualifies the target: opencode (no
-    sandbox), antigravity (sandbox never verified), Codex (unchecked),
-    Claude Code without `require_sandbox = true`, or a harness added
-    later. When a target stops qualifying, the credentials already on it
-    are withdrawn first (gap 2, "When a target stops qualifying").
+  its commands in a sandbox that hides the agents' files directory, and
+  the token's source file belongs to a user no agent runs as.
+  - Qualifies today, as an allowlist on the configuration: a runner on
+    which every configured harness (`cfg.harnesses`, available or not)
+    is `claude-code` with `require_sandbox = true`, and whose agents run
+    as a separate OS user (`agent_user` layout, or ssh hosts). Anything
+    else disqualifies it: opencode (no sandbox), antigravity (sandbox
+    never verified), Codex (unchecked), Claude Code without
+    `require_sandbox = true`, a harness added later, or the `single`
+    layout. When a runner stops qualifying, the credentials already on
+    it are withdrawn first (gap 2, "When a runner stops qualifying").
   - For: small, built on what exists (the denyRead of `ctx.private`), and
     fits tsk-5zsfvk6f4kge's record unchanged.
   - Against: the operator needs a second runner (another agents' user)
     for opencode or agy next to GitLab work. The token is still readable
     by the Claude Code process and its file tools are held only by
-    permission rules. A misconfigured target is caught only by the check
+    permission rules. A misconfigured runner is caught only by the check
     card 3 adds.
 - **(B) A broker that never leaves the token readable.** The runner keeps
   the token under its own user and does the GitLab work itself: `maity`
@@ -790,8 +830,8 @@ harness gets no GitLab write access. Open for the owner:
   GitLab write access: no `forge` record, no GitLab push, no
   `maity glab` writes. The lead pushes and opens merge requests for it.
 
-**Recommendation (the owner decides): (A) for Claude Code on targets that
-qualify, (C) for opencode, antigravity and the rest for now, and (B) only
+**Recommendation (the owner decides): (A) for Claude Code on runners that
+qualify, (C) for opencode, antigravity, the `single` layout and the rest for now, and (B) only
 as a later card if GitLab write access for opencode or agy is wanted
 before their own confinement (tsk-nynpvag9zvhh, tsk-zjv2xyhyggnm) lands.**
 The cards below assume this.
@@ -920,7 +960,7 @@ hub's and the runner's tokens are never one.
 
 Cards 1 and 2 need no owner decision and can start now; so can 2b's hub
 half (its runner half waits for card 2). Cards 3 to 7 assume Q1 = A and Q2 part one's (B) with part two's
-recommendation ((A) where a target qualifies, else (C)), card 6 also Q3 = A,
+recommendation ((A) where a runner qualifies, else (C)), card 6 also Q3 = A,
 and they change shape if the owner decides otherwise.
 Each card carries a `Boundary:` paragraph (CONTRIBUTING, "Before the first
 review"), updates `docs/runners.md`, `cli/README.md`, `docs/agents.md`
@@ -971,20 +1011,36 @@ where it touches them, and records its decision in `cli/context/runner.md`.
      present; a login readable in the agents' home warned; a GitLab grant
      with `pull_requests` on a runner offering a harness that gets no
      GitLab parts warned; all of these for push-only grants too). The
-     per-target isolation condition of Q2 part two (A), as an allowlist:
-     the GitLab parts only where every harness the target offers is
-     `claude-code` with `require_sandbox = true`; `check` names each
-     harness that keeps a target from qualifying. The withdrawal at
-     `serve` start when a target stops qualifying (gap 2): stop the
-     credential-bearing placements, empty every `forge` record on the
-     target, then start anything.
-   - Test: a target with one active and one stopped placement, each with
-     a `forge` record; `[harness.opencode]` (and, separately, a Codex
-     harness) is added and `serve` restarts. Both records are empty and
-     the active placement is stopped before any placement starts, the
-     opencode placement included; a failed emptying starts nothing on
-     the target. The same change with opencode on a second runner (its
-     own agents' user) leaves both records as they were.
+     per-runner isolation condition of Q2 part two (A), as an allowlist
+     on the configuration: the GitLab parts only where every configured
+     harness (`cfg.harnesses`, available or not) is `claude-code` with
+     `require_sandbox = true` and the agents run as a separate OS user
+     (`agent_user` or ssh); `check` names each harness that keeps the
+     runner from qualifying, and refuses `forge_token_file` on `single`
+     as an error; `serve` issues no GitLab credential there. Every
+     configured `forge_token_file` added to `private_paths`. The
+     withdrawal at `serve` start, after `hold_lock`, when the runner
+     stops qualifying (gap 2): stop the credential-bearing placements,
+     empty every `forge` record, then start anything; an ssh host
+     unreachable then is withdrawn at its first connect.
+   - Tests:
+     - one active and one stopped placement, each with a `forge` record;
+       `[harness.opencode]` (and, separately, a Codex harness) is
+       configured and `serve` restarts: both records are empty and the
+       active placement is stopped before any placement starts; a
+       failed emptying starts nothing on the target; the same change on
+       a second runner (its own agents' user) leaves both records as
+       they were;
+     - the same withdrawal when the layout changes to `single`, and
+       `check` refusing `forge_token_file` there;
+     - the transition without a restart: while `serve` runs, the keeper
+       installs a configured harness, and separately takes a login for
+       one; an ssh host unreachable at the start connects in a later
+       tick. Qualification does not change in any of them (it was
+       judged on the configuration), and a runner that qualified issues
+       credentials as before, one that did not issues none;
+     - a second `serve` refused by `hold_lock` stops no placement and
+       empties no record.
    - Coordinate the record's format with tsk-5zsfvk6f4kge's runner card,
      so that B fills the same record.
    - Depends on 2.
