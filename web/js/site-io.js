@@ -286,7 +286,7 @@ window.Maity = window.Maity || {};
     const download = h("button", { type: "button", onclick: async () => {
       try { now = await readNow(); } catch (err) { status.fail(M.t("site.read_failed"), err); return; }
       status.done();
-      if (M.yourData) M.yourData.save("maity-site.json", JSON.stringify(bundleOf(now), null, 2) + "\n");
+      M.dom.saveFile("maity-site.json", JSON.stringify(bundleOf(now), null, 2) + "\n");
     } }, M.t("site.download"));
     append(root, h("h3", null, M.t("site.title")), h("p", { class: "hint" }, M.t("site.intro")), valuesForm(), json.el,
       h("div", { class: "actions" }, download), overview, stepSlot, status.el);
