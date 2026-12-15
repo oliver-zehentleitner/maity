@@ -12330,6 +12330,25 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     const capRows = MD(rowsOf(1000));
     expect(capRows.querySelectorAll("tbody tr").length === 1000 && asText(rowsOf(1001)) && MD(rowsOf(1001)).textContent.includes("| r1000 | x |"),
       "markdown: a table has at most 1000 rows; one with 1001 is text, all of it");
+    // Above a cap the block is text up to where the table would end, and no smaller table is
+    // found inside it (review round 1 of #2729): drawn as with { tables: false }.
+    const sameAsOff = (src) => {
+      const on = MD(src);
+      const off = idBox(win.Maity.markdown(src, null, { tables: false }));
+      return !on.querySelector("table") && JSON.stringify(tagsOf(on)) === JSON.stringify(tagsOf(off))
+        && on.textContent === off.textContent && on.querySelectorAll("br").length === off.querySelectorAll("br").length;
+    };
+    const wideHead = cols(33).split("\n").slice(0, 2).join("\n");
+    expect(sameAsOff(wideHead + "\na | b\n--- | ---\nc | d") && asText(wideHead + "\na | b\n--- | ---\nc | d")
+      && sameAsOff(wideHead + "\na | b\n- | -\nc | d"),
+      "markdown: a table over 32 columns is text up to its end, with no smaller table found among its rows");
+    const longInner = rowsOf(1001).replace("|---|---|\n", "|---|---|\na | b\n--- | ---\nc | d\n");
+    expect(sameAsOff(longInner) && asText(longInner),
+      "markdown: a table over 1000 rows is text up to its end, with no smaller table found among its rows");
+    const badDelimiter = MD("| a | b |\n|---|--x|\na | b\n--- | ---\nc | d");
+    expect(JSON.stringify(tagsOf(badDelimiter)) === '["p","div"]' && badDelimiter.querySelectorAll("th").map((c) => text(c)).join() === "a,b"
+      && badDelimiter.querySelectorAll("td").map((c) => text(c)).join() === "c,d",
+      "markdown: after a line whose delimiter is no delimiter, the next lines may still open a table");
     // Bounded work: a delimiter of 100 000 cells, a text of nothing but delimiter rows (each line a
     // header for the rest, were they read again from every line), and a table at both caps.
     const [wideError, wideTook] = mdTimed("|" + " a |".repeat(100000) + "\n|" + "-|".repeat(100000));

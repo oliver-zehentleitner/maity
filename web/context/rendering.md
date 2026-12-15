@@ -239,10 +239,11 @@ of one cell: a sentence written right under a table would be swallowed
 into its first column. At most 32 columns and 1000 rows: padding rows to
 the header makes columns × rows cells, and a browser lays out every cell
 before it draws the table. Above either cap, and wherever the rows are not
-a table, the lines stay text exactly as before; a table over the row cap
-is taken as text all at once and not read again from its next line, which
-for a text of nothing but delimiter rows would grow with the square of
-the lines. The signed-out visitor views (`js/visitor.js`) pass
+a table, the lines stay text exactly as before; a table over either cap
+is taken as text all at once, up to where it would end, and not read
+again from its next line: that would find a smaller table among its rows
+(review round 1 of #2729, for the column cap), and for a text of nothing
+but delimiter rows it would grow with the square of the lines. The signed-out visitor views (`js/visitor.js`) pass
 `{ tables: false }` and draw a table's lines as text, because docs/api.md
 §16.9 has them render a public `about` or card "as the page does", and the
 hub's renderer (`hub/src/maity_hub/markdown.py`) has no tables yet.

@@ -335,11 +335,11 @@ window.Maity = window.Maity || {};
     return out.map(trimmed);
   }
   // A delimiter row's alignments (left, center, right or null), one per
-  // column; null for a line that is no delimiter row or has too many.
+  // column, however many; null for a line that is no delimiter row.
   const DELIMITER = /^:?-+:?$/;
   function alignments(line) {
     const row = cells(line);
-    if (!row || !row.length || row.length > MAX_COLUMNS) return null;
+    if (!row || !row.length) return null;
     const out = [];
     for (const c of row) {
       if (!DELIMITER.test(c)) return null;
@@ -358,23 +358,26 @@ window.Maity = window.Maity || {};
   // that opens a block of its own. Not GitHub's rule, where such a line is
   // a row of one cell: a sentence right under a table stays a sentence.
   // Null where line `i` opens no table; [node, next] for a table, or
-  // [null, next] above the caps, its lines then all text at once, never
-  // read again from the line after the header. Each line is split at most
-  // three times, so the work grows with the text's length.
+  // [null, next] above either cap (too many columns or too many rows), its
+  // lines then all text at once up to where the table would end, never
+  // read again from the line after the header, so no smaller table is
+  // found inside it. Each line is split at most three times, so the work
+  // grows with the text's length.
   function table(all, i, at, anchors, level) {
     const next = all[i + 1];
     if (next === undefined || !all[i].includes("|") || !next.includes("|") || !next.includes("-") || opensBlock(next, i + 2, anchors, level)) return null;
     const align = alignments(next);
     const head = align && cells(all[i]);
     if (!head || head.length !== align.length) return null;
+    const wide = align.length > MAX_COLUMNS;
     const rows = [];
     let k = i + 2;
     for (; k < all.length && !opensBlock(all[k], k + 1, anchors, level); k += 1) {
       const row = cells(all[k]);
       if (!row) break;
-      if (rows.length <= MAX_ROWS) rows.push(row);
+      if (!wide && rows.length <= MAX_ROWS) rows.push(row);
     }
-    if (rows.length > MAX_ROWS) return [null, k];
+    if (wide || rows.length > MAX_ROWS) return [null, k];
     // Short rows are filled with empty cells, the extra cells of long ones dropped, as on GitHub.
     const cell = (tag, text, n) => h(tag, { class: align[n] ? "md-align-" + align[n] : null, scope: tag === "th" ? "col" : null }, inline(text || "", at));
     tables += 1;
