@@ -3,8 +3,6 @@ each human's choice which of its agents receive the hub's broadcasts."""
 
 from __future__ import annotations
 
-from typing import Any
-
 from fastapi import APIRouter, Query, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
@@ -40,10 +38,6 @@ class BroadcastsBody(BaseModel):
     agents: list[str] = []
 
 
-def _admin(conn: Connection, caller: Any) -> None:
-    require_instance_admin(conn, caller.principal_id)
-
-
 @router.get("/maintenance")
 def read_window(request: Request) -> JSONResponse:
     """Anyone, no sign-in: what the web reads for its banner and the full page."""
@@ -53,7 +47,7 @@ def read_window(request: Request) -> JSONResponse:
 @router.get("/admin/maintenance")
 def admin_window(request: Request, caller: HumanCaller) -> JSONResponse:
     with engine_of(request).begin() as conn:
-        _admin(conn, caller)
+        require_instance_admin(conn, caller.principal_id)
         return JSONResponse({"window": maintenance.view(maintenance.current(conn), admin=True)})
 
 
@@ -61,7 +55,7 @@ def admin_window(request: Request, caller: HumanCaller) -> JSONResponse:
 def put_window(request: Request, caller: HumanCaller, body: WindowBody) -> JSONResponse:
     text = body.text.strip()
     with events.transaction(engine_of(request)) as conn:
-        _admin(conn, caller)
+        require_instance_admin(conn, caller.principal_id)
         # One time and one read of the window for the check and the write: a running window
         # that ends between two reads would pass the check as running and be written as new.
         now = clock.now()
@@ -77,7 +71,7 @@ def put_window(request: Request, caller: HumanCaller, body: WindowBody) -> JSONR
 @router.delete("/admin/maintenance")
 def cancel_window(request: Request, caller: HumanCaller) -> JSONResponse:
     with events.transaction(engine_of(request)) as conn:
-        _admin(conn, caller)
+        require_instance_admin(conn, caller.principal_id)
         row = maintenance.current(conn)
         if row is not None and maintenance.state(row) == "running":
             raise ApiError(409, "maintenance_running", "a running window is ended, not cancelled")
@@ -89,7 +83,7 @@ def cancel_window(request: Request, caller: HumanCaller) -> JSONResponse:
 @router.post("/admin/maintenance/end")
 def end_window(request: Request, caller: HumanCaller) -> JSONResponse:
     with engine_of(request).begin() as conn:
-        _admin(conn, caller)
+        require_instance_admin(conn, caller.principal_id)
         row = maintenance.current(conn)
         if row is None or maintenance.state(row) != "running":
             raise ApiError(409, "maintenance_not_running", "no window is running")
@@ -106,7 +100,7 @@ def list_changes(
 ) -> JSONResponse:
     c = t.maintenance_change.c
     with engine_of(request).begin() as conn:
-        _admin(conn, caller)
+        require_instance_admin(conn, caller.principal_id)
         query = select(t.maintenance_change)
         if cursor is not None:
             at, row_id = paging.uncursor(cursor)
@@ -121,9 +115,7 @@ def list_changes(
                     "action": r.action,
                     "window": {
                         "id": r.window_id,
-                        "from": clock.rfc3339(r.starts_at),
-                        "until": clock.rfc3339(r.ends_at),
-                        "text": r.text,
+                        **maintenance.window_fields(r.starts_at, r.ends_at, r.text),
                     },
                     "by": r.by,
                     "at": ts(r.at),
