@@ -30,7 +30,6 @@ def _with_position() -> Any:
         p.c.acknowledged_seq,
         p.c.not_listening_since,
         p.c.not_listening_seq,
-        p.c.not_listening_request_id,
     ).join(p, p.c.session_id == t.agent_session.c.id)
 
 
@@ -688,41 +687,6 @@ def test_an_episode_files_no_request_in_any_mode(setup: Setup, mode: str) -> Non
     assert s.session().not_listening_since is not None
     assert len(s.events()) == 1
     assert s.notices() == []
-
-
-def test_a_request_per_episode_from_before_is_withdrawn_at_the_first_digest_hour(
-    setup: Setup,
-) -> None:
-    """§5.3: when the digest replaces the requests per episode, the hub withdraws every one
-    still open at the first digest hour; the episode itself goes on."""
-    from maity_hub import not_listening_digest
-    from maity_hub.events import transaction
-    from maity_hub.routes.requests import file_hub_notice
-
-    s = setup
-    s.message()
-    s.at(11)
-    s.sweep()
-    session = s.session()
-    with transaction(s.engine) as conn:  # as the hub filed it before the digest
-        member = conn.execute(
-            select(t.membership).where(t.membership.c.id == session.membership_id)
-        ).one()
-        old = file_hub_notice(
-            conn, member.project_id, member.id, s.agent.id, "agent (x) is not listening", "-"
-        )
-        conn.execute(
-            update(t.agent_session_project)
-            .where(t.agent_session_project.c.session_id == session.id)
-            .values(not_listening_request_id=old)
-        )
-    assert [n["status"] for n in s.notices()] == ["open"]
-    s.at(200)
-    not_listening_digest.run(s.engine)
-    statuses = {n["id"]: n["status"] for n in s.notices()}
-    assert statuses[old] == "withdrawn"
-    assert s.session().not_listening_since is not None
-    assert s.session().not_listening_request_id is None
 
 
 def test_an_agent_without_an_owner_adds_no_owner_to_the_audience(setup: Setup) -> None:

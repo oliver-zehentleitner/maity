@@ -197,17 +197,11 @@ def audience_of(conn: Connection, member: Any, *, admins_always: bool = True) ->
     if boss is not None:
         audience.insert(0, f"member:{boss}")
     owner = agent_owners.owner_of(conn, member.agent_id)
-    owner_member = (
+    if (
         owner is not None
-        and conn.execute(
-            select(t.membership.c.id).where(
-                t.membership.c.project_id == member.project_id,
-                t.membership.c.human_id == owner,
-                t.membership.c.active.is_(True),
-            )
-        ).first()
-    )
-    if owner_member and f"member:{owner}" not in audience:
+        and agent_owners.owner_is_member(conn, member.project_id, owner)
+        and f"member:{owner}" not in audience
+    ):
         audience.append(f"member:{owner}")
     return audience
 
@@ -237,13 +231,22 @@ def _announce(
 def _escalate(conn: Connection, member: Any, credential: Any, session: Any) -> None:
     """The open episode's second event, once, when it reaches `ESCALATE` (§5.3): it wakes the
     member the agent reports to; the audience is the start's. Called for an episode that stays
-    open and in the pass that opens one, which may already be due when the first sweep that
-    sees it comes late. Under the project's lock, the episode's mark is set in the transaction
-    that writes the event, so a later pass, a restart or another replica's worker writes none;
-    the mark is set only where it is still unset, and the event written only when that set
-    it, so a caller without the lock writes none twice either."""
-    since = session.not_listening_since
-    if session.not_listening_escalated_at is not None or clock.now() < since - WAIT + ESCALATE:
+    open; the pass that opens one calls `_escalate_since`. Under the project's lock, the
+    episode's mark is set in the transaction that writes the event, so a later pass, a restart
+    or another replica's worker writes none; the mark is set only where it is still unset, and
+    the event written only when that set it, so a caller without the lock writes none twice
+    either."""
+    if session.not_listening_escalated_at is not None:
+        return
+    _escalate_since(conn, member, credential, session, session.not_listening_since)
+
+
+def _escalate_since(
+    conn: Connection, member: Any, credential: Any, session: Any, since: datetime
+) -> None:
+    """`_escalate` for an episode that started at `since` and has no mark: the one the pass
+    just opened, which may already be due when the first sweep that sees it comes late."""
+    if clock.now() < since - WAIT + ESCALATE:
         return
     p = t.agent_session_project
     marked = conn.execute(
@@ -266,12 +269,7 @@ def _escalate(conn: Connection, member: Any, credential: Any, session: Any) -> N
     )
 
 
-def _end(conn: Connection, member: Any, credential: Any, session: Any, reason: str) -> None:
-    from maity_hub.routes.requests import withdraw_hub_notice
-
-    # A request filed per episode before the owner's digest replaced it (§5.3); the digest's
-    # first hour withdraws the others.
-    withdraw_hub_notice(conn, session.not_listening_request_id, reason)
+def _end(conn: Connection, member: Any, credential: Any, session: Any) -> None:
     _announce(conn, member, credential, session, session.not_listening_since, ended=True)
     conn.execute(
         update(t.agent_session_project)
@@ -279,7 +277,6 @@ def _end(conn: Connection, member: Any, credential: Any, session: Any, reason: s
         .values(
             not_listening_since=None,
             not_listening_seq=None,
-            not_listening_request_id=None,
             not_listening_escalated_at=None,
         )
     )
@@ -302,7 +299,6 @@ def _session_in(conn: Connection, session_id: str, membership_id: int) -> Any:
             p.c.acknowledged_seq,
             p.c.not_listening_since,
             p.c.not_listening_seq,
-            p.c.not_listening_request_id,
             p.c.not_listening_escalated_at,
         )
         .join(p, p.c.session_id == t.agent_session.c.id)
@@ -349,10 +345,8 @@ def _check(engine: Engine, session_id: str, membership_id: int) -> None:
         ).one()
         why = _excluded(conn, session, member, credential)
         if session.not_listening_since is not None:
-            if why is not None:
-                _end(conn, member, credential, session, why)
-            elif session.acknowledged_seq >= session.not_listening_seq:
-                _end(conn, member, credential, session, "the agent read its events again")
+            if why is not None or session.acknowledged_seq >= session.not_listening_seq:
+                _end(conn, member, credential, session)  # excluded now, or read its events again
             else:
                 _escalate(conn, member, credential, session)
             return
@@ -384,11 +378,11 @@ def _check(engine: Engine, session_id: str, membership_id: int) -> None:
                 not_listening_escalated_at=None,
             )
         )
-        refreshed = _session_in(conn, session_id, membership_id)
-        _announce(conn, member, credential, refreshed, since, ended=False)
+        _announce(conn, member, credential, session, since, ended=False)
         # A first sweep that comes late may find the episode due already: escalated in the
-        # same pass, after its start, or a read before the next pass would lose the wake.
-        _escalate(conn, member, credential, refreshed)
+        # same pass, after its start, or a read before the next pass would lose the wake. The
+        # mark was just cleared above.
+        _escalate_since(conn, member, credential, session, since)
         # The same episode, to the same member: a holder that stops (§6.5).
         from maity_hub import holder_stalled
 
@@ -418,8 +412,9 @@ def sweep(engine: Engine) -> None:
 
 
 class Worker(worker_runs.SweepWorker):
-    """Runs `sweep` every minute (§5.3), then the lease expiry's `claim_expired` (§6.5) and
-    the group chats' unread nudge (§9.2)."""
+    """Runs `sweep` every minute (§5.3), then the lease expiry's `claim_expired` (§6.5), the
+    pass over an outsider's waiting claim requests (§6.5), the group chats' unread nudge
+    (§9.2) and the chat access sweep (§9.6), each in its own `try`."""
 
     claim_name, thread_name, logger = "not-listening", "maity-not-listening", log
     failed = "the not-listening sweep failed"

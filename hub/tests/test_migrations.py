@@ -3665,3 +3665,108 @@ def test_a_pictures_source_is_checked_exactly_and_the_upgrade_stops_on_a_padded_
     drop("hum-padded", "hum-exact", "hum-uploaded", "hum-generated")
     migrate(engine)
     assert current_revision(engine) == head_revision(engine)
+
+
+def test_nl_request_id_withdraws_the_leftover_requests_once_and_drops_the_column(
+    migrated: Engine,
+) -> None:
+    """20261215095643 (§5.3, tsk-mpqqc07cww6v): an open per-episode notice a session still
+    names and an open digest request without stored lines are withdrawn, each with its
+    addressee's `personal_request_withdrawn` record and no event; a notice no session names,
+    one already closed and a digest with its lines stay as they are; the column goes. A
+    downgrade re-adds it empty and reopens nothing, and the upgrade run again changes nothing."""
+    from sqlalchemy import inspect, select, update
+
+    from maity_hub import tables as t
+    from maity_hub.events import transaction
+    from maity_hub.routes.requests import file_hub_digest, file_hub_notice, withdraw_hub_notice
+    from tests import factory
+
+    revision = "20261215095643_nl_request_id"
+    before = _before(migrated, revision)
+    downgrade(migrated, before)
+    owner = factory.human(migrated, "owner")
+    project_id = factory.project(migrated, "alpha")
+    factory.membership(migrated, project_id, "owner", human_id=owner)
+    agent = factory.agent(migrated, project_id, owner, "coder")
+    line = {"membership_id": agent.membership_id, "instance": "wle2", "kind": "episode"}
+    other = factory.human(migrated, "other")
+    with transaction(migrated) as conn:
+
+        def notice() -> str:
+            return file_hub_notice(
+                conn, project_id, agent.membership_id, agent.agent_id, "agent is not listening", "-"
+            )
+
+        named, closed, unnamed = notice(), notice(), notice()
+        withdraw_hub_notice(conn, closed, "answered elsewhere")
+        legacy = file_hub_digest(conn, owner, "1 of your agent instances", "-", [line])
+        conn.execute(update(t.request).where(t.request.c.id == legacy).values(not_listening=None))
+        # A second owner's digest with its lines: the shape that stays.
+        current = file_hub_digest(conn, other, "1 of your agent instances", "-", [line])
+    position = _reflected(migrated, "agent_session_project")["agent_session_project"]
+    with migrated.begin() as conn:
+        conn.execute(
+            update(position)
+            .where(position.c.session_id == agent.session_id)
+            .values(not_listening_request_id=named)
+        )
+        # A second session row that names the closed one: it stays closed as it was.
+        conn.execute(
+            update(position)
+            .where(position.c.session_id != agent.session_id)
+            .values(not_listening_request_id=closed)
+        )
+
+    def state() -> tuple[dict[str, Any], list[Any], list[Any]]:
+        with migrated.connect() as conn:
+            requests = {r.id: r._asdict() for r in conn.execute(select(t.request))}
+            records = conn.execute(
+                select(
+                    t.account_record.c.human_id, t.account_record.c.type, t.account_record.c.data
+                ).order_by(t.account_record.c.n)
+            ).all()
+            kinds = conn.execute(select(t.event.c.kind).order_by(t.event.c.seq)).scalars().all()
+        return requests, list(records), list(kinds)
+
+    old_requests, old_records, old_events = state()
+    migrate(migrated, revision)
+    requests, records, kinds = state()
+    assert kinds == old_events  # no event
+    for request_id, reason in (
+        (named, "the owner's digest replaces it"),
+        (legacy, "what the digest shows changed; a new one follows when something is new"),
+    ):
+        row = requests[request_id]
+        assert (row["status"], row["withdraw_reason"]) == ("withdrawn", reason)
+        assert row["withdrawn_at"] is not None and row["task_snapshot"] is None
+        assert row["changed_by_credential"] is None
+    for request_id in (closed, unnamed, current):
+        assert requests[request_id] == old_requests[request_id]
+    assert records[: len(old_records)] == old_records
+    assert records[len(old_records) :] == [
+        (
+            owner,
+            "personal_request_withdrawn",
+            {"request_id": named, "project_id": project_id, "org_id": None, "status": "withdrawn"},
+        ),
+        (
+            owner,
+            "personal_request_withdrawn",
+            {"request_id": legacy, "project_id": None, "org_id": None, "status": "withdrawn"},
+        ),
+    ]
+    columns = {c["name"] for c in inspect(migrated).get_columns("agent_session_project")}
+    assert "not_listening_request_id" not in columns
+
+    # The downgrade re-adds the column empty and reopens nothing; the upgrade again changes
+    # nothing.
+    downgrade(migrated, before)
+    position = _reflected(migrated, "agent_session_project")["agent_session_project"]
+    with migrated.connect() as conn:
+        assert set(conn.execute(select(position.c.not_listening_request_id)).scalars()) == {None}
+    assert state() == (requests, records, kinds)
+    migrate(migrated, revision)
+    assert state() == (requests, records, kinds)
+    migrate(migrated)
+    assert current_revision(migrated) == head_revision(migrated)

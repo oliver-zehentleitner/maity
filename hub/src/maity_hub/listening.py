@@ -233,7 +233,7 @@ def stop(*, every: bool = False) -> None:
             conn.execute(delete(t.long_poll).where(t.long_poll.c.pod == POD))
             conn.execute(delete(t.hub_pod).where(t.hub_pod.c.pod == POD))
     except Exception:
-        log.warning("the listening registry could not remove this process's rows")
+        log.warning("the listening registry could not remove this process's rows", exc_info=True)
 
 
 def _write(engine: Engine, stopping: threading.Event) -> None:
@@ -257,7 +257,9 @@ def _write(engine: Engine, stopping: threading.Event) -> None:
             if item[0] in ("open", "close"):
                 _apply(engine, *item)
         except Exception:
-            log.warning("the listening registry could not write; the heartbeat retries")
+            log.warning(
+                "the listening registry could not write; the heartbeat retries", exc_info=True
+            )
         finally:
             if queued:
                 _writes.task_done()  # `reset` waits until what was queued is written

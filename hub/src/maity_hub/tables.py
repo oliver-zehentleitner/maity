@@ -1446,10 +1446,9 @@ agent_session_project = Table(
     _ref("session_id", "agent_session.id", nullable=False),
     _membership_ref("membership_id", nullable=False),
     Column("acknowledged_seq", BIG_ID, nullable=False),  # the cursor: highest `after` seen
-    # Not listening (§5.3): an episode's start, the oldest event that waited, and its notice.
+    # Not listening (§5.3): an episode's start and the oldest event that waited.
     Column("not_listening_since", UtcDateTime),
     Column("not_listening_seq", BIG_ID),
-    Column("not_listening_request_id", String(ID)),
     # When the episode woke the member the agent reports to, 30 minutes on (§5.3): once each.
     Column("not_listening_escalated_at", UtcDateTime),
     PrimaryKeyConstraint("session_id", "membership_id"),

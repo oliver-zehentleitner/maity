@@ -1320,9 +1320,10 @@ newest record is open; it does not grow with the number of items.
 Until 2026-10-30 an owner under `inbox` got one request per episode, filed when it
 started; a mode that left `inbox` mid-episode kept it open beside the bell item, so every
 digest hour withdrew those still open for an owner not under `inbox`. Since the digest
-request (tsk-9cft0j3wz3tz) an episode files no request in any mode, and the hour withdraws
-the per-episode requests still open for every owner (`withdraw_episode_requests`, §5.3 "at
-the first digest hour"); the episode itself goes on.
+request (tsk-9cft0j3wz3tz) an episode files no request in any mode, and the hour withdrew
+the per-episode requests still open for every owner (`withdraw_episode_requests`); the
+episode itself goes on. Since revision 20261215095643 the hour no longer looks: that
+revision withdrew the last ones and dropped the column that named them (8677c895 below).
 
 **Reason:** `account_record` is append-only; read marks are its only change after the
 write. Deriving the open state and the count on read keeps that, lists the item exactly
@@ -1334,6 +1335,45 @@ state of its own to lose.
   that would be rewritten after it was written.
 - Keep "is an item open" in the worker's memory: lost at a restart, and the bell would
   need the worker to answer.
+
+## The last per-episode requests are withdrawn by an SQL-only migration, and the hourly pass stops looking for them
+
+**Id:** 8677c895-f90d-464f-8399-f3f49f731f20
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-mpqqc07cww6v (from the clean-up audit tsk-hgnbapyw7hnh), item 1; the project lead's choice between the three options in the card's notes, 2026-12-15; migration `20261215095643_nl_request_id`
+**See:** notifications.md#the-agents_not_listening-record-is-written-only-when-it-flips-the-bell-reads-whether-it-is-open-and-its-count-live — 5e46712b-271b-4b43-ba30-8017f745184e — as of 2026-12-15
+
+Two compatibility paths carried the requests from before the owner's digest: every hourly
+pass joined every owner's sessions for an open per-episode request
+(`agent_session_project.not_listening_request_id`) and withdrew it, the end of an episode
+withdrew its own, and a digest request filed before its lines were stored counted as
+changed. Nothing had written that column since the digest, but a running hub could still
+hold such rows, so they could not simply be dropped. Revision 20261215095643 withdraws
+them once, in SQL (status, `withdrawn_at`, the reason the pass gave, the addressee's
+`personal_request_withdrawn` record), touching only rows still open and, for the notices,
+still named by a session, so a second run changes nothing; then it drops the column, and
+the code paths and their tests go. Its downgrade re-adds the column empty and reopens
+nothing.
+
+What the migration does not do is what the app did around it: no `request_withdrawn` event
+for such a notice and no bell ring, and a pre-lines digest is not re-filed in the same step,
+so until the next hourly pass files a new one (while an instance is away) the owner can be
+without a digest request for up to an hour.
+
+**Reason:** no migration in this project writes events or imports app logic, and the
+leftovers did not justify the first one; the event and the hour without a digest were
+accepted as the only visible effect.
+
+**Rejected alternatives:**
+- The migration calls the app's `withdraw_hub_notice` and `close_request`: the same events
+  as before, but a migration tied to app code that later changes, which could break a fresh
+  install that replays it.
+- Two releases, the withdraw kept until no row names a request and the drop in a follow-up:
+  a release of carrying the join for leftovers.
+- Drop the paths without a migration step: an open notice that a session still named would
+  have stayed open for good.
 
 ## The digest request is found by its shape, rewritten in place, and `seen` is compared by time
 

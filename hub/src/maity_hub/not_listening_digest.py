@@ -19,8 +19,6 @@ the hour would show differ, it is withdrawn and, while an away instance is not s
 one filed, so an answer from a page that has not seen the change is `request_not_open`.
 Answering `seen` records, per owner and listed instance, the `last_seen_at` and the episode's
 `since` the request showed (`not_listening_seen`); an instance is silenced while one matches.
-The digest replaces the request per episode the hub filed before, in every mode: the first
-hour withdraws those still open.
 """
 
 from __future__ import annotations
@@ -36,7 +34,7 @@ from sqlalchemy import Connection, Engine, and_, insert, select, update
 from maity_hub import clock, maintenance, worker_runs, write_guard
 from maity_hub import tables as t
 from maity_hub.cards import SOME_INSTANCE, open_claims
-from maity_hub.events import lock_projects, transaction
+from maity_hub.events import transaction
 from maity_hub.notifications import preferences, records
 from maity_hub.seen import latest_call
 
@@ -327,37 +325,6 @@ def _is_open(row: Any | None) -> bool:
     return row is not None and int((row.data or {}).get("instances", 0)) > 0
 
 
-def withdraw_episode_requests(conn: Connection, owner_id: str) -> None:
-    """Withdraw the per-episode requests still open for the owner's sessions, filed before
-    the digest replaced them (§5.3). The session forgets the request only if it still holds
-    this one."""
-    from maity_hub.routes.requests import withdraw_hub_notice
-
-    # The episode, and its request, are per project of the session (`agent_session_project`).
-    s = t.agent_session_project.c
-    held = conn.execute(
-        select(s.session_id, s.membership_id, s.not_listening_request_id, t.membership.c.project_id)
-        .join(t.membership, t.membership.c.id == s.membership_id)
-        .join(t.agent_profile, t.agent_profile.c.id == t.membership.c.agent_id)
-        .where(t.agent_profile.c.owner_id == owner_id, s.not_listening_request_id.isnot(None))
-        .order_by(t.membership.c.project_id, s.session_id)
-    ).all()
-    # The projects' locks first, as the episode's own check takes them (not_listening.check):
-    # the request's withdrawal emits under that lock, so the other order could deadlock.
-    lock_projects(conn, (row.project_id for row in held))
-    for session_id, membership_id, request_id, _ in held:
-        withdraw_hub_notice(conn, request_id, "the owner's digest replaces it")
-        conn.execute(
-            update(t.agent_session_project)
-            .where(
-                s.session_id == session_id,
-                s.membership_id == membership_id,
-                s.not_listening_request_id == request_id,
-            )
-            .values(not_listening_request_id=None)
-        )
-
-
 TITLE = "{n} of your agent instances are not listening"
 TITLE_AWAY = "{n} of your agent instances are away"
 ADVICE = (
@@ -514,8 +481,7 @@ def _inbox(conn: Connection, owner_id: str, now: datetime | None) -> None:
     shown = lines(away)
     found = open_digest(conn, owner_id)
     if found is not None:
-        # A request filed before the lines were stored has none, and counts as changed.
-        if found.not_listening is not None and _shown(found.not_listening) == _shown(shown):
+        if _shown(found.not_listening) == _shown(shown):
             return
         close_request(conn, found.id, "withdrawn", None, reason=CHANGED if away else NONE_LEFT)
     seen = _seen(conn, owner_id)
@@ -528,15 +494,12 @@ def reconcile(conn: Connection, owner_id: str, now: datetime | None = None) -> N
     instances. The owner's account lock comes first, shared, as every write of the account
     takes it (`write_guard.share`): the pass has no caller, and a deletion of the account takes
     it exclusively before anything else, so the two run one after the other, and a deleted
-    owner is left alone. The old per-episode requests go next, under their projects' locks;
-    then the owner's row is locked, the order every path takes (project, then human), so two
-    passes over the same owner run one after the other and the second sees what the first
-    wrote."""
+    owner is left alone. Then the owner's row is locked, so two passes over the same owner
+    run one after the other and the second sees what the first wrote."""
     write_guard.share(conn, owner_id)
     deleted = conn.execute(select(t.human.c.deleted_at).where(t.human.c.id == owner_id)).first()
     if deleted is None or deleted.deleted_at is not None:
         return
-    withdraw_episode_requests(conn, owner_id)
     records.lock_human(conn, owner_id)
     mode = preferences.preferences(conn, owner_id)["not_listening"]["mode"]
     if mode == "inbox":
