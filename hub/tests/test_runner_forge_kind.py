@@ -14,8 +14,9 @@ from maity_hub import placements as pl
 from maity_hub import tables as t
 from tests import flow
 from tests.conftest import ClientFactory
+from tests.test_auth_agent import signed
 from tests.test_placements import Setup, allow_instances, placed, report
-from tests.test_runner_stream import attach, hello
+from tests.test_runner_stream import attach, hello, send
 from tests.test_runners import call, paired
 
 REPOSITORY = "https://github.com/oliver-zehentleitner/maity"
@@ -109,3 +110,42 @@ def test_no_repository_names_no_kind() -> None:
     pins the null beside it through the API)."""
     assert pl.runner_forge_kind(None, LISTED) is None
     assert pl.runner_forge_kind("https://gitlab.com/team/app", LISTED) == "gitlab"
+
+
+def test_every_runner_read_of_a_placement_carries_the_kind(
+    make_client: ClientFactory, migrated: Engine
+) -> None:
+    """The hello's placements, the closed list and the workspace report's answer too (§15.8)."""
+    s = _setup(make_client, migrated)
+    body = placed(s)
+    _move(migrated, "https://gitlab.com/team/app")
+    [in_hello] = hello(s.client, s.runner).json()["placements"]
+    assert in_hello["workspace"]["forge_kind"] == "gitlab"
+    report(s, body, 1)
+    s.owner.delete(f"/projects/maintainer/maity/placements/{body['id']}")
+    assert report(s, body, 2, state="stopped", reason="stopped_by_hub").status_code == 200
+    path, query = "/api/v1/runner/placements", "closed=true"
+    closed = s.client.get(f"{path}?{query}", headers=signed(s.runner, "GET", path, query))
+    [item] = closed.json()["items"]
+    assert item["workspace"]["forge_kind"] == "gitlab"
+    reported = send(
+        s.client,
+        s.runner,
+        "POST",
+        f"/api/v1/runner/placements/{body['id']}/workspace",
+        {"epoch": 1, "state": "removed"},
+    )
+    assert reported.status_code == 200, reported.text
+    assert reported.json()["workspace"]["forge_kind"] == "gitlab"
+
+
+def test_the_projects_own_forge_setting_never_names_the_kind(
+    make_client: ClientFactory, migrated: Engine
+) -> None:
+    s = _setup(make_client, migrated)
+    _move(migrated, "https://git.firma.at/team/app")
+    setting = {"host": "git.firma.at", "kind": "gitlab"}
+    done = s.owner.patch("/projects/maintainer/maity", {"settings": {"repository_forge": setting}})
+    assert done.status_code == 200, done.text
+    [project] = hello(s.client, s.runner).json()["projects"]
+    assert (project["repository"], project["forge_kind"]) == ("https://git.firma.at/team/app", None)
