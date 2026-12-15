@@ -866,7 +866,9 @@ too.
    are drawn as Markdown (`js/markdown.js`): paragraphs and line breaks,
    headings as strong lines, lists (nested by indentation, at most eight
    deep), quotes, fenced code with its language
-   and a **Copy** button (and a warning for invisible characters in it), inline code (a click, Enter
+   and a **Copy** button (and a warning for invisible characters in it), GitHub's pipe tables
+   (alignment from the colons, a wide one scrolling inside the message; at most 32 columns and
+   1000 rows, else text; as text in the signed-out visitor views, as the hub's page), inline code (a click, Enter
    or Space copies it, "Copied" beside it; a click that ends a selection copies nothing), strong and em, and links only when plain
    `https`; raw HTML stays visible as text. **Quote** under a message puts
    it into the composer as a quote. **Agree** and **Disagree** under someone else's message give

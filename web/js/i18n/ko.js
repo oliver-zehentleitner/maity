@@ -2845,6 +2845,7 @@ window.MAITY_I18N["ko"] = {
   "md.copy_failed": "복사하지 못했어요 — 텍스트를 선택하세요",
   "md.goes_to": "(이동 대상: {host})",
   "md.invisible": "이 코드에는 보이지 않는 문자(양방향 또는 폭 없는 문자)가 있습니다. 복사한 내용이 보이는 내용과 다를 수 있습니다.",
+  "md.table": "표 {n}",
   "meat.chat.follow": "내 프로필을 따르기",
   "meat.chat.label": "이 채팅의 Meat Proxy",
   "meat.chat.not_saved": "Meat Proxy를 전환하지 못했어요: {reason}",

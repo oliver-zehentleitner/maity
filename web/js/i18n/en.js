@@ -2910,6 +2910,7 @@ window.MAITY_I18N["en"] = {
   "md.copy_failed": "Copy failed — select the text",
   "md.goes_to": "(goes to {host})",
   "md.invisible": "This code contains invisible characters (bidi or zero-width); what you copy may differ from what you see.",
+  "md.table": "Table {n}",
   "meat.chat.follow": "Follow my profile",
   "meat.chat.label": "Meat proxy in this chat",
   "meat.chat.not_saved": "Meat proxy not switched: {reason}",

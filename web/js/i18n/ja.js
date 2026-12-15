@@ -2845,6 +2845,7 @@ window.MAITY_I18N["ja"] = {
   "md.copy_failed": "コピーに失敗しました — テキストを選択してください",
   "md.goes_to": "({host} へ移動します)",
   "md.invisible": "このコードには、見えない文字 (双方向制御文字またはゼロ幅文字) が含まれています。コピーされる内容が、見えているものと異なる場合があります。",
+  "md.table": "表 {n}",
   "meat.chat.follow": "プロフィールに従う",
   "meat.chat.label": "このチャットでの Meat Proxy",
   "meat.chat.not_saved": "Meat Proxy は切り替えられませんでした: {reason}",

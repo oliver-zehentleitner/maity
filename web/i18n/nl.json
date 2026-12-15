@@ -2891,6 +2891,7 @@
   "md.copy_failed": "Kopiëren mislukt — selecteer de tekst",
   "md.goes_to": "(gaat naar {host})",
   "md.invisible": "Deze code bevat onzichtbare tekens (bidi of zero-width); wat je kopieert kan afwijken van wat je ziet.",
+  "md.table": "Tabel {n}",
   "meat.chat.follow": "Mijn profiel volgen",
   "meat.chat.label": "Meat proxy in deze chat",
   "meat.chat.not_saved": "Meat proxy niet omgeschakeld: {reason}",
