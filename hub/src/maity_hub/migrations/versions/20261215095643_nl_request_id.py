@@ -10,10 +10,14 @@ then drops the column (tsk-mpqqc07cww6v):
 
 - Every open request a session still names: `status` `withdrawn`, `withdrawn_at` now,
   `withdraw_reason` "the owner's digest replaces it" (the reason the pass gave),
-  `task_snapshot` NULL (such a notice names no card), `changed_by_credential` NULL.
-- Every open digest request without stored lines (personal, filed by the hub, with neither
-  project nor organisation nor report): the same, with the reason the pass gave for a changed
-  digest. The next hourly pass files a new one if an instance is still away.
+  `task_snapshot` NULL (such a notice names no card), `changed_by_credential` and
+  `changed_via` NULL.
+- Every open digest request without stored lines, found by the digest's whole identity as
+  `requests.file_hub_digest` has always filed it: personal, filed by the hub, class `info`,
+  with neither project, organisation, report, proposal nor asker. An owner's chat-access
+  consent (`chat_request`: class `consent`, a proposal) and a report's request share the rest
+  of that shape and stay as they are. The same fields, with the reason the pass gave for a
+  changed digest. The next hourly pass files a new one if an instance is still away.
 - For each, the addressee's account record `personal_request_withdrawn`
   (`{request_id, project_id, org_id, status}`), at now or just after the human's newest
   record, as `notifications.records.write` stamps it.
@@ -57,6 +61,10 @@ request = sa.table(
     sa.column("project_id", sa.String(40)),
     sa.column("org_id", sa.String(40)),
     sa.column("report_id", sa.String(40)),
+    sa.column("class", sa.String(16)),
+    sa.column("proposal", JSON_VALUE),
+    sa.column("asked_by", sa.BigInteger),
+    sa.column("asked_by_human", sa.String(40)),
     sa.column("to_human", sa.String(40)),
     sa.column("personal", sa.Boolean),
     sa.column("filed_by", sa.String(16)),
@@ -66,6 +74,7 @@ request = sa.table(
     sa.column("withdraw_reason", sa.Text),
     sa.column("task_snapshot", JSON_VALUE),
     sa.column("changed_by_credential", sa.String(40)),
+    sa.column("changed_via", sa.String(16)),
 )
 record = sa.table(
     "account_record",
@@ -87,9 +96,10 @@ def _withdraw(conn: sa.Connection, rows: Sequence[Any], reason: str, now: dateti
                 withdraw_reason=reason,
                 task_snapshot=None,
                 changed_by_credential=None,
+                changed_via=None,
             )
         ).rowcount
-        if done != 1 or row.to_human is None or row.personal is not True:
+        if done != 1 or row.to_human is None or not row.personal:
             continue
         newest = conn.execute(
             sa.select(sa.func.max(record.c.at)).where(record.c.human_id == row.to_human)
@@ -129,9 +139,13 @@ def upgrade() -> None:
             request.c.to_human.is_not(None),
             request.c.personal.is_(True),
             request.c.filed_by == "hub",
+            request.c["class"] == "info",
             request.c.project_id.is_(None),
             request.c.org_id.is_(None),
             request.c.report_id.is_(None),
+            request.c.proposal.is_(None),
+            request.c.asked_by.is_(None),
+            request.c.asked_by_human.is_(None),
             request.c.not_listening.is_(None),
         )
         .order_by(request.c.id)

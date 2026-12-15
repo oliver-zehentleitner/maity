@@ -3673,13 +3673,22 @@ def test_nl_request_id_withdraws_the_leftover_requests_once_and_drops_the_column
     """20261215095643 (§5.3, tsk-mpqqc07cww6v): an open per-episode notice a session still
     names and an open digest request without stored lines are withdrawn, each with its
     addressee's `personal_request_withdrawn` record and no event; a notice no session names,
-    one already closed and a digest with its lines stay as they are; the column goes. A
-    downgrade re-adds it empty and reopens nothing, and the upgrade run again changes nothing."""
-    from sqlalchemy import inspect, select, update
+    one already closed, a digest with its lines, an owner's open chat-access consent and an
+    open report request (the last two of the digest's shape but for class, proposal or
+    report) stay as they are; the column goes. A downgrade re-adds it empty and reopens
+    nothing, the upgrade run again changes nothing, and the hourly digest pass afterwards
+    leaves the consent and the report request open."""
+    from sqlalchemy import insert, inspect, select, update
 
+    from maity_hub import clock, not_listening_digest
     from maity_hub import tables as t
     from maity_hub.events import transaction
-    from maity_hub.routes.requests import file_hub_digest, file_hub_notice, withdraw_hub_notice
+    from maity_hub.routes.requests import (
+        file_hub_digest,
+        file_hub_notice,
+        file_hub_report,
+        withdraw_hub_notice,
+    )
     from tests import factory
 
     revision = "20261215095643_nl_request_id"
@@ -3691,6 +3700,39 @@ def test_nl_request_id_withdraws_the_leftover_requests_once_and_drops_the_column
     agent = factory.agent(migrated, project_id, owner, "coder")
     line = {"membership_id": agent.membership_id, "instance": "wle2", "kind": "episode"}
     other = factory.human(migrated, "other")
+    admin = factory.human(migrated, "admin")
+    # A second, ended session of the same instance (one live session per credential), so a
+    # second position row can name a request.
+    second_session = "ses-nl-second"
+    with migrated.begin() as conn:
+        conn.execute(
+            insert(t.agent_session).values(
+                id=second_session,
+                credential_id=agent.credential_id,
+                harness="Claude Code",
+                started_at=clock.now(),
+                last_seen_at=clock.now(),
+                live=None,
+                ended_at=clock.now(),
+            )
+        )
+        conn.execute(
+            insert(t.agent_session_project).values(
+                session_id=second_session, membership_id=agent.membership_id, acknowledged_seq=0
+            )
+        )
+        conn.execute(
+            insert(t.abuse_report).values(
+                id="rpt-nl-control",
+                reporter=owner,
+                account_id=other,
+                target_type="profile",
+                target_id=other,
+                reason="spam",
+                status="open",
+                created_at=clock.now(),
+            )
+        )
     with transaction(migrated) as conn:
 
         def notice() -> str:
@@ -3704,6 +3746,34 @@ def test_nl_request_id_withdraws_the_leftover_requests_once_and_drops_the_column
         conn.execute(update(t.request).where(t.request.c.id == legacy).values(not_listening=None))
         # A second owner's digest with its lines: the shape that stays.
         current = file_hub_digest(conn, other, "1 of your agent instances", "-", [line])
+        # The owner's open chat-access consent, as `chat_request._insert` files it: the
+        # digest's shape but for its class and its proposal, and no lines either.
+        consent = "req-nl-chat-consent"
+        conn.execute(
+            insert(t.request).values(
+                id=consent,
+                project_id=None,
+                org_id=None,
+                **{"class": "consent"},
+                title="Chat access",
+                summary="-",
+                options=[{"id": "go", "label": "Allow"}, {"id": "no", "label": "Deny"}],
+                priority="normal",
+                to_kind="human",
+                to_human=owner,
+                personal=True,
+                filed_by="hub",
+                asked_by=None,
+                asked_by_human=None,
+                asked_session_id=None,
+                while_open="wait",
+                status="open",
+                humans_only=True,
+                proposal={"kind": "chat_access", "side": "in", "agents": [], "held": []},
+                created_at=clock.now(),
+            )
+        )
+        reported = file_hub_report(conn, admin, "rpt-nl-control", "A profile was reported")
     position = _reflected(migrated, "agent_session_project")["agent_session_project"]
     with migrated.begin() as conn:
         conn.execute(
@@ -3714,9 +3784,13 @@ def test_nl_request_id_withdraws_the_leftover_requests_once_and_drops_the_column
         # A second session row that names the closed one: it stays closed as it was.
         conn.execute(
             update(position)
-            .where(position.c.session_id != agent.session_id)
+            .where(position.c.session_id == second_session)
             .values(not_listening_request_id=closed)
         )
+        links: dict[str, str | None] = dict(
+            conn.execute(select(position.c.session_id, position.c.not_listening_request_id)).all()
+        )
+    assert links == {agent.session_id: named, second_session: closed}
 
     def state() -> tuple[dict[str, Any], list[Any], list[Any]]:
         with migrated.connect() as conn:
@@ -3741,8 +3815,9 @@ def test_nl_request_id_withdraws_the_leftover_requests_once_and_drops_the_column
         assert (row["status"], row["withdraw_reason"]) == ("withdrawn", reason)
         assert row["withdrawn_at"] is not None and row["task_snapshot"] is None
         assert row["changed_by_credential"] is None
-    for request_id in (closed, unnamed, current):
+    for request_id in (closed, unnamed, current, consent, reported):
         assert requests[request_id] == old_requests[request_id]
+    assert (requests[consent]["status"], requests[reported]["status"]) == ("open", "open")
     assert records[: len(old_records)] == old_records
     assert records[len(old_records) :] == [
         (
@@ -3770,3 +3845,9 @@ def test_nl_request_id_withdraws_the_leftover_requests_once_and_drops_the_column
     assert state() == (requests, records, kinds)
     migrate(migrated)
     assert current_revision(migrated) == head_revision(migrated)
+    # The hourly digest pass takes neither for a digest (the other owner's digest goes, as
+    # nobody of theirs is away).
+    not_listening_digest.run(migrated)
+    after, _, _ = state()
+    for request_id in (consent, reported):
+        assert after[request_id] == requests[request_id], request_id

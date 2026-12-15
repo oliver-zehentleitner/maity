@@ -339,18 +339,29 @@ MODE_LEFT = "the owner's not_listening.mode is no longer inbox"
 CHANGED = "what the digest shows changed; a new one follows when something is new"
 
 
-def _digest_requests(owner_id: str) -> Any:
-    """The owner's digest requests: personal, filed by the hub, with neither project nor
-    organisation nor report. A report's request (§16.8) has the same shape otherwise."""
+def _digest_identity() -> tuple[Any, ...]:
+    """What makes a request a digest (`requests.file_hub_digest`): personal, filed by the
+    hub, class `info`, with neither project, organisation, report, proposal nor asker, and
+    with its stored lines. A report's request (§16.8) and an owner's chat-access consent
+    (`chat_request`, class `consent` with a proposal) share the rest of that shape."""
     r = t.request.c
-    return select(t.request).where(
-        r.to_human == owner_id,
+    return (
         r.personal.is_(True),
         r.filed_by == "hub",
+        r["class"] == "info",
         r.project_id.is_(None),
         r.org_id.is_(None),
         r.report_id.is_(None),
+        r.proposal.is_(None),
+        r.asked_by.is_(None),
+        r.asked_by_human.is_(None),
+        r.not_listening.is_not(None),
     )
+
+
+def _digest_requests(owner_id: str) -> Any:
+    """The owner's digest requests (`_digest_identity`)."""
+    return select(t.request).where(t.request.c.to_human == owner_id, *_digest_identity())
 
 
 def open_digest(conn: Connection, owner_id: str) -> Any | None:
@@ -562,14 +573,7 @@ def run(
             h
             for h in conn.execute(
                 select(r.to_human)
-                .where(
-                    r.status == "open",
-                    r.personal.is_(True),
-                    r.filed_by == "hub",
-                    r.project_id.is_(None),
-                    r.org_id.is_(None),
-                    r.report_id.is_(None),
-                )
+                .where(r.status == "open", r.to_human.is_not(None), *_digest_identity())
                 .distinct()
             ).scalars()
         }

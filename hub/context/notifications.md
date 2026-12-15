@@ -1355,7 +1355,10 @@ them once, in SQL (status, `withdrawn_at`, the reason the pass gave, the address
 `personal_request_withdrawn` record), touching only rows still open and, for the notices,
 still named by a session, so a second run changes nothing; then it drops the column, and
 the code paths and their tests go. Its downgrade re-adds the column empty and reopens
-nothing.
+nothing. A digest without lines is selected by the digest's whole identity (class `info`,
+no proposal, no asker, besides hub, no project, no organisation, no report), not by the
+shape alone, which an owner's open chat-access consent shares; the hourly pass finds the
+digest by the same identity, its lines included (284b887f).
 
 What the migration does not do is what the app did around it: no `request_withdrawn` event
 for such a notice and no bell ring, and a pre-lines digest is not re-filed in the same step,
@@ -1446,7 +1449,13 @@ is silenced when its `last_seen_at` equals the row's, or, listed as an episode, 
 and no report). Since 2026-11-04 the instance admin's request about a new abuse report
 (reports.md 2011e591) has that shape too, apart from its `report_id`. Without that filter the
 hourly pass and a change of mode took it for a stale digest and withdrew it while the report
-was still open. The review of #1371 found this, and a test reproduced it.
+was still open. The review of #1371 found this, and a test reproduced it. The owner's
+chat-access consent (`chat_request`, §9.6) has the shape as well, apart from its class
+(`consent`) and its proposal, so since tsk-mpqqc07cww6v the digest is found by its whole
+identity as `file_hub_digest` writes it (`not_listening_digest._digest_identity`): class
+`info`, no proposal, no asker (`asked_by`, `asked_by_human`) and its stored lines, besides
+hub, no project, no organisation and no report. The migration that withdrew the digests
+without lines (8677c895) selects by the same identity, lines aside.
 Stalled holders are read from the claims of open cards (`claim_holder`, `claim_instance`;
 a `done` or `cancelled` card keeps both), the credential of that instance and its latest
 session by `started_at`; claims without an instance (a bridge's) and instances under a pause
