@@ -309,7 +309,8 @@ def _redact_card(
     actor: Any,
 ) -> None:
     """While the card still carries the hub's text: its title the placeholder and the
-    reason in its body `[redacted]`, as hub edits; every history entry holding them
+    reason in its body `[redacted]`, as the hub's own edit (an event, no history entry);
+    every history entry holding them
     redacted as §6.15 redacts one, and `task.title` in the card's mention and note events
     written under that title, each rewritten event announced.
 
@@ -317,19 +318,23 @@ def _redact_card(
     a title or body that is no longer exactly the hub's was edited by a person since."""
     title, reason, hub_body, placeholder_body = texts
     changes: dict[str, Any] = {}
-    if card.title == title:
+    # A field changes only where its new value differs from the stored one: a proposal may
+    # carry the placeholder as its own title already (an adoption copies it as it is).
+    if card.title == title and card.title != REDACTED_TITLE:
         changes["title"] = REDACTED_TITLE
-    if reason and card.body == hub_body:
+    if reason and card.body == hub_body and card.body != placeholder_body:
         changes["body"] = placeholder_body
+    # Nothing to change: no write and no `task_updated`; the history below is redacted all the
+    # same.
     if changes:
+        # The project's state under its lock, taken before the card's row as every card write
+        # takes it; a no-op for a caller that holds it already (`redact`, `complete_request`).
+        state = lock_project(conn, card.project_id).state
         conn.execute(
             update(t.card).where(t.card.c.id == card.id).values(**changes, updated_at=clock.now())
         )
         from maity_hub.card_events import emit_task_updated
 
-        state = conn.execute(
-            select(t.project.c.state).where(t.project.c.id == card.project_id)
-        ).scalar_one()
         # The hub's own edit: an event only, no history entry (§6.15). As every `task_updated`
         # (§8.2): the new values of the changed fields but `body`, `history`, `project_state`.
         emit_task_updated(

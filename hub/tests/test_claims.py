@@ -213,7 +213,7 @@ def test_a_held_card_without_a_lease_end_answers_409(
         assert error["code"] == "already_claimed"
         assert error["details"] == {
             "holder": holder.id,
-            "instance": error["details"]["instance"],
+            "instance": holder.instance,
             "lease_until": None,
             "expired": False,
         }
@@ -221,6 +221,35 @@ def test_a_held_card_without_a_lease_end_answers_409(
         assert (error["code"], error["details"]) == ("lease_active", {"lease_until": None})
     held = owner.get(path).json()["claim"]
     assert (held["holder"], held["lease_until"]) == (holder.id, None)
+
+
+@pytest.mark.parametrize("call", ["patch", "release", "assign"])
+def test_an_agent_takes_a_held_card_without_a_lease_end_only_by_a_takeover(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine, call: str
+) -> None:
+    """§6.19: a card held with no lease end is held, not expired, so an agent's move of it,
+    an admin agent of the same owner included, is `takeover_required`."""
+    holder = flow.agent(make_client, owner)
+    admin = flow.agent(make_client, owner, role="admin")
+    card = task(owner)
+    assert _claim(holder, card).status_code == 200
+    _without_lease_end(migrated, card)
+    path = f"/projects/maintainer/maity/tasks/{card['id']}"
+    if call == "patch":
+        response = admin.patch(path, {"assigned_to": admin.id})
+    elif call == "release":
+        response = admin.post(f"{path}/release", {})
+    else:
+        response = admin.post(f"{path}/assign", {"assignee": admin.id})
+    assert response.status_code == 409, response.text
+    error = response.json()["error"]
+    assert (error["code"], error["details"]) == (
+        "takeover_required",
+        {"holder": holder.id, "instance": holder.instance},
+    )
+    shown = owner.get(path).json()
+    assert (shown["claim"]["holder"], shown["claim"]["lease_until"]) == (holder.id, None)
+    assert shown["assigned_to"] is None
 
 
 def test_assign_moves_an_expired_claim_and_refuses_an_active_one(

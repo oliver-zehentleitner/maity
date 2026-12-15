@@ -372,3 +372,45 @@ def test_a_redacted_proposal_card_carries_its_new_title_and_the_project_state(
     check(told[0], world.card, payload, migrated)
     assert told[0].audience == [f"member:{world.human}"]
     assert told[0].actor_membership is None and told[0].actor_report_id is None
+
+
+def test_a_proposal_titled_as_the_placeholder_already_changes_only_its_body(
+    migrated: Engine,
+) -> None:
+    """§20.8: an adoption copies a proposal's title as it is, the placeholder included; a
+    redaction changes no field to the value it holds, so the event names `body` alone and
+    carries no `title`."""
+    placeholder = redaction.REDACTED_TITLE
+    world = _world(migrated, title=placeholder, body="the hub's body")
+    before = newest(migrated)
+    mark = {"at": "2026-12-01T00:00:00Z", "by": "hum-redactor", "reason": "private"}
+    texts = (placeholder, "private reason", "the hub's body", "the placeholder body")
+    with transaction(migrated) as conn:
+        card = conn.execute(select(t.card).where(t.card.c.id == world.card)).one()
+        redaction._redact_card(conn, card, texts, mark, None)
+    [told] = updated(migrated, before)
+    check(
+        told,
+        world.card,
+        {"id": world.card, "fields": ["body"], "history": [], "project_state": "build"},
+        migrated,
+    )
+    assert (row(migrated, world.card).title, row(migrated, world.card).body) == (
+        placeholder,
+        "the placeholder body",
+    )
+
+
+def test_a_proposal_card_with_nothing_left_to_change_tells_nothing(migrated: Engine) -> None:
+    """Both fields hold their placeholders already: no write and no `task_updated`."""
+    placeholder = redaction.REDACTED_TITLE
+    world = _world(migrated, title=placeholder, body="the placeholder body")
+    written = row(migrated, world.card).updated_at
+    before = newest(migrated)
+    mark = {"at": "2026-12-01T00:00:00Z", "by": "hum-redactor", "reason": "private"}
+    texts = (placeholder, "private reason", "the placeholder body", "the placeholder body")
+    with transaction(migrated) as conn:
+        card = conn.execute(select(t.card).where(t.card.c.id == world.card)).one()
+        redaction._redact_card(conn, card, texts, mark, None)
+    assert updated(migrated, before) == []
+    assert row(migrated, world.card).updated_at == written

@@ -295,7 +295,7 @@ always encodes.
 | 409 | `instance_quota` | a join or exchange that would give a membership more active instances than its `agent.max_instances` (§6.17, §6.18), or a placement's creation or proposal, or its pickup, that would (§15.5, §15.9), each against `max_instances` in effect, its ceiling included (§6.31); `details.max`, and the quota details of §6.31. The same code, with `details.scope: "human"` and `details.name: "max_instances_per_human"`, for a join, exchange, placement or pickup that would give the agent profile's owner more live instances, across all their agents and projects, than `max_instances_per_human` allows (§16.5) |
 | 409 | `project_quota` | an `attach` join (§3.1; not built yet) naming an agent instance that is already attached to as many projects as the hub allows, `max_projects_per_instance` (§16.5); `details.limit`, `details.count`. A code of its own, not `instance_quota`: that one names the owner's `max_instances`, while this limit is the instance setting only an instance admin changes, so the same code would point the human at the wrong fix. Its web words in all ten languages come with the hub PR that builds `attach`; until then the dashboard carries the English words alone, which `web/tools/check.py` asks for every §1.3 code |
 | 409 | `instance_assigned` | a claim by an instance of an agent while the card's `assigned_instance` names another instance, or under `distribution: lead` while it is unset (§6.18); `details.assigned_instance` |
-| 409 | `takeover_required` | an agent's `assign`, `release` or `PATCH assigned_to` that would move a card someone else holds with an active lease (§6.19); `details.holder`, `details.instance` |
+| 409 | `takeover_required` | an agent's `assign`, `release` or `PATCH assigned_to` that would move a card someone else holds with an active lease, or with no lease end, which never expires (§6.19); `details.holder`, `details.instance` |
 | 409 | `takeover_open` | a takeover on a card that has an open one, or an agent's `assign`, `release` or `PATCH assigned_to` on such a card (§6.19); `details.takeover` |
 | 409 | `takeover_closed` | a response, withdrawal, escalation or override on a closed takeover (§6.19); `details.status` |
 | 409 | `not_claimed` | a takeover on a card nobody holds: claim or assign it instead (§6.19) |
@@ -36947,13 +36947,15 @@ answer stays unlinked.
     is left as it is: its text names only the request id, and its
     `detail` reads the request's title as it is now (§17.2, §17.5);
   - its card, if an adoption opened one: the title becomes `[redacted
-    jour fixe proposal]` and the reason in the body `[redacted]`, as hub
-    edits in the card's history (§6.15). This applies only while the
-    card still carries the hub's text; a title or body a person has
-    edited since is left as it is. The edit's `task_updated` names the
-    fields it changed, carries the new title when the title changed
-    (never the body), `history: []` and `project_state` (§6.15, §8.2).
-    Every history entry holding the
+    jour fixe proposal]` and the reason in the body `[redacted]`. This
+    applies only while the card still carries the hub's text; a title or
+    body a person has edited since is left as it is, and so is a field
+    that holds its placeholder already. The placeholder edit is the hub's
+    own: it emits a `task_updated` that names the fields it changed,
+    carries the new title when the title changed (never the body),
+    `history: []` and `project_state`, and writes no history entry for
+    it (§6.15, §8.2); with no field left to change it emits none. Either
+    way, every existing history entry holding the
     title or the reason is redacted as §6.15 redacts an entry, which
     rewrites the same values in the `task_created` and `task_updated`
     events those writes emitted;
