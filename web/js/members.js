@@ -223,8 +223,10 @@ window.Maity = window.Maity || {};
 
     // One's own agent, as a human: its rulebook, credentials and picture are theirs (§6.18, §6.10).
     // An outsider (docs/api.md §2.3) sets nothing here, not even for an agent of their own: the
-    // project's own views of it are read-only for them.
-    const ownAgent = (m) => M.trust.writes(ctx) && m.kind === "agent" && ctx.me.kind === "human" && m.owner_id === ctx.me.id;
+    // project's own views of it are read-only for them. Not `live` on purpose: a removed agent of
+    // one's own keeps its Manage button and its place under Only my agents (tsk-kgph82yystd8, no
+    // behaviour change); the parts that must not act on it check removed_at themselves.
+    const ownAgent = (m) => M.trust.managesOwn(ctx, m);
 
     // An agent's credentials, read when its row first opens and kept across
     // redraws; a failed read costs that row its list, not the view.
@@ -632,6 +634,8 @@ window.Maity = window.Maity || {};
       if (m.kind !== "agent" || !Array.isArray(m.bridges)) return null;
       const mine = ownAgent(m);
       const byId = ctx.memberById || {};
+      // Not M.trust.ownAgent (tsk-kgph82yystd8): this asks only for the owner of whatever member
+      // a bridge names, with no kind check, and a removed one still counts; kept as it is.
       const owns = (id) => !!byId[id] && byId[id].owner_id === ctx.me.id;
       const serving = m.bridging_for || [];
       if (!mine && !ctx.canAdmin && !m.bridges.some((c) => owns(c.member_id)) && !serving.some((c) => owns(c.member_id))) return null;
