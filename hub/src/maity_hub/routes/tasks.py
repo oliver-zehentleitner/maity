@@ -2266,7 +2266,7 @@ def _already_claimed(conn: Connection, card: Any) -> ApiError:
         {
             "holder": holder,
             "instance": card.claim_instance,
-            "lease_until": clock.rfc3339(card.lease_until),
+            "lease_until": clock.rfc3339_or_none(card.lease_until),  # null: held without an end
             "expired": expired,
         },
     )
@@ -2330,12 +2330,7 @@ def release(slug: str, card_id: str, request: Request, caller: AnyCaller) -> JSO
             # An agent takes a card only through a takeover while the lease runs (§6.19).
             takeovers.guard_move(conn, mine, card)
             if not _lease_expired(card):
-                raise ApiError(
-                    409,
-                    "lease_active",
-                    "the holder's lease has not expired",
-                    {"lease_until": clock.rfc3339(card.lease_until)},
-                )
+                raise _lease_active(card)  # a card held without a lease end too
         before = card
         old_holder = (card.claim_holder, card.claim_instance)
         now = clock.now()
@@ -2533,12 +2528,7 @@ def assign(
             # An agent takes a card only through a takeover while the lease runs (§6.19).
             takeovers.guard_move(conn, mine, card, to=assignee)
             if not _lease_expired(card):
-                raise ApiError(
-                    409,
-                    "lease_active",
-                    "the holder's lease has not expired",
-                    {"lease_until": clock.rfc3339(card.lease_until)},
-                )
+                raise _lease_active(card)  # a card held without a lease end too
             # An expired claim moves to the assignee (§6.4): a claim on its behalf.
             # Held by exactly one instance: named, or the one the team's rules give,
             # else `instance_required` as on a claim (§6.17, §6.5).

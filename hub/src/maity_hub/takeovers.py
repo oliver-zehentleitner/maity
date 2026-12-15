@@ -781,7 +781,8 @@ def guard_move(conn: Connection, mine: Membership, card: Any, to: int | None = N
     current = open_on(conn, card.id)
     if current is not None:
         raise takeover_open(current)
-    if card.lease_until is not None and card.lease_until > clock.now():
+    # A card held with no lease end is held, not expired (§6.5).
+    if card.lease_until is None or card.lease_until > clock.now():
         raise ApiError(
             409,
             "takeover_required",
