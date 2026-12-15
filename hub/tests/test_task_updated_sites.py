@@ -1,10 +1,9 @@
 """Each writer of `task_updated` (§8.2): its payload as it is written, keys in their order
-where the database keeps it, its audience, actor and subject. Pinned as they are, so that
-building them in one place changes none of them; `seats` and the jour fixe redaction are
-pinned as well, with the keys they lack today (`history`; `project_state` and the title).
-The close paths and the parent's `children` are pinned in `test_card_close_paths.py`, the
-merge's close in `test_merged_closes.py`, the signatures in `test_card_approvals.py` and
-the links in `test_board.py`."""
+where the database keeps it, its audience, actor and subject: `fields`, the new value of
+each changed field but `body`, `history` and `project_state`, the seat reset after a removal
+and the jour fixe redaction included. The close paths and the parent's `children` are
+pinned in `test_card_close_paths.py`, the merge's close in `test_merged_closes.py`, the
+signatures in `test_card_approvals.py` and the links in `test_board.py`."""
 
 from __future__ import annotations
 
@@ -295,10 +294,12 @@ def test_a_settled_claim_request_tells_the_readers_and_the_confirmers(migrated: 
     assert (told.actor_membership, told.actor_report_id) == (None, "rpt-pinned")
 
 
-# --- the two writers that lack keys today (kept for their own fix) ---------------------------
+# --- the hub's own edits after a removal and a redaction ------------------------------------
 
 
-def test_a_removed_arbiter_resets_the_card_without_a_history_key(migrated: Engine) -> None:
+def test_a_removed_arbiter_resets_the_card_with_an_empty_history(migrated: Engine) -> None:
+    """§6.2, §8.2: the reset is the hub's own change, an event and no history entry (§6.15),
+    so its `history` is empty, as for every such change."""
     project_id = factory.project(migrated)
     creator = factory.human(migrated)
     creator_member = factory.membership(migrated, project_id, "member", human_id=creator)
@@ -335,6 +336,7 @@ def test_a_removed_arbiter_resets_the_card_without_a_history_key(migrated: Engin
             "id": card_id,
             "fields": ["contract"],
             "contract": {**contract, "arbiter": "trust:admin"},
+            "history": [],
             "project_state": "build",
         },
         migrated,
@@ -343,8 +345,15 @@ def test_a_removed_arbiter_resets_the_card_without_a_history_key(migrated: Engin
     assert (told.actor_membership, told.actor_report_id) == (None, "rpt-pinned")
 
 
-def test_a_redacted_proposal_card_names_its_fields_only(migrated: Engine) -> None:
-    world = _world(migrated, title="The proposal", body="the hub's body")
+@pytest.mark.parametrize("hub_title", [True, False])
+def test_a_redacted_proposal_card_carries_its_new_title_and_the_project_state(
+    migrated: Engine, hub_title: bool
+) -> None:
+    """§20.8, §8.2: the placeholder title as the new value of `title`, never the body, an
+    empty `history` (the hub's own edit) and `project_state`. A title a person edited since
+    is left, and the event names `body` alone."""
+    title = "The proposal" if hub_title else "Renamed by a person"
+    world = _world(migrated, title=title, body="the hub's body")
     before = newest(migrated)
     mark = {"at": "2026-12-01T00:00:00Z", "by": "hum-redactor", "reason": "private"}
     texts = ("The proposal", "private reason", "the hub's body", "the placeholder body")
@@ -353,11 +362,13 @@ def test_a_redacted_proposal_card_names_its_fields_only(migrated: Engine) -> Non
         redaction._redact_card(conn, card, texts, mark, None)
     told = updated(migrated, before)
     assert len(told) == 1
-    check(
-        told[0],
-        world.card,
-        {"id": world.card, "fields": ["body", "title"], "history": []},
-        migrated,
-    )
+    payload: dict[str, Any] = {
+        **({"title": redaction.REDACTED_TITLE} if hub_title else {}),
+        "id": world.card,
+        "fields": ["body", "title"] if hub_title else ["body"],
+        "history": [],
+        "project_state": "build",
+    }
+    check(told[0], world.card, payload, migrated)
     assert told[0].audience == [f"member:{world.human}"]
     assert told[0].actor_membership is None and told[0].actor_report_id is None

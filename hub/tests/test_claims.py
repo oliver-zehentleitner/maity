@@ -181,6 +181,48 @@ def test_the_holder_releases_and_an_admin_only_after_expiry(
     )
 
 
+def _without_lease_end(engine: Engine, card: dict[str, Any]) -> None:
+    """A held card whose `lease_until` is null: no write makes one, but the column allows it."""
+    from sqlalchemy import update
+
+    with engine.begin() as conn:
+        conn.execute(update(t.card).where(t.card.c.id == card["id"]).values(lease_until=None))
+
+
+@pytest.mark.parametrize("call", ["release", "assign", "claim"])
+def test_a_held_card_without_a_lease_end_answers_409(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine, call: str
+) -> None:
+    """§6.5: a card held with no lease end is held, not expired: a release or an assign by
+    another member is `lease_active` and a claim `already_claimed`, each with
+    `lease_until: null`."""
+    holder, other = flow.agent(make_client, owner), flow.agent(make_client, owner)
+    card = task(owner)
+    assert _claim(holder, card).status_code == 200
+    _without_lease_end(migrated, card)
+    path = f"/projects/maintainer/maity/tasks/{card['id']}"
+    if call == "release":
+        response = owner.post(f"{path}/release", {})
+    elif call == "assign":
+        response = owner.post(f"{path}/assign", {"assignee": other.id})
+    else:
+        response = _claim(other, card)
+    assert response.status_code == 409, response.text
+    error = response.json()["error"]
+    if call == "claim":
+        assert error["code"] == "already_claimed"
+        assert error["details"] == {
+            "holder": holder.id,
+            "instance": error["details"]["instance"],
+            "lease_until": None,
+            "expired": False,
+        }
+    else:
+        assert (error["code"], error["details"]) == ("lease_active", {"lease_until": None})
+    held = owner.get(path).json()["claim"]
+    assert (held["holder"], held["lease_until"]) == (holder.id, None)
+
+
 def test_assign_moves_an_expired_claim_and_refuses_an_active_one(
     owner: flow.Human, make_client: ClientFactory, migrated: Engine
 ) -> None:

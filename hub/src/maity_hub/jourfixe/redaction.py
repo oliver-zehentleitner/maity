@@ -325,16 +325,25 @@ def _redact_card(
         conn.execute(
             update(t.card).where(t.card.c.id == card.id).values(**changes, updated_at=clock.now())
         )
-        from maity_hub.routes.tasks import audience
+        from maity_hub.card_events import emit_task_updated
 
-        emit(  # the hub's own edit: an event only, no history entry (§6.15)
+        state = conn.execute(
+            select(t.project.c.state).where(t.project.c.id == card.project_id)
+        ).scalar_one()
+        # The hub's own edit: an event only, no history entry (§6.15). As every `task_updated`
+        # (§8.2): the new values of the changed fields but `body`, `history`, `project_state`.
+        emit_task_updated(
             conn,
             card.project_id,
-            "task_updated",
-            audience(conn, card),
-            {"id": card.id, "fields": sorted(changes), "history": []},
+            card,
+            {
+                **({"title": changes["title"]} if "title" in changes else {}),
+                "id": card.id,
+                "fields": sorted(changes),
+                "history": [],
+                "project_state": state,
+            },
             actor=None,
-            subject=("task", card.id),
         )
     tombstone = {"redacted": True, **redaction}
     entries = conn.execute(

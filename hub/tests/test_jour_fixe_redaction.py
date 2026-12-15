@@ -808,10 +808,10 @@ def test_a_body_a_person_extended_is_left_and_every_rewritten_event_is_announced
         rewritten = [
             r.seq
             for r in rows
-            if r.kind == kind
-            and r.subject_id == task_id
-            and "redacted" in str(r.payload)
-            and not r.redacted
+            if r.kind == kind and r.subject_id == task_id
+            # A tombstone in its values (§8.5): not the placeholder title the redaction's own
+            # `task_updated` carries as the card's new title.
+            and "'redacted': True" in str(r.payload) and not r.redacted
         ]
         assert all(seq in notices for seq in rewritten), (kind, rewritten, notices)
         assert len(set(notices)) == len(notices)  # each event announced once
