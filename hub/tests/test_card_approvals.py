@@ -288,7 +288,13 @@ def test_a_rework_of_a_half_signed_card_is_no_signature_in_the_export(
 
 @pytest.mark.parametrize(
     ("authority", "tester_reached"),
-    [("reviewer", False), ("tester", True), ("reviewer_and_tester", True)],
+    [
+        ("reviewer", False),
+        ("tester", True),
+        ("reviewer_and_tester", True),
+        ("holder", False),
+        ("admin", False),
+    ],
 )
 def test_a_report_reaches_the_testers_only_where_they_decide(
     owner: flow.Human,

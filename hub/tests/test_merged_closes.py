@@ -85,6 +85,42 @@ def _card(owner: flow.Human, card_id: str) -> dict[str, Any]:
     return dict(owner.get(f"{BASE}/tasks/{card_id}").json())
 
 
+@pytest.mark.parametrize(
+    ("authority", "terms"),
+    [
+        ("reviewer", ["role:reviewer", "role:purple-team"]),
+        ("tester", ["role:tester", "role:red-team"]),
+        (
+            "reviewer_and_tester",
+            ["role:reviewer", "role:purple-team", "role:tester", "role:red-team"],
+        ),
+        ("admin", ["trust:admin"]),
+        ("holder", []),
+    ],
+)
+def test_a_merge_names_the_done_authority_in_its_audience(
+    owner: flow.Human,
+    make_client: ClientFactory,
+    migrated: Engine,
+    github: FakeGitHub,
+    authority: str,
+    terms: list[str],
+) -> None:
+    """§6.6: a `task_merged` names the done authority by role, the admins by trust, then the
+    holding instance and `trust:admin` when they are not named yet, in this order."""
+    _policy(owner, done_authority=authority)
+    github.pull(7, merged=True)
+    agent, card_id = _reported(github, owner, make_client)
+    probe.observe_report(migrated, READER, card_id)
+    [told] = _events(migrated, "task_merged")
+    holding = [x for x in told.audience if x.startswith(("instance:", "member:"))]
+    assert len(holding) == 1 and agent.id in holding[0]
+    expected = [*terms, *holding]
+    if "trust:admin" not in expected:
+        expected.append("trust:admin")
+    assert told.audience == expected
+
+
 def test_a_merge_on_a_card_in_review_wakes_the_done_authority_once(
     owner: flow.Human, make_client: ClientFactory, migrated: Engine, github: FakeGitHub
 ) -> None:
