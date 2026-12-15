@@ -214,6 +214,16 @@ window.Maity = window.Maity || {};
       form);
   }
   M.profileDelete = profileDelete;
+
+  // One's own agent profile's own controls, its picture and its deletion (§6.10, §6.3), as one
+  // part (tsk-kgph82yystd8): the card on Your agents and a project's Agents passes the profile it
+  // holds; a Members row the one it read from GET /agents (js/members.js picturePart). who: the
+  // profile, its memberships deciding whether the deletion sends ?cascade=true; changed(answer,
+  // words): a picture saved; deleted(tombstone, words): the profile deleted.
+  function profileParts(who, changed, deleted) {
+    return [pictureEditor(who, "/agents/" + encodeURIComponent(who.id) + "/avatar", false, changed), profileDelete(who, deleted)];
+  }
+  M.profileParts = profileParts;
   // §5.2 "Meat proxy": the human's own switch (PATCH /me) with its two
   // parts under it, each a sentence the person says about themselves. The
   // hub stores the parts; the switch is on while one of them is. Switching

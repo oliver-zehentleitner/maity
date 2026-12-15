@@ -150,8 +150,11 @@ window.Maity = window.Maity || {};
   }
 
   // What a member's row and an own agent's card on Agents share (js/agents-page.js):
-  // the rulebook, the credentials, the picture, the pause and the removal, each
-  // written through act. view: {status, keyed, edits, open, reload, redraw}.
+  // the boss, the role, the expert's fields, the rulebook, the credentials, the rest,
+  // the bridges, the pause and the removal, each written through act. The picture and
+  // the profile's deletion are the profile card's part (js/account.js profileParts):
+  // here `picturePart` feeds it the profile read from GET /agents, while Agents passes
+  // the profile it holds. view: {status, keyed, edits, open, reload, redraw}.
   function memberParts(ctx, view) {
     const { status, keyed, edits, open } = view;
     const reload = () => view.reload();
@@ -271,21 +274,20 @@ window.Maity = window.Maity || {};
       return profiles.then((items) => items.find((a) => a.id === id) || {});
     };
     function picturePart(m) {
-      if (!ownAgent(m) || !M.pictureEditor) return null;
+      if (!ownAgent(m) || !M.profileParts) return null;
       const slot = h("div", { class: "member-picture" });
       const changed = (answer, words) => {
         profileOf.set(m.id, Object.assign({}, profileOf.get(m.id), answer));
         act(M.t("members.picture.changing"), words, () => Promise.resolve(answer), null);
       };
       const fill = (profile) => append(clear(slot), h("h4", { class: "member-picture-title" }, M.t("members.picture")),
+        // The picture and the deletion (§6.10, §6.3), the profile card's part (js/account.js profileParts).
         profile.error ? M.errorBox(profile.error)
-          : M.pictureEditor(Object.assign({}, m, profile), "/agents/" + encodeURIComponent(m.id) + "/avatar", false, changed),
-        // Deleting the profile (§6.3): its owner only, as the picture.
-        !profile.error && M.profileDelete ? M.profileDelete(Object.assign({}, m, profile), (answer, words) => {
-          open.delete(m.id);
-          profileOf.delete(m.id);
-          act(M.t("members.deleting"), words, () => Promise.resolve(answer), null);
-        }) : null);
+          : M.profileParts(Object.assign({}, m, profile), changed, (answer, words) => {
+            open.delete(m.id);
+            profileOf.delete(m.id);
+            act(M.t("members.deleting"), words, () => Promise.resolve(answer), null);
+          }));
       const known = profileOf.get(m.id);
       if (known && !known.then) { fill(known); return slot; }
       append(slot, h("p", { class: "muted" }, M.t("members.picture.reading")));

@@ -30466,6 +30466,43 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   expect(JSON.stringify(pfPatches[0]) === JSON.stringify(["/projects/maintainer/maity/members/agt-a", { owner_preferences: true }]), "preferences: the switch is saved on the membership at once");
   win.Maity.api.patch = pfPatch;
 
+  // The picture and the profile's deletion on Members and on a project's Agents (tsk-kgph82yystd8, pinned before one shared
+  // part). Members reads the profile from GET /agents; one the list lacks leaves the member's own fields: the picture with
+  // no Remove, the deletion naming no project and sent without cascade. Agents' card holds the profile: its memberships send
+  // ?cascade=true. Every DELETE here is refused, so no fixture profile ends.
+  {
+    const ppDel = win.Maity.api.del, ppAll = win.Maity.api.getAll, ppSent = [];
+    win.Maity.api.del = (p) => { ppSent.push(p); return Promise.reject(new win.Maity.api.ApiError("x", 403, p, "forbidden", {})); };
+    win.Maity.api.getAll = (p, ...rest) => (p === "/agents"
+      ? ppAll(p, ...rest).then((r) => Object.assign({}, r, { items: r.items.filter((a) => a.id !== "agt-c") })) : ppAll(p, ...rest));
+    await go("#/maintainer/maity/inbox"); await go("#/maintainer/maity/team"); for (let k = 0; k < 8; k++) await tick();
+    await agOpen("agt-c"); for (let k = 0; k < 6; k++) await tick();
+    const ppRow = () => main.querySelectorAll("tr.member-manage").find((r) => r.id === "member-manage-agt-c");
+    const ppPic = ppRow() && ppRow().querySelector(".member-picture");
+    const ppBox = ppRow() && ppRow().querySelector(".profile-delete-box");
+    expect(ppPic && ppPic.querySelector(".member-picture-title") && byId("avatar-file-agt-c") && !ppPic.querySelector(".picture-controls .actions button")
+      && !ppPic.querySelector(".error") && ppBox && !text(ppBox).includes("It is a member of"),
+      "profile: on Members a profile GET /agents lacks keeps the picture without Remove and the deletion naming no project");
+    byId("profile-delete-agt-c").value = "@agent-c"; byId("profile-delete-agt-c").dispatch("input");
+    ppRow().querySelector("form.profile-delete").dispatch("submit"); for (let k = 0; k < 4; k++) await tick();
+    expect(ppSent.length === 1 && ppSent[0] === "/agents/agt-c", "profile: on Members such a profile is deleted without cascade " + JSON.stringify(ppSent));
+    win.Maity.api.getAll = ppAll;
+    // A project's Agents: the card of the agent in the address, its picture and its deletion, with cascade.
+    await go("#/maintainer/maity/inbox"); await go("#/maintainer/maity/agents/agt-c"); for (let k = 0; k < 8; k++) await tick();
+    const ppCard = main.querySelectorAll("li.agent-card").find((li) => li.getAttribute("data-agent") === "agt-c");
+    expect(ppCard && ppCard.querySelector(".picture") && byId("avatar-file-agt-c") && ppCard.querySelector(".profile-delete-box")
+      && text(ppCard.querySelector(".profile-delete-box")).includes("It is a member of maintainer/maity"),
+      "profile: a project's Agents card offers the picture and the deletion, naming the projects");
+    byId("profile-delete-agt-c").value = "@agent-c"; byId("profile-delete-agt-c").dispatch("input");
+    ppCard.querySelector("form.profile-delete").dispatch("submit"); for (let k = 0; k < 4; k++) await tick();
+    expect(ppSent.length === 2 && ppSent[1] === "/agents/agt-c?cascade=true", "profile: on a project's Agents a member profile is deleted with cascade " + JSON.stringify(ppSent));
+    // Your agents: the same card, picture and deletion.
+    await go("#/agents/agt-c"); for (let k = 0; k < 6; k++) await tick();
+    const ppYours = main.querySelectorAll("li.agent-card").find((li) => li.getAttribute("data-agent") === "agt-c");
+    expect(ppYours && ppYours.querySelector(".picture") && ppYours.querySelector(".profile-delete-box"), "profile: Your agents' card offers the picture and the deletion");
+    win.Maity.api.del = ppDel;
+  }
+
   // Deleting one's own agent profile (docs/api.md §6.3): in its row on Members, confirmed by its handle; a profile still a
   // member is deleted with ?cascade=true, after its projects are named. Last, since it ends the fixture's agt-d.
   const pdDel = win.Maity.api.del, pdSent = [];
@@ -30533,6 +30570,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   const pdRow = () => main.querySelectorAll("tr.agent-row").some((tr) => tr.getAttribute("data-agent") === "agt-x");
   expect(pdReread && text(main).includes("The profile @spare was deleted; its memberships ended.") && !pdRow(),
     "profile: on Your agents the deletion shows as soon as DELETE answers, before the lists are read again");
+  expect(pdSent[pdSent.length - 1] === "/agents/agt-x?cascade=true", "profile: on Your agents a member profile is deleted with cascade " + JSON.stringify(pdSent));
   pdReread(); for (let k = 0; k < 8; k++) await tick();
   expect(text(main).includes("The profile @spare was deleted; its memberships ended.") && text(main).includes("Your agents could not be read again: slow hub"),
     "profile: a failed read after the deletion shows under its words");

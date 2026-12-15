@@ -327,9 +327,14 @@ credentials, and with `members:admin` the pause and the removal (§6.2
 gives an owner without it neither). The join panel, the open joins, the
 placements and the earlier joins are there; `…/agents/join[?agent=<id>]`
 opens the panel, `…/agents/<id>/rulebook` the limit, and a new project
-lands on Agents. The parts the Members row and the Agents card share
-(rulebook, credentials, picture, pause, removal) are one code,
-`M.memberParts`. The organisation tree was a section of the Overview,
+lands on Agents. The membership's parts the Members row and the Agents
+card share (rulebook, credentials, pause, removal and the rest) are one
+code, `M.memberParts`. The profile's own controls, its picture and its
+deletion, are one part too, `M.profileParts` (js/account.js): the Agents
+card passes the profile it holds, while a Members row (`picturePart`,
+one's own agents only) reads the profile list (`GET /agents`) once per
+view and takes the agent from it, or the member's own fields where the
+list lacks it (tsk-kgph82yystd8). The organisation tree was a section of the Overview,
 redrawn there when a member event arrived; since 2026-10-30 it is the
 Team page's Organisation tab (58c58a28-d6b1-453f-99dc-7f21179b3ee2). The join panel and the
 placements belong to Agents because both are about one's own agents:
