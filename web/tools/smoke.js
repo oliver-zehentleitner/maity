@@ -14223,9 +14223,9 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   }
   // Your data (docs/api.md §2.9): the export and the deletion request, each a sensitive call (§2.8): the page asks for the
   // password or a code where the hub says so, proves it and makes the call again.
-  const ydGet = win.Maity.api.get, ydPost = win.Maity.api.post, ydSave = win.Maity.yourData.save;
+  const ydGet = win.Maity.api.get, ydPost = win.Maity.api.post, ydSave = win.Maity.dom.saveFile;
   const ydSaved = [], ydProofs = [];
-  win.Maity.yourData.save = (name, textOf) => { ydSaved.push([name, textOf]); };
+  win.Maity.dom.saveFile = (name, textOf) => { ydSaved.push([name, textOf]); };
   let ydNeed = "step_up_required";
   win.Maity.api.get = (p) => {
     if (p === "/me/export" && ydNeed) { const r = ydNeed; return Promise.reject(new win.Maity.api.ApiError("x", 403, p, "forbidden", { reason: r })); }
@@ -14312,7 +14312,77 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   byId("step-up-step_up_required").value = "482 913"; ydForm().dispatch("submit"); for (let k = 0; k < 4; k++) await tick();
   expect(JSON.stringify(ydProofs[0]) === JSON.stringify(["/auth/second-factor/verify", { code: "482913" }]), "your data: a code typed with a space goes as a code");
   if (ydForm()) { btn(ydForm(), "Cancel").click(); for (let k = 0; k < 4; k++) await tick(); }
-  win.Maity.api.get = ydGet; win.Maity.api.post = ydPost; win.Maity.yourData.save = ydSave;
+  win.Maity.api.get = ydGet; win.Maity.api.post = ydPost; win.Maity.dom.saveFile = ydSave;
+  // The shared helpers of the account's clean-up (tsk-eed6xxgbssxn, PR B): M.dom.typedConfirm, M.dom.saveFile,
+  // M.sessions.markRead and M.sessions.current.
+  const hpDom = win.Maity.dom;
+  const hpRuns = [];
+  let hpRelease = null;
+  const hpForm = hpDom.typedConfirm({ id: "hp-confirm", className: "hp-confirm inline-form", handle: "zed", label: "Type zed", button: "Delete zed", busy: "Deleting zed…",
+    run: (line) => new Promise((resolve) => { hpRuns.push(line); hpRelease = resolve; }), onError: () => {} });
+  const hpIn = hpForm.querySelector("input"), hpGo = hpForm.querySelector("button");
+  expect(hpIn.getAttribute("placeholder") === "@zed" && hpIn.getAttribute("id") === "hp-confirm" && hpGo.disabled && text(hpForm).includes("Type zed") && hpForm.className === "hp-confirm inline-form"
+    && hpGo.className === "danger", "typed confirm: the field, its label and placeholder, the danger button off until the handle is typed");
+  hpIn.value = "zedd"; hpIn.dispatch("input");
+  const hpWrong = hpGo.disabled;
+  hpIn.value = "  @zed "; hpIn.dispatch("input");
+  const hpRight = !hpGo.disabled;
+  hpIn.value = "zed"; hpIn.dispatch("input");
+  expect(hpWrong && hpRight && !hpGo.disabled, "typed confirm: another handle keeps the button off; with or without the @, spaces trimmed, it is on");
+  hpIn.value = "other"; hpIn.dispatch("input"); hpForm.dispatch("submit"); await tick();
+  expect(hpRuns.length === 0, "typed confirm: submitted with another handle it makes no call");
+  hpIn.value = "zed"; hpIn.dispatch("input"); hpForm.dispatch("submit"); hpForm.dispatch("submit"); await tick();
+  expect(hpRuns.length === 1 && hpIn.disabled && hpGo.disabled && text(hpForm).includes("Deleting zed…") && typeof hpRuns[0].fail === "function",
+    "typed confirm: one call at a time, the field locked and the running line said while it runs, the form's status line handed to run");
+  hpRelease(); await tick();
+  expect(hpIn.disabled && hpGo.disabled, "typed confirm: after a call that went through the field stays locked");
+  const hpErrors = [];
+  const hpBad = hpDom.typedConfirm({ id: "hp-confirm-2", className: "hp-confirm inline-form", handle: "zed", label: "Type zed", button: "Delete zed", busy: "Deleting zed…",
+    run: () => Promise.reject(new Error("refused")), onError: (err, line) => { hpErrors.push([err.message, typeof line.fail]); } });
+  const hpBadIn = hpBad.querySelector("input"), hpBadGo = hpBad.querySelector("button");
+  hpBadIn.value = "@zed"; hpBadIn.dispatch("input"); hpBad.dispatch("submit"); for (let k = 0; k < 3; k++) await tick();
+  expect(JSON.stringify(hpErrors) === JSON.stringify([["refused", "function"]]) && !hpBadIn.disabled && !hpBadGo.disabled,
+    "typed confirm: a refused call opens the field and the button again and goes to onError with the status line " + JSON.stringify(hpErrors));
+  const hpUrl = { create: URL.createObjectURL, revoke: URL.revokeObjectURL }, hpMade = [], hpRevoked = [], hpAppended = [];
+  const hpAppend = body.appendChild;
+  ctx.Blob = Blob;
+  URL.createObjectURL = (blob) => { hpMade.push(blob); return "blob:hp-" + hpMade.length; };
+  URL.revokeObjectURL = (url) => { hpRevoked.push(url); };
+  body.appendChild = function (node) { hpAppended.push(node); return hpAppend.call(this, node); };
+  hpDom.saveFile("hp.json", "{\"a\":1}");
+  hpDom.saveFile("hp.txt", "words", "text/plain");
+  body.appendChild = hpAppend;
+  expect(hpMade.length === 2 && hpMade[0].type === "application/json" && hpMade[1].type === "text/plain" && (await hpMade[0].text()) === "{\"a\":1}" && (await hpMade[1].text()) === "words",
+    "save file: the text is a Blob of the given type, application/json when none is given");
+  expect(hpAppended.length === 2 && hpAppended[0].getAttribute("download") === "hp.json" && hpAppended[0].getAttribute("href") === "blob:hp-1" && hpAppended[1].getAttribute("download") === "hp.txt"
+    && hpAppended.every((a) => !a.parentNode), "save file: a link with the name and the blob address is clicked and taken out again");
+  await new Promise((r) => setTimeout(r, 1100));
+  expect(JSON.stringify(hpRevoked) === JSON.stringify(["blob:hp-1", "blob:hp-2"]), "save file: each blob address is let go a second later " + JSON.stringify(hpRevoked));
+  URL.createObjectURL = hpUrl.create; URL.revokeObjectURL = hpUrl.revoke; delete ctx.Blob;
+  const hpPost = win.Maity.api.post, hpPosts = [];
+  let hpAnswer = { skipped: [{ id: "ntf-a", reason: "not_earlier" }] };
+  win.Maity.api.post = (p, b) => (p === "/me/notifications/read" ? (hpPosts.push([p, b]), Promise.resolve(hpAnswer)) : hpPost(p, b));
+  const hpLeft = await win.Maity.sessions.markRead({ ids: ["ntf-b", "ntf-a"] });
+  const hpNone = await win.Maity.sessions.markRead({ ids: ["ntf-b"] });
+  const hpUpTo = await win.Maity.sessions.markRead({ up_to: "4300.1" });
+  hpAnswer = undefined;
+  const hpBare = await win.Maity.sessions.markRead({ ids: ["ntf-a"] });
+  win.Maity.api.post = hpPost;
+  expect(hpLeft && hpLeft.id === "ntf-a" && hpLeft.reason === "not_earlier" && hpNone === null && hpUpTo === null && hpBare === null
+    && JSON.stringify(hpPosts.map((x) => x[1])) === JSON.stringify([{ ids: ["ntf-b", "ntf-a"] }, { ids: ["ntf-b"] }, { up_to: "4300.1" }, { ids: ["ntf-a"] }]),
+    "mark read: one call, it answers the entry the hub left of the ids asked, or null; marking up to a position answers null " + JSON.stringify(hpPosts));
+  const hpGetNow = win.Maity.api.get, hpReads = [];
+  let hpItems = [{ id: "hss-1", current: false }, { id: "hss-2", current: true }];
+  win.Maity.api.get = (p) => (p === "/auth/sessions" ? (hpReads.push(p), hpItems ? Promise.resolve({ items: hpItems }) : Promise.reject(new Error("down"))) : hpGetNow(p));
+  const hpCurrent = await win.Maity.sessions.current();
+  hpItems = [{ id: "hss-1", current: false }];
+  const hpNoCurrent = await win.Maity.sessions.current();
+  hpItems = null;
+  let hpDown = null;
+  try { await win.Maity.sessions.current(); } catch (err) { hpDown = err.message; }
+  win.Maity.api.get = hpGetNow;
+  expect(hpCurrent && hpCurrent.id === "hss-2" && hpNoCurrent === null && hpDown === "down" && hpReads.length === 3,
+    "current session: read without the ended ones, null when none is current, a failed read rejects " + JSON.stringify(hpReads));
   // Two-factor sign-in on the account (§2.8.1, §2.8.7): off, set up with QR and key, the codes once, new codes, off again.
   const secBox = () => main.querySelector("section.security");
   const secBtn = (name) => secBox().querySelectorAll("button").find((x) => x.textContent === name);
@@ -14321,8 +14391,8 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   await go("#/account/security"); await secPass();
   expect(secBox() && text(secBox()).includes("Off.") && secBtn("Set up two-factor sign-in"), "security: off, and the setup is offered");
   const secSaved = [];
-  const secSave = win.Maity.yourData.save;
-  win.Maity.yourData.save = (name, words, type) => { secSaved.push([name, words, type]); };
+  const secSave = win.Maity.dom.saveFile;
+  win.Maity.dom.saveFile = (name, words, type) => { secSaved.push([name, words, type]); };
   secBtn("Set up two-factor sign-in").click(); await secPass();
   expect(secBox().querySelector(".qr-box svg") && text(secBox()).includes("JBSWY3DPEHPK3PXP"), "security: the QR and the key to type");
   secBtn("Cancel").click(); await secPass();
@@ -14362,7 +14432,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   win.Maity.api.get = (p) => (p === "/auth/second-factor" ? Promise.reject(new win.Maity.api.ApiError("x", 409, p, "secret_key_missing")) : secGet(p));
   await go("#/account/security"); await secPass();
   expect(text(secBox()).includes("no instance key") && !secBtn("Set up two-factor sign-in"), "security: no instance key, nothing offered");
-  win.Maity.api.get = secGet; win.Maity.yourData.save = secSave;
+  win.Maity.api.get = secGet; win.Maity.dom.saveFile = secSave;
   // A required factor has no Turn off, and the hub's refusal is said in words.
   win.Maity.api.get = (p) => (p === "/auth/second-factor" ? Promise.resolve({ enrolled: true, enrolled_at: "2026-10-20T09:00:00Z", recovery_codes_left: 3, last_used_at: null, required: true, via: "totp" }) : secGet(p));
   await go("#/account/security"); await secPass();
@@ -22694,7 +22764,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   win.confirm = nConfirmWin;
   bellBtn().dispatch("keydown", { key: "Escape" });
   win.Maity.api.post = nPost;
-  // A second-factor alert pinned: the sessions are read, ended ones too, and it gets
+  // A second-factor alert pinned: the current session is read (the ended ones are not needed), and it gets
   // Mark read, sent by its id (§18.3, §18.8).
   const alertOf = (id, title, target, at) => ({ id, record: id.slice(4), kind: "security", at, project: null, actor: null,
     title, target, url: "https://maity.team/account", read: false, redacted: false });
@@ -22711,8 +22781,8 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   const pinPosts = [];
   win.Maity.api.post = (p, b) => (p === "/me/notifications/read" ? (pinPosts.push([p, b]), Promise.resolve({ skipped: [] })) : pinPost(p, b));
   bellBtn().click(); for (let k = 0; k < 4; k++) await tick();
-  expect(pinGets.includes("/auth/sessions?ended=true") && btn(bellPinned(), "Mark read") && !btn(bellPinned(), "This was me"),
-    "notifications: with only a second-factor alert pinned the sessions are read (ended too) and it offers Mark read " + JSON.stringify(pinGets));
+  expect(pinGets.includes("/auth/sessions") && !pinGets.includes("/auth/sessions?ended=true") && btn(bellPinned(), "Mark read") && !btn(bellPinned(), "This was me"),
+    "notifications: with only a second-factor alert pinned the current session is read (no ended ones) and it offers Mark read " + JSON.stringify(pinGets));
   btn(bellPinned(), "Mark read").click(); for (let k = 0; k < 6; k++) await tick();
   expect(JSON.stringify(pinPosts) === JSON.stringify([["/me/notifications/read", { ids: ["ntf-sfc-1"] }]]),
     "notifications: Mark read on the pinned second-factor alert posts its id " + JSON.stringify(pinPosts));
@@ -27949,7 +28019,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   let waitCurrent = "hss-41c0";
   win.Maity.api.get = (p) => (p.startsWith("/me/notifications?limit=50") && waitWrites.length === 1
     ? waitGet(p).then((r) => Object.assign({}, r, { items: [waitReport].concat(r.items.map((x) => (x.id === "ntf-4237" ? Object.assign({}, x, { read: false }) : x))) }))
-    : p === "/auth/sessions?ended=true" ? waitGet(p).then((r) => Object.assign({}, r, { items: r.items.map((x) => Object.assign({}, x, { current: x.id === waitCurrent })) }))
+    : p === "/auth/sessions" ? waitGet(p).then((r) => Object.assign({}, r, { items: r.items.map((x) => Object.assign({}, x, { current: x.id === waitCurrent })) }))
     : waitGet(p));
   await go("#/all"); await go("#/notifications"); for (let k = 0; k < 6; k++) await tick();
   const waitRow = (id) => waitItems().find((li) => li.getAttribute("data-notification") === id);
@@ -27978,7 +28048,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   const waitGet2 = win.Maity.api.get;
   win.Maity.api.get = (p) => (p.startsWith("/me/notifications?limit=50")
     ? waitGet2(p).then((r) => Object.assign({}, r, { items: [waitFactor].concat(r.items) }))
-    : p === "/auth/sessions?ended=true" // this session not confirmed, whatever earlier cases confirmed
+    : p === "/auth/sessions" // this session not confirmed, whatever earlier cases confirmed
       ? waitGet2(p).then((r) => Object.assign({}, r, { items: r.items.map((x) => (x.current ? Object.assign({}, x, { good_standing: false }) : x)) }))
       : waitGet2(p));
   win.Maity.api.post = (p, b) => (p === "/me/notifications/read" && b.ids
@@ -29563,12 +29633,12 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     const apSite = ["/admin/settings/landing", "/admin/settings/legal", "/admin/settings/registration", "/admin/settings/auth-pages", "/admin/settings/site-values"];
     const apOpenCounts = apSite.map(apCount);
     expect(JSON.stringify(apOpenCounts) === JSON.stringify(AP_SITE_OPEN), "admin: the whole site's file reads on open " + JSON.stringify(apOpenCounts));
-    const apSave = win.Maity.yourData && win.Maity.yourData.save;
+    const apSave = win.Maity.dom.saveFile;
     let apSaved = null;
-    if (win.Maity.yourData) win.Maity.yourData.save = (name, body) => { apSaved = [name, body]; };
+    win.Maity.dom.saveFile = (name, body) => { apSaved = [name, body]; };
     btn(main.all().find((e) => e.id === "admin-whole-site"), "Download as a file").click(); for (let k = 0; k < 6; k++) await tick();
-    if (win.Maity.yourData) win.Maity.yourData.save = apSave;
-    expect(apSite.every((p, i) => apCount(p) === apOpenCounts[i] + 1) && (!win.Maity.yourData || (apSaved && apSaved[0] === "maity-site.json" && JSON.parse(apSaved[1]).format === "maity-site/1")),
+    win.Maity.dom.saveFile = apSave;
+    expect(apSite.every((p, i) => apCount(p) === apOpenCounts[i] + 1) && (apSaved && apSaved[0] === "maity-site.json" && JSON.parse(apSaved[1]).format === "maity-site/1"),
       "admin: a download of the whole site's file reads every part again " + JSON.stringify(apSite.map(apCount)));
     // The two tab rows: one pressed, its section alone shown.
     btn(main.querySelector("nav.admin-nav"), "Pages").click(); await tick();

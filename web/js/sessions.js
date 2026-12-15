@@ -128,11 +128,22 @@ window.Maity = window.Maity || {};
   async function confirm(s) {
     await M.api.post("/auth/sessions/" + encodeURIComponent(s.id) + "/confirm", {});
   }
-  // Mark an alert read without confirming anything (§18.3). The hub answers
-  // 200 and names in `skipped` what this session may not mark.
-  async function markRead(alert) {
-    const answer = await M.api.post("/me/notifications/read", { ids: [alert.id] });
-    const left = (answer.skipped || []).find((x) => x.id === alert.id);
+  // Mark notifications read (POST /me/notifications/read, §18.3), the one call for the bell, the
+  // notifications page and this section. The hub answers 200 and names in `skipped` what this
+  // session may not mark; the answer is the entry it left of the ids asked, or null, and each place
+  // says it in its own words. Marking up to a position (`up_to`) names no id, so it answers null.
+  async function markRead(body) {
+    const answer = await M.api.post("/me/notifications/read", body);
+    return body.ids ? ((answer && answer.skipped) || []).find((x) => body.ids.includes(x.id)) || null : null;
+  }
+  // The current session, read without the ended ones (which are 30 days more): what a place needs that
+  // only judges an alert against this session. Null when none is current; a failed read rejects.
+  async function current() {
+    return (await M.api.get("/auth/sessions")).items.find((s) => s.current) || null;
+  }
+  // Mark an alert read without confirming anything (§18.3), or say why not.
+  async function markAlert(alert) {
+    const left = await markRead({ ids: [alert.id] });
     if (left) throw Object.assign(new Error(M.t("sessions.mark_read.refused")), { details: { reason: left.reason } });
   }
   async function end(s) {
@@ -180,7 +191,7 @@ window.Maity = window.Maity || {};
     // "Mark read" for an alert with no sign-in in the list to confirm.
     const markButton = (cur, alert, label) => (mayMark(cur, alert, null)
       ? h("button", { type: "button", class: "small", "aria-label": M.t("sessions.mark_read.label", { what: label }),
-        onclick: () => act(M.t("sessions.marking"), () => markRead(alert), M.t("sessions.marked_read", { what: label })) }, M.t("sessions.mark_read"))
+        onclick: () => act(M.t("sessions.marking"), () => markAlert(alert), M.t("sessions.marked_read", { what: label })) }, M.t("sessions.mark_read"))
       : null);
 
     async function draw() {
@@ -334,5 +345,5 @@ window.Maity = window.Maity || {};
     return box;
   }
 
-  M.sessions = { section, banner, bannerSessions, said, mayConfirm, mayConfirmSession, mayMark, confirm, device, methodOf };
+  M.sessions = { section, banner, bannerSessions, said, mayConfirmSession, mayMark, markRead, current, device, methodOf };
 })(window.Maity);

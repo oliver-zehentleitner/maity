@@ -836,3 +836,38 @@ rejection that carries nothing is still a failure.
 - A retry on a timer or a button: the section already redraws after every
   action and each minute where it needs to; a second path to the same read
   adds a state to test for no gain.
+
+
+## Mark read is one call and the current session one read; each place says a skipped id in its own words
+
+**Id:** f2b20150-c48f-4a3a-a813-6678974b769b
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the clean-up audit's finding #55 (card tsk-eed6xxgbssxn); the lead's go for it, with each place keeping its wording and the ended sessions dropped where only the current one is needed, 2026-12-14
+**Revisit when:** the hub answers a mark read with the refusal in words, or the notifications read carries the current session
+**See:** account.md#a-held-address-change-is-never-left-out-unsaid-a-failed-read-of-the-settings-is-a-line-in-its-place — b3452d2c-144c-495b-836c-226981ddbbb6 — as of 2026-12-15
+
+The section's Mark read, the bell's pinned alert and the notifications page
+each posted `/me/notifications/read` and looked in `skipped` for the ids they
+asked. `M.sessions.markRead(body)` is that call: it answers the entry the hub
+left, or null, and each place says it as it did (the section and the bell
+throw, the bell with the hub's reason in words and the section with its own
+line, and the page puts it in its status line and keeps the row unread).
+`M.sessions.current()` reads `/auth/sessions` without the ended ones and answers
+the current session: the bell and the notifications page only judge an alert
+against it, and the ended sessions of 30 days were sixteen kilobytes more for
+nothing. The section itself still reads them, to show them. The two exports
+that nothing outside the file used (`mayConfirm`, `confirm`) are gone.
+
+**Reason:** the three copies already differed in small ways (one tolerated a
+missing answer, two did not), which is how a fourth would have differed again.
+The current session is in the active list by definition, so the same alert is
+judged by the same session.
+
+**Rejected alternatives:**
+- The helper throwing for the skipped id: the places do not word it the same,
+  and the page does not throw at all.
+- One shared sentence for a skipped id: it would change a text in ten languages.
+- A new endpoint or a field for the current session: the list already has it,
+  and the hub is not part of a clean-up of the page.
