@@ -69,6 +69,26 @@ is readable in the sandbox because plain `git push` needs it
 (`cli/context/runner.md`, 9f43804d, "Known gap"). Copying that setup to
 GitLab would hand any token with the `api` scope to repository code.
 
+**What the test bed confirmed (the test-bed instance, reported
+2026-12-15).** The test bed is a self-managed GitLab EE 19.6.3. Two facts
+were observed there, and the sections below build on them:
+- **Project access tokens are available and allowed.** Listing a
+  project's access tokens (`GET /projects/{id}/access_tokens`) answers 200
+  for a maintainer. So a project access token is a concrete credential for
+  Q2 (gap 2, Q2).
+- **Approval rules answer 403.** The instance runs GitLab's free feature
+  set, so **required merge request approvals cannot be enforced in GitLab
+  there.** The review gate has to be the hub's own: the review results on
+  the reported head, and for outsiders' work `policy.own_approvals`
+  (docs/api.md §2.3 "Own approvals", §6.1;
+  `hub/src/maity_hub/own_approvals.py`, `gate`). The design must not rely
+  on GitLab-enforced approvals (Q3, P4).
+
+These are one instance's facts. gitlab.com, or an instance with a Premium
+or Ultimate licence, may differ: there approval rules may exist, and an
+instance or group setting may restrict project access tokens. Each
+implementation card still confirms what it uses on the test bed.
+
 ## 2. Principles carried over unchanged
 
 These are decided for `maity gh` (`cli/context/runner.md` 9f43804d,
@@ -201,7 +221,9 @@ plain `git push` carries no credential there (gap 2),
 - Optional (open point P2): `check --online` reads
   `GET /api/v4/personal_access_tokens/self` and reports the scopes, the
   expiry, `active`, and refuses `sudo` or `admin_mode`, as the hub's token
-  check does (`gitlab.read_token`). It is off by default, because `check`
+  check does (`gitlab.read_token`). A project access token is expected to
+  answer there too (it is a token of the project's bot user), which the
+  card confirms on the test bed. It is off by default, because `check`
   runs no live test today.
 
 **Not on the agent side:** glab installed by the runner. glab is not in
@@ -297,8 +319,10 @@ command, not GitLab's `glab` CLI, which stays denied (gap 3).
 The API names in this table, and in Q3 (`sha`, `squash`,
 `detailed_merge_status`, `merge_trains_enabled`, the `Draft:` prefix), come
 from GitLab's documentation as the author knows it, and were not run here.
-Each card confirms them on the test bed (self-managed GitLab EE 19.6)
-before it relies on them.
+Each card confirms them on the test bed (self-managed GitLab EE 19.6.3,
+on the free feature set, section 1) before it relies on them. Of these,
+only the existence of project access tokens and the 403 on approval rules
+are confirmed so far.
 
 **The transport.** The same rules as the hub's `gitlab.py`:
 - `https` only, and the certificate verified against the system store.
@@ -395,6 +419,12 @@ through its environment buys nothing over maity sending it itself.
   the GitLab form of the "machine login" that B's `forge_fallback =
   machine_login` refers to. When B delivers a per-agent token, that token
   replaces the file's in the same record.
+  - The natural token for this file is a **project access token** of the
+    granted project, with the scopes below. The test bed allows them
+    (section 1). It is bound to the one project, so a leaked file reaches
+    no other project of the account, unlike a personal token. A group
+    access token fits a grant with `*`, if the instance allows those (not
+    checked).
   - For: unblocks GitLab now, and fits B exactly (same record, same
     reader).
   - For: the token never enters the sandbox. The file is read by the
@@ -429,6 +459,16 @@ either way:
 - best a project access token of the one project, role Developer (Maintainer
   or "allowed to merge" on the target branch for a lead).
 
+On the test bed this is now a concrete choice, not only the preferred one:
+project access tokens are allowed there (section 1). Two points for the
+operator guide (card 7), from GitLab's documentation as the author knows
+it and not yet run on the test bed: creating a project access token needs
+the Maintainer role on the project, and such a token has an expiry date, so
+the operator renews it and replaces the file. `check --online` (P2) is
+where an expiry close ahead would show. The hub's own read token for the
+same project stays a separate token (`read_api` only, section 1): the
+hub's and the runner's tokens are never one.
+
 ### Q3. The lead's merge
 
 - **(A) `PUT …/merge_requests/{iid}/merge` with `sha=<head>`** (GitLab
@@ -442,6 +482,21 @@ either way:
   - the project has no **merge trains** (`GET /projects/{id}`:
     `merge_trains_enabled` false). A train is GitLab's merge queue, and
     takes the moment and the method away as GitHub's queue does (fada2113).
+  GitLab's approvals are not among these conditions. On the test bed
+  required approvals cannot be enforced (free feature set, section 1), so
+  a GitLab approval state would prove nothing there. The review gate
+  before the merge is the hub's: the lead merges only when the card's
+  review results approve exactly the head it passes as `sha`, and for
+  outsiders' work when the hub counts `policy.own_approvals` own approvals
+  on that head (`own_approvals.counted`; the hub refuses the card's move to
+  `done` without them anyway, `own_approvals.gate`, and a merge under
+  `merged_closes: auto` then leaves it open with `blocked_by:
+  ["own_approvals"]`). maity does not read GitLab's
+  `…/merge_requests/{iid}/approvals` for this. Like the merge-tree check
+  below, this is a step of the lead's process, as on GitHub, where
+  `maity gh pr merge` reads no hub state either. Reading the hub inside
+  `maity glab mr merge` would need the card's id in the merge command, and
+  would be a change for both forges, so a card of its own.
   The local `git merge-tree` check stays where it is on GitHub: a step of
   the lead's process before every merge (CONTRIBUTING, "the merge check
   before every merge stays the gate"), not inside `maity gh`. Moving it
@@ -472,10 +527,17 @@ either way:
   (gap 3), or file checks only.
 - **P3.** Command names (`ci` vs `pipeline`, `--target`/`--source` vs
   `--base`/`--head`).
-- **P4.** GitLab EE approval rules: when the project requires approvals,
-  `merge` answers 401/405/422 until they are given. maity reports
-  "GitLab refused the merge: not approved / not mergeable" from
-  `detailed_merge_status` and does not try to approve.
+- **P4.** GitLab approval rules are optional, where available. The test
+  bed answers 403 for approval rules and runs the free feature set
+  (section 1), so required approvals cannot be enforced in GitLab there,
+  and the design does not rely on them: the hub's review results and
+  `policy.own_approvals` carry the gate (Q3). On an instance where a
+  project does require approvals (Premium or Ultimate, gitlab.com with
+  such a licence), `merge` answers 401/405/422 until they are given. maity
+  then reports "GitLab refused the merge: not approved / not mergeable"
+  from `detailed_merge_status` and does not try to approve. maity neither
+  reads nor writes approval rules, and nothing in it treats a 403 there as
+  an error.
 
 ## 6. Implementation cards (proposed split and order)
 
@@ -524,12 +586,15 @@ where it touches them, and records its decision in `cli/context/runner.md`.
 6. **cli: `maity glab` lead commands: merge with the exact head (Q3 A),
    edit, ready, `ci list` / `ci view`.**
    - Scope: the merge-train, draft and `detailed_merge_status` refusals,
-     the footer filter, and the role gate.
+     the footer filter, and the role gate. No read of GitLab's approvals
+     (Q3, P4).
    - Test bed: merge with an exact head, and a refused merge after a push.
    - Depends on 5.
 7. **docs: the runner lab and the operator guide for a GitLab project.**
    - Scope: `docs/runners-lab.md` rows, step 7 of `docs/runners.md` for
-     GitLab (the token file, scopes, no glab needed), and the test bed's
+     GitLab (the token file with a project access token, its scopes, role
+     and expiry, no glab needed; on the free feature set, the review gate
+     is the hub's, not GitLab's approvals), and the test bed's
      Ran / Not run per card.
    - Can ride with 6.
 
