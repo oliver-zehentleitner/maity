@@ -219,8 +219,7 @@ def drop_signatures(conn: Connection, project_id: str, signer: str | None, actor
     signer's (a role's base changed for all its members). Every path that lowers a
     member's standing calls it. Each card emits `task_updated` with
     `fields: ["approvals"]`."""
-    from maity_hub.events import emit
-    from maity_hub.routes.tasks import audience
+    from maity_hub.card_events import emit_task_updated  # card_events reads cards
 
     rows = conn.execute(
         select(t.card).where(
@@ -244,11 +243,10 @@ def drop_signatures(conn: Connection, project_id: str, signer: str | None, actor
             state = conn.execute(
                 select(t.project.c.state).where(t.project.c.id == project_id)
             ).scalar_one()
-        emit(
+        emit_task_updated(
             conn,
             project_id,
-            "task_updated",
-            audience(conn, card),
+            card,
             {
                 "id": card.id,
                 "fields": ["approvals"],
@@ -257,7 +255,6 @@ def drop_signatures(conn: Connection, project_id: str, signer: str | None, actor
                 "project_state": state,
             },
             actor=actor,
-            subject=("task", card.id),
         )
 
 

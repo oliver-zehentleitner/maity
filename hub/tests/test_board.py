@@ -85,6 +85,41 @@ def test_a_forge_link_is_parsed_by_the_hub_and_changes_the_card(
     assert (entry["field"], entry["before"], entry["after"]) == ("links", None, shown)
 
 
+def test_a_link_added_and_removed_is_told_as_it_is_written(
+    owner: flow.Human, migrated: Engine
+) -> None:
+    """§8.2: each link change's `task_updated`, its payload keys in their order where the
+    database keeps it, its subject, audience and actor."""
+    ordered = migrated.dialect.name != "postgresql"  # JSONB keeps no key order
+    card = task(owner)
+    with migrated.connect() as conn:
+        me = conn.execute(
+            select(t.membership.c.id).where(t.membership.c.human_id == owner.id)
+        ).scalar_one()
+    added = link(owner, card, kind="url", url="https://example.com/notes")
+    assert added.status_code == 201, added.text
+    removed = owner.delete(
+        f"/projects/maintainer/maity/tasks/{card['id']}/links/{added.json()['id']}"
+    )
+    assert removed.status_code == 200, removed.text
+    told = [e for e in events(migrated, "task_updated") if e.subject_id == card["id"]][-2:]
+    entries = [e["id"] for e in history(owner, card)[:2]]
+    for event, change, entry in zip(told, ("added", "removed"), reversed(entries), strict=True):
+        assert event.payload == {
+            "id": card["id"],
+            "fields": ["links"],
+            "links": {change: event.payload["links"][change]},
+            "history": [entry],
+            "project_state": "build",
+        }
+        if ordered:
+            assert list(event.payload) == ["id", "fields", "links", "history", "project_state"]
+        assert event.subject_type == "task"
+        assert event.audience == [f"member:{owner.id}"]
+        assert event.actor_membership == me
+    assert told[0].payload["links"]["added"] == added.json()
+
+
 @pytest.mark.parametrize(
     ("body", "fields"),
     [

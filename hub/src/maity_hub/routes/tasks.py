@@ -690,11 +690,10 @@ def _touch_partners(
     views = {view["id"]: view for view in task_views(conn, rows, fg)}
     for partner in rows:
         partner_id = partner.id
-        emit(
+        card_events.emit_task_updated(
             conn,
             mine.project.id,
-            "task_updated",
-            audience(conn, partner),
+            partner,
             {
                 "id": partner_id,
                 "fields": [field],
@@ -703,7 +702,6 @@ def _touch_partners(
                 "project_state": mine.project.state,
             },
             actor=caller.actor(mine.id),
-            subject=("task", partner_id),
         )
 
 
@@ -1660,11 +1658,10 @@ def patch_task(
         if settled is not None:
             payload["claim_requests"] = []
             fields.append("claim_requests")
-        seq = emit(
+        seq = card_events.emit_task_updated(
             conn,
             mine.project.id,
-            "task_updated",
-            list(dict.fromkeys([*audience(conn, card), *(settled or [])])),
+            card,
             {
                 **payload,
                 **({"signature": signature} if signature else {}),
@@ -1674,7 +1671,7 @@ def patch_task(
                 "project_state": mine.project.state,
             },
             actor=caller.actor(mine.id),
-            subject=("task", card.id),
+            extra_audience=settled or [],
         )
         history.stamp(conn, entries, seq)
         if changed.get("status") == "review":
@@ -1812,11 +1809,10 @@ def release_from_outside(conn: Connection, card_id: str, actor: Actor) -> bool:
             actor,
             shown={"assigned_to": (principal_id(conn, before.assigned_to), None)},
         )
-        seq = emit(
+        seq = card_events.emit_task_updated(
             conn,
             project.id,
-            "task_updated",
-            audience(conn, card, before.assigned_to),
+            card,
             {
                 "assigned_to": None,
                 "id": card.id,
@@ -1825,7 +1821,7 @@ def release_from_outside(conn: Connection, card_id: str, actor: Actor) -> bool:
                 "project_state": project.state,
             },
             actor=actor,
-            subject=("task", card.id),
+            parties=[before.assigned_to],  # the old assignee, among the parties (§8.2)
         )
         history.stamp(conn, entries, seq)
         changed = True
@@ -1848,12 +1844,12 @@ def cancel_by_moderation(conn: Connection, card_id: str, actor: Actor, fg: Forge
     after = _card(conn, card.id)
     view = task_view(conn, after, fg)
     entries = history.record(conn, card, changed, actor)
-    seq = emit(
+    seq = card_events.emit_task_updated(
         conn,
         project.id,
-        "task_updated",
-        audience(conn, after),
+        after,
         {
+            # Every close column, the unchanged ones too (§16.8).
             **{k: view[k] for k in changed if k in view},
             "id": card.id,
             "fields": sorted(k for k in changed if k in view),
@@ -1861,7 +1857,6 @@ def cancel_by_moderation(conn: Connection, card_id: str, actor: Actor, fg: Forge
             "project_state": project.state,
         },
         actor=actor,
-        subject=("task", card.id),
     )
     history.stamp(conn, entries, seq)
     if card.parent is not None:
@@ -2222,11 +2217,10 @@ def status_moved(
     outsider's claim request (§6.5): `fields` name `claim_requests` too, and the confirmers of
     that moment, these tokens, read it besides the card's readers."""
     fields = ["status"] if settled is None else ["claim_requests", "status"]
-    emit(
+    card_events.emit_task_updated(
         conn,
         card.project_id,
-        "task_updated",
-        list(dict.fromkeys([*audience(conn, card), *(settled or [])])),
+        card,
         {
             "id": card.id,
             "fields": fields,
@@ -2236,7 +2230,7 @@ def status_moved(
             "project_state": project_state,
         },
         actor=actor,
-        subject=("task", card.id),
+        extra_audience=settled or [],
     )
 
 
@@ -2438,11 +2432,10 @@ def move(
             index = others.index(neighbour.id) + (1 if field == "after" else 0)
         for changed_id, rank in sorted(ranks.place(column, card.id, index).items()):
             conn.execute(update(t.card).where(t.card.c.id == changed_id).values(rank=rank))
-            emit(
+            card_events.emit_task_updated(
                 conn,
                 mine.project.id,
-                "task_updated",
-                audience(conn, _card(conn, changed_id)),
+                _card(conn, changed_id),
                 {
                     "id": changed_id,
                     "fields": ["rank"],
@@ -2451,7 +2444,6 @@ def move(
                     "project_state": mine.project.state,
                 },
                 actor=caller.actor(mine.id),
-                subject=("task", changed_id),
             )
         return idempotency.Outcome(
             200, "task", card.id, task_view(conn, _card(conn, card.id), fg, mine)
@@ -2943,11 +2935,10 @@ def report(
         if card.status != status_before:
             status_moved(conn, card, mine.project.state, caller.actor(mine.id))
         if signatures is not None:
-            emit(
+            card_events.emit_task_updated(
                 conn,
                 mine.project.id,
-                "task_updated",
-                audience(conn, card),
+                card,
                 {
                     "id": card.id,
                     "fields": ["approvals"],
@@ -2957,7 +2948,6 @@ def report(
                     "project_state": mine.project.state,
                 },
                 actor=caller.actor(mine.id),
-                subject=("task", card.id),
             )
         _ping(conn, mine, caller, card, found, "report.summary", before=[])
         if card.parent is not None and was_closed != (card.status in cards.CLOSED):
@@ -3099,11 +3089,10 @@ def tick_checklist(
         )
         card = _card(conn, card.id)
         view = task_view(conn, card, fg)
-        emit(
+        card_events.emit_task_updated(
             conn,
             mine.project.id,
-            "task_updated",
-            audience(conn, card),
+            card,
             {
                 "id": card.id,
                 "fields": ["release"],
@@ -3112,7 +3101,6 @@ def tick_checklist(
                 "project_state": mine.project.state,
             },
             actor=caller.actor(mine.id),
-            subject=("task", card.id),
         )
         releases.recheck(conn, mine.project.id, fg)
         return idempotency.Outcome(

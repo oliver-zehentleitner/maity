@@ -921,14 +921,14 @@ def settled_event(
 ) -> None:
     """The `task_updated` that settles a request (§6.5, "The claim request"): `fields:
     ["claim_requests"]`, to the card's readers and the confirmers of that moment."""
+    from maity_hub.card_events import emit_task_updated
     from maity_hub.routes import tasks as task_routes
 
     card = task_routes._card(conn, card_id)
-    emit(
+    emit_task_updated(
         conn,
         project.id,
-        "task_updated",
-        list(dict.fromkeys([*task_routes.audience(conn, card), *extra])),
+        card,
         {
             "id": card.id,
             "fields": ["claim_requests"],
@@ -937,7 +937,7 @@ def settled_event(
             "project_state": project.state,
         },
         actor=actor,
-        subject=("task", card.id),
+        extra_audience=extra,
     )
 
 

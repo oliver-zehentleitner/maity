@@ -33,6 +33,7 @@ from maity_hub.auth import credentials, leaks
 from maity_hub.auth.caller import Caller
 from maity_hub.auth.leaks import revoke_leaked
 from maity_hub.board import history, importing, links, notes
+from maity_hub.card_events import emit_task_updated
 from maity_hub.cards import CLOSED
 from maity_hub.db import read_transaction
 from maity_hub.deps import AnyCaller, engine_of, reader_of, settings_of
@@ -51,7 +52,6 @@ from maity_hub.models import Strict, Written, markdown
 from maity_hub.namespace import ProjectRoute
 from maity_hub.routes.tasks import (
     TaskCreate,
-    audience,
     create_card,
     locked_membership,
     of_read_card,
@@ -116,11 +116,10 @@ def changed(
             changed_via=caller.via,
         )
     )
-    seq = emit(
+    seq = emit_task_updated(
         conn,
         mine.project.id,
-        "task_updated",
-        audience(conn, card),
+        card,
         {
             "id": card.id,
             "fields": sorted(values),
@@ -129,7 +128,6 @@ def changed(
             "project_state": mine.project.state,
         },
         actor=caller.actor(mine.id),
-        subject=("task", card.id),
     )
     history.stamp(conn, entry_ids, seq)
     return seq
