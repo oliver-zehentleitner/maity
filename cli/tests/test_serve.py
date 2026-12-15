@@ -743,3 +743,97 @@ def test_only_a_runner_that_manages_a_tool_reports_tools(
     if reports:
         ids = [entry["id"] for entry in svc.advertised["tools"]]
         assert ids == ["codex", "maity"]
+
+
+# --- the hub's forge kind (card 2b, tsk-7g73s1b8zc3t) ----------------------------------------
+
+GITHUB_REPO = "https://github.com/oliver-zehentleitner/maity"
+LISTED_FORGES = (("gitlab.com", "gitlab"), ("lab.example.org", "gitlab"))
+
+
+def _project(repository: Any, **kind: Any) -> dict[str, Any]:
+    return {"slug": "maity", "full_name": "oliver/maity", "name": "Maity",
+            "repository": repository, **kind}  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    ("entry", "line"),
+    [
+        # Same kind: nothing to say.
+        (_project(GITHUB_REPO, forge_kind=None), None),
+        (_project("https://gitlab.com/g/p", forge_kind="gitlab"), None),
+        (_project("https://lab.example.org/g/sub/p", forge_kind="gitlab"), None),
+        # Different kind, both ways, and a kind the runner has no commands for.
+        (_project(GITHUB_REPO, forge_kind="gitlab"),
+         "project oliver/maity: the hub reads host github.com as gitlab (MAITY_FORGE_HOSTS), "
+         "this runner as github ([forges]); the runner's [forges] decides"),
+        (_project("https://lab.example.org/g/p", forge_kind=None),
+         "project oliver/maity: the hub does not list host lab.example.org in MAITY_FORGE_HOSTS, "
+         "this runner reads it as gitlab ([forges]); the runner's [forges] decides"),
+        (_project("https://code.example.org/g/p", forge_kind="gitea"),
+         "project oliver/maity: the hub reads host code.example.org as gitea (MAITY_FORGE_HOSTS), "
+         "this runner as github ([forges]); the runner's [forges] decides"),
+        # No key: an older hub. No repository: withheld or none, nothing to compare.
+        (_project(GITHUB_REPO), None),
+        (_project("https://gitlab.com/g/p"), None),
+        (_project(None, forge_kind="gitlab"), None),
+        (_project("not a url", forge_kind="gitlab"), None),
+        # An unknown value is named and never compared.
+        (_project("https://gitlab.com/g/p", forge_kind="forgejo"),
+         "project oliver/maity: the hub names an unknown forge kind 'forgejo' for host gitlab.com; "
+         "ignored, the runner's [forges] decides"),
+        (_project(GITHUB_REPO, forge_kind=42),
+         "project oliver/maity: the hub names an unknown forge kind '42' for host github.com; "
+         "ignored, the runner's [forges] decides"),
+        (_project(GITHUB_REPO, forge_kind={}),
+         "project oliver/maity: the hub names an unknown forge kind '{}' for host github.com; "
+         "ignored, the runner's [forges] decides"),
+        (_project(GITHUB_REPO, forge_kind="github"),
+         "project oliver/maity: the hub names an unknown forge kind 'github' for host github.com; "
+         "ignored, the runner's [forges] decides"),
+    ],
+)  # fmt: skip
+def test_the_hubs_forge_kind_against_forges(entry: dict[str, Any], line: str | None) -> None:
+    assert config.forge_disagreement(LISTED_FORGES, "project oliver/maity", entry) == line
+
+
+def test_an_unknown_kind_is_shown_cut_and_cleaned() -> None:
+    entry = _project(GITHUB_REPO, forge_kind="x" * 100 + "\n")
+    found = config.forge_disagreement(LISTED_FORGES, "project a\nb", entry)
+    assert found is not None and "\n" not in found
+    assert f"'{'x' * config.SHOWN_KIND_MAX}…'" in found and found.startswith("project a\\nb:")
+
+
+def test_each_hello_logs_the_projects_whose_forge_kind_differs(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    projects = [
+        _project(GITHUB_REPO, forge_kind="gitlab"),
+        _project("https://gitlab.com/g/p", forge_kind="gitlab"),
+        {**_project(GITHUB_REPO, forge_kind=[1]), "full_name": "oliver/other"},
+        "not an object",
+    ]
+    answer = {"runner": RUNNER, "projects": projects, "placements": [], "cursor": 1}
+    svc, _, _ = service(tmp_path, Script(("POST /runner/hello", answer),
+                                         ("POST /runner/hello", answer)))  # fmt: skip
+    capsys.readouterr()
+    svc.hello()
+    svc.hello()
+    err = capsys.readouterr().err
+    assert err.count("project oliver/maity: the hub reads host github.com as gitlab") == 2
+    assert err.count("project oliver/other: the hub names an unknown forge kind '[1]'") == 2
+    assert "gitlab.com" not in err
+
+
+@pytest.mark.parametrize("projects", [None, "x", [_project(GITHUB_REPO)]])
+def test_a_hello_without_kinds_logs_none(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], projects: Any
+) -> None:
+    """An older hub: no `projects` key, a malformed one, or projects without `forge_kind`."""
+    answer = {"runner": RUNNER, "placements": [], "cursor": 1}
+    if projects is not None:
+        answer["projects"] = projects
+    svc, _, _ = service(tmp_path, Script(("POST /runner/hello", answer)))
+    capsys.readouterr()
+    svc.hello()
+    assert "forge" not in capsys.readouterr().err

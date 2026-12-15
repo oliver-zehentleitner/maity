@@ -18,7 +18,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from maity import forgeurl, ghpr, repourl
+from maity import forgeurl, ghpr, repourl, textsafe
 from maity.hub import HubError, hub_base
 
 # A project as the hub names it (§6.25): the namespace owner's handle and the slug.
@@ -56,6 +56,10 @@ DEFAULT_GIT_EMAIL = "maity-agent@invalid"
 # A GitLab repository's records for maity get the first line `gitlab` (adapters._with_path).
 FORGE_KINDS = (ghpr.GITLAB,)
 BUILTIN_FORGES = (("gitlab.com", ghpr.GITLAB),)
+# The kinds the hub's read list `MAITY_FORGE_HOSTS` takes, which it names as `forge_kind` beside a
+# repository (§15.8, `forge_disagreement`). Only compared and logged: `[forges]` decides.
+HUB_FORGE_KINDS = ("gitlab", "gitea", "bitbucket")
+SHOWN_KIND_MAX = 40
 # The forges' own command-line tools, which no session runs (adapters.GH_DENIED, GLAB_DENIED): a
 # grant's `allow` entry for one is left out and named by `check`.
 FORGE_CLIS = ("gh", "glab")
@@ -721,6 +725,47 @@ def forge_of(forges: tuple[tuple[str, str], ...], repository: str) -> str:
     repo = repourl.parse(repository)
     host = repo.host if repo is not None else ""
     return next((kind for listed, kind in forges if listed == host), ghpr.GITHUB)
+
+
+def forge_disagreement(forges: tuple[tuple[str, str], ...], subject: str, entry: Any) -> str | None:
+    """The log line when the hub's `forge_kind` for a repository it hands over (a hello's
+    `projects[]` entry or a placement's `workspace`) differs from this runner's `[forges]`
+    (`forge_of`), else None. The hub's `null` (a host its list does not name) reads as `github`,
+    the default `forge_of` takes; a value outside the hub's kinds is named as unknown and not
+    compared. None too without the key (an older hub) or without a repository (withheld or
+    none). Only a warning: the runner's own list decides (cli/context/runner.md)."""
+    if not isinstance(entry, dict) or "forge_kind" not in entry:
+        return None
+    repository = entry.get("repository")
+    if not isinstance(repository, str):
+        return None
+    repo = repourl.parse(repository)
+    if repo is None:
+        return None
+    host = textsafe.inline(repo.host)
+    who = textsafe.inline(subject)
+    decides = "the runner's [forges] decides"
+    kind = entry["forge_kind"]
+    if kind is not None and kind not in HUB_FORGE_KINDS:
+        shown = textsafe.inline(kind if isinstance(kind, str) else repr(kind))
+        if len(shown) > SHOWN_KIND_MAX:
+            shown = shown[:SHOWN_KIND_MAX] + "…"
+        return (
+            f"{who}: the hub names an unknown forge kind '{shown}' for host {host}; ignored, "
+            f"{decides}"
+        )
+    ours = forge_of(forges, repository)
+    if (kind or ghpr.GITHUB) == ours:
+        return None
+    if kind is None:
+        return (
+            f"{who}: the hub does not list host {host} in MAITY_FORGE_HOSTS, this runner reads "
+            f"it as {ours} ([forges]); {decides}"
+        )
+    return (
+        f"{who}: the hub reads host {host} as {kind} (MAITY_FORGE_HOSTS), this runner as {ours} "
+        f"([forges]); {decides}"
+    )
 
 
 _RESTART = Restart()
