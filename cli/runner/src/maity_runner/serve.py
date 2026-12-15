@@ -142,7 +142,7 @@ class Service:
         hello (card 2b). Only a warning; `check` never compares, as the hello changes state."""
         for entry in projects if isinstance(projects, list) else []:
             name = entry.get("full_name") if isinstance(entry, dict) else None
-            line = config.forge_disagreement(self.cfg.forges, f"project {name}", entry)
+            line = config.forge_disagreement(self.cfg.forges, config.project_label(name), entry)
             if line is not None:
                 log(line)
 

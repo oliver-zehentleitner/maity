@@ -783,11 +783,11 @@ def _project(repository: Any, **kind: Any) -> dict[str, Any]:
          "project oliver/maity: the hub names an unknown forge kind 'forgejo' for host gitlab.com; "
          "ignored, the runner's [forges] decides"),
         (_project(GITHUB_REPO, forge_kind=42),
-         "project oliver/maity: the hub names an unknown forge kind '42' for host github.com; "
-         "ignored, the runner's [forges] decides"),
+         "project oliver/maity: the hub names an unknown forge kind of type int for host "
+         "github.com; ignored, the runner's [forges] decides"),
         (_project(GITHUB_REPO, forge_kind={}),
-         "project oliver/maity: the hub names an unknown forge kind '{}' for host github.com; "
-         "ignored, the runner's [forges] decides"),
+         "project oliver/maity: the hub names an unknown forge kind of type dict for host "
+         "github.com; ignored, the runner's [forges] decides"),
         (_project(GITHUB_REPO, forge_kind="github"),
          "project oliver/maity: the hub names an unknown forge kind 'github' for host github.com; "
          "ignored, the runner's [forges] decides"),
@@ -798,10 +798,74 @@ def test_the_hubs_forge_kind_against_forges(entry: dict[str, Any], line: str | N
 
 
 def test_an_unknown_kind_is_shown_cut_and_cleaned() -> None:
-    entry = _project(GITHUB_REPO, forge_kind="x" * 100 + "\n")
-    found = config.forge_disagreement(LISTED_FORGES, "project a\nb", entry)
-    assert found is not None and "\n" not in found
-    assert f"'{'x' * config.SHOWN_KIND_MAX}…'" in found and found.startswith("project a\\nb:")
+    entry = _project(GITHUB_REPO, forge_kind="\x1b[31m" + "x" * 100 + "\n")
+    found = config.forge_disagreement(LISTED_FORGES, "project oliver/maity", entry)
+    assert found is not None and "\n" not in found and "\x1b" not in found
+    shown = found.split("unknown forge kind '", 1)[1].split("'", 1)[0]
+    assert len(shown) <= config.SHOWN_KIND_MAX + 1 and shown.endswith("…")
+
+
+MARKER = "<<HUB-TEXT>>"
+
+
+@pytest.mark.parametrize(
+    "kind",
+    [{"a": MARKER}, [MARKER] * 1000, {"nested": {"deep": [MARKER]}}, 10**50, True, 1.5],
+)
+def test_a_structured_unknown_kind_is_named_by_its_type_only(kind: Any) -> None:
+    found = config.forge_disagreement(
+        LISTED_FORGES, "project oliver/maity", _project(GITHUB_REPO, forge_kind=kind)
+    )
+    assert found == (
+        f"project oliver/maity: the hub names an unknown forge kind of type "
+        f"{type(kind).__name__} for host github.com; ignored, the runner's [forges] decides"
+    )
+
+
+@pytest.mark.parametrize(
+    "name",
+    [None, 42, {"x": MARKER}, "", "a" * 512, "oliver/maity\n" + MARKER, f"oliver/{MARKER}",
+     "oliver/maity\x1b[2J", "Oliver/Maity", "o/" + "m" * 64],
+)  # fmt: skip
+def test_a_project_name_the_full_name_rule_refuses_is_a_fixed_label(name: Any) -> None:
+    assert config.project_label(name) == config.UNNAMED_PROJECT
+    assert config.project_label("oliver/maity") == "project oliver/maity"
+
+
+@pytest.mark.parametrize("pid", [None, "plc-", "plc-0003\n", "x" * 512, f"plc-{MARKER}"])
+def test_a_placement_id_its_rule_refuses_is_a_fixed_label(pid: Any) -> None:
+    assert config.placement_label(pid) == config.UNNAMED_PLACEMENT
+    assert config.placement_label("plc-0003") == "placement plc-0003"
+
+
+def test_the_host_is_the_runners_own_parse_and_long_urls_are_not_read() -> None:
+    entry = _project("https://someuser:hubsecret@gitlab.com/g/hubpath", forge_kind=None)
+    found = config.forge_disagreement(LISTED_FORGES, "project oliver/maity", entry)
+    assert found is not None and "host gitlab.com " in found
+    assert not any(part in found for part in ("someuser", "hubsecret", "hubpath"))
+    long = _project("https://gitlab.com/g/" + "p" * config.FORGE_CHECK_URL_MAX, forge_kind=None)
+    assert config.forge_disagreement(LISTED_FORGES, "project oliver/maity", long) is None
+
+
+def test_the_hello_line_stays_bounded_and_carries_no_hub_text(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    projects = [
+        {**_project(GITHUB_REPO, forge_kind="gitlab"), "full_name": "x" * 512 + MARKER},
+        {**_project(GITHUB_REPO, forge_kind={"k": MARKER}), "full_name": "a/b\n" + MARKER},
+        {k: v for k, v in _project(GITHUB_REPO, forge_kind="k" * 5000).items() if k != "full_name"},
+    ]
+    answer = {"runner": RUNNER, "projects": projects, "placements": [], "cursor": 1}
+    svc, _, _ = service(tmp_path, Script(("POST /runner/hello", answer)))
+    capsys.readouterr()
+    svc.hello()
+    lines = [line for line in capsys.readouterr().err.splitlines() if "forge" in line]
+    assert len(lines) == 3
+    for line in lines:
+        assert MARKER not in line and "xxxx" not in line
+        assert "k" * (config.SHOWN_KIND_MAX + 1) not in line
+        assert f"maity-runner: {config.UNNAMED_PROJECT}: the hub " in line
+        assert len(line) < 250, line
 
 
 def test_each_hello_logs_the_projects_whose_forge_kind_differs(
@@ -821,7 +885,7 @@ def test_each_hello_logs_the_projects_whose_forge_kind_differs(
     svc.hello()
     err = capsys.readouterr().err
     assert err.count("project oliver/maity: the hub reads host github.com as gitlab") == 2
-    assert err.count("project oliver/other: the hub names an unknown forge kind '[1]'") == 2
+    assert err.count("project oliver/other: the hub names an unknown forge kind of type list") == 2
     assert "gitlab.com" not in err
 
 

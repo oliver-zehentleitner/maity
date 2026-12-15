@@ -6819,7 +6819,12 @@ NO_KEY = object()  # a placement from a hub before card 2b, which carries no `fo
         (NO_KEY, None),  # an older hub: no key, no line
         (None, None),  # unlisted on the hub, github here
         ("gitlab", "placement plc-0003: the hub reads host github.com as gitlab"),
-        (42, "placement plc-0003: the hub names an unknown forge kind '42'"),
+        (42, "placement plc-0003: the hub names an unknown forge kind of type int"),
+        (
+            {"k": "<<HUB-TEXT>>"},
+            "placement plc-0003: the hub names an unknown forge kind of type dict",
+        ),
+        ("k" * 5000, "placement plc-0003: the hub names an unknown forge kind 'kkkk"),
     ],
 )
 def test_each_start_logs_where_the_hubs_forge_kind_differs(
@@ -6841,3 +6846,4 @@ def test_each_start_logs_where_the_hubs_forge_kind_differs(
     else:
         assert len(lines) == 1 and lines[0].startswith(expected), lines
         assert lines[0].endswith("the runner's [forges] decides")
+        assert "<<HUB-TEXT>>" not in lines[0] and len(lines[0]) < 200, lines

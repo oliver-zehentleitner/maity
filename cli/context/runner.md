@@ -6162,9 +6162,14 @@ list `MAITY_FORGE_HOSTS` gives the host (`forge_kind`, docs/api.md §15.8).
 reads as `github`, the default every unlisted host has here, so a hub
 `null` against a `[forges]` `gitlab` warns, and so does a hub `gitea` or
 `bitbucket` against the runner's `github`. A value outside the hub's
-kinds (a string or anything else) is logged as unknown, cut to 40
-characters and cleaned, and not compared. No key (an older hub) and no
-repository (withheld or none) log nothing. `serve` logs it on each hello,
+kinds is logged as unknown and not compared: a string cut to 40
+characters before it is cleaned, anything else by its type name only.
+No key (an older hub) and no repository (withheld, none, or longer than
+2048 characters) log nothing. Every value from the hub is validated and
+bounded before it reaches the line: the project is named only by a full
+name `FULL_NAME` takes, the placement only by an id `PLACEMENT_ID`
+takes, each else by a fixed label, and the host is the runner's own
+parse of the URL (a DNS name, else a fixed text), never the hub's text. `serve` logs it on each hello,
 per project, and the supervisor at each placement start, before the
 context is built. Nothing else reads the hub's kind: the records, the
 prompt and the deny list follow `forge_of` alone. `check` does not
@@ -6190,6 +6195,10 @@ took the plan; a warning that the operator fixes once stops by itself.
   does): proposed as an alternative in the go request; the lead kept the
   design's repetition.
 - Comparing in `check`: it would have to call the state-changing hello.
+- Writing the hub's text as it came, only cleaned by `textsafe.inline`:
+  the runner's log keeps every line, so a value the hub sends must not
+  decide how long a line gets or what it says beyond the kind; the first
+  review round of the card's pull request asked for the bounds.
 
 ## A placed lead merges, edits, readies and reads CI through `maity gh`, gated by a grant and the hub's role
 

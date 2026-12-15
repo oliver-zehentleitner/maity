@@ -2647,7 +2647,7 @@ class Supervisor:
             # The hub's kind for the repository against `[forges]`, at each start: logged only,
             # `forge_of` alone decides the records and the prompt (card 2b).
             disagrees = config.forge_disagreement(
-                self.cfg.forges, f"placement {p['id']}", p["workspace"]
+                self.cfg.forges, config.placement_label(p["id"]), p["workspace"]
             )
             if disagrees is not None:
                 self.log(disagrees)
