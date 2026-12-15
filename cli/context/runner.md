@@ -5951,88 +5951,89 @@ device or inode;
 `maity gh` reads the record and compares the walk through that
 descriptor.
 
-## Which forge a repository is on is the runner's own `[forges]` list, written as each record's first line
+## Which forge a repository is on is the runner's own `[forges]` list; only GitLab's records carry a first line
 
 **Id:** ad67c871-730e-4cb8-bdfb-ab4af39b9d3f
 **Type:** decision
 **Status:** active
 **Evidence:** confirmed
-**Source:** card tsk-hbe2rrx3h2ja (the lead's card 2 from the GitLab design proposal, PR #2717, gap 3, recommendation (a)), and its owner decision (card update 314820: one command prefix per forge, so the deny list covers gh and glab together), 2026-12-14
-**Revisit when:** the hub sends a forge kind with a placement that the runner should check against, a forge other than GitHub and GitLab gets commands on the agent side, or the records' first line has to carry more than the kind
+**Source:** card tsk-hbe2rrx3h2ja (card 2 of the GitLab design proposal, PR #2717, gap 3 and section 6), the design as both reviewers approved it at e7069d9e and the lead's note on the card (nte-1v1rphh23g70: card 2 runner-local only, GitHub records byte for byte, the hub comparison moved to card 2b), and the owner's decision on the card (card update 314820: one command prefix per forge, so the deny list covers gh and glab together), 2026-12-15
+**Revisit when:** card 2b lets `serve` compare the hub's kind with `[forges]`, a forge other than GitHub and GitLab gets commands on the agent side, or a record has to carry more than the kind
 **See:** runner.md#placed-agents-open-and-read-their-pull-requests-through-maity-gh-pinned-to-the-clones-repository — 9f43804d-cfdc-4496-b07b-b01e65fc6410 — as of 2026-12-14
 
 The runner decides which forge a repository's host is from its own
 configuration: `gitlab.com` is GitLab built in, and the operator lists
 other GitLab hosts under `[forges]` (`config.forge_of`). The supervisor
-puts that kind into the placement's context, and the runner writes it as
-the first line of the `pull_requests`, `gh_lead` and `push` records; maity
-reads it from there (`ghpr.record_kind`), never from the environment, the
-clone or the hub. A record without the line, from a runner before it,
-reads as GitHub's: no other first line of these records is one of the
-kind words. `maity gh` refuses a record of kind `gitlab`, in words. `glab`
-is denied in Claude Code's, opencode's and agy's rules beside `gh`,
-whatever the repository's forge, and a `glab` entry in a grant's `allow`
-is set aside as a `gh` entry is.
+puts that kind into the placement's context. For GitLab the runner writes
+a first line `gitlab` into the `pull_requests` and `push` records, three
+lines then; GitHub's records stay byte for byte as before, two lines, and
+`gh_lead` stays `lead` on every forge, since every lead command reads
+`pull_requests` first. maity reads two lines as GitHub's, three lines
+whose first is exactly `gitlab` as GitLab's (`ghpr.record_kind`), and
+refuses every other record, a first line `github` included. `maity gh`
+and `maity git push` refuse a GitLab record in words. `glab` is denied in
+Claude Code's, opencode's and agy's rules beside `gh`, whatever the
+repository's forge, a `glab` entry in a grant's `allow` is set aside as a
+`gh` entry is, and `.config/glab-cli` is among the home paths every
+sandbox hides (`private.HOME_SECRETS`). `check` only compares on the
+runner: a host GitLab by its name but not in `[forges]`, and a glab login
+in the agents' home. The upgrade order is in `docs/runners.md`, "GitLab
+repositories".
 
 **Reason:** what the kind decides later is where a forge credential goes
 and which API maity speaks to; neither may follow a word a member or a
 project admin typed. The operator's list on the runner is the trust model
-the hub uses for its own reads (its read list `MAITY_FORGE_HOSTS`). On
-GitLab the API is on the host git reaches, which the sandbox allows, so a
-glab login a session can read is an API credential for repository code;
-one agent can work on repositories of both forges, so both tools are
-denied together rather than by the placement's kind.
+the hub uses for its own reads (its read list `MAITY_FORGE_HOSTS`). Every
+maity in use refuses a `pull_requests` or `push` record that is not two
+lines and a `gh_lead` that is not exactly `lead`, so leaving GitHub's
+records alone changes nothing there, and an older maity fails closed on a
+GitLab record instead of starting gh against a GitLab host. On GitLab the
+API is on the host git reaches, which the sandbox allows, so a glab login
+a session can read is an API credential for repository code; one agent
+can work on repositories of both forges, so both tools are denied
+together.
 
 **Rejected alternatives:**
-- The kind the hub declares for the project (its link kind, which a
-  project setting can change): a credential would then go wherever a
-  project's settings point it. At most a cross-check (see the next entry).
+- The kind the hub declares for the project: a credential would then go
+  wherever a project's settings point it. At most a cross-check, and the
+  runner cannot see one today (the placement and the hello carry no
+  kind); card 2b adds it to the hub and compares in `serve`, not in
+  `check`, which must not call the state-changing hello.
 - Probing the host (`GET /api/v4/version`) at each start: a network call
   per start that proves nothing about the operator's intent.
+- A kind line in all three records (`github` too), which this card's first
+  push had: every maity in use would then refuse GitHub's records after a
+  runner update.
 - Denying glab only on GitLab repositories: an agent's other repositories
   may be on GitLab, and the login is the account's, not the repository's.
 
-## This runner's details of the forge kind: unlisted hosts are GitHub's, `maity git push` refuses GitLab, and `check` compares names only
+## `gitlab` is the only `[forges]` kind, and the GitLab prompt names no command before `maity glab` exists
 
 **Id:** 74e08d8a-b4ad-4d09-a34c-aed0c052fbb4
 **Type:** decision
 **Status:** active
 **Evidence:** inferred
-**Source:** the pull request of card tsk-hbe2rrx3h2ja, 2026-12-14, where the card left these open; the comparison asked of the lead in a card note
-**Revisit when:** the hub sends the project's declared forge kind with a placement, `maity git push` gets a GitLab credential (the design's card 4), or another kind than `gitlab` is needed in `[forges]`
-**See:** runner.md#which-forge-a-repository-is-on-is-the-runners-own-forges-list-written-as-each-records-first-line — ad67c871-730e-4cb8-bdfb-ab4af39b9d3f — as of 2026-12-14
+**Source:** the pull request of card tsk-hbe2rrx3h2ja, 2026-12-14 and 2026-12-15, where neither the card nor the design settled these
+**Revisit when:** another kind than `gitlab` is needed in `[forges]`, or `maity glab mr` lands (the design's card 5) and the prompt names it
+**See:** runner.md#which-forge-a-repository-is-on-is-the-runners-own-forges-list-only-gitlabs-records-carry-a-first-line — ad67c871-730e-4cb8-bdfb-ab4af39b9d3f — as of 2026-12-15
 
-Four details the card did not settle:
-- A host `[forges]` does not name is GitHub's, so `gitlab` is the only
-  kind an entry takes. That is what `maity gh` has always done with any
-  host (GitHub Enterprise included). `github.com` cannot be listed, and
-  `gitlab.com` cannot be given another kind.
-- `maity git push` refuses a GitLab record too, though the card named
-  only `maity gh`: its login is gh's (`gh auth git-credential`), which
-  holds nothing for a GitLab host, so a refusal in words replaces an
-  authentication failure.
-- The card's `check` warning "when the hub's declared kind differs" is
-  built against the kind the hub gives a host by its name (a first label
-  `gitlab`, the hub's `forge.kind_of`), not the project's own setting:
-  `check` reads only the runner's configuration and the hub's health, and
-  no placement carries a declared kind. It warns when that name says
-  GitLab and `[forges]` does not list the host.
-- `check` also warns about a glab login in the agents' home
-  (`~/.config/glab-cli/config.yml`), on every runner: no session runs
-  glab and maity does not use it.
+A host `[forges]` does not name is GitHub's, so `gitlab` is the only
+kind an entry takes; `github.com` cannot be listed, and `gitlab.com`
+cannot be given another kind. A placement with `pull_requests = true` on
+a GitLab repository gets `GITLAB_PROMPT` in place of the `maity gh`
+prompt: it names no command, says that `maity gh` and `maity git push`
+refuse there and that neither gh nor glab runs, and that merge requests
+and pushes go through the lead.
 
-**Reason:** each is the narrower choice. An unlisted host stays as it
-was, nothing is sent to the hub, and no new hub field is invented on the
-runner side.
+**Reason:** an unlisted host stays what `maity gh` always took it for
+(GitHub Enterprise included), and the `maity gh` prompt on a GitLab
+repository would name commands that only refuse.
 
 **Rejected alternatives:**
-- Reading the project's declared kind from the hub in `check`: the
-  runner's credential reads no project, and the placement carries none;
-  it needs a hub change, a card of its own.
 - A `github` kind in `[forges]`: it would say what every unlisted host
   already is.
-- Letting `maity git push` try gh's helper on a GitLab host: it fails
-  with an authentication error that names nothing.
+- Leaving the `maity gh` prompt on GitLab placements until card 5: it
+  tells the agent to run commands that refuse.
 
 ## A placed lead merges, edits, readies and reads CI through `maity gh`, gated by a grant and the hub's role
 

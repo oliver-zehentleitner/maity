@@ -532,11 +532,12 @@ GLAB_LOGIN = Path(".config") / "glab-cli" / "config.yml"
 
 
 def _check_glab_login(report: Report, local: config.Local) -> None:
-    """A glab login in the agents' home (GLAB_LOGIN), which a sandboxed session reads as the
-    agents' user: on GitLab the API is on the host the sandbox lets git reach, so that login is
-    an API credential in repository code's hands (cli/context/runner.md). No session runs glab
-    and maity does not use it, so it is warned about on every runner, whatever its repositories.
-    A file check only; nothing is read from it."""
+    """A glab login in the agents' home (GLAB_LOGIN): every sandbox the runner sets up hides it
+    (private.HOME_SECRETS), but a session without one (opencode, a harness started unsandboxed)
+    reads it as the agents' user, and on GitLab the API is on the host git reaches, so that
+    login is an API credential in repository code's hands (cli/context/runner.md). No session
+    runs glab and maity does not use it, so it is warned about on every runner, whatever its
+    repositories. A file check only; nothing is read from it."""
     as_user = local.as_user()
     if not _reaches(as_user):
         return  # the sudo error is said by _check_agent_user
@@ -547,9 +548,10 @@ def _check_glab_login(report: Report, local: config.Local) -> None:
         report.warn(f"glab's login {login} not checked: it cannot be looked at from this user")
     elif seen:
         report.warn(
-            f"{login} holds a glab login a sandboxed session can read; on GitLab the API is on "
-            "the same host as git, so repository code could use it: remove it (no session "
-            "runs glab, and maity does not use it)"
+            f"{login} holds a glab login: the runner hides it from a session's sandbox, but a "
+            "session without one can read it, and on GitLab the API is on the same host as "
+            "git, so repository code could use it: remove it (no session runs glab, and maity "
+            "does not use it)"
         )
 
 

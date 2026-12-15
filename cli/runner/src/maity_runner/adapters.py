@@ -136,11 +136,12 @@ PULL_REQUEST_PROMPT = (
     "`maity gh pr list`; `gh` itself does not run here."
 )
 # The same grant on a repository the runner's `[forges]` lists as GitLab: maity has no GitLab
-# commands yet (cli/context/runner.md), so the prompt names none and says what refuses.
+# commands yet (cli/context/runner.md), so the prompt names none and says what refuses; merge
+# requests and pushes on this project go through the lead.
 GITLAB_PROMPT = (
     " This clone's repository is on GitLab: `maity gh` and `maity git push` work on GitHub "
-    "only and refuse here, maity has no GitLab merge request commands yet, and neither `gh` "
-    "nor `glab` runs here. Tell your lead which branch is ready for a merge request."
+    "only and refuse here, and neither `gh` nor `glab` runs here. Merge requests and pushes "
+    "on this project go through your lead: tell your lead which branch is ready."
 )
 
 # `maity runner` is the operator's and the runner's; no agent runs it from its shell. Its
@@ -338,7 +339,8 @@ class Context:
     # (root_blockers). None where it is not known; then it is not among what is checked.
     agents_home: Path | None = None
     # The forge of the placement's repository by the runner's own `[forges]` (config.forge_of),
-    # written as the first line of each record for maity; never the hub's word.
+    # never the hub's word: a GitLab repository's `pull_requests` and `push` records get the
+    # first line `gitlab` (_with_path); GitHub's stay as they were.
     forge: str = ghpr.GITHUB
 
 
@@ -1076,12 +1078,11 @@ def codex_left_out(grant: config.RepositoryGrant) -> list[str]:
 
 
 def pull_requests_record(ctx: Context) -> str:
-    """The content of the runner's record `ghpr.PULL_REQUESTS`: the forge's kind
-    (`Context.forge`), the placement's repository and the runner's PATH (its absolute entries)
-    when the grant has pull requests, else empty. Always empty for Codex (codex_left_out).
-    `maity gh` looks gh up on that PATH at each call, so a gh installed after the session
-    started is found without a restart (tsk-2k0jcaxfd0ja, point 15); the record, not the
-    session's own PATH, says where."""
+    """The content of the runner's record `ghpr.PULL_REQUESTS`: the placement's repository
+    and the runner's PATH (its absolute entries) when the grant has pull requests, else
+    empty. Always empty for Codex (codex_left_out). `maity gh` looks gh up on that PATH at
+    each call, so a gh installed after the session started is found without a restart
+    (tsk-2k0jcaxfd0ja, point 15); the record, not the session's own PATH, says where."""
     if not ctx.grant.pull_requests or ctx.harness.id == "codex":
         return ""
     workspace = ctx.placement.get("workspace") or {}
@@ -1092,25 +1093,29 @@ def pull_requests_record(ctx: Context) -> str:
 
 
 def _with_path(kind: str, repository: str) -> str:
-    """The forge's kind (`Context.forge`), `repository` and the runner's PATH, a line each.
-    Whole entries, in PATH's order, as many as fit the size `maity gh` and `maity git push`
-    read (ghpr.RECORD_MAX; review A2160 of #2125): the earlier ones are the ones that win."""
-    room = ghpr.RECORD_MAX - len(f"{kind}\n{repository}\n\n".encode())
+    """`repository` and the runner's PATH, a line each, after a first line `gitlab` for a
+    repository `[forges]` makes GitLab's (`Context.forge`): a GitHub record stays the two lines
+    every maity reads, and a GitLab one has three, which an older maity refuses as "not one it
+    writes" before it starts gh or git (cli/context/runner.md). Whole entries, in PATH's order,
+    as many as fit the size `maity gh` and `maity git push` read (ghpr.RECORD_MAX; review A2160
+    of #2125): the earlier ones are the ones that win."""
+    marker = f"{ghpr.GITLAB}\n" if kind == ghpr.GITLAB else ""
+    room = ghpr.RECORD_MAX - len(f"{marker}{repository}\n\n".encode())
     kept: list[str] = []
     for entry in (e for e in proc.search_path().split(os.pathsep) if e):
         if len(os.pathsep.join([*kept, entry]).encode()) > room:
             break
         kept.append(entry)
-    return f"{kind}\n{repository}\n{os.pathsep.join(kept)}\n"
+    return f"{marker}{repository}\n{os.pathsep.join(kept)}\n"
 
 
 def push_record(ctx: Context) -> str:
-    """The content of the runner's record `gitpush.PUSH`: the forge's kind, the placement's
-    repository and the runner's PATH (`_with_path`, where `maity git push` looks gh up at each
-    call), for Claude Code, whose `maity` runs outside its sandbox; else empty, which also
-    clears one a former launch left. Codex's `maity` runs inside its sandbox, opencode and agy
-    have none. Only a plain `host/owner/name` (`gitpush.plain_repository`: no port, no `.` or
-    `..` owner or name): the push goes to `https://<host>/<owner>/<name>.git`."""
+    """The content of the runner's record `gitpush.PUSH`: the placement's repository and the
+    runner's PATH (`_with_path`, where `maity git push` looks gh up at each call), for Claude
+    Code, whose `maity` runs outside its sandbox; else empty, which also clears one a former
+    launch left. Codex's `maity` runs inside its sandbox, opencode and agy have none. Only a
+    plain `host/owner/name` (`gitpush.plain_repository`: no port, no `.` or `..` owner or
+    name): the push goes to `https://<host>/<owner>/<name>.git`."""
     if ctx.harness.id != "claude-code":
         return ""
     workspace = ctx.placement.get("workspace") or {}
@@ -1121,11 +1126,11 @@ def push_record(ctx: Context) -> str:
 
 
 def lead_record(ctx: Context) -> str:
-    """The content of the runner's record `ghpr.LEAD`: the forge's kind and `lead` when the
-    grant has `lead` and the pull-request record is written (`pull_requests_record`: never for
-    Codex), else empty, which also clears one a former grant left. The member's role is the
-    hub's, read by `maity gh` at each call, not decided here."""
-    return f"{ctx.forge}\nlead\n" if ctx.grant.lead and pull_requests_record(ctx) else ""
+    """The content of the runner's record `ghpr.LEAD`: `lead` when the grant has `lead` and
+    the pull-request record is written (`pull_requests_record`: never for Codex), else empty,
+    which also clears one a former grant left. The member's role is the hub's, read by
+    `maity gh` at each call, not decided here."""
+    return "lead\n" if ctx.grant.lead and pull_requests_record(ctx) else ""
 
 
 def _sandbox_prompt(ctx: Context) -> str:

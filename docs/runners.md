@@ -662,13 +662,19 @@ Which forge a repository is on is the runner's own list, never a kind typed on t
 "gitlab.example.org" = "gitlab"
 ```
 
-The key is the host as a lower-case DNS name, without a port or path; the value is `gitlab`, the only kind. A host the list does not name is GitHub's, as `maity gh` has always taken it (GitHub Enterprise included). `github.com` cannot be listed, `gitlab.com` cannot be given another kind, and any other value or host is an error. The kind is what the runner writes, as the first line, into the records it keeps for maity beside a placement (`pull_requests`, `gh_lead` and `push`). A record without that line, written by an older runner, reads as GitHub's.
+The key is the host as a lower-case DNS name, without a port or path; the value is `gitlab`, the only kind. A host the list does not name is GitHub's, as `maity gh` has always taken it (GitHub Enterprise included). `github.com` cannot be listed, `gitlab.com` cannot be given another kind, and any other value or host is an error. For a GitLab repository the runner writes a first line `gitlab` into two of the records it keeps for maity beside a placement, `pull_requests` and `push`; a GitHub repository's records, and `gh_lead` on every forge, stay byte for byte as before. maity reads two lines as GitHub's and three lines starting with `gitlab` as GitLab's, and refuses any other record.
+
+**Update order.** An older `maity` refuses the GitLab records ("not one it writes") and so never calls gh or git against a GitLab host; GitHub placements are not affected either way. So:
+
+1. Update `maity` on every target first, or together with the runner: on the ssh backend that is each host's own `maity`.
+2. Only then list a GitLab host in `[forges]`. `gitlab.com` is built in, so a gitlab.com grant takes the new form at its first start under the new runner.
+3. Records are written at each placement start, so a running placement keeps its old record until its next start; no migration runs. An older runner downgraded to writes only the GitHub form again.
 
 What a GitLab repository gets today:
 
-- `maity gh` and `maity git push` refuse it in words: both use gh's login and speak GitHub's API. maity has no GitLab merge request commands yet, and the start prompt of a placement with `pull_requests = true` on a GitLab repository says so instead of naming `maity gh`.
-- `glab` is denied in every session as `gh` is, in Claude Code's, opencode's and agy's rules, whatever forge the repository is on; a `glab` entry in a grant's `allow` is set aside with a warning, as a `gh` entry is. Codex gets no command rules, as for gh. On GitLab the API is on the same host as git, which the sandbox lets a session reach, so any GitLab login a session can read is an API credential in the hands of repository code.
-- `maity-runner check` warns when a repository entry's host is GitLab by its name (its first label is `gitlab`, the hub's own rule) but `[forges]` does not list it, and when the agents' home holds a glab login (`~/.config/glab-cli/config.yml`). The check only compares names: it does not see a kind set in a project's settings on the hub, and it sends nothing.
+- `maity gh` and `maity git push` refuse it in words: both use gh's login and speak GitHub's API. maity has no GitLab merge request commands yet; the start prompt of a placement with `pull_requests = true` on a GitLab repository names no `maity gh` command and says that merge requests and pushes there go through the lead.
+- `glab` is denied in every session as `gh` is, in Claude Code's, opencode's and agy's rules, whatever forge the repository is on; a `glab` entry in a grant's `allow` is set aside with a warning, as a `gh` entry is. Codex gets no command rules, as for gh. glab's login directory, `~/.config/glab-cli`, is among the agents' home paths every sandbox hides; gh's is not, because plain `git push` needs it. On GitLab the API is on the same host as git, which the sandbox lets a session reach, so any GitLab login a session can read is an API credential in the hands of repository code.
+- `maity-runner check` warns when a repository entry's host is GitLab by its name (its first label is `gitlab`, the hub's own rule) but `[forges]` does not list it, and when the agents' home holds a glab login (`~/.config/glab-cli/config.yml`), which a session without a sandbox could read. Both checks are the runner's own: `check` calls nothing on the hub but its health, and does not compare `[forges]` with the hub's kinds.
 
 A GitLab credential for the runner, `maity git push` to GitLab and merge request commands are not built yet.
 

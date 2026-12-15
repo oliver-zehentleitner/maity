@@ -206,10 +206,13 @@ Which forge a repository is on is this file's to say, never the hub's:
 ```
 
 Every host not listed is GitHub's. `github.com` cannot be listed and
-`gitlab.com` cannot be given another kind. The runner writes the kind
-into its records for maity; `maity gh` and `maity git push` refuse a
+`gitlab.com` cannot be given another kind. A GitLab repository's
+`pull_requests` and `push` records get a first line `gitlab` (GitHub's
+records stay as they were); `maity gh` and `maity git push` refuse a
 GitLab repository, and `check` warns about a host that is GitLab by its
-name but not listed, and about a glab login in the agents' home
+name but not listed, and about a glab login in the agents' home. Update
+`maity` on every target first or together with the runner, then list a
+GitLab host: an older `maity` refuses the GitLab records
 ([`docs/runners.md`](https://github.com/oliver-zehentleitner/maity/blob/main/docs/runners.md#gitlab-repositories)).
 
 For agents that open their pull requests themselves, set `pull_requests`:
@@ -719,7 +722,8 @@ Only the listed paths in the agents' home are hidden: `~/.ssh`,
 `~/.gnupg`, `~/.codex`, `~/.claude`, `~/.claude.json`,
 `~/.git-credentials`, `~/.netrc`, `~/.aws`, `~/.azure`,
 `~/.config/gcloud`, `~/.kube`, `~/.docker`, opencode's login and
-configuration, `~/.gemini` (for agy itself only its sign-in), and the
+configuration, `~/.gemini` (for agy itself only its sign-in), glab's
+login (`~/.config/glab-cli`), and the
 runner's own configuration and state. Any other
 secret there, such as an `.env` file of your own, stays readable. On
 macOS the list does not cover the Keychain, where Claude Code and, by

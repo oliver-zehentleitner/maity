@@ -12,11 +12,14 @@ from .asuser import REALPATHS, AsUser, present
 
 # In the agents' home: logins and keys a sandboxed command never needs. A list, so not every
 # secret a home can hold; the README says so. The forge login (gh) is not among them:
-# pushing needs it, and the agents share the operator's in the single layout.
+# pushing needs it, and the agents share the operator's in the single layout. glab's is: no
+# push in the sandbox needs it, and on GitLab the API is on the host git reaches, so a glab
+# login is an API credential to repository code (cli/context/runner.md).
 HOME_SECRETS = (
     ".ssh", ".gnupg", ".codex", ".claude", ".claude.json", ".git-credentials", ".netrc",
     ".config/maity-runner", ".local/state/maity-runner", ".aws", ".azure", ".config/gcloud",
     ".kube", ".docker", ".local/share/opencode", ".config/opencode", ".gemini",
+    ".config/glab-cli",
 )  # fmt: skip
 # In the agents' home too: where `maity` keeps the state of agents joined by hand outside a
 # clone (maity's state.py), which `maity` alone reads. Hidden from a sandbox outside which

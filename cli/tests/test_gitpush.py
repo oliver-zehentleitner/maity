@@ -498,7 +498,7 @@ def test_the_runner_records_the_repository_and_its_path_for_claude_code(
     (ctx.clone / ".git").mkdir(parents=True)
     adapters.launch(ctx)
     record = (ctx.agent_dir / "git" / gitpush.PUSH).read_text()
-    assert record == f"github\n{REPOSITORY}\n/opt/gh/bin{os.pathsep}/usr/bin\n"
+    assert record == f"{REPOSITORY}\n/opt/gh/bin{os.pathsep}/usr/bin\n"
     assert not (ctx.clone / ".git" / "maity" / gitpush.PUSH).exists()
 
 
@@ -524,15 +524,14 @@ def test_a_former_push_record_is_cleared_at_the_next_start(tmp_path: Path) -> No
     assert (ctx.agent_dir / "git" / gitpush.PUSH).read_text() == ""
 
 
-# The forge kind (tsk-hbe2rrx3h2ja): the runner writes its `[forges]` kind as the record's first
-# line; a record without it is GitHub's, as a runner before the line wrote it.
+# The forge kind (tsk-hbe2rrx3h2ja): a GitHub push record is the two lines it always was; a
+# GitLab one has a first line `gitlab`; anything else is not one the runner writes.
 
 
-@pytest.mark.parametrize("kind_line", ["", "github\n"])
-def test_a_push_record_with_or_without_the_github_kind_line_pushes(
-    placed: dict[str, Any], kind_line: str, capsys: pytest.CaptureFixture[str]
+def test_a_github_push_record_is_the_two_lines_it_always_was(
+    placed: dict[str, Any], capsys: pytest.CaptureFixture[str]
 ) -> None:
-    placed["record"].write_text(f"{kind_line}{REPOSITORY}\n{Path(placed['gh']).parent}\n")
+    assert placed["record"].read_text() == f"{REPOSITORY}\n{Path(placed['gh']).parent}\n"
     assert cli.main(["git", "push"]) == 0
     (push,) = calls(placed, "push")
     assert URL in push["argv"]
@@ -552,18 +551,27 @@ def test_a_push_record_of_kind_gitlab_is_refused_before_git_runs(
 
 
 @pytest.mark.parametrize(
-    "content", ["github\n", "gitlab\n", "bitbucket\ngithub.com/o/n\n/bin\n", "github\ngithub\n"]
+    "content",
+    [
+        f"github\n{REPOSITORY}\n/bin\n",  # `github` is never a first line
+        "github\n",
+        "gitlab\n",
+        "gitlab\ngitlab.com/g/p\n",
+        "bitbucket\ngithub.com/o/n\n/bin\n",
+    ],
 )
-def test_a_push_record_with_a_kind_line_but_no_record_after_it_is_refused(
+def test_any_other_push_record_is_not_one_the_runner_writes(
     placed: dict[str, Any], content: str, capsys: pytest.CaptureFixture[str]
 ) -> None:
     placed["record"].write_text(content)
     err = refused(["git", "push"], capsys)
-    assert "record" in err
+    assert f"the runner's record {gitpush.PUSH} is not one it writes" in err
     assert calls(placed, "push") == []
 
 
-def test_the_runner_records_a_gitlab_repository_with_the_gitlab_kind(tmp_path: Path) -> None:
+def test_the_runner_records_a_gitlab_repository_with_the_gitlab_line(tmp_path: Path) -> None:
     ctx = context(tmp_path, "claude-code", "https://gitlab.com/g/p")
+    # Without `[forges]`' word in the context (Context.forge), GitHub's two-line form.
+    assert adapters.push_record(ctx).splitlines()[0] == "gitlab.com/g/p"
     ctx = dataclasses.replace(ctx, forge=ghpr.GITLAB)
     assert adapters.push_record(ctx).splitlines()[:2] == ["gitlab", "gitlab.com/g/p"]

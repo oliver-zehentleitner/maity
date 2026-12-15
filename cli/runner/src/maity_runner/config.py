@@ -53,7 +53,7 @@ DEFAULT_GIT_EMAIL = "maity-agent@invalid"
 # Which forge a repository's host is (`[forges]`, cli/context/runner.md): the runner's own list
 # decides, never a kind the hub or a member names. gitlab.com is GitLab built in; every host the
 # list does not name is GitHub's, as `maity gh` has always taken it (GitHub Enterprise included).
-# The kind is what the runner writes as the first line of its records for maity (ghpr.KINDS).
+# A GitLab repository's records for maity get the first line `gitlab` (adapters._with_path).
 FORGE_KINDS = (ghpr.GITLAB,)
 BUILTIN_FORGES = (("gitlab.com", ghpr.GITLAB),)
 # The forges' own command-line tools, which no session runs (adapters.GH_DENIED, GLAB_DENIED): a

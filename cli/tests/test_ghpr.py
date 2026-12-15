@@ -2876,19 +2876,18 @@ def test_the_lead_s_edit_is_unchanged(lead: dict[str, Any]) -> None:
     assert merge_reads(lead) == [] and ROLE_READS == ["read"]
 
 
-# The forge kind (tsk-hbe2rrx3h2ja): the runner writes its `[forges]` kind as each record's first
-# line; a record without it is GitHub's, as a runner before the line wrote it.
+# The forge kind (tsk-hbe2rrx3h2ja, docs/design/gitlab-agent-side.md gap 3): a GitHub record is
+# the two lines it always was; a GitLab one has a first line `gitlab`, three lines; anything else
+# is "not one it writes", a first line `github` included. `gh_lead` stays `lead` on every forge.
 
 
-@pytest.mark.parametrize("kind_line", ["", "github\n"])
-def test_a_pull_requests_record_with_or_without_the_github_kind_line_is_granted(
-    placed: dict[str, Any], kind_line: str
+def test_a_github_pull_requests_record_is_the_two_lines_it_always_was(
+    placed: dict[str, Any],
 ) -> None:
     gh = Path(placed["gh"])
-    placed["record"].write_text(f"{kind_line}{REPOSITORY}\n{gh.parent}\n")
+    assert placed["record"].read_text() == f"{REPOSITORY}\n{gh.parent}\n"
     repository, found = ghpr.granted(placed["clone"])
-    assert repository == REPOSITORY
-    assert Path(found).name == gh.name
+    assert repository == REPOSITORY and Path(found).name == gh.name
 
 
 def test_a_pull_requests_record_of_kind_gitlab_is_refused_before_gh_runs(
@@ -2901,39 +2900,79 @@ def test_a_pull_requests_record_of_kind_gitlab_is_refused_before_gh_runs(
     assert ran(placed) is None
 
 
-@pytest.mark.parametrize("content", ["github\n", "gitlab\n", "github\ngithub\n/bin\n"])
-def test_a_kind_line_without_a_record_after_it_is_refused(
+def test_a_gitlab_record_with_an_empty_path_line_is_gitlab_s_too(
+    placed: dict[str, Any], capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The PATH line may be empty in the GitLab form; it is still three lines."""
+    placed["record"].write_text("gitlab\ngitlab.com/g/p\n\n")
+    err = refused(["gh", "pr", "list"], capsys)
+    assert "maity gh works on GitHub only" in err and ran(placed) is None
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        f"github\n{REPOSITORY}\n/bin\n",  # `github` is never a first line
+        "github\n",
+        "gitlab\n",
+        "gitlab\ngitlab.com/g/p\n",  # two lines: GitHub's form, and no repository first
+        "gitlab\ngitlab.com/g/p\n/bin\nmore\n",
+        "GitLab\ngitlab.com/g/p\n/bin\n",  # exactly `gitlab`
+        " gitlab\ngitlab.com/g/p\n/bin\n",
+        "bitbucket\nbitbucket.org/o/n\n/bin\n",
+    ],
+)
+def test_any_other_record_is_not_one_the_runner_writes(
     placed: dict[str, Any], content: str, capsys: pytest.CaptureFixture[str]
 ) -> None:
     placed["record"].write_text(content)
     err = refused(["gh", "pr", "list"], capsys)
-    assert "record" in err and ran(placed) is None
+    assert f"the runner's record {ghpr.PULL_REQUESTS} is not one it writes" in err
+    assert ran(placed) is None
 
 
-def test_the_kind_line_is_read_only_as_one_of_the_kinds() -> None:
+def test_the_kind_is_gitlab_only_for_three_lines_with_the_first_exactly_gitlab() -> None:
     assert ghpr.record_kind([REPOSITORY, "/bin"]) == (ghpr.GITHUB, [REPOSITORY, "/bin"])
-    assert ghpr.record_kind(["lead"]) == (ghpr.GITHUB, ["lead"])
-    assert ghpr.record_kind(["gitlab", "lead"]) == (ghpr.GITLAB, ["lead"])
-    assert ghpr.record_kind(["GitHub", "x"]) == (ghpr.GITHUB, ["GitHub", "x"])  # not a kind
+    assert ghpr.record_kind(["gitlab", "g.com/g/p", ""]) == (ghpr.GITLAB, ["g.com/g/p", ""])
+    assert ghpr.record_kind(["github", REPOSITORY, "/bin"])[0] == ghpr.GITHUB  # then refused
+    assert ghpr.record_kind(["gitlab", "x"]) == (ghpr.GITHUB, ["gitlab", "x"])
     assert ghpr.record_kind([]) == (ghpr.GITHUB, [])
 
 
-@runs_gh
-def test_a_lead_record_with_the_github_kind_line_grants_the_lead_commands(
-    lead: dict[str, Any],
-) -> None:
-    state.write_file(lead["lead_record"], "github\nlead\n")
-    assert cli.main(["gh", "pr", "ready"]) == 0
-    call = ran(lead)
-    assert call is not None
-    assert call["argv"] == ["pr", "ready", f"--repo={REPOSITORY}", "--", BRANCH]
+def _older_maity_takes(record: str, lead: bytes | None = None) -> bool:
+    """main's checks before the forge kind, verbatim (ghpr.granted and lead_granted at
+    61163c42): exactly two lines, the first a repository; the lead record exactly LEAD_RECORD."""
+    lines = record.splitlines()
+    if len(lines) != 2 or not ghpr.REPOSITORY.fullmatch(lines[0]):
+        return False
+    return lead is None or lead == ("lead" + os.linesep).encode("ascii")
 
 
-@pytest.mark.parametrize("text", ["gitlab\nlead\n", "bitbucket\nlead\n", "github\nlead\nlead\n"])
-def test_a_lead_record_of_another_kind_or_shape_refuses_the_lead_commands(
-    lead: dict[str, Any], text: str, capsys: pytest.CaptureFixture[str]
+def test_an_older_maity_takes_the_new_runners_github_records_and_refuses_its_gitlab_ones(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    state.write_file(lead["lead_record"], text)
-    err = refused(["gh", "pr", "ready", "2045"], capsys)
-    assert "gh_lead" in err
-    assert ran(lead) is None and ROLE_READS == []
+    from maity_runner import adapters, config
+
+    monkeypatch.setenv("PATH", "/usr/bin")
+    harness = config.Harness("claude-code", ("interactive",), "interactive", ("opus",))
+    lead = config.RepositoryGrant(pull_requests=True, lead=True)
+
+    def records(repository: str, forge: str) -> tuple[str, str, str]:
+        ctx = adapters.Context(
+            placement={"id": "plc-0003", "workspace": {"repository": repository}},
+            harness=harness, binary="/usr/bin/claude", clone=tmp_path / "c",
+            agent_dir=tmp_path / "a", grant=lead, restart=config.Restart(), forge=forge,
+        )  # fmt: skip
+        return (adapters.pull_requests_record(ctx), adapters.push_record(ctx),
+                adapters.lead_record(ctx))  # fmt: skip
+
+    pulls, push, lead_text = records(f"https://{REPOSITORY}.git", ghpr.GITHUB)
+    assert pulls == push == f"{REPOSITORY}\n/usr/bin\n"  # byte for byte as before
+    assert lead_text == "lead\n"
+    assert _older_maity_takes(pulls) and _older_maity_takes(push)
+    lead_bytes = lead_text.replace("\n", os.linesep).encode("ascii")  # the runner's text write
+    assert _older_maity_takes(pulls, lead_bytes)
+    pulls, push, lead_text = records("https://gitlab.com/g/p", ghpr.GITLAB)
+    assert pulls == push == "gitlab\ngitlab.com/g/p\n/usr/bin\n"
+    assert lead_text == "lead\n"
+    assert not _older_maity_takes(pulls) and not _older_maity_takes(push)

@@ -2101,7 +2101,7 @@ def test_launch_records_the_repository_and_the_runners_path_for_a_grant_with_pul
     launch = adapters.launch(ctx)
     record = (ctx.agent_dir / "git" / "pull_requests").read_text()
     assert record == (
-        f"github\ngithub.com/oliver-zehentleitner/maity\n{Path(gh).parent}{os.pathsep}/usr/bin\n"
+        f"github.com/oliver-zehentleitner/maity\n{Path(gh).parent}{os.pathsep}/usr/bin\n"
     )
     assert not (ctx.clone / ".git" / "maity" / "pull_requests").exists()
     assert launch.argv[-1] == adapters.START_PROMPT + SANDBOXED + adapters.PULL_REQUEST_PROMPT
@@ -2161,7 +2161,7 @@ def test_the_lead_record_needs_lead_and_the_pull_request_record_and_is_cleared_w
     ctx = context(tmp_path, sandbox=True, grant=LEAD, placement=placed)
     (ctx.clone / ".git").mkdir(parents=True)
     adapters.launch(ctx)
-    assert (ctx.agent_dir / "git" / ghpr.LEAD).read_text() == "github\nlead\n"
+    assert (ctx.agent_dir / "git" / ghpr.LEAD).read_text() == "lead\n"
     assert not (ctx.clone / ".git" / "maity" / ghpr.LEAD).exists()
     adapters.launch(dataclasses.replace(ctx, grant=PULLS))  # the grant taken back
     assert (ctx.agent_dir / "git" / ghpr.LEAD).read_text() == ""
@@ -2185,7 +2185,7 @@ def test_a_long_path_is_cut_to_whole_entries_that_fit_the_record(
                   placement={**PLACEMENT, "workspace": {"repository": REPOSITORY}})  # fmt: skip
     record = adapters.pull_requests_record(ctx)
     assert len(record.encode()) <= ghpr.RECORD_MAX < len(os.pathsep.join(entries))
-    kept = record.splitlines()[2].split(os.pathsep)
+    kept = record.splitlines()[1].split(os.pathsep)
     assert kept == entries[: len(kept)] and 0 < len(kept) < len(entries)
 
 
@@ -2198,7 +2198,7 @@ def test_pull_requests_without_gh_on_the_path_are_still_recorded(
     ctx = context(tmp_path, grant=PULLS,
                   placement={**PLACEMENT, "workspace": {"repository": REPOSITORY}})  # fmt: skip
     record = adapters.pull_requests_record(ctx)
-    assert record == f"github\ngithub.com/oliver-zehentleitner/maity\n{tmp_path / 'empty'}\n"
+    assert record == f"github.com/oliver-zehentleitner/maity\n{tmp_path / 'empty'}\n"
     assert adapters.PULL_REQUEST_PROMPT in adapters._sandbox_prompt(ctx)
 
 
@@ -2695,10 +2695,16 @@ def test_a_gitlab_placement_records_the_gitlab_kind_and_gets_the_gitlab_prompt(
     records = ctx.agent_dir / "git"
     expected = f"gitlab\ngitlab.example.org/g/sub/p\n{Path(gh).parent}\n"
     assert (records / ghpr.PULL_REQUESTS).read_text() == expected
-    assert (records / ghpr.LEAD).read_text() == "gitlab\nlead\n"
+    assert (records / ghpr.LEAD).read_text() == "lead\n"  # no kind: pull_requests says it
     assert launch.argv[-1] == adapters.START_PROMPT + SANDBOXED + adapters.GITLAB_PROMPT
     assert "maity gh pr" not in launch.argv[-1] and "maity glab" not in launch.argv[-1]
     assert "neither `gh` nor `glab` runs here" in adapters.GITLAB_PROMPT
+    assert "go through your lead" in adapters.GITLAB_PROMPT
+    # A GitHub repository's records stay exactly as before the forge kind.
+    github = dataclasses.replace(ctx, forge=ghpr.GITHUB)
+    assert (
+        adapters.pull_requests_record(github) == f"gitlab.example.org/g/sub/p\n{Path(gh).parent}\n"
+    )
 
 
 def test_a_github_placement_keeps_the_pull_request_prompt(tmp_path: Path) -> None:
@@ -2736,3 +2742,12 @@ def test_a_glab_allow_in_a_grant_never_outranks_the_deny(tmp_path: Path) -> None
     rules = list(bash)
     assert rules.index("glab *") > rules.index("glab mr list *")
     assert bash["glab *"] == "deny"
+
+
+def test_glabs_login_directory_is_hidden_from_every_sandbox_and_ghs_is_not(tmp_path: Path) -> None:
+    """glab's configuration holds a login that, on GitLab, reaches the API on the git host the
+    sandbox lets a session reach; no push in the sandbox needs it, unlike gh's (private.py)."""
+    home = tmp_path / "home"
+    found = supervisor.private_paths(tmp_path / "st", home, tmp_path / "ws" / "agent-3")
+    assert home / ".config" / "glab-cli" in found
+    assert home / ".config" / "gh" not in found

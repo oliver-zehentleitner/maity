@@ -91,15 +91,14 @@ LEAD = "gh_lead"
 LEAD_COMMANDS = frozenset({("pr", "merge"), ("pr", "edit"), ("pr", "ready"),
                            ("run", "list"), ("run", "view")})  # fmt: skip
 LEAD_ROLE = "manager"
-# The forge kind the runner writes as the first line of each of its records for maity
-# (PULL_REQUESTS, LEAD, `gitpush.PUSH`), from its own `[forges]` list, never the hub's word
-# (cli/context/runner.md). A record without the line, from a runner before it, is GitHub's: no
-# other first line of a record is one of these words (a repository has a `/`, LEAD is `lead`).
+# The forge kinds, from the runner's own `[forges]` list, never the hub's word
+# (cli/context/runner.md). Only GITLAB is ever written: as the first line of a GitLab
+# repository's PULL_REQUESTS and `gitpush.PUSH` records, three lines then. A GitHub record has
+# no kind line and stays the two lines every maity reads; `github` is never a first line.
 GITHUB = "github"
 GITLAB = "gitlab"
-KINDS = (GITHUB, GITLAB)
-# The LEAD record's bytes as the runner's text write leaves them on this system: the kind
-# line (`KINDS`), then `lead`; a runner before the kind line wrote `lead` alone.
+# The LEAD record's bytes as the runner's text write leaves them on this system, on every
+# forge: it carries no kind, since PULL_REQUESTS, read before it, already says the forge.
 LEAD_RECORD = ("lead" + os.linesep).encode("ascii")
 SHA = re.compile(r"[0-9a-f]{40}")  # a full commit id: a merge names exactly the head it read
 NUMBER = re.compile(r"[1-9][0-9]{0,9}")  # a pull request of this repository
@@ -282,10 +281,13 @@ def lead_or_why(
 
 
 def record_kind(lines: list[str]) -> tuple[str, list[str]]:
-    """The forge kind of a runner's record (`KINDS`) and its lines after the kind line; a record
-    without one, as a runner before the kind line wrote it, is GitHub's with every line."""
-    if lines and lines[0] in KINDS:
-        return lines[0], lines[1:]
+    """The forge kind of a runner's PULL_REQUESTS or PUSH record and its lines after the kind
+    line: three lines with the first exactly GITLAB are GitLab's; every other record is GitHub's
+    with every line, for the caller's two-line check to take (a GitHub record, today's and an
+    older runner's alike) or refuse as "not one it writes" (anything else, a first line
+    `github` included)."""
+    if len(lines) == 3 and lines[0] == GITLAB:
+        return GITLAB, lines[1:]
     return GITHUB, lines
 
 
@@ -451,13 +453,9 @@ def lead_granted(root: Path, dot_git: int | None = None) -> None:
             "lead = true (with pull_requests = true) in its repositories table"
         )
     # Exactly what the runner writes (`adapters.lead_record` through `state.write_file`, a text
-    # file, so its line end is this system's: `\r\n` on Windows, lotse#ajwe's run of #2054):
-    # a kind line (`KINDS`) and `lead`, or `lead` alone from a runner before the kind line.
-    kinds = {(kind + os.linesep).encode("ascii") + LEAD_RECORD: kind for kind in KINDS}
-    kind = GITHUB if content == LEAD_RECORD else kinds.get(content)
-    if kind is None:
+    # file, so its line end is this system's: `\r\n` on Windows, lotse#ajwe's run of #2054).
+    if content != LEAD_RECORD:
         raise Refused(f"the runner's record {LEAD} is not one it writes")
-    github_only([kind], "maity gh", LEAD)
 
 
 def placement_layout(where: Path) -> None:

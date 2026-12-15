@@ -2990,8 +2990,9 @@ def test_runner_check_warns_about_a_glab_login_in_the_agents_home(
     login.write_text("hosts:\n")
     commands._check_glab_login(report, cfg.local)
     (said,) = [text for level, text in report.lines if level == "warn"]
-    assert said.startswith(f"{login} holds a glab login a sandboxed session can read")
-    assert "the same host as git" in said and not report.failed
+    assert said.startswith(f"{login} holds a glab login: the runner hides it from a session's")
+    assert "a session without one can read it" in said and "the same host as git" in said
+    assert not report.failed
 
 
 def test_check_explain_names_the_forges_default() -> None:
