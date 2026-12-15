@@ -2,8 +2,9 @@
 
 **Status: proposal, not adopted, except Q3.** Card tsk-3557n384pvqd
 ("design first"). Nothing here is built. Three questions go to the owner
-(section 4, Q1 to Q3). **Q3 is decided: option (A)** (the owner's
-decision of 2026-12-15, card tsk-v450cfjm0d2q). Q1 and Q2 are still
+(section 4, Q1 to Q3). **Q3 is decided: option (A)**: the owner
+referred Q3 to the operator of the GitLab test bed, who chose (A) on
+2026-12-15 (card tsk-v450cfjm0d2q). Q1 and Q2 are still
 **open for the owner**. The other recommendations go to the lead. Once
 they are adopted, the adopted parts move into `docs/runners.md`, `docs/agents.md`, `cli/README.md` and Keep the Why
 entries in `cli/context/runner.md`, in the implementation pull requests. This
@@ -919,9 +920,10 @@ hub's and the runner's tokens are never one.
 …/merge_requests/{iid}/merge` with `sha=<reviewed head>` and
 `squash=true`, after a fresh `GET …/merge_requests/{iid}` has shown
 `sha == <head>`, `state == opened` and `detailed_merge_status ==
-mergeable`. Source: the owner's decision of 2026-12-15 (card
-tsk-v450cfjm0d2q), after the GitLab test bed (self-managed EE 19.6.3,
-free feature set) merged its first two merge requests this way. (B) and
+mergeable`. Source (card tsk-v450cfjm0d2q): the owner referred Q3 to
+the operator of the GitLab test bed (self-managed EE 19.6.3, free
+feature set), who chose (A) on 2026-12-15 after merging its first two
+merge requests that way. (B) and
 (C) are rejected, for the reasons given under each below.
 
 - **(A), chosen: `PUT …/merge_requests/{iid}/merge` with `sha=<head>`** (GitLab
@@ -1037,8 +1039,9 @@ free feature set) merged its first two merge requests this way. (B) and
 Cards 1 and 2 need no owner decision and can start now; so can 2b's hub
 half (its runner half waits for card 2). Cards 3 to 7 assume Q1 = A and Q2 part one's (B) with part two's
 recommendation ((A) where a runner qualifies, else (C)), and they change
-shape if the owner decides otherwise. Card 6 also builds on Q3 = A, which
-the owner decided on 2026-12-15.
+shape if the owner decides otherwise. Card 6 also builds on Q3 = A,
+which the operator of the GitLab test bed chose on 2026-12-15, the owner
+having referred Q3 to that operator.
 Each card carries a `Boundary:` paragraph (CONTRIBUTING, "Before the first
 review"), updates `docs/runners.md`, `cli/README.md`, `docs/agents.md`
 where it touches them, and records its decision in `cli/context/runner.md`.
