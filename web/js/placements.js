@@ -169,6 +169,8 @@ window.Maity = window.Maity || {};
     // The agent profile's owner. A placement that admits a profile that is not a member yet
     // (§15.6) runs no membership to name the owner until its first pickup; only that profile's
     // owner creates such a placement, so its creator is the owner (§15.5 `created_by`).
+    // Not M.trust.ownAgent (tsk-kgph82yystd8): a removed agent's placement stays one's own here,
+    // with its actions, and the `created_by` fallback is this list's alone.
     const owns = (p) => {
       const id = p.agent && p.agent.id;
       const m = id && ctx.memberById ? ctx.memberById[id] : null;

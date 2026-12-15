@@ -174,7 +174,7 @@ window.Maity = window.Maity || {};
   // an agent that reports to someone else's shows that as a stub, and nothing more of the other side.
   function drawTree(ctx, scope) {
     if (scope === "own") {
-      const mine = (ctx.members || []).filter((m) => m.kind === "agent" && m.owner_id === ctx.me.id && !m.removed_at);
+      const mine = (ctx.members || []).filter((m) => M.trust.ownAgent(ctx, m, { live: true }));
       if (!mine.length) return h("p", { class: "muted org-empty" }, M.t("org.fleet.empty"));
       const tree = buildTree(mine);
       const own = new Set(mine.map((m) => m.id));
