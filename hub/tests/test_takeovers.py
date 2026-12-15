@@ -193,7 +193,11 @@ def test_a_card_a_human_holds_is_never_taken_over(
     assert owner.post(f"/projects/maintainer/maity/tasks/{card_id}/claim", {}).status_code == 200
     response = _open(admin, card_id)
     assert response.status_code == 403
-    assert response.json()["error"]["details"]["reason"] == "humans_only"
+    assert response.json()["error"] == {
+        "code": "forbidden",
+        "message": "a card a human holds is never taken over",
+        "details": {"reason": "humans_only"},
+    }
     moved = admin.post(f"/projects/maintainer/maity/tasks/{card_id}/assign", {"assignee": admin.id})
     assert moved.status_code == 403
     assert moved.json()["error"]["details"]["reason"] == "humans_only"
