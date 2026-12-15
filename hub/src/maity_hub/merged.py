@@ -44,16 +44,8 @@ from maity_hub.access import Membership
 from maity_hub.errors import ApiError
 from maity_hub.events import emit
 from maity_hub.instances import token
-from maity_hub.scopes import role_tokens
 from maity_hub.views import principal_id
 
-# Who moves a card to done (§6.4) as audience terms; `holder` is the holding instance.
-AUTHORITY = {
-    "reviewer": role_tokens("reviewer"),
-    "tester": role_tokens("tester"),
-    "reviewer_and_tester": [*role_tokens("reviewer"), *role_tokens("tester")],
-    "admin": ["trust:admin"],
-}
 # Where a merge is the step the project asks for, and `auto` may close (§6.6), and whether the
 # holder's own move to done is asked for there (`_holder_may_close`): under `holder` it is;
 # under `admin` the merge stands for the admin's step, so the holder's own `review→done`,
@@ -339,7 +331,12 @@ def _tell(conn: Connection, card_id: str, merge_sha: str | None) -> None:
             closed = True
     holder = principal_id(conn, card.claim_holder)
     holding = [token(holder, card.claim_instance)] if holder else []
-    terms = holding if authority == "holder" else AUTHORITY.get(authority, ["trust:admin"])
+    # The done authority (§6.4) as audience terms: the holding instance under `holder`, its
+    # roles (`cards.DONE_AUTHORITY`), the admins under `admin`.
+    if authority == "holder":
+        terms = holding
+    else:
+        terms = cards.done_role_tokens(authority) or ["trust:admin"]
     audience = [*terms, *(x for x in holding if x not in terms)]
     if "trust:admin" not in audience:
         audience.append("trust:admin")

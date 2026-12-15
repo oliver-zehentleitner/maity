@@ -35,10 +35,11 @@ from sqlalchemy import Connection, select
 
 from maity_hub import availability, clock, instances, listening, runner_revoke, seats
 from maity_hub import tables as t
+from maity_hub.cards import DONE_AUTHORITY
 from maity_hub.scopes import counts_as
 
 # The done authorities a merge narrows: those that include the reviewing role (§6.6).
-NARROWED_AUTHORITIES = ("reviewer", "reviewer_and_tester")
+NARROWED_AUTHORITIES = tuple(a for a, roles in DONE_AUTHORITY.items() if "reviewer" in roles)
 
 
 class Target(NamedTuple):

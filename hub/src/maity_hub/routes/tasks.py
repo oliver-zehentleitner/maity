@@ -2908,7 +2908,7 @@ def report(
                 *role_tokens("reviewer"),
                 *(
                     role_tokens("tester")
-                    if mine.project.done_authority in ("tester", "reviewer_and_tester")
+                    if "tester" in cards.done_roles(mine.project.done_authority)
                     else []
                 ),
                 "trust:admin",

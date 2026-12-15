@@ -36,6 +36,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from maity_hub import clock, restricted, ticker_read
 from maity_hub import tables as t
+from maity_hub.cards import done_roles
 from maity_hub.ids import PREFIXES
 from maity_hub.scopes import OUTSIDE, counts_as, in_admin_team, role_tokens, tokens_of
 
@@ -1917,14 +1918,6 @@ def _review_narrowed(row: Any, membership: Any, principal: str) -> bool:
     return (row.wakes or {}).get(target) != []
 
 
-# Who may move a card to done by `done_authority` (§6.4), by role, beside the holder.
-_DONE_ROLES = {
-    "reviewer": ("reviewer",),
-    "tester": ("tester",),
-    "reviewer_and_tester": ("reviewer", "tester"),
-}
-
-
 def _merge_wakes(
     row: Any, membership: Any, principal: str, instance: str | None, outside: bool = False
 ) -> bool:
@@ -1945,11 +1938,7 @@ def _merge_wakes(
         allowed = in_admin_team(membership.trust, membership.role)
     else:  # a guest holds none of its role's scopes (§2.3); a security team counts as its base
         base = counts_as(membership.role_base)
-        allowed = (
-            not outside
-            and membership.trust != "guest"
-            and base in _DONE_ROLES.get(str(authority), ())
-        )
+        allowed = not outside and membership.trust != "guest" and base in done_roles(str(authority))
         if allowed and base == "reviewer" and _review_narrowed(row, membership, principal):
             # A reviewing authority names its reviewer to wake: the others are not (§6.6,
             # §8.2); a tester of `reviewer_and_tester` is woken as before.

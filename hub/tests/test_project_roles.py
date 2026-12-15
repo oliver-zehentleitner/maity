@@ -10,7 +10,7 @@ from typing import Any
 import pytest
 from sqlalchemy import Engine, select, update
 
-from maity_hub import events, guide, merged, project_roles, scopes
+from maity_hub import cards, events, guide, project_roles, scopes
 from maity_hub import tables as t
 from maity_hub.views import principal_id
 from tests import flow
@@ -289,7 +289,7 @@ def test_a_merge_wakes_a_project_role_on_the_done_authoritys_base(
             conn,
             project_id,
             "task_merged",
-            merged.AUTHORITY["reviewer"],
+            cards.done_role_tokens("reviewer"),
             {"done_authority": "reviewer", "closed": False},
         )
     with migrated.connect() as conn:
