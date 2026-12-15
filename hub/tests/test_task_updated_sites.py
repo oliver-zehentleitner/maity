@@ -402,9 +402,34 @@ def test_a_proposal_titled_as_the_placeholder_already_changes_only_its_body(
 
 
 def test_a_proposal_card_with_nothing_left_to_change_tells_nothing(migrated: Engine) -> None:
-    """Both fields hold their placeholders already: no write and no `task_updated`."""
+    """Both fields hold their placeholders already: no write and no `task_updated`, and the
+    copies elsewhere are redacted all the same: a history entry holding the reason, and the
+    card's title in a `mentioned` event written under it (§20.8)."""
+    from maity_hub.events import emit
+
     placeholder = redaction.REDACTED_TITLE
     world = _world(migrated, title=placeholder, body="the placeholder body")
+    created = row(migrated, world.card).created_at
+    with transaction(migrated) as conn:
+        conn.execute(
+            t.card_history.insert().values(
+                id="hst-seededreason",
+                card_id=world.card,
+                at=created,
+                field="body",
+                before=None,
+                after="the hub's body with the private reason",
+                redacted=False,
+            )
+        )
+        mentioned = emit(
+            conn,
+            world.project,
+            "mentioned",
+            [],
+            {"task": {"id": world.card, "title": placeholder}},
+            subject=("task", world.card),
+        )
     written = row(migrated, world.card).updated_at
     before = newest(migrated)
     mark = {"at": "2026-12-01T00:00:00Z", "by": "hum-redactor", "reason": "private"}
@@ -414,3 +439,10 @@ def test_a_proposal_card_with_nothing_left_to_change_tells_nothing(migrated: Eng
         redaction._redact_card(conn, card, texts, mark, None)
     assert updated(migrated, before) == []
     assert row(migrated, world.card).updated_at == written
+    with migrated.connect() as conn:
+        entry = conn.execute(
+            select(t.card_history).where(t.card_history.c.id == "hst-seededreason")
+        ).one()
+        event = conn.execute(select(t.event).where(t.event.c.seq == mentioned)).one()
+    assert (entry.redacted, entry.after) == (True, None)
+    assert event.payload["task"]["title"] == {"redacted": True, **mark}

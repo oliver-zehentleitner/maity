@@ -13,5 +13,6 @@
   `500` before.
 - hub: a held card with no lease end now needs a takeover, as the contract says: an agent's
   `assign`, `release` or `PATCH assigned_to` of it is `409 takeover_required`; a `PATCH`
-  passed before, and `assign` and `release` answered `lease_active` (§6.19,
-  tsk-wfmyqaye48m7).
+  passed before, and `assign` and `release` answered `lease_active` (§6.19).
+- hub: moderation's removal of a message, a jour fixe statement included, now takes the
+  project lock first, the same as the group route (tsk-wfmyqaye48m7).

@@ -328,7 +328,9 @@ def _redact_card(
     # same.
     if changes:
         # The project's state under its lock, taken before the card's row as every card write
-        # takes it; a no-op for a caller that holds it already (`redact`, `complete_request`).
+        # takes it; a no-op where the caller holds it already: the round's `redact`, a chat's
+        # own redaction (`routes.events._redact_in_group`) and moderation's removal of a
+        # message (`moderation._remove`).
         state = lock_project(conn, card.project_id).state
         conn.execute(
             update(t.card).where(t.card.c.id == card.id).values(**changes, updated_at=clock.now())
