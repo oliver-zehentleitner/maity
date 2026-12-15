@@ -2997,3 +2997,69 @@ def test_runner_check_warns_about_a_glab_login_in_the_agents_home(
 
 def test_check_explain_names_the_forges_default() -> None:
     assert 'gitlab.com = "gitlab" built in' in commands.explain()
+
+
+@pytest.mark.parametrize("gh_found", [None, "/usr/bin/gh"])
+def test_check_asks_gh_and_its_login_only_of_a_grant_on_a_github_host(
+    home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, gh_found: str | None
+) -> None:
+    """Review of #2721: `maity gh` refuses a GitLab repository, so a GitLab grant with
+    `pull_requests = true` gets no gh install or login warning; which host is GitLab is the
+    runner's own `[forges]` (gitlab.com built in). A GitHub grant keeps today's warnings."""
+    from maity import proc
+
+    monkeypatch.setattr(proc, "program", lambda name: gh_found)
+    raw = {
+        "hub": {"url": "https://hub.example"},
+        "limits": {
+            "projects": ["ow/pr"],
+            "repositories": ["github.com/ow/pr", "gitlab.com/g/p", "git.example.org/g/*"],
+        },
+        "harness": {"stub": {}},
+        "forges": {"git.example.org": "gitlab"},
+        "repositories": {
+            "github.com/ow/pr": {"pull_requests": True},
+            "gitlab.com/g/p": {"pull_requests": True, "lead": True},
+            "git.example.org/g/q": {"pull_requests": True},
+        },
+    }
+    cfg = config.parse(raw, tmp_path / "runner.toml")
+    report = commands.Report()
+    commands._check_grant_programs(report, cfg, str(tmp_path))
+    said = [text for level, text in report.lines if level == "warn"]
+    assert len(said) == 1, said
+    assert said[0].startswith("repositories.github.com/ow/pr: pull_requests = true, but gh ")
+    expected = "is not on the runner's PATH" if gh_found is None else "has no login for"
+    assert expected in said[0]
+
+
+def test_a_refused_gh_or_glab_rule_names_the_remedy_of_the_hosts_forge() -> None:
+    """Review of #2721: the remedy follows the runner's own forge decision (`[forges]`,
+    gitlab.com built in). A GitHub grant keeps the `maity gh pr create` hint; a GitLab grant is
+    pointed at no command maity does not have. The other grant checks stay as they were."""
+    grants = (
+        '\n[repositories."github.com/o/n"]\nallow = ["make test", "glab mr list"]\n'
+        '\n[repositories."gitlab.com/g/p"]\nallow = ["make test", "glab mr list", "gh pr list"]\n'
+        '\n[repositories."git.example.org/g/q"]\nallow = ["/usr/bin/glab api"]\n'
+        "pull_requests = true\nlead = true\n"
+        '\n[forges]\n"git.example.org" = "gitlab"\n'
+    )
+    cfg = parse(minimal(grant=grants))
+    assert cfg.repositories["gitlab.com/g/p"].allow == ("make test",)  # the rest stays granted
+    report = commands.Report()
+    commands._check_repositories(report, cfg)
+    assert not report.failed
+    gitlab_remedy = (
+        "remove it; merge requests and pushes on this GitLab repository go through the lead "
+        "(maity has no GitLab commands yet)"
+    )
+    assert [text for level, text in report.lines if level == "warn"] == [
+        "repositories.github.com/o/n: allow 'glab mr list' is not applied: no session runs gh or"
+        " glab; remove it and set pull_requests = true to let agents open pull requests with"
+        " `maity gh pr create`",
+        "repositories.gitlab.com/g/p: allow 'glab mr list', 'gh pr list' is not applied: no"
+        f" session runs gh or glab; {gitlab_remedy}",
+        "repositories.git.example.org/g/q: allow '/usr/bin/glab api' is not applied: no session"
+        f" runs gh or glab; {gitlab_remedy}",
+    ]
+    assert not any("maity gh" in text for _, text in report.lines[1:])

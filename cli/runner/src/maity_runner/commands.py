@@ -301,10 +301,21 @@ def _check_repositories(report: Report, cfg: config.Config) -> None:
     for name, grant in cfg.repositories.items():
         if grant.refused:
             listed = ", ".join(repr(rule) for rule in grant.refused)
+            # The remedy by the host's forge (config.forge_of, the runner's own `[forges]`):
+            # maity has no GitLab commands yet, so a GitLab grant is pointed at none.
+            if config.forge_of(cfg.forges, name) == ghpr.GITLAB:
+                remedy = (
+                    "remove it; merge requests and pushes on this GitLab repository go through "
+                    "the lead (maity has no GitLab commands yet)"
+                )
+            else:
+                remedy = (
+                    "remove it and set pull_requests = true to let agents open pull requests "
+                    "with `maity gh pr create`"
+                )
             report.warn(
                 f"repositories.{name}: allow {listed} is not applied: no session runs gh or "
-                "glab; remove it and set pull_requests = true to let agents open pull requests "
-                "with `maity gh pr create`"
+                f"glab; {remedy}"
             )
         if "antigravity" in cfg.harnesses:
             # agy reads the command past a leading assignment/wrapper; no command grant is
@@ -474,6 +485,8 @@ def _check_grant_programs(report: Report, cfg: config.Config, agent_path: str) -
     backend; tsk-2k0jcaxfd0ja, a fresh host): a granted command whose program is not on
     agent_path, gh missing for `pull_requests = true`, and gh without a login stored where
     `maity gh` finds it (only HOME reaches gh: `~/.config/gh/hosts.yml` of the agents' user).
+    The gh checks are for a grant on a GitHub host only (`config.forge_of`, the runner's own
+    `[forges]`): `maity gh` refuses a GitLab repository, so gh is no part of it there.
     Warnings: the grant is not wrong, the host is not ready for it."""
     local = cfg.local
     if local is None:
@@ -498,7 +511,7 @@ def _check_grant_programs(report: Report, cfg: config.Config, agent_path: str) -
                     f"repositories.{name}: allow {rule!r}: `{program}` is not on agent_path "
                     f"({agent_path}) for {who}; install it, or the command fails in every session"
                 )
-        if not grant.pull_requests:
+        if not grant.pull_requests or config.forge_of(cfg.forges, name) != ghpr.GITHUB:
             continue
         if proc.program("gh") is None:
             # `maity gh` looks gh up on the runner's PATH at each call (ghpr.find_gh): once

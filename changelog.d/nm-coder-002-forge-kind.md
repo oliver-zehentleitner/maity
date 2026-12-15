@@ -7,7 +7,8 @@
   first or together with the runner, then list a GitLab host in `[forges]`: an older `maity`
   refuses the GitLab records.
 - runner: `maity-runner check` warns about a repository host that is GitLab by its name but not
-  in `[forges]`, and about a glab login in the agents' home that a sandboxed session could read.
+  in `[forges]`, and about a glab login in the agents' home that a session without a sandbox
+  could read.
 
 ### Changed
 
