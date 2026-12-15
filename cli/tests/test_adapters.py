@@ -731,11 +731,12 @@ def test_the_sandboxed_session_prompt_and_git_settings(tmp_path: Path) -> None:
     launch = adapters.launch(ctx)
     spec = json.loads(Path(launch.argv[-1]).read_text())
     assert spec["first"][-1] == adapters.SUPERVISED_PROMPT + SANDBOXED
-    assert spec["env"]["GIT_CONFIG_COUNT"] == "6"
+    assert spec["env"]["GIT_CONFIG_COUNT"] == "7"
     keys = {spec["env"][f"GIT_CONFIG_KEY_{i}"]: spec["env"][f"GIT_CONFIG_VALUE_{i}"]
-            for i in range(6)}  # fmt: skip
+            for i in range(7)}  # fmt: skip
     assert keys == {"core.fsmonitor": "false", "diff.ignoreSubmodules": "all",
-                    "gc.auto": "0", "branch.autoSetupMerge": "false",
+                    "gc.auto": "0", "maintenance.auto": "false",
+                    "branch.autoSetupMerge": "false",
                     "push.default": "current", "fetch.recurseSubmodules": "false"}  # fmt: skip
     codex = context(tmp_path / "c", harness_id="codex", binary="/usr/bin/codex", sandbox=True)
     assert adapters.launch(codex).argv[-1] == adapters.START_PROMPT + adapters.GIT_PROMPT
@@ -774,6 +775,63 @@ def test_the_session_git_runs_no_background_gc(tmp_path: Path, sandbox: bool) ->
     plain = subprocess.run(["git", "-C", str(clone), "config", "--get", "gc.auto"],
                            capture_output=True, text=True)  # fmt: skip
     assert plain.stdout.strip() != "0"  # the control: without the session's env, no such value
+
+
+@pytest.mark.parametrize("sandbox", [False, True])
+def test_a_session_commit_starts_no_background_maintenance(tmp_path: Path, sandbox: bool) -> None:
+    """With the session's environment a commit starts neither `git maintenance run --auto` nor
+    `git gc --auto`. Since git 2.29 a commit starts gc through that automatic maintenance run,
+    which `gc.auto=0` alone does not stop (from 2.47 detached by default, so it can outlive the
+    command and be killed with the session, as the gc of tsk-t21af5gdhsnz was). An automatic
+    run takes the tasks with `maintenance.<task>.enabled`; the user's configuration here
+    enables one more and the repository's own sets `maintenance.auto=true`, and the session's
+    value still wins. Scheduled runs (`git maintenance start`, outside the session) are not
+    what this covers (tsk-yf58mbvppvd8)."""
+    clone = tmp_path / "clone"
+    subprocess.run(["git", "init", "-q", str(clone)], check=True, capture_output=True)
+    user = tmp_path / "gitconfig"
+    user.write_text('[maintenance "commit-graph"]\n\tenabled = true\n')
+    subprocess.run(["git", "-C", str(clone), "config", "maintenance.auto", "true"], check=True)
+    base = {**os.environ, "GIT_CONFIG_GLOBAL": str(user), "GIT_CONFIG_NOSYSTEM": "1",
+            "GIT_TRACE": "1", "GIT_AUTHOR_NAME": "a", "GIT_AUTHOR_EMAIL": "a@b",
+            "GIT_COMMITTER_NAME": "a", "GIT_COMMITTER_EMAIL": "a@b"}  # fmt: skip
+
+    def spawned(env: dict[str, str], message: str) -> list[str]:
+        done = subprocess.run(["git", "-C", str(clone), "commit", "-q", "--allow-empty",
+                               "-m", message], env=env, capture_output=True, text=True,
+                              check=True)  # fmt: skip
+        return [
+            line
+            for line in done.stderr.splitlines()
+            if "run_command:" in line and ("maintenance" in line or " gc" in line)
+        ]
+
+    # The control: without the session's environment the commit starts maintenance.
+    assert spawned(base, "plain")
+    launched = adapters.launch(context(tmp_path, clone=clone, sandbox=sandbox))
+    session = {k: v for k, v in launched.env.items() if k.startswith("GIT_CONFIG_")}
+    assert spawned({**base, **session}, "session") == []
+
+
+def test_the_sandbox_leaves_git_its_own_files_in_dot_git(tmp_path: Path) -> None:
+    """Claude Code's sandbox denies writes in `.git` by path only for the protected paths and
+    the credential, so the session's git can create and remove its lock files, `gc.pid` and
+    `gc.log` there, while `.git/maity` stays unreadable and unwritable. A sandboxed run of
+    Claude Code 2.1.346 with these deny paths removed `.git/HEAD.lock`, `gc.pid` and `gc.log`
+    and was refused `.git/config` and `.git/hooks/` (EROFS) (tsk-yf58mbvppvd8)."""
+    ctx = context(tmp_path, sandbox=True)
+    fs = adapters.claude_settings(ctx)["sandbox"]["filesystem"]
+    git = ctx.clone / ".git"
+    own = ("HEAD.lock", "index.lock", "packed-refs.lock", "ORIG_HEAD.lock", "gc.pid", "gc.log",
+           "refs/heads/main.lock", "objects/maintenance.lock")  # fmt: skip
+
+    def covered(path: Path, denied: list[str]) -> bool:
+        return any(path == Path(d) or Path(d) in path.parents for d in denied)
+
+    assert not [name for name in own if covered(git / name, fs["denyWrite"])]
+    assert str(git / "maity") in fs["denyWrite"] and str(git / "maity") in fs["denyRead"]
+    assert covered(git / "config", fs["denyWrite"])
+    assert covered(git / "hooks" / "x", fs["denyWrite"])
 
 
 def test_the_session_git_needs_no_configuration_write(tmp_path: Path) -> None:

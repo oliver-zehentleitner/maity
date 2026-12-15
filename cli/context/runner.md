@@ -4661,6 +4661,61 @@ fails with ENOENT and changes nothing, and its lock is never unlinked.
 - `gc.autoDetach=false` instead of `gc.auto=0`: a foreground gc can still
   be killed when the command ends, and makes some commits slow.
 
+## Placed sessions also run with `maintenance.auto=false`; the sandbox is not what keeps git's leftovers in `.git`
+
+**Id:** d41a9c58-f281-426a-8aac-e228fa9b4add
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-yf58mbvppvd8, 2026-12-14 (the two leftovers of 2026-12-04 again, asking for a sandbox that lets git remove its own files or `gc.auto=0`); a `GIT_TRACE` of `git commit` with git 2.47.3, 2026-12-14 (with `gc.auto=0` alone a commit still ran `git maintenance run --auto --quiet --detach`; with `maintenance.auto=false` beside it, nothing, also when the repository's own configuration set `maintenance.auto=true`, 2026-12-15); git 2.47's `git help maintenance` (`maintenance.auto`, `maintenance.autoDetach`, `maintenance.strategy`, `maintenance.<task>.enabled`, `start`, `register`, the scheduler sections) and `git help config` (`GIT_CONFIG_COUNT` overrides configuration files, `git -c` overrides it), read 2026-12-15; the round-1 review of #2713, 2026-12-15 (the scope and the scheduled-run wording); a sandboxed headless run of Claude Code 2.1.346 on Linux with the runner's `denyWrite` and `denyRead` for `.git`, 2026-12-14 (a sandboxed command unlinked `.git/HEAD.lock`, `gc.pid` and `gc.log`, was refused writes to `.git/config` and `.git/hooks/` with EROFS, did not see `.git/maity/credential`, and `git commit` worked; `rm` and `touch` of `.git/...` were refused by Claude Code's permission check, not by the sandbox). That a killed maintenance run leaves a file behind is inferred, not reproduced.
+**See:** runner.md#what-a-killed-git-leaves-in-git-is-removed-at-placement-start-and-placed-sessions-run-no-background-gc — e65dc7c0-4e22-4fbc-b032-7e0fad11c8f6 — as of 2026-12-14
+**Revisit when:** a placed session is seen with a git leftover despite both settings, git changes what starts automatic maintenance, or an in-session way for the agent to remove a leftover is wanted
+
+Every placed session's git gets `maintenance.auto=false` beside
+`gc.auto=0`, in the same environment (`SESSION_GIT_CONFIG`). The setting
+reaches every git process started with the session's environment, in
+whatever repository it runs: the placed clone and any other repository a
+session's git command works in. As an environment value it overrides the
+same key in that repository's own or the user's configuration files; only
+a `git -c` on the command line overrides it. What it turns off is the
+automatic run, `git maintenance run --auto`, which git starts after a
+command that wrote to the repository (a commit or a merge). It does not
+touch a scheduled run: `git maintenance start` sets up a cron job,
+systemd timer or launchd agent of the user that runs `git maintenance run
+--schedule=<frequency>` outside any session, on each repository listed in
+`maintenance.repo` in the user's global configuration; the session's
+environment never reaches such a run. A runner's clone is in that list
+only when someone registered it. The runner's Claude Code sandbox settings
+stay as they were: their write denies in `.git` are the protected paths
+and `.git/maity`, nothing wider and nothing narrower.
+
+**Reason:** git 2.29 and later run the automatic gc through
+`git maintenance run --auto` after a commit or merge, and `gc.auto=0`
+only makes the gc task find nothing to do: the maintenance process is
+still started after every commit, from git 2.47 detached by default
+(`maintenance.autoDetach`, falling back to `gc.autoDetach`). An automatic
+run considers the tasks with `maintenance.<task>.enabled` set to true (by
+default only gc), each under its own threshold, so a task the user's
+configuration enables runs there too. `maintenance.strategy` does not
+change an automatic run: it only selects the tasks of a scheduled one.
+That is the same kind of process the earlier fix stopped, so it is
+stopped the same way. Scheduled runs are left alone: they are the user's
+own setup, outside the session, and do not end with it. The card asked
+for a sandbox that lets git remove the files it creates in `.git`; the
+probe showed the sandbox already does, and what kept the agent from
+removing a leftover is that no command the runner allows removes a file
+and Claude Code's own permission check refuses `rm` there. So nothing in
+the sandbox is widened.
+
+**Rejected alternatives:**
+- A sandbox exception or allow rule for removing lock files: the sandbox
+  needs none, and a command for the agent stays the open third step of the
+  earlier card's decision, kept for later (see the entry above).
+- `maintenance.autoDetach=false`: a foreground maintenance run can still be
+  killed with the command, and it makes commits slow, as with
+  `gc.autoDetach` in the entry above.
+- `gc.auto=0` alone, as before: leaves the maintenance process running.
+
 ## maity takes the clone's `.git` only as the directory the runner recorded
 
 **Id:** e44249f8-15d0-4104-8940-5ff48decd412

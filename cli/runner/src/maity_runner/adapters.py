@@ -188,14 +188,21 @@ GIT_PROTECTED = ("config", "config.worktree", "hooks", "info", "objects/info/alt
 READY = ("stub", "claude-code", "codex", "opencode", "antigravity")  # harnesses with an adapter
 # `gc.auto=0`: no background `git gc --auto` after a commit or merge. In a placed session it
 # is killed when the session's command ends and leaves `.git/gc.pid` and empty locks the agent
-# cannot remove (gitleftovers, tsk-t21af5gdhsnz). Set through the session's environment, so it
-# changes neither the clone's `.git/config` nor the user's own git configuration; fetches bring
-# packs, so the clone's loose objects grow by a few per commit only.
+# cannot remove (gitleftovers, tsk-t21af5gdhsnz). `maintenance.auto=false`: git 2.29 and
+# later start that gc through `git maintenance run --auto` (detached from 2.47), which
+# `gc.auto=0` does not stop: it is still started after every commit, can outlive the command,
+# and runs every task the configuration enables (`maintenance.<task>.enabled`), each with
+# locks of its own in `.git`. Scheduled runs (`git maintenance start`) run outside the session
+# and are not affected (cli/context/runner.md, tsk-yf58mbvppvd8).
+# Set through the session's environment, so it changes neither the clone's `.git/config` nor
+# the user's own git configuration; fetches bring packs, so the clone's loose objects grow by
+# a few per commit only.
 SESSION_GIT_CONFIG = {
-    "GIT_CONFIG_COUNT": "3",
+    "GIT_CONFIG_COUNT": "4",
     "GIT_CONFIG_KEY_0": "core.fsmonitor", "GIT_CONFIG_VALUE_0": "false",
     "GIT_CONFIG_KEY_1": "diff.ignoreSubmodules", "GIT_CONFIG_VALUE_1": "all",
     "GIT_CONFIG_KEY_2": "gc.auto", "GIT_CONFIG_VALUE_2": "0",
+    "GIT_CONFIG_KEY_3": "maintenance.auto", "GIT_CONFIG_VALUE_3": "false",
 }  # fmt: skip
 # Only where the harness's sandbox keeps `.git/config` unwritable: `branch.autoSetupMerge=false`
 # cuts a branch from a remote one without storing an upstream there (which fails), and
