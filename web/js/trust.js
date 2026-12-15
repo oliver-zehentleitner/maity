@@ -287,5 +287,39 @@ window.Maity = window.Maity || {};
     return { memberAdds, mayAdd: (ctx.canAdmin || memberAdds) && !!M.join, policy };
   };
 
+  // The trusts a form offers (tsk-kgph82yystd8), each form's list in its own order, which its
+  // default follows. Only an owner grants trust owner or admin (§2.3 "The owner's rights",
+  // `owner_only`): an invitation, a human's, offers member, guest, admin and owner from an owner
+  // (docs/api.md §3.4); owner is `invalid` for an agent (§3.1, `humans_only`), so an agent is
+  // offered admin, member and guest, or in the join's order (o.adminLast) member, guest and admin,
+  // starting on member. Anyone else is offered member and guest. o.member: a member's join for
+  // their own agent (§3.1), member and guest; o.outside: an outsider's join, `outside` alone.
+  // o.edit with o.current (the member a form changes): an owner edited by a non-owner is offered
+  // owner alone, as a non-owner never lowers it. o.current's own trust stays offered, last.
+  function offeredTrusts(ctx, kind, o) {
+    const opts = o || {};
+    const current = opts.current || null;
+    const list = opts.outside ? ["outside"]
+      : opts.member ? MEMBER_TRUSTS.slice()
+        : !ctx.isOwner ? (opts.edit && owner(current) ? ["owner"] : ["member", "guest"])
+          : kind === "human" ? TRUSTS.slice()
+            : opts.adminLast ? ["member", "guest", "admin"] : TRUSTS.filter((t) => t !== "owner");
+    if (current && current.trust && !list.includes(current.trust)) list.push(current.trust);
+    return list;
+  }
+  // The built-in roles a form offers for `trust` (before the project's own roles): proxy only
+  // with trust admin and from an owner (§2.3, §3.1 `proxy_needs_admin`, §3.4), or where the
+  // member a form changes (o.current) is a proxy already; o.member: a member's join for their own
+  // agent, the roles such a join may give (MEMBER_ROLES). The steward follows `offered`.
+  function offeredRoles(ctx, trust, o) {
+    const opts = o || {};
+    if (opts.member) return offered(ctx, MEMBER_ROLES);
+    const proxyOk = trust === "admin" && (!!ctx.isOwner || (!!opts.current && opts.current.role === "proxy"));
+    return offered(ctx, ROLES.filter((r) => r !== "proxy" || proxyOk));
+  }
+
   M.trust = { trustWord, roleWord, keptCustom, customWord, memberRoleWord, keptValue, isKeptValue, currentValue, TRUSTS, ROLES, NEEDS_ROLES, MEMBER_TRUSTS, MEMBER_ROLES, EXPERT_FIELD_ROLES, STEWARD_EXPERT_FOR, STEWARD_SOURCES, offered, roleLabel, roleHelp, projectRoles, fillRoles, roleHint, governs, owner, guest, roleIs, reviews, tests, releases, outsider, writes, opensViews, closesCircle, ownBoss, bossLabel, isConsent, words, tokenWords, tokenWordsAny, bringing };
+  // What the trust and role pickers of the join, the invitation and Manage offer.
+  M.trust.offeredTrusts = offeredTrusts;
+  M.trust.offeredRoles = offeredRoles;
 })(window.Maity);

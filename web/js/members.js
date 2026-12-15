@@ -602,7 +602,7 @@ window.Maity = window.Maity || {};
       const memberBase = (list) => list.filter((x) => M.trust.MEMBER_ROLES.includes(x.base));
       let own = memberBase(M.trust.projectRoles(ctx, (list) => { own = memberBase(list); if (own.length) fill(); }));
       const fill = () => {
-        const offered = M.trust.offered(ctx, M.trust.MEMBER_ROLES).concat(own.map((x) => x.name));
+        const offered = M.trust.offeredRoles(ctx, null, { member: true }).concat(own.map((x) => x.name));
         if (!offered.includes(m.role)) offered.push(m.role);
         M.trust.fillRoles(pick, offered, pick.value || M.trust.currentValue(m), M.trust.currentValue(m), own, m);
       };
@@ -955,9 +955,7 @@ window.Maity = window.Maity || {};
       // or the role proxy, and lowering an owner, only from an owner (owner_only):
       // a non-owner is not offered them. The member's own trust and role stay
       // offered (a project role included), so saving other fields never changes them.
-      const trustOffered = (ctx.isOwner ? M.trust.TRUSTS : M.trust.owner(m) ? ["owner"] : ["member", "guest"])
-        .filter((t) => t !== "owner" || m.kind === "human");
-      if (m.trust && !trustOffered.includes(m.trust)) trustOffered.push(m.trust);
+      const trustOffered = M.trust.offeredTrusts(ctx, m.kind === "human" ? "human" : "agent", { edit: true, current: m });
       const trust = keyed("trust:" + m.id, h("select", { id: id("trust") }, trustOffered.map((t) => h("option", { value: t }, M.trust.trustWord(t)))));
       trust.value = draft.trust !== undefined ? draft.trust : m.trust;
       const role = keyed("role:" + m.id, h("select", { id: id("role") }));
@@ -969,8 +967,7 @@ window.Maity = window.Maity || {};
         // A kept project role's member starts on its keep choice (M.trust.currentValue).
         const current = M.trust.currentValue(m);
         const wanted = role.value || (draft.role !== undefined ? draft.role : current);
-        const proxyOk = trust.value === "admin" && (ctx.isOwner || m.role === "proxy");
-        const offered = M.trust.offered(ctx, M.trust.ROLES.filter((r) => r !== "proxy" || proxyOk)).concat(own.map((x) => x.name));
+        const offered = M.trust.offeredRoles(ctx, trust.value, { current: m }).concat(own.map((x) => x.name));
         if (m.role && m.role !== "proxy" && !offered.includes(m.role)) offered.push(m.role);
         M.trust.fillRoles(role, offered, wanted, offered.includes(m.role) ? current : "coder", own, m);
       };

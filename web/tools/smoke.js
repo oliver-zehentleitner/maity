@@ -5518,11 +5518,36 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   expect(!trOpts(byId("member-reports-agt-d")).split(",").includes("agt-c") && trOpts(byId("member-reports-agt-d")).split(",").includes("agt-a"),
     "trust: a guest is not offered as whom a member reports to");
   win.Maity.api.getAll = trAll; win.Maity.api.get = trGet;
+  // Each form's offered trusts in its own order, which its default follows, and the role proxy (tsk-kgph82yystd8).
+  // An owner's join for an agent: member, guest, admin, starting on member; proxy only with trust admin (§3.1).
+  const trHas = (el, v) => trOpts(el).split(",").includes(v);
+  await go("#/maintainer/maity/inbox"); await go("#/maintainer/maity/team"); for (let k = 0; k < 6; k++) await tick();
+  await joinAny(); for (let k = 0; k < 6; k++) await tick();
+  byId("join-agent").value = ""; byId("join-agent").dispatch("change");
+  const trJoinOwner = [trOpts(byId("join-trust")), byId("join-trust").value, trHas(byId("join-role"), "proxy")];
+  byId("join-trust").value = "admin"; byId("join-trust").dispatch("change");
+  trJoinOwner.push(trHas(byId("join-role"), "proxy"));
+  expect(JSON.stringify(trJoinOwner) === JSON.stringify(["member,guest,admin", "member", false, true]),
+    "trust: an owner's join offers an agent member, guest and admin in that order, starting on member, proxy only with admin " + JSON.stringify(trJoinOwner));
+  // An owner's invitation for a person: owner, admin, member, guest, starting on member; proxy only with trust admin (§3.4).
+  await go("#/invite?project=" + encodeURIComponent("maintainer/maity")); for (let k = 0; k < 8; k++) await tick();
+  const trInvOwner = [byId("invite-trust") && trOpts(byId("invite-trust")), byId("invite-trust") && byId("invite-trust").value, byId("invite-role") && trHas(byId("invite-role"), "proxy")];
+  if (byId("invite-trust")) { byId("invite-trust").value = "admin"; byId("invite-trust").dispatch("change"); }
+  trInvOwner.push(!!byId("invite-role") && trHas(byId("invite-role"), "proxy"));
+  if (byId("invite-trust")) { byId("invite-trust").value = "member"; byId("invite-trust").dispatch("change"); }
+  expect(JSON.stringify(trInvOwner) === JSON.stringify(["owner,admin,member,guest", "member", false, true]),
+    "trust: an owner's invitation offers owner, admin, member and guest in that order, starting on member, proxy only with admin " + JSON.stringify(trInvOwner));
   // An admin who is no owner (owner_only): neither trust owner or admin nor the role proxy is offered.
   win.Maity.api.get = (p) => (p === "/me" ? trGet(p).then((m) => { m.projects.find((x) => x.slug === "maity").trust = "admin"; return m; }) : trGet(p));
   await go("#/maintainer/maity/inbox"); await go("#/maintainer/maity/team"); for (let k = 0; k < 6; k++) await tick(); await agOpen("agt-d");
   expect(trOpts(byId("member-trust-agt-d")) === "member,guest" && !trOpts(byId("member-role-agt-d")).split(",").includes("proxy"),
     "trust: an admin who is no owner is offered neither owner, admin nor proxy here");
+  // Their join for an agent: member and guest, starting on member, and no proxy (tsk-kgph82yystd8).
+  await joinAny(); for (let k = 0; k < 6; k++) await tick();
+  byId("join-agent").value = ""; byId("join-agent").dispatch("change");
+  const trJoinAdmin = [trOpts(byId("join-trust")), byId("join-trust").value, trHas(byId("join-role"), "proxy")];
+  expect(JSON.stringify(trJoinAdmin) === JSON.stringify(["member,guest", "member", false]),
+    "trust: an admin's join offers an agent member and guest, starting on member, and no proxy " + JSON.stringify(trJoinAdmin));
   // The invitation form lives on /invite now (the maintainer, 2026-10-31): the same limits there.
   await go("#/invite?project=" + encodeURIComponent("maintainer/maity")); for (let k = 0; k < 8; k++) await tick();
   expect(byId("invite-trust") && trOpts(byId("invite-trust")) === "member,guest", "trust: an admin who is no owner is offered neither owner nor admin for an invitation");
@@ -5530,6 +5555,22 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   await go("#/maintainer/maity/team"); for (let k = 0; k < 6; k++) await tick(); await agOpen("hum-maintainer");
   expect(main.querySelector("tr.member-manage") && !btn(main.querySelector("tr.member-manage"), "Remove from the project"),
     "trust: an admin who is no owner is offered no removal of an owner");
+  // The edit form keeps its member's current values offered (tsk-kgph82yystd8), from an admin who is no owner: an
+  // owner owner alone; an admin agent member, guest and its admin; a proxy keeps proxy with trust admin, a coder
+  // with trust admin is offered no proxy.
+  const trCurrent = (r) => Object.assign({}, r, { items: r.items.map((m) => (m.id === "agt-d" ? Object.assign({}, m, { trust: "admin", role: "proxy" })
+    : m.id === "agt-c" ? Object.assign({}, m, { trust: "admin", role: "coder" }) : m)) });
+  win.Maity.api.getAll = (p) => (p === "/projects/maintainer/maity/members" ? trAll(p).then(trCurrent) : trAll(p));
+  win.Maity.api.get = (p) => (p === "/me" ? trGet(p).then((m) => { m.projects.find((x) => x.slug === "maity").trust = "admin"; return m; })
+    : p === "/projects/maintainer/maity/members" ? trGet(p).then(trCurrent) : trGet(p));
+  await go("#/maintainer/maity/inbox"); await go("#/maintainer/maity/team"); for (let k = 0; k < 6; k++) await tick();
+  await agOpen("hum-maintainer"); await agOpen("agt-c"); await agOpen("agt-d");
+  const trCur = ["member-trust-hum-maintainer", "member-trust-agt-c", "member-trust-agt-d"].map((x) => (byId(x) ? trOpts(byId(x)) : null))
+    .concat([byId("member-role-agt-d") && byId("member-role-agt-d").value, !!byId("member-role-agt-d") && trHas(byId("member-role-agt-d"), "proxy"),
+      !!byId("member-role-agt-c") && trHas(byId("member-role-agt-c"), "proxy")]);
+  expect(JSON.stringify(trCur) === JSON.stringify(["owner", "member,guest,admin", "member,guest,admin", "proxy", true, false]),
+    "trust: the edit form keeps a member's current trust offered, an owner's alone, and a proxy's role with trust admin " + JSON.stringify(trCur));
+  win.Maity.api.getAll = trAll;
   win.Maity.api.get = trGet;
   // A proxy holds trust admin only: its trust changed, its role becomes coder; and it never governs (§2.3).
   const trProxy = (r) => Object.assign({}, r, { items: r.items.map((m) => (m.id === "agt-d" ? Object.assign({}, m, { trust: "admin", role: "proxy" }) : m)) });
