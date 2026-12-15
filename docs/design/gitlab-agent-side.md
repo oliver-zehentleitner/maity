@@ -1,10 +1,12 @@
 # GitLab on the agent side: a design proposal
 
-**Status: proposal, not adopted.** Card tsk-3557n384pvqd ("design first").
-Nothing here is built, and nothing here is a decision yet. Three questions
-are open for the owner (marked **Open for the owner**, Q1 to Q3). The other
-recommendations go to the lead. Once they are adopted, the adopted parts move
-into `docs/runners.md`, `docs/agents.md`, `cli/README.md` and Keep the Why
+**Status: proposal, not adopted, except Q3.** Card tsk-3557n384pvqd
+("design first"). Nothing here is built. Three questions go to the owner
+(section 4, Q1 to Q3). **Q3 is decided: option (A)**: the owner
+referred Q3 to the operator of the GitLab test bed, who chose (A) on
+2026-12-15 (card tsk-v450cfjm0d2q). Q1 and Q2 are still
+**open for the owner**. The other recommendations go to the lead. Once
+they are adopted, the adopted parts move into `docs/runners.md`, `docs/agents.md`, `cli/README.md` and Keep the Why
 entries in `cli/context/runner.md`, in the implementation pull requests. This
 file is then deleted. No `context/` entry is written for a proposal.
 
@@ -82,8 +84,10 @@ is readable in the sandbox because plain `git push` needs it
 GitLab would hand any token with the `api` scope to repository code.
 
 **What the test bed confirmed (the test-bed instance, reported
-2026-12-15).** The test bed is a self-managed GitLab EE 19.6.3. Two facts
-were observed there, and the sections below build on them:
+2026-12-15).** The test bed is a self-managed GitLab EE 19.6.3, on the free
+feature set. Two facts were observed there first, and the sections below
+build on them (the merge settings it showed later are in Q3, "Test-bed
+notes"):
 - **Project access tokens are available and allowed.** Listing a
   project's access tokens (`GET /projects/{id}/access_tokens`) answers 200
   for a maintainer. So a project access token is a concrete credential for
@@ -649,8 +653,11 @@ The API names in this table, and in Q3 (`sha`, `squash`,
 from GitLab's documentation as the author knows it, and were not run here.
 Each card confirms them on the test bed (self-managed GitLab EE 19.6.3,
 on the free feature set, section 1) before it relies on them. Of these,
-only the existence of project access tokens and the 403 on approval rules
-are confirmed so far.
+the existence of project access tokens and the 403 on approval rules were
+confirmed first. The merge call of Q3 (A) (`sha`, `squash`,
+`detailed_merge_status`) has since merged the test bed's first two merge
+requests, and the test bed's merge settings are recorded in Q3,
+"Test-bed notes". The rest is still to be confirmed.
 
 **The transport.** The same rules as the hub's `gitlab.py`:
 - `https` only, and the certificate verified against the system's trust
@@ -718,7 +725,7 @@ and pipelines. They are the Maity project's own tools, not product code,
 so they only matter once Maity itself or a project that uses them lives
 on GitLab.
 
-## 4. Questions for the contract: open for the owner
+## 4. Questions for the contract: Q1 and Q2 open for the owner, Q3 decided
 
 ### Q1. glab or the REST API directly
 
@@ -907,9 +914,19 @@ where an expiry close ahead would show. The hub's own read token for the
 same project stays a separate token (`read_api` only, section 1): the
 hub's and the runner's tokens are never one.
 
-### Q3. The lead's merge
+### Q3. The lead's merge (decided: (A))
 
-- **(A) `PUT …/merge_requests/{iid}/merge` with `sha=<head>`** (GitLab
+**Decided: option (A).** The lead's merge is `PUT
+…/merge_requests/{iid}/merge` with `sha=<reviewed head>` and
+`squash=true`, after a fresh `GET …/merge_requests/{iid}` has shown
+`sha == <head>`, `state == opened` and `detailed_merge_status ==
+mergeable`. Source (card tsk-v450cfjm0d2q): the owner referred Q3 to
+the operator of the GitLab test bed (self-managed EE 19.6.3, free
+feature set), who chose (A) on 2026-12-15 after merging its first two
+merge requests that way. (B) and
+(C) are rejected, for the reasons given under each below.
+
+- **(A), chosen: `PUT …/merge_requests/{iid}/merge` with `sha=<head>`** (GitLab
   answers 409 when the source branch's head is not that sha), `squash=true`,
   `squash_commit_message=<subject + body, footer lines dropped>`, and no
   `merge_when_pipeline_succeeds` / `auto_merge`. It is refused before the
@@ -918,8 +935,10 @@ hub's and the runner's tokens are never one.
     `state == opened` and not draft;
   - `detailed_merge_status == "mergeable"`;
   - the project has no **merge trains** (`GET /projects/{id}`:
-    `merge_trains_enabled` false). A train is GitLab's merge queue, and
-    takes the moment and the method away as GitHub's queue does (fada2113).
+    `merge_trains_enabled` false, or missing). A train is GitLab's merge
+    queue, and takes the moment and the method away as GitHub's queue
+    does (fada2113). A missing `merge_trains_enabled` (absent or null)
+    reads as "no train" (test-bed note 2 below).
   GitLab's approvals are not among these conditions. On the test bed
   required approvals cannot be enforced (free feature set, section 1), so
   a GitLab approval state would prove nothing there. The review gate
@@ -959,23 +978,41 @@ hub's and the runner's tokens are never one.
       or `default_off`. GitLab's values are `never`, `always`,
       `default_on` and `default_off` (the Projects API page above, on
       create and update). `never` and anything else refuses.
-    None of this is run on the test bed yet (section 3: only project
-    access tokens and the 403 on approval rules are confirmed). Card 6
-    confirms the fields there. After a 2xx maity still checks that the
+    The test bed reads `merge_method = ff` (test-bed note 1 below); its
+    `squash_option` is not recorded here, and card 6 confirms it there.
+    After a 2xx maity still checks that the
     target's new head has the old target head as its one parent, and
     says so if not, but the gate is the refusal before the call.
-- **(B) As (A), plus a `git merge-tree` check inside `maity glab mr merge`**
+  - **Test-bed note 1: fast-forward, and a moved target.** On the test
+    bed `merge_method` is `ff`: squash always, the pipeline must succeed,
+    and discussions must be resolved. Once the target branch (main) has
+    moved, `detailed_merge_status` reads `need_rebase`, and the merge is
+    refused. The coder then brings the branch up to date (merges or
+    rebases main, and pushes), and the new head is reviewed again before
+    the lead merges it. The lead never calls `PUT
+    …/merge_requests/{iid}/rebase`: a server-side rebase produces a head
+    nobody reviewed. `ci_must_pass`, `need_rebase` and
+    `discussions_not_resolved` are separate refusals, each with its own
+    message.
+  - **Test-bed note 2: no train fields on the free tier.** On that tier
+    `merge_trains_enabled` and `merge_pipelines_enabled` are absent
+    (null) in the project API, not `false`. The train precondition
+    therefore treats a missing field as "no train"; otherwise (A) would be
+    refused on every free-tier instance. Only the train fields are read
+    that way: `merge_method` and `squash_option` still refuse when
+    missing, as above.
+- **(B), rejected: as (A), plus a `git merge-tree` check inside `maity glab mr merge`**
   against the fetched target branch.
   - For: one more gate in code.
   - Against: maity's git would have to fetch the target branch at merge
     time, and GitHub's path has no such step, so the two forges would
     differ for no reason the review asked for.
-- **(C) Merge when the pipeline succeeds** (`auto_merge`).
+- **(C), rejected: merge when the pipeline succeeds** (`auto_merge`).
   - Against: the head can move between the call and the merge, and the
     method is GitLab's. This is rejected for the same reasons as the merge
     queue.
 
-**Recommendation: (A).**
+**Recommendation: (A).** Decided as recommended (above).
 
 ## 5. Smaller open points (for the lead)
 
@@ -1001,8 +1038,10 @@ hub's and the runner's tokens are never one.
 
 Cards 1 and 2 need no owner decision and can start now; so can 2b's hub
 half (its runner half waits for card 2). Cards 3 to 7 assume Q1 = A and Q2 part one's (B) with part two's
-recommendation ((A) where a runner qualifies, else (C)), card 6 also Q3 = A,
-and they change shape if the owner decides otherwise.
+recommendation ((A) where a runner qualifies, else (C)), and they change
+shape if the owner decides otherwise. Card 6 also builds on Q3 = A,
+which the operator of the GitLab test bed chose on 2026-12-15, the owner
+having referred Q3 to that operator.
 Each card carries a `Boundary:` paragraph (CONTRIBUTING, "Before the first
 review"), updates `docs/runners.md`, `cli/README.md`, `docs/agents.md`
 where it touches them, and records its decision in `cli/context/runner.md`.
@@ -1131,12 +1170,40 @@ where it touches them, and records its decision in `cli/context/runner.md`.
      membership from `/me`, then the project member view's `role_base`
      must be `manager` (report.py l.319–364, `ghpr.check_role`); `/me`
      alone does not say it. No read of GitLab's approvals (Q3, P4).
+   - Scope, from the test-bed notes in Q3:
+     - `need_rebase`, `ci_must_pass` and `discussions_not_resolved` are
+       each refused before the merge call, with a message of its own;
+       the `need_rebase` message says that the coder brings the branch
+       up to date (merges or rebases main, pushes) and the new head is
+       reviewed again.
+     - maity never calls `PUT …/merge_requests/{iid}/rebase`, on any
+       path.
+     - The train check reads a missing (absent or null)
+       `merge_trains_enabled` as "no train", as on the free tier, where
+       `merge_pipelines_enabled` is missing too; `merge_method` and
+       `squash_option` still refuse when missing.
    - Test bed: merge with an exact head, a refused merge after a push, and
      refused merges that each leave the target branch at its original
      head: a moved head, `squash_option = never`, and with squash enabled
      each incompatible method, `merge_method = merge` and
      `merge_method = rebase_merge`.
-   - Depends on 5, and on Q3 = A.
+   - Tests, from the test-bed notes in Q3:
+     - main moved after the review: `detailed_merge_status` is
+       `need_rebase`, the merge is refused with its own message, the
+       target branch stays at its head, and no rebase call is made; after
+       the coder merges or rebases main and pushes, the old head is
+       refused as a moved head, and the new head merges only once it is
+       reviewed again and passed as `sha`;
+     - `ci_must_pass` and `discussions_not_resolved` are each refused,
+       each with its own message, distinct from `need_rebase`'s;
+     - no code path sends `PUT …/merge_requests/{iid}/rebase`;
+     - a project answer without `merge_trains_enabled` and
+       `merge_pipelines_enabled` (as the free tier gives it) passes the
+       train check, the same answer with them `null` passes too, and
+       `merge_trains_enabled = true` refuses;
+     - a project answer without `merge_method` or without
+       `squash_option` still refuses.
+   - Depends on 5. Q3 = A is decided (2026-12-15).
 7. **docs: the runner lab and the operator guide for a GitLab project.**
    - Scope: `docs/runners-lab.md` rows, step 7 of `docs/runners.md` for
      GitLab (the token file with a project access token, its scopes, role
