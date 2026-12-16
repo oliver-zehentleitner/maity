@@ -68,7 +68,7 @@ from maity_hub.models import OUT_OF_RANGE, SLUG_PATTERN, Name, Strict, in_utc, m
 from maity_hub.namespace import ProjectRoute
 from maity_hub.onboarding import OnboardingIn
 from maity_hub.scopes import OUTSIDE, in_admin_team
-from maity_hub.views import confirmed_by_of, member_view, principal_id, project_view
+from maity_hub.views import confirmed_by_of, member_view, project_view
 
 router = APIRouter(route_class=ProjectRoute)
 
@@ -2020,28 +2020,10 @@ def get_rules(slug: str, request: Request, caller: AnyCaller) -> Response:
             ).scalar()
             is not None
         )
-        text = rules.generate(
-            mine.project,
-            mine.trust,
-            mine.role,
-            arbiter_text(conn, mine.project),
-            supervised=supervised,
-            # An agent that serves others reads the bridge's guide here too (§2.3).
-            bridging=bool(bridges.views(conn, [mine.id])[mine.id]["bridging_for"]),
-            base=mine.role_base,
-        )
+        # An agent that serves others reads the bridge's guide here too (§2.3).
+        text = rules.for_member(conn, mine.project, mine, supervised=supervised)
     return Response(
         text,
         media_type="text/markdown; charset=utf-8",
         headers={"ETag": f'"{mine.project.rules_version}"'},
     )
-
-
-def arbiter_text(conn: Connection, project: Any) -> str:
-    if project.contract_arbiter == "trust:admin":
-        return "the admin role"
-    try:
-        row = member_row(conn, project.id, project.contract_arbiter)
-    except ApiError:  # a former member: name the id
-        return f"`{project.contract_arbiter}`"
-    return f"`{principal_id(conn, row.id)}`"

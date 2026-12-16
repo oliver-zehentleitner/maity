@@ -172,9 +172,11 @@ answers the built-in role first, as it always did. What tells a kept project rol
 one's is the membership's `role_base`: the built-in role's is the role itself, the project role's is its
 base. So every place that looks a member's role up in `project.roles` takes the row's `role_base` too:
 `project_roles.custom_of(project, role, base)` answers the project role only where the base is not the
-built-in role, and `rules.generate`, `rules.rule_role`/`reviews`, `guide.of` and `guide.role_guide` take
-`base` from the three callers that hold the membership (the resume, the briefing view and the rules
-route). `GET …/roles` asks `role_guide` with the built-in role as its own base, so a kept project role's
+built-in role; `rules.generate`, `rules.rule_role`/`reviews` and `guide.role_guide` take `base`, which
+`rules.for_member` reads from the membership for the three callers that render a member's rules (the
+resume, the briefing view and the rules route, rules.md 4c5601f9), and the guide's layers take it from
+the row (`briefing_layers`). `guide.of` keeps the parameter but has no caller in the hub's code.
+`GET …/roles` asks `role_guide` with the built-in role as its own base, so a kept project role's
 guide never stands in a built-in role's row. `project_roles.parse` takes the names the project already has
 (`kept`), so a `PUT` keeps the stored entry and refuses a new one as `reserved`. `uses` counts only the
 memberships whose `role_base` is not the name, and for a name that is a built-in role it stops there: every

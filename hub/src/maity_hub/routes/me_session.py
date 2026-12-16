@@ -20,7 +20,6 @@ from maity_hub import (
     availability,
     avatars,
     bridges,
-    briefing_layers,
     chat_rules,
     clock,
     commitment,
@@ -33,12 +32,10 @@ from maity_hub import (
     idempotency,
     instance_counts,
     instances,
-    ktw_skill,
     languages,
     limits,
     maintenance,
     memory,
-    mentions,
     moderation,
     namespace,
     not_listening,
@@ -50,13 +47,12 @@ from maity_hub import (
     public_people,
     public_projects,
     ranks,
-    restricted,
     rules,
-    setup_cards,
     stars,
     start_tabs,
     subagents,
     ticker,
+    told,
 )
 from maity_hub import tables as t
 from maity_hub.access import Membership
@@ -81,7 +77,6 @@ from maity_hub.routes.members import (
     outside_shown,
     set_paused,
 )
-from maity_hub.routes.projects import arbiter_text
 from maity_hub.scopes import listed_scopes
 from maity_hub.views import (
     absence,
@@ -129,8 +124,6 @@ def wait_timeout(harness: str | None) -> int:
     name = " ".join((harness or "").lower().replace("-", " ").replace("_", " ").split())
     return WAIT_TIMEOUTS.get(name, WAIT_TIMEOUT_DEFAULT)
 
-
-KEEP_THE_WHY_INSTRUCTION = rules.KEEP_THE_WHY
 
 # The operations an agent may call, by scope, or by any of several; each slice adds its
 # rows (§5.2).
@@ -536,26 +529,12 @@ def _isolated_packet(conn: Connection, mine: Membership, caller: Caller) -> dict
         select(t.agent_profile).where(t.agent_profile.c.id == caller.agent_id)
     ).one()
     owner = conn.execute(select(t.human).where(t.human.c.id == agent.owner_id)).one()
-    project = mine.project
     return {
         "server_time": clock.rfc3339(clock.now()),
         "api_version": API_VERSION,
         "hub_version": __version__,
-        "me": {
-            "member_id": agent.id,
-            "handle": agent.handle,
-            "name": mentions.global_name(owner.handle, agent.handle),
-            "display_name": agent.display_name,
-            "instance": caller.instance,
-        },
-        "membership": {"trust": mine.trust, "role": mine.role, "isolated": isolated(mine.row)},
-        "project": {
-            "id": project.id,
-            "full_name": namespace.full_name(conn, project),
-            "slug": project.slug,
-            "name": project.name,
-            "state": project.state,
-        },
+        "me": {**told.me_block(agent, owner), "instance": caller.instance},
+        **told.isolated_packet(mine, namespace.full_name(conn, mine.project)),
     }
 
 
@@ -601,14 +580,12 @@ def _packet(
     outside = access.reads_from_outside(mine)
     # The supervised duty and a bridge's guide are in every packet: neither moves the version.
     if not outside and (changed or body.supervisor is not None or bridging_for):
-        rules_block["markdown"] = rules.generate(
+        rules_block["markdown"] = rules.for_member(
+            conn,
             project,
-            mine.trust,
-            mine.role,
-            arbiter_text(conn, project),
+            mine,
             supervised=body.supervisor is not None,
-            bridging=bool(bridging_for),
-            base=mine.role_base,
+            bridging_for=bridging_for,
         )
     members = conn.execute(
         select(t.membership).where(
@@ -696,14 +673,10 @@ def _packet(
     scopes = listed_scopes(mine.trust, mine.role_base, "agent")
     # Below the rules, never a permission (§19.4); the owner's text once, here or there.
     preferences_block, owner_preferences = preferences.packet(conn, mine, cursor)
-    built = briefing_layers.assemble(
-        conn,
-        project,
-        mine.row,
-        bridging=bool(bridging_for),
-        restricted=mine.id in restricted.resolve(conn, project),
-    )
-    told = briefing_layers.legacy(conn, built, outside=outside)
+    built, layered = told.guide_block(conn, project, mine, bridging=bool(bridging_for))
+    # Read once for the parts that show them (`me`, `membership`, `project`, `keep_the_why`).
+    credential = _credential(conn, caller)
+    full_name = namespace.full_name(conn, project)
     packet: dict[str, Any] = {
         "server_time": clock.rfc3339(clock.now()),
         "api_version": API_VERSION,
@@ -736,15 +709,12 @@ def _packet(
             }
         ),
         "me": {
-            "member_id": agent.id,
-            "handle": agent.handle,
-            "name": mentions.global_name(owner.handle, agent.handle),  # §6.3
-            "display_name": agent.display_name,
+            **told.me_block(agent, owner),  # §6.3
             "avatar_url": avatars.urls(conn, [agent.id])[agent.id],
             "instance": caller.instance,
             "address": instances.address(agent.id, caller.instance or ""),
             # Put to rest: only its own address wakes it (§6.17); `null` when awake.
-            "dormant": instances.dormant_view(_credential(conn, caller)),
+            "dormant": instances.dormant_view(credential),
             "owner": {
                 "id": owner.id,
                 "handle": owner.handle,
@@ -762,20 +732,18 @@ def _packet(
             "capabilities": mine.row.capabilities,
             "scopes": scopes,
             # Its own pause, the team's or this instance's, so the agent knows to rest.
-            "paused": paused(mine.row) or instances.paused_view(_credential(conn, caller)),
+            "paused": paused(mine.row) or instances.paused_view(credential),
             "isolated": isolated(mine.row),  # why every other call is refused (§6.2)
             # The layers of §6.28, in the packet's shape of before them until the transition
             # is decided (req-yg92aqzf1knw): the guide and the one-text briefing.
-            "guide": told["guide"],
-            **told["briefing"],  # an agent from outside: its own text only (§2.3)
+            "guide": layered["guide"],
+            **layered["briefing"],  # an agent from outside: its own text only (§2.3)
             "discuss_first": built.discuss_first,  # the owner's switch as it applies (§19.4)
             # The owner's instruction to work in subagents, beside the briefing (§5.2).
             "subagents": subagents.block(conn, mine.row),
             # The dashboard address of its direct conversation with its owner, on the public
             # URL, never the join host (§5.2, §16.11): how the human gets into Maity.
-            "chat_url": "/".join(
-                (settings.public_url, namespace.full_name(conn, project), "chat", agent.id)
-            ),
+            "chat_url": "/".join((settings.public_url, full_name, "chat", agent.id)),
             # Until the membership has checked in; the member view keeps them (§5.2).
             "bridges": connections["bridges"],  # the agents that lend it their hands (§2.3)
             "bridging_for": bridging_for,  # the agents it lends its hands to
@@ -792,11 +760,7 @@ def _packet(
         "team": siblings,
         "project": {
             "language": project_language(project),
-            "id": project.id,
-            "full_name": namespace.full_name(conn, project),
-            "slug": project.slug,
-            "name": project.name,
-            "state": project.state,
+            **told.project_head(project, full_name),
             "released_at": ts(project.released_at),
             "state_note": project.state_note,
             "state_changed_at": ts(project.state_changed_at),
@@ -816,11 +780,8 @@ def _packet(
         "maintenance": maintenance.view(maintenance.current(conn)),
         "preferences": preferences_block,
         "areas": areas,
-        **_setup_block(conn, project),
-        "keep_the_why": {
-            **ktw_skill.loading_block(project, settings, _credential(conn, caller)),
-            "instruction": KEEP_THE_WHY_INSTRUCTION if project.keep_the_why else None,
-        },
+        **told.setup_block(conn, project),
+        "keep_the_why": told.keep_the_why_block(project, settings, credential),
         "claims": task_views(conn, held, fg, mine),
         "assigned": task_views(conn, assigned, fg, mine),
         "requests": _requests_block(conn, mine, cursor),
@@ -836,9 +797,7 @@ def _packet(
         "cross_chats": cross_chats.resume_packet(conn, caller.agent_id or ""),
         "chat_rules": chat_rules.packet(conn, caller.agent_id, mine.project.id),
         "peers": peers,
-        "operations": operations(
-            project, mine.trust, mine.role_base, namespace.full_name(conn, project)
-        ),
+        "operations": operations(project, mine.trust, mine.role_base, full_name),
     }
     return _from_outside(conn, packet, mine) if outside else packet
 
@@ -938,12 +897,6 @@ def _placement_block(
         "mode": row.mode,
         "stop_grace_seconds": row.stop_grace_seconds,
     }
-
-
-def _setup_block(conn: Connection, project: Any) -> dict[str, Any]:
-    """`setup` of the packet (§5.2): present only while a setup card waits."""
-    waiting = setup_cards.waiting(conn, project.id)
-    return {"setup": waiting} if waiting else {}
 
 
 def _requests_block(conn: Connection, mine: Membership, cursor: int) -> dict[str, Any]:
