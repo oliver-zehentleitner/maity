@@ -18,7 +18,7 @@ from typing import Any
 
 from sqlalchemy import ColumnElement, Connection, Engine, and_, insert, or_, select, update
 
-from maity_hub import agent_owners, availability, clock, instances, proposals, worker_runs
+from maity_hub import agent_owners, availability, clock, errors, instances, proposals, worker_runs
 from maity_hub import tables as t
 from maity_hub.access import Membership
 from maity_hub.auth.caller import Caller
@@ -120,9 +120,7 @@ def _creator(conn: Connection, card_id: str) -> list[str]:
 
 
 def humans_only() -> ApiError:
-    return ApiError(
-        403, "forbidden", "a card a human holds is never taken over", {"reason": "humans_only"}
-    )
+    return errors.humans_only("a card a human holds is never taken over")
 
 
 def refuse_human_holder(conn: Connection, card: Any) -> None:

@@ -200,6 +200,7 @@ def test_one_principal_s_handle_is_its_stored_handle(migrated: Engine, world: Wo
         for principal in _everyone(world):
             stored = world.handles[principal]
             assert handles.of(conn, principal) == stored, principal
+            assert handles.named(conn, principal) == (stored or principal), principal
             assert handles.of_member(conn, rows[world.members[principal]]) == stored, principal
             if principal.startswith("agt-"):
                 assert handles.of_agent(conn, principal) == stored
@@ -218,6 +219,9 @@ def test_an_unknown_id_has_no_handle_and_the_required_form_raises(migrated: Engi
     with migrated.connect() as conn:
         assert handles.of(conn, "hum-nobody") is None
         assert handles.of(conn, "agt-nobody") is None
+        # A text a human reads falls back to the member id rather than failing.
+        assert handles.named(conn, "hum-nobody") == "hum-nobody"
+        assert handles.named(conn, "agt-nobody") == "agt-nobody"
         assert handles.of_human(conn, "hum-nobody") is None
         assert handles.of_agent(conn, "agt-nobody") is None
         nobody = SimpleNamespace(agent_id=None, human_id="hum-nobody")

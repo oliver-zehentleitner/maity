@@ -6,9 +6,9 @@ from __future__ import annotations
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse, Response
 
-from maity_hub import contract_text, errors, forge, http_cache
+from maity_hub import contract_text, forge, forge_reads, http_cache
 from maity_hub.access import Membership, membership
-from maity_hub.deps import AnyCaller, engine_of, reader_of
+from maity_hub.deps import AnyCaller, engine_of
 from maity_hub.errors import ApiError, invalid, rate_limited
 from maity_hub.namespace import ProjectRoute
 from maity_hub.routes.tasks import project_card
@@ -47,19 +47,13 @@ def read_contract(slug: str, card_id: str, request: Request, caller: AnyCaller) 
         raise _nothing("contract.section", "unset", "the card names no section")
     project = mine.project
     spend = contract_text.spent_once(_spender(mine))  # one per request, from the choice on
-    fg = reader_of(request).for_project(project.id, spend=spend)
-    if not fg.configured_for(project.repository_url):
-        reason = forge.unread_reason(fg, project.repository_url, github_only=True)
-        raise errors.forge_refusal_for(caller, mine, reason)
+    fg = forge_reads.reader(request, caller, mine, github_only=True, spend=spend)
     # Only the project's own repository (§6.13): the card names a path in it, never another.
     repository = forge.repository_of(project.repository_url)
     branch = project.repository_default_branch or "main"
     try:
-        shown = contract_text.read(fg, repository, branch, path, section, spend)
-    except forge.NotCoveredError as error:
-        raise errors.forge_refusal_for(caller, mine, error.reason) from None
-    except forge.ForgeUnavailableError as error:
-        raise errors.probe_unavailable(error.retry_at) from None
+        with forge_reads.answering(caller, mine):
+            shown = contract_text.read(fg, repository, branch, path, section, spend)
     except contract_text.ContractTextError as error:
         if error.reason in ("too_large", "not_text"):
             raise invalid({error.field: error.reason}) from None
@@ -78,18 +72,12 @@ def read_whole_contract(slug: str, request: Request, caller: AnyCaller) -> Respo
     project = mine.project
     path = (project.settings or {}).get("contract_path") or contract_text.DEFAULT_PATH
     spend = contract_text.spent_once(_spender(mine))  # one per request, from the choice on
-    fg = reader_of(request).for_project(project.id, spend=spend)
-    if not fg.configured_for(project.repository_url):
-        reason = forge.unread_reason(fg, project.repository_url, github_only=True)
-        raise errors.forge_refusal_for(caller, mine, reason)
+    fg = forge_reads.reader(request, caller, mine, github_only=True, spend=spend)
     repository = forge.repository_of(project.repository_url)
     branch = project.repository_default_branch or "main"
     try:
-        shown = dict(contract_text.read_whole(fg, repository, branch, path, spend))
-    except forge.NotCoveredError as error:
-        raise errors.forge_refusal_for(caller, mine, error.reason) from None
-    except forge.ForgeUnavailableError as error:
-        raise errors.probe_unavailable(error.retry_at) from None
+        with forge_reads.answering(caller, mine):
+            shown = dict(contract_text.read_whole(fg, repository, branch, path, spend))
     except contract_text.ContractTextError as error:
         if error.reason == "not_found_on_forge":
             raise _nothing(error.field, error.reason, "the contract file is not there") from None

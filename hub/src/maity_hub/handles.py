@@ -163,6 +163,12 @@ def of(conn: Connection, principal_id: str) -> str | None:
     return of_human(conn, principal_id)
 
 
+def named(conn: Connection, principal_id: str) -> str:
+    """How a text a human reads names a member (`rules.NAMING`): its handle, the member id
+    only when it has none."""
+    return of(conn, principal_id) or principal_id
+
+
 def of_member(conn: Connection, row: Any) -> str | None:
     """The handle of a row that carries a membership's `agent_id` and `human_id`."""
     if row.agent_id is not None:
