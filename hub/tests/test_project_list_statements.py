@@ -27,7 +27,7 @@ from typing import Any
 import pytest
 from sqlalchemy import Engine, insert, select, update
 
-from maity_hub import allowed_projects, chunks, clock, handles, limits, namespace
+from maity_hub import allowed_projects, attachments, chunks, clock, handles, limits, namespace
 from maity_hub import tables as t
 from maity_hub.ids import new_id
 from tests import factory, flow
@@ -415,7 +415,14 @@ def test_a_long_owner_history_is_read_in_chunks_with_the_same_names(
     assert in_twos.json() == by_default.json()
 
 
-def _attachment(engine: Engine, project_id: str, size: int, deleted: bool = False) -> None:
+def _attachment(
+    engine: Engine,
+    project_id: str,
+    size: int,
+    deleted: bool = False,
+    kind: str = "file",
+    sent: bool = False,
+) -> None:
     with engine.connect() as conn:
         member = conn.execute(
             select(t.membership.c.id).where(
@@ -428,15 +435,54 @@ def _attachment(engine: Engine, project_id: str, size: int, deleted: bool = Fals
                 id=new_id("attachment"),
                 project_id=project_id,
                 uploaded_by=member,
-                name="a.txt",
+                name="a.png" if kind == "image" else "a.txt",
                 size=size,
-                type="text/plain",
-                kind="file",
+                type="image/png" if kind == "image" else "text/plain",
+                kind=kind,
                 sha256="0" * 64,
+                width=1 if kind == "image" else None,
+                height=1 if kind == "image" else None,
                 uploaded_at=clock.now(),
+                message_seq=1 if sent else None,  # None: pending, no message names it
                 deleted_at=clock.now() if deleted else None,
             )
         )
+
+
+def test_the_bytes_of_many_projects_are_each_project_s_own_total(
+    owner: flow.Human, migrated: Engine
+) -> None:
+    """`attachments.used_by` answers, for every project, what `attachments.used` answers for
+    it alone, and the project's own read shows it: images and files, pending and sent ones,
+    sizes past 4 GiB, deleted ones left out, a project without any at 0; in chunks too."""
+    ids = [project_of(migrated)]
+    for _ in range(3):
+        ids.append(_new_project(migrated))
+        factory.membership(migrated, ids[-1], "owner", human_id=owner.id)
+    big = 5 * 1024**3  # past a 32-bit integer
+    _attachment(migrated, ids[0], 100)
+    _attachment(migrated, ids[0], 2048, kind="image", sent=True)
+    _attachment(migrated, ids[0], big, sent=True)
+    _attachment(migrated, ids[0], 7, deleted=True)
+    _attachment(migrated, ids[1], big, kind="image")
+    _attachment(migrated, ids[1], big, deleted=True, sent=True)
+    _attachment(migrated, ids[2], 3, deleted=True)  # only deleted ones: 0
+    with migrated.connect() as conn:
+        each = {p: attachments.used(conn, p) for p in ids}
+        assert each == {ids[0]: 100 + 2048 + big, ids[1]: big, ids[2]: 0, ids[3]: 0}
+        assert attachments.used_by(conn, ids) == each
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(chunks, "CHUNK", 1)
+        with migrated.connect() as conn:
+            assert attachments.used_by(conn, ids) == each
+    listed = {p["id"]: p["attachments"]["used"] for p in _listed(owner)}
+    assert listed == each
+    for project_id in ids:
+        with migrated.connect() as conn:
+            name = namespace.name_of(conn, project_id)
+        single = owner.get(f"/projects/{name}")
+        assert single.status_code == 200, single.text
+        assert single.json()["attachments"]["used"] == each[project_id]
 
 
 def test_many_projects_read_their_memberships_and_figures_in_chunks_alike(
