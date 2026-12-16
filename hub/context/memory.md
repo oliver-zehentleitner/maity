@@ -271,10 +271,15 @@ order (`enabled` after the loading keys, `instruction` last) by projecting the s
 packet reads the credential and the project's full name once and hands them to the builders.
 
 A known difference stays as it is: an agent with trust `outside` gets no `setup`, no
-`keep_the_why` and no rules text in its resume (`_from_outside`), while the briefing view shows
-them to an owner or admin who reads it. The view is read by those humans, not by the outside agent,
-so it does not hand the agent anything. Whether the view should match the resume exactly here is
-an open question for the owner.
+`keep_the_why` and no rules text in its resume (`me_session._from_outside`), while the full
+briefing view of that agent carries `rules` and `keep_the_why`, and `setup` while a setup card
+waits (`told.setup_block`). `read_briefing` lets in the agent's owner and a project member who
+holds `members:admin`; `briefing_view._view` then answers an owner who is no member of the
+project (`reader is None`) with the limited view only (`generated_at`, `me` and the limited
+`membership` block, none of those parts), and only a reader with a project membership (the
+owner as a member, or a member with `members:admin`) gets the full view with them. The view is
+read by those humans, not by the outside agent, so it hands the agent nothing. Whether the full
+view should match the resume exactly here is an open question for the owner.
 
 **Reason:** the same parts were written twice and had begun to drift in wording only. One builder per
 part keeps the two equal where the contract says they are equal, and a test holds them equal for
