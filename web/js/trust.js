@@ -299,10 +299,11 @@ window.Maity = window.Maity || {};
 
   // The trusts a form offers (tsk-kgph82yystd8), each form's list in its own order, which its
   // default follows. Only an owner grants trust owner or admin (§2.3 "The owner's rights",
-  // `owner_only`): an invitation, a human's, offers member, guest, admin and owner from an owner
-  // (docs/api.md §3.4); owner is `invalid` for an agent (§3.1, `humans_only`), so an agent is
-  // offered admin, member and guest, or in the join's order (o.adminLast) member, guest and admin,
-  // starting on member. Anyone else is offered member and guest. o.member: a member's join for
+  // `owner_only`): an invitation, a human's, offers from an owner every trust in TRUSTS' order,
+  // owner, admin, member and guest (docs/api.md §3.4; js/invite.js chooses member); owner is
+  // `invalid` for an agent (§3.1, `humans_only`), so an agent is offered admin, member and guest,
+  // or in the join's order (o.adminLast) member, guest and admin, starting on member. Anyone
+  // else is offered member and guest. o.member: a member's join for
   // their own agent (§3.1), member and guest; o.outside: an outsider's join, `outside` alone.
   // o.edit with o.current (the member a form changes): an owner edited by a non-owner is offered
   // owner alone, as a non-owner never lowers it. o.current's own trust stays offered, last.
@@ -320,10 +321,12 @@ window.Maity = window.Maity || {};
   // The built-in roles a form offers for `trust` (before the project's own roles): proxy only
   // with trust admin and from an owner (§2.3, §3.1 `proxy_needs_admin`, §3.4), or where the
   // member a form changes (o.current) is a proxy already; o.member: a member's join for their own
-  // agent, the roles such a join may give (MEMBER_ROLES). The steward follows `offered`.
+  // agent, the roles such a join may give (MEMBER_ROLES). The steward follows `offered`, which
+  // answers the list it is given where it removes nothing: MEMBER_ROLES goes in as a copy, so a
+  // caller never holds the constant itself.
   function offeredRoles(ctx, trust, o) {
     const opts = o || {};
-    if (opts.member) return offered(ctx, MEMBER_ROLES);
+    if (opts.member) return offered(ctx, MEMBER_ROLES.slice());
     const proxyOk = trust === "admin" && (!!ctx.isOwner || (!!opts.current && opts.current.role === "proxy"));
     return offered(ctx, ROLES.filter((r) => r !== "proxy" || proxyOk));
   }

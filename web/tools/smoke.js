@@ -2541,7 +2541,8 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       if (!box) return null;
       const kids = box.childNodes;
       if (!card) return kids.map(mbPart).join(",");
-      return (mbCardHead(kids) ? [] : ["?card-head"]).concat(kids.slice(mbCardHead(kids) ? 2 : 0).map(mbPart)).join(",");
+      const headed = mbCardHead(kids);
+      return (headed ? [] : ["?card-head"]).concat(kids.slice(headed ? 2 : 0).map(mbPart)).join(",");
     };
     const mbRow = (id) => { const tr = main.querySelectorAll("tr.member-manage").find((r) => r.id === "member-manage-" + id); return tr ? tr.childNodes[0] : null; };
     const mbHere = (id) => {
