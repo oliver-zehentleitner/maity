@@ -145,6 +145,27 @@ def project_storage(conn: Connection, hub: Settings, project_id: str) -> int | N
     return cap_of(row.value)
 
 
+def project_storages(
+    conn: Connection, hub: Settings, project_ids: list[str]
+) -> dict[str, int | None]:
+    """`project_storage` for several projects, by project id: their overrides in one read,
+    and the instance's value once, only when a project has none."""
+    from maity_hub import ceilings
+
+    rows = ceilings.project_overrides(conn, project_ids, PROJECT_STORAGE)
+    instance: list[int | None] = []
+    found: dict[str, int | None] = {}
+    for project_id in project_ids:
+        row = rows.get(project_id)
+        if row is not None:
+            found[project_id] = cap_of(row.value)
+            continue
+        if not instance:
+            instance.append(of(conn, hub, PROJECT_STORAGE))
+        found[project_id] = instance[0]
+    return found
+
+
 def _refusal(code: str, message: str) -> Callable[[int, int, str], ApiError]:
     def refusal(limit: int, count: int, source: str = "instance") -> ApiError:
         return ApiError(409, code, message, {"limit": limit, "count": count, "source": source})

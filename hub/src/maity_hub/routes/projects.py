@@ -60,6 +60,7 @@ from maity_hub.access import Membership, member_row, membership
 from maity_hub.auth import second_factor
 from maity_hub.auth.caller import Caller
 from maity_hub.auth.caller import attachments as live_attachments
+from maity_hub.chunks import chunks
 from maity_hub.deps import AnyCaller, HumanCaller, engine_of, reader_of, settings_of
 from maity_hub.errors import ApiError, forbidden, humans_only, invalid
 from maity_hub.events import Actor, emit, lock_project, newest_seq
@@ -917,10 +918,17 @@ def _stored(
         mine = _reader(conn, project, request)
     if mine is None or not mine.may("project:admin"):
         return None
-    return {
-        "used": attachments.used(conn, project.id),
-        "quota": limits.project_storage(conn, settings_of(request), project.id),
-    }
+    return _storage(conn, request, [project.id])[project.id]
+
+
+def _storage(
+    conn: Connection, request: Request, project_ids: list[str]
+) -> dict[str, dict[str, int | None]]:
+    """The storage figures of `_stored` for several projects, by project id: the bytes in one
+    grouped read and the limits in one, for a list as for one project."""
+    used = attachments.used_by(conn, project_ids)
+    quotas = limits.project_storages(conn, settings_of(request), project_ids)
+    return {p: {"used": used[p], "quota": quotas[p]} for p in project_ids}
 
 
 def _view(
@@ -1000,6 +1008,7 @@ def list_projects(request: Request, caller: AnyCaller) -> JSONResponse:
         agent = caller.kind == "agent"
         outside_in: set[str] = set()
         isolated_in: set[str] = set()
+        attached_rows: list[Any] = []
         if agent:
             # Every project the instance is attached to, an isolated one included (§6.1,
             # §6.17); never a project its profile is in without this instance.
@@ -1021,6 +1030,10 @@ def list_projects(request: Request, caller: AnyCaller) -> JSONResponse:
         shown = images.views(conn, [r.id for r in full])
         aliases = namespace.aliases_by(conn, [r.id for r in full])
         confirmed = confirmed_by_of(conn, full)
+        # The caller's memberships and the storage figures for every row at once (§8.7).
+        mine = _memberships(conn, caller, full, attached_rows)
+        admin_of = [r.id for r in full if (m := mine.get(r.id)) and m.may("project:admin")]
+        stored = _storage(conn, request, admin_of) if admin_of else {}
         items = []
         for r in rows:
             if r.id in isolated_in:
@@ -1050,12 +1063,45 @@ def list_projects(request: Request, caller: AnyCaller) -> JSONResponse:
                     shown[r.id],
                     _export(conn, r, request),
                     aliases[r.id],
-                    _stored(conn, r, request),
+                    stored.get(r.id),
                     confirmed[r.id],
                 ),
+                mine.get(r.id),
             )
             items.append({**view, "isolated": False} if agent else view)
         return JSONResponse({"items": items, "next_cursor": None})
+
+
+def _memberships(
+    conn: Connection, caller: Any, projects: list[Any], attached: list[Any]
+) -> dict[str, Membership]:
+    """The caller's membership in each listed project, by project id, read once for the whole
+    list (persistence.md 5ee62252): a human's active one, an agent instance's attached one
+    (`attached`, the live attachments the list was read from) while it is active. Each is built
+    by `access.of_row`, as `access.membership` builds it for a single read, a proxy's go
+    included. A project without one, an attached membership no longer active among them, is
+    not in the answer: its view is a reader's without a membership, as `_reader` answered."""
+    if not projects or caller.kind not in ("human", "agent"):
+        return {}
+    by_id = {p.id: p for p in projects}
+    m = t.membership.c
+    if caller.kind == "agent":
+        keys = [a.membership_id for a in attached if a.project_id in by_id]
+        column = m.id
+    else:
+        keys, column = list(by_id), m.project_id
+    windows = access.bridge_windows(conn, caller)
+    found: dict[str, Membership] = {}
+    for part in chunks(keys):
+        query = select(t.membership).where(column.in_(part), m.active.is_(True))
+        if caller.kind == "human":
+            query = query.where(m.human_id == caller.human_id)
+        for row in conn.execute(query.order_by(m.id)):
+            if row.project_id in by_id and row.project_id not in found:
+                found[row.project_id] = access.of_row(
+                    conn, caller, by_id[row.project_id], row, windows
+                )
+    return found
 
 
 def _creation_owner(

@@ -112,6 +112,33 @@ def count_ok(engine: Engine, call: Any, async_engines: bool = True) -> int:
     return seen
 
 
+def counts_for(
+    engine: Engine,
+    call: Callable[[], Any],
+    grow: Callable[[int], None],
+    sizes: tuple[int, ...] = (1, 5),
+    have: int = 0,
+    async_engines: bool = False,
+) -> tuple[int, ...]:
+    """The statements `call` sends with each of `sizes` rows, as `count_answer` counts them:
+    `grow(n)` adds `n` rows, from the `have` the test starts with to each size in turn. One
+    call before the first count, so a one-time write of a first read (a presence, a baseline)
+    is not taken for row cost; each counted call must answer 200. Without `async_engines` the
+    sign-in's statements on the app's async engine are not counted (`list_rows`, which
+    measures 3 against 30 rows the same way)."""
+    first = call()
+    assert getattr(first, "status_code", 200) == 200, first.text
+    found: list[int] = []
+    for size in sizes:
+        assert size >= have, f"the sizes grow: {sizes}, {have} rows there"
+        grow(size - have)
+        have = size
+        seen, answer = count_answer(engine, call, async_engines)
+        assert getattr(answer, "status_code", 200) == 200, answer.text
+        found.append(seen)
+    return tuple(found)
+
+
 def count_executions(engine: Engine, call: Any) -> int:
     """Like `count_statements`, but a list of parameters (`executemany`) counts once per row,
     as sqlite3 and psycopg run it: one INSERT with many VALUES rows counts once. A driver that

@@ -402,7 +402,11 @@ instance comes to be: `POST …/joins` (a first join, a `new_instance` and a `re
 creation of a placement and every approval of a proposed one, the `go` on its consent request and the runner owner's acting on
 it by right alike (`403` as well, so nobody approves what cannot start), the pickup
 (`409 pickup_not_allowed`, `why: project_not_allowed`, a rejoin included) and the exchange (`not_found`, as for any join that no
-longer holds). `GET /agents?allowed_in=` filters with the same function, by the name as written when the project does not exist yet.
+longer holds). `GET /agents?allowed_in=` filters with the same rule, by the name as written when the project does not exist yet:
+`allowed_projects.admits_names` compares every profile's list with the project's names, the name resolved and the names read
+once for the whole list and only when a list needs them (tsk-m49x61yesmb6), as `admits` reads them for one list. `names_of`
+reads the handles of every owner the project's names go back to, its own and those of its aliases, in one read of the aliases
+and one of the current handles per kind of owner, however many aliases it has.
 Nothing ends a membership: the list is read only where something new would start.
 The column is added nullable without a backfill: null means "any project", so existing profiles and memberships keep working.
 

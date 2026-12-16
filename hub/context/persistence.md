@@ -1811,9 +1811,12 @@ would redo committed DDL (see "On MariaDB a migration run commits per step").
 **Evidence:** confirmed
 **Verification:** corroborated
 **Source:** the project lead's decision on #1548 (tsk-6srccd2r1h62); a PostgreSQL READ COMMITTED
-probe in its review; `hub/tests/test_project_read_statements.py`
+probe in its review; `hub/tests/test_project_read_statements.py`. The list `GET /projects` under
+the same rule: card tsk-m49x61yesmb6 (PR A of the split the lead approved, 2026-12-16);
+`hub/tests/test_project_list_statements.py`
 **Revisit when:** a field of the project view is to follow a membership change that commits while
-the view is built, or the read moves to a transaction that locks the membership
+the view is built, or the read moves to a transaction that locks the membership; for the list, when
+`restricted.served` is read for several projects at once (today once per project with the setting)
 
 `GET /projects/{owner}/{slug}` reads the caller's membership once, for the `project:read` check, and
 the view (`routes/projects._view`) makes its role checks on that same membership: `project:admin`
@@ -1829,6 +1832,25 @@ is no admin, so a change of the set that commits during the request can still ch
 the answer. A route that builds the view without the membership (create, patch, the repository
 confirm, a transfer that moves in the call, the idempotent replay) has `_view` read it once, and
 both fields use that read, a missing membership included.
+
+`GET /projects` follows the same rule for every entry. It used to resolve each listed project by
+its name again and read the caller's membership twice per entry (`_reader`, for the storage
+figures and for the restricted setting): 8 statements an entry for a human, 10 for an agent
+instance. Now `routes/projects._memberships` reads the caller's memberships of all listed
+projects in one statement, after the list itself: a human's active ones, an agent instance's
+attached ones while active. Each `Membership` is built by `access.of_row`, the same function
+`access.membership` ends in, so a proxy gets its go (`ProxyGo`) and a bridge its windows exactly
+as on a single read; the bridge's windows are read once for the list. The storage figures of the
+entries the caller administers are read once too (`_storage`: `attachments.used_by`,
+`limits.project_storages`). An attached membership no longer active stays listed, as before,
+with no membership: no storage figures, `included: false`. Under READ COMMITTED the role checks
+of an entry now follow the membership as this one read saw it, as on the single read: a
+demotion, a removal or a rename committing while the list is built used to be seen by the later
+per-entry reads (a renamed project then had no membership for that answer), and is now seen by
+the next request. Whether the caller is in a project's restricted set is still read live, per
+project with the setting. Measured on SQLite for 1 and 5 entries: 16 and 60 statements for an
+owner, 13 and 45 for a member, 16 and 56 for an agent instance before; 9, 6 and 7 after, the
+same for both.
 
 **Reason:** one read instead of three is 8 of a project read's 25 statements (25 → 17 on
 PostgreSQL). The role checks then match one moment of the caller's standing: the old reads could

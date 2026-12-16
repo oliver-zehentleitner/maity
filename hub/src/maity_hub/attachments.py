@@ -23,6 +23,7 @@ from sqlalchemy.exc import NoResultFound
 from maity_hub import attachment_store, clock, events, image_tools, worker_runs
 from maity_hub import tables as t
 from maity_hub.access import Membership
+from maity_hub.chunks import chunks
 from maity_hub.config import Settings
 from maity_hub.errors import ApiError, invalid, rate_limited, require_open
 from maity_hub.ratelimit import Limiter, Mark
@@ -142,6 +143,22 @@ def used(conn: Connection, project_id: str | None = None) -> int:
     if project_id is not None:
         query = query.where(t.attachment.c.project_id == project_id)
     return int(conn.execute(query).scalar() or 0)
+
+
+def used_by(conn: Connection, project_ids: Sequence[str]) -> dict[str, int]:
+    """`used` for several projects, by project id: one grouped statement for every
+    `chunks.CHUNK` ids, none for none; a project with no attachment counts 0."""
+    found = dict.fromkeys(project_ids, 0)
+    a = t.attachment.c
+    for part in chunks(project_ids):
+        rows = conn.execute(
+            select(a.project_id, func.coalesce(func.sum(a.size), 0))
+            .where(a.deleted_at.is_(None), a.project_id.in_(part))
+            .group_by(a.project_id)
+        )
+        for project_id, size in rows:
+            found[project_id] = int(size or 0)
+    return found
 
 
 def pending_of(conn: Connection, membership_id: int) -> tuple[int, int]:

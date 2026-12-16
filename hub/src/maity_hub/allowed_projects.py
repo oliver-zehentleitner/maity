@@ -38,34 +38,45 @@ def parse(raw: Any) -> list[str] | None:
     return list(raw)
 
 
-def _handles_of(conn: Connection, human_id: str | None, org_id: str | None) -> set[str]:
-    """The handles a namespace owner answers to: a human's or an organisation's current one
-    and their aliases (§6.24)."""
+def _owner(human_id: str | None, org_id: str | None) -> tuple[str, bool]:
+    """A namespace owner as a project or an alias row names it: its id, and whether a human."""
     owner_id = human_id if human_id is not None else org_id
     assert owner_id is not None
-    table, key = (t.human, t.human.c.id) if human_id is not None else (t.org, t.org.c.id)
-    found = set(handles.aliases(conn, [owner_id])[owner_id])
-    current = conn.execute(select(table.c.handle).where(key == owner_id)).scalar()
-    if current is not None:
-        found.add(str(current))
+    return owner_id, human_id is not None
+
+
+def _handles_of(conn: Connection, owners: set[tuple[str, bool]]) -> dict[str, set[str]]:
+    """The handles each namespace owner answers to, by id: a human's or an organisation's
+    current one and their aliases (§6.24). One read of the aliases of all of them, and one of
+    the current handles per kind of owner among them."""
+    found = {i: set(names) for i, names in handles.aliases(conn, [i for i, _ in owners]).items()}
+    for table, human in ((t.human, True), (t.org, False)):
+        ids = [i for i, is_human in owners if is_human == human]
+        if not ids:
+            continue
+        for owner_id, current in conn.execute(
+            select(table.c.id, table.c.handle).where(table.c.id.in_(ids))
+        ):
+            if current is not None:
+                found[owner_id].add(str(current))
     return found
 
 
 def names_of(conn: Connection, project: Any) -> set[str]:
     """Every full name the project answers to: its own slug under its owner's handles, and
-    each earlier name under the owner it had then, a transfer included (§6.24, §6.25)."""
-    found = {
-        f"{h}/{project.slug}"
-        for h in _handles_of(conn, project.owner_human_id, project.owner_org_id)
-    }
+    each earlier name under the owner it had then, a transfer included (§6.24, §6.25). The
+    handles of every owner these names go back to are read at once, however many aliases."""
     aliases = conn.execute(
         select(
             t.project_alias.c.slug, t.project_alias.c.owner_human_id, t.project_alias.c.owner_org_id
         ).where(t.project_alias.c.project_id == project.id)
     ).all()
-    for alias in aliases:
-        for handle in _handles_of(conn, alias.owner_human_id, alias.owner_org_id):
-            found.add(f"{handle}/{alias.slug}")
+    own = _owner(project.owner_human_id, project.owner_org_id)
+    earlier = [(alias.slug, _owner(alias.owner_human_id, alias.owner_org_id)) for alias in aliases]
+    handles_of = _handles_of(conn, {own} | {owner for _, owner in earlier})
+    found = {f"{h}/{project.slug}" for h in handles_of[own[0]]}
+    for slug, (owner_id, _) in earlier:
+        found.update(f"{h}/{slug}" for h in handles_of[owner_id])
     return found
 
 
@@ -76,13 +87,30 @@ def admits(conn: Connection, allowed: list[str] | None, project: Any) -> bool:
     return bool(set(allowed) & names_of(conn, project)) if allowed else False
 
 
-def admits_name(conn: Connection, allowed: list[str] | None, full_name: str) -> bool:
-    """`admits` for a name the caller asks about, a project that may not exist yet: by its
-    names when it does, else by the name as written (`GET /agents?allowed_in=`)."""
-    if allowed is None:
-        return True
-    project = namespace.resolve(conn, full_name)
-    return admits(conn, allowed, project) if project is not None else full_name in allowed
+def admits_names(conn: Connection, lists: list[list[str] | None], full_name: str) -> list[bool]:
+    """`admits` of each of several profiles' lists, in their order, for a name the caller asks
+    about, a project that may not exist yet: by its names when it does, else by the name as
+    written (`GET /agents?allowed_in=`). The name is resolved, and the project's names read,
+    once for all the lists, and only when one needs them (a null list admits any project)."""
+    resolved = False
+    project: Any = None
+    names: set[str] | None = None
+    found: list[bool] = []
+    for allowed in lists:
+        if allowed is None:
+            found.append(True)
+            continue
+        if not resolved:
+            project, resolved = namespace.resolve(conn, full_name), True
+        if project is None:
+            found.append(full_name in allowed)
+        elif not allowed:
+            found.append(False)
+        else:
+            if names is None:
+                names = names_of(conn, project)
+            found.append(bool(set(allowed) & names))
+    return found
 
 
 def of_profile(conn: Connection, agent_id: str | None) -> list[str] | None:

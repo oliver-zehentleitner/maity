@@ -150,11 +150,10 @@ def list_agents(
             .order_by(t.agent_profile.c.handle)
         ).all()
         if allowed_in is not None:  # only the profiles the project is allowed for (§6.3)
-            rows = [
-                r
-                for r in rows
-                if allowed_projects.admits_name(conn, r.allowed_projects, allowed_in)
-            ]
+            admitted = allowed_projects.admits_names(
+                conn, [r.allowed_projects for r in rows], allowed_in
+            )
+            rows = [r for r, admits in zip(rows, admitted, strict=True) if admits]
         pictures = avatars.states(conn, [r.id for r in rows])  # one query for the list
         items = [agent_view(conn, r, pictures[r.id]) for r in rows]
         return JSONResponse({"items": items, "next_cursor": None})
