@@ -713,7 +713,22 @@ window.Maity = window.Maity || {};
         : h("span", { class: "ok" }, done));
     }
 
-    return { pausedText, act, ownAgent, credentialsPart, picturePart, teamForm, pausePart, dormantPart, isolatePart, removePart, reportsToPart, rolePart, expertPart, bridgesPart };
+    // The owner's preferences switch (§19.4), where the hub sends the field: one condition for the Members
+    // row and the Agents card (tsk-kgph82yystd8). The admin's Members row asks it for one's own agent only.
+    function preferencesPart(m) {
+      return M.preferences && "owner_preferences" in m ? M.preferences.ownerToggle(ctx, m) : null;
+    }
+
+    // What its owner sets on one's own agent, in this order wherever it stands together: whom it reports to,
+    // its role, an expert's fields (§2.3, §3.1, §6.2), each part with its own conditions. The Members row
+    // without members:admin and the Agents card draw it; the admin's Members row has the edit form instead
+    // and the expert's fields alone. Each place keeps its own set and order around it (tsk-kgph82yystd8).
+    function ownerSets(m, memberPath) {
+      return [reportsToPart(m, memberPath), rolePart(m, memberPath), expertPart(m, memberPath)];
+    }
+
+    return { pausedText, act, ownAgent, credentialsPart, picturePart, teamForm, pausePart, dormantPart, isolatePart, removePart, reportsToPart, rolePart, expertPart, bridgesPart,
+      preferencesPart, ownerSets };
   }
   M.memberParts = memberParts;
   M.presenceNodes = presenceNodes;
@@ -930,8 +945,7 @@ window.Maity = window.Maity || {};
       // preferences switch.
       if (!ctx.canAdmin) {
         return h("tr", { class: "member-manage", id: rowId, role: "row" }, h("td", { colspan: "99", role: "cell", class: "form-column" },
-          P.reportsToPart(m, memberPath), P.rolePart(m, memberPath), P.expertPart(m, memberPath),
-          M.preferences && "owner_preferences" in m ? M.preferences.ownerToggle(ctx, m) : null,
+          P.ownerSets(m, memberPath), P.preferencesPart(m),
           P.teamForm(m, memberPath), P.dormantPart(m, memberPath), P.bridgesPart(m, memberPath)));
       }
       const parts = [editForm(m, memberPath, self)];
@@ -943,7 +957,7 @@ window.Maity = window.Maity || {};
       // form, a human's as an agent's.
       parts.push(P.expertPart(m, memberPath));
       if (m.kind === "agent") {
-        if (ownAgent(m) && M.preferences && "owner_preferences" in m) parts.push(M.preferences.ownerToggle(ctx, m));
+        if (ownAgent(m)) parts.push(P.preferencesPart(m));
         parts.push(P.picturePart(m), P.teamForm(m, memberPath), P.credentialsPart(m), P.bridgesPart(m, memberPath), P.pausePart(m, memberPath), P.dormantPart(m, memberPath), P.isolatePart(m, memberPath), blockPart(m));
       }
       parts.push(P.removePart(m, memberPath, self, () => { if (self) M.route.go("/all"); }));

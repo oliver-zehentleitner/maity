@@ -760,13 +760,10 @@ window.Maity = window.Maity || {};
         h("h4", null, inHere),
         h("p", { class: "muted" }, M.trust.words(m), " · ", M.presenceNodes(m, ctx.canAdmin, ctx),
           m.paused && !ctx.canAdmin ? [" · ", P.pausedText(m)] : null),
-        M.preferences && "owner_preferences" in m ? M.preferences.ownerToggle(ctx, m) : null,
-        // Whom it reports to, as its owner sets it (§2.3); an admin also on Members.
-        P.reportsToPart(m, memberPath),
-        // Its role, as its owner sets it within a member join's roles (§3.1).
-        P.rolePart(m, memberPath),
-        // What it answers about and the paths it learned, for an expert or steward (§6.2).
-        P.expertPart(m, memberPath),
+        P.preferencesPart(m),
+        // Whom it reports to, its role within a member join's roles, and an expert's or steward's fields, as its
+        // owner sets them (§2.3, §3.1, §6.2; js/members.js ownerSets); an admin also on Members.
+        P.ownerSets(m, memberPath),
         P.teamForm(m, memberPath),
         P.credentialsPart(m),
         // Its owner puts an instance to rest or wakes it (§6.17).
