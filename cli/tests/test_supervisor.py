@@ -3619,6 +3619,24 @@ def test_the_clone_gate_still_takes_a_well_formed_path(url: str) -> None:
     assert config.repository_url_ok(url)
 
 
+def test_the_clone_gate_takes_the_hubs_longest_url_and_refuses_one_more() -> None:
+    """A repository URL the hub stores (at most `repourl.STORED_URL_MAX`, 2048 characters) is
+    cloned; one character more never comes from the hub and is refused (tsk-cqbk129nphbx)."""
+    for n, ok in ((2048, True), (2049, False)):
+        left, segments = n - len("https://gitlab.example/"), list[str]()
+        while left > 0:
+            left -= 1 if segments else 0
+            segments.append("a" * min(200, left))
+            left -= len(segments[-1])
+        url = "https://gitlab.example/" + "/".join(segments)
+        assert len(url) == n
+        assert config.repository_url_ok(url) is ok
+        assert config.repository_url_ok(url + ".git") is ok  # the `.git` the hub drops too
+        # A wildcard entry for the group admits it only when the gate does.
+        group = "gitlab.example/" + "/".join(segments[:-1]) + "/*"
+        assert config.repository_allowed(url, (group,)) is ok
+
+
 def test_a_malformed_path_is_refused_before_the_clone_runs(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

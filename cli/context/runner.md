@@ -195,18 +195,24 @@ reading is in doubt must not match anything.
 **Type:** decision
 **Status:** active
 **Evidence:** confirmed
-**Source:** the lead's card tsk-7rerkwkedrzp, card 1 of the GitLab agent-side design (design proposal `docs/design/gitlab-agent-side.md`, gap 4, PR #2717; card tsk-3557n384pvqd), 2026-12-14
-**Revisit when:** the hub changes `forge.TWO_SEGMENTS`, `gitlab.PATH_SEGMENTS` or `forge.valid_segment`, or operators ask for a wildcard that reaches into subgroups
+**Source:** the lead's card tsk-7rerkwkedrzp, card 1 of the GitLab agent-side design (design proposal `docs/design/gitlab-agent-side.md`, gap 4, PR #2717; card tsk-3557n384pvqd), 2026-12-14; the stored length and one rule for both record readers from the P3s of #2719's review, card tsk-cqbk129nphbx, the lead's go 2026-12-16
+**Revisit when:** the hub changes `forge.TWO_SEGMENTS`, `gitlab.PATH_SEGMENTS`, `forge.valid_segment` or `forge.STORED_URL_MAX`, or operators ask for a wildcard that reaches into subgroups
 **See:** runner.md#repository-entries-project-urls-and-git-remotes-go-through-one-normalisation — b1571548-5a54-476c-bb1c-b32a669cf7e7 — as of 2026-12-14
 
 A repository's path, wherever the runner and the CLI read one
 (`repourl.problem` for configuration entries, and through it
 `config.repository_url_ok` for the clone gate, so a wildcard entry admits
-no URL with a segment the hub would refuse, `ghpr.REPOSITORY` and `gitpush.plain_repository` for
-the runner's records), has exactly two segments on github.com and
-bitbucket.org and 2 to 22 on every other host (`repourl.TWO_SEGMENTS`,
-`repourl.PATH_SEGMENTS`, `repourl.segments_ok`). Each segment is the hub's
-`valid_segment` and never a bare `-`. `*` stays one whole last segment and
+no URL with a segment the hub would refuse, and `repourl.recorded` for the
+repository line of the runner's records, which `maity gh`'s reader, `maity
+git push`'s reader and the push record's writer share), has exactly two
+segments on github.com and bitbucket.org and 2 to 22 on every other host
+(`repourl.TWO_SEGMENTS`, `repourl.PATH_SEGMENTS`, `repourl.segments_ok`).
+Each segment is the hub's `valid_segment` and never a bare `-`. The whole
+is no longer than the hub stores (`repourl.STORED_URL_MAX`, 2048),
+measured as the hub stores it, `https://<host>/<path>`: scheme, user,
+port and a dropped `.git` do not count, so nothing the hub stores is
+refused, and an entry over it fails the configuration's load like any
+other entry `problem` refuses. `*` stays one whole last segment and
 counts as one: `host/g/sub/*` allows the projects directly in `g/sub`,
 nothing deeper. `maity gh` takes the host, owner and name only through
 `ghpr.owner_name`, which refuses a longer path in words, since gh's
@@ -223,7 +229,10 @@ card depends on that. The numbers and the segment rule are the hub's own
 `stored_repository_url`; `hub/src/maity_hub/gitlab.py` `PATH_SEGMENTS` and
 `valid_path`), so the hub never hands the runner a repository it cannot
 read, and no host is widened that the hub keeps at two. One grammar in
-`repourl` keeps the one normalisation of the entry linked above.
+`repourl` keeps the one normalisation of the entry linked above. The
+records' two readers used to check the line each their own way (`maity
+gh` by the shape alone, so a segment the hub refuses passed there and not
+for `maity git push`); one function makes them one rule.
 
 **Rejected alternatives:**
 - More than two segments only on hosts the runner knows as GitLab: it
@@ -235,6 +244,9 @@ read, and no host is widened that the hub keeps at two. One grammar in
 - Splitting a longer path into owner and name for gh (the first segment as
   owner, the rest as name, or the reverse): gh would be pointed at a
   repository the runner never recorded.
+- Measuring the length on the raw value (as `config.forge_disagreement`
+  does on the hub's own text): an ssh entry with a user and a port, or a
+  trailing `.git/`, would be refused at a length the hub stores.
 
 ## `pair` reads only `[hub]` of an existing file and refuses before sending
 

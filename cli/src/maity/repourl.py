@@ -75,6 +75,13 @@ TWO_SEGMENTS = frozenset({"github.com", "bitbucket.org"})
 # How many segments a repository's path has on every other host: a group, any subgroups and the
 # project, the hub's own (hub/src/maity_hub/gitlab.py `PATH_SEGMENTS`, §6.1, §17.4.1).
 PATH_SEGMENTS = (2, 22)
+# The longest repository URL the hub stores, `https://<host>/<path>` (hub/src/maity_hub/forge.py
+# `STORED_URL_MAX`, §6.1). `problem` measures a value in that form, so a repository the hub
+# stores is never refused here and one it cannot store is never taken (cli/context/runner.md).
+STORED_URL_MAX = 2048
+# A repository as the runner records it for maity (`recorded`): a lowercase host without a port
+# and 2 to 22 path segments, no scheme, no user.
+_RECORDED = re.compile(r"[a-z0-9.-]+(?:/[A-Za-z0-9_.-]+){2,22}")
 _UPPER = str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz")
 
 
@@ -338,7 +345,9 @@ def problem(value: str, wildcard: bool = False) -> str | None:
     no wider than the hub takes it (§6.1, `segments_ok`): exactly `owner/name` on github.com
     and bitbucket.org, 2 to 22 segments on every other host; each segment letters, digits,
     `.`, `_` and `-`, never `.`, `..` or a bare `-` (GitLab's `/-/` begins a page), not ending
-    in `.git` or `.atom`. `*` stands only for the whole last segment and counts as one."""
+    in `.git` or `.atom`. `*` stands only for the whole last segment and counts as one. The
+    whole is no longer than the hub stores: `https://<host>/<path>` at most `STORED_URL_MAX`
+    characters, measured without scheme, user, port and the `.git` `parse` drops."""
     if not value.strip():
         return "empty"
     if _AMBIGUOUS.search(value.strip()):
@@ -351,6 +360,12 @@ def problem(value: str, wildcard: bool = False) -> str | None:
         )
     if not _HOST.fullmatch(repo.host):
         return f"the host {repo.host!r} is not a host name (letters, digits, `.` and `-`)"
+    stored = len(f"https://{repo.host}/{repo.path}")
+    if stored > STORED_URL_MAX:
+        return (
+            f"longer than the hub stores: https://<host>/<path> is {stored} characters, at "
+            f"most {STORED_URL_MAX}"
+        )
     segments = repo.path.split("/") if repo.path else []
     wrong = _count_problem(repo.host, len(segments))
     if wrong:
@@ -376,3 +391,13 @@ def problem(value: str, wildcard: bool = False) -> str | None:
         if segment.lower().endswith((".git", ".atom")):
             return f"{segment!r}: a path segment does not end in `.git` or `.atom`"
     return None
+
+
+def recorded(value: str) -> bool:
+    """Whether `value` is a repository line of the runner's records for maity (the
+    `pull_requests` record of `maity gh`, the `push` record of `maity git push`), for their
+    writer (`adapters.push_record`) and both readers alike: `host/<path>` with a lowercase
+    host, no port, scheme or user, that is also a repository entry (`problem`: a host name, as
+    many segments as the hub stores on that host, each one the hub's, the hub's length). As
+    `parse` reads it, one `.git` that ends the whole value is dropped before the check."""
+    return _RECORDED.fullmatch(value) is not None and problem(value) is None

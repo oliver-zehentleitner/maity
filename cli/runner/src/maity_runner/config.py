@@ -64,7 +64,7 @@ HUB_FORGE_KINDS = ("gitlab", "gitea", "bitbucket")
 # that `FULL_NAME` takes (127 characters at most) or a fixed label, and a repository read only up
 # to this length, its host from the runner's own parse.
 SHOWN_KIND_MAX = 40
-FORGE_CHECK_URL_MAX = 2048
+FORGE_CHECK_URL_MAX = repourl.STORED_URL_MAX  # the hub's stored maximum, one number
 UNNAMED_PROJECT = "a project without a valid name"
 UNNAMED_PLACEMENT = "a placement without a valid id"
 # The forges' own command-line tools, which no session runs (adapters.GH_DENIED, GLAB_DENIED): a
