@@ -139,6 +139,27 @@ def counts_for(
     return tuple(found)
 
 
+def in_lists(statement: str) -> list[int]:
+    """How many values each `IN (…)` of `statement` binds, as the driver receives it: the
+    top-level commas up to the list's own closing bracket, plus one. A named placeholder holds
+    brackets of its own (`%(id_1_1)s` on PostgreSQL and MariaDB), so the list ends where its
+    brackets balance, not at the first `)`; a qmark list (`?, ?` on SQLite) counts the same."""
+    widths: list[int] = []
+    upper = statement.upper()
+    at = upper.find(" IN (")
+    while at != -1:
+        end = at + len(" IN (")
+        depth, commas = 1, 0
+        while depth and end < len(statement):
+            char = statement[end]
+            depth += {"(": 1, ")": -1}.get(char, 0)
+            commas += char == "," and depth == 1
+            end += 1
+        widths.append(commas + 1)
+        at = upper.find(" IN (", end)
+    return widths
+
+
 def count_executions(engine: Engine, call: Any) -> int:
     """Like `count_statements`, but a list of parameters (`executemany`) counts once per row,
     as sqlite3 and psycopg run it: one INSERT with many VALUES rows counts once. A driver that

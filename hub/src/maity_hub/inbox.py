@@ -5,7 +5,7 @@ Pure decisions over rows; `routes/requests.py` applies them in a transaction.
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from typing import Any, Protocol
 
@@ -14,6 +14,7 @@ from sqlalchemy import Connection, select
 from maity_hub import proposals
 from maity_hub import tables as t
 from maity_hub.access import Membership
+from maity_hub.chunks import chunks
 from maity_hub.scopes import has_scope, token_known, tokens_of
 
 
@@ -115,21 +116,39 @@ def addressed_to(request: Any, mine: Reader) -> bool:
     return originally_addressed(request, mine) or relays_for_owner(request, mine)
 
 
-def open_requests(conn: Connection, membership_id: int) -> int:
+def open_requests(conn: Connection, mine: Membership) -> int:
     """Open requests addressed to this membership: `GET …/requests` with `to=me` (§7),
-    through the listing's own rule so that the two cannot drift."""
-    row = conn.execute(select(t.membership).where(t.membership.c.id == membership_id)).one()
-    project = conn.execute(select(t.project).where(t.project.c.id == row.project_id)).one()
-    mine = Membership(project, row, "agent" if row.agent_id else "human")
-    open_rows = conn.execute(
-        select(t.request).where(
-            t.request.c.project_id == row.project_id,
-            t.request.c.status == "open",
-            # A personal request is never addressed to a membership (§7): not read here.
-            t.request.c.personal.is_(False),
-        )
-    ).all()
-    return sum(1 for r in open_rows if addressed_to(r, mine))
+    through the listing's own rule so that the two cannot drift (`open_requests_of`)."""
+    return open_requests_of(conn, [mine.row])[mine.id]
+
+
+def open_requests_of(conn: Connection, rows: Sequence[Any]) -> dict[int, int]:
+    """`open_requests` for several membership rows at once, by membership id: the open
+    requests of all their projects in one statement for every `chunks.CHUNK` projects, each
+    decided by `addressed_to` for the membership of its project. The rule reads the row as
+    stored, as a plain membership of its own kind: never a bridge's view of it, which would
+    read an owner's or an admin's trust as a member's (§2.3). It reads no project."""
+    from maity_hub.events import CarriedRow  # events reads modules that read this one
+
+    found = {row.id: 0 for row in rows}
+    by_project: dict[str, list[Membership]] = {}
+    for row in rows:
+        stored = row._row if isinstance(row, CarriedRow) else row
+        mine = Membership(None, stored, "agent" if stored.agent_id else "human")
+        by_project.setdefault(row.project_id, []).append(mine)
+    r = t.request.c
+    for part in chunks(by_project):
+        for request in conn.execute(
+            select(t.request).where(
+                r.project_id.in_(part),
+                r.status == "open",
+                # A personal request is never addressed to a membership (§7): not read here.
+                r.personal.is_(False),
+            )
+        ):
+            for mine in by_project[request.project_id]:
+                found[mine.id] += int(addressed_to(request, mine))
+    return found
 
 
 def held_back(request: Any, principal: str | None) -> bool:

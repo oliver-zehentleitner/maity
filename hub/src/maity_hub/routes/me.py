@@ -209,12 +209,11 @@ def _project_row(
 
 
 def _human_projects(conn: Connection, human_id: str) -> list[dict[str, Any]]:
+    # The whole membership row, which the open requests are decided on (`inbox.addressed_to`),
+    # with the project's columns the entry shows; no project column shares a membership's name.
     rows = conn.execute(
         select(
-            t.membership.c.id,
-            t.membership.c.trust,
-            t.membership.c.role,
-            t.project.c.id.label("project_id"),
+            t.membership,
             t.project.c.slug,
             t.project.c.name,
             t.project.c.state,
@@ -226,6 +225,8 @@ def _human_projects(conn: Connection, human_id: str) -> list[dict[str, Any]]:
     ).all()
     shown = images.views(conn, [row.project_id for row in rows])
     names = namespace.full_names(conn, [row.project_id for row in rows])
+    # Every project's open requests in one read, each decided for its membership (§5.1).
+    waiting = inbox.open_requests_of(conn, rows)
     return [
         {
             **_project_row(
@@ -236,7 +237,7 @@ def _human_projects(conn: Connection, human_id: str) -> list[dict[str, Any]]:
                 shown[row.project_id],
                 names[row.project_id],
             ),
-            "open_requests": inbox.open_requests(conn, row.id),
+            "open_requests": waiting[row.id],
             # The project's own setting (§16.9), so the tabs mark a private project without a read
             # per project (§5.1); whether a page is served is the public read's business.
             "public_page": row.public_page,

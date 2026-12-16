@@ -24,7 +24,7 @@ from maity_hub import (
 from maity_hub import tables as t
 from maity_hub.auth import sessions
 from maity_hub.db import insert_ignoring_duplicates
-from maity_hub.inbox import open_requests
+from maity_hub.inbox import open_requests_of
 from maity_hub.notifications import items as derived
 from maity_hub.notifications import records
 from maity_hub.notifications.items import EVENT_KINDS, REQUEST_EVENTS, Item, Scope
@@ -52,9 +52,11 @@ def counts(
     (`look`); without it the counts look themselves."""
     by_project: dict[str, dict[str, Any]] = {}
     chats = conversation_list.unread_chats(conn, where.memberships, where.human_id)
+    # The open requests of every project at once, each decided on its membership's row.
+    addressed = open_requests_of(conn, [mine.row for mine in where.memberships])
     for mine in where.memberships:
         entry = dict.fromkeys(COUNTED, 0)
-        entry["inbox"] = open_requests(conn, mine.id)
+        entry["inbox"] = addressed[mine.id]
         entry["chat"] = chats[mine.project.id]
         by_project[mine.project.id] = {"member": True, **entry}
     # The direct chat of an agent of theirs with trust `outside` in a project they are no

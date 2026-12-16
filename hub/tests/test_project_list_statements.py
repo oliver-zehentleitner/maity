@@ -20,7 +20,6 @@ statements and answer the same."""
 
 from __future__ import annotations
 
-import re
 import traceback
 from typing import Any
 
@@ -34,7 +33,7 @@ from tests import factory, flow
 from tests.conftest import ClientFactory
 from tests.list_rows import owner as owner  # noqa: F401  (the fixture)
 from tests.list_rows import project_of
-from tests.statements import count_answer, counts, counts_for, listening
+from tests.statements import count_answer, counts, counts_for, in_lists, listening
 
 PROJECT = "/projects/maintainer/maity"
 NOBODY_BUT = {"mode": "nobody_except", "members": []}
@@ -303,7 +302,6 @@ def test_an_outside_agent_s_entry_is_the_outsider_s_view(
 
 # The reads this change batched, by the function that sends them.
 BATCHED = {"_handles_of", "_memberships", "used_by", "project_overrides"}
-_IN_LIST = re.compile(r"\bIN \(([^()]*)\)", re.IGNORECASE)
 
 
 def _chunked(
@@ -320,9 +318,8 @@ def _chunked(
     def heard(_conn: Any, _cursor: Any, statement: str, *_: Any) -> None:
         seen[0] += counts(statement)
         names = {f.name for f in traceback.extract_stack()} & BATCHED
-        for name in names:
-            widths = [part.count(",") + 1 for part in _IN_LIST.findall(statement)]
-            sent.setdefault(name, []).append(max(widths, default=0))
+        for name in names:  # qmark on SQLite, named placeholders on PostgreSQL and MariaDB
+            sent.setdefault(name, []).append(max(in_lists(statement), default=0))
 
     with listening(engine, heard, async_engines=False):
         answer = call()
@@ -356,8 +353,9 @@ def _old_handle(engine: Engine, owner_id: str, handle: str) -> None:
 def test_a_long_owner_history_is_read_in_chunks_with_the_same_names(
     owner: flow.Human, migrated: Engine, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Earlier names under three humans and two organisations (transfers), three of them with a
-    handle given up since (handle aliases): more owners than one chunk of 2 of each kind."""
+    """Earlier names under three humans and three organisations (transfers), three of them
+    with a handle given up since (handle aliases): more owners than one chunk of 2 of each
+    kind."""
     project_id = project_of(migrated)
     earlier = [
         owner.id,
@@ -365,6 +363,7 @@ def test_a_long_owner_history_is_read_in_chunks_with_the_same_names(
         factory.human(migrated, "earlier-b"),
         _org(migrated, "acme"),
         _org(migrated, "globex"),
+        _org(migrated, "initech"),
     ]
     with migrated.begin() as conn:
         for i, was in enumerate(earlier):
@@ -389,6 +388,7 @@ def test_a_long_owner_history_is_read_in_chunks_with_the_same_names(
         "acme/old-3",
         "acme-old/old-3",
         "globex/old-4",
+        "initech/old-5",
     }
 
     class Read:

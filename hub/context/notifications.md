@@ -805,7 +805,11 @@ in the listing's order and in growing chunks, until the page is full (`items._pa
 next entry). The events of a personal request never make an item (`_classify`: it is one
 item, from its record), so they are left out in SQL instead of being read and dropped one
 by one; `open_requests` skips personal requests the same way, and the open personal
-requests are counted per project in SQL. A request lists one item, its latest addressed
+requests are counted per project in SQL. Since tsk-m49x61yesmb6 the count of the open requests
+reads those of all the human's projects in one statement for every `chunks.CHUNK` projects
+(`inbox.open_requests_of`, which `GET /me` and `/bootstrap` use too) and decides each for its
+membership by `inbox.addressed_to`, on the stored row as a plain membership, never a bridge's
+view of it: still the rule `GET …/requests?to=me` lists by. A request lists one item, its latest addressed
 event (`ADDRESSED`); `_items_of` replaces the earlier one only among the rows it is given,
 so the paged read takes only each request's newest such event in SQL, and a forward never
 brings back the item it replaced on a later page. Measured on SQLite with 1,000 and 2,000 hub
@@ -2077,7 +2081,7 @@ as `_request_concerns` and `_items_of` drop them anyway; the asker's own outcome
 (review A3078). `may_concern_member` keeps its wider test, which `listing.quietly_moved` shares.
 Both regressions count the statements of an unread page for 40 against 240 closed requests,
 above a whole chunk (`CHUNK`). The full listing applies `settled` in Python, the read call too,
-and the counts are not touched: `inbox` counts open requests (`open_requests`, `_open_personal`).
+and the counts are not touched: `inbox` counts open requests (`open_requests_of`, `_open_personal`).
 
 **Reason:** a request closes along many paths: the answer and withdraw routes, and some thirty
 places that call `close_request` or `withdraw_hub_notice` (a takeover, a removed proposer, a member

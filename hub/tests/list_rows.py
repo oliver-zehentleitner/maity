@@ -29,7 +29,6 @@ F = TypeVar("F", bound=Callable[..., Any])
 GROWING: dict[str, str] = {
     "/agents": "the agent's view (`views.agent_view`)",
     "/agents/{}/soul/versions": "`by`, `confirmed_by`, `by.project` (`memory._soul_fields`)",
-    "/me": "the open requests of each project (`inbox.open_requests`)",
     "/me/contact-of": "the person's picture (`routes.people._avatar`)",
     "/me/contacts": "the person's picture (`routes.people._avatar`)",
     "/me/preferences/versions": "the author (`preferences._version_view`)",
