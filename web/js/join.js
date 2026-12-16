@@ -445,12 +445,14 @@ window.Maity = window.Maity || {};
 
     // An agent never holds trust owner; admin and the role proxy only from an
     // owner, proxy only with trust admin (§3.1, owner_only §2.3).
-    const trusts = outside ? ["outside"] : own ? M.trust.MEMBER_TRUSTS : ctx.isOwner ? ["member", "guest", "admin"] : ["member", "guest"];
+    // In the join's own order, member first and so chosen (M.trust.offeredTrusts `adminLast`).
+    const trustsFor = (current) => M.trust.offeredTrusts(ctx, "agent", { outside: !!outside, member: own, adminLast: true, current });
+    const trusts = trustsFor(null);
     const trust = h("select", { id: "join-trust" });
     // The trusts offered, and a membership's own where it is shown (showMembership).
     const fillTrust = () => {
       const wanted = shownMember ? shownMember.trust : trust.value;
-      const list = shownMember && wanted && !trusts.includes(wanted) ? trusts.concat([wanted]) : trusts;
+      const list = trustsFor(shownMember);
       append(clear(trust), list.map((r) => h("option", { value: r }, M.trust.trustWord(r))));
       trust.value = list.includes(wanted) ? wanted : trusts[0];
     };
@@ -468,8 +470,7 @@ window.Maity = window.Maity || {};
     const fillRoles = () => {
       const wanted = shownMember ? shownMember.role : role.value || fallback;
       const offered = outside ? outside.roles.slice()
-        : M.trust.offered(ctx, own ? M.trust.MEMBER_ROLES : M.trust.ROLES.filter((r) => r !== "proxy" || (ctx.isOwner && trust.value === "admin")))
-          .concat(ownRoles.map((x) => x.name));
+        : M.trust.offeredRoles(ctx, trust.value, { member: own }).concat(ownRoles.map((x) => x.name));
       // A membership's role shown although this form would not give it.
       if (shownMember && wanted && !offered.includes(wanted)) offered.push(wanted);
       M.trust.fillRoles(role, offered, wanted, fallback, ownRoles);
