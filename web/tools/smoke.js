@@ -2496,6 +2496,29 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     expect(byId("members-mine").checked && shownAgents() === mineIds, "members: a browser that keeps nothing still filters");
     win.localStorage = mineLs;
   }
+  // A removed agent of one's own stays counted on Team (tsk-kgph82yystd8, no behaviour change): its row keeps
+  // Manage and Only my agents keeps it, as before M.trust.managesOwn.
+  {
+    const rmStore = {};
+    const rmLs = win.localStorage;
+    win.localStorage = { getItem: (k) => (k in rmStore ? rmStore[k] : null), setItem: (k, v) => { rmStore[k] = String(v); }, removeItem: (k) => { delete rmStore[k]; } };
+    const rmAll = win.Maity.api.getAll, rmGet = win.Maity.api.get;
+    const rmGone = { id: "agt-gone", kind: "agent", handle: "gone-bot", name: "maintainer/gone-bot", display_name: "Gone Bot", owner_id: "hum-maintainer", trust: "member", role: "coder",
+      reports_to: null, areas: [], capabilities: [], presence: "offline", last_seen_at: null, joined_at: "2026-11-01T09:00:00Z", paused: null, removed_at: "2026-11-20T10:00:00Z", instances: [] };
+    const rmAdd = (r) => Object.assign({}, r, { items: r.items.concat([rmGone]), next_cursor: null });
+    win.Maity.api.getAll = (p, ...a) => (p === "/projects/maintainer/sample/members" ? rmAll(p, ...a).then(rmAdd) : rmAll(p, ...a));
+    win.Maity.api.get = (p, ...a) => (p === "/projects/maintainer/sample/members" ? rmGet(p, ...a).then(rmAdd) : rmGet(p, ...a));
+    await go("#/maintainer/sample/inbox"); await go("#/maintainer/sample/team"); for (let k = 0; k < 4; k++) await tick();
+    const rmRow = () => main.querySelectorAll(".members-agents tr.member").find((tr) => tr.attrs["data-member"] === "agt-gone");
+    const rmManage = () => rmRow() && rmRow().querySelectorAll("button").some((x) => /^Manage /.test(x.getAttribute("aria-label") || ""));
+    const rmBefore = !!rmRow() && rmManage();
+    byId("members-mine").checked = true; byId("members-mine").dispatch("change"); await tick();
+    expect(rmBefore && rmRow() && rmManage() && !byId("members-human"),
+      "members: a removed agent of one's own keeps its row and Manage, and Only my agents keeps it");
+    win.Maity.api.getAll = rmAll; win.Maity.api.get = rmGet;
+    win.localStorage = rmLs;
+    await go("#/maintainer/sample/inbox");
+  }
   // Revoking keeps the credential listed, as revoked; the row stays open, its list read again.
   await go("#/maintainer/maity/inbox"); await go("#/maintainer/maity/team"); for (let k = 0; k < 4; k++) await tick();
   const agARow = await agOpen("agt-a");
@@ -5518,11 +5541,36 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   expect(!trOpts(byId("member-reports-agt-d")).split(",").includes("agt-c") && trOpts(byId("member-reports-agt-d")).split(",").includes("agt-a"),
     "trust: a guest is not offered as whom a member reports to");
   win.Maity.api.getAll = trAll; win.Maity.api.get = trGet;
+  // Each form's offered trusts in its own order, which its default follows, and the role proxy (tsk-kgph82yystd8).
+  // An owner's join for an agent: member, guest, admin, starting on member; proxy only with trust admin (§3.1).
+  const trHas = (el, v) => trOpts(el).split(",").includes(v);
+  await go("#/maintainer/maity/inbox"); await go("#/maintainer/maity/team"); for (let k = 0; k < 6; k++) await tick();
+  await joinAny(); for (let k = 0; k < 6; k++) await tick();
+  byId("join-agent").value = ""; byId("join-agent").dispatch("change");
+  const trJoinOwner = [trOpts(byId("join-trust")), byId("join-trust").value, trHas(byId("join-role"), "proxy")];
+  byId("join-trust").value = "admin"; byId("join-trust").dispatch("change");
+  trJoinOwner.push(trHas(byId("join-role"), "proxy"));
+  expect(JSON.stringify(trJoinOwner) === JSON.stringify(["member,guest,admin", "member", false, true]),
+    "trust: an owner's join offers an agent member, guest and admin in that order, starting on member, proxy only with admin " + JSON.stringify(trJoinOwner));
+  // An owner's invitation for a person: owner, admin, member, guest, starting on member; proxy only with trust admin (§3.4).
+  await go("#/invite?project=" + encodeURIComponent("maintainer/maity")); for (let k = 0; k < 8; k++) await tick();
+  const trInvOwner = [byId("invite-trust") && trOpts(byId("invite-trust")), byId("invite-trust") && byId("invite-trust").value, byId("invite-role") && trHas(byId("invite-role"), "proxy")];
+  if (byId("invite-trust")) { byId("invite-trust").value = "admin"; byId("invite-trust").dispatch("change"); }
+  trInvOwner.push(!!byId("invite-role") && trHas(byId("invite-role"), "proxy"));
+  if (byId("invite-trust")) { byId("invite-trust").value = "member"; byId("invite-trust").dispatch("change"); }
+  expect(JSON.stringify(trInvOwner) === JSON.stringify(["owner,admin,member,guest", "member", false, true]),
+    "trust: an owner's invitation offers owner, admin, member and guest in that order, starting on member, proxy only with admin " + JSON.stringify(trInvOwner));
   // An admin who is no owner (owner_only): neither trust owner or admin nor the role proxy is offered.
   win.Maity.api.get = (p) => (p === "/me" ? trGet(p).then((m) => { m.projects.find((x) => x.slug === "maity").trust = "admin"; return m; }) : trGet(p));
   await go("#/maintainer/maity/inbox"); await go("#/maintainer/maity/team"); for (let k = 0; k < 6; k++) await tick(); await agOpen("agt-d");
   expect(trOpts(byId("member-trust-agt-d")) === "member,guest" && !trOpts(byId("member-role-agt-d")).split(",").includes("proxy"),
     "trust: an admin who is no owner is offered neither owner, admin nor proxy here");
+  // Their join for an agent: member and guest, starting on member, and no proxy (tsk-kgph82yystd8).
+  await joinAny(); for (let k = 0; k < 6; k++) await tick();
+  byId("join-agent").value = ""; byId("join-agent").dispatch("change");
+  const trJoinAdmin = [trOpts(byId("join-trust")), byId("join-trust").value, trHas(byId("join-role"), "proxy")];
+  expect(JSON.stringify(trJoinAdmin) === JSON.stringify(["member,guest", "member", false]),
+    "trust: an admin's join offers an agent member and guest, starting on member, and no proxy " + JSON.stringify(trJoinAdmin));
   // The invitation form lives on /invite now (the maintainer, 2026-10-31): the same limits there.
   await go("#/invite?project=" + encodeURIComponent("maintainer/maity")); for (let k = 0; k < 8; k++) await tick();
   expect(byId("invite-trust") && trOpts(byId("invite-trust")) === "member,guest", "trust: an admin who is no owner is offered neither owner nor admin for an invitation");
@@ -5530,6 +5578,22 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   await go("#/maintainer/maity/team"); for (let k = 0; k < 6; k++) await tick(); await agOpen("hum-maintainer");
   expect(main.querySelector("tr.member-manage") && !btn(main.querySelector("tr.member-manage"), "Remove from the project"),
     "trust: an admin who is no owner is offered no removal of an owner");
+  // The edit form keeps its member's current values offered (tsk-kgph82yystd8), from an admin who is no owner: an
+  // owner owner alone; an admin agent member, guest and its admin; a proxy keeps proxy with trust admin, a coder
+  // with trust admin is offered no proxy.
+  const trCurrent = (r) => Object.assign({}, r, { items: r.items.map((m) => (m.id === "agt-d" ? Object.assign({}, m, { trust: "admin", role: "proxy" })
+    : m.id === "agt-c" ? Object.assign({}, m, { trust: "admin", role: "coder" }) : m)) });
+  win.Maity.api.getAll = (p) => (p === "/projects/maintainer/maity/members" ? trAll(p).then(trCurrent) : trAll(p));
+  win.Maity.api.get = (p) => (p === "/me" ? trGet(p).then((m) => { m.projects.find((x) => x.slug === "maity").trust = "admin"; return m; })
+    : p === "/projects/maintainer/maity/members" ? trGet(p).then(trCurrent) : trGet(p));
+  await go("#/maintainer/maity/inbox"); await go("#/maintainer/maity/team"); for (let k = 0; k < 6; k++) await tick();
+  await agOpen("hum-maintainer"); await agOpen("agt-c"); await agOpen("agt-d");
+  const trCur = ["member-trust-hum-maintainer", "member-trust-agt-c", "member-trust-agt-d"].map((x) => (byId(x) ? trOpts(byId(x)) : null))
+    .concat([byId("member-role-agt-d") && byId("member-role-agt-d").value, !!byId("member-role-agt-d") && trHas(byId("member-role-agt-d"), "proxy"),
+      !!byId("member-role-agt-c") && trHas(byId("member-role-agt-c"), "proxy")]);
+  expect(JSON.stringify(trCur) === JSON.stringify(["owner", "member,guest,admin", "member,guest,admin", "proxy", true, false]),
+    "trust: the edit form keeps a member's current trust offered, an owner's alone, and a proxy's role with trust admin " + JSON.stringify(trCur));
+  win.Maity.api.getAll = trAll;
   win.Maity.api.get = trGet;
   // A proxy holds trust admin only: its trust changed, its role becomes coder; and it never governs (§2.3).
   const trProxy = (r) => Object.assign({}, r, { items: r.items.map((m) => (m.id === "agt-d" ? Object.assign({}, m, { trust: "admin", role: "proxy" }) : m)) });
@@ -5996,6 +6060,14 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     const E = draw(fleetMembers.filter((m) => m.owner_id !== "me"), "own");
     expect(E && E.classList.contains("org-empty") && text(E) === "You have no agents in this project." && !E.querySelector("ul"),
       "fleet: without agents of one's own here one sentence, no tree");
+    // A removed agent of one's own is no part of the fleet (M.trust.ownAgent with live, tsk-kgph82yystd8).
+    const fleetGone = { id: "a7", kind: "agent", handle: "a7h", display_name: "Gone Agent", owner_id: "me", reports_to: "me", areas: [], presence: "offline", instances: [],
+      removed_at: "2026-11-20T10:00:00Z" };
+    const G = draw(fleetMembers.concat([fleetGone]), "own");
+    const GE = draw(fleetMembers.filter((m) => m.owner_id !== "me").concat([fleetGone]), "own");
+    expect(G && !G.querySelectorAll("li.org-tree-member").some((n) => n.getAttribute("data-member") === "a7") && !text(G).includes("Gone Agent")
+      && GE && GE.classList.contains("org-empty"),
+      "fleet: a removed agent of one's own is not drawn, and alone it leaves the fleet empty");
   }
   await go("#/maintainer/maity/inbox"); await go("#/maintainer/maity/agents/organisation"); for (let k = 0; k < 6; k++) await tick();
   const agentsTabs = agentsTabRow;
@@ -19064,6 +19136,25 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     expect(JSON.stringify(["hum-me", "agt-1", "agt-2", "hum-x"].map(bx)) === JSON.stringify(["you (Me)", "My Bot (@me/bot)", "Their Bot (@x/bot), waits for consent", "X (@x), waits for consent"])
       && ccT.ownBoss(bxCtx, bxCtx.members[1]) && !ccT.ownBoss(bxCtx, bxCtx.members[2]) && !ccT.ownBoss(bxCtx, bxCtx.members[3]),
       "trust: a boss's option names oneself, one's own agent by its handle, and anyone else as waiting for consent " + JSON.stringify(["hum-me", "agt-1", "agt-2", "hum-x"].map(bx)));
+    // "Is this my agent" (tsk-kgph82yystd8): ownAgent is ownership of an agent member, `live` leaving out a removed
+    // one; managesOwn adds a human reader with a membership here. Team's rule (memberParts.ownAgent) is managesOwn.
+    const oaCtx = { me: { id: "hum-me", kind: "human" } };
+    const oaOut = { me: { id: "hum-me", kind: "human" }, outsider: true };
+    const oaMine = { id: "agt-1", kind: "agent", owner_id: "hum-me", removed_at: null };
+    const oaGone = Object.assign({}, oaMine, { id: "agt-g", removed_at: "2026-11-20T10:00:00Z" });
+    const oaTheirs = { id: "agt-2", kind: "agent", owner_id: "hum-x", removed_at: null };
+    const oaHuman = { id: "hum-y", kind: "human", owner_id: "hum-me" };
+    expect(ccT.ownAgent(oaCtx, oaMine) && ccT.ownAgent(oaCtx, oaGone) && ccT.ownAgent(oaCtx, oaMine, { live: true }) && !ccT.ownAgent(oaCtx, oaGone, { live: true })
+      && !ccT.ownAgent(oaCtx, oaTheirs) && !ccT.ownAgent(oaCtx, oaHuman) && ccT.ownAgent(oaOut, oaMine, { live: true }),
+      "trust: ownAgent is one's own agent member, a removed one only without live, an outsider's own too");
+    expect(ccT.managesOwn(oaCtx, oaMine) && ccT.managesOwn(oaCtx, oaGone) && !ccT.managesOwn(oaCtx, oaTheirs) && !ccT.managesOwn(oaCtx, oaHuman)
+      && !ccT.managesOwn(oaOut, oaMine) && !ccT.managesOwn({ me: { id: "hum-me", kind: "agent" } }, oaMine),
+      "trust: managesOwn is one's own agent, a removed one included, for a human member; an outsider or an agent reader manages none");
+    const oaParts = (ctx) => win.Maity.memberParts(Object.assign({ canAdmin: false, members: [], memberById: {} }, ctx),
+      { status: win.Maity.statusLine(), keyed: (k, el) => el, edits: new Map(), open: new Set(), reload: async () => {}, redraw: () => {} });
+    expect(oaParts(oaCtx).ownAgent(oaGone) === true && oaParts(oaCtx).ownAgent(oaTheirs) === false && oaParts(oaOut).ownAgent(oaMine) === false
+      && ccT.ownBoss(oaCtx, oaGone) && !ccT.ownBoss(oaCtx, oaHuman),
+      "members: Team's own-agent rule counts a removed agent of one's own, not another's, and nothing for an outsider; ownBoss as before");
     // The presence words Team, a member's page and an agent's credentials share.
     const pw = win.Maity.presence;
     expect(pw.word("online") === "Online" && pw.word("paused") === "Paused" && pw.known("away") && pw.known("offline")

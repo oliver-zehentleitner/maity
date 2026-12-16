@@ -6808,3 +6808,42 @@ def test_the_context_takes_the_forge_kind_from_the_runners_own_list(world: Any) 
     assert kind("https://gitlab.example.org/g/p", forge="gitlab") == "github"  # not the hub's
     sup.cfg = replace(sup.cfg, forges=(("gitlab.com", "gitlab"), ("gitlab.example.org", "gitlab")))
     assert kind("https://gitlab.example.org/g/p") == "gitlab"
+
+
+NO_KEY = object()  # a placement from a hub before card 2b, which carries no `forge_kind`
+
+
+@pytest.mark.parametrize(
+    ("hub_kind", "expected"),
+    [
+        (NO_KEY, None),  # an older hub: no key, no line
+        (None, None),  # unlisted on the hub, github here
+        ("gitlab", "placement plc-0003: the hub reads host github.com as gitlab"),
+        (42, "placement plc-0003: the hub names an unknown forge kind of type int"),
+        (
+            {"k": "<<HUB-TEXT>>"},
+            "placement plc-0003: the hub names an unknown forge kind of type dict",
+        ),
+        ("k" * 5000, "placement plc-0003: the hub names an unknown forge kind 'kkkk"),
+    ],
+)
+def test_each_start_logs_where_the_hubs_forge_kind_differs(
+    world: Any, hub_kind: Any, expected: str | None
+) -> None:
+    """Card 2b (tsk-7g73s1b8zc3t): the hub's `forge_kind` is compared with `[forges]` at each
+    start and only logged; the placement starts as `[forges]` has it either way."""
+    sup, backend, _, _, logs = world
+    recorded(sup.cfg)
+    p = placement()
+    if hub_kind is not NO_KEY:
+        p["workspace"] = {**p["workspace"], "forge_kind": hub_kind}
+    sup.update([p])
+    settle(sup)
+    assert len(backend.started) == 1
+    lines = [line for line in logs if "forge kind" in line or "the hub reads host" in line]
+    if expected is None:
+        assert lines == []
+    else:
+        assert len(lines) == 1 and lines[0].startswith(expected), lines
+        assert lines[0].endswith("the runner's [forges] decides")
+        assert "<<HUB-TEXT>>" not in lines[0] and len(lines[0]) < 200, lines

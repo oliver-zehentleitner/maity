@@ -224,6 +224,9 @@ name but not listed, and about a glab login in the agents' home. Update
 `maity` on every target first or together with the runner, then list a
 GitLab host: an older `maity` refuses the GitLab records
 ([`docs/runners.md`](https://github.com/oliver-zehentleitner/maity/blob/main/docs/runners.md#gitlab-repositories)).
+`serve` logs a warning, on each hello and at each placement start, where
+the kind the hub's own list `MAITY_FORGE_HOSTS` gives a host differs from
+`[forges]`; this file still decides.
 
 For agents that open their pull requests themselves, set `pull_requests`:
 

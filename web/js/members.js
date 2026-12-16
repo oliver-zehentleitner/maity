@@ -226,8 +226,10 @@ window.Maity = window.Maity || {};
 
     // One's own agent, as a human: its rulebook, credentials and picture are theirs (§6.18, §6.10).
     // An outsider (docs/api.md §2.3) sets nothing here, not even for an agent of their own: the
-    // project's own views of it are read-only for them.
-    const ownAgent = (m) => M.trust.writes(ctx) && m.kind === "agent" && ctx.me.kind === "human" && m.owner_id === ctx.me.id;
+    // project's own views of it are read-only for them. Not `live` on purpose: a removed agent of
+    // one's own keeps its Manage button and its place under Only my agents (tsk-kgph82yystd8, no
+    // behaviour change); the parts that must not act on it check removed_at themselves.
+    const ownAgent = (m) => M.trust.managesOwn(ctx, m);
 
     // An agent's credentials, read when its row first opens and kept across
     // redraws; a failed read costs that row its list, not the view.
@@ -604,7 +606,7 @@ window.Maity = window.Maity || {};
       const memberBase = (list) => list.filter((x) => M.trust.MEMBER_ROLES.includes(x.base));
       let own = memberBase(M.trust.projectRoles(ctx, (list) => { own = memberBase(list); if (own.length) fill(); }));
       const fill = () => {
-        const offered = M.trust.offered(ctx, M.trust.MEMBER_ROLES).concat(own.map((x) => x.name));
+        const offered = M.trust.offeredRoles(ctx, null, { member: true }).concat(own.map((x) => x.name));
         if (!offered.includes(m.role)) offered.push(m.role);
         M.trust.fillRoles(pick, offered, pick.value || M.trust.currentValue(m), M.trust.currentValue(m), own, m);
       };
@@ -634,6 +636,8 @@ window.Maity = window.Maity || {};
       if (m.kind !== "agent" || !Array.isArray(m.bridges)) return null;
       const mine = ownAgent(m);
       const byId = ctx.memberById || {};
+      // Not M.trust.ownAgent (tsk-kgph82yystd8): this asks only for the owner of whatever member
+      // a bridge names, with no kind check, and a removed one still counts; kept as it is.
       const owns = (id) => !!byId[id] && byId[id].owner_id === ctx.me.id;
       const serving = m.bridging_for || [];
       if (!mine && !ctx.canAdmin && !m.bridges.some((c) => owns(c.member_id)) && !serving.some((c) => owns(c.member_id))) return null;
@@ -957,9 +961,7 @@ window.Maity = window.Maity || {};
       // or the role proxy, and lowering an owner, only from an owner (owner_only):
       // a non-owner is not offered them. The member's own trust and role stay
       // offered (a project role included), so saving other fields never changes them.
-      const trustOffered = (ctx.isOwner ? M.trust.TRUSTS : M.trust.owner(m) ? ["owner"] : ["member", "guest"])
-        .filter((t) => t !== "owner" || m.kind === "human");
-      if (m.trust && !trustOffered.includes(m.trust)) trustOffered.push(m.trust);
+      const trustOffered = M.trust.offeredTrusts(ctx, m.kind === "human" ? "human" : "agent", { edit: true, current: m });
       const trust = keyed("trust:" + m.id, h("select", { id: id("trust") }, trustOffered.map((t) => h("option", { value: t }, M.trust.trustWord(t)))));
       trust.value = draft.trust !== undefined ? draft.trust : m.trust;
       const role = keyed("role:" + m.id, h("select", { id: id("role") }));
@@ -971,8 +973,7 @@ window.Maity = window.Maity || {};
         // A kept project role's member starts on its keep choice (M.trust.currentValue).
         const current = M.trust.currentValue(m);
         const wanted = role.value || (draft.role !== undefined ? draft.role : current);
-        const proxyOk = trust.value === "admin" && (ctx.isOwner || m.role === "proxy");
-        const offered = M.trust.offered(ctx, M.trust.ROLES.filter((r) => r !== "proxy" || proxyOk)).concat(own.map((x) => x.name));
+        const offered = M.trust.offeredRoles(ctx, trust.value, { current: m }).concat(own.map((x) => x.name));
         if (m.role && m.role !== "proxy" && !offered.includes(m.role)) offered.push(m.role);
         M.trust.fillRoles(role, offered, wanted, offered.includes(m.role) ? current : "coder", own, m);
       };

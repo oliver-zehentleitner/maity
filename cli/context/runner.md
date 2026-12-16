@@ -6067,8 +6067,9 @@ descriptor.
 **Status:** active
 **Evidence:** confirmed
 **Source:** card tsk-hbe2rrx3h2ja (card 2 of the GitLab design proposal, PR #2717, gap 3 and section 6), the design as both reviewers approved it at e7069d9e and the lead's note on the card (nte-1v1rphh23g70: card 2 runner-local only, GitHub records byte for byte, the hub comparison moved to card 2b), and the owner's decision on the card (card update 314820: one command prefix per forge, so the deny list covers gh and glab together), 2026-12-15
-**Revisit when:** card 2b lets `serve` compare the hub's kind with `[forges]`, a forge other than GitHub and GitLab gets commands on the agent side, or a record has to carry more than the kind
+**Revisit when:** the hub's kind is to decide more than a warning, a forge other than GitHub and GitLab gets commands on the agent side, or a record has to carry more than the kind
 **See:** runner.md#placed-agents-open-and-read-their-pull-requests-through-maity-gh-pinned-to-the-clones-repository — 9f43804d-cfdc-4496-b07b-b01e65fc6410 — as of 2026-12-14
+**See:** runner.md#serve-warns-when-the-hubs-forge-kind-differs-from-forges-and-only-warns — 64d836f4-71e8-4fcc-b0f6-df2afb8688d7 — as of 2026-12-15
 
 The runner decides which forge a repository's host is from its own
 configuration: `gitlab.com` is GitLab built in, and the operator lists
@@ -6104,10 +6105,10 @@ together.
 
 **Rejected alternatives:**
 - The kind the hub declares for the project: a credential would then go
-  wherever a project's settings point it. At most a cross-check, and the
-  runner cannot see one today (the placement and the hello carry no
-  kind); card 2b adds it to the hub and compares in `serve`, not in
-  `check`, which must not call the state-changing hello.
+  wherever a project's settings point it. At most a cross-check: card 2b
+  (tsk-7g73s1b8zc3t) gave the placement and the hello the kind of the
+  hub's read list, and `serve` logs where it differs, never `check`,
+  which must not call the state-changing hello (64d836f4-71e8-4fcc-b0f6-df2afb8688d7).
 - Probing the host (`GET /api/v4/version`) at each start: a network call
   per start that proves nothing about the operator's intent.
 - A kind line in all three records (`github` too), which this card's first
@@ -6143,6 +6144,61 @@ repository would name commands that only refuse.
   already is.
 - Leaving the `maity gh` prompt on GitLab placements until card 5: it
   tells the agent to run commands that refuse.
+
+## `serve` warns when the hub's forge kind differs from `[forges]`, and only warns
+
+**Id:** 64d836f4-71e8-4fcc-b0f6-df2afb8688d7
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-7g73s1b8zc3t (card 2b of `docs/design/gitlab-agent-side.md`, section 6 and gap 3), the go request nte-s9q86hwvkdkt and the lead's go on it (nte-jc0gnv8r21s0: one PR, `forge_kind` always present, `null` for unlisted, withheld or absent, the runner's warning log-only, `[forges]` alone decides, and the plan's three proposals taken as planned), 2026-12-15
+**Revisit when:** the hub's kind is to decide anything on the runner, the warning proves too noisy on long-running services (repeated after every reconnect), or a read-only hub endpoint lists the projects' kinds so `check` could compare
+**See:** runner.md#which-forge-a-repository-is-on-is-the-runners-own-forges-list-only-gitlabs-records-carry-a-first-line — ad67c871-730e-4cb8-bdfb-ab4af39b9d3f — as of 2026-12-15
+**See:** https://github.com/oliver-zehentleitner/maity — e668c084-ec3e-4028-8efd-a1388775f01f — as of 2026-12-15
+
+The hub names, beside each repository it hands over, the kind its read
+list `MAITY_FORGE_HOSTS` gives the host (`forge_kind`, docs/api.md §15.8).
+`config.forge_disagreement` compares it with `forge_of`: the hub's `null`
+reads as `github`, the default every unlisted host has here, so a hub
+`null` against a `[forges]` `gitlab` warns, and so does a hub `gitea` or
+`bitbucket` against the runner's `github`. A value outside the hub's
+kinds is logged as unknown and not compared: a string cut to 40
+characters before it is cleaned, anything else by its type name only.
+No key (an older hub) and no repository (withheld, none, or longer than
+2048 characters) log nothing. Every value from the hub is validated and
+bounded before it reaches the line: the project is named only by a full
+name `FULL_NAME` takes, the placement only by an id `PLACEMENT_ID`
+takes, each else by a fixed label, and the host is the runner's own
+parse of the URL (a DNS name, else a fixed text), never the hub's text. `serve` logs it on each hello,
+per project, and the supervisor at each placement start, before the
+context is built. Nothing else reads the hub's kind: the records, the
+prompt and the deny list follow `forge_of` alone. `check` does not
+compare.
+
+**Reason:** the operator should learn when the hub and the runner disagree
+on a host, the case where `maity gh` would be pointed at GitLab, or a
+GitLab credential (later cards) at a host the hub does not read as
+GitLab; but a credential must never follow a kind the hub's
+configuration names. `check` would need the hello, which ends the live
+runner session and overwrites the stored capabilities, and no read-only
+runner endpoint lists the projects' kinds. Repeating the line on every
+hello and every start is the design's wording, kept as the lead's go
+took the plan; a warning that the operator fixes once stops by itself.
+
+**Rejected alternatives:**
+- Letting the hub's kind override or refuse a start: the trust model of
+  ad67c871, where only the operator's list on the runner decides.
+- Reading the hub's `null` as "nothing to compare": a host the runner
+  sends GitLab's records for while the hub does not read it as GitLab
+  would go unnoticed.
+- Once per project and kind per service run (as `_probe_warning`
+  does): proposed as an alternative in the go request; the lead kept the
+  design's repetition.
+- Comparing in `check`: it would have to call the state-changing hello.
+- Writing the hub's text as it came, only cleaned by `textsafe.inline`:
+  the runner's log keeps every line, so a value the hub sends must not
+  decide how long a line gets or what it says beyond the kind; the first
+  review round of the card's pull request asked for the bounds.
 
 ## A placed lead merges, edits, readies and reads CI through `maity gh`, gated by a grant and the hub's role
 

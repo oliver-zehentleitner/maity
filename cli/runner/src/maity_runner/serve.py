@@ -134,7 +134,17 @@ class Service:
         if self.supervisor is not None and isinstance(packet, dict):  # the watch's hub time
             self.supervisor.clock(packet.get("server_time"))
         log(f"connected as {self._name(runner)}; session {textsafe.inline(self.session_id)}")
+        self._forge_kinds(packet.get("projects"))
         self._take(packet.get("placements"), started)
+
+    def _forge_kinds(self, projects: Any) -> None:
+        """Each project whose `forge_kind` from the hub differs from `[forges]`, logged at every
+        hello (card 2b). Only a warning; `check` never compares, as the hello changes state."""
+        for entry in projects if isinstance(projects, list) else []:
+            name = entry.get("full_name") if isinstance(entry, dict) else None
+            line = config.forge_disagreement(self.cfg.forges, config.project_label(name), entry)
+            if line is not None:
+                log(line)
 
     def poll(self) -> bool:
         """One long-poll; True when it returned events (a wake-up)."""

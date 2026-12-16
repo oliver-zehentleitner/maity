@@ -611,6 +611,8 @@ window.Maity = window.Maity || {};
 
   // What an outsider manages here (§2.3, "What an outsider reads"; review A2924): their agents
   // with trust `outside` alone, the hub answering the owner's calls from outside for no other.
+  // Its own check, not M.trust.ownAgent (tsk-kgph82yystd8): the outsider sites keep theirs as
+  // they are (js/join.js `byIdOutside` asks the same).
   const outsideOwned = (ctx, m) => m.kind === "agent" && m.owner_id === ctx.me.id && !m.removed_at && m.trust === "outside";
 
   // An outsider's head on this page (tsk-s80r0zyp5ya3): the Team page's own (js/members.js
@@ -639,7 +641,7 @@ window.Maity = window.Maity || {};
   // project (tsk-d61rvjm6gteh: that was the Agents page's slowest part).
   const ownCredentials = (ctx) => {
     // An outsider's: only their agents with trust `outside` (`outsideOwned`), whose credentials the
-    // hub lists them.
+    // hub lists them. Kept as written (tsk-kgph82yystd8): an outsider site, and no write access asked.
     const own = new Map(ctx.members.filter((m) => m.kind === "agent" && m.owner_id === ctx.me.id && !m.removed_at
       && (!M.trust.outsider(ctx) || outsideOwned(ctx, m))).map((m) => [m.id, m]));
     return (ids) => Promise.all(ids.filter((id) => own.has(id)).map((id) => M.agentParts.loadCredentials(ctx, own.get(id))

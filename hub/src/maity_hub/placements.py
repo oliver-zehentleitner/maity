@@ -24,7 +24,16 @@ from pydantic import AwareDatetime, TypeAdapter, ValidationError
 from sqlalchemy import Connection, and_, delete, func, insert, not_, or_, select, update
 from sqlalchemy.exc import IntegrityError
 
-from maity_hub import allowed_projects, availability, avatars, clock, events, mentions, namespace
+from maity_hub import (
+    allowed_projects,
+    availability,
+    avatars,
+    clock,
+    events,
+    forge,
+    mentions,
+    namespace,
+)
 from maity_hub import tables as t
 from maity_hub.chunks import chunks
 from maity_hub.errors import ApiError, invalid
@@ -632,17 +641,29 @@ def runner_sessions(conn: Connection, placements: list[Any]) -> dict[str, dict[s
     return found
 
 
+def runner_forge_kind(repository: str | None, forge_hosts: Iterable[tuple[str, str]]) -> str | None:
+    """`forge_kind` beside a `repository` a runner reads (§15.8): the kind the operator's read
+    list `MAITY_FORGE_HOSTS` gives its host (`forge.listed_kind`), `null` for a host the list
+    does not name (github.com, which it never names, included) and wherever `repository` is
+    `null`, withheld or absent, so the kind never says more than the URL would. Only a
+    cross-check for the runner, whose own `[forges]` decides (hub/context/placements.md)."""
+    return forge.listed_kind(repository, forge_hosts)
+
+
 def for_runner(
     conn: Connection,
     placement: Any,
     skill: dict[str, str],
     sessions: dict[str, dict[str, Any] | None] | None = None,
+    *,
+    forge_hosts: Iterable[tuple[str, str]],
 ) -> dict[str, Any]:
     """A placement as its runner reads it (§15.8): never the briefing, the approval or
     who created it. `skill` is the Keep the Why skill the instance names
     (ktw_skill.for_runner), given only for a project that uses Keep the Why. `sessions` is
     `runner_sessions` of the page the placement is read in; without it the placement's own
-    is computed."""
+    is computed. `forge_hosts` is the operator's read list `MAITY_FORGE_HOSTS`, whose kind
+    for the repository's host the workspace carries as `forge_kind` (`runner_forge_kind`)."""
     if sessions is None or placement.id not in sessions:
         sessions = runner_sessions(conn, [placement])
     project = conn.execute(
@@ -657,6 +678,7 @@ def for_runner(
         select(t.runner.c.owner_id).where(t.runner.c.id == placement.runner_id)
     ).scalar()
     agent_id, handle = _agent_ref(conn, placement)
+    repository = repository_for(conn, project, runner_owner)
     found: dict[str, Any] = {
         "id": placement.id,
         # The full name, the fixed id the runner keys the clone on, and the earlier full
@@ -682,7 +704,8 @@ def for_runner(
             "clone": placement.clone,
             "branch": placement.branch,
             # Withheld from an outsider's runner while not found public (§15.8, ruling Q1).
-            "repository": repository_for(conn, project, runner_owner),
+            "repository": repository,
+            "forge_kind": runner_forge_kind(repository, forge_hosts),
         },
         "rejoin": placement.rejoin,
         "fresh_session": fresh_session(placement),

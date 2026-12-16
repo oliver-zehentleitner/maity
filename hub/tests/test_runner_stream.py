@@ -256,6 +256,7 @@ def test_hello_opens_a_session_and_answers_the_packet(
             "full_name": "maintainer/maity",
             "name": "Maity",
             "repository": "https://github.com/oliver-zehentleitner/maity",
+            "forge_kind": None,
         }
     ]
     assert packet["placements"] == []

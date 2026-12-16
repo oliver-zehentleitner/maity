@@ -2644,6 +2644,13 @@ class Supervisor:
             # A reset (§15.6): the generation's first session is a fresh one, never the last
             # conversation resumed; a later resume in it (after `hung`) continues the new one.
             reset = bool(p.get("fresh_session")) and rec.sessions == 0
+            # The hub's kind for the repository against `[forges]`, at each start: logged only,
+            # `forge_of` alone decides the records and the prompt (card 2b).
+            disagrees = config.forge_disagreement(
+                self.cfg.forges, config.placement_label(p["id"]), p["workspace"]
+            )
+            if disagrees is not None:
+                self.log(disagrees)
             context = self._context(p, harness, place, target, rec.resume and not reset,
                                     view=view, scratch=scratch, skill=skill,
                                     venvs=built)  # fmt: skip
