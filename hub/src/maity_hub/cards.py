@@ -26,7 +26,7 @@ from sqlalchemy import (
 from maity_hub import clock
 from maity_hub import tables as t
 from maity_hub.errors import ApiError, forbidden, invalid
-from maity_hub.scopes import ROLES, has_scope
+from maity_hub.scopes import ROLES, has_scope, role_tokens
 
 if TYPE_CHECKING:  # access imports the caller, which reads the claims below: cards stays a leaf
     from maity_hub.access import Membership
@@ -44,6 +44,17 @@ CLOSED = ("done", "cancelled")
 CREATE_STATUSES = ("proposed", "open")
 # The two signatures under `done_authority: reviewer_and_tester` and their scopes (§6.4).
 SIGNATURES = {"review": "tasks:review", "test": "tasks:test"}
+# Who moves a reported card to done under each `done_authority` (§6.4), by built-in role:
+# the one table every reader derives its own shape from. `holder` is not in it (the holding
+# instance, `holds`), and `admin` names no role: each reader keeps its own admin check.
+DONE_AUTHORITY: dict[str, tuple[str, ...]] = {
+    "reviewer": ("reviewer",),
+    "tester": ("tester",),
+    "reviewer_and_tester": ("reviewer", "tester"),
+    "admin": (),
+}
+# The scope each role of the table holds the authority by.
+DONE_ROLE_SCOPES = {"reviewer": "tasks:review", "tester": "tasks:test"}
 
 
 class _Instances:
@@ -127,15 +138,30 @@ def has_done_authority(conn: Connection, mine: Membership, card: Any) -> bool:
     authority = mine.project.done_authority
     if authority == "holder":
         return holds(mine, card)
-    if authority in ("reviewer", "tester", "reviewer_and_tester") and outside_caller(conn, mine):
+    if not done_roles(authority):  # `admin`, and a value the table does not know
+        return mine.may("tasks:admin")
+    if outside_caller(conn, mine):
         return False
-    if authority == "reviewer":
-        return mine.may("tasks:review")
-    if authority == "tester":
-        return mine.may("tasks:test")
-    if authority == "reviewer_and_tester":
-        return mine.may("tasks:review") or mine.may("tasks:test")
-    return mine.may("tasks:admin")
+    return any(mine.may(scope) for scope in done_scopes(authority))
+
+
+def done_roles(authority: str) -> tuple[str, ...]:
+    """The built-in roles that hold `authority` (§6.4): none for `holder` and `admin`."""
+    return DONE_AUTHORITY.get(authority, ())
+
+
+def done_scopes(authority: str) -> tuple[str, ...]:
+    """The scopes that hold `authority`, any one of them (§6.4): `tasks:admin` under
+    `admin`, none under `holder`."""
+    if authority == "admin":
+        return ("tasks:admin",)
+    return tuple(DONE_ROLE_SCOPES[role] for role in done_roles(authority))
+
+
+def done_role_tokens(authority: str) -> list[str]:
+    """The `role:` tokens an event names to reach the roles that hold `authority`, the
+    security teams built on them included (`scopes.role_tokens`)."""
+    return [token for role in done_roles(authority) for token in role_tokens(role)]
 
 
 def outside_caller(conn: Connection, mine: Membership) -> bool:
@@ -419,12 +445,9 @@ def refuse_same_team_review(mine: Membership, card: Any) -> None:
 
 
 def authority_scope(mine: Membership) -> str:
-    return {
-        "reviewer": "tasks:review",
-        "tester": "tasks:test",
-        "reviewer_and_tester": "tasks:review",
-        "admin": "tasks:admin",
-    }.get(mine.project.done_authority, "tasks:write")
+    """The one scope a refusal for lack of done authority names: the first that holds it
+    (`tasks:review` under `reviewer_and_tester`), else `tasks:write`."""
+    return next(iter(done_scopes(mine.project.done_authority)), "tasks:write")
 
 
 def _dependency_select(card_id: str, *columns: Any) -> Select[Any]:

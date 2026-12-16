@@ -16,7 +16,7 @@ from sqlalchemy import Connection, and_, or_, select, update
 from maity_hub import clock
 from maity_hub import tables as t
 from maity_hub.access import Membership
-from maity_hub.cards import CLOSED, open_claims
+from maity_hub.cards import CLOSED, done_scopes, open_claims
 from maity_hub.errors import ApiError
 from maity_hub.events import Actor, emit
 from maity_hub.scopes import counts_as, has_scope, in_admin_team
@@ -140,16 +140,6 @@ def available(conn: Connection, project: Any, rows: list[Any], now: datetime) ->
 # --- who may take what -----------------------------------------------------------------------
 
 
-# The scopes that hold each done authority (§6.4): a substitute holding one of them never
-# takes a `review` card it would then review or test itself.
-DONE_SCOPES = {
-    "reviewer": ("tasks:review",),
-    "tester": ("tasks:test",),
-    "reviewer_and_tester": ("tasks:review", "tasks:test"),
-    "admin": ("tasks:admin",),
-}
-
-
 def may_take_card(conn: Connection, project: Any, card: Any, sub: Any) -> bool:
     """A card with an open takeover (an objection hold included) stays with the covered
     member: the takeover's `from` is not rewritten under it (§6.12, §6.19). Never its own
@@ -161,7 +151,9 @@ def may_take_card(conn: Connection, project: Any, card: Any, sub: Any) -> bool:
         return False
     if card.status != "review":
         return True
-    held = DONE_SCOPES.get(project.done_authority, ())
+    # A substitute holding one of the scopes that hold the done authority never takes a
+    # `review` card it would then review or test itself (§6.4).
+    held = done_scopes(project.done_authority)
     return not any(has_scope(sub.trust, sub.role_base, _kind(sub), scope) for scope in held)
 
 

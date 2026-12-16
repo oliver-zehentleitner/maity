@@ -9,7 +9,7 @@ from typing import Any
 import pytest
 from sqlalchemy import Engine, select
 
-from maity_hub import events, merged, scopes
+from maity_hub import cards, events, scopes
 from maity_hub import tables as t
 from maity_hub.views import principal_id
 from tests import factory, flow
@@ -177,7 +177,7 @@ def test_a_merge_and_a_report_reach_the_security_team_built_on_the_role(
             conn,
             project_id,
             "task_merged",
-            merged.AUTHORITY[authority],
+            cards.done_role_tokens(authority),
             {"done_authority": authority, "closed": False},
         )
         events.emit(
