@@ -220,12 +220,15 @@ before altering the table.
 **Type:** decision
 **Status:** active
 **Evidence:** inferred
-**Source:** card tsk-fcp02zgh3cbw; docs/api.md §19.3.1
+**Source:** card tsk-fcp02zgh3cbw; docs/api.md §19.3.1; card tsk-xvj1ytw9tm08 (the shared builders)
 **Revisit when:** a part of the packet that tells an agent who it is starts depending on its session or its credential
+**See:** memory.md#the-resume-packet-and-the-briefing-view-build-their-shared-parts-in-toldpy — 045c1c5f-491d-4d89-ad48-a3a8eaf53ae4 — as of 2026-12-16
 
 `GET …/members/{id}/briefing` lives in `routes/briefing_view.py` and calls the same pieces as the
-packet: `memory.compact_block`, `preferences.texts`, `guide.of`, `rules.generate`. The two
-functions were split out of their `packet` forms, which only add `changed_since_cursor`.
+packet: `memory.compact_block` and `preferences.texts`, split out of their `packet` forms, which
+only add `changed_since_cursor`; the parts both say alike from `told.py` (the guide through
+`briefing_layers.assemble` and `legacy`, `setup`, `keep_the_why`, the start of `me`, the isolated
+agent's small packet); and the rules through `rules.for_member`.
 
 **Reason:** the packet's own builder locks the project, marks events delivered and reads the
 caller's credential, so reusing it whole would have changed what the agent's next resume gets.
@@ -245,6 +248,46 @@ has an active placement, since no resume request is there to say so. An owner ou
   project.
 - A flag on `_packet` to skip its side effects: every later write in it would have to remember it,
   and a miss would change a resume from a read.
+
+## The resume packet and the briefing view build their shared parts in `told.py`
+
+**Id:** 045c1c5f-491d-4d89-ad48-a3a8eaf53ae4
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-xvj1ytw9tm08 and the lead's approval of its survey, 2026-12-16; docs/api.md §5.2, §6.2, §19.3.1
+**Revisit when:** the packet's shape of `membership.guide` and `briefing` changes (req-yg92aqzf1knw), the owner decides whether the view must match an outside agent's resume, or a third reader of these parts appears
+**See:** memory.md#the-briefing-view-computes-the-packets-parts-without-the-resume — 2b6f40c8-71de-4e95-a3c2-9d18e5f7b063 — as of 2026-12-16
+
+`told.py` holds the parts the resume packet (`routes/me_session.py`) and the briefing view
+(`routes/briefing_view.py`) say alike: `me_block` (the first four keys of `me`),
+`project_head`, `isolated_packet` (`membership` and `project` of an isolated agent), `setup_block`,
+`guide_block` (`briefing_layers.assemble` with the restricted set, then `legacy`) and
+`keep_the_why_block`. Each route keeps its own further keys and their order: the packet's `me`
+has the instance keys before `owner`, the owner's meat-proxy parts and language and
+`git_identity`; the view's has `owner` first and the instance keys only with `?instance=`; the
+isolated resume's `me` has only the instance after the four. The view keeps its `keep_the_why` key
+order (`enabled` after the loading keys, `instruction` last) by projecting the shared block. The
+packet reads the credential and the project's full name once and hands them to the builders.
+
+A known difference stays as it is: an agent with trust `outside` gets no `setup`, no
+`keep_the_why` and no rules text in its resume (`_from_outside`), while the briefing view shows
+them to an owner or admin who reads it. The view is read by those humans, not by the outside agent,
+so it does not hand the agent anything. Whether the view should match the resume exactly here is
+an open question for the owner.
+
+**Reason:** the same parts were written twice and had begun to drift in wording only. One builder per
+part keeps the two equal where the contract says they are equal, and a test holds them equal for
+one membership, the isolated case included. The response bytes did not change: every key order
+that differed stays with its route.
+
+**Rejected alternatives:**
+- Reusing `_packet` for the view: it locks the project, marks events delivered and reads the
+  caller's credential (2b6f40c8).
+- One builder that both routes call whole: `me`, the key orders and the outside rules differ
+  between them, so it would need a flag per difference, or change what one of them answers.
+- Normalising the view's `keep_the_why` order to the packet's: a change of the bytes the view
+  answers, not part of a clean-up.
 
 ## An outsider's agent reads and writes no memory of the project
 

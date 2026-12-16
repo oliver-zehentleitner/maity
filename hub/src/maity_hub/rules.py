@@ -350,6 +350,50 @@ def generate(
     return "\n".join(lines) + "\n"
 
 
+def arbiter_text(conn: Connection, project: Any) -> str:
+    """Who arbitrates contract cards, as the rules name it (§6.1 `contract_arbiter`): the admin
+    role, a member by its principal id, a former member by the id stored."""
+    from maity_hub.access import member_row
+    from maity_hub.errors import ApiError
+    from maity_hub.views import principal_id
+
+    if project.contract_arbiter == "trust:admin":
+        return "the admin role"
+    try:
+        row = member_row(conn, project.id, project.contract_arbiter)
+    except ApiError:  # a former member: name the id
+        return f"`{project.contract_arbiter}`"
+    return f"`{principal_id(conn, row.id)}`"
+
+
+def for_member(
+    conn: Connection,
+    project: Any,
+    membership: Any,
+    *,
+    supervised: bool,
+    bridging_for: list[Any] | None = None,
+) -> str:
+    """The rules document `membership` reads in `project` (the row the caller holds): its trust,
+    role and `role_base`, the arbiter, and the bridge's lines while it lends its hands to anyone
+    (§2.3). `bridging_for`: the membership's list where the caller has read it already, else read
+    here."""
+    from maity_hub import bridges
+
+    arbiter = arbiter_text(conn, project)
+    if bridging_for is None:
+        bridging_for = bridges.views(conn, [membership.id])[membership.id]["bridging_for"]
+    return generate(
+        project,
+        membership.trust,
+        membership.role,
+        arbiter,
+        supervised=supervised,
+        bridging=bool(bridging_for),
+        base=membership.role_base,
+    )
+
+
 def text_digest() -> str:
     """The digest of the text the hub generates (§6.9): every text constant of this module
     and ten rendered sample documents, so that a sentence written inside `generate` changes
