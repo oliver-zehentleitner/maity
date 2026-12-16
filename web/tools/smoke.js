@@ -30480,7 +30480,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     const ppRow = () => main.querySelectorAll("tr.member-manage").find((r) => r.id === "member-manage-agt-c");
     const ppPic = ppRow() && ppRow().querySelector(".member-picture");
     const ppBox = ppRow() && ppRow().querySelector(".profile-delete-box");
-    expect(ppPic && ppPic.querySelector(".member-picture-title") && byId("avatar-file-agt-c") && !ppPic.querySelector(".picture-controls .actions button")
+    expect(ppPic && ppPic.querySelector(".member-picture-title") && byId("avatar-file-agt-c") && !btn(ppPic, win.Maity.t("picture.remove"))
       && !ppPic.querySelector(".error") && ppBox && !text(ppBox).includes("It is a member of"),
       "profile: on Members a profile GET /agents lacks keeps the picture without Remove and the deletion naming no project");
     byId("profile-delete-agt-c").value = "@agent-c"; byId("profile-delete-agt-c").dispatch("input");
