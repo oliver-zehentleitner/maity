@@ -34,7 +34,7 @@ from maity_hub.events import Actor, emit, lock_project
 from maity_hub.ids import INSTANCE_PATTERN, new_instance_id
 from maity_hub.models import Strict
 from maity_hub.scopes import tokens_of
-from maity_hub.seen import ONLINE, latest_call, presence_by_age
+from maity_hub.seen import latest_call, presence_by_age
 
 BOUND = 1000  # the hub's bound of `max_instances`; its ceiling is in ceilings.py (§6.31)
 
@@ -427,7 +427,6 @@ def views(
     every membership, or for the membership ids it holds; `names` (agent id -> global
     name, §6.3) adds the instance's `name`. `projects` (id -> row) is the caller's read of
     the members' projects, when it has made it."""
-    from maity_hub import listening  # the in-process registry of open long-polls
 
     rows = {m.id: m for m in members if m.agent_id is not None}
     if not rows:
@@ -445,7 +444,7 @@ def views(
     sessions, episodes = live_sessions_and_episodes(conn, [c.id for c in credentials], list(rows))
     latest = latest_sessions(conn, [c.id for c in credentials if c.id not in sessions])
     claims = _claim_counts(conn, list(rows))
-    heard = listening.which((s.id for s in sessions.values()), conn)  # one read for all
+    heard = _heard(conn, sessions)
     found: dict[int, list[dict[str, Any]]] = {m: [] for m in rows}
     for c in credentials:
         member = rows[c.membership_id]
@@ -538,15 +537,13 @@ def _shared_workspaces(
 def unpaused_presences(conn: Connection, membership_ids: Iterable[int]) -> dict[int, list[str]]:
     """Per agent membership the presence of each active instance nobody paused (§5.3), for a
     reader that needs no instance view; a membership without instances is absent."""
-    from maity_hub import listening  # the in-process registry of open long-polls
 
     credentials = conn.execute(
         credential_rows().where(
             t.instance_attachment.c.membership_id.in_(list(membership_ids)), attached_now()
         )
     ).all()
-    sessions = _live_sessions(conn, [c.id for c in credentials])
-    heard = listening.which((s.id for s in sessions.values()), conn)  # one read for all
+    sessions, heard = _listening(conn, [c.id for c in credentials])
     found: dict[int, list[str]] = {}
     for c in credentials:
         shown = found.setdefault(c.membership_id, [])
@@ -576,6 +573,21 @@ def _live_sessions(conn: Connection, credential_ids: list[str]) -> dict[str, Any
             )
         )
     }
+
+
+def _heard(conn: Connection, sessions: dict[str, Any]) -> set[str]:
+    """The ids of `sessions` (per credential, as `_live_sessions` gives them) that hold a
+    long-poll now (`listening.which`): one read for all."""
+    from maity_hub import listening  # the in-process registry of open long-polls
+
+    return listening.which((s.id for s in sessions.values()), conn)
+
+
+def _listening(conn: Connection, credential_ids: list[str]) -> tuple[dict[str, Any], set[str]]:
+    """Per credential its open session (`_live_sessions`), and those sessions that listen
+    (`_heard`)."""
+    sessions = _live_sessions(conn, credential_ids)
+    return sessions, _heard(conn, sessions)
 
 
 def live_sessions_and_episodes(
@@ -697,7 +709,6 @@ def round_robin(conn: Connection, member: Any) -> str | None:
     """The next instance after the one last chosen, in order of `created_at`, skipping
     revoked and paused ones and preferring those online (§6.18); `None` when none is
     left, which leaves the card to the team. Remembers the choice."""
-    from maity_hub import listening  # the in-process registry of open long-polls
 
     if member.paused_since is not None:
         return None
@@ -723,16 +734,12 @@ def round_robin(conn: Connection, member: Any) -> str | None:
     # take turns.
     after = [c for c in candidates if last is not None and (c.created_at, c.id) > tuple(last)]
     order = after + [c for c in candidates if c not in after]
-    sessions = _live_sessions(conn, [c.id for c in order])
-    heard = listening.which((s.id for s in sessions.values()), conn)
-    now = clock.now()
+    sessions, heard = _listening(conn, [c.id for c in order])
 
     def online(c: Any) -> bool:
         session = sessions.get(c.id)
-        if session is not None and session.id in heard:
-            return True
-        seen = c.last_used_at
-        return session is not None and seen is not None and now - latest_call(seen) <= ONLINE
+        listens = session is not None and session.id in heard
+        return presence(c.last_used_at, session is not None, listens) == "online"
 
     chosen: str = next((c for c in order if online(c)), order[0]).instance
     conn.execute(
@@ -756,7 +763,6 @@ def team_wakes(
     lead, or the listening instance with the fewest claims (ties to the one idle longest); none
     when nobody of the team listens. `None` when no team was narrowed. The actor's own team is
     never woken by its own event, so it is left out."""
-    from maity_hub import listening  # the in-process registry of open long-polls
 
     teams = [
         m
@@ -782,8 +788,7 @@ def team_wakes(
             t.instance_attachment.c.membership_id.in_([m.id for m in teams]), attached_now()
         )
     ).all()
-    sessions = _live_sessions(conn, [c.id for c in credentials])
-    heard = listening.which((s.id for s in sessions.values()), conn)
+    sessions, heard = _listening(conn, [c.id for c in credentials])
     listening_now = [
         c
         for c in credentials
