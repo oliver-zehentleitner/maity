@@ -118,11 +118,10 @@ def granted(root: Path, dot_git: int | None = None) -> tuple[str, str]:
 
 def plain_repository(value: str) -> bool:
     """Whether `value` is a repository the push record holds, for its writer
-    (`adapters.push_record`) and its reader alike: `host/<path>` (`ghpr.REPOSITORY`, no port)
-    that is also a repository entry (`repourl.problem`: a host name, a path of as many
-    segments as the hub stores on that host, `owner/name` on github.com and bitbucket.org and
-    2 to 22 elsewhere, none of them `.`, `..` or `-`)."""
-    return bool(ghpr.REPOSITORY.fullmatch(value)) and repourl.problem(value) is None
+    (`adapters.push_record`) and its reader alike: the records' one rule, `repourl.recorded`
+    (`host/<path>` without a port, a path the hub stores on that host), which `maity gh`'s
+    reader applies as well."""
+    return repourl.recorded(value)
 
 
 def branch_of(words: list[str], root: Path) -> str:
@@ -198,7 +197,7 @@ def check_origin(root: Path, repository: str) -> None:
     lowercased, a trailing `.git` dropped, owner and name compared without ASCII case):
     `origin` then means that repository, and a clone pointed elsewhere is said so, not pushed
     past. The key read from the URL must first be the record's own ASCII grammar
-    (`ghpr.REPOSITORY`): Unicode case folding would take the Kelvin sign U+212A for `k` or
+    (`repourl.recorded`): Unicode case folding would take the Kelvin sign U+212A for `k` or
     the long s U+017F for `s`, so a non-ASCII origin is never compared, only refused (review
     of #2598)."""
     done = _git(root, ["config", "-z", "--get-all", f"remote.{REMOTE}.url"], proc.TIMEOUT)
@@ -211,7 +210,7 @@ def check_origin(root: Path, repository: str) -> None:
         if (
             key is None
             or not key.isascii()
-            or not ghpr.REPOSITORY.fullmatch(key)
+            or not repourl.recorded(key)
             or key.lower() != repository.lower()
         ):
             shown = _shown(url)

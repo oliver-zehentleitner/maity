@@ -11,6 +11,7 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import re
 import shlex
 import shutil
 import stat
@@ -26,7 +27,7 @@ import pytest
 from maity_runner import supervisor
 from maity_runner.asuser import AsUser
 
-from maity import cli, clonecheck, ghpr, hub, inclone, state
+from maity import cli, clonecheck, ghpr, hub, inclone, repourl, state
 from maity import session as session_module
 from maity.commands import report
 
@@ -350,11 +351,11 @@ def test_a_subgroup_repository_is_refused_in_words_and_gh_never_runs(
 
 def test_owner_name_splits_two_segments_and_refuses_more() -> None:
     assert ghpr.owner_name("github.com/o/n") == ("github.com", "o", "n")
-    assert ghpr.REPOSITORY.fullmatch("gitlab.example/g/sub/n")
+    assert repourl.recorded("gitlab.example/g/sub/n")
     deep = "gitlab.example/" + "/".join(f"g{i}" for i in range(1, 22)) + "/n"  # 22
-    assert ghpr.REPOSITORY.fullmatch(deep)
-    assert not ghpr.REPOSITORY.fullmatch(deep.replace("/n", "/g22/n"))  # 23
-    assert not ghpr.REPOSITORY.fullmatch("github.com/o")
+    assert repourl.recorded(deep)
+    assert not repourl.recorded(deep.replace("/n", "/g22/n"))  # 23
+    assert not repourl.recorded("github.com/o")
     for repository in ("gitlab.example/g/sub/n", deep):
         with pytest.raises(ghpr.Refused, match="owner/name only"):
             ghpr.owner_name(repository)
@@ -2967,11 +2968,15 @@ def test_the_kind_is_gitlab_only_for_three_lines_with_the_first_exactly_gitlab()
     assert ghpr.record_kind([]) == (ghpr.GITHUB, [])
 
 
+# An older maity's `ghpr.REPOSITORY`, the pattern its reader checked the repository line with.
+OLDER_REPOSITORY = re.compile(r"[a-z0-9.-]+(?:/[A-Za-z0-9_.-]+){2,22}")
+
+
 def _older_maity_takes(record: str, lead: bytes | None = None) -> bool:
     """main's checks before the forge kind, verbatim (ghpr.granted and lead_granted at
     61163c42): exactly two lines, the first a repository; the lead record exactly LEAD_RECORD."""
     lines = record.splitlines()
-    if len(lines) != 2 or not ghpr.REPOSITORY.fullmatch(lines[0]):
+    if len(lines) != 2 or not OLDER_REPOSITORY.fullmatch(lines[0]):
         return False
     return lead is None or lead == ("lead" + os.linesep).encode("ascii")
 

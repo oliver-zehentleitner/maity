@@ -321,6 +321,40 @@ def test_a_wildcard_entry_refuses_malformed_path_segments(url: str) -> None:
     assert config.repository_allowed("https://github.com/o/x.git", cfg.limits.repositories)
 
 
+def _stored(n: int, tail: str = "") -> str:
+    """`gitlab.example/<path>` whose `https://` form is `n` characters with `tail` (`/*`)."""
+    left = n - len("https://gitlab.example/") - len(tail)
+    segments: list[str] = []
+    while left > 0:
+        if segments:
+            left -= 1
+        segments.append("a" * min(200, left))
+        left -= len(segments[-1])
+    value = "gitlab.example/" + "/".join(segments) + tail
+    assert len("https://" + value) == n
+    return value
+
+
+def test_an_entry_as_long_as_the_hub_stores_loads_and_one_past_it_does_not() -> None:
+    """`limits.repositories` and the keys of `[repositories.*]` take the hub's stored maximum
+    (`repourl.STORED_URL_MAX`, measured as `https://<host>/<path>`) and refuse one character
+    more at load, naming the key and the limit (tsk-cqbk129nphbx)."""
+    at, star = _stored(2048), _stored(2048, "/*")
+    cfg = _parse(json.dumps([at, star]), f'\n[repositories."{at}"]\nallow = ["make test"]\n')
+    assert list(cfg.repositories) == [at]
+    assert config.repository_allowed(f"https://{at}", cfg.limits.repositories)
+    past = _stored(2049)
+    (found,) = _problems(json.dumps([past]))
+    assert found.startswith("limits.repositories:") and "2049 characters, at most 2048" in found
+    (found,) = _problems(json.dumps([at]), f'\n[repositories."{past}"]\n')
+    assert found == (
+        f"repositories.{past}: expected host/<path>: longer than the hub stores: "
+        "https://<host>/<path> is 2049 characters, at most 2048"
+    )
+    (found,) = _problems(json.dumps([_stored(2049, "/*")]))
+    assert "2049 characters, at most 2048" in found
+
+
 @pytest.mark.parametrize(
     "entry",
     ["github.com/o/sub/n", "bitbucket.org/o/sub/n", "github.com/o/sub/*", "gitlab.com/g",

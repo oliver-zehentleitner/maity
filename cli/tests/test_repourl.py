@@ -293,6 +293,76 @@ def test_the_wildcard_is_the_whole_last_segment_of_a_group_path() -> None:
     assert "found 1" in (repourl.problem("gitlab.com/*", wildcard=True) or "")
 
 
+def _stored(n: int, host: str = "gitlab.example") -> str:
+    """`host/<path>` whose stored URL on the hub, `https://` + it, is `n` characters long."""
+    left = n - len(f"https://{host}/")
+    segments: list[str] = []
+    while left > 0:
+        if segments:
+            left -= 1  # the slash
+        segments.append("a" * min(200, left))
+        left -= len(segments[-1])
+    value = f"{host}/" + "/".join(segments)
+    assert len(f"https://{value}") == n
+    return value
+
+
+@pytest.mark.parametrize(
+    "form",
+    [
+        "{}",
+        "https://{}",
+        "https://{}.git/",
+        "ssh://git@{}",
+        "git@{}",  # the scp form: the host's `/` becomes its `:`
+        "https://user@{}",
+    ],
+)
+def test_the_whole_is_no_longer_than_the_hub_stores(form: str) -> None:
+    """The hub's `STORED_URL_MAX`, measured on `https://<host>/<path>` whatever the form:
+    scheme, user and the `.git` and `/` that are dropped do not count (tsk-cqbk129nphbx)."""
+    assert repourl.STORED_URL_MAX == 2048
+    for n, ok in ((2048, True), (2049, False)):
+        value = _stored(n)
+        entry = form.format(value.replace("/", ":", 1) if form.startswith("git@") else value)
+        wrong = repourl.problem(entry)
+        if ok:
+            assert wrong is None, (n, wrong)
+        else:
+            assert wrong is not None and "longer than the hub stores" in wrong, (n, wrong)
+            assert "2049 characters, at most 2048" in wrong
+
+
+def test_a_port_does_not_count_against_the_stored_length() -> None:
+    """The hub stores no port: `host:2222/<path>` is measured as `https://host/<path>`."""
+    value = _stored(2048)
+    host, _, path = value.partition("/")
+    assert repourl.problem(f"ssh://git@{host}:2222/{path}") is None
+    assert repourl.problem(f"{host}:2222/{path}") is None
+    longer = _stored(2049).partition("/")[2]
+    assert "longer than the hub stores" in (repourl.problem(f"{host}:2222/{longer}") or "")
+
+
+def test_a_wildcard_entry_is_measured_with_its_star() -> None:
+    at = _stored(2048 - 2)  # and `/*`
+    assert repourl.problem(f"{at}/*", wildcard=True) is None
+    past = _stored(2048 - 1)
+    assert "longer than the hub stores" in (repourl.problem(f"{past}/*", wildcard=True) or "")
+
+
+def test_the_records_rule_is_problems_on_a_bare_lowercase_host_without_a_port() -> None:
+    """`recorded`, the repository line of the runner's records (both readers and the push
+    writer): `problem`'s rule on `host/<path>` alone; the full table runs through both
+    readers in test_recorded_repository.py."""
+    assert repourl.recorded("github.com/o/n") and repourl.recorded("gitlab.example/g/sub/n")
+    assert repourl.recorded(_stored(2048)) and not repourl.recorded(_stored(2049))
+    assert repourl.recorded("github.com/o/n.git")  # one `.git` on the whole value, as before
+    for value in ("https://github.com/o/n", "git@github.com:o/n", "github.com:2222/o/n",
+                  "GitHub.com/o/n", "github.com/o/sub/n", "github.com/o/..", "github.com/o/*",
+                  "github.com/o/n/", ""):  # fmt: skip
+        assert not repourl.recorded(value), value
+
+
 def test_a_numeric_first_segment_in_the_scp_form_stays_a_port() -> None:
     """As before: in a configuration entry, digits after the colon followed by two segments
     or more are a port (docs/runners.md tells operators to write GitLab entries as https)."""

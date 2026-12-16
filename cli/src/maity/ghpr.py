@@ -24,10 +24,10 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
-from maity import clonecheck, gitfacts, inclone, proc, textsafe
+from maity import clonecheck, gitfacts, inclone, proc, repourl, textsafe
 
 # What the runner writes for a clone whose repository's grant has `pull_requests = true`:
-# the repository (`host/<path>`, `REPOSITORY`) and the runner's PATH, where `maity gh` looks
+# the repository (`host/<path>`, `repourl.recorded`) and the runner's PATH, where `maity gh` looks
 # gh up at each call (an older runner wrote the gh it found), one per line. Empty: not granted.
 # A record of the runner's, in its directory for the agent (`clonecheck.runner_record`); only
 # for Codex, which is never granted pull requests, at PULL_REQUESTS_PATH in the clone.
@@ -40,11 +40,6 @@ BODY_MAX = 65536  # bytes; the forge's own limit for a pull request's body
 JSON_FIELDS = re.compile(r"[A-Za-z]+(,[A-Za-z]+)*")
 # A pull request named by its number or its head branch; never a URL or `owner:branch`.
 SELECTOR = re.compile(r"[0-9]+|[A-Za-z0-9._][A-Za-z0-9._/-]{0,254}")
-# A repository as the runner records it: a lowercase host and a path of 2 to 22 segments, as
-# many as the hub stores (`repourl.PATH_SEGMENTS`; GitLab's subgroups). gh takes `owner/name`
-# only, so every gh call takes the host, owner and name through `owner_name`, which refuses a
-# longer path in words.
-REPOSITORY = re.compile(r"[a-z0-9.-]+(?:/[A-Za-z0-9_.-]+){2,22}")
 # What `pr view` without `--json` asks gh for. gh's own text view is never used: its query
 # depends on gh's version, and older ones (2.46, a distribution's package) ask for a field
 # the forge refuses today (`projectCards`), so every plain `gh pr view` fails there. These
@@ -302,7 +297,7 @@ def github_only(lines: list[str], command: str, record: str) -> list[str]:
     kind, rest = record_kind(lines)
     if kind == GITHUB:
         return rest
-    where = f" ({rest[0]})" if rest and REPOSITORY.fullmatch(rest[0]) else ""
+    where = f" ({rest[0]})" if rest and repourl.recorded(rest[0]) else ""
     raise Refused(
         f"{command} works on GitHub only; the runner records this clone's repository{where} as "
         f"{kind} (its {record} record): maity has no {kind} commands yet, and neither gh nor "
@@ -332,16 +327,19 @@ def granted(root: Path, dot_git: int | None = None) -> tuple[str, str]:
             "pull_requests = true in its repositories table"
         )
     lines = github_only(lines, "maity gh", PULL_REQUESTS)
-    if len(lines) != 2 or not REPOSITORY.fullmatch(lines[0]):
+    # One rule for the repository line of both records (`repourl.recorded`, with
+    # `gitpush.granted`): a path the hub stores, which may be longer than gh's owner/name.
+    if len(lines) != 2 or not repourl.recorded(lines[0]):
         raise Refused(f"the runner's record {PULL_REQUESTS} is not one it writes")
     owner_name(lines[0])
     return lines[0], find_gh(lines[1], root, dot_git)
 
 
 def owner_name(repository: str) -> tuple[str, str, str]:
-    """The host, owner and name of the pinned repository (`REPOSITORY`), for gh's `--repo`, its
-    REST paths and its GraphQL variables, which take `owner/name` only. A longer path (a GitLab
-    project in a subgroup, which the runner may clone) is refused in words, never split."""
+    """The host, owner and name of the pinned repository (`repourl.recorded`), for gh's
+    `--repo`, its REST paths and its GraphQL variables, which take `owner/name` only. A longer
+    path (a GitLab project in a subgroup, which the runner may clone) is refused in words,
+    never split."""
     host, _, path = repository.partition("/")
     owner, _, name = path.partition("/")
     if not owner or not name or "/" in name:
