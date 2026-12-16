@@ -8,25 +8,33 @@ active stays listed, without a membership.
 
 Measured on SQLite before the change, for 1 and 5 rows: the list cost an owner 16 and 60
 statements, a member 13 and 45, an agent instance 16 and 56; a project's names with 1 and 5
-aliases 7 and 15; `allowed_in` 7 and 35. After it: 9, 6 and 7, 5, 5, each the same for both.
+aliases 7 and 15; `allowed_in` 7 and 35. After it: 9, 6 and 7, 5, 5, each the same for both
+(the names 6 since their aliases include an organisation's from the first on: one read of the
+organisations' current handles more, at both sizes).
 A project with the restricted setting still reads its set per row (`restricted.served`): these
-lists are measured without one."""
+lists are measured without one.
+
+Every new IN list goes through `chunks.chunks` (a transfer history, a namespace's projects and
+an instance's attachments have no bound): with `chunks.CHUNK` lowered to 2 the reads take more
+statements and answer the same."""
 
 from __future__ import annotations
 
+import re
 import traceback
 from typing import Any
 
+import pytest
 from sqlalchemy import Engine, insert, select, update
 
-from maity_hub import allowed_projects, clock
+from maity_hub import allowed_projects, chunks, clock, handles, limits, namespace
 from maity_hub import tables as t
 from maity_hub.ids import new_id
 from tests import factory, flow
 from tests.conftest import ClientFactory
 from tests.list_rows import owner as owner  # noqa: F401  (the fixture)
 from tests.list_rows import project_of
-from tests.statements import counts_for, listening
+from tests.statements import count_answer, counts, counts_for, listening
 
 PROJECT = "/projects/maintainer/maity"
 NOBODY_BUT = {"mode": "nobody_except", "members": []}
@@ -132,19 +140,27 @@ def test_a_project_s_names_cost_the_same_for_1_and_5_aliases(
     def grow(n: int) -> None:
         for _ in range(n):
             made[0] += 1
-            # Every second alias under an earlier owner: its handles are read too.
-            earlier = owner.id if made[0] % 2 else factory.human(migrated, f"earlier-{made[0]}")
+            # Earlier names under an organisation (a transfer), under another human and under
+            # the owner, in turn: the handles of either kind of earlier owner are read too, and
+            # the first alias already brings the organisation's kind.
+            kind = made[0] % 3
+            if kind == 1:
+                earlier = _org(migrated, f"firm-{made[0]}")
+            elif kind == 2:
+                earlier = factory.human(migrated, f"earlier-{made[0]}")
+            else:
+                earlier = owner.id
             _alias_owner(migrated, project_id, earlier, f"old-{made[0]}")
 
     one, five = counts_for(migrated, lambda: _names(migrated, project_id), grow)
     assert one == five, (one, five)
     assert _names(migrated, project_id) == {
         "maintainer/maity",
-        "maintainer/old-1",
+        "firm-1/old-1",
         "earlier-2/old-2",
         "maintainer/old-3",
-        "earlier-4/old-4",
-        "maintainer/old-5",
+        "firm-4/old-4",
+        "earlier-5/old-5",
     }
 
 
@@ -205,9 +221,15 @@ def test_each_entry_is_the_project_s_own_read_by_every_kind_of_member(
         make_client(), stored.value, stored.credential_id, stored.agent_id, stored.instance
     )
     factory.attach(migrated, stored, second, "coder", trust="admin")
+    # A human proxy: the human's memberships read for the list, each with its go (none here).
+    stand_in = flow.human(make_client, migrated, "stand-in")
+    for project_id in (project_of(migrated), second):
+        factory.membership(migrated, project_id, "proxy", human_id=stand_in.id)
     _same_as_single_reads(owner)
     _same_as_single_reads(member)
     _same_as_single_reads(proxy, agent=True)
+    _same_as_single_reads(stand_in)
+    assert [p["attachments"] for p in _listed(stand_in)] == [None, None]
     # The admin reads the storage figures and the set's members; a member neither.
     [mine] = [p for p in _listed(owner) if p["slug"] == "maity"]
     assert mine["attachments"] is not None
@@ -274,3 +296,187 @@ def test_an_outside_agent_s_entry_is_the_outsider_s_view(
     single = agent.get(PROJECT)
     assert single.status_code == 200, single.text
     assert entry == {**single.json(), "isolated": False}
+
+
+# --- the IN lists in chunks ---------------------------------------------------------------
+
+
+# The reads this change batched, by the function that sends them.
+BATCHED = {"_handles_of", "_memberships", "used_by", "project_overrides"}
+_IN_LIST = re.compile(r"\bIN \(([^()]*)\)", re.IGNORECASE)
+
+
+def _chunked(
+    monkeypatch: pytest.MonkeyPatch, engine: Engine, call: Any, expect: set[str]
+) -> tuple[Any, Any]:
+    """`call`'s answer and statements at the default chunk size, then with chunks of 2. With
+    chunks of 2, each read of `BATCHED` that `call` sends binds at most 2 values in any IN
+    list, and every one of `expect` is sent more than once (it took several chunks)."""
+    default = count_answer(engine, call, async_engines=False)
+    monkeypatch.setattr(chunks, "CHUNK", 2)
+    sent: dict[str, list[int]] = {}
+    seen = [0]
+
+    def heard(_conn: Any, _cursor: Any, statement: str, *_: Any) -> None:
+        seen[0] += counts(statement)
+        names = {f.name for f in traceback.extract_stack()} & BATCHED
+        for name in names:
+            widths = [part.count(",") + 1 for part in _IN_LIST.findall(statement)]
+            sent.setdefault(name, []).append(max(widths, default=0))
+
+    with listening(engine, heard, async_engines=False):
+        answer = call()
+    monkeypatch.undo()
+    assert all(width <= 2 for widths in sent.values() for width in widths), sent
+    assert all(len(sent.get(name, [])) > 1 for name in expect), sent
+    return default, (seen[0], answer)
+
+
+def _org(engine: Engine, handle: str) -> str:
+    org_id = new_id("org")
+    with engine.begin() as conn:
+        conn.execute(
+            insert(t.org).values(
+                id=org_id, handle=handle, display_name=handle, created_at=clock.now()
+            )
+        )
+    return org_id
+
+
+def _old_handle(engine: Engine, owner_id: str, handle: str) -> None:
+    column = "human_id" if owner_id.startswith("hum-") else "org_id"
+    with engine.begin() as conn:
+        conn.execute(
+            insert(t.handle_alias).values(
+                **{column: owner_id}, scope=handles.HUMANS, handle=handle, created_at=clock.now()
+            )
+        )
+
+
+def test_a_long_owner_history_is_read_in_chunks_with_the_same_names(
+    owner: flow.Human, migrated: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Earlier names under three humans and two organisations (transfers), three of them with a
+    handle given up since (handle aliases): more owners than one chunk of 2 of each kind."""
+    project_id = project_of(migrated)
+    earlier = [
+        owner.id,
+        factory.human(migrated, "earlier-a"),
+        factory.human(migrated, "earlier-b"),
+        _org(migrated, "acme"),
+        _org(migrated, "globex"),
+    ]
+    with migrated.begin() as conn:
+        for i, was in enumerate(earlier):
+            conn.execute(
+                insert(t.project_alias).values(
+                    project_id=project_id,
+                    **namespace.owner_values(was),
+                    slug=f"old-{i}",
+                    created_at=clock.now(),
+                )
+            )
+    for was, handle in ((owner.id, "maint-old"), (earlier[1], "ea-old"), (earlier[3], "acme-old")):
+        _old_handle(migrated, was, handle)
+    expected = {
+        "maintainer/maity",
+        "maint-old/maity",
+        "maintainer/old-0",
+        "maint-old/old-0",
+        "earlier-a/old-1",
+        "ea-old/old-1",
+        "earlier-b/old-2",
+        "acme/old-3",
+        "acme-old/old-3",
+        "globex/old-4",
+    }
+
+    class Read:
+        def __init__(self) -> None:
+            self.names = _names(migrated, project_id)
+
+    (few, by_default), (more, in_twos) = _chunked(monkeypatch, migrated, Read, {"_handles_of"})
+    assert by_default.names == in_twos.names == expected
+    assert more > few, (few, more)
+    # `allowed_in` admits by an earlier owner's earlier handle, in chunks as well.
+    agent_id = factory.agent(migrated, project_id, owner.id).agent_id
+    with migrated.begin() as conn:
+        conn.execute(
+            update(t.agent_profile)
+            .where(t.agent_profile.c.id == agent_id)
+            .values(allowed_projects=["acme-old/old-3"])
+        )
+
+    def listed() -> Any:
+        return owner.get("/agents", params={"allowed_in": "maintainer/maity"})
+
+    (_, by_default), (_, in_twos) = _chunked(monkeypatch, migrated, listed, {"_handles_of"})
+    assert [a["id"] for a in in_twos.json()["items"]] == [agent_id]
+    assert in_twos.json() == by_default.json()
+
+
+def _attachment(engine: Engine, project_id: str, size: int, deleted: bool = False) -> None:
+    with engine.connect() as conn:
+        member = conn.execute(
+            select(t.membership.c.id).where(
+                t.membership.c.project_id == project_id, t.membership.c.agent_id.is_(None)
+            )
+        ).scalar_one()
+    with engine.begin() as conn:
+        conn.execute(
+            insert(t.attachment).values(
+                id=new_id("attachment"),
+                project_id=project_id,
+                uploaded_by=member,
+                name="a.txt",
+                size=size,
+                type="text/plain",
+                kind="file",
+                sha256="0" * 64,
+                uploaded_at=clock.now(),
+                deleted_at=clock.now() if deleted else None,
+            )
+        )
+
+
+def test_many_projects_read_their_memberships_and_figures_in_chunks_alike(
+    owner: flow.Human,
+    make_client: ClientFactory,
+    migrated: Engine,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    stored = factory.agent(migrated, project_of(migrated), owner.id)
+    agent = flow.Agent(
+        make_client(), stored.value, stored.credential_id, stored.agent_id, stored.instance
+    )
+    ids = [project_of(migrated)]
+    for _ in range(4):
+        ids.append(_new_project(migrated))
+        factory.membership(migrated, ids[-1], "owner", human_id=owner.id)
+        factory.attach(migrated, stored, ids[-1])
+    _attachment(migrated, ids[0], 100)
+    _attachment(migrated, ids[0], 50)
+    _attachment(migrated, ids[0], 7, deleted=True)
+    _attachment(migrated, ids[3], 2048)
+    with migrated.begin() as conn:
+        conn.execute(
+            insert(t.limit_override).values(
+                project_id=ids[2], name=limits.PROJECT_STORAGE, value=12345, updated_at=clock.now()
+            )
+        )
+    (few, by_default), (more, in_twos) = _chunked(
+        monkeypatch, migrated, lambda: owner.get("/projects"), BATCHED - {"_handles_of"}
+    )
+    assert in_twos.json() == by_default.json()
+    assert more > few, (few, more)
+    figures = {p["id"]: p["attachments"] for p in in_twos.json()["items"]}
+    assert figures[ids[0]]["used"] == 150 and figures[ids[3]]["used"] == 2048
+    assert figures[ids[1]]["used"] == 0
+    assert figures[ids[2]]["quota"] == 12345
+    assert len({figures[i]["quota"] for i in ids if i != ids[2]}) == 1  # the instance's value
+    (few, by_default), (more, in_twos) = _chunked(
+        monkeypatch, migrated, lambda: agent.get("/projects"), {"_memberships"}
+    )
+    assert in_twos.json() == by_default.json()
+    assert len(in_twos.json()["items"]) == 5
+    assert more > few, (few, more)

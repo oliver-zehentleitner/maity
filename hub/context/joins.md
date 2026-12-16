@@ -406,7 +406,8 @@ longer holds). `GET /agents?allowed_in=` filters with the same rule, by the name
 `allowed_projects.admits_names` compares every profile's list with the project's names, the name resolved and the names read
 once for the whole list and only when a list needs them (tsk-m49x61yesmb6), as `admits` reads them for one list. `names_of`
 reads the handles of every owner the project's names go back to, its own and those of its aliases, in one read of the aliases
-and one of the current handles per kind of owner, however many aliases it has.
+and one of the current handles per kind of owner, however many aliases it has; a transfer history has no bound, so each of
+these reads takes at most `chunks.CHUNK` owners (persistence.md, "An IN list over many ids is cut into chunks").
 Nothing ends a membership: the list is read only where something new would start.
 The column is added nullable without a backfill: null means "any project", so existing profiles and memberships keep working.
 

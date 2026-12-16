@@ -17,6 +17,7 @@ from sqlalchemy import Connection, select
 
 from maity_hub import handles, namespace
 from maity_hub import tables as t
+from maity_hub.chunks import chunks
 from maity_hub.errors import ApiError, invalid
 
 MAX_NAMES = 200
@@ -47,18 +48,20 @@ def _owner(human_id: str | None, org_id: str | None) -> tuple[str, bool]:
 
 def _handles_of(conn: Connection, owners: set[tuple[str, bool]]) -> dict[str, set[str]]:
     """The handles each namespace owner answers to, by id: a human's or an organisation's
-    current one and their aliases (§6.24). One read of the aliases of all of them, and one of
-    the current handles per kind of owner among them."""
-    found = {i: set(names) for i, names in handles.aliases(conn, [i for i, _ in owners]).items()}
+    current one and their aliases (§6.24). A transfer history has no bound, so each read takes
+    at most `chunks.CHUNK` owners (hub/context/persistence.md, "An IN list over many ids is cut
+    into chunks"): for every chunk one read of the aliases, and one of the current handles per
+    kind of owner in it."""
+    found: dict[str, set[str]] = {}
+    for part in chunks(i for i, _ in owners):
+        found.update((i, set(names)) for i, names in handles.aliases(conn, part).items())
     for table, human in ((t.human, True), (t.org, False)):
-        ids = [i for i, is_human in owners if is_human == human]
-        if not ids:
-            continue
-        for owner_id, current in conn.execute(
-            select(table.c.id, table.c.handle).where(table.c.id.in_(ids))
-        ):
-            if current is not None:
-                found[owner_id].add(str(current))
+        for part in chunks(i for i, is_human in owners if is_human == human):
+            for owner_id, current in conn.execute(
+                select(table.c.id, table.c.handle).where(table.c.id.in_(part))
+            ):
+                if current is not None:
+                    found[owner_id].add(str(current))
     return found
 
 
