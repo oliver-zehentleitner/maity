@@ -27455,7 +27455,8 @@ Runner credential, signed (§15.1).
   "server_time": "2026-10-22T13:40:00Z",
   "runner": { "id": "rnr-0002", "name": "home-laptop", "session_id": "rses-0002-0007" },
   "projects": [ { "slug": "maity", "full_name": "oliver/maity", "name": "Maity",
-                  "repository": "https://github.com/oliver-zehentleitner/maity" } ],
+                  "repository": "https://github.com/oliver-zehentleitner/maity",
+                  "forge_kind": null } ],
   "placements": [ { "…placement as the runner reads it…": "" } ],
   "cursor": 5120
 }
@@ -27471,7 +27472,8 @@ A placement as the runner reads it:
   "harness": "claude-code", "mode": "interactive", "model": "opus", "effort": null,
   "target": null,
   "workspace": { "clone": "agent-b", "branch": null,
-                 "repository": "https://github.com/oliver-zehentleitner/maity" },
+                 "repository": "https://github.com/oliver-zehentleitner/maity",
+                 "forge_kind": null },
   "rejoin": false, "fresh_session": false,
   "keep_the_why": { "source": "https://github.com/oliver-zehentleitner/keep-the-why/tree/v0.20.3/skills/keep-the-why",
                     "commit": "<40 hex digits>" },
@@ -27499,6 +27501,21 @@ A placement as the runner reads it:
   that URL either (§2.3; §15.4, "A runner whose owner is no member"; the
   contract arbiter's ruling of 2026-11-29 on tsk-s80r0zyp5ya3, seq
   243885, Q1).
+
+- `forge_kind` (beside each `repository` above, in `projects[]` and in a
+  placement's `workspace`): the kind the operator's read list
+  `MAITY_FORGE_HOSTS` (§16.14) gives the repository's host, `gitlab`,
+  `gitea` or `bitbucket`; `null` for a host the list does not name
+  (`github.com` included, which it never names), and wherever
+  `repository` is `null` or the project has none, so it never says more
+  than the URL would. A project's own `settings.repository_forge` never
+  sets it (§6.1). The key is always present, so its absence tells the
+  runner the hub is older than it. It is a cross-check only: the runner's
+  own `[forges]` list decides which forge a repository is on, and its
+  `serve` logs a warning on each hello and at each start where the two
+  differ (`docs/runners.md`, "GitLab repositories"; card 2b of
+  `docs/design/gitlab-agent-side.md`). `maity-runner check` does not
+  compare them, since the hello changes state.
 
 - **`session`**: what the hub knows of the agent behind the placement,
   so the runner's watch (§15.14) can act on it. The hub carries it

@@ -421,7 +421,7 @@ def test_the_runners_view_reads_the_agents_id_and_handle_and_no_name_or_picture(
         sent.append(statement)
 
     with watch.engine.begin() as conn, listening(watch.engine, heard, async_engines=False):
-        found = pl.for_runner(conn, row, {})
+        found = pl.for_runner(conn, row, {}, forge_hosts=())
     with watch.engine.connect() as conn:
         handle = conn.execute(
             select(t.agent_profile.c.handle).where(t.agent_profile.c.id == watch.agent.id)

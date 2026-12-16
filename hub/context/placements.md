@@ -1592,3 +1592,42 @@ the code or the message could drift at one of them.
   scheduler records; the message builder is shared instead.
 - Making `routes/invitations._accept` raise: a raise inside the transaction rolls back
   what the other refusals of that route commit, so the route would have two ways to refuse.
+
+## A runner reads the operator's listed forge kind beside each repository, always present, `null` when unlisted or withheld
+
+**Id:** e668c084-ec3e-4028-8efd-a1388775f01f
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-7g73s1b8zc3t (card 2b of `docs/design/gitlab-agent-side.md`, section 6 and gap 3), the go request nte-s9q86hwvkdkt and the lead's go on it (nte-jc0gnv8r21s0: one PR, `forge_kind` always present, `null` for unlisted, withheld or absent, the runner's warning log-only, `[forges]` alone decides, and the plan's three proposals taken as planned), 2026-12-15
+**Revisit when:** the runner takes the hub's kind as more than a warning, `MAITY_FORGE_HOSTS` takes `github` or another kind, or a read-only runner endpoint gets the projects' kinds so `check` could compare
+**See:** https://github.com/oliver-zehentleitner/maity — 64d836f4-71e8-4fcc-b0f6-df2afb8688d7 — as of 2026-12-15
+
+Each `repository` a runner reads, in the hello's `projects[]` and in a
+placement's `workspace`, carries `forge_kind`: the kind the operator's
+read list `MAITY_FORGE_HOSTS` gives the URL's host (`forge.listed_kind`,
+through `placements.runner_forge_kind`), else `null`. It is computed from
+the URL the runner is given, after `repository_for`, so a repository
+withheld from an outsider's runner gives `null` for both. The key is
+always there; `for_runner` takes the list as a required keyword, so no
+caller can leave it out by accident.
+
+**Reason:** the runner's `[forges]` decides where a forge credential goes;
+the hub's kind is only a cross-check that tells the operator when the two
+lists disagree. The operator's list is the hub's only trust source for a
+host's kind (a project's `settings.repository_forge` names a link's kind,
+never a read), so it is the one to compare with. A key that is always
+present lets the runner tell an older hub (no key, no warning) from a
+host the hub does not list (`null`), as §15.8 does for `keep_the_why` and
+`session.limit_until`. The kind of a withheld repository's host would say
+part of what ruling Q1 withholds.
+
+**Rejected alternatives:**
+- `github` for github.com (by `forge.kind_of`): the list never names
+  github.com, and the runner reads `null` as GitHub anyway, as every
+  unlisted host is GitHub's on the runner.
+- The host's kind by its name (`forge.kind_of`) or the project's setting:
+  a member could then make the runner warn, and neither is what the hub
+  itself trusts for a read.
+- Leaving the key out where the kind is `null`: the runner could not tell
+  an older hub from an unlisted host.

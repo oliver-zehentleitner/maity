@@ -18,7 +18,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from maity import forgeurl, ghpr, repourl
+from maity import clonecheck, forgeurl, ghpr, repourl, textsafe
 from maity.hub import HubError, hub_base
 
 # A project as the hub names it (§6.25): the namespace owner's handle and the slug.
@@ -56,6 +56,17 @@ DEFAULT_GIT_EMAIL = "maity-agent@invalid"
 # A GitLab repository's records for maity get the first line `gitlab` (adapters._with_path).
 FORGE_KINDS = (ghpr.GITLAB,)
 BUILTIN_FORGES = (("gitlab.com", ghpr.GITLAB),)
+# The kinds the hub's read list `MAITY_FORGE_HOSTS` takes, which it names as `forge_kind` beside a
+# repository (§15.8, `forge_disagreement`). Only compared and logged: `[forges]` decides.
+HUB_FORGE_KINDS = ("gitlab", "gitea", "bitbucket")
+# What of the hub's values reaches that log line: a string kind cut to this many characters
+# before it is cleaned, any other unknown value named by its type only, a project by a full name
+# that `FULL_NAME` takes (127 characters at most) or a fixed label, and a repository read only up
+# to this length, its host from the runner's own parse.
+SHOWN_KIND_MAX = 40
+FORGE_CHECK_URL_MAX = 2048
+UNNAMED_PROJECT = "a project without a valid name"
+UNNAMED_PLACEMENT = "a placement without a valid id"
 # The forges' own command-line tools, which no session runs (adapters.GH_DENIED, GLAB_DENIED): a
 # grant's `allow` entry for one is left out and named by `check`.
 FORGE_CLIS = ("gh", "glab")
@@ -721,6 +732,72 @@ def forge_of(forges: tuple[tuple[str, str], ...], repository: str) -> str:
     repo = repourl.parse(repository)
     host = repo.host if repo is not None else ""
     return next((kind for listed, kind in forges if listed == host), ghpr.GITHUB)
+
+
+def project_label(name: Any) -> str:
+    """`project <owner>/<slug>` for a hub's full name that `FULL_NAME` takes, else a fixed label:
+    never the hub's text as it came (`forge_disagreement`)."""
+    if isinstance(name, str) and FULL_NAME.fullmatch(name):
+        return f"project {name}"
+    return UNNAMED_PROJECT
+
+
+def placement_label(placement_id: Any) -> str:
+    """`placement <id>` for an id `clonecheck.PLACEMENT_ID` takes, else a fixed label."""
+    if isinstance(placement_id, str) and clonecheck.PLACEMENT_ID.fullmatch(placement_id):
+        return f"placement {placement_id}"
+    return UNNAMED_PLACEMENT
+
+
+def _shown_kind(kind: Any) -> str:
+    """An unknown `forge_kind` as the log shows it: a string cut to `SHOWN_KIND_MAX` before it is
+    cleaned, anything else by its type alone, so no structure the hub sent is written out."""
+    if isinstance(kind, str):
+        cleaned = textsafe.inline(kind[:SHOWN_KIND_MAX])  # cut first, then cleaned
+        shown = cleaned[:SHOWN_KIND_MAX]  # the escapes of `inline` lengthen it
+        cut = len(kind) > SHOWN_KIND_MAX or len(cleaned) > SHOWN_KIND_MAX
+        return f"'{shown}…'" if cut else f"'{shown}'"
+    return f"of type {type(kind).__name__}"
+
+
+def forge_disagreement(forges: tuple[tuple[str, str], ...], label: str, entry: Any) -> str | None:
+    """The log line when the hub's `forge_kind` for a repository it hands over (a hello's
+    `projects[]` entry or a placement's `workspace`) differs from this runner's `[forges]`
+    (`forge_of`), else None. `label` is `project_label` or `placement_label`'s, never the hub's
+    raw text. The hub's `null` (a host its list does not name) reads as `github`, the default
+    `forge_of` takes; a value outside the hub's kinds is named as unknown (`_shown_kind`) and not
+    compared. None too without the key (an older hub) or without a repository the runner reads
+    (withheld, none, or longer than `FORGE_CHECK_URL_MAX`). The host shown is the runner's own
+    parse of the URL, a DNS name or a fixed text. Only a warning: the runner's own list decides
+    (cli/context/runner.md)."""
+    if not isinstance(entry, dict) or "forge_kind" not in entry:
+        return None
+    repository = entry.get("repository")
+    if not isinstance(repository, str) or len(repository) > FORGE_CHECK_URL_MAX:
+        return None
+    repo = repourl.parse(repository)
+    if repo is None:
+        return None
+    host = repo.host if forgeurl.dns_host(repo.host) else "(not a DNS name)"
+    decides = "the runner's [forges] decides"
+    kind = entry["forge_kind"]
+    if kind is not None and (not isinstance(kind, str) or kind not in HUB_FORGE_KINDS):
+        return (
+            f"{label}: the hub names an unknown forge kind {_shown_kind(kind)} for host {host}; "
+            f"ignored, {decides}"
+        )
+    ours = forge_of(forges, repository)
+    if (kind or ghpr.GITHUB) == ours:
+        return None
+    if kind is None:
+        return (
+            f"{label}: the hub does not list host {host} in MAITY_FORGE_HOSTS, this runner reads "
+            f"it as {ours} ([forges]); {decides}"
+        )
+    return (
+        f"{label}: the hub reads host {host} as {kind} (MAITY_FORGE_HOSTS), this runner as {ours} "
+        f"([forges]); {decides}"
+    )
 
 
 _RESTART = Restart()

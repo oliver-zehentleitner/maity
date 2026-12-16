@@ -193,7 +193,12 @@ def test_the_runner_reads_the_placement_with_its_repository(setup: Setup) -> Non
         "model": None,
         "effort": None,
         "target": None,
-        "workspace": {"clone": body["agent"]["handle"], "branch": "main", "repository": REPOSITORY},
+        "workspace": {
+            "clone": body["agent"]["handle"],
+            "branch": "main",
+            "repository": REPOSITORY,
+            "forge_kind": None,  # github.com is never on MAITY_FORGE_HOSTS (§15.8)
+        },
         "rejoin": False,
         "fresh_session": False,
         "keep_the_why": {"source": KTW_SKILL_SOURCE, "commit": KTW_SKILL_COMMIT},
