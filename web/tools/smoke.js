@@ -2521,12 +2521,22 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   }
   // What each place that manages an agent draws, in its order (tsk-kgph82yystd8, part 4a: pins before one list):
   // Members' Manage row with members:admin, the same row of one's own agent without it, and the card's section on a
-  // project's Agents, for an owner and for a member. Each part by the class of its root, unknown children left out.
+  // project's Agents, for an owner and for a member. Each direct child is a part, named by the class of its root; on the
+  // card the section's own heading (h4, no class) and presence line (p.muted) are skipped (js/agents-page.js `here`), the
+  // Members row draws its parts alone (js/members.js `manage`). Anything else, a text node included, is written as
+  // ?<tag>.<classes> (or ?#text), so it fails the order and shows in the message.
   {
     const MB_PARTS = ["member-edit", "briefing", "member-expert", "owner-preferences", "member-picture", "member-team", "member-credentials",
       "member-bridges", "member-pause", "member-dormant-part", "member-isolate", "member-block", "member-remove", "owner-reports", "owner-role"];
-    const mbOf = (box) => (box ? box.childNodes.map((n) => (n && typeof n.className === "string" ? n.className.split(" ").find((c) => MB_PARTS.includes(c)) : null))
-      .filter(Boolean).join(",") : null);
+    const mbCardOwn = (n) => (n.tagName === "H4" && !n.className) || (n.tagName === "P" && n.className === "muted");
+    const mbOf = (box, card) => (box ? box.childNodes.map((n) => {
+      if (!(n instanceof El)) return "?#text:" + JSON.stringify(String(n && n.textContent));
+      const classes = String(n.className || "").split(" ").filter(Boolean);
+      const part = classes.find((c) => MB_PARTS.includes(c));
+      if (part) return part;
+      if (card && mbCardOwn(n)) return null;
+      return "?" + String(n.tagName).toLowerCase() + classes.map((c) => "." + c).join("");
+    }).filter((x) => x !== null).join(",") : null);
     const mbRow = (id) => { const tr = main.querySelectorAll("tr.member-manage").find((r) => r.id === "member-manage-" + id); return tr ? tr.childNodes[0] : null; };
     const mbHere = (id) => {
       const card = main.querySelectorAll("li.agent-card").find((li) => li.getAttribute("data-agent") === id);
@@ -2550,7 +2560,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     // The same agent's card on a project's Agents, for the owner: boss, rulebook, credentials, rest, bridges, pause and
     // removal; no edit form, briefing, picture (the card's own) or isolation.
     await go("#/maintainer/maity/inbox"); await go("#/maintainer/maity/agents/agt-c"); for (let k = 0; k < 8; k++) await tick();
-    const mbAgentsAdmin = mbOf(mbHere("agt-c"));
+    const mbAgentsAdmin = mbOf(mbHere("agt-c"), true);
     expect(mbAgentsAdmin === "owner-reports,member-team,member-credentials,member-dormant-part,member-bridges,member-pause,member-remove",
       "manage: an admin's Agents card of their agent, its parts in order " + JSON.stringify(mbAgentsAdmin));
     // A member without members:admin: on Members the boss first and focused, the role, the rulebook, the rest and
@@ -2564,7 +2574,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     expect(mbMemberFocus && mbMember === "owner-reports,owner-role,member-team,member-dormant-part,member-bridges",
       "manage: a member's Manage row of their agent, its parts in order, the boss focused " + JSON.stringify([mbMemberFocus, mbMember]));
     await go("#/maintainer/maity/inbox"); await go("#/maintainer/maity/agents/agt-c"); for (let k = 0; k < 8; k++) await tick();
-    const mbAgentsMember = mbOf(mbHere("agt-c"));
+    const mbAgentsMember = mbOf(mbHere("agt-c"), true);
     expect(mbAgentsMember === "owner-reports,owner-role,member-team,member-credentials,member-dormant-part,member-bridges",
       "manage: a member's Agents card of their agent, its parts in order " + JSON.stringify(mbAgentsMember));
     win.Maity.api.get = mbGet;
