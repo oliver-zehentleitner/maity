@@ -292,8 +292,8 @@ window.Maity = window.Maity || {};
         h("summary", null, M.t("agents.card.settings")),
         editForm(a, o.changed),
         allowedForm(ctx, a, o.changed),
-        M.pictureEditor ? M.pictureEditor(a, "/agents/" + encodeURIComponent(a.id) + "/avatar", false, o.changed) : null,
-        M.profileDelete ? M.profileDelete(a, o.changed) : null));
+        // The profile this page holds (GET /agents), not read again (js/account.js profileParts).
+        M.profileParts ? M.profileParts(a, o.changed, o.changed) : null));
   }
 
   // The instances of one membership (§6.17), with their credentials and
