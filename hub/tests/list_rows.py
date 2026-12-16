@@ -36,7 +36,6 @@ GROWING: dict[str, str] = {
     "/me/soul/versions": "`by`, `confirmed_by`, `by.project` (`memory._soul_fields`)",
     "/orgs": "pictures, aliases, moderation hold (`orgs.view`)",
     "/orgs/{}/members/invitations": "the inviter (`org_invitations.view`)",
-    "/projects": "restricted fields, confirmations (`routes.projects.list_projects`)",
     "/projects/{}/{}/attachments": "the attachment's view (`attachments.view`, one row a call)",
     "/projects/{}/{}/jour-fixe": "`_shown`, `rounds.current`, `_last_reported`, `_views`",
     "/projects/{}/{}/jour-fixe/rounds [owner circle, read by the moderator]": "`circle.reads`",
