@@ -367,7 +367,17 @@ names an organisation that does not exist: otherwise the transfer would tell tha
 this id exists. Only a `member` of it, who knows it, gets `org_role`. `owner_org_id` is read before
 the locks (`membership()`), so after `lock_project` the routes check that the owning organisation is
 still the one they locked and stop with `409 project_moved` if it is not; the other order (the new
-organisation after the project) would break the organisation-then-project rule.
+organisation after the project) would break the organisation-then-project rule. The project routes do
+this through one helper, `orgs.lock_for(conn, mine, also=, orgs_first=, relock=)`: the owning
+organisation and `also` (the transfer's receiver) in id order, then the project, then the check. A
+rename takes it with the organisations (it reads the namespace), any other `PATCH` of the project
+without (`orgs_first=False`: the project's lock alone, nothing asked of its owner); the repository
+confirmation and the forge token's removal with the owning organisation alone, the removal then
+reading the caller's membership again under the locks and answering `project_moved` too when its name
+now names another project. Each route passes the project lock it imported (`relock`), so the name a
+test replaces stays the route's. The project route's answer and withdrawal of a request keep their
+own copy for now (they read the membership row again, `routes.requests._locked`), as does the
+personal route's `_locked_personal`.
 
 **Rejected alternatives:**
 - `403 org_role` for every non-owner of the receiving organisation: a way to find which organisations exist.

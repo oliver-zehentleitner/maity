@@ -115,11 +115,8 @@ def delete_token(slug: str, request: Request, caller: HumanCaller) -> JSONRespon
     with events.transaction(engine_of(request)) as conn:
         mine = membership(conn, caller, slug)
         found_owner = mine.project.owner_org_id
-        if found_owner is not None:  # the organisation's row before the project's (§6.26)
-            orgs.lock(conn, found_owner)
-        locked = events.lock_project(conn, mine.project.id)
-        if locked.owner_org_id != found_owner:
-            raise orgs.project_moved()
+        # The organisation's row before the project's (§6.26).
+        locked = orgs.lock_for(conn, mine, relock=events.lock_project).project
         # Who the caller is now, read under the locks: a removal or a lowering committed since
         # the first read (§6.2) is what decides, never the membership read before them.
         again = membership(conn, caller, slug)

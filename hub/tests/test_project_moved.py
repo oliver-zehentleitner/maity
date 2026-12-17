@@ -155,11 +155,12 @@ def test_a_transfer_locks_both_organisations_in_the_order_of_their_ids(
     org_project(owner)
     # one way and back: in one of the two the owning organisation has the larger id
     for name, to in (("oz-team/shop", second), ("oz-two/shop", first)):
-        locks = Locks(monkeypatch, None)
-        moved = owner.post(f"/projects/{name}/transfer", {"to": to})
-        assert moved.status_code == 200, moved.text
-        assert locks.before_the_project() == sorted({first, second})
-        monkeypatch.undo()
+        # One nested context per direction: it undoes its own hooks only, the fixtures' stay.
+        with monkeypatch.context() as hooks:
+            locks = Locks(hooks, None)
+            moved = owner.post(f"/projects/{name}/transfer", {"to": to})
+            assert moved.status_code == 200, moved.text
+            assert locks.before_the_project() == sorted({first, second})
 
 
 def test_a_transfer_to_a_human_locks_only_the_owning_organisation(
@@ -214,7 +215,8 @@ def test_a_confirmation_that_finds_the_project_moved_is_refused(
         name, values, locked = "maintainer/shop", owned_by(owner.id, two_orgs[0]), []
     else:
         org_project(owner)
-        owner.patch("/projects/oz-team/shop", {"repository": {"url": url}})
+        carried = owner.patch("/projects/oz-team/shop", {"repository": {"url": url}})
+        assert carried.status_code == 200, carried.text
         name, values, locked = "oz-team/shop", owned_by(owner.id, None), [two_orgs[0]]
     locks = Locks(monkeypatch, values)
     refused = owner.post(f"/projects/{name}/repository/confirm", {"url": url})

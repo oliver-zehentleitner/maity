@@ -1350,16 +1350,12 @@ def patch_project(
         if "setup" in given:
             raise invalid({"setup": "read_only"}, "the setup options are set at creation only")
         mine = membership(conn, caller, slug)
-        found_owner = mine.project.owner_org_id
-        if "slug" in given and found_owner is not None:
-            # A rename reads the namespace, and so the organisation's row (§6.26): that row
-            # before the project's.
-            orgs.lock(conn, found_owner)
-        # Membership's project snapshot may precede another writer's commit. Merge settings
-        # and make policy/event decisions from the current row under the shared project lock.
-        mine = replace(mine, project=lock_project(conn, mine.project.id))
-        if "slug" in given and mine.project.owner_org_id != found_owner:
-            raise orgs.project_moved()  # moved meanwhile: its new owner is unlocked
+        # A rename reads the namespace, and so the organisation's row (§6.26): that row before
+        # the project's, and `project_moved` if the project went elsewhere in between; any
+        # other change locks the project alone. Membership's project snapshot may precede
+        # another writer's commit: settings, policy and events are decided on the row under
+        # the shared project lock.
+        mine = orgs.lock_for(conn, mine, orgs_first="slug" in given, relock=lock_project)
         _refuse_for_agents(mine, body, given)
         _authorise_patch(mine, body, given)
         if given & PUBLIC_FIELDS:
@@ -1779,15 +1775,10 @@ def transfer_project(
 
     def action(conn: Connection) -> idempotency.Outcome:
         mine = membership(conn, caller, slug)
-        found_owner = mine.project.owner_org_id
         # The organisations' rows before the project's, in the order of their ids (§6.26): the
-        # one that owns it now, and the one it goes to.
-        wanted = {mine.project.owner_org_id, body.to if body.to.startswith("org-") else None}
-        for org_id in sorted(i for i in wanted if i is not None):
-            orgs.lock(conn, org_id)
-        mine = replace(mine, project=lock_project(conn, mine.project.id))
-        if mine.project.owner_org_id != found_owner:  # moved meanwhile: its new owner is unlocked
-            raise orgs.project_moved()
+        # one that owns it now, and the one it goes to (none for a human).
+        receiver = body.to if body.to.startswith("org-") else None
+        mine = orgs.lock_for(conn, mine, also=receiver, relock=lock_project)
         # The authority first, so that a caller who may not transfer is `forbidden`, not asked for
         # the second factor; `transfer` checks it again for its other callers.
         project_names.authority(conn, mine)
@@ -1834,13 +1825,9 @@ def confirm_repository(
 
     def action(conn: Connection) -> idempotency.Outcome:
         mine = membership(conn, caller, slug)
-        found_owner = mine.project.owner_org_id
-        if found_owner is not None:  # the organisation's row before the project's (§6.26)
-            orgs.lock(conn, found_owner)
-        mine = replace(mine, project=lock_project(conn, mine.project.id))
+        # The organisation's row before the project's (§6.26).
+        mine = orgs.lock_for(conn, mine, relock=lock_project)
         project = mine.project
-        if project.owner_org_id != found_owner:
-            raise orgs.project_moved()
         project_names.require_namespace_owner(
             conn,
             mine,
