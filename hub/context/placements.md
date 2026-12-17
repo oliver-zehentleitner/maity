@@ -1631,3 +1631,39 @@ part of what ruling Q1 withholds.
   itself trusts for a read.
 - Leaving the key out where the kind is `null`: the runner could not tell
   an older hub from an unlisted host.
+
+## A runner view reads the viewer's projects of the runner once, for `projects` and for the viewer's part of `capabilities`
+
+**Id:** 21f23ca3-82c6-4799-b6e8-203bf3a13501
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-3jhg5wn9r1xx (item 3) and its survey; `hub/tests/test_runner_view_reads.py`
+**Revisit when:** `projects` and the viewer's part of `capabilities` need different filters, or a runner list reads its rows' projects in one statement for all of them
+
+`runners.runner_view` reads the viewer's projects of the runner once
+(`_project_names`: the active attachments of the runner joined to the
+viewer's active memberships, human or agent, archived projects included,
+then their full names) and hands the result to both the view's `projects`
+and `_capabilities_for`, which filters `capabilities.projects` and
+`repositories` for a viewer who is not the runner's owner. Before, the
+view read the ids and the names twice. The filters, the shape and the
+order of the fields are as they were; the owner and the runner itself read
+`capabilities` whole and their `projects` once, as before.
+
+**Reason:** two statements a runner fewer for a viewer who is not its
+owner: `GET /runners` costs 3 + 7n statements on SQLite instead of
+3 + 9n (one fewer fixed statement on PostgreSQL and MariaDB, which send no
+`BEGIN`), and a project's runner list 8 a runner instead of 10. The server
+engines run at READ COMMITTED, where each statement sees what committed
+before it, so an attachment, a detach, a membership change or a rename that
+committed between the two reads could make `projects` and
+`capabilities.projects` disagree in one answer. One read removes that.
+
+**Rejected alternatives:**
+- Skipping the repository read when the viewer has no project of the
+  runner, or `_capabilities_for` when the attachment view drops
+  `capabilities` anyway: further savings, each a change of its own.
+- Reading every row's projects in one statement: the lists still grow per
+  row through their visibility and credential reads (`tests/list_rows.py`
+  GROWING), which this change does not take on.
