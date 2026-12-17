@@ -429,6 +429,54 @@ def test_an_organisations_owner_sets_it_and_its_admin_does_not(
     assert refusal(put(people["admin"], path=path)) == (403, "forbidden", {"reason": "org_role"})
 
 
+def _error(response: Any) -> tuple[int, str, str, dict[str, Any]]:
+    error = response.json()["error"]
+    return response.status_code, error["code"], error["message"], error["details"]
+
+
+def test_who_sets_it_is_refused_in_the_routes_own_words(
+    make_client: ClientFactory, migrated: Engine, gitlab: GitLab
+) -> None:
+    """The namespace owner's check of `PUT` as it answers now (test_namespace_owner_gates.py has
+    the other routes that ask it): an agent is refused before the route, by `HumanCaller`; a
+    co-owner who is not the namespace owner gets the route's own text; an admin and a member of
+    the organisation that owns the project, both owners of the project, get `org_role`."""
+    owner = flow.human(make_client, migrated)
+    flow.project(owner, "maity", repository={"url": URL})
+    agent = flow.agent(make_client, owner, trust="admin", role="coder")
+    refused = agent.client.put(
+        f"/api/v1{TOKEN_PATH}", json={"token": TOKEN, "url": URL}, headers=agent.auth
+    )
+    assert _error(refused) == (403, "forbidden", "this endpoint is for humans", {})
+    co_owner = flow.human(make_client, migrated, "co-owner")
+    factory.membership(migrated, project_row(migrated).id, "owner", human_id=co_owner.id)
+    assert _error(put(co_owner)) == (
+        403,
+        "forbidden",
+        "only the project's namespace owner sets its GitLab token",
+        {},
+    )
+    _, people = team(make_client, migrated, owner)
+    made = owner.post(
+        "/projects",
+        {"slug": "shop", "name": "Shop", "owner": "oz-team", "repository": {"url": URL}},
+    )
+    assert made.status_code == 201, made.text
+    path = "/projects/oz-team/shop/forge/token"
+    shop = project_row(migrated, "shop").id
+    for role in ("admin", "member"):
+        factory.membership(migrated, shop, "owner", human_id=people[role].id)
+        assert _error(put(people[role], path=path)) == (
+            403,
+            "forbidden",
+            "the role in the organisation does not allow this",
+            {"reason": "org_role"},
+        )
+    assert gitlab.asked == []
+    assert stored(migrated) == []
+    assert put(people["owner2"], path=path).status_code == 200
+
+
 # --- the conditional save ---------------------------------------------------------------------
 
 
@@ -1014,3 +1062,99 @@ def test_a_rejection_is_sticky_for_its_token_and_only_a_new_save_clears_it(
     with migrated.begin() as conn:
         assert forge_project_tokens.checked_again(conn, project.id, fresh, read())
     assert owner.get(TOKEN_PATH).json()["last_result"] == "ok"
+
+
+# --- the organisation's lock before the project's (§6.26) --------------------------------------
+
+
+def _moved_at_the_project_lock(monkeypatch: pytest.MonkeyPatch, change: Any) -> None:
+    """`change(conn, project_id)` runs once, at the route's project lock: between the route's
+    first read of the project (its owner, its name) and the lock."""
+    locking = events.lock_project
+    done: list[bool] = []
+
+    def change_then_lock(conn: Any, project_id: str) -> Any:
+        if not done:
+            done.append(True)
+            change(conn, project_id)
+        return locking(conn, project_id)
+
+    monkeypatch.setattr(events, "lock_project", change_then_lock)
+
+
+def _owned_by(owner_id: str, org_id: str | None) -> dict[str, Any]:
+    if org_id is None:
+        return {"owner_id": owner_id, "owner_human_id": owner_id, "owner_org_id": None}
+    return {"owner_id": org_id, "owner_human_id": None, "owner_org_id": org_id}
+
+
+PROJECT_MOVED = (
+    409,
+    "invalid_transition",
+    "the project moved to another owner meanwhile: try again",
+    {"reason": "project_moved"},
+)
+
+
+@pytest.mark.parametrize("way", ["out_of_the_organisation", "into_an_organisation"])
+def test_a_delete_that_finds_the_project_moved_at_its_lock_is_refused(
+    make_client: ClientFactory,
+    migrated: Engine,
+    gitlab: GitLab,
+    monkeypatch: pytest.MonkeyPatch,
+    way: str,
+) -> None:
+    """The route reads the owning organisation, locks it, then the project: a project that went
+    to another owner in between is `project_moved`, and nothing is removed."""
+    people = _org_shop(make_client, migrated)
+    owner = people["owner"]
+    if way == "out_of_the_organisation":
+        path, slug = f"{SHOP}/forge/token", "shop"
+        assert put(people["owner2"], path=path).status_code == 200
+        values = _owned_by(owner.id, None)
+    else:
+        flow.project(owner, "maity", repository={"url": URL})
+        path, slug = TOKEN_PATH, "maity"
+        assert put(owner).status_code == 200
+        values = _owned_by(owner.id, project_row(migrated, "shop").owner_org_id)
+
+    def move(conn: Any, project_id: str) -> None:
+        conn.execute(update(t.project).where(t.project.c.id == project_id).values(values))
+
+    before = project_row(migrated, slug)
+    _moved_at_the_project_lock(monkeypatch, move)
+    assert _error(owner.delete(path)) == PROJECT_MOVED
+    monkeypatch.undo()
+    assert project_row(migrated, slug).owner_org_id == before.owner_org_id  # undone with the call
+    assert len(stored(migrated)) == 1
+
+
+def test_a_delete_whose_name_names_another_project_under_the_lock_is_refused(
+    make_client: ClientFactory,
+    migrated: Engine,
+    gitlab: GitLab,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The membership is read again under the locks by the project's name: when that name now
+    names another project of the same organisation (renamed in between, and another one renamed
+    to it), the owners match but the project does not, and the call is `project_moved` too."""
+    people = _org_shop(make_client, migrated)
+    owner = people["owner"]
+    made = owner.post(
+        "/projects",
+        {"slug": "shop2", "name": "Shop 2", "owner": "oz-team", "repository": {"url": URL}},
+    )
+    assert made.status_code == 201, made.text
+    path = f"{SHOP}/forge/token"
+    assert put(people["owner2"], path=path).status_code == 200
+    other = project_row(migrated, "shop2").id
+
+    def swap(conn: Any, project_id: str) -> None:
+        conn.execute(update(t.project).where(t.project.c.id == project_id).values(slug="shop-old"))
+        conn.execute(update(t.project).where(t.project.c.id == other).values(slug="shop"))
+
+    _moved_at_the_project_lock(monkeypatch, swap)
+    assert _error(owner.delete(path)) == PROJECT_MOVED
+    monkeypatch.undo()
+    assert project_row(migrated, "shop").id != other  # undone with the call
+    assert len(stored(migrated)) == 1
