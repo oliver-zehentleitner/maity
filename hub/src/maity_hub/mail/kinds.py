@@ -24,6 +24,12 @@ class Kind:
     # The admin view counts its mail waiting in the outbox (`<kind>_queued`).
     queued: bool = False
 
+    @property
+    def prefix(self) -> str:
+        """Its counters' prefix in the admin view (`security_sent_last_hour`): the
+        notifications' counters have none (`sent_last_hour`)."""
+        return "" if self.kind == "notification" else f"{self.kind}_"
+
 
 KINDS: tuple[Kind, ...] = (
     Kind("notification", "max_per_hour", "MAITY_MAIL_MAX_PER_HOUR", 500),

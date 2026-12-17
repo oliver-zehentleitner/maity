@@ -7,3 +7,5 @@
   is counted. The outbox's budgets, the mail settings' fields, defaults and stored settings, the
   environment's parsing and the settings overview's mail entries are derived from it. The admin
   view's keys, the environment names, the defaults and the error messages stay as they were.
+  The admin view's mail counters take two statements instead of four, and the three waiting
+  counts (security, verification, invitation) are read at one moment.

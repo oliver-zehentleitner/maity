@@ -401,7 +401,8 @@ def test_the_counters_cost_a_fixed_number_of_statements(migrated: Engine) -> Non
     _mail_rows(migrated)
     with migrated.connect() as conn:
         settings.counters(conn)
-        assert count_statements(migrated, lambda: settings.counters(conn)) == 4
+        # 2, down from 4 on purpose: the three queued counts are one grouped statement.
+        assert count_statements(migrated, lambda: settings.counters(conn)) == 2
 
 
 def test_the_admin_sets_values_and_the_environment_wins(

@@ -195,8 +195,10 @@ def view(conn: Connection, resolved: Resolved) -> dict[str, Any]:
 
 
 def counters(conn: Connection) -> dict[str, int]:
-    """The mail of the last hour by budget kind and outcome (§16.2). `security_queued`
-    is the security mail waiting in the outbox now, however old."""
+    """The mail of the last hour by budget kind and outcome (§16.2), and `<kind>_queued`, the
+    mail of each kind with `queued` waiting in the outbox now, however old. Per kind in the
+    order of `mail.kinds`: sent, then queued or dropped (`Kind.prefix`). Two statements,
+    whatever the number of kinds."""
     since = clock.now() - timedelta(hours=1)
     rows = conn.execute(
         select(t.mail_delivery.c.kind, t.mail_delivery.c.outcome, func.count())
@@ -204,48 +206,24 @@ def counters(conn: Connection) -> dict[str, int]:
         .group_by(t.mail_delivery.c.kind, t.mail_delivery.c.outcome)
     ).all()
     recent = {(kind, outcome): int(count) for kind, outcome, count in rows}
-    queued = conn.execute(
-        select(func.count())
-        .select_from(t.mail_outbox)
+    waiting = conn.execute(
+        select(t.mail_outbox.c.kind, func.count())
         .where(
-            t.mail_outbox.c.kind == "security",
+            t.mail_outbox.c.kind.in_([k.kind for k in KINDS if k.queued]),
             t.mail_outbox.c.status.in_(("waiting", "sending")),
         )
-    ).scalar_one()
-    verification_queued = conn.execute(
-        select(func.count())
-        .select_from(t.mail_outbox)
-        .where(
-            t.mail_outbox.c.kind == "verification",
-            t.mail_outbox.c.status.in_(("waiting", "sending")),
-        )
-    ).scalar_one()
-    invitation_queued = conn.execute(
-        select(func.count())
-        .select_from(t.mail_outbox)
-        .where(
-            t.mail_outbox.c.kind == "invitation",
-            t.mail_outbox.c.status.in_(("waiting", "sending")),
-        )
-    ).scalar_one()
-    return {
-        "sent_last_hour": recent.get(("notification", "sent"), 0),
-        "security_sent_last_hour": recent.get(("security", "sent"), 0),
-        "security_queued": int(queued),
-        "verification_sent_last_hour": recent.get(("verification", "sent"), 0),
-        "verification_queued": int(verification_queued),
-        "invitation_sent_last_hour": recent.get(("invitation", "sent"), 0),
-        "invitation_queued": int(invitation_queued),
-        "sign_in_sent_last_hour": recent.get(("sign_in", "sent"), 0),
-        "sign_in_dropped_last_hour": recent.get(("sign_in", "dropped"), 0),
-        "second_factor_sent_last_hour": recent.get(("second_factor", "sent"), 0),
-        "second_factor_dropped_last_hour": recent.get(("second_factor", "dropped"), 0),
-        "password_reset_sent_last_hour": recent.get(("password_reset", "sent"), 0),
-        "password_reset_dropped_last_hour": recent.get(("password_reset", "dropped"), 0),
-        "registration_sent_last_hour": recent.get(("registration", "sent"), 0),
-        "registration_dropped_last_hour": recent.get(("registration", "dropped"), 0),
-        "failed_last_hour": sum(n for (_, outcome), n in recent.items() if outcome == "failed"),
-    }
+        .group_by(t.mail_outbox.c.kind)
+    ).all()
+    queued = {kind: int(count) for kind, count in waiting}
+    answer: dict[str, int] = {}
+    for k in KINDS:
+        answer[f"{k.prefix}sent_last_hour"] = recent.get((k.kind, "sent"), 0)
+        if k.queued:
+            answer[f"{k.prefix}queued"] = queued.get(k.kind, 0)
+        if k.dropped:
+            answer[f"{k.prefix}dropped_last_hour"] = recent.get((k.kind, "dropped"), 0)
+    answer["failed_last_hour"] = sum(n for (_, outcome), n in recent.items() if outcome == "failed")
+    return answer
 
 
 def patch(
