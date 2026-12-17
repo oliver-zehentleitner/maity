@@ -18,13 +18,15 @@ project in or out.
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from typing import Any
 
 from sqlalchemy import Connection, select, update
 
 from maity_hub import clock, restricted, start_tabs, wakeups
 from maity_hub import tables as t
-from maity_hub.events import Actor, emit, lock_project, newest_seq
+from maity_hub.chunks import chunks
+from maity_hub.events import Actor, emit, lock_project, lock_projects, newest_seq
 from maity_hub.views import member_view
 
 HUB = Actor(None)  # the events name no actor: the hub's own change
@@ -60,10 +62,76 @@ def _membership(conn: Connection, project_id: str, human_id: str) -> Any:
     ).first()
 
 
-def keep_owner(conn: Connection, project: Any, human_id: str, by: str | None = None) -> None:
+def lock_people(conn: Connection, project_ids: Iterable[str], incoming: Iterable[str]) -> None:
+    """The human rows a change over the projects may lock, all of them up front in ascending
+    order of their ids, after the caller's project locks: the owners it brings in (their
+    start tabs, `start_tabs.membership_made`) and every human member of the projects (the
+    owners told of a raise, `Raises`, and those the restricted-access notice reaches). Each
+    later lock of one of them is one the transaction holds already, so two changes over
+    overlapping people never wait on each other in opposite orders."""
+    from maity_hub.notifications import records
+
+    m = t.membership.c
+    people = set(incoming)
+    for part in chunks(sorted(set(project_ids))):
+        people.update(
+            conn.execute(
+                select(m.human_id).where(
+                    m.project_id.in_(part), m.active.is_(True), m.human_id.is_not(None)
+                )
+            ).scalars()
+        )
+    records.lock_humans(conn, people)
+
+
+class Raises:
+    """The raises a change made, told to the projects' other owners only once every project
+    of the change is done (§18.1, `_told`): `records.write` locks each recipient's human row,
+    and the hub locks projects before humans, so a change over several projects
+    (`keep_in_all`) locks them all up front, then every human it may lock in one ascending
+    order (`lock_people`: the incoming owners' start tabs are locked as early as the
+    recipients), and writes the records after, sorted by human
+    (`security_events.write_raises`). Within one project (`moved`) every owner it gains is
+    a member with trust `owner` before any is told: each raise reaches the others too,
+    whatever the order of their ids."""
+
+    def __init__(self) -> None:
+        self.made: list[tuple[str, int, str | None, str]] = []
+
+    def add(self, project: Any, membership_id: int, old: str | None, by: str | None) -> None:
+        # Without `by` (a project created in the organisation or moved there by the hub's own
+        # step) nobody is told: the owners come with the project, no one raised them.
+        if by is not None:
+            self.made.append((project.id, membership_id, old, by))
+
+    def tell(self, conn: Connection) -> None:
+        from maity_hub.notifications import security_events
+
+        told: list[tuple[str, dict[str, Any]]] = []
+        for project_id, membership_id, old, by in self.made:
+            row = conn.execute(select(t.membership).where(t.membership.c.id == membership_id)).one()
+            told += security_events.trust_raised_records(conn, project_id, row, old, [by])
+        self.made = []
+        security_events.write_raises(conn, told)
+
+
+def keep_owner(
+    conn: Connection,
+    project: Any,
+    human_id: str,
+    by: str | None = None,
+    *,
+    raised_by: str | None = None,
+    raises: Raises | None = None,
+) -> None:
     """Make `human_id`, an owner of the project's organisation, a member with trust `owner`.
     `by`: the human whose call made it, named when it lets them into the project's
-    restricted-access set (§6.1, §6.4); the owner themselves when not given."""
+    restricted-access set (§6.1, §6.4); the owner themselves when not given. `raised_by`:
+    who made them an owner, for the project's other owners (§18.1, `Raises`), when that is not
+    `by` (an organisation invitation, accepted by the invited human, sent by its inviter).
+    `raises`: where the raise waits to be told, by the caller once every project is done;
+    without it, told here."""
+    raised_by = raised_by or by
     lock_project(conn, project.id)
     found = _membership(conn, project.id, human_id)
     now = clock.now()
@@ -99,6 +167,7 @@ def keep_owner(conn: Connection, project: Any, human_id: str, by: str | None = N
             subject=("member", human_id),
         )
         _entered(conn, project, in_set_before, "joined", by or human_id)
+        _told(conn, project, row.id, None, raised_by, raises)
         from maity_hub import invitations
 
         # A member now: their open invitations by handle to it end (§3.4).
@@ -118,6 +187,26 @@ def keep_owner(conn: Connection, project: Any, human_id: str, by: str | None = N
     )
     _announce(conn, project, found.id, human_id)
     _entered(conn, project, in_set_before, "trust_raised", by or human_id)
+    _told(conn, project, found.id, found.trust, raised_by, raises)
+
+
+def _told(
+    conn: Connection,
+    project: Any,
+    membership_id: int,
+    old: str | None,
+    by: str | None,
+    raises: Raises | None,
+) -> None:
+    """A human made an owner of the project because someone made them an owner of its
+    organisation, or moved the project there (`by`), is told to the project's other owners
+    (§18.1): at once for one project alone, else by the caller once all are done (`Raises`)."""
+    if raises is not None:
+        raises.add(project, membership_id, old, by)
+        return
+    alone = Raises()
+    alone.add(project, membership_id, old, by)
+    alone.tell(conn)
 
 
 def _entered(conn: Connection, project: Any, before: set[int], cause: str, by: str) -> None:
@@ -166,11 +255,25 @@ def _announce(conn: Connection, project: Any, membership_id: int, human_id: str)
     )
 
 
-def keep_in_all(conn: Connection, org_id: str, human_id: str, by: str | None = None) -> None:
+def keep_in_all(
+    conn: Connection,
+    org_id: str,
+    human_id: str,
+    by: str | None = None,
+    *,
+    raised_by: str | None = None,
+) -> None:
     """A human became an owner of the organisation: every project it owns now. `by`: who
-    promoted them, the human themselves for an invitation's `go` (§6.4)."""
-    for project in projects_of(conn, org_id):
-        keep_owner(conn, project, human_id, by)
+    promoted them, the human themselves for an invitation's `go` (§6.4); `raised_by`: the
+    invitation's sender, who is told nothing and whose raise the other owners hear of (§18.1).
+    Every project is locked before any human's row, the raises told after (`Raises`)."""
+    projects = projects_of(conn, org_id)
+    lock_projects(conn, (p.id for p in projects))
+    lock_people(conn, (p.id for p in projects), [human_id])
+    raises = Raises()
+    for project in projects:
+        keep_owner(conn, project, human_id, by, raised_by=raised_by, raises=raises)
+    raises.tell(conn)
 
 
 def release_in_all(conn: Connection, org_id: str, human_id: str) -> None:
@@ -200,7 +303,10 @@ def forget_confirmation(conn: Connection, project: Any, human_id: str) -> None:
 
 def keep_all_owners(conn: Connection, org_id: str, project: Any) -> None:
     """A project was created in or moved into the organisation: every owner of it."""
-    for human_id in owners_of(conn, org_id):
+    lock_project(conn, project.id)
+    owners = owners_of(conn, org_id)
+    lock_people(conn, [project.id], owners)
+    for human_id in owners:
         keep_owner(conn, project, human_id)
 
 
@@ -219,6 +325,8 @@ def moved(
     that keeps trust `owner`; the receiving organisation's owners are made owners."""
     lost = [h for h in (owners_of(conn, sending) if sending else []) if h != receiving_human]
     gained = set(owners_of(conn, receiving)) if receiving else set()
+    lock_project(conn, project.id)
+    lock_people(conn, [project.id], gained)
     for human_id in lost:
         if human_id not in gained:
             release_owner(conn, project, human_id)
@@ -232,5 +340,13 @@ def moved(
             )
             .values(org_keep=None, org_keep_trust=None)
         )
+    raises = Raises()  # told once every owner it gains is one
     for human_id in sorted(gained):
-        keep_owner(conn, project, human_id, by if (by or "").startswith("hum-") else None)
+        keep_owner(
+            conn,
+            project,
+            human_id,
+            by if (by or "").startswith("hum-") else None,
+            raises=raises,
+        )
+    raises.tell(conn)
