@@ -16,7 +16,6 @@ each the same for both sizes."""
 
 from __future__ import annotations
 
-import re
 import traceback
 from dataclasses import replace
 from datetime import timedelta
@@ -24,7 +23,8 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from sqlalchemy import Connection, Engine, insert, select, update
+from sqlalchemy import Alias, Connection, Engine, Join, Select, insert, select, update
+from sqlalchemy.sql import visitors
 
 from maity_hub import avatars, chunks, clock, public_pages
 from maity_hub import tables as t
@@ -605,12 +605,39 @@ def test_a_membership_ended_while_the_page_is_read_shows_no_picture(
 # The branches that compare the caller's memberships with the target's, and the one other
 # branch that reads memberships (an organisation's projects, the caller's alone, by design).
 JOINED = {"_shares_a_project", "_admin_of_their_agents", "_agent_reads"}
-_MEMBERSHIP = re.compile(r"\bmembership\b", re.IGNORECASE)
 
 
-def _both_aliases(statement: str) -> bool:
-    text = statement.lower()
-    return "membership as mine" in text and "membership as theirs" in text
+def _leaves(source: Any) -> list[Any]:
+    """The tables and aliases a FROM item joins, however the joins nest."""
+    if isinstance(source, Join):
+        return _leaves(source.left) + _leaves(source.right)
+    return [source]
+
+
+def _is_membership(source: Any) -> bool:
+    return source is t.membership or (isinstance(source, Alias) and source.element is t.membership)
+
+
+def _reads_membership(compiled: Any) -> bool:
+    """Whether a compiled statement reads the membership table anywhere, under any alias and
+    in any subquery: the statement's elements, not the rendered (and maybe quoted) SQL."""
+    statement = getattr(compiled, "statement", None)
+    if statement is None:
+        return False
+    return any(_is_membership(element) for element in visitors.iterate(statement))
+
+
+def _joins_two_memberships(compiled: Any) -> bool:
+    """Whether a compiled statement joins two distinct occurrences of the membership table in
+    one FROM item, whatever their aliases are called: the structure, not the rendered SQL."""
+    statement = getattr(compiled, "statement", None)
+    if not isinstance(statement, Select):
+        return False
+    for source in statement.get_final_froms():
+        memberships = {id(leaf) for leaf in _leaves(source) if _is_membership(leaf)}
+        if len(memberships) >= 2:
+            return True
+    return False
 
 
 def test_each_comparison_of_memberships_is_one_statement(
@@ -619,16 +646,22 @@ def test_each_comparison_of_memberships_is_one_statement(
     """The mid-read test above catches the caller's memberships read before the page; this
     one catches a branch split into two statements of its own (the caller's memberships, then
     the target's), which would pair two moments again. Every statement a comparing branch
-    sends reads both memberships, joined (`mine` and `theirs`), and no other statement of the
-    rule reads a membership but an organisation's project's."""
+    sends joins two occurrences of the membership table in one FROM (the compiled statement's
+    structure, whatever the aliases are called), and no other statement of the rule reads a
+    membership but an organisation's project's."""
     callers, targets = _matrix(world, make_client)
     ids = list(targets.values())
-    sent: list[tuple[str, set[str]]] = []
+    sent: list[tuple[str, set[str], bool, bool]] = []
 
-    def heard(_conn: Any, _cursor: Any, statement: str, *_: Any) -> None:
+    def heard(
+        _conn: Any, _cursor: Any, statement: str, _params: Any, context: Any, *_: Any
+    ) -> None:
         names = {f.name for f in traceback.extract_stack() if f.filename.endswith("avatars.py")}
         if "readable" in names:
-            sent.append((statement, names))
+            compiled = getattr(context, "compiled", None)
+            sent.append(
+                (statement, names, _joins_two_memberships(compiled), _reads_membership(compiled))
+            )
 
     with (
         listening(world.migrated, heard, async_engines=False),
@@ -636,11 +669,12 @@ def test_each_comparison_of_memberships_is_one_statement(
     ):
         for caller in callers.values():
             avatars.readable(conn, caller, ids)
-    comparing = [(s, n) for s, n in sent if n & JOINED]
-    assert {name for _, n in comparing for name in n & JOINED} == JOINED  # each one ran
-    assert all(_both_aliases(s) for s, _ in comparing), [s for s, _ in comparing]
-    others = [s for s, n in sent if not n & JOINED and _MEMBERSHIP.search(s)]
-    assert all("_reads_orgs" in n for s, n in sent if s in others), others
+    comparing = [(s, n, j) for s, n, j, _ in sent if n & JOINED]
+    assert {name for _, n, _ in comparing for name in n & JOINED} == JOINED  # each one ran
+    assert all(j for _, _, j in comparing), [s for s, _, j in comparing if not j]
+    others = [(s, n) for s, n, _, reads in sent if not n & JOINED and reads]
+    assert others, "the organisations' projects read no membership"  # the detector sees one
+    assert all("_reads_orgs" in n for _, n in others), [s for s, _ in others]
 
 
 # --- the IN lists in chunks ---------------------------------------------------------------
