@@ -572,8 +572,11 @@ def _delivered(conn: Connection, row: Any) -> None:
 def _hard_failure(conn: Connection, row: Any) -> None:
     """A permanent failure at `RCPT TO` or `DATA` counts against the address; the third
     in a row disables it and tells the human in the dashboard (§18.7)."""
+    from maity_hub.notifications.address import is_verified  # it imports this module
+
     found = _address_row(conn, row)
-    if found is None or found.address_status != "verified":
+    # Its address is the mail's recipient, never None: the address check adds nothing.
+    if not is_verified(found):
         return
     failures = found.hard_failures + 1
     values: dict[str, Any] = {"hard_failures": failures, "updated_at": clock.now()}

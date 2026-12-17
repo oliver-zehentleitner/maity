@@ -18,7 +18,7 @@ import secrets
 from collections.abc import Callable
 from datetime import timedelta
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, TypeGuard
 
 from sqlalchemy import Connection, insert, select, update
 from sqlalchemy.exc import IntegrityError
@@ -95,14 +95,37 @@ def row_of(conn: Connection, human_id: str, *, lock: bool = False) -> Any:
     )
 
 
+def is_verified(row: Any) -> TypeGuard[Any]:
+    """Whether a settings row (None for a human without one) has a verified address in use:
+    mail goes to it, and it signs in and confirms. A disabled address receives nothing
+    (§18.7). True also tells the type checker that the row is not None."""
+    return row is not None and row.address_status == "verified" and row.address is not None
+
+
+def holds_address(row: Any) -> bool:
+    """Whether the settings row holds its address, verified or disabled: the address stays
+    the account's, and changing or removing it is a change of the verified address (§18.4,
+    §18.7)."""
+    return row.address_status in ("verified", "disabled") and row.address is not None
+
+
+def holder_of(conn: Connection, normalized: str) -> str | None:
+    """The human whose settings row holds `normalized` as its address, else None. One
+    account per address: `address_normalized` is unique (§18.4)."""
+    found: str | None = conn.execute(
+        select(t.notification_settings.c.human_id).where(
+            t.notification_settings.c.address_normalized == normalized
+        )
+    ).scalar()
+    return found
+
+
 def verified_row(conn: Connection, human_id: str) -> Any:
     """The human's settings row when it holds a verified address, else None."""
     row = conn.execute(
         select(t.notification_settings).where(t.notification_settings.c.human_id == human_id)
     ).first()
-    if row is None or row.address_status != "verified" or row.address is None:
-        return None
-    return row
+    return row if is_verified(row) else None
 
 
 _NONE = SimpleNamespace(
@@ -150,7 +173,7 @@ def change_address(
     held for approval."""
     if wanted is not None and not mail_ready:
         raise ApiError(409, "mail_not_configured", "the instance cannot send mail")
-    verified = row.address_status in ("verified", "disabled") and row.address is not None
+    verified = holds_address(row)
     moves = verified and wanted != row.address
     if moves and wanted is None:
         _keeps_admin_address(conn, human.id)
@@ -234,7 +257,7 @@ def apply_address(
     from maity_hub import account_deletion
 
     now = clock.now()
-    verified = row.address is not None and row.address_status in ("verified", "disabled")
+    verified = holds_address(row)
     if verified and wanted != row.address:
         account_deletion.withdraw(conn, human_id, "address")
     if wanted is None:
@@ -256,7 +279,7 @@ def apply_address(
             )
         )
         _epoch_moved(conn, human_id)
-        if row.address is not None and row.address_status in ("verified", "disabled"):
+        if verified:
             _tell_old_address(conn, human_id, row.address, None, session, public_url)
         return
     # The human's own limits are told (`rate_limited`); nothing is changed then.
@@ -368,15 +391,9 @@ def verify(
     # an address another account verified meanwhile is a dead link, never why.
     claimed = addresses.normalized(row.pending_address)
     addresses.lock(conn, secret_key, claimed)
-    taken = conn.execute(
-        select(t.notification_settings.c.human_id).where(
-            t.notification_settings.c.address_normalized == claimed,
-            t.notification_settings.c.human_id != owner,
-        )
-    ).first()
-    if taken is not None:
+    if holder_of(conn, claimed) not in (None, owner):
         return False
-    previous = row.address if row.address_status in ("verified", "disabled") else None
+    previous = row.address if holds_address(row) else None
     # Where the change was asked from; none for a request older than the hub's keeping it
     # (migration 20261115000000_address_where), whose notice leaves the line out.
     kept = (row.pending_browser, row.pending_os, row.pending_ip)
@@ -422,12 +439,7 @@ def claim_verified(
     does (§2.7.1, §18.4), under the per-address lock: False when another account holds
     it. The human has no settings yet; the defaults apply."""
     addresses.lock(conn, secret_key, normalized)
-    taken = conn.execute(
-        select(t.notification_settings.c.human_id).where(
-            t.notification_settings.c.address_normalized == normalized
-        )
-    ).first()
-    if taken is not None:
+    if has_verified_address(conn, normalized):
         return False
     now = clock.now()
     try:
@@ -453,14 +465,7 @@ def claim_verified(
 
 def has_verified_address(conn: Connection, normalized: str) -> bool:
     """Whether an account holds `normalized` as its verified address (§18.4)."""
-    return (
-        conn.execute(
-            select(t.notification_settings.c.human_id).where(
-                t.notification_settings.c.address_normalized == normalized
-            )
-        ).first()
-        is not None
-    )
+    return holder_of(conn, normalized) is not None
 
 
 def decide_held(

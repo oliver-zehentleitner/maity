@@ -56,6 +56,7 @@ from maity_hub.mail import address as addresses
 from maity_hub.mail import outbox
 from maity_hub.mail import settings as mail_settings
 from maity_hub.notifications import tokens
+from maity_hub.notifications.address import verified_row
 from maity_hub.ratelimit import Limiter
 from maity_hub.views import DELETED_NAME  # stored in the row, as views shows a deleted person
 
@@ -277,14 +278,9 @@ def _projects_to_lock(conn: Connection, human_id: str) -> list[str]:
 
 
 def _verified_address(conn: Connection, human_id: str) -> str | None:
-    row = conn.execute(
-        select(t.notification_settings.c.address, t.notification_settings.c.address_status).where(
-            t.notification_settings.c.human_id == human_id
-        )
-    ).first()
-    if row is None or row.address is None or row.address_status != "verified":
-        return None  # a disabled address receives nothing (§18.7): no way to confirm
-    return str(row.address)
+    # A disabled address receives nothing (§18.7): no way to confirm.
+    row = verified_row(conn, human_id)
+    return None if row is None else str(row.address)
 
 
 def request(conn: Connection, hub: Settings, caller: Caller, confirm: str) -> dict[str, Any]:
