@@ -83,6 +83,7 @@ on:
       - "hub/tests/test_join_pickup.py"
       - "hub/tests/test_limit_overrides.py"
       - "hub/tests/test_limit_race.py"
+      - "hub/tests/test_lock_for.py"
       - "hub/tests/test_member_agents.py"
       - "hub/tests/test_migrate_concurrency.py"
       - "hub/tests/test_moderation.py"
