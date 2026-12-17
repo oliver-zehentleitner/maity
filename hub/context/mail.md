@@ -84,7 +84,11 @@ Mail is a row in `mail_outbox`, written in the same transaction as the
 change that causes it. `maity_hub.mail.outbox.Worker` looks every five
 seconds, sends what is due one mail at a time with the settings in
 effect, and records each outcome in `mail_delivery` under the mail's
-budget kind. A security mail over `security_max_per_hour` gets a later
+budget kind. The kinds are one table, `maity_hub.mail.kinds.KINDS`: each
+kind's budget field, environment name and default, whether it is dropped
+over its budget and whether the admin view counts its waiting mail; the
+outbox, the settings, the environment and the settings overview read their
+lists from it. A security mail over `security_max_per_hour` gets a later
 `not_before` and waits, never dropped. `enabled: false` holds every row.
 A failure at `resolve`, `connect`, `tls`, `auth` or `timeout` is the
 instance's and is retried with backoff for 24 hours; a permanent `5xx`

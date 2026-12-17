@@ -35,6 +35,7 @@ from maity_hub.mail.environment import (
     tls_refused,
     valid_host,
 )
+from maity_hub.mail.kinds import KINDS
 
 # The fields of the answer that carry `{value, source}`, in the contract's order.
 VALUE_FIELDS = (
@@ -44,14 +45,7 @@ VALUE_FIELDS = (
     "username",
     "from",
     "reply_to",
-    "max_per_hour",
-    "security_max_per_hour",
-    "verification_max_per_hour",
-    "invitation_max_per_hour",
-    "sign_in_max_per_hour",
-    "second_factor_max_per_hour",
-    "password_reset_max_per_hour",
-    "registration_max_per_hour",
+    *(k.field for k in KINDS),  # the budgets (`mail.kinds`)
     "online_grace_minutes",
 )
 DEFAULTS: dict[str, object] = {
@@ -62,22 +56,8 @@ DEFAULTS: dict[str, object] = {
     "username": None,
     "from": None,
     "reply_to": None,
-    "max_per_hour": 500,
-    "security_max_per_hour": 100,
-    # Address verification mails (§18.4), a budget of their own: any account can ask for them,
-    # so they never hold up the security mail above. Over it they wait, as security mail does.
-    "verification_max_per_hour": 60,
-    # Invitation mails (§3.4), a budget of their own: any project's admins send them to any
-    # address, so they never hold up security mail either. Over it they wait.
-    "invitation_max_per_hour": 60,
-    "sign_in_max_per_hour": 60,
-    # The mail factor's codes and links (§2.8.8), a budget of their own: no other kind of mail
-    # spends it, and it spends no other kind's.
-    "second_factor_max_per_hour": 60,
-    # Reset mails (§2.10), a budget of their own: anonymous requests spend it, so it must stop
-    # nothing but reset mails.
-    "password_reset_max_per_hour": 30,
-    "registration_max_per_hour": 30,
+    # The budgets, each kind's reason for one of its own in `mail.kinds`.
+    **{k.field: k.default for k in KINDS},
     # How long after a human stopped being present their held mail still waits (§18.5).
     "online_grace_minutes": 5,
 }
@@ -367,40 +347,7 @@ store.register(
     store.Setting("mail.username", _when(lambda v: ascii_secret(v, MAX_USERNAME))),
     store.Setting("mail.from", _sender),
     store.Setting("mail.reply_to", _when(address.valid)),
-    store.Setting("mail.max_per_hour", _whole(1, MAX_PER_HOUR), DEFAULTS["max_per_hour"]),
-    store.Setting(
-        "mail.security_max_per_hour",
-        _whole(1, MAX_PER_HOUR),
-        DEFAULTS["security_max_per_hour"],
-    ),
-    store.Setting(
-        "mail.sign_in_max_per_hour", _whole(1, MAX_PER_HOUR), DEFAULTS["sign_in_max_per_hour"]
-    ),
-    store.Setting(
-        "mail.verification_max_per_hour",
-        _whole(1, MAX_PER_HOUR),
-        DEFAULTS["verification_max_per_hour"],
-    ),
-    store.Setting(
-        "mail.invitation_max_per_hour",
-        _whole(1, MAX_PER_HOUR),
-        DEFAULTS["invitation_max_per_hour"],
-    ),
-    store.Setting(
-        "mail.second_factor_max_per_hour",
-        _whole(1, MAX_PER_HOUR),
-        DEFAULTS["second_factor_max_per_hour"],
-    ),
-    store.Setting(
-        "mail.password_reset_max_per_hour",
-        _whole(1, MAX_PER_HOUR),
-        DEFAULTS["password_reset_max_per_hour"],
-    ),
-    store.Setting(
-        "mail.registration_max_per_hour",
-        _whole(1, MAX_PER_HOUR),
-        DEFAULTS["registration_max_per_hour"],
-    ),
+    *(store.Setting(f"mail.{k.field}", _whole(1, MAX_PER_HOUR), k.default) for k in KINDS),
     store.Setting(
         "mail.online_grace_minutes", _whole(0, GRACE_MAX), DEFAULTS["online_grace_minutes"]
     ),

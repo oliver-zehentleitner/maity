@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import dataclasses
 import json
 import socket
 import time
@@ -21,7 +22,7 @@ from maity_hub import clock, secretbox
 from maity_hub import instance_settings as store
 from maity_hub import tables as t
 from maity_hub.config import ConfigError, Settings
-from maity_hub.mail import address, environment, headers, outbox, settings, smtp
+from maity_hub.mail import address, environment, headers, kinds, outbox, settings, smtp
 from maity_hub.mail.environment import Sender
 from maity_hub.notifications.address import claim_verified, row_of
 from tests import factory, flow
@@ -216,6 +217,18 @@ def test_each_budget_kind_has_its_field_its_environment_name_and_its_default() -
         assert all(getattr(mail, other) is None for other in others), name
 
 
+def test_the_environments_budget_fields_are_the_kinds() -> None:
+    """`MailEnvironment` writes its budget fields out for the type checker: the fields of
+    `mail.kinds`, in its order, one after the other, each an optional whole number."""
+    found = {f.name: f.type for f in dataclasses.fields(environment.MailEnvironment)}
+    names = list(found)
+    table = kinds.KINDS
+    start = names.index(table[0].field)
+    assert names[start : start + len(table)] == [k.field for k in table]
+    assert all(found[k.field] == "int | None" for k in table)
+    assert [(k.kind, k.field, k.env, k.default) for k in table] == list(BUDGET_KINDS)
+
+
 def test_the_budgets_in_the_environment_are_checked_in_the_canonical_order() -> None:
     """With several budgets unusable at once, the first in the canonical order is the one
     named: the order `environment.parse` reads them in."""
@@ -328,8 +341,8 @@ def _mail_rows(engine: Engine) -> None:
     sending, sent, dropped and failed; deliveries of the last hour, `i + 1` sent, `i + 2`
     dropped and `i + 3` failed; and one delivery of each outcome two hours ago."""
     now = clock.now()
-    mails = []
-    deliveries = []
+    mails: list[dict[str, Any]] = []
+    deliveries: list[dict[str, Any]] = []
     for i, kind in enumerate(KINDS):
         statuses = ["waiting"] * (i + 1) + ["sending", "sent", "dropped", "failed"]
         mails += [
