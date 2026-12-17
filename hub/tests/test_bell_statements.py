@@ -97,9 +97,12 @@ def test_an_idle_held_bell_answers_its_deadline_from_its_last_look(
     assert idle < woken
     if migrated.dialect.name == "sqlite":
         # Measured 44 and 93 (tsk-03bdryjrp9bt): a derivation more at the deadline, or a
-        # look of more than one statement, breaks the first bound (review A3224).
-        assert idle <= 46, idle
-        assert 88 <= woken <= 98, woken
+        # look of more than one statement, breaks the first bound (review A3224). 42 and 89
+        # since the counts read the open requests of all projects in one statement instead of
+        # three per project (tsk-m49x61yesmb6): both bounds moved down with them, the same
+        # margins kept.
+        assert idle <= 44, idle
+        assert 84 <= woken <= 94, woken
 
 
 def _separately(conn: Connection, session_hash: str, human_id: str) -> tuple[Any, ...]:

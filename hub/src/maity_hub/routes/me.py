@@ -226,6 +226,9 @@ def _human_projects(conn: Connection, human_id: str) -> list[dict[str, Any]]:
     ).all()
     shown = images.views(conn, [row.project_id for row in rows])
     names = namespace.full_names(conn, [row.project_id for row in rows])
+    # Every project's open requests in one read, each decided for its membership as that read
+    # sees it, not as the list above did (§5.1).
+    waiting = inbox.open_requests_of(conn, [row.id for row in rows])
     return [
         {
             **_project_row(
@@ -236,7 +239,7 @@ def _human_projects(conn: Connection, human_id: str) -> list[dict[str, Any]]:
                 shown[row.project_id],
                 names[row.project_id],
             ),
-            "open_requests": inbox.open_requests(conn, row.id),
+            "open_requests": waiting[row.id],
             # The project's own setting (§16.9), so the tabs mark a private project without a read
             # per project (§5.1); whether a page is served is the public read's business.
             "public_page": row.public_page,

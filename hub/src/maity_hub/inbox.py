@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from dataclasses import dataclass
+from types import SimpleNamespace
 from typing import Any, Protocol
 
 from sqlalchemy import Connection, select
@@ -14,6 +15,7 @@ from sqlalchemy import Connection, select
 from maity_hub import proposals
 from maity_hub import tables as t
 from maity_hub.access import Membership
+from maity_hub.chunks import chunks
 from maity_hub.scopes import has_scope, token_known, tokens_of
 
 
@@ -115,21 +117,48 @@ def addressed_to(request: Any, mine: Reader) -> bool:
     return originally_addressed(request, mine) or relays_for_owner(request, mine)
 
 
-def open_requests(conn: Connection, membership_id: int) -> int:
+def open_requests(conn: Connection, mine: Membership) -> int:
     """Open requests addressed to this membership: `GET …/requests` with `to=me` (§7),
-    through the listing's own rule so that the two cannot drift."""
-    row = conn.execute(select(t.membership).where(t.membership.c.id == membership_id)).one()
-    project = conn.execute(select(t.project).where(t.project.c.id == row.project_id)).one()
-    mine = Membership(project, row, "agent" if row.agent_id else "human")
-    open_rows = conn.execute(
-        select(t.request).where(
-            t.request.c.project_id == row.project_id,
-            t.request.c.status == "open",
-            # A personal request is never addressed to a membership (§7): not read here.
-            t.request.c.personal.is_(False),
+    through the listing's own rule so that the two cannot drift (`open_requests_of`)."""
+    return open_requests_of(conn, [mine.id])[mine.id]
+
+
+# The membership columns `addressed_to` reads (`Membership.id`, `trust`, `role`, `role_base`,
+# `principal_id`), read with the requests under labels no request column has.
+_READER = ("id", "project_id", "human_id", "agent_id", "trust", "role", "role_base")
+
+
+def open_requests_of(conn: Connection, membership_ids: Iterable[int]) -> dict[int, int]:
+    """`open_requests` for several memberships at once, by membership id: for every
+    `chunks.CHUNK` memberships one statement reads the open requests of their projects joined
+    to the membership rows themselves, and `addressed_to` decides each request for the row read
+    with it. So a request is decided on the membership as the same statement sees it, never on
+    a row the caller read before: under READ COMMITTED a demotion that commits between the
+    caller's read and this one cannot count requests against the old trust (the review of
+    #2745). A membership that is no longer active then counts 0. The row is the stored one, a
+    plain membership of its own kind, never a bridge's view of it, which reads an owner's or
+    an admin's trust as a member's (§2.3). No project is read. A membership named twice is
+    read and counted once (the keys of `found`, which `chunks` takes without repeats)."""
+    found = dict.fromkeys(membership_ids, 0)
+    r, m = t.request.c, t.membership.c
+    reader = [m[name].label(f"reader_{name}") for name in _READER]
+    for part in chunks(found):
+        rows = conn.execute(
+            select(t.request, *reader)
+            .join(t.membership, m.project_id == r.project_id)
+            .where(
+                m.id.in_(part),
+                m.active.is_(True),
+                r.status == "open",
+                # A personal request is never addressed to a membership (§7): not read here.
+                r.personal.is_(False),
+            )
         )
-    ).all()
-    return sum(1 for r in open_rows if addressed_to(r, mine))
+        for row in rows:
+            held = SimpleNamespace(**{name: getattr(row, f"reader_{name}") for name in _READER})
+            mine = Membership(None, held, "agent" if held.agent_id else "human")
+            found[mine.id] += int(addressed_to(row, mine))
+    return found
 
 
 def held_back(request: Any, principal: str | None) -> bool:
