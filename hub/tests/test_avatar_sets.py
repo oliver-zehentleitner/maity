@@ -633,18 +633,42 @@ def _is_membership(source: Any) -> bool:
 _MEMBERSHIP_NAME = re.compile(r"(?<![a-z0-9_])membership(?![a-z0-9_])")
 
 
-def _reads_membership(compiled: Any) -> bool:
-    """Whether a compiled statement reads the membership table anywhere, under any alias and
-    in any subquery, CTE or compound select: the statement's elements, not the rendered (and
+def _reads_membership(compiled: Any, sql: str = "") -> bool:
+    """Whether a statement reads the membership table anywhere, under any alias and in any
+    subquery, CTE or compound select: a Core select by its elements, not the rendered (and
     maybe quoted) SQL. SQLAlchemy's traversal reaches a table from the columns it is selected
     by, without `select_from` (every shape of `_membership_shapes`, checked on the real
-    library). A statement that is no Core select (raw text, or none) is judged on its rendered
-    SQL instead, in any case and quoting, so the guard fails closed, not open."""
+    library). Anything else (raw text, or a driver-level read, which reaches the listener with
+    no compiled statement) is judged on its SQL instead, `sql` as the cursor received it or the
+    compiled string, in any case and quoting, so the guard fails closed, not open."""
     statement = getattr(compiled, "statement", None)
     if isinstance(statement, (Select, CompoundSelect)):
         return any(_is_membership(element) for element in visitors.iterate(statement))
-    rendered = str(getattr(compiled, "string", "") or "")
+    rendered = f"{sql}\n{getattr(compiled, 'string', '') or ''}"
     return _MEMBERSHIP_NAME.search(rendered.lower()) is not None
+
+
+def _listener(sent: list[tuple[str, set[str], bool, bool]], within: str | None = "readable") -> Any:
+    """The guard's `before_cursor_execute` listener: each statement sent from inside `within`
+    (a function of `avatars`; None: every statement), with the `avatars` frames it came from,
+    whether it joins two memberships and whether it reads one."""
+
+    def heard(
+        _conn: Any, _cursor: Any, statement: str, _params: Any, context: Any, *_: Any
+    ) -> None:
+        names = {f.name for f in traceback.extract_stack() if f.filename.endswith("avatars.py")}
+        if within is None or within in names:
+            compiled = getattr(context, "compiled", None)
+            sent.append(
+                (
+                    statement,
+                    names,
+                    _joins_two_memberships(compiled),
+                    _reads_membership(compiled, statement),
+                )
+            )
+
+    return heard
 
 
 def _membership_shapes() -> dict[str, Any]:
@@ -681,6 +705,29 @@ def test_the_membership_detector_finds_every_shape_of_a_read(migrated: Engine) -
     assert not _reads_membership(SimpleNamespace(statement=None, string="SELECT 1"))
 
 
+@pytest.mark.parametrize(
+    ("table", "quoted", "reads"),
+    [("membership", False, True), ("membership", True, True), ("human", False, False)],
+)
+def test_a_driver_level_read_is_classified_by_the_guards_listener(
+    migrated: Engine, table: str, quoted: bool, reads: bool
+) -> None:
+    """A read sent by `exec_driver_sql` reaches the listener with no compiled statement: the
+    guard's own listener (`_listener`) still classifies it, by the SQL the cursor received,
+    the table's name quoted as the engine's dialect quotes it or not."""
+    name = migrated.dialect.identifier_preparer.quote_identifier(table) if quoted else table
+    sql = f"SELECT id FROM {name}"
+    sent: list[tuple[str, set[str], bool, bool]] = []
+    with (
+        listening(migrated, _listener(sent, within=None), async_engines=False),
+        migrated.connect() as conn,
+    ):
+        conn.exec_driver_sql(sql).all()
+    driver = [entry for entry in sent if entry[0] == sql]
+    assert len(driver) == 1, sent
+    assert driver[0][3] is reads, driver
+
+
 def _joins_two_memberships(compiled: Any) -> bool:
     """Whether a compiled statement joins two distinct occurrences of the membership table in
     one FROM item, whatever their aliases are called: the structure, not the rendered SQL."""
@@ -706,19 +753,8 @@ def test_each_comparison_of_memberships_is_one_statement(
     callers, targets = _matrix(world, make_client)
     ids = list(targets.values())
     sent: list[tuple[str, set[str], bool, bool]] = []
-
-    def heard(
-        _conn: Any, _cursor: Any, statement: str, _params: Any, context: Any, *_: Any
-    ) -> None:
-        names = {f.name for f in traceback.extract_stack() if f.filename.endswith("avatars.py")}
-        if "readable" in names:
-            compiled = getattr(context, "compiled", None)
-            sent.append(
-                (statement, names, _joins_two_memberships(compiled), _reads_membership(compiled))
-            )
-
     with (
-        listening(world.migrated, heard, async_engines=False),
+        listening(world.migrated, _listener(sent), async_engines=False),
         world.migrated.connect() as conn,
     ):
         for caller in callers.values():
