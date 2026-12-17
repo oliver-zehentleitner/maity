@@ -34,7 +34,7 @@ from datetime import datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
 
-from sqlalchemy import ColumnElement, Connection, Update, and_, or_, select, update
+from sqlalchemy import ColumnElement, Connection, Update, and_, or_, select, true, update
 from starlette.requests import Request
 
 from maity_hub import availability, clock, ids, read_limits, request_stats, timing
@@ -567,6 +567,31 @@ def live_session_clause(now: datetime) -> ColumnElement[bool]:
         session.expires_at > now,
         session.last_seen_at > now - SESSION_IDLE - SEEN_EVERY,  # latest_call() + SESSION_IDLE
     )
+
+
+def still_holds(caller: Caller) -> ColumnElement[bool]:
+    """The caller's agent credential (if it has one) not revoked and its dashboard session (if
+    it has one) not ended, as one SQL boolean: a missing row holds nothing. A bridge's is its
+    own credential. For an agent credential or a dashboard session only: a runner's credential
+    lives in `runner_credential` and would never hold. No expiry, `revoke_due_at` or
+    `agent_session.live`, unlike `live_session_clause`: a held wait ends with a revoke or a
+    sign-out, never at the session's expiry."""
+    held: list[ColumnElement[bool]] = []
+    if caller.credential_id is not None:
+        credential = t.credential.c
+        held.append(
+            select(credential.id)
+            .where(credential.id == caller.credential_id, credential.revoked_at.is_(None))
+            .exists()
+        )
+    if caller.human_session is not None:
+        session = t.human_session.c
+        held.append(
+            select(session.id_hash)
+            .where(session.id_hash == caller.human_session, session.ended_at.is_(None))
+            .exists()
+        )
+    return and_(true(), *held)
 
 
 def session_expires_at(row: Any) -> datetime:
