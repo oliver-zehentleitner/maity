@@ -310,8 +310,9 @@ passing them through twenty calls was the alternative that cost more than one li
 
 `project.public_page` (`off`/`on`) and `public_about` (Markdown, at most 4 KiB as bytes, under the landing page's
 rules) are columns of the project, not of its policy, and `PATCH /projects/{owner}/{slug}` sets them only
-for the namespace owner, a human; for a project of an organisation any owner of it (`_namespace_owner_only`,
-the rule of the repository confirmation). Another admin of the project has `project:admin` for everything
+for the namespace owner, a human; for a project of an organisation any owner of it (`_namespace_owner_only`
+through `project_names.require_namespace_owner`, the one check of the transfer, the repository
+confirmation and the GitLab token, each refusing in its own words). Another admin of the project has `project:admin` for everything
 else and is `forbidden` here. The event `project_updated` names `public_page` with its value and
 `public_about` as `true`/`false`, never the text. The kind `project` renders `GET /{owner}/{slug}` (name,
 full name, state, the text with `rel="nofollow ugc"` links) while the page is on, the project is not
