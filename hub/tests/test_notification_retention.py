@@ -135,17 +135,31 @@ def test_a_matter_that_closes_lets_its_record_go_on_the_next_sweep(
     assert kept not in _numbers(migrated)
 
 
+def test_an_earlier_disablement_goes_while_the_address_is_disabled_again(
+    migrated: Engine, now: Any
+) -> None:
+    """One `mail_disabled` record is open per human, the newest (§18.2 counts one item while
+    the address is disabled): the record of an earlier disablement goes past 90 days."""
+    me = factory.human(migrated)
+    _settings(migrated, me, "disabled")
+    earlier = _record(migrated, me, "mail_disabled", 120, address="a@example.org")
+    newest = _record(migrated, me, "mail_disabled", 100, address="a@example.org")
+    retention.prune(migrated)
+    assert newest in _numbers(migrated) and earlier not in _numbers(migrated)
+
+
 def test_open_records_do_not_stop_the_batches(
     migrated: Engine, now: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The batches walk the records by number: a batch of open records only is passed, and
     the old records behind it still go."""
     monkeypatch.setattr(retention, "BATCH", 2)
-    me = factory.human(migrated)
-    _settings(migrated, me, "disabled")
-    kept = {
-        _record(migrated, me, "mail_disabled", 120 - i, address="a@example.org") for i in (0, 1)
-    }
+    me, other = factory.human(migrated), factory.human(migrated)
+    # Two humans, so that both open records are each one's newest (`records.open_records`).
+    kept = set()
+    for human in (me, other):
+        _settings(migrated, human, "disabled")
+        kept.add(_record(migrated, human, "mail_disabled", 120, address="a@example.org"))
     gone = {_record(migrated, me, records.SIGN_IN, 110 - i, session_id=str(i)) for i in range(5)}
     assert retention.prune(migrated)["account_record"] == 5
     assert _numbers(migrated) == kept

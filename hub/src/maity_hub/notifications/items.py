@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any
 
-from sqlalchemy import Connection, String, and_, cast, func, or_, select
+from sqlalchemy import Connection, String, and_, cast, or_, select
 from sqlalchemy.orm import aliased
 
 from maity_hub import (
@@ -810,10 +810,17 @@ RECORD_TYPES = (
 
 
 def _record_rows(where: Scope, now: datetime, types: Sequence[str] = RECORD_TYPES) -> Any:
+    """The human's records of `types` the hub still keeps: the last `records.KEPT`, and a
+    `mail_disabled` record of any age, listed while the address stays disabled (§18.2,
+    §18.7). The other open records are not read past `KEPT`: a pending registration expires
+    long before, and the digest writes a new `agents_not_listening` record once the open one
+    left it, which keeps that item within what the mailer's `mail_item_sent` rows remember
+    (context/notifications.md c28a0dba-829b-4476-a422-9eadcca9337a)."""
+    c = t.account_record.c
     return select(t.account_record).where(
-        t.account_record.c.human_id == where.human_id,
-        t.account_record.c.at >= now - records.KEPT,
-        t.account_record.c.type.in_(types),
+        c.human_id == where.human_id,
+        or_(c.at >= now - records.KEPT, c.type == "mail_disabled"),
+        c.type.in_(types),
     )
 
 
@@ -833,20 +840,10 @@ def _personal_kind(request: Any) -> str:
 
 def _record_items(conn: Connection, where: Scope, now: datetime, rows: Sequence[Any]) -> list[Item]:
     """The items of these account records (§18.1)."""
-    waiting = _waiting_registrations(conn, rows)
-    # Only the newest `agents_not_listening` record can be open; the older ones ended. Read
-    # from the table, not from `rows`: a paged read hands over one chunk, which may hold an
-    # older record without the newest (`_records_paged`).
-    newest_away_record = (
-        conn.execute(
-            select(func.max(t.account_record.c.n)).where(
-                t.account_record.c.human_id == where.human_id,
-                t.account_record.c.type == "agents_not_listening",
-            )
-        ).scalar()
-        if any(row.type == "agents_not_listening" for row in rows)
-        else None
-    )
+    # The open inbox records by the sweep's rule (`records.open_records`): the newest record
+    # of a type is read from the table, not from `rows`, as a paged read hands over one
+    # chunk, which may hold an older record without the newest (`_records_paged`).
+    open_records = records.open_records(conn, rows)
     # The personal requests and their askers' names in a fixed number of statements, not
     # three per record: a human with many hub notices reads them all on every call.
     asked = {
@@ -1040,7 +1037,7 @@ def _record_items(conn: Connection, where: Scope, now: datetime, rows: Sequence[
         elif row.type == "registration_pending":
             # Listed while the registration waits, however old, and read once decided
             # (§18.1, §18.3); no read mark closes it.
-            pending = data.get("human") in waiting
+            pending = row.n in open_records
             if not pending and row.at < now - WINDOW:
                 continue
             items.append(
@@ -1056,11 +1053,8 @@ def _record_items(conn: Connection, where: Scope, now: datetime, rows: Sequence[
                     open=pending,
                 )
             )
-        elif (
-            row.type == "agents_not_listening"
-            and row.n == newest_away_record
-            and int(data.get("instances", 0)) > 0  # a closing record `{instances: 0}` lists nothing
-        ):
+        elif row.type == "agents_not_listening" and row.n in open_records:
+            # Only the newest record can be open, and a closing one `{instances: 0}` is not.
             # Listed while any instance is away, with the count as it is now (§5.3,
             # §18.1): the record marks only when it began, the rest is read live.
             from maity_hub import not_listening_digest
@@ -1169,11 +1163,13 @@ def _record_items(conn: Connection, where: Scope, now: datetime, rows: Sequence[
                     record_type=row.type,
                 )
             )
-        elif row.type == "mail_disabled" and row.at >= now - WINDOW:
-            # TODO(#280): listed and counted while the address stays disabled, however old,
-            # and read once it is set again (§18.1, §18.7); the address state comes with
-            # the notification settings. Until then it is open for the 30-day window: no
-            # read mark closes it (§18.3).
+        elif row.type == "mail_disabled":
+            # Listed and counted while the address stays disabled, however old, one item
+            # per human (the newest record), and read once the address is set again and
+            # verified, or removed (§18.1, §18.7); no read mark closes it (§18.3).
+            disabled = row.n in open_records
+            if not disabled and row.at < now - WINDOW:
+                continue
             items.append(
                 Item(
                     kind="inbox",
@@ -1182,9 +1178,9 @@ def _record_items(conn: Connection, where: Scope, now: datetime, rows: Sequence[
                     title=_cut(where.say("mail_disabled", address=data.get("address"))),
                     target={"type": "settings", "id": "notifications"},
                     url=_url(where, "/account/notifications"),
-                    read=False,
+                    read=not disabled,
                     record_type=row.type,
-                    open=True,
+                    open=disabled,
                 )
             )
     return items
@@ -1352,24 +1348,6 @@ class RestrictedNotices:
             )
         ).first()
         return listed is not None
-
-
-def _waiting_registrations(conn: Connection, rows: Sequence[Any]) -> set[str]:
-    """The humans of these `registration_pending` records whose registration still
-    waits for the instance admin's decision (§16.4)."""
-    humans = {
-        str((row.data or {}).get("human")) for row in rows if row.type == "registration_pending"
-    }
-    if not humans:
-        return set()
-    return set(
-        conn.execute(
-            select(t.account_registration.c.human_id).where(
-                t.account_registration.c.human_id.in_(humans),
-                t.account_registration.c.status == "pending",
-            )
-        ).scalars()
-    )
 
 
 # --- views ---------------------------------------------------------------------------
