@@ -16,6 +16,7 @@ each the same for both sizes."""
 
 from __future__ import annotations
 
+import re
 import traceback
 from dataclasses import replace
 from datetime import timedelta
@@ -23,7 +24,18 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from sqlalchemy import Alias, Connection, Engine, Join, Select, insert, select, update
+from sqlalchemy import (
+    Alias,
+    CompoundSelect,
+    Connection,
+    Engine,
+    Join,
+    Select,
+    insert,
+    select,
+    union,
+    update,
+)
 from sqlalchemy.sql import visitors
 
 from maity_hub import avatars, chunks, clock, public_pages
@@ -618,13 +630,55 @@ def _is_membership(source: Any) -> bool:
     return source is t.membership or (isinstance(source, Alias) and source.element is t.membership)
 
 
+_MEMBERSHIP_NAME = re.compile(r"(?<![a-z0-9_])membership(?![a-z0-9_])")
+
+
 def _reads_membership(compiled: Any) -> bool:
     """Whether a compiled statement reads the membership table anywhere, under any alias and
-    in any subquery: the statement's elements, not the rendered (and maybe quoted) SQL."""
+    in any subquery, CTE or compound select: the statement's elements, not the rendered (and
+    maybe quoted) SQL. SQLAlchemy's traversal reaches a table from the columns it is selected
+    by, without `select_from` (every shape of `_membership_shapes`, checked on the real
+    library). A statement that is no Core select (raw text, or none) is judged on its rendered
+    SQL instead, in any case and quoting, so the guard fails closed, not open."""
     statement = getattr(compiled, "statement", None)
-    if statement is None:
-        return False
-    return any(_is_membership(element) for element in visitors.iterate(statement))
+    if isinstance(statement, (Select, CompoundSelect)):
+        return any(_is_membership(element) for element in visitors.iterate(statement))
+    rendered = str(getattr(compiled, "string", "") or "")
+    return _MEMBERSHIP_NAME.search(rendered.lower()) is not None
+
+
+def _membership_shapes() -> dict[str, Any]:
+    """Every way a statement may read the membership table, and one that reads none."""
+    m = t.membership
+    alias = m.alias("m")
+    sub = select(m.c.project_id).subquery()
+    cte = select(m.c.project_id).cte("c")
+    return {
+        "plain columns": select(m.c.project_id).where(m.c.human_id == "hum-x"),
+        "an alias's columns": select(alias.c.project_id),
+        "implicit FROM with a join": select(m.c.id).join(
+            t.project, t.project.c.id == m.c.project_id
+        ),
+        "IN a subquery": select(t.human.c.id).where(t.human.c.id.in_(select(m.c.human_id))),
+        "a FROM subquery": select(sub.c.project_id),
+        "a CTE": select(cte.c.project_id),
+        "a UNION": union(select(t.human.c.id), select(m.c.human_id)),
+        "select_from": select(t.human.c.id).select_from(m),
+    }
+
+
+def test_the_membership_detector_finds_every_shape_of_a_read(migrated: Engine) -> None:
+    """`_reads_membership` on real compiled statements, on the test engine's dialect: every
+    shape that reads the membership table, and none for a read of another table only."""
+    found = {
+        name: _reads_membership(statement.compile(dialect=migrated.dialect))
+        for name, statement in _membership_shapes().items()
+    }
+    assert all(found.values()), found
+    assert not _reads_membership(select(t.human.c.id).compile(dialect=migrated.dialect))
+    text = SimpleNamespace(statement=None, string='SELECT "MEMBERSHIP".id FROM "MEMBERSHIP"')
+    assert _reads_membership(text)  # no Core statement: the rendered SQL, any case or quoting
+    assert not _reads_membership(SimpleNamespace(statement=None, string="SELECT 1"))
 
 
 def _joins_two_memberships(compiled: Any) -> bool:
