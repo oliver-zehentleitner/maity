@@ -1,6 +1,8 @@
 """The one transport to GitHub (`forge.request`, §11.1, §11.4): every call of the API counts
 against the budget of its source, the App's calls included, and the OAuth code exchange
-against none; the public reads built on it (`Forge.read_repository`, `Forge.visibility`)."""
+against its client's own; the public reads built on it (`Forge.read_repository`,
+`Forge.visibility`).
+"""
 
 from __future__ import annotations
 
@@ -9,15 +11,20 @@ import http.client
 import logging
 import time
 import urllib.error
-from collections.abc import Callable
+from collections import OrderedDict
+from collections.abc import Callable, Iterator
 from types import SimpleNamespace
 from typing import Any
+from unittest import mock
 
 import pytest
+import sqlalchemy
+import sqlalchemy.exc
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
+from sqlalchemy import Engine
 
-from maity_hub import forge, github_app, shared_budget
+from maity_hub import forge, forge_access, github_app, shared_budget
 from tests.forge_fakes import FakeOpener, install
 
 KEY = rsa.generate_private_key(public_exponent=65537, key_size=2048)
@@ -176,10 +183,15 @@ def test_a_rate_limited_app_answer_carries_retry_at(opener: FakeOpener) -> None:
     assert forge._budgets[APP.source].until >= time.time() + 800
 
 
-def test_the_oauth_exchange_counts_against_no_budget(opener: FakeOpener, taken: list[str]) -> None:
-    """The code exchange on github.com is no read of the API: no budget is asked, and no
-    held budget, the anonymous one included, stops it; the user token's read after it counts
-    against that token."""
+OAUTH = forge.oauth_source_of(APP.client_id)
+
+
+def test_the_oauth_exchange_counts_against_the_clients_own_budget(
+    opener: FakeOpener, taken: list[str]
+) -> None:
+    """The code exchange on github.com is a call of the App's client: it counts against a
+    budget of its own, which no held API budget (the anonymous one, the App's JWT one)
+    stops; the user token's reads after it count against that token."""
     _hold(forge.source_of(None))
     _hold(APP.source)
     found = APP.user_of_code("the-code", "acme")
@@ -189,17 +201,30 @@ def test_the_oauth_exchange_counts_against_no_budget(opener: FakeOpener, taken: 
         f"{API}/user",
         f"{API}/user/memberships/orgs/acme",
     ]
-    assert taken == [forge.source_of(USER), forge.source_of(USER)]
+    assert taken == [OAUTH, forge.source_of(USER), forge.source_of(USER)]
     assert opener.requests[0].get_header("Authorization") is None
     assert opener.requests[0].get_header("X-github-api-version") is None
 
 
-def test_the_oauth_exchange_notes_nothing_in_any_budget(opener: FakeOpener) -> None:
+def test_the_oauth_source_is_its_own() -> None:
+    assert len(OAUTH) == 64 and OAUTH not in (APP.source, forge.source_of(None))
+    assert OAUTH not in (forge.source_of(APP.client_id), forge.app_source_of(APP.client_id))
+    assert forge.source_of("oauth:" + APP.client_id) != OAUTH
+
+
+def test_a_refused_oauth_exchange_holds_its_budget_and_sends_nothing_more(
+    opener: FakeOpener,
+) -> None:
     opener.answers[EXCHANGE] = (429, {"Retry-After": "900"})
     with pytest.raises(forge.ForgeUnavailableError) as raised:
         APP.user_of_code("the-code")
-    assert raised.value.retry_at is None
-    assert forge._budgets == {}
+    assert raised.value.rate_limited and raised.value.retry_at is not None
+    assert forge._budgets[OAUTH].until >= time.time() + 800
+    assert set(forge._budgets) == {OAUTH}, "no API budget learns from the exchange"
+    sent = len(opener.requests)
+    with pytest.raises(forge.ForgeUnavailableError) as again:
+        APP.user_of_code("another-code")
+    assert len(opener.requests) == sent and again.value.rate_limited
 
 
 @pytest.mark.parametrize(
@@ -359,7 +384,9 @@ class _DownEngine:
     """A shared budget database that is down; its own message quotes a statement."""
 
     def begin(self) -> Any:
-        raise RuntimeError("could not run INSERT INTO forge_budget password=hunter2")
+        raise sqlalchemy.exc.OperationalError(
+            "INSERT INTO forge_budget password=hunter2", None, OSError("connection refused")
+        )
 
 
 @pytest.mark.parametrize("status", [429, 403, 500])
@@ -380,7 +407,7 @@ def test_a_failing_budget_write_logs_no_reason_of_the_forge(
     for record in caplog.records:
         assert record.exc_info is None and record.exc_text is None
     assert REASON not in caplog.text and "hunter2" not in caplog.text
-    assert "RuntimeError" in caplog.text
+    assert "OperationalError" in caplog.text
 
 
 def test_a_failing_budget_read_logs_its_kind_alone(
@@ -390,8 +417,64 @@ def test_a_failing_budget_read_logs_its_kind_alone(
     with caplog.at_level(logging.DEBUG):
         assert shared_budget.read("a-source") is None
         shared_budget.write("a-source", 5000, 10, None, 0.0)
-    assert caplog.text.count("RuntimeError") == 2
+    assert caplog.text.count("OperationalError") == 2
     assert "hunter2" not in caplog.text and all(r.exc_info is None for r in caplog.records)
+
+
+@pytest.fixture
+def down() -> Iterator[Engine]:
+    """A PostgreSQL that is down: nothing listens on the discard port, so every connection is
+    refused at once. The shared budget and the stored source are configured with it."""
+    engine = sqlalchemy.create_engine(
+        "postgresql+psycopg://maity@127.0.0.1:9/maity", connect_args={"connect_timeout": 2}
+    )
+    forge._budgets.clear()
+    shared_budget.configure(engine)
+    yield engine
+    shared_budget.configure(None)
+    forge._budgets.clear()
+    engine.dispose()
+
+
+def test_a_database_that_is_down_costs_the_sharing_never_a_forge_read(
+    opener: FakeOpener,
+    down: Engine,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """The shared budget and the stored source catch what a database that does not answer
+    raises, and nothing else (replicas.md 83da2bfa): the read answers, the process keeps its
+    own budget, and both say once in the log that the sharing is down."""
+    monkeypatch.setattr(forge_access, "_last_via", OrderedDict())
+    with caplog.at_level(logging.WARNING):
+        answer = APP.installation(7)
+        assert answer is not None and answer["id"] == 7  # the forge's answer, read
+        forge_access.ForgeAccess(down, None, None)._note_via("p-down", "app")
+    assert len(opener.requests) == 1
+    assert forge._budgets[APP.source] is not None  # the process still knows
+    assert "the shared forge budget could not be read (OperationalError)" in caplog.text
+    assert "the shared forge budget could not be written (OperationalError)" in caplog.text
+    assert "the probe's source could not be stored" in caplog.text
+    assert forge_access.probe_via("p-down", "https://github.com/acme/widget", None, True) == "app"
+
+
+def test_a_fault_that_is_no_database_outage_is_raised_not_logged_as_one(
+    down: Engine, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Only an outage is caught (`shared_budget.DOWN`): a fault of the code around the statement
+    reaches the caller instead of a warning that the sharing is down."""
+    fault = RuntimeError("a fault of the statement, not of the database")
+    access = forge_access.ForgeAccess(down, None, None)
+    with mock.patch.object(down, "begin", side_effect=fault), caplog.at_level(logging.WARNING):
+        with pytest.raises(RuntimeError):
+            shared_budget.read("a-source")
+        with pytest.raises(RuntimeError):
+            shared_budget.repair("a-source", 0.0, 0.0)
+        with pytest.raises(RuntimeError):
+            shared_budget.write("a-source", 5000, 10, None, 0.0)
+        with pytest.raises(RuntimeError):
+            access._note_via("p-fault", "app")
+    assert "could not be" not in caplog.text
 
 
 # --- the key domains of a token and of an App are disjoint ------------------------------------
@@ -602,3 +685,58 @@ def test_a_poisoned_shared_row_that_cannot_be_rewritten_is_still_one_hold(
     later(forge.WAIT_UNKNOWN + 300)
     assert forge._take(APP.source) is None
     assert forge.source_retry_at(APP.source) is None
+
+
+@pytest.mark.parametrize(
+    ("answer", "unanswered", "status"),
+    [
+        (OSError("no route"), True, None),
+        (http.client.IncompleteRead(b"x", 10), True, None),
+        (502, False, 502),
+        (403, False, 403),
+    ],
+)
+def test_only_no_answer_at_all_is_marked_unanswered(
+    opener: FakeOpener, answer: Any, unanswered: bool, status: int | None
+) -> None:
+    """The transport says when nothing came back (no connection, a cut answer); an answer
+    with a status, a 5xx included, carries its status and is not 'unanswered'."""
+    opener.answers[f"{API}/repos/acme/widget"] = answer
+    with pytest.raises(forge.ForgeUnavailableError) as raised:
+        forge.Forge(INSTALLATION, granted="app", repository="acme/widget")._send(
+            "/repos/acme/widget"
+        )
+    assert (raised.value.unanswered, raised.value.status) == (unanswered, status)
+
+
+@pytest.mark.parametrize(
+    ("errors", "limited"),
+    [
+        ([{"type": "FORBIDDEN"}], False),
+        ([{"type": "INSUFFICIENT_SCOPES"}], False),
+        ([{"type": "SOMETHING_NEW"}], False),
+        (["not an object"], False),
+        ([{"type": "RATE_LIMITED"}], True),
+    ],
+)
+def test_a_graphql_error_is_a_refusal_of_the_read_or_a_rate_limit(
+    opener: FakeOpener, errors: list[Any], limited: bool
+) -> None:
+    """A GraphQL answer with errors is the forge's answer about this read: a 403 refusal, a
+    rate limit for RATE_LIMITED, never a forge that did not answer."""
+    opener.answers[f"{API}/graphql"] = {"data": None, "errors": errors}
+    opener.answers[f"{API}/repos/acme/widget"] = {"private": True, "full_name": "acme/widget"}
+    reader = forge.Forge(INSTALLATION, granted="app", repository="acme/widget")
+    with pytest.raises(forge.ForgeUnavailableError) as raised:
+        reader.items("acme/widget", [1])
+    assert raised.value.status == 403 and not raised.value.unanswered
+    assert raised.value.rate_limited is limited
+
+
+def test_a_repository_the_grant_cannot_see_is_a_404_refusal(opener: FakeOpener) -> None:
+    """A ref's 404, and the repository not there for the grant either: a 404 refusal of this
+    read, never a forge that did not answer."""
+    reader = forge.Forge(INSTALLATION, granted="app", repository="acme/widget")
+    with pytest.raises(forge.ForgeUnavailableError) as raised:
+        reader.branch("acme/widget", "gone")  # both 404s: the fake answers None by default
+    assert raised.value.status == 404 and not raised.value.unanswered

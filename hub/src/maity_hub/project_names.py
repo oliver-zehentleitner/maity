@@ -19,6 +19,7 @@ from sqlalchemy import Connection, String, cast, select, update
 from maity_hub import (
     agent_owners,
     events,
+    forge_project_tokens,
     inbox,
     limits,
     moderation,
@@ -347,6 +348,8 @@ def move_to(conn: Connection, project: Any, to: str, actor: Actor | None, by: st
     # nothing read with the old owner's grants is answered under the new one: now and again
     # after the commit
     wakeups.forget_repository_everywhere(conn, project.id)
+    # a GitLab token was set by the old namespace owner, for the old owner's grant (§17.4.1)
+    forge_project_tokens.unbind(conn, project.id, actor, by)
     moved = conn.execute(select(t.project).where(t.project.c.id == project.id)).one()
     org_projects.moved(
         conn, moved, sending, moved.owner_org_id, to if to.startswith("hum-") else None, by

@@ -60,6 +60,9 @@
       "route": "POST /projects/{owner}/{slug}/repository/confirm"
     },
     {
+      "route": "PUT /projects/{owner}/{slug}/forge/token"
+    },
+    {
       "route": "POST /projects/{owner}/{slug}/joins",
       "when": "mints a credential"
     },

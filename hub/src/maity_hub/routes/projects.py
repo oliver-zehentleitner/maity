@@ -27,6 +27,7 @@ from maity_hub import (
     contract_text,
     forge,
     forge_access,
+    forge_project_tokens,
     handles,
     idempotency,
     images,
@@ -48,6 +49,7 @@ from maity_hub import (
     releases,
     restricted,
     rules,
+    seats,
     setup_cards,
     start_tabs,
     ticker,
@@ -58,6 +60,7 @@ from maity_hub.access import Membership, member_row, membership
 from maity_hub.auth import second_factor
 from maity_hub.auth.caller import Caller
 from maity_hub.auth.caller import attachments as live_attachments
+from maity_hub.chunks import chunks
 from maity_hub.deps import AnyCaller, HumanCaller, engine_of, reader_of, settings_of
 from maity_hub.errors import ApiError, forbidden, humans_only, invalid
 from maity_hub.events import Actor, emit, lock_project, newest_seq
@@ -66,7 +69,7 @@ from maity_hub.models import OUT_OF_RANGE, SLUG_PATTERN, Name, Strict, in_utc, m
 from maity_hub.namespace import ProjectRoute
 from maity_hub.onboarding import OnboardingIn
 from maity_hub.scopes import OUTSIDE, in_admin_team
-from maity_hub.views import confirmed_by_of, member_view, principal_id, project_view
+from maity_hub.views import confirmed_by_of, member_view, project_view
 
 router = APIRouter(route_class=ProjectRoute)
 
@@ -102,6 +105,7 @@ class PolicyIn(Strict):
     max_placements: int | None = None
     coordinator: str | None = None
     coordinator_substitute: str | None = None
+    review_lead: str | None = None
     on_runner_revoke: str | None = None
     badge: str | None = None
     subtasks: str | None = None
@@ -709,12 +713,12 @@ def _apply_policy(
         if not policy.LEASE_MIN <= change.lease_seconds <= policy.LEASE_MAX:
             errors["policy.lease_seconds"] = "out_of_range"
         proposed["lease_seconds"] = change.lease_seconds
-    # The project's row, read once for the checks that need it: the ceilings and the roles
-    # of outsiders' agents.
+    # The project's row, read once for the checks that need it: the ceilings, the roles of
+    # outsiders' agents and the stored `own_agents` list. Nothing below writes it.
     needs_row = (change.max_placements, change.member_agents_max, change.outside_roles)
     project = (
         conn.execute(select(t.project).where(t.project.c.id == project_id)).one()
-        if any(value is not None for value in needs_row)
+        if any(value is not None for value in needs_row) or "own_agents" in change.model_fields_set
         else None
     )
     ceiling_hit: list[int] = []
@@ -749,43 +753,29 @@ def _apply_policy(
         proposed["outside_roles"] = roles
     if "own_approvals" in change.model_fields_set:
         count = change.own_approvals
-        # An integer from 1 to the column's width; a bool is no number here (§6.1).
-        if (
-            isinstance(count, bool)
-            or not isinstance(count, int)
-            or not 1 <= count <= policy.OWN_APPROVALS_MAX
-        ):
+        # An integer from 1 to the column's width (§6.1).
+        if not _int_in(count, 1, policy.OWN_APPROVALS_MAX):
             errors["own_approvals"] = "out_of_range"  # named plain, as outside_roles (§6.1)
         else:
             proposed["own_approvals"] = count
     if "own_agents" in change.model_fields_set:
-        found = conn.execute(select(t.project).where(t.project.c.id == project_id)).one()
-        checked = _checked_own_agents(conn, found, change.own_agents)
+        checked = _checked_own_agents(conn, project, change.own_agents)
         if isinstance(checked, str) and checked not in policy.OWN_AGENTS:
             errors["own_agents"] = checked
         else:
             proposed["own_agents"] = checked
     if "outside_claims_max" in change.model_fields_set:
         cap = change.outside_claims_max
-        # `null` (no cap) or an integer from 1 to the column's width; a bool is no number (§6.1).
-        if cap is not None and (
-            isinstance(cap, bool)
-            or not isinstance(cap, int)
-            or not 1 <= cap <= policy.OUTSIDE_CLAIMS_MAX_MAX
-        ):
+        # `null` (no cap) or an integer from 1 to the column's width (§6.1).
+        if cap is not None and not _int_in(cap, 1, policy.OUTSIDE_CLAIMS_MAX_MAX):
             errors["outside_claims_max"] = "out_of_range"  # named plain, as own_approvals
         else:
             proposed["outside_claims_max"] = cap
     if "outside_claim_requests_open_max" in change.model_fields_set:
         waiting = change.outside_claim_requests_open_max
-        # An integer from 1 to 100, never null; a bool is no number (§6.1).
-        if (
-            isinstance(waiting, bool)
-            or not isinstance(waiting, int)
-            or not policy.OUTSIDE_CLAIM_REQUESTS_OPEN_MIN
-            <= waiting
-            <= policy.OUTSIDE_CLAIM_REQUESTS_OPEN_MAX
-        ):
+        # An integer from 1 to 100, never null (§6.1).
+        low, high = policy.OUTSIDE_CLAIM_REQUESTS_OPEN_MIN, policy.OUTSIDE_CLAIM_REQUESTS_OPEN_MAX
+        if not _int_in(waiting, low, high):
             errors["outside_claim_requests_open_max"] = "out_of_range"  # plain, as the cap above
         else:
             proposed["outside_claim_requests_open_max"] = waiting
@@ -816,11 +806,31 @@ def _apply_policy(
         if stand_in is not None and _agent_role(conn, project_id, stand_in) != "admin":
             errors["policy.coordinator_substitute"] = "not_an_agent_admin"
         proposed["coordinator_substitute"] = stand_in
+    if "review_lead" in change.model_fields_set:
+        # `seats.may_lead_review`, the one rule: an active reviewing agent with trust owner,
+        # admin or member, never outside or guest; `null` unsets it (§6.1).
+        lead = change.review_lead
+        if lead is not None and not seats.may_lead_review(
+            conn.execute(
+                select(t.membership).where(
+                    t.membership.c.project_id == project_id,
+                    t.membership.c.agent_id == lead,
+                    t.membership.c.active.is_(True),
+                )
+            ).first()
+        ):
+            errors["policy.review_lead"] = "not_a_reviewer_agent"
+        proposed["review_lead"] = lead
     if errors:
         if ceiling_hit:  # §6.31: the ceiling in effect beside the field
             raise ceilings.above_ceiling(errors, ceiling_hit[0])
         raise invalid(errors)
     return proposed
+
+
+def _int_in(value: Any, low: int, high: int) -> bool:
+    """An integer from `low` to `high`; a bool is no number here (§6.1)."""
+    return isinstance(value, int) and not isinstance(value, bool) and low <= value <= high
 
 
 def _check_bound(
@@ -908,10 +918,17 @@ def _stored(
         mine = _reader(conn, project, request)
     if mine is None or not mine.may("project:admin"):
         return None
-    return {
-        "used": attachments.used(conn, project.id),
-        "quota": limits.project_storage(conn, settings_of(request), project.id),
-    }
+    return _storage(conn, request, [project.id])[project.id]
+
+
+def _storage(
+    conn: Connection, request: Request, project_ids: list[str]
+) -> dict[str, dict[str, int | None]]:
+    """The storage figures of `_stored` for several projects, by project id: the bytes in one
+    grouped read and the limits in one, for a list as for one project."""
+    used = attachments.used_by(conn, project_ids)
+    quotas = limits.project_storages(conn, settings_of(request), project_ids)
+    return {p: {"used": used[p], "quota": quotas[p]} for p in project_ids}
 
 
 def _view(
@@ -991,6 +1008,7 @@ def list_projects(request: Request, caller: AnyCaller) -> JSONResponse:
         agent = caller.kind == "agent"
         outside_in: set[str] = set()
         isolated_in: set[str] = set()
+        attached_rows: list[Any] = []
         if agent:
             # Every project the instance is attached to, an isolated one included (§6.1,
             # §6.17); never a project its profile is in without this instance.
@@ -1012,6 +1030,10 @@ def list_projects(request: Request, caller: AnyCaller) -> JSONResponse:
         shown = images.views(conn, [r.id for r in full])
         aliases = namespace.aliases_by(conn, [r.id for r in full])
         confirmed = confirmed_by_of(conn, full)
+        # The caller's memberships and the storage figures for every row at once (§8.7).
+        mine = _memberships(conn, caller, full, attached_rows)
+        admin_of = [r.id for r in full if (m := mine.get(r.id)) and m.may("project:admin")]
+        stored = _storage(conn, request, admin_of) if admin_of else {}
         items = []
         for r in rows:
             if r.id in isolated_in:
@@ -1041,12 +1063,45 @@ def list_projects(request: Request, caller: AnyCaller) -> JSONResponse:
                     shown[r.id],
                     _export(conn, r, request),
                     aliases[r.id],
-                    _stored(conn, r, request),
+                    stored.get(r.id),
                     confirmed[r.id],
                 ),
+                mine.get(r.id),
             )
             items.append({**view, "isolated": False} if agent else view)
         return JSONResponse({"items": items, "next_cursor": None})
+
+
+def _memberships(
+    conn: Connection, caller: Any, projects: list[Any], attached: list[Any]
+) -> dict[str, Membership]:
+    """The caller's membership in each listed project, by project id, read once for the whole
+    list (persistence.md 5ee62252): a human's active one, an agent instance's attached one
+    (`attached`, the live attachments the list was read from) while it is active. Each is built
+    by `access.of_row`, as `access.membership` builds it for a single read, a proxy's go
+    included. A project without one, an attached membership no longer active among them, is
+    not in the answer: its view is a reader's without a membership, as `_reader` answered."""
+    if not projects or caller.kind not in ("human", "agent"):
+        return {}
+    by_id = {p.id: p for p in projects}
+    m = t.membership.c
+    if caller.kind == "agent":
+        keys = [a.membership_id for a in attached if a.project_id in by_id]
+        column = m.id
+    else:
+        keys, column = list(by_id), m.project_id
+    windows = access.bridge_windows(conn, caller)
+    found: dict[str, Membership] = {}
+    for part in chunks(keys):
+        query = select(t.membership).where(column.in_(part), m.active.is_(True))
+        if caller.kind == "human":
+            query = query.where(m.human_id == caller.human_id)
+        for row in conn.execute(query.order_by(m.id)):
+            if row.project_id in by_id and row.project_id not in found:
+                found[row.project_id] = access.of_row(
+                    conn, caller, by_id[row.project_id], row, windows
+                )
+    return found
 
 
 def _creation_owner(
@@ -1537,6 +1592,8 @@ def patch_project(
                 # repository's are read afresh.
                 images.forget_forge(conn, project.id)
                 wakeups.forget_repository_everywhere(conn, project.id)
+                # A GitLab token is bound to the URL it was checked for (§17.4.1).
+                forge_project_tokens.unbind(conn, project.id, actor, mine.principal_id)
             # whether the probe can observe it changed
             releases.recheck(conn, project.id, reader_of(request))
         if state_changes:
@@ -2009,28 +2066,10 @@ def get_rules(slug: str, request: Request, caller: AnyCaller) -> Response:
             ).scalar()
             is not None
         )
-        text = rules.generate(
-            mine.project,
-            mine.trust,
-            mine.role,
-            arbiter_text(conn, mine.project),
-            supervised=supervised,
-            # An agent that serves others reads the bridge's guide here too (§2.3).
-            bridging=bool(bridges.views(conn, [mine.id])[mine.id]["bridging_for"]),
-            base=mine.role_base,
-        )
+        # An agent that serves others reads the bridge's guide here too (§2.3).
+        text = rules.for_member(conn, mine.project, mine, supervised=supervised)
     return Response(
         text,
         media_type="text/markdown; charset=utf-8",
         headers={"ETag": f'"{mine.project.rules_version}"'},
     )
-
-
-def arbiter_text(conn: Connection, project: Any) -> str:
-    if project.contract_arbiter == "trust:admin":
-        return "the admin role"
-    try:
-        row = member_row(conn, project.id, project.contract_arbiter)
-    except ApiError:  # a former member: name the id
-        return f"`{project.contract_arbiter}`"
-    return f"`{principal_id(conn, row.id)}`"

@@ -192,7 +192,8 @@ def test_the_settings_profile(tmp_path: Path) -> None:
                 *(f"{tool}({path})" for path in hidden for tool in ("read_file", "write_file")),
                 *(f"write_file({git_dir / name})" for name in adapters.GIT_PROTECTED),
                 "command(git -c)", "command(git --config-env)", "command(git --exec-path)",
-                "command(gh)", "command(maity runner)",  # S201/S202: not from an agent's shell
+                "command(gh)", "command(glab)",  # the forges' tools, denied alike
+                "command(maity runner)",  # S201/S202: not from an agent's shell
                 "command(maity-runner)",  # the same commands, since the runner's own package
                 # and its module, by name and through python (A2981)
                 "command(maity_runner)", "command(python -m maity_runner)",
@@ -1037,8 +1038,8 @@ def test_agys_path_is_resolved_as_the_agents_user(
             return subprocess.CompletedProcess(argv, real[0], real[1], "")
         if argv[:2] == ["sh", "-c"] and argv[2] == capabilities._PROFILE_NAMES:
             return subprocess.CompletedProcess(argv, 0, "bwrap\n/opt/agy/agy\n", "")
-        if argv[:2] == ["sh", "-c"]:  # capabilities.which
-            return subprocess.CompletedProcess(argv, 0, "/usr/bin/unshare\n", "")
+        if argv[:3] == ["sh", "-c", capabilities.WHICH]:  # capabilities.which
+            return subprocess.CompletedProcess(argv, 0, "unshare\t/usr/bin/unshare\n", "")
         return subprocess.CompletedProcess(argv, 1, "", UID_MAP)
 
     monkeypatch.setattr(AsUser, "run", run)
@@ -1142,8 +1143,8 @@ def test_the_agy_sandbox_probe_reads_the_profiles_as_the_agents_user(
         envs.append(env)
         if argv[:2] == ["sh", "-c"] and argv[2] == capabilities._PROFILE_NAMES:
             return subprocess.CompletedProcess(argv, listing[0], listing[1], "")
-        if argv[:2] == ["sh", "-c"]:  # capabilities.which
-            return subprocess.CompletedProcess(argv, 0, "/usr/bin/unshare\n", "")
+        if argv[:3] == ["sh", "-c", capabilities.WHICH]:  # capabilities.which
+            return subprocess.CompletedProcess(argv, 0, "unshare\t/usr/bin/unshare\n", "")
         return subprocess.CompletedProcess(argv, 1, "", UID_MAP)
 
     monkeypatch.setattr(AsUser, "run", run)
@@ -1169,7 +1170,7 @@ def test_a_timed_out_step_of_the_agy_probe_is_not_checked(
         if kind == step:
             raise subprocess.TimeoutExpired(argv, 30)
         if kind == "lookup":
-            return subprocess.CompletedProcess(argv, 0, "/usr/bin/unshare\n", "")
+            return subprocess.CompletedProcess(argv, 0, "unshare\t/usr/bin/unshare\n", "")
         if kind == "listing":
             return subprocess.CompletedProcess(argv, 0, "bwrap\n", "")
         return subprocess.CompletedProcess(argv, 1, "", UID_MAP)
@@ -1192,7 +1193,7 @@ class Host:
         if argv[:2] == ["sh", "-c"]:
             found = {"agy": "/opt/bin/agy", "unshare": "/usr/bin/unshare"}
             names = argv[4:]
-            if argv[2] != targets.WHICH:  # capabilities.which
+            if argv[2] != capabilities.WHICH:  # capabilities.which
                 return subprocess.CompletedProcess(argv, 0, found.get(names[0], "") + "\n", "")
             out = "".join(f"{name}\t{found.get(name, '')}\n" for name in names)
             return subprocess.CompletedProcess(argv, 0, out, "")

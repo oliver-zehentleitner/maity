@@ -16,6 +16,7 @@ from sqlalchemy import Connection, delete, insert, select, update
 
 from maity_hub import (
     account_deletion,
+    agent_owners,
     attachment_store,
     clock,
     events,
@@ -144,24 +145,12 @@ def refuse_suspended(conn: Connection, human_id: str | None) -> None:
         raise account_suspended()
 
 
-def owner_account(conn: Connection, principal: str | None) -> str | None:
-    """The account behind a principal: a human itself, an agent's owner."""
-    if principal is None:
-        return None
-    if principal.startswith("agt-"):
-        found = conn.execute(
-            select(t.agent_profile.c.owner_id).where(t.agent_profile.c.id == principal)
-        ).scalar()
-        return str(found) if found is not None else None
-    return principal
-
-
 def suspension_of(conn: Connection, membership: Any) -> dict[str, Any] | None:
     """A suspended account's membership acts as paused (§16.8, §5.3): the `paused` shape,
     or None. `suspensions` for this one membership, its agent's owner read here."""
     owner_of: dict[str, str] = {}
     if membership.agent_id:
-        owner = owner_account(conn, membership.agent_id)
+        owner = agent_owners.owner_behind(conn, membership.agent_id)
         if owner is None:
             return None
         owner_of[membership.agent_id] = owner
@@ -332,7 +321,7 @@ def account_of(conn: Connection, report: Any) -> str | None:
     message's or card's author as the copy recorded them; a project's namespace owner at
     the time of the report. None when that account no longer exists."""
     author = report.target_id if report.target_type == "profile" else _author(conn, report)
-    account = owner_account(conn, author)
+    account = agent_owners.owner_behind(conn, author)
     if account is None:
         return None
     gone = conn.execute(select(t.human.c.deleted_at).where(t.human.c.id == account)).first()
@@ -449,6 +438,12 @@ def _remove(
     if report.target_type == "message":
         from maity_hub.routes.events import tombstone
 
+        # The project's lock before the event's row, as a chat's own redaction takes it
+        # (`routes.events._redact_in_group`): a statement's removal goes on to its round, its
+        # requests and its cards (§20.8), each written under that lock. After the report's
+        # row, as every removal here takes it (`reports.resolve`).
+        if report.project_id is not None:
+            lock_project(conn, report.project_id)
         row = conn.execute(
             select(t.event).where(
                 t.event.c.seq == int(report.target_id),

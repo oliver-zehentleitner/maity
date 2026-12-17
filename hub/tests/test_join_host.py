@@ -7,13 +7,14 @@ import logging
 import re
 import shutil
 import subprocess
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
 
-from maity_hub import join_line
+from maity_hub import join_host, join_line
 from maity_hub.config import DEFAULT_CLI_INSTALL, ConfigError, Settings, parse_join_url
 from tests import factory, flow
 from tests.conftest import ClientFactory
@@ -336,6 +337,28 @@ def test_a_variant_of_the_join_host_is_the_join_host(
     assert login.status_code == 404 and "set-cookie" not in login.headers
     token = token_of(create(owner))
     assert client.get(f"/{token}", headers=headers).status_code == 200
+
+
+@pytest.mark.parametrize(
+    ("headers", "on_join_host"),
+    [
+        ([(b"host", b"join.example")], True),
+        # Only the header name as the ASGI server passes it, lower case, is read: a name in
+        # another case is no `Host` here, whatever it names.
+        ([(b"Host", b"join.example")], False),
+        ([(b"HOST", b"join.example")], False),
+        ([(b"Host", b"hub.example"), (b"host", b"join.example")], True),
+        # Of two lower-case lines the first decides.
+        ([(b"host", b"join.example"), (b"host", b"hub.example")], True),
+        ([(b"host", b"hub.example"), (b"host", b"join.example")], False),
+        ([], False),
+    ],
+)
+def test_the_join_host_is_chosen_by_the_first_lower_case_host_line(
+    settings: Settings, headers: list[tuple[bytes, bytes]], on_join_host: bool
+) -> None:
+    joined = replace(settings, join_url="https://join.example")
+    assert join_host.is_join_host({"headers": headers}, joined) is on_join_host
 
 
 def test_a_multi_line_install_line_stops_the_hub() -> None:

@@ -211,7 +211,7 @@ class WhyForge(why_tests.Fake):
                 return {"private": fake.named_private}
             return None
 
-        def require_public(reader: forge.Forge, repository: str) -> None:
+        def require_public(reader: forge.Forge, repository: str, **_: Any) -> None:
             return None
 
         monkeypatch.setattr(forge.Forge, "file", file)
@@ -784,7 +784,7 @@ def _hide(conn: Connection, change: str, card_id: str, reporter: str) -> None:
 
 # A read, and the function around which the card is hidden: before the list's full rows are
 # read after its keys (`_views`, `before`), or after the statement that read the card (the
-# list's full rows or `_project_card`, and the views' edges and counts after them) and before
+# list's full rows or `project_card`, and the views' edges and counts after them) and before
 # the statements that read what the outsider gets (`outside_views`, the entries).
 BETWEEN = {
     "board_keys": ("", task_routes, "_views", True),
@@ -792,8 +792,8 @@ BETWEEN = {
     "board": ("", card_views, "_task_views", False),
     "updated": ("?order=updated", card_views, "_task_views", False),
     "card": ("/{card}", card_views, "_task_views", False),
-    "history": ("/{card}/history", board_routes, "_project_card", False),
-    "notes": ("/{card}/notes", board_routes, "_project_card", False),
+    "history": ("/{card}/history", board_routes, "project_card", False),
+    "notes": ("/{card}/notes", board_routes, "project_card", False),
 }
 
 

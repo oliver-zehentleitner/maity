@@ -104,3 +104,36 @@ and never filters silently, and a `GET` shows back what was sent.
   something other than it sent.
 - Bumping for every stored change, as before: running agents re-read unchanged rules, and the
   bump's reason named role rules that changed nothing.
+
+## What the rules say to a member is one call, `rules.for_member`, and the arbiter's name lives in rules.py
+
+**Id:** 4c5601f9-5674-4d32-914c-7623fcd77a68
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-xvj1ytw9tm08 and the lead's approval of its survey, 2026-12-16; docs/api.md §6.9, §2.3
+**Revisit when:** a fourth place renders a member's rules, or the rules come to depend on an input a caller holds that `for_member` cannot read itself
+**See:** trust.md#a-project-role-that-kept-a-built-in-roles-name-is-told-apart-by-role_base-read-wherever-the-hub-looks-a-role-up — 5073f174-d0b2-451e-8ae9-1aaea027e296 — as of 2026-12-16
+
+`GET …/rules` (`routes/projects.py`), the resume packet and the briefing view render a member's
+rules with `rules.for_member(conn, project, membership, *, supervised, bridging_for=None)`. It
+takes the trust, the role and `role_base` from the membership, names the contract arbiter
+(`rules.arbiter_text`) and reads whether the member lends its hands to anyone; a caller that has
+read `bridging_for` already passes it, so the resume and the view read the bridges once. What
+stays with each caller: the project row it holds (the route's, the locked one, the resolved one),
+where `supervised` comes from (the session's supervisor, the resume's request, an active placement
+that is not interactive), and the packet's rule for when the text is sent at all.
+
+`arbiter_text` moved from the projects route module to rules.py. Its imports (`access`, `views`,
+`errors`, and `bridges` for `for_member`) are made inside the functions: `guide` and
+`briefing_layers` import `rules`, and the module stays a leaf at import time.
+
+**Reason:** the same seven-argument call was written three times and had to name `base` at each
+caller (trust.md 5073f174). A route module was the wrong home for a text the rules print, and two
+other route modules imported it from there.
+
+**Rejected alternatives:**
+- Leaving `arbiter_text` in `routes/projects.py`: route modules importing each other for a piece
+  of the rules text.
+- `for_member` deciding `supervised` itself: each caller knows it from a different source, and
+  reading it from one of them would change what another answers.

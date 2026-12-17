@@ -22,7 +22,14 @@ from typing import Any
 
 from sqlalchemy import Connection, select
 
-from maity_hub import agent_owners, cross_owner, foreign_agent, line, project_roles, proposals
+from maity_hub import (
+    agent_owners,
+    foreign_agent,
+    handles,
+    line,
+    project_roles,
+    proposals,
+)
 from maity_hub import tables as t
 from maity_hub.access import Membership
 from maity_hub.auth.caller import Caller
@@ -139,16 +146,11 @@ def _is_coordinator(project: Any, target: Any) -> bool:
 
 
 def needs_consent(
-    conn: Connection,
-    mine: Membership,
-    target: Any,
-    values: dict[str, Any],
-    pause: tuple[bool, str | None],
+    mine: Membership, target: Any, values: dict[str, Any], pause: tuple[bool, str | None]
 ) -> bool:
     """A trust or role change or a pause of a reviewer, a tester or the contract arbiter
     (§2.3 ᵃ), and a change of the availability policy of one of them or the coordinator,
     as for a role change (§6.12)."""
-    del conn
     project = mine.project
     sensitive = target.role_base in SENSITIVE_ROLES or _is_arbiter(project, target)
     # `role_base` too: a project role that kept a built-in role's name (§2.3 "Marketing") and
@@ -161,20 +163,13 @@ def needs_consent(
     return bool((sensitive and touches) or (cover_seat and "availability_policy" in values))
 
 
-def _handle(conn: Connection, target: Any) -> str:
-    handle: str = conn.execute(
-        select(t.agent_profile.c.handle).where(t.agent_profile.c.id == target.agent_id)
-    ).scalar_one()
-    return handle
-
-
 def propose(
     conn: Connection, mine: Membership, caller: Caller, target: Any, change: dict[str, Any]
 ) -> str:
     """File the consent request to the owner that applies `change` on its go."""
     from maity_hub.routes.requests import file_consent
 
-    handle = _handle(conn, target)
+    handle = handles.named(conn, target.agent_id)
     if change["action"] == "remove":
         title = f"Remove {handle}"
     elif {"trust", "role"} & change.get("values", {}).keys():
@@ -185,7 +180,9 @@ def propose(
         title = f"Change cover for {handle}"
     else:
         title = f"Pause {handle}"
-    summary = f"{principal_id(conn, mine.id)} asks for this change of {handle}'s membership."
+    summary = (
+        f"{handles.named(conn, mine.principal_id)} asks for this change of {handle}'s membership."
+    )
     proposal = {"kind": "member_change", "membership_id": target.id, **change}
     return file_consent(conn, mine, caller, title, summary, proposal=proposal)
 
@@ -298,7 +295,7 @@ def settle(conn: Connection, s: proposals.Settlement) -> None:
         announce(conn, change, target, "removed", target.role, None, request.id)
         return
     if "reports_to" in values:  # a pair filed while this waited ends here (§6.2 "Pending")
-        cross_owner.withdraw_open(conn, target.id, change.actor, "superseded")
+        foreign_agent.withdraw_pair(conn, target.id, change.actor)
     boss = values.get("reports_to")
     if boss is not None:  # the boss may have left while the request waited (§6.2)
         active = conn.execute(
@@ -312,14 +309,14 @@ def settle(conn: Connection, s: proposals.Settlement) -> None:
     # A cross-owner boss waits for both owners. The other fields wait for the agent's
     # owner when the caller must; a `reports_to` that stays inside that owner waits with
     # them. The pair is not also a field of that request (§6.2, "PATCH").
-    cross_boss = None
+    boss_row: Any = None
     if values.get("reports_to") is not None:
         boss_row = conn.execute(
             select(t.membership).where(t.membership.c.id == values["reports_to"])
         ).one()
-        if cross_owner.owners(conn, target, boss_row) is not None:
-            cross_boss = boss_row
-    instance = proposal.get("instance")
+    split = foreign_agent.Split.of(
+        conn, target, boss_row, values, (bool(given), reason), proposal.get("instance")
+    )
     caller = (
         Caller(
             kind="agent",
@@ -331,7 +328,6 @@ def settle(conn: Connection, s: proposals.Settlement) -> None:
         if proposer is not None
         else None
     )
-    consent_id = None
     if (
         proposer is not None
         and caller is not None
@@ -340,27 +336,14 @@ def settle(conn: Connection, s: proposals.Settlement) -> None:
         # Another owner's agent: after ᵃ, its owner's consent for the fields that wait for it
         # (§6.2, "Another owner's agent"); the rest applies now.
         mine = Membership(project, proposer, "agent")
-        foreign_agent.withdraw_open(conn, target.id, change.actor, "superseded")
-        held = foreign_agent.for_consent(values, cross_reports_to=cross_boss is not None)
-        consent_id = foreign_agent.file(
-            conn, project, mine, caller, target, held, (bool(given), reason), instance
-        )
-        if consent_id is not None:
-            values = foreign_agent.without_consent(values, held)
-            given, reason, instance = False, None, None
-    if cross_boss is not None:
-        values.pop("reports_to", None)
-    old = members.apply_patch(
-        conn, change, target, values, (bool(given), reason), instance=instance
-    )
+        split.ask_owner(conn, project, mine, caller, target, change.actor)
+    values = split.now
+    old = members.apply_patch(conn, change, target, values, split.pause, instance=split.instance)
     for field in ("trust", "role"):
         if field in old:
             announce(conn, change, target, field, old[field], values[field], request.id)
-    if cross_boss is not None and proposer is not None and caller is not None:
-        mine = Membership(project, proposer, "agent")
-        asked = cross_owner.file(conn, project, mine, caller, target, cross_boss)
-        if consent_id is not None and asked:
-            foreign_agent.remember_pair(conn, consent_id, asked)
+    if proposer is not None and caller is not None:
+        split.file_pair(conn, project, Membership(project, proposer, "agent"), caller, target)
 
 
 # The approver could make the change themselves: a human with `members:admin` (§2.3 ᵃ).

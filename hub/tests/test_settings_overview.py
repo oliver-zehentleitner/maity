@@ -36,6 +36,10 @@ SECRET_NAMES = (
     "MAITY_MAIL_SIGNING_KEY",
     "MAITY_SECRET_KEY",
     "MAITY_SECRET_KEY_OLD",
+    "MAITY_SIGN_IN_GITHUB_CLIENT_ID",
+    "MAITY_SIGN_IN_GITHUB_CLIENT_SECRET",
+    "MAITY_SIGN_IN_GITLAB_CLIENT_ID",
+    "MAITY_SIGN_IN_GITLAB_CLIENT_SECRET",
     "MAITY_SMTP_PASSWORD",
     "MAITY_SMTP_PASSWORD_FILE",
     "MAITY_SMTP_USERNAME",
@@ -290,7 +294,11 @@ def test_as_written_is_what_the_parsers_do() -> None:
             without = {k: v for k, v in base.items() if k != entry.name}
             if _loaded({**without, entry.name: "  "}) != _loaded(without):
                 taken.add(entry.name)
-    assert taken == {e.name for e in settings_overview.ENTRIES if e.as_written}
+    as_written = {e.name for e in settings_overview.ENTRIES if e.as_written}
+    # A setting whose empty value is a value and whose parser trims (MAITY_FORGE_HOSTS, §16.14):
+    # only spaces is set and empty, shown as set with the value null, not as written.
+    trimmed_empty = EMPTY_IS_SET - as_written
+    assert taken == as_written | trimmed_empty
 
 
 def test_empty_is_set_is_what_the_parsers_do() -> None:

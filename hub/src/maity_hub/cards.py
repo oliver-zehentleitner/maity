@@ -10,12 +10,23 @@ from collections.abc import Collection
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import ColumnElement, Connection, and_, delete, insert, select, update
+from sqlalchemy import (
+    ColumnElement,
+    Connection,
+    Select,
+    and_,
+    delete,
+    insert,
+    or_,
+    select,
+    true,
+    update,
+)
 
 from maity_hub import clock
 from maity_hub import tables as t
 from maity_hub.errors import ApiError, forbidden, invalid
-from maity_hub.scopes import ROLES, has_scope
+from maity_hub.scopes import ROLES, has_scope, role_tokens
 
 if TYPE_CHECKING:  # access imports the caller, which reads the claims below: cards stays a leaf
     from maity_hub.access import Membership
@@ -33,6 +44,17 @@ CLOSED = ("done", "cancelled")
 CREATE_STATUSES = ("proposed", "open")
 # The two signatures under `done_authority: reviewer_and_tester` and their scopes (§6.4).
 SIGNATURES = {"review": "tasks:review", "test": "tasks:test"}
+# Who moves a reported card to done under each `done_authority` (§6.4), by built-in role:
+# the one table every reader derives its own shape from. `holder` is not in it (the holding
+# instance, `holds`), and `admin` names no role: each reader keeps its own admin check.
+DONE_AUTHORITY: dict[str, tuple[str, ...]] = {
+    "reviewer": ("reviewer",),
+    "tester": ("tester",),
+    "reviewer_and_tester": ("reviewer", "tester"),
+    "admin": (),
+}
+# The scope each role of the table holds the authority by.
+DONE_ROLE_SCOPES = {"reviewer": "tasks:review", "tester": "tasks:test"}
 
 
 class _Instances:
@@ -116,15 +138,30 @@ def has_done_authority(conn: Connection, mine: Membership, card: Any) -> bool:
     authority = mine.project.done_authority
     if authority == "holder":
         return holds(mine, card)
-    if authority in ("reviewer", "tester", "reviewer_and_tester") and outside_caller(conn, mine):
+    if not done_roles(authority):  # `admin`, and a value the table does not know
+        return mine.may("tasks:admin")
+    if outside_caller(conn, mine):
         return False
-    if authority == "reviewer":
-        return mine.may("tasks:review")
-    if authority == "tester":
-        return mine.may("tasks:test")
-    if authority == "reviewer_and_tester":
-        return mine.may("tasks:review") or mine.may("tasks:test")
-    return mine.may("tasks:admin")
+    return any(mine.may(scope) for scope in done_scopes(authority))
+
+
+def done_roles(authority: str) -> tuple[str, ...]:
+    """The built-in roles that hold `authority` (§6.4): none for `holder` and `admin`."""
+    return DONE_AUTHORITY.get(authority, ())
+
+
+def done_scopes(authority: str) -> tuple[str, ...]:
+    """The scopes that hold `authority`, any one of them (§6.4): `tasks:admin` under
+    `admin`, none under `holder`."""
+    if authority == "admin":
+        return ("tasks:admin",)
+    return tuple(DONE_ROLE_SCOPES[role] for role in done_roles(authority))
+
+
+def done_role_tokens(authority: str) -> list[str]:
+    """The `role:` tokens an event names to reach the roles that hold `authority`, the
+    security teams built on them included (`scopes.role_tokens`)."""
+    return [token for role in done_roles(authority) for token in role_tokens(role)]
 
 
 def outside_caller(conn: Connection, mine: Membership) -> bool:
@@ -208,8 +245,7 @@ def drop_signatures(conn: Connection, project_id: str, signer: str | None, actor
     signer's (a role's base changed for all its members). Every path that lowers a
     member's standing calls it. Each card emits `task_updated` with
     `fields: ["approvals"]`."""
-    from maity_hub.events import emit
-    from maity_hub.routes.tasks import audience
+    from maity_hub.card_events import emit_task_updated  # card_events reads cards
 
     rows = conn.execute(
         select(t.card).where(
@@ -233,11 +269,10 @@ def drop_signatures(conn: Connection, project_id: str, signer: str | None, actor
             state = conn.execute(
                 select(t.project.c.state).where(t.project.c.id == project_id)
             ).scalar_one()
-        emit(
+        emit_task_updated(
             conn,
             project_id,
-            "task_updated",
-            audience(conn, card),
+            card,
             {
                 "id": card.id,
                 "fields": ["approvals"],
@@ -246,7 +281,6 @@ def drop_signatures(conn: Connection, project_id: str, signer: str | None, actor
                 "project_state": state,
             },
             actor=actor,
-            subject=("task", card.id),
         )
 
 
@@ -323,19 +357,43 @@ def pr_number(card: Any) -> Any:
     return ((card.report or {}).get("pr") or {}).get("number")
 
 
+# Below this a JSON number equal to an integer reads back on every engine as its digits, or
+# for a float as its digits and a fraction (`5.0`; SQLite writes a REAL in exponent form only
+# from 1e15 on, past 2**63 for an integer). From it on, `may_name_pr` narrows nothing.
+NARROWED_BELOW = 10**15
+
+
+def may_name_pr(number: int) -> ColumnElement[bool]:
+    """A condition in SQL that every card whose current report names the pull request
+    `number` meets, and most others do not: `report.pr.number` as text is `number`'s digits,
+    or those digits and a fraction (and for 1 also `true`, which Python counts as 1). It only
+    narrows the read; the match is `pr_number`'s, in Python, for the reason `naming_pr` gives
+    (a text form also matches the string "5")."""
+    if number >= NARROWED_BELOW:
+        return true()
+    shown = t.card.c.report[("pr", "number")].as_string()
+    forms = [shown == str(number), shown.like(f"{number}.%")]
+    if number == 1:
+        forms.append(shown == "true")
+    return or_(*forms)
+
+
 def naming_pr(
     conn: Connection, project_id: str, number: int, *where: ColumnElement[bool]
 ) -> list[Any]:
     """The cards of the project whose current report names the pull request `number`, any
     status, among those `where` lets through (decided in the statement that reads them, as
-    `public_cards.outside_clause` requires). The report is JSON on the card and is compared
-    in Python: `pr.number` is only bounded below (`PullRequestIn`), so a cast to an integer
-    column in SQL could fail on PostgreSQL for one stored number and refuse every lookup of
-    the project, and a text comparison differs on SQLite, whose `json_extract` answers a
-    number."""
+    `public_cards.outside_clause` requires). The read is narrowed in SQL (`may_name_pr`);
+    the report is JSON on the card and is compared in Python: `pr.number` is only bounded
+    below (`PullRequestIn`), so a cast to an integer column in SQL could fail on PostgreSQL
+    for one stored number and refuse every lookup of the project, and a text comparison
+    alone also matches a string."""
     rows = conn.execute(
         select(t.card).where(
-            t.card.c.project_id == project_id, t.card.c.report.is_not(None), *where
+            t.card.c.project_id == project_id,
+            t.card.c.report.is_not(None),
+            may_name_pr(number),
+            *where,
         )
     )
     return [row for row in rows if pr_number(row) == number]
@@ -387,21 +445,30 @@ def refuse_same_team_review(mine: Membership, card: Any) -> None:
 
 
 def authority_scope(mine: Membership) -> str:
-    return {
-        "reviewer": "tasks:review",
-        "tester": "tasks:test",
-        "reviewer_and_tester": "tasks:review",
-        "admin": "tasks:admin",
-    }.get(mine.project.done_authority, "tasks:write")
+    """The one scope a refusal for lack of done authority names: the first that holds it
+    (`tasks:review` under `reviewer_and_tester`), else `tasks:write`."""
+    return next(iter(done_scopes(mine.project.done_authority)), "tasks:write")
+
+
+def _dependency_select(card_id: str, *columns: Any) -> Select[Any]:
+    """The one join to the cards `card_id` depends on, reading only `columns`."""
+    return (
+        select(*columns)
+        .join(t.card_edge, t.card_edge.c.to_card == t.card.c.id)
+        .where(t.card_edge.c.from_card == card_id, t.card_edge.c.kind == "depends_on")
+    )
+
+
+def dependencies(conn: Connection, card_id: str) -> list[Any]:
+    """The cards this card depends on, whole rows ordered by id."""
+    return list(conn.execute(_dependency_select(card_id, t.card).order_by(t.card.c.id)).all())
 
 
 def open_dependencies(conn: Connection, card_id: str) -> list[str]:
-    rows = conn.execute(
-        select(t.card.c.id, t.card.c.status)
-        .join(t.card_edge, t.card_edge.c.to_card == t.card.c.id)
-        .where(t.card_edge.c.from_card == card_id, t.card_edge.c.kind == "depends_on")
-    ).all()
-    return sorted(r.id for r in rows if r.status not in CLOSED)
+    """The ids of the open cards this card depends on, sorted. It runs on every close and
+    merge, so it reads only the id and the status, not a card's text or report."""
+    rows = conn.execute(_dependency_select(card_id, t.card.c.id, t.card.c.status)).all()
+    return sorted(row.id for row in rows if row.status not in CLOSED)
 
 
 def refuse_open_dependencies(conn: Connection, card_id: str, reader: Membership) -> None:
@@ -442,30 +509,6 @@ def check_edge_targets(conn: Connection, project_id: str, field: str, ids: list[
     )
     if found != set(ids):
         raise invalid({field: "unknown_task"}, "an edge names a card that is not in this project")
-
-
-def would_cycle(conn: Connection, card_id: str, depends_on: list[str]) -> bool:
-    """True when `card_id` depending on `depends_on` closes a loop."""
-    seen: set[str] = set()
-    frontier = list(depends_on)
-    while frontier:
-        current = frontier.pop()
-        if current == card_id:
-            return True
-        if current in seen:
-            continue
-        seen.add(current)
-        frontier += list(
-            conn.execute(
-                select(t.card_edge.c.to_card).where(
-                    t.card_edge.c.from_card == current, t.card_edge.c.kind == "depends_on"
-                )
-            ).scalars()
-        )
-        frontier += list(
-            conn.execute(select(t.card.c.id).where(t.card.c.parent == current)).scalars()
-        )
-    return False
 
 
 def check_subtask_graph(
@@ -540,16 +583,16 @@ def _edges(conn: Connection, card_id: str, kind: str) -> set[str]:
     )
 
 
-def set_depends_on(conn: Connection, project_id: str, card_id: str, ids: list[str]) -> bool:
-    """Replace the card's dependencies; True when they changed."""
+def set_depends_on(conn: Connection, card_id: str, ids: list[str]) -> bool:
+    """Replace the card's dependencies; True when they changed.
+
+    A plain write: the caller has run `check_subtask_graph` with the same `depends_on`
+    under the same project lock. That check refuses a self edge, an unknown card and a
+    cycle over the resulting graph, parent gates included.
+    """
     ids = list(dict.fromkeys(ids))
     if set(ids) == _edges(conn, card_id, "depends_on"):
         return False
-    if card_id in ids:
-        raise invalid({"depends_on": "self"}, "a card cannot depend on itself")
-    check_edge_targets(conn, project_id, "depends_on", ids)
-    if would_cycle(conn, card_id, ids):
-        raise invalid({"depends_on": "cycle"}, "these dependencies would form a cycle")
     conn.execute(
         delete(t.card_edge).where(
             t.card_edge.c.from_card == card_id, t.card_edge.c.kind == "depends_on"
@@ -562,18 +605,15 @@ def set_depends_on(conn: Connection, project_id: str, card_id: str, ids: list[st
     return True
 
 
-def set_ships_with(conn: Connection, project_id: str, card_id: str, ids: list[str]) -> set[str]:
-    """`ships_with` is symmetric: the hub mirrors every edge on the other card (§6.4).
-
-    Returns the other cards whose `ships_with` changed with it.
-    """
-    return set_symmetric(conn, project_id, card_id, ids, "ships_with")
-
-
 def set_symmetric(
     conn: Connection, project_id: str, card_id: str, ids: list[str], field: str
 ) -> set[str]:
-    """Replace a symmetric edge; related permits release cards and gates nothing."""
+    """Replace a symmetric edge, `ships_with` or `related`: the hub mirrors every edge on
+    the other card (§6.4). `ships_with` never names a release card; `related` permits
+    release cards and gates nothing.
+
+    Returns the other cards whose edges of this kind changed with it.
+    """
     ids = list(dict.fromkeys(ids))
     before = _edges(conn, card_id, field)
     if set(ids) == before:
@@ -642,7 +682,7 @@ def _contains(owned: str, area: str) -> bool:
 
 
 def edges(conn: Connection, card_id: str) -> dict[str, list[str]]:
-    """A card's `depends_on` and `ships_with`, sorted as the card view shows them."""
+    """A card's `depends_on`, `ships_with` and `related`, sorted as the card view shows them."""
     found: dict[str, list[str]] = {"depends_on": [], "ships_with": [], "related": []}
     for to_card, kind in conn.execute(
         select(t.card_edge.c.to_card, t.card_edge.c.kind).where(t.card_edge.c.from_card == card_id)

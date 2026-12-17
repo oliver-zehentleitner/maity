@@ -31,14 +31,6 @@ window.Maity = window.Maity || {};
   const NOTICE_MS = 15000;
   const chatLink = (full, id) => "/chats" + (id ? "/" + M.api.projectPath(full) + "/" + encodeURIComponent(id) : "");
 
-  // The hub's order across projects (`rank`, its position in GET
-  // /me/conversations), never re-sorted; agents without a conversation after it, by title.
-  function ordered(all) {
-    const ranked = (x) => typeof x.chat.rank === "number";
-    return all.slice().sort((a, b) => (ranked(a) && ranked(b) ? a.chat.rank - b.chat.rank
-      : ranked(a) ? -1 : ranked(b) ? 1 : a.chat.title.localeCompare(b.chat.title)));
-  }
-
   // The merged list. pctxs: full name -> the project's context; opened: what
   // gives the open conversation, a project's {slug: its full name, id} or a cross
   // chat's {cross: id}, or null. Shaped as chat.js's own list.
@@ -102,7 +94,8 @@ window.Maity = window.Maity || {};
       const fresh = h("div");
       const all = [];
       Object.keys(read).forEach((slug) => read[slug].chats.forEach((chat) => all.push({ slug, chat, key: slug + "/" + chat.id })));
-      ordered(all).forEach((x) => {
+      // The hub's order across projects, never re-sorted (js/chat.js ordered).
+      P.ordered(all, (x) => x.chat).forEach((x) => {
         const pctx = pctxs[x.slug];
         const onPin = pctx.me.kind === "human" && P.pinColumn.isShown() ? (chat) => P.togglePin(pctx, chat, status, () => refresh()) : null;
         const li = P.listItem(pctx, x.chat, x.key === currentKey ? x.chat.id : null, onPin);
@@ -113,7 +106,7 @@ window.Maity = window.Maity || {};
         // read out at the row's end.
         const name = pctx.project.name || x.slug;
         const who = a && a.querySelector(".conv-sub");
-        if (who) append(who, h("span", { class: "conv-project", title: name }, M.projectMark(x.slug, name, (pctx.projectViews || {})[x.slug], "small")));
+        if (who) append(who, h("span", { class: "conv-project", title: name }, M.projectMark(x.slug, name, pctx.projects.find((p) => p.full_name === x.slug), "small")));
         if (a) append(a, h("span", { class: "visually-hidden" }, ", ", M.t("chats.in_project", { project: name })));
         append(fresh, li);
       });
@@ -132,7 +125,7 @@ window.Maity = window.Maity || {};
       const pctx = pctxs[slug];
       const byAgent = {};
       const groups = [];
-      items.forEach((c) => { if (c.kind === "direct") byAgent[c.agent_id || c.id] = c; else groups.push(c); });
+      items.forEach((c) => { if (c.kind === "direct") byAgent[c.agent_id] = c; else groups.push(c); });
       // Outside a project, the direct chats the hub lists and only those (§9.1): no row is made up from the
       // member list, read once, leaving an isolated agent out, or not readable once the project is no longer
       // public; the agent is named as the member list does where it can (P.chatAgent; reviews A2831, A2832).
@@ -225,10 +218,11 @@ window.Maity = window.Maity || {};
     // switcher's order. Never a project the reader is not in.
     const projectsOf = (memberId) => ctx.projects
       .filter((p) => pctxs[p.full_name] && pctxs[p.full_name].memberById && pctxs[p.full_name].memberById[memberId])
-      .map((p) => ({ slug: p.full_name, name: p.name || p.full_name, view: (ctx.projectViews || {})[p.full_name] }));
+      .map((p) => ({ slug: p.full_name, name: p.name || p.full_name, view: p }));
     Object.values(pctxs).forEach((x) => { x.projectsOf = projectsOf; });
     const list = globalList(ctx, pctxs, () => open);
-    // The pane on screen: its project's context with timers and listeners of its own.
+    // The pane on screen: its project's context with timers of its own, and the pane's pull(),
+    // resync() and close() once the chat has drawn it (handle, below).
     let pane = null;
     let paneSeq = 0;
 
@@ -247,11 +241,12 @@ window.Maity = window.Maity || {};
         await Promise.all(Object.values(pctxs).map((x) => M.api.getAll(x.base + "/members")
           .then((r) => { M.withMembers(x, r.items); }, () => null)));
       }
-      if (pane) {
-        const id = open.cross || open.id;
-        const changed = [{ kind: "message", seq: Number.MAX_SAFE_INTEGER, actor: { member_id: id }, payload: { type: "chat", conversation_id: id } },
-          { kind: M.chatParts.RESYNC }];
-        await Promise.all(pane.ctx.listeners.map((fn) => Promise.resolve(fn(changed)).catch(() => null)));
+      // What is shown read again, then what is new (js/conversation-pane.js). Neither throws: a
+      // failure is said on the pane's status line, and the round goes on to the list.
+      const onScreen = pane;
+      if (onScreen) {
+        await onScreen.resync();
+        await onScreen.pull();
       }
       await list.refresh();
       // The open chat of a project one is no member of left the hub's list (the agent gone, its trust or
@@ -310,6 +305,20 @@ window.Maity = window.Maity || {};
       append(layout, parts);
     };
     let fitted = false;
+    // The pane chats.js holds: its timers, and the drawn pane's pull, resync and close once the chat
+    // returned it (none for a new cross chat, or a chat that is not there: nothing to read then).
+    // Chats feeds the pane no events; it drives it with these alone.
+    const handle = (timers) => {
+      let drawn = null;
+      let closed = false;
+      return {
+        // A pane drawn after its handle was closed (a newer address took over meanwhile) is closed at once.
+        drawn: (p) => { drawn = p && typeof p.pull === "function" && typeof p.resync === "function" && typeof p.close === "function" ? p : null; if (drawn && closed) drawn.close(); },
+        pull: () => (drawn && !closed ? drawn.pull() : Promise.resolve()),
+        resync: () => (drawn && !closed ? drawn.resync() : Promise.resolve()),
+        close: () => { closed = true; timers.forEach((t) => window.clearInterval(t)); if (drawn) drawn.close(); },
+      };
+    };
     // Draws what the address names; a newer one takes over from one still reading.
     async function showPane() {
       const seq = ++paneSeq;
@@ -321,8 +330,9 @@ window.Maity = window.Maity || {};
       if (open && open.cross) {
         const timers = [];
         const sub = {
-          me: ctx.me, projects: ctx.projects, projectViews: ctx.projectViews, pctxs, listeners: [],
-          onEvents: (fn) => { sub.listeners.push(fn); },
+          me: ctx.me, projects: ctx.projects, pctxs,
+          // No feed here: the pane is driven through its handle.
+          onEvents: () => {},
           every: (ms, fn) => { if (!stale()) timers.push(window.setInterval(fn, ms)); },
           onDispose: ctx.onDispose, stale, refresh: () => ctx.refresh(),
           // A person in the room links where a project's context would (its Team page, a
@@ -332,14 +342,14 @@ window.Maity = window.Maity || {};
             return slug ? pctxs[slug].link(view, id, ...rest) : "/chats";
           },
         };
-        pane = { ctx: sub, close: () => timers.forEach((t) => window.clearInterval(t)) };
+        const held = handle(timers);
+        pane = held;
         let drawn = false;
         const paneList = Object.assign({}, list, { refresh: (...a) => (drawn ? list.refresh(...a) : Promise.resolve()) });
         const holder = h("div");
-        const parts = Object.assign({}, M.chatParts, { fitToScreen: () => {} });
         try {
           if (open.cross === "new") await M.crossChat.create(sub, holder);
-          else await M.crossChat.open(sub, holder, paneList, open.cross, parts);
+          else held.drawn(await M.crossChat.open(sub, holder, paneList, open.cross));
         } catch (err) {
           if (stale()) return false;
           throw err;
@@ -359,17 +369,18 @@ window.Maity = window.Maity || {};
       }
       const timers = [];
       const sub = Object.create(pctx);
-      sub.listeners = [];
-      sub.onEvents = (fn) => { sub.listeners.push(fn); };
+      // Not the project context's listeners: no feed here, the pane is driven through its handle.
+      sub.onEvents = () => {};
       sub.every = (ms, fn) => { if (!stale()) timers.push(window.setInterval(fn, ms)); };
       sub.stale = stale;
-      pane = { ctx: sub, close: () => timers.forEach((t) => window.clearInterval(t)) };
+      const held = handle(timers);
+      pane = held;
       // The list is read after the pane is drawn, not on its way: nothing waits for it.
       let drawn = false;
       const paneList = Object.assign({}, list, { refresh: (...a) => (drawn ? list.refresh(...a) : Promise.resolve()) });
       const holder = h("div");
       try {
-        await M.views.chat(sub, root, [open.id], { list: paneList, holder, stale });
+        held.drawn(await M.views.chat(sub, root, [open.id], { list: paneList, holder, stale }));
       } catch (err) {
         if (stale()) return false;
         throw err;

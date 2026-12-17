@@ -22,6 +22,7 @@ from sqlalchemy import Engine, insert, select, update
 from maity_hub import (
     clock,
     errors,
+    events,
     forge,
     forge_access,
     forge_links,
@@ -30,6 +31,7 @@ from maity_hub import (
     namespace,
     probe,
     secretbox,
+    wakeups,
 )
 from maity_hub import tables as t
 from maity_hub.config import Settings
@@ -81,13 +83,13 @@ class FakeForge:
 def fake(monkeypatch: pytest.MonkeyPatch) -> FakeForge:
     fg = FakeForge()
     monkeypatch.setattr(
-        forge.Forge, "_send", lambda self, path, query=None: fg.send(self, path, query)
+        forge.Forge, "_send", lambda self, path, query=None, **_: fg.send(self, path, query)
     )
     monkeypatch.setattr(github_app.GitHubApp, "installation_of", lambda _app, repo: fg.installation)
     monkeypatch.setattr(
         github_app.GitHubApp, "token", lambda _app, i, keep=True: fg.token(_app, i, keep)
     )
-    monkeypatch.setattr(forge, "_public", {})
+    monkeypatch.setattr(forge, "_seen", {})
     monkeypatch.setattr(forge_access, "_last_via", OrderedDict())
     monkeypatch.setattr(probe.Worker, "start", lambda self: None)  # the tests read themselves
     return fg
@@ -242,6 +244,64 @@ def test_an_installation_of_another_human_is_never_tried(
     assert raised.value.reason == "private_without_grant"
 
 
+def test_refs_the_forge_does_not_have_keep_the_chosen_reader(
+    owner: flow.Human, migrated: Engine, fake: FakeForge, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A ref that is not there is an answer: the choice stays, and no lookup of the App runs
+    again for it. Only the repository itself missing chooses again."""
+    _link(migrated, owner.id)
+    _confirm(owner)
+    lookups: list[str] = []
+
+    def installation_of(_app: Any, repo: str) -> int | None:
+        lookups.append(repo)
+        return fake.installation
+
+    monkeypatch.setattr(github_app.GitHubApp, "installation_of", installation_of)
+    real_send = fake.send
+    gone = [False]  # the repository itself is no longer there for the grant
+
+    def send(fg: forge.Forge, path: str, query: Any = None) -> Any:
+        if gone[0] or "/branches/nobody-" in path:
+            fake.sent.append((fg.token, path))
+            return None
+        return real_send(fg, path, query)
+
+    monkeypatch.setattr(forge.Forge, "_send", lambda self, path, query=None, **_: send(self, path))
+    base = forge.Forge(OPERATOR, access=forge_access.ForgeAccess(migrated, APP, KEY, OWN))
+    project_id = _project_id(migrated)
+    for n in range(20):
+        reader = base.for_project(project_id)
+        assert reader.via == "app"
+        assert reader.branch(REPO, f"nobody-{n}")["found"] is False
+    assert lookups == [REPO], "one choice for every ref that is not there"
+    assert fake.sent.count(("ghs_installation_7", f"/repos/{REPO}")) == 1  # asked once, kept
+    gone[0] = True
+    monkeypatch.setattr(forge, "_seen", {})  # the repository is asked about again
+    with pytest.raises(forge.ForgeUnavailableError):
+        base.for_project(project_id).branch(REPO, "nobody-gone")
+    base.for_project(project_id)
+    assert lookups == [REPO, REPO], "the repository itself missing chooses again"
+
+
+def test_a_reader_is_still_chosen_only_while_its_facts_stand(
+    owner: flow.Human, migrated: Engine, fake: FakeForge
+) -> None:
+    """`still_chosen` asks the database alone: the kept reader is the choice while nothing it
+    rests on changed; a new grant of the owner (here a token stored) makes it no longer so,
+    and nothing is asked of the forge for the answer."""
+    _link(migrated, owner.id)
+    _confirm(owner)
+    base = forge.Forge(OPERATOR, access=forge_access.ForgeAccess(migrated, APP, KEY, OWN))
+    project_id = _project_id(migrated)
+    reader = base.for_project(project_id)
+    sent = len(fake.sent)
+    assert base.still_chosen(project_id, reader) is True
+    _token(migrated, owner.id)
+    assert base.still_chosen(project_id, reader) is False
+    assert len(fake.sent) == sent and fake.mints == 1, "asked nothing of the forge"
+
+
 # --- a repository that turns private, a grant that goes away ------------------------------
 
 
@@ -253,7 +313,7 @@ def test_a_repository_that_turns_private_falls_back_and_is_no_longer_read(
     assert reader.via == "instance"
     assert reader.branch(REPO, "main")["found"] is True
     fake.private = True
-    forge._public.clear()  # the next check is due (10 minutes, or a refusal)
+    forge._seen.clear()  # the next check is due (10 minutes, or a refusal)
     reads_before = len(fake.sent)
     with pytest.raises(forge.NotCoveredError) as raised:
         _reader(migrated).branch(REPO, "main")
@@ -426,6 +486,38 @@ def test_a_suspended_link_on_a_user_account_is_retried_every_10_minutes(
     assert fake.mints == 1
     with migrated.connect() as conn:
         assert conn.execute(select(t.forge_link.c.status)).scalar_one() == "active"
+
+
+def test_a_read_that_brings_a_suspended_link_back_tells_every_process(
+    owner: flow.Human,
+    migrated: Engine,
+    fake: FakeForge,
+    settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A read's mint that succeeds on a suspended link sets it `active` again, a status change
+    as any other: a refused mint another hub process kept for the installation is dropped
+    there too (the notice, which PostgreSQL sends at commit, in the transaction that writes
+    the status; recorded here), so that process does not answer from it and set the link
+    back to `suspended`."""
+    assert settings.github_app is not None
+    key = (settings.github_app.app_id, 7)
+    notices: list[tuple[str, bool]] = []
+
+    def announce(conn: Any, what: str) -> None:
+        notices.append((what, events.in_transaction(conn)))
+
+    monkeypatch.setattr(wakeups, "announce_forget", announce)
+    _link(migrated, owner.id, status="suspended", checked=timedelta(minutes=10))
+    _confirm(owner)
+    notices.clear()
+    assert _reader(migrated).via == "app"
+    assert notices == [(f"refusal:{key[0]}:7", True)], "in the status write's transaction"
+    # The other process: a refusal it kept from before, then the notice reaches it.
+    github_app._refuse(key, github_app._generation(key), "suspended", 403)
+    for what, _ in notices:
+        wakeups.forgotten(what)
+    assert key not in github_app._refused
 
 
 def test_a_new_url_takes_the_grant_away_at_once(

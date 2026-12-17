@@ -65,6 +65,7 @@
      "resume",
      "wait",
      "gh",
+     "git",
      "report",
      "ack",
      "dormant",
@@ -509,7 +510,7 @@
  },
  "maity gh": {
   "prog": "maity gh",
-  "description": "Pull requests on this clone's repository only, under a runner placement whose repository's grant has pull_requests = true. maity gh pr create --title <title> (--body <text> | --body-file <file in this clone or the scratch>) [--base <branch>] [--head <branch>] [--draft]; maity gh pr view [<number> | <branch>] [--json <fields>] [--comments]; maity gh pr list [--limit <n, at most 1000>] [--json]; for a placed lead (a manager, with lead = true in the grant): maity gh pr merge <number> --match-head-commit <sha> --subject <text> (--body <text> | --body-file <file>); maity gh pr edit [<number> | <branch>] [--title <text>] (--body <text> | --body-file <file>); maity gh pr ready [<number> | <branch>]; maity gh run list --commit <sha>; maity gh run view <run id> [--job <job id>] [--log-failed]",
+  "description": "Pull requests on this clone's repository only, under a runner placement whose repository's grant has pull_requests = true. maity gh pr create --title <title> (--body <text> | --body-file <file in this clone or the scratch>) [--base <branch>] [--head <branch>] [--draft]; maity gh pr view [<number> | <branch>] [--json <fields>] [--comments]; maity gh pr list [--limit <n, at most 1000>] [--json]; maity gh pr edit <number> --body-file <file in this clone or the scratch> (the body only, of your own pull request: its head is your clone's branch on this repository); for a placed lead (a manager, with lead = true in the grant): maity gh pr merge <number> --match-head-commit <sha> --subject <text> (--body <text> | --body-file <file>); maity gh pr edit [<number> | <branch>] [--title <text>] (--body <text> | --body-file <file>); maity gh pr ready [<number> | <branch>]; maity gh run list --commit <sha>; maity gh run view <run id> [--job <job id>] [--log-failed]",
   "epilog": null,
   "formatter": "HelpFormatter",
   "handler": "cmd_gh",
@@ -959,7 +960,7 @@
     "default": null,
     "type": null,
     "choices": null,
-    "help": "its number or head branch (the current one)",
+    "help": "its number; a placed lead may also give its head branch or leave it out (the current one)",
     "metavar": null
    },
    {
@@ -974,7 +975,7 @@
     "type": null,
     "choices": null,
     "required": false,
-    "help": "a new title",
+    "help": "a new title (a placed lead: a manager, with lead = true in the grant)",
     "metavar": null
    },
    {
@@ -1191,6 +1192,98 @@
     "required": false,
     "help": "the failed steps' log, its last 400 lines",
     "metavar": null
+   }
+  ]
+ },
+ "maity git": {
+  "prog": "maity git",
+  "description": "git through the runner, pinned to this clone's repository. maity git push [origin] [<branch>] [--force-with-lease <sha>]: the branch (the current one if left out) to the same name on this clone's repository, as the runner recorded it; never a URL, another remote, `src:dst`, `+`, a delete, a tag or the default branch; the only force is --force-with-lease with the full sha of the remote head you read",
+  "epilog": null,
+  "formatter": "HelpFormatter",
+  "handler": "cmd_git_push",
+  "actions": [
+   {
+    "class": "_HelpAction",
+    "option_strings": [
+     "-h",
+     "--help"
+    ],
+    "dest": "help",
+    "nargs": 0,
+    "const": null,
+    "default": "==SUPPRESS==",
+    "type": null,
+    "choices": null,
+    "required": false,
+    "help": "show this help message and exit",
+    "metavar": null
+   },
+   {
+    "class": "_SubParsersAction",
+    "option_strings": [],
+    "dest": "git_command",
+    "nargs": "A...",
+    "const": null,
+    "default": null,
+    "type": null,
+    "choices": [
+     "push"
+    ],
+    "required": true,
+    "help": null,
+    "metavar": null
+   }
+  ]
+ },
+ "maity git push": {
+  "prog": "maity git push",
+  "description": "maity git push [origin] [<branch>] [--force-with-lease <sha>]: the branch (the current one if left out) to the same name on this clone's repository, as the runner recorded it; never a URL, another remote, `src:dst`, `+`, a delete, a tag or the default branch; the only force is --force-with-lease with the full sha of the remote head you read",
+  "epilog": null,
+  "formatter": "HelpFormatter",
+  "handler": null,
+  "actions": [
+   {
+    "class": "_HelpAction",
+    "option_strings": [
+     "-h",
+     "--help"
+    ],
+    "dest": "help",
+    "nargs": 0,
+    "const": null,
+    "default": "==SUPPRESS==",
+    "type": null,
+    "choices": null,
+    "required": false,
+    "help": "show this help message and exit",
+    "metavar": null
+   },
+   {
+    "class": "_StoreAction",
+    "option_strings": [],
+    "dest": "words",
+    "nargs": "*",
+    "const": null,
+    "default": null,
+    "type": null,
+    "choices": null,
+    "help": "[origin] [<branch>]: origin alone or none, then the branch (the current one if left out)",
+    "metavar": "word"
+   },
+   {
+    "class": "_StoreAction",
+    "option_strings": [
+     "--force-with-lease"
+    ],
+    "dest": "lease",
+    "nargs": null,
+    "const": null,
+    "default": null,
+    "type": null,
+    "choices": null,
+    "required": false,
+    "help": "replace the remote branch only while its head is this full sha (40 or 64 lowercase hex characters), the one you read",
+    "metavar": "sha"
    }
   ]
  },
@@ -7633,7 +7726,7 @@
  },
  "maity link": {
   "prog": "maity link",
-  "description": "Add, list and remove a card's links (§6.13). A GitHub issue or pull request URL becomes a forge link, which the hub observes (state and title); any other https URL (another forge's issue too), or one given with --plain, is a plain link the hub never fetches.",
+  "description": "Add, list and remove a card's links (§6.13). A GitHub issue or pull request URL, or a GitLab merge request URL (§17.4.1), becomes a forge link, which the hub observes (state and title); any other https URL (another forge's issue too, a GitLab issue included), or one given with --plain, is a plain link the hub never fetches.",
   "epilog": "output discipline:\n  maity prints status and facts, never a credential. The session credential is\n  written straight to a file and read only by the code that signs a request; no\n  command prints it, and no command prints anything else from that file. A\n  request whose body contains a string in the credential format is refused\n  before it is sent.\n\nstate:\n  <git common dir>/maity/credential   the session credential, mode 0600\n  <git common dir>/maity/state.json   hub URL, project, identity, cursor, mode 0600\n  One state per clone, shared by its worktrees. MAITY_STATE_DIR overrides it.\n  Under a runner: the runner's clone's .git/maity, wherever maity runs.\n  Joined outside a clone: $XDG_STATE_HOME/maity/<hub host>/<handle>[#<instance>]\n  (~/.local/state by default, %LOCALAPPDATA% on Windows).\n  A credential its directory refused after a join: <state home>/maity/rescued-*\n  (else maity-rescued-* in the system's temporary directory).\n\nexit codes:\n  0 success, 1 error, 2 usage, 3 wait timed out, 4 refused locally, nothing sent,\n  5 isolated, 6 wait superseded by another wait of this credential (do not start a\n  second one), 7 the hub is in a maintenance window (never from wait), 8 claim: a claim\n  request waits for a confirmation, the card is not yours yet, 130 interrupted\n\nplain HTTP:\n  refused except to a hub on loopback; there is no flag to allow it\n",
   "formatter": "RawDescriptionHelpFormatter",
   "handler": null,

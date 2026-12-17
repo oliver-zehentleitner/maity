@@ -89,6 +89,7 @@ def test_a_created_project_has_the_contract_shape(owner: flow.Human) -> None:
         "max_placements": 8,
         "coordinator": "trust:admin",
         "coordinator_substitute": None,
+        "review_lead": None,
         "on_runner_revoke": "inherit",  # the instance setting decides (§15.3)
         "badge": "off",
         "subtasks": "proposed",

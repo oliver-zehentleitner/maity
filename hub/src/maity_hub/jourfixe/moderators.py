@@ -18,7 +18,7 @@ from typing import Any
 
 from sqlalchemy import Connection, delete, insert, select, update
 
-from maity_hub import clock, proposals
+from maity_hub import agent_owners, clock, proposals
 from maity_hub import tables as t
 from maity_hub.access import Membership
 from maity_hub.auth.caller import Caller
@@ -26,23 +26,14 @@ from maity_hub.events import Actor, emit
 from maity_hub.ids import new_id
 from maity_hub.jourfixe import series as series_mod
 from maity_hub.scopes import has_scope
+from maity_hub.views import member_id
 
 KIND = "jour_fixe_moderator"
 SIDES = ("owner", "keeper")
 
 
 def _principal(member: Any) -> str:
-    return str(member.agent_id or member.human_id)
-
-
-def _owner(conn: Connection, member: Any) -> str | None:
-    """Whose consent the member's side needs: the agent's owner, or the human itself."""
-    if member.agent_id is None:
-        return str(member.human_id)
-    owner: str | None = conn.execute(
-        select(t.agent_profile.c.owner_id).where(t.agent_profile.c.id == member.agent_id)
-    ).scalar()
-    return owner
+    return str(member_id(member))
 
 
 def _row(conn: Connection, series_id: str, membership_id: int) -> Any | None:
@@ -70,7 +61,7 @@ def may_grant(series: Any, mine: Membership, member: Any, owner: str | None) -> 
 
 
 def _title(conn: Connection, series: Any, member: Any) -> str:
-    who = member.agent_id or member.human_id
+    who = member_id(member)
     handle = conn.execute(
         select(t.agent_profile.c.handle).where(t.agent_profile.c.id == member.agent_id)
     ).scalar()
@@ -221,7 +212,7 @@ def grant(
     effect, `202` with the consent requests when a consent is still missing. A second call
     on a pending grant adds the caller's consent: the missing side's makes it active, and a
     side already asked is not asked again."""
-    owner = _owner(conn, member)
+    owner = agent_owners.human_behind(conn, member)
     if not may_grant(series, mine, member, owner):
         raise series_mod.keeper_refused()
     owner_side = owner == mine.principal_id
@@ -328,7 +319,8 @@ def file_missing(conn: Connection, project: Any) -> None:
         member = conn.execute(
             select(t.membership).where(t.membership.c.id == row.membership_id)
         ).one()
-        request_id = _file(conn, series, member, "owner", _owner(conn, member), None, None)
+        owner = agent_owners.human_behind(conn, member)
+        request_id = _file(conn, series, member, "owner", owner, None, None)
         conn.execute(
             update(t.jour_fixe_moderator)
             .where(g.series_id == row.series_id, g.membership_id == row.membership_id)
@@ -357,7 +349,7 @@ def end_gone(conn: Connection, project: Any) -> None:
     }
     for row in rows:
         member = row
-        owner = _owner(conn, member) if member.agent_id else member.human_id
+        owner = agent_owners.human_behind(conn, member) if member.agent_id else member.human_id
         gone = (
             not row.active
             or row.isolated_since is not None

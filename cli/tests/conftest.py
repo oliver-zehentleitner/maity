@@ -27,16 +27,20 @@ collect_ignore = (
         "test_antigravity.py",
         "test_availability.py",
         "test_claude_sandbox_probe.py",
+        "test_codex_config_values.py",
         "test_codex_daemon.py",
         "test_confinement.py",
         "test_gitignore_placeholders.py",
+        "test_harness_probe.py",
         "test_health_activity.py",
         "test_operate.py",
+        "test_procstat.py",
         "test_python_tools.py",
         "test_runner.py",
         "test_runner_install.py",
         "test_runner_installers.py",
         "test_runner_keeper.py",
+        "test_runner_small_helpers.py",
         "test_runner_tools.py",
         "test_serve.py",
         "test_ssh.py",
@@ -44,7 +48,9 @@ collect_ignore = (
         "test_supervisor_flapping.py",
         "test_supervisor_notes.py",
         "test_supervisor_pickup.py",
+        "test_supervisor_twice.py",
         "test_supervisor_watch.py",
+        "test_uuid_hint.py",
         "test_venvs.py",
         "test_watch.py",
     ]
@@ -285,6 +291,26 @@ def clone(tmp_path: Path, bin_dir: Path, monkeypatch: pytest.MonkeyPatch) -> Ite
 @pytest.fixture
 def fake() -> Iterator[fakehub.FakeHub]:
     yield from fakehub.serve()
+
+
+@pytest.fixture
+def answered(monkeypatch: pytest.MonkeyPatch) -> list[object]:
+    """The refusals the client built from the hub's answers (`hub._error_from`), in order: a
+    test that moves its clock once the first answer is in keys off this, not `fake.seen`,
+    which the fake hub fills before it writes the answer, so the clock would move while the
+    answer is still being read, inside the call's one deadline."""
+    from maity import hub
+
+    made: list[object] = []
+    real = hub._error_from
+
+    def record(*args: object, **kwargs: object) -> hub.HubError:
+        err = real(*args, **kwargs)  # type: ignore[arg-type]
+        made.append(err)
+        return err
+
+    monkeypatch.setattr(hub, "_error_from", record)
+    return made
 
 
 @pytest.fixture

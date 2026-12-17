@@ -74,7 +74,7 @@ from maity_hub.deps import AnyCaller, HumanCaller, engine_of, origin_of, setting
 from maity_hub.errors import ApiError, forbidden, humans_only, invalid, not_found, rate_limited
 from maity_hub.events import Actor, emit, lock_project, newest_seq
 from maity_hub.frame import frame_inputs
-from maity_hub.ids import new_id
+from maity_hub.ids import INSTANCE_PATTERN, new_id
 from maity_hub.member_agents import agents_held, open_joins
 from maity_hub.models import HANDLE_PATTERN, GitIdentity, Name, Strict, markdown, title
 from maity_hub.namespace import ProjectRoute
@@ -332,7 +332,8 @@ def _outsider_join(
         raise not_found()
     outsiders.refuse_blocked(conn, project.id, human)  # §3.1, "The outsiders of a project"
     values = _outside_values(conn, project, body, outsider.principal_id, existing)
-    if body.takes_over is not None and not _owns(conn, body.takes_over, outsider.principal_id):
+    taken = body.takes_over
+    if taken is not None and not agent_owners.owns(conn, outsider.principal_id, taken):
         raise member_join_limit("takes_over")
     _check_takes_over(conn, body, project.id, agent_id, existing)
     _check_instance(conn, body, existing, outsider.principal_id)
@@ -491,17 +492,6 @@ def _open_joins_max(most: int, count: int, source: str, scope: dict[str, str]) -
     )
 
 
-def _owns(conn: Connection, agent_id: str, owner_id: str) -> bool:
-    return (
-        conn.execute(
-            select(t.agent_profile.c.id).where(
-                t.agent_profile.c.id == agent_id, t.agent_profile.c.owner_id == owner_id
-            )
-        ).first()
-        is not None
-    )
-
-
 def _issue(
     conn: Connection,
     project: Any,
@@ -570,7 +560,7 @@ def _issue(
             "agent_id": agent_id,
             "instruction": (
                 subagents.instruction(
-                    language or "en", subagents.handle_of(conn, caller.principal_id)
+                    language or "en", handles.of_human_required(conn, caller.principal_id)
                 )
                 if told
                 else None
@@ -744,7 +734,7 @@ def _check_instance(conn: Connection, body: JoinCreate, existing: Any, caller_id
     if body.new_instance and body.replaces is not None:
         raise invalid({"instance": "one_of"}, "new_instance or replaces, not both")
     if body.replaces is not None:
-        if not instances.INSTANCE_PATTERN.fullmatch(body.replaces):
+        if not INSTANCE_PATTERN.fullmatch(body.replaces):
             raise invalid({"replaces": "not_an_instance"})
         instances.require_active(conn, existing, body.replaces, "replaces")
         return
@@ -963,9 +953,7 @@ def admission_holds(conn: Connection, row: Any) -> bool:
     membership as a `new_instance` join would (§3.1, §15.9): the stored fields then count
     for nothing. `row` is the join, or the placement's stored fields: its `project_id`,
     `created_by`, `agent_id`, `trust`, `role`, `reports_to`, `areas` and `capabilities`."""
-    owner = conn.execute(
-        select(t.agent_profile.c.owner_id).where(t.agent_profile.c.id == row.agent_id)
-    ).scalar()
+    owner = agent_owners.owner_of(conn, row.agent_id)
     if owner is None or owner != row.created_by:
         return False
     if row.trust == OUTSIDE:
@@ -1050,14 +1038,10 @@ def _agent_for_join(
     if agent.id is not None:
         if agent.handle is not None or agent.display_name is not None:
             raise invalid({"agent": "id_or_handle"}, "name an agent by id, or create one")
-        owned = conn.execute(
-            select(t.agent_profile.c.id).where(
-                t.agent_profile.c.id == agent.id, t.agent_profile.c.owner_id == owner_id
-            )
-        ).first()
-        if owned is None and member_rule:
+        owned = agent_owners.owns(conn, owner_id, agent.id)
+        if not owned and member_rule:
             raise member_join_limit("agent")  # never another human's (§3.1)
-        if owned is None:
+        if not owned:
             raise invalid({"agent.id": "not_yours"}, "a join names one of your own agents")
         live_profile(conn, agent.id)
         return agent.id
@@ -1411,7 +1395,7 @@ def _subagents_quote(conn: Connection, row: Any) -> str:
     if not row.subagents:
         return ""
     text = subagents.instruction(
-        row.subagents_language or "en", subagents.handle_of(conn, row.created_by)
+        row.subagents_language or "en", handles.of_human_required(conn, row.created_by)
     )
     return f"> {text}\n"
 
@@ -1616,10 +1600,8 @@ async def exchange(token: str, body: Exchange, request: Request) -> Response:
 def _owner_outside(conn: Connection, project_id: str, agent_id: str) -> bool:
     """Whether the agent's owner holds no membership of the project now, read under the
     project lock at the exchange (§2.3 "Own approvals", `membership.joined_outside`)."""
-    owner = conn.execute(
-        select(t.agent_profile.c.owner_id).where(t.agent_profile.c.id == agent_id)
-    ).scalar()
-    return owner is None or not agent_owners.owner_is_member(conn, project_id, str(owner))
+    owner = agent_owners.owner_of(conn, agent_id)
+    return owner is None or not agent_owners.owner_is_member(conn, project_id, owner)
 
 
 def _boss_still_here(conn: Connection, reports_to: int | None) -> int | None:
@@ -1674,7 +1656,7 @@ def _owner(conn: Connection, row: Any) -> str | None:
     """The account a join issues for: the profile's owner (None once the profile is
     gone), or the creator for a profile the exchange creates."""
     if row.agent_id:
-        return moderation.owner_account(conn, row.agent_id)
+        return agent_owners.owner_behind(conn, row.agent_id)
     return str(row.created_by)
 
 

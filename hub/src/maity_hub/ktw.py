@@ -277,7 +277,7 @@ def _generated(value: Any) -> str | None:
     if not _RFC3339.match(value):
         return None
     try:
-        datetime.fromisoformat(value.replace("Z", "+00:00"))
+        clock.parse_rfc3339(value)
     except ValueError:
         return None
     return text(value, 40)

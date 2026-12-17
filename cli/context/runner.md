@@ -10,12 +10,12 @@
 **Source:** runner design v2 §5.1 and §12 question 7; the coordinator's binding answers on the runner configuration, 2026-10-22
 **Revisit when:** the CLI's floor moves to Python 3.11, or the dashboard's pairing panel generates keys `check` does not know
 
-`maity runner` reads a TOML file (`~/.config/maity-runner/runner.toml`,
+`maity-runner` reads a TOML file (`~/.config/maity-runner/runner.toml`,
 `--config` or `MAITY_RUNNER_CONFIG`). Only `hub.url`, `limits.projects`,
 `limits.repositories` and one `[harness.<id>]` are required; every other
-key has a default, and `maity runner check --explain` prints them all.
+key has a default, and `maity-runner check --explain` prints them all.
 Unknown keys are refused with their full dotted name. `tomllib` is
-imported only on 3.11 or newer; on 3.10 every `maity runner` command
+imported only on 3.11 or newer; on 3.10 every `maity-runner` command
 refuses, and the rest of the CLI keeps its 3.10 floor.
 
 **Reason:** the dashboard writes a starter file trimmed to the required
@@ -40,11 +40,15 @@ since agents need `maity join` but not the runner.
 **Type:** decision
 **Status:** active
 **Evidence:** confirmed
-**Source:** the coordinator's binding answers on the runner configuration, 2026-10-22; the coordinator's decisions on the scp form and the port for the clean-up card tsk-90ck9k4f24gd, 2026-12-08; the coordinator's bundled fix order after reviews 294813 and 295092 (fail closed on an ambiguous value, remotes read by their transport), 2026-12-08; the coordinator's round 2 fix order after reviews 295179 and 295211 (a remote read raw, the helper form refused before any branch), 2026-12-08; the coordinator's round 3 order after reviews 295291 and 295309 (the remote as git prints it, not stripped), and its round 4 order after reviews 295421 and 295408 (read as bytes, no newline translation), 2026-12-08
-**Revisit when:** the runner is to clone a repository whose path is not `owner/name` (the hub stores nested groups off github.com), or owners ask for a narrower glob
+**Source:** the lead's card tsk-7rerkwkedrzp (re-check after the first condition of **Revisit when** fired; the one normalisation stands, its path count now follows the hub), 2026-12-14; the coordinator's binding answers on the runner configuration, 2026-10-22; the coordinator's decisions on the scp form and the port for the clean-up card tsk-90ck9k4f24gd, 2026-12-08; the coordinator's bundled fix order after reviews 294813 and 295092 (fail closed on an ambiguous value, remotes read by their transport), 2026-12-08; the coordinator's round 2 fix order after reviews 295179 and 295211 (a remote read raw, the helper form refused before any branch), 2026-12-08; the coordinator's round 3 order after reviews 295291 and 295309 (the remote as git prints it, not stripped), and its round 4 order after reviews 295421 and 295408 (read as bytes, no newline translation), 2026-12-08
+**Revisit when:** owners ask for a narrower glob, or the hub changes how many path segments it stores
+**See:** runner.md#a-repositorys-path-takes-the-hubs-segment-rule-2-to-22-segments-exactly-two-on-githubcom-and-bitbucketorg — 7940aa32-4600-44d3-8766-ded3ae30c5f4 — as of 2026-12-14
 
-`limits.repositories` accepts `host/owner/name` and one wildcard form,
-`host/owner/*`. Config entries (`limits.repositories` and the keys of
+`limits.repositories` accepts `host/<path>` and one wildcard form,
+`host/<group path>/*`; how many segments a path has follows the hub
+(see the entry linked above: `owner/name` on github.com and bitbucket.org,
+2 to 22 segments elsewhere; this entry first allowed `owner/name` only).
+Config entries (`limits.repositories` and the keys of
 `[repositories.*]`), the project's `repository.url`, the clone's `origin`,
 the join's advisory check against the clone's remotes and the host of a
 remote that `maity report` asks gh about are all read by one grammar in
@@ -59,8 +63,9 @@ their case.
 
 - The scp form `git@host:owner/name` is accepted in config entries and
   normalised to `host/owner/name`. `repository_url_ok` stays the gate for
-  what the runner may clone (https or ssh URLs of `owner/name`) and is not
-  widened by it.
+  what the runner may clone (https or ssh URLs whose host and path
+  `repourl.problem` takes, every segment checked) and is not widened by
+  it.
 - The port is kept: `host:2222/owner/name` and `host/owner/name` are two
   repositories, for the runner's allowlist and for the join's check alike.
 - Digits after an scp-style colon are a port only in a configuration
@@ -109,9 +114,9 @@ their case.
   `o/n//`, `//o/n` and `o/*.git` keep their empty or extra segments and
   are refused, as the hub refuses an empty segment and an empty last name
   once `.git` is dropped.
-- Owner and name are no wider than the hub takes them (§6.1): one segment
-  each of letters, digits, `.`, `_` and `-`, at most 255, never `.` or
-  `..`, not ending in `.git` or `.atom`. A config entry's host is labels
+- Each path segment is no wider than the hub takes it (§6.1): letters,
+  digits, `.`, `_` and `-`, at most 255, never `.`, `..` or a bare `-`,
+  not ending in `.git` or `.atom`. A config entry's host is labels
   of letters and digits with hyphens only inside, so a local path (`/x`,
   `./x`, `../x`, `~/x`, a drive path `C:/x` on any system) is refused. A
   malformed entry is refused with what is wrong with it
@@ -146,6 +151,8 @@ reading is in doubt must not match anything.
   would count as one repository for the runner's allowlist.
 - Widening `repository_url_ok` to clone the scp form or nested paths: the
   clone gate is a security boundary, not part of this normalisation.
+  (Nested paths were later adopted as a decision of their own, with the
+  hub's count, in the entry linked above; the scp form still is not.)
 - The port convention for Git remotes too (the first version of this
   module, review 295092): git reads the digits as path, so the key would
   name a repository other than the one the remote fetches.
@@ -182,6 +189,65 @@ reading is in doubt must not match anything.
   always taken them and a TOML string may carry it; the entry is the
   operator's text, not a value git reads.
 
+## A repository's path takes the hub's segment rule: 2 to 22 segments, exactly two on github.com and bitbucket.org
+
+**Id:** 7940aa32-4600-44d3-8766-ded3ae30c5f4
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the lead's card tsk-7rerkwkedrzp, card 1 of the GitLab agent-side design (design proposal `docs/design/gitlab-agent-side.md`, gap 4, PR #2717; card tsk-3557n384pvqd), 2026-12-14; the stored length and one rule for both record readers from the P3s of #2719's review, card tsk-cqbk129nphbx, the lead's go 2026-12-16
+**Revisit when:** the hub changes `forge.TWO_SEGMENTS`, `gitlab.PATH_SEGMENTS`, `forge.valid_segment` or `forge.STORED_URL_MAX`, or operators ask for a wildcard that reaches into subgroups
+**See:** runner.md#repository-entries-project-urls-and-git-remotes-go-through-one-normalisation — b1571548-5a54-476c-bb1c-b32a669cf7e7 — as of 2026-12-14
+
+A repository's path, wherever the runner and the CLI read one
+(`repourl.problem` for configuration entries, and through it
+`config.repository_url_ok` for the clone gate, so a wildcard entry admits
+no URL with a segment the hub would refuse, and `repourl.recorded` for the
+repository line of the runner's records, which `maity gh`'s reader, `maity
+git push`'s reader and the push record's writer share), has exactly two
+segments on github.com and bitbucket.org and 2 to 22 on every other host
+(`repourl.TWO_SEGMENTS`, `repourl.PATH_SEGMENTS`, `repourl.segments_ok`).
+Each segment is the hub's `valid_segment` and never a bare `-`. The whole
+is no longer than the hub stores (`repourl.STORED_URL_MAX`, 2048),
+measured as the hub stores it, `https://<host>/<path>`: scheme, user,
+port and a dropped `.git` do not count, so nothing the hub stores is
+refused, and an entry over it fails the configuration's load like any
+other entry `problem` refuses. `*` stays one whole last segment and
+counts as one: `host/g/sub/*` allows the projects directly in `g/sub`,
+nothing deeper. `maity gh` takes the host, owner and name only through
+`ghpr.owner_name`, which refuses a longer path in words, since gh's
+`--repo`, REST paths and GraphQL variables take `owner/name`.
+`gitfacts`' own `owner/name` reading stays as it is: it is gh's. In the
+scp form a numeric first segment followed by two more stays a port, so
+`docs/runners.md` asks for GitLab entries as `https://` or bare
+`host/path`.
+
+**Reason:** a GitLab project in a subgroup could be stored on the hub but
+not granted, cloned, recorded or pushed by a runner; every later GitLab
+card depends on that. The numbers and the segment rule are the hub's own
+(`hub/src/maity_hub/forge.py` `TWO_SEGMENTS`, `valid_segment` and
+`stored_repository_url`; `hub/src/maity_hub/gitlab.py` `PATH_SEGMENTS` and
+`valid_path`), so the hub never hands the runner a repository it cannot
+read, and no host is widened that the hub keeps at two. One grammar in
+`repourl` keeps the one normalisation of the entry linked above. The
+records' two readers used to check the line each their own way (`maity
+gh` by the shape alone, so a segment the hub refuses passed there and not
+for `maity git push`); one function makes them one rule.
+
+**Rejected alternatives:**
+- More than two segments only on hosts the runner knows as GitLab: it
+  needs the runner's forge kind first, and a project on an unlisted host
+  would not be cloned at all although the hub stores it.
+- Any number of segments: looser than the hub, for no gain.
+- A recursive wildcard (`**`) or `*` reaching into subgroups: a narrower
+  glob is safer; a wider one can come later if operators ask for it.
+- Splitting a longer path into owner and name for gh (the first segment as
+  owner, the rest as name, or the reverse): gh would be pointed at a
+  repository the runner never recorded.
+- Measuring the length on the raw value (as `config.forge_disagreement`
+  does on the hub's own text): an ssh entry with a user and a port, or a
+  trailing `.git/`, would be refused at a length the hub stores.
+
 ## `pair` reads only `[hub]` of an existing file and refuses before sending
 
 **Id:** 50e407f3-e2ef-4ee2-a574-932b09e67669
@@ -191,7 +257,7 @@ reading is in doubt must not match anything.
 **Source:** the coordinator's binding answers on the runner configuration, 2026-10-22 (starter file, refusal for another hub); `docs/api.md` §13 (`--code`); implementation of runner slice R1, 2026-10-22 (reading only `[hub]`); the coordinator's review of R1, 2026-10-22 (checks before the exchange, credential first)
 **Revisit when:** pairing needs anything from the configuration beyond the hub and the state directory
 
-`maity runner pair` reads only `hub.url` and `hub.state_dir` of an
+`maity-runner pair` reads only `hub.url` and `hub.state_dir` of an
 existing configuration, not the whole file. Without one, it writes a
 starter file with those two keys (0600, directory 0700) after a
 successful exchange. A configuration for another hub, or a state
@@ -230,7 +296,7 @@ history and the process list.
 **Source:** runner design v2 §5.2, §8 and §10.1; implementation of runner slice R2, 2026-10-22 (which answers count as fatal, the superseded stream, `KillMode`); card tsk-vyp87d3hnbem (the lead's security review of 2026-11-13: a full disk must not stop the runner service for good), 2026-11-14
 **Revisit when:** the hub gains a reason to answer a runner 4xx that a later retry could clear, or the runner runs more than one service per credential by design, or the service gets a way to tell a state directory that is gone from one that is full
 
-`maity runner serve` backs off and says `hello` again only on no answer,
+`maity-runner serve` backs off and says `hello` again only on no answer,
 a 5xx, 408, 429 or a clock skew. A revoked credential, any other 4xx and
 `superseded: true` on the event stream end it with exit 78, which the
 systemd unit does not restart (`RestartPreventExitStatus=78`). SIGTERM
@@ -304,8 +370,8 @@ unchanged. The count is kept correct across a reconnect, together:
 - A successful PATCH commits only when no invalidation arrived while it was in
   flight. This guard does not keep the invalidation alive (the captured
   generation does); it keeps a stale, in-flight PATCH's counts out of
-  `advertised_counts` / `advertised_running` / the capabilities write-back, so a
-  PATCH that started before the reconnect never overwrites the live state.
+  `advertised_counts` and the capabilities write-back, so a PATCH that started
+  before the reconnect never overwrites the live state.
 - `capabilities.build` starts every target's `running` at 0, the honest value
   before anything is counted; the supervisor refreshes them.
 
@@ -525,14 +591,14 @@ network domains start empty, so the hub and the forge have to be named, or
 
 On macOS the runner switches Claude Code's sandbox on where
 `sandbox-exec` is on the agents' `PATH`, with the settings it gives
-bubblewrap on Linux. `maity runner check` names the sandbox's state for
+bubblewrap on Linux. `maity-runner check` names the sandbox's state for
 Claude Code on every platform the runner runs on (Linux, macOS and other
-POSIX systems; on Windows `maity runner` is refused before any check):
+POSIX systems; on Windows `maity-runner` is refused before any check):
 `ok` with the tools it found, otherwise a warning that agents run
 unsandboxed, an error with `require_sandbox`. On a platform with no
 Claude Code sandbox it says so instead of nothing.
 `install`, `uninstall` and `unit` stay systemd's; on macOS the operator
-runs `maity runner serve` in a terminal. The ssh backend's probe of a
+runs `maity-runner serve` in a terminal. The ssh backend's probe of a
 host still looks for bubblewrap and socat, so a Mac host reads
 `sandbox: off`.
 
@@ -769,6 +835,114 @@ nothing away there, since it never ran. Codex and agy are not judged
 here; what they refuse depends on their own sandbox. The changelog
 names the upgrade as the prerequisite.
 
+## The hook refuses `uuidgen` and a read of the kernel's uuid file with the `maity uuid` hint, unless the grant names one of those programs
+
+**Id:** 679e42fc-2ed5-465c-94b1-d1c468875ede
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-gg9v8kkwmwxf and the lead's answers on it (Claude Code only; never refuse a call an operator's grant allows today; a pin for that), 2026-12-14; the first review of #2686 (a redirection target, a heredoc body and arguments after the code counted, a reader and a path matched across commands, a grant name the hook could not read refusing every call) and the lead's guidance on it (fewer matches; when in doubt no hint and exit 0), 2026-12-14; the second review of #2686 (python_tools calls with `-c uuid`, a quadratic scan per `od`) and the lead's direction after it (match only `uuidgen` and `cat`/`head`/`tail` of the uuid file, drop the python, node and /dev/urandom forms), 2026-12-14; the round-2 review of #2686 (a `--granted` without its value took the next option, and a large grant made the hook's command line too long to start, both refusing every call) and the lead's direction after it (no `--granted`: one `--uuid-hint`, passed only when none of the four programs is granted), 2026-12-14; `cli/src/maity/runner/plaincall.py` (`uuid_command`, `_options`, `UUID_PROGRAMS`), `cli/runner/src/maity_runner/adapters.py` (`uuid_hint`, `claude_settings`), `cli/tests/test_uuid_hint.py`; the hook's wiring and Claude Code's hooks documentation as cited in the entry on the plain-call hook below (exit 2 refuses a PreToolUse call and shows its stderr; the hook refused a call that `Bash(maity *)` allows, so it decides before the allow rules)
+**See:** runner.md#the-runner-allows-no-uuid-command-maity-uuid-makes-the-ids — 4f960c44-8b9f-459e-978f-dff9237271a6 — as of 2026-12-14
+**See:** commands.md#maity-uuid-makes-keep-the-why-ids-where-uuidgen-is-refused — 2b2be9a9-25d6-4396-b35d-5a2c242a4997 — as of 2026-12-14
+**Revisit when:** Claude Code shows a PreToolUse hook's text on a call it lets through to the permission rules in every version the runner sandboxes, a grant can allow `uuidgen` or a read of the uuid file in another way than by naming `uuidgen`, `cat`, `head` or `tail`, or the runner reads allow rules from the agents' user or managed settings
+
+In a sandboxed Claude Code placement the runner starts its own hook with
+one flag, `--uuid-hint`, when the grant's `allow` list names none of
+`uuidgen`, `cat`, `head` and `tail` (`adapters.uuid_hint`, by
+`config.allowed_programs`: any path, a Windows extension, and any name
+whose part before its first `.` is one of them). With that flag the hook
+refuses, with one line naming `maity uuid` (`UUID_HINT`), a line with a
+simple command of one of two forms: `uuidgen` (by any path, after
+variable assignments too), or `cat`, `head` or `tail` with
+`/proc/sys/kernel/random/uuid` among that command's own words. It does
+not refuse a line that holds a redirection, a heredoc or a `#` (`<`,
+`>` or `#` anywhere, quoted or not), or a line that only mentions such
+a command. Without the flag it answers exactly as before the hint. A line that
+already gets another reason keeps it. The hook reads each word once, so
+its time is linear in the line. Not covered: `python3 -c` with uuid,
+`node -e` with `randomUUID`, `od` or `head -c` on `/dev/urandom`, and
+`cat < /proc/sys/kernel/random/uuid` are refused by the rules without
+the hint.
+
+A bug in this hook refuses calls that should run, so every doubt reads
+as no UUID command (the lead's guidance on the first review, 2026-12-14).
+The two forms are the Keep the Why skill's own sources. The other forms
+need a reading of interpreter options and code operands. The first
+version's attempts at that refused allowed calls, such as a
+python_tools script with `-c uuid` among its own options. A hint that
+misses a form costs the agent a retry. A hint that matches an allowed
+command refuses it (the lead's direction, 2026-12-14).
+A redirection's target and a heredoc's body are no command, but the
+hook's word split reads them as words after an operator. Telling them
+apart exactly would add a second parse to a hook every call goes
+through, so such a line gets no hint at all.
+
+The runner knows the grant at launch, and the hint covers only four
+programs, so it decides once whether any of them may be granted. The
+hook then needs no list, no grammar for names and no parsing of names.
+An earlier version passed each granted program as `--granted <name>`.
+A missing value took the next option as the name, so the hook failed
+on every call. A large grant made the hook's command, one shell
+string, too long to start, which also blocked every call. With one
+flag, the hook's command line no longer grows with the grant.
+
+**Reason:** under `dontAsk` these commands are refused without a word
+about the way that works (4f960c44), so agents keep trying the next
+UUID source. The hook is the only place the runner can add text: its
+exit 2 refuses the call and its stderr reaches the agent, and it
+decides before the allow rules. Whether it also runs before Claude Code's
+deny rules and path check is not confirmed here. That does not matter:
+if they refuse first, the call is refused as before; if the hook runs
+first, the agent gets the hint. Either way the call is refused, as it was
+before. That these commands are refused today was observed for `uuidgen`
+and the `/proc` read (`cat`). For `head` and `tail` of that file it is
+inferred: no allow rule names them, and the path lies outside the
+working directories. A grant's `allow` rule can let such a command run
+only by naming one of the four programs. A grant that names one gives
+no hint at all: it misses the hint for the other forms, but it never
+refuses a call a grant allows. Only
+the runner's own hook gets the arguments: on an ssh host the host's
+`maity` may not know them, and a hook that fails refuses every call
+(the same guard as `python_tools_dirs`). Without `--uuid-hint` the hook
+answers no UUID command.
+
+The first version also counted a redirection's target or a heredoc's
+body line as a command (`echo x > uuidgen`). It read a script's or an
+interpreter's later words as code (`python3 tools/check.py -c uuid`),
+matched `od` and `/dev/urandom` in different commands, and scanned the
+whole line once per `od`. It also refused every call on a grant name
+longer than 128 characters. Each of these lines now gets exit 0, and
+`cli/tests/test_uuid_hint.py` pins them with a timing test on long
+lines.
+
+**Rejected alternatives:**
+- Exit 0 with text for the agent (a PreToolUse `additionalContext` or
+  `permissionDecisionReason`) and the call left to the rules: no such
+  output is read or tested anywhere in this repository, its support
+  across the Claude Code versions the runner sandboxes is not known,
+  and a call the rules then refuse may not carry the text.
+- Refusing these commands whatever the grant says: an operator who
+  allows `python3 *` or `uuidgen` would lose a call that runs today.
+- Matching the grant's rules as Claude Code matches them: the hook would
+  copy the harness's matcher and its wrapper and assignment handling; the
+  program-name check is simpler and errs toward leaving the call alone.
+- Passing the granted programs to the hook (`--granted <name>` each) and
+  leaving a line with any granted word to the rules: tried in the
+  first two versions, it put the grant on the hook's command line,
+  where a missing value or a long grant refused every call.
+- Matching `python3 -c`, `node -e` and `/dev/urandom` as well, by their
+  code operand and their reader's own words: tried in the first two
+  versions, it refused allowed calls, and each fix added more parsing to
+  a hook every call goes through.
+- The other harnesses: opencode has no hook from the runner (its `bash`
+  catch-all is `deny`), Codex and agy run commands in their own sandbox
+  with no per-command allowlist, so they get no hint.
+
+Not covered: allow rules that the agents' user settings or managed
+settings add (`--setting-sources user`). The runner does not pass them to
+the hook, so a UUID command allowed only there is now refused with the
+hint. A Read tool call on the uuid file has no command and gets no hint.
+
 ## The command allowlists are not a boundary until agents run as their own user
 
 **Id:** 2bdc5809-b08b-4fa2-97bc-004d37c4cddb
@@ -826,7 +1000,7 @@ inside it is reachable; every other placement hides the whole workspaces
 root, so this home — its login link and its session state — is hidden from
 them, exactly as the scratch is. Where there is no scratch to carry it (no
 workspaces root to carve), the home stays in the runner's directory, where
-the sandbox hides it. `maity runner check` verifies from the local
+the sandbox hides it. `maity-runner check` verifies from the local
 configuration the parts it can see before a placement starts — that Codex is
 given a scratch and that the workspaces root is not inside the state
 directory — but it does not confirm that the scratch is created when a
@@ -1222,7 +1396,7 @@ Codex agent opens no pull request. With its sandbox off (`require_sandbox` unset
 refused for the sandbox alone), a grant with any of `allow`,
 `pull_requests` or `lead` refuses the start (`harness_refused`), as every
 such grant did before.
-`maity runner check` warns about each part for every such repository
+`maity-runner check` warns about each part for every such repository
 when `[harness.codex]` is configured, and the runner logs them at each
 Codex start. Codex is still advertised with `confinement: "sandbox"`,
 and its network list (`network`) still applies inside the sandbox.
@@ -1382,7 +1556,7 @@ The runner advertises `sandbox: off` for agy on every host, so an agy
 placement runs as `sandbox_unavailable` and `require_sandbox = true`
 refuses it. The session settings still switch agy's terminal sandbox on
 (`enableTerminalSandbox`): what the runner reports does not change what
-agy does. `maity runner check` tries, as the agents' user, whether the
+agy does. `maity-runner check` tries, as the agents' user, whether the
 namespaces agy's sandbox needs start (`unshare --user --map-root-user
 --mount --pid --fork --net true`, on Linux, on an ssh host there) and
 prints the result as a diagnostic, "agy's sandbox start not verified";
@@ -1609,7 +1783,7 @@ An exact `allow` entry `a b` (no `*`) becomes the allow rule
 `command(regex:a b [[:ascii:][:^ascii:]]*)`; an entry
 ending in ` *` stays a plain prefix, and one with another `*` is left
 out, both as before. An exact entry is left out for agy, named by
-`maity runner check`, and runs in agy's sandbox like an unlisted
+`maity-runner check`, and runs in agy's sandbox like an unlisted
 command when a word holds a character outside letters, digits and
 `_ / = : @ % , -`, or when another entry may allow a longer command
 that starts with it. One covered by a ` *` entry gets no rules.
@@ -1654,7 +1828,7 @@ refuses, and the walker accepts `*syntax.SglQuoted` (with or without
 whose text is then empty, before `shared.coversCommand` hands the words
 to `MatchesConfigAny`. `MatchesConfigAnyRaw`, the only matcher that sees
 the raw line, runs only on the whole-line path. The same trim makes
-`a ' b'` count as `a b`. `maity runner check` names the limit once per
+`a ' b'` count as `a b`. `maity-runner check` names the limit once per
 repository with exact entries for agy, and docs/runners.md says it to
 the owner.
 
@@ -1696,7 +1870,7 @@ the owner.
 **Revisit when:** an agy release changes how it reads the invoked command from a line, gives `command(...)` rules a way to match a whole line or an exact form, or forbids a leading assignment or wrapper on an allowed command; a sound way to keep a prefix grant, or to tighten the `command(maity)` grant, for agy is found; tsk-zjv2xyhyggnm confines `maity` at the OS level; or a signed-in agy session is allowed and shows a granted command matching differently
 
 Neither an exact `allow` entry `a b` (no `*`) nor a ` *` prefix entry `a b *`
-is given to agy as a rule: each is left out, named by `maity runner check`,
+is given to agy as a rule: each is left out, named by `maity-runner check`,
 and runs in agy's sandbox like every unlisted command. An entry with another
 `*` (`a *.py`, `npm run test:*`) is left out without a word, as before, since
 a rule word is matched on its own. So agy now gets no `command(...)` allow
@@ -1755,7 +1929,7 @@ settings. The owner has now accepted that residual risk and re-offered
 antigravity (req-9spwe33neh1z, 2026-11-16; see "Antigravity is re-offered
 with its residual command(maity) risk accepted" below): `antigravity` is no
 longer in `config.NOT_OFFERED_YET`, so a configuration naming
-`[harness.antigravity]` is accepted by `maity runner check` and `serve`.
+`[harness.antigravity]` is accepted by `maity-runner check` and `serve`.
 OS-level confinement of `maity` (the follow-up card tsk-zjv2xyhyggnm) is being
 added incrementally and continues while agy runs. Stated plainly in
 docs/runners.md, with no example.
@@ -1891,7 +2065,7 @@ would call a zombie alive and stall).
 `antigravity` is dropped from `config.NOT_OFFERED_YET` (empty now, `()`,
 after opencode was offered too),
 so a `runner.toml` naming `[harness.antigravity]` is accepted by
-`maity runner check` and `serve` instead of refused. agy is offered again.
+`maity-runner check` and `serve` instead of refused. agy is offered again.
 
 Re-offering does **not** widen agy's grants: agy still gets only
 `command(maity)` plus the `read_url` hosts (and, since 2026-11-23, a
@@ -1925,7 +2099,7 @@ than block every antigravity placement until that work lands.
 
 `opencode` is dropped from `config.NOT_OFFERED_YET`, which is now empty
 (`()`), so a `runner.toml` naming `[harness.opencode]` is accepted by
-`maity runner check` and `serve` instead of refused as "not offered yet".
+`maity-runner check` and `serve` instead of refused as "not offered yet".
 opencode is offered running Grok.
 
 opencode has no OS sandbox the runner switches on (`sandbox: off`), so the
@@ -1936,7 +2110,7 @@ read, write or reach. The mitigation is operational, not in the settings: run
 opencode's agents as a **separate OS user**, isolated from the runner and from
 the other harnesses, so the blast radius is that user's own files. This is
 stated plainly in docs/runners.md and the CLI README, without any bypass
-detail. `maity runner check` also surfaces the residual risk, on both
+detail. `maity-runner check` also surfaces the residual risk, on both
 backends: the local one through `_check_harness`, each ssh host through
 `_check_host`. It keeps the `ok harness opencode` line and adds a
 `harness opencode: no OS sandbox` one whenever the opencode check reaches it
@@ -2017,7 +2191,7 @@ placement crash-looped. The TUI now reads the model from the placement's own
 `opencode.json` (`OPENCODE_CONFIG`, with the project's configuration switched
 off, so nothing in the repository overrides it); the check above still runs
 first for both modes, so a missing or unknown model refuses the start as
-before. `maity runner check` reads `opencode --help` and `opencode run --help`
+before. `maity-runner check` reads `opencode --help` and `opencode run --help`
 for the flags each configured mode's start passes
 (`capabilities.OPENCODE_FLAGS`) and reports a missing one as an error, so the
 next such change in opencode shows before a start. Rejected: keep `--model`
@@ -2123,7 +2297,7 @@ applied to the other runner patterns in tsk-3jzeck5m208a.
 **Source:** card tsk-0tje3vzzedtx (the tester's finding on Python 3.15.2, confirmed on 3.14) and the lead's go on the plan, 2026-11-21
 **Revisit when:** a listing that guards a deny is added to the runner, or pathlib's or `os.stat`'s error handling changes again
 
-`supervisor.other_credentials` and `other_scratches` decide on their
+`private.other_credentials` and `other_scratches` decide on their
 direct side with `asuser.present` (`os.stat`/`os.lstat`), and so does
 `AsUser.exists` on the runner's own side. Only ENOENT, ENOTDIR and
 ELOOP count as nothing there; every other error raises, which refuses
@@ -2180,11 +2354,11 @@ links.
 **See:** https://github.com/oliver-zehentleitner/maity — 22a7d470-4458-493b-8df6-08176d4abb13 — as of 2026-10-22
 **Revisit when:** the dashboard's pairing panel generates keys `check` does not know
 
-`maity runner` reads a TOML file (`~/.config/maity-runner/runner.toml`,
+`maity-runner` reads a TOML file (`~/.config/maity-runner/runner.toml`,
 `--config` or `MAITY_RUNNER_CONFIG`) with the standard library's
 `tomllib`. Only `hub.url`, `limits.projects`, `limits.repositories` and
 one `[harness.<id>]` are required. Every other key has a default, and
-`maity runner check --explain` prints them all. Unknown keys are refused
+`maity-runner check --explain` prints them all. Unknown keys are refused
 with their full dotted name. The whole CLI, agent commands included,
 needs Python 3.11 or newer.
 
@@ -2358,8 +2532,8 @@ only one of them.
 **Source:** runner design v2 §7.5 and §10.1; implementation of runner slice R6b, 2026-10-22
 **Revisit when:** the runner gains a local control channel the service listens on, or the hub reports revocation to runners directly
 
-`maity runner stop-all` takes the service's lock first and refuses
-while `serve` holds it. `maity runner gc --revoked` asks whether a
+`maity-runner stop-all` takes the service's lock first and refuses
+while `serve` holds it. `maity-runner gc --revoked` asks whether a
 workspace's credential is revoked by running that clone's own `maity`
 (`python -I -m maity api GET /me` with the clone's state directory). It
 asks the hub which placements are active and keeps every clone one of
@@ -2615,7 +2789,7 @@ one version, not a contract.
 **Revisit when:** a later Claude Code version changes how it matches commands for the sandbox, which calls for a re-check before another bump; the runner's hook stops holding a placed session to one plain `maity` call; the re-check of 996b6f48 decides on `capabilities.CHECKED`
 
 `capabilities.CHECKED` for `claude-code` is raised from 2.1.318 to 2.1.325,
-so `maity runner check` no longer warns that the installed harness is a
+so `maity-runner check` no longer warns that the installed harness is a
 version whose sandbox behaviour was not checked. What holds for a call
 with something in front of `maity` is the runner's hook (63492c65): it
 refuses such a line before it runs, but for assignments to the allowed
@@ -2693,7 +2867,7 @@ and with Bash allowed behind the runner's hook and sandbox (1b), and the
 prefixed lines probed live from the private list (`--extra-lines`). All
 50 steps passed on positive evidence and were testable; only the two
 plain-call controls ran outside the sandbox, as they should. On the same
-host `maity runner check` reported the seccomp step for blocking Unix
+host `maity-runner check` reported the seccomp step for blocking Unix
 sockets as supported (machine x64, kernel seccomp filtering present), its
 headless probe as applying Unix socket blocking, the OS sandbox (bwrap,
 socat) and a user namespace inside bubblewrap as there, and the expected
@@ -2721,7 +2895,7 @@ sandbox for 1a and 1b, and the Unix sockets the private lines would use
 (point 5). In the second run all 50 of those steps passed, its two FAIL
 lines came from a file that was not the probe's, and the binary was the
 one whose hash matched the build that was read. Point 3 checks a
-settings path, and `maity runner check` already refuses a start where
+settings path, and `maity-runner check` already refuses a start where
 those settings switch the hook off.
 
 **Rejected alternatives:**
@@ -3006,7 +3180,7 @@ that prefixed lines were probed live.
 Pending the owner's decision. A runner whose owner set `update = "daily"`
 for Claude Code takes each new release, while `capabilities.CHECKED` moves
 only when someone with a signed-in Claude Code runs the probe and a pull
-request raises it (92a0cb54). Between the two, `maity runner check` and
+request raises it (92a0cb54). Between the two, `maity-runner check` and
 the runner's log warn that the installed version was not checked. Two
 ways to close that gap are proposed, neither built:
 
@@ -3018,7 +3192,7 @@ ways to close that gap are proposed, neither built:
 - **(b) The runner's managed update follows the checked version.** It
   installs a version only up to the one in `CHECKED`, or keeps the
   previous version for a rollback. The runner already keeps the previous
-  version beside the new one for `maity runner tools rollback` (4c984f97);
+  version beside the new one for `maity-runner tools rollback` (4c984f97);
   what is not built is the cap.
 
 **Reason:** the probe needs a model login, so nothing in the repository
@@ -3043,7 +3217,7 @@ versions daily without a check.
 The runner's configuration chooses, per runner, which Claude Code version
 its managed update takes: `track = "checked"` under `[harness.claude-code]`,
 the default, installs at most `capabilities.CHECKED`; `track = "newest"`
-takes every new release, as before. With `newest`, `maity runner check`
+takes every new release, as before. With `newest`, `maity-runner check`
 and the runner's log name a version above `CHECKED` as a note, since the
 operator chose it; with `checked`, such a version stays a warning. An
 older or unknown version is a warning under both. `CHECKED` keeps rising
@@ -3083,11 +3257,11 @@ working under both values. What this implementation chose within that
   runner would take, `latest` or the held version, which stays local to
   the runner; its fields and the hub's handling did not change (the
   lead's ruling, in this pull request). A rollback and
-  `maity runner tools` work the hold out from the configuration's
+  `maity-runner tools` work the hold out from the configuration's
   `track` at that moment, not from the last check's `held`, so right
   after a switch of `track` a rollback is not measured against the
   vendor's newest, and a switch to `newest` no longer shows a hold. The
-  held version is shown only on the runner (`maity runner tools`, the
+  held version is shown only on the runner (`maity-runner tools`, the
   log). Rejected: clearing `skipped` on a capped check, which would let
   the update take the left version again on its own, against §15.16
   "Rollback"; reporting the held version as `latest`, which would have changed what
@@ -3115,7 +3289,7 @@ working under both values. What this implementation chose within that
 
 **Reason:** the runner took each new Claude Code daily, while `CHECKED`
 moves only when someone with a signed-in Claude Code runs the probe. So
-`maity runner check` warned on every runner whose update ran ahead of
+`maity-runner check` warned on every runner whose update ran ahead of
 it. A cap removes the gap where stability matters. The choice keeps the
 newest available to an operator who wants it, and that operator's
 choice is not reported as a fault.
@@ -3792,7 +3966,7 @@ to a row (the one under `running` is named as the limit, not fixed):
 The harness gets a runner's adapter context: the adapter files outside
 the workspace under `maity-local/.adapters`, no `MAITY_PLACEMENT`, the
 hub's and the repository's hosts, the paths a runner denies, and the
-sandbox `maity runner check` reports: Claude Code's strict sandbox on
+sandbox `maity-runner check` reports: Claude Code's strict sandbox on
 Linux with `bwrap` and `socat`, else off and said so; Codex only with its
 sandbox, refused without; opencode the allowlist alone.
 
@@ -3919,7 +4093,7 @@ message says are no boundary.
 - The handle verbatim as a directory name: valid handles such as `con`,
   `nul` or `com1` are device names Windows refuses as directory names.
 - Ignoring `--allow` for `codex`: the person would believe a restriction
-  applied that nothing enforces (a runner, §15.3, leaves a grant's list out for Codex and names it in `maity runner check`, 79837674).
+  applied that nothing enforces (a runner, §15.3, leaves a grant's list out for Codex and names it in `maity-runner check`, 79837674).
 - "The hub needs no change", leaving supervised sessions out as before:
   a local mode stopped by Ctrl-C, a closed console or a crash would hold
   a session that never counts as not listening, and the lead would not
@@ -4395,7 +4569,7 @@ non-directory in that place, and anything else, is left.
 **Type:** decision
 **Status:** active
 **Evidence:** inferred
-**Source:** card tsk-t21af5gdhsnz and its analysis note, 2026-12-07 (two placed clones on agents03 refused `maity report` over a leftover `.git/gc.pid`, one also over an empty `.git/HEAD.lock` that blocked the session's own commit and checkout; the agent's session denies `rm`, so a person removed them on the host each time); the lead's decision on that card, 2026-12-07. That a killed background `git gc --auto` leaves them is inferred from the files and their times, not reproduced
+**Source:** card tsk-t21af5gdhsnz and its analysis note, 2026-12-07 (two placed clones on agents03 refused `maity report` over a leftover `.git/gc.pid`, one also over an empty `.git/HEAD.lock` that blocked the session's own commit and checkout; the agent's session denies `rm`, so a person removed them on the host each time); the lead's decision on that card, 2026-12-07. That a killed background `git gc --auto` leaves them is inferred from the files and their times, not reproduced. The pinned descriptor and the rename aside: card tsk-r5gcf0bfn7ye, its analysis note and the lead's decision, 2026-12-13 (the two-reads test failed 2 of 2 runs on ext4 and passed on tmpfs); the first review round of #2655 and the lead's decisions on it, 2026-12-13 (the pin as the only judgement, the private directory, O_PATH required, the link-count checks, the same-uid boundary); the second review round and the lead's decision on it, 2026-12-13 (no rmdir of a private directory that was not opened and checked; the rmdir boundary)
 **See:** runner.md#a-placements-leftover-subagent-worktree-is-removed-not-tolerated-and-only-when-it-is-the-clones-own — a01035af-a4c1-4ab7-83a7-91670439fa50 — as of 2026-12-07
 **Revisit when:** a harness keeps a session's background processes alive past its commands, the runner starts running git in an existing clone, another leftover name is seen, or loose objects in placed clones approach the clone check's entry limit
 
@@ -4410,9 +4584,33 @@ own and before a session is spawned, the runner removes only
 with content, a link or any other name. The way to `.git` is opened from
 the configured workspaces root, one directory at a time through its
 parent's descriptor without following a link; when that fails the cleanup
-is skipped, never retried on a plain path. Each entry is read with lstat,
-read again just before it is unlinked through `.git`'s descriptor, and
-kept when device, inode, type, size or mtime changed. The answer comes
+is skipped, never retried on a plain path. The guard never removes an
+entry it did not judge (tsk-r5gcf0bfn7ye). lstat is only a pre-filter for
+a missing entry; the judgement is fstat of a descriptor opened with
+O_PATH|O_NOFOLLOW, which pins the inode, reads nothing and opens no FIFO
+or device for data. A lock with content, a link, a non-regular file or an
+entry with more than one link is kept. The entry is then renamed into a
+private directory `<name>.maity-aside-<16 hex>` made in `.git` with mkdir
+(0700, which fails when the name exists), opened with
+O_DIRECTORY|O_NOFOLLOW and checked to be an empty directory of this user;
+the check by fstat, the unlink and the put-back all go through that
+directory's descriptor, and the directory is removed at the end. An entry
+that is not the pinned inode, or no longer allowed, is put back with
+link, which never replaces a lock a git has made meanwhile (`changed`).
+When it cannot be put back, the directory stays with the entry in it
+(`moved_aside`, also reported at every later start while it exists, and
+the clone check refuses the clone until a person removes it). When the
+pinned descriptor still counts a link after the unlink, the answer says
+`swapped`. When a step of this protection is unavailable or fails, the
+entry is kept; a private directory that could not be opened and checked
+is never removed, its name is left and reported as `moved_aside`. The
+teardown removes a checked private directory by name with rmdir, which
+removes only an empty directory: a writer who can rename entries in `.git`
+can at most have an empty directory of its own removed; without O_PATH (macOS, BSD) the cleanup is skipped and the
+leftovers stay, as before the cleanup existed. A writer with the guard's
+own rights in `.git` (the agents' user) can still interfere inside the
+private directory; it could change `.git` directly anyway, and the step
+runs when the runner has no session for this placement. The answer comes
 back as fixed codes, and the runner logs only an allowed path, ints and
 those codes; a failure of the step never fails the start. A git process on
 the host outside maity is not detected. The clone check is unchanged and
@@ -4428,8 +4626,43 @@ these files, and the decision needs neither git nor a pid. Removing by
 name, type and size alone keeps the step narrow, in the shape of the
 worktree prune. The answer can come from the agents' side (another OS
 user, an ssh host), which is why it is reduced to codes before logging.
+The first version read each entry twice by name and compared device,
+inode, type, size and mtime. On ext4 that missed a lock unlinked and
+recreated between the reads: nothing held the old inode, so the new file
+got its number again, its size was 0 and its mtime fell in the same coarse
+clock tick, and the guard unlinked the new file (the test failed most runs
+on ext4 and passed on tmpfs, which never reuses inode numbers). An unlink
+by name also removes whatever is at the name at that moment. A held
+descriptor stops the reuse on every file system, so the judgement is made
+on it and nowhere else; the rename into a directory that mkdir has just
+made can replace nothing, and working relative to that directory's
+descriptor keeps other users' writes in `.git` out of the check and the
+unlink. A live git whose lock is swapped
+in just before the rename finds it gone for that moment: its commit then
+fails with ENOENT and changes nothing, and its lock is never unlinked.
 
 **Rejected alternatives:**
+- Comparing `st_ctime_ns` or the birth time as well (for the two-reads
+  check, tsk-r5gcf0bfn7ye): both come from the same coarse clock, so a swap
+  within one tick still matches; Python 3.11 to 3.13 cannot read the birth
+  time on Linux at all (no statx); and the window between the last read and
+  an unlink by name stays open.
+- Comparing the inode generation (`FS_IOC_GETVERSION`): only some file
+  systems answer it, and it leaves the same window before the unlink.
+- A held descriptor alone, then unlink by name: a swap after the last check
+  is still unlinked; `st_nlink` on the descriptor shows it only afterwards.
+- Putting an entry back with rename: rename replaces a lock a git has made
+  meanwhile; link fails instead, and then both files stay.
+- A private name `<name>.maity-<16 hex>` beside the lock (the first
+  version): rename onto it would replace a file already there, and the
+  check, the unlink and the put-back each looked the name up again.
+- `renameat2` with RENAME_NOREPLACE: not in Python's `os`, and through
+  ctypes it needs a syscall number per architecture; it would not cover
+  the unlink either.
+- A read-only, non-blocking open where O_PATH is missing: that is a data
+  open on a FIFO or a device before its type is known. Such hosts keep
+  their leftovers instead; a metadata-only open on macOS (O_EVTONLY) is
+  left to a follow-up card.
 - Checking whether gc.pid's process is still alive: the pid is from the
   sandbox's pid namespace (seen as `12`), so on the host it names some
   other process.
@@ -4439,6 +4672,61 @@ user, an ssh host), which is why it is reduced to codes before logging.
   exception for the unlink; kept for later, if this is not enough.
 - `gc.autoDetach=false` instead of `gc.auto=0`: a foreground gc can still
   be killed when the command ends, and makes some commits slow.
+
+## Placed sessions also run with `maintenance.auto=false`; the sandbox is not what keeps git's leftovers in `.git`
+
+**Id:** d41a9c58-f281-426a-8aac-e228fa9b4add
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-yf58mbvppvd8, 2026-12-14 (the two leftovers of 2026-12-04 again, asking for a sandbox that lets git remove its own files or `gc.auto=0`); a `GIT_TRACE` of `git commit` with git 2.47.3, 2026-12-14 (with `gc.auto=0` alone a commit still ran `git maintenance run --auto --quiet --detach`; with `maintenance.auto=false` beside it, nothing, also when the repository's own configuration set `maintenance.auto=true`, 2026-12-15); git 2.47's `git help maintenance` (`maintenance.auto`, `maintenance.autoDetach`, `maintenance.strategy`, `maintenance.<task>.enabled`, `start`, `register`, the scheduler sections) and `git help config` (`GIT_CONFIG_COUNT` overrides configuration files, `git -c` overrides it), read 2026-12-15; the round-1 review of #2713, 2026-12-15 (the scope and the scheduled-run wording); a sandboxed headless run of Claude Code 2.1.346 on Linux with the runner's `denyWrite` and `denyRead` for `.git`, 2026-12-14 (a sandboxed command unlinked `.git/HEAD.lock`, `gc.pid` and `gc.log`, was refused writes to `.git/config` and `.git/hooks/` with EROFS, did not see `.git/maity/credential`, and `git commit` worked; `rm` and `touch` of `.git/...` were refused by Claude Code's permission check, not by the sandbox). That a killed maintenance run leaves a file behind is inferred, not reproduced.
+**See:** runner.md#what-a-killed-git-leaves-in-git-is-removed-at-placement-start-and-placed-sessions-run-no-background-gc — e65dc7c0-4e22-4fbc-b032-7e0fad11c8f6 — as of 2026-12-14
+**Revisit when:** a placed session is seen with a git leftover despite both settings, git changes what starts automatic maintenance, or an in-session way for the agent to remove a leftover is wanted
+
+Every placed session's git gets `maintenance.auto=false` beside
+`gc.auto=0`, in the same environment (`SESSION_GIT_CONFIG`). The setting
+reaches every git process started with the session's environment, in
+whatever repository it runs: the placed clone and any other repository a
+session's git command works in. As an environment value it overrides the
+same key in that repository's own or the user's configuration files; only
+a `git -c` on the command line overrides it. What it turns off is the
+automatic run, `git maintenance run --auto`, which git starts after a
+command that wrote to the repository (a commit or a merge). It does not
+touch a scheduled run: `git maintenance start` sets up a cron job,
+systemd timer or launchd agent of the user that runs `git maintenance run
+--schedule=<frequency>` outside any session, on each repository listed in
+`maintenance.repo` in the user's global configuration; the session's
+environment never reaches such a run. A runner's clone is in that list
+only when someone registered it. The runner's Claude Code sandbox settings
+stay as they were: their write denies in `.git` are the protected paths
+and `.git/maity`, nothing wider and nothing narrower.
+
+**Reason:** git 2.29 and later run the automatic gc through
+`git maintenance run --auto` after a commit or merge, and `gc.auto=0`
+only makes the gc task find nothing to do: the maintenance process is
+still started after every commit, from git 2.47 detached by default
+(`maintenance.autoDetach`, falling back to `gc.autoDetach`). An automatic
+run considers the tasks with `maintenance.<task>.enabled` set to true (by
+default only gc), each under its own threshold, so a task the user's
+configuration enables runs there too. `maintenance.strategy` does not
+change an automatic run: it only selects the tasks of a scheduled one.
+That is the same kind of process the earlier fix stopped, so it is
+stopped the same way. Scheduled runs are left alone: they are the user's
+own setup, outside the session, and do not end with it. The card asked
+for a sandbox that lets git remove the files it creates in `.git`; the
+probe showed the sandbox already does, and what kept the agent from
+removing a leftover is that no command the runner allows removes a file
+and Claude Code's own permission check refuses `rm` there. So nothing in
+the sandbox is widened.
+
+**Rejected alternatives:**
+- A sandbox exception or allow rule for removing lock files: the sandbox
+  needs none, and a command for the agent stays the open third step of the
+  earlier card's decision, kept for later (see the entry above).
+- `maintenance.autoDetach=false`: a foreground maintenance run can still be
+  killed with the command, and it makes commits slow, as with
+  `gc.autoDetach` in the entry above.
+- `gc.auto=0` alone, as before: leaves the maintenance process running.
 
 ## maity takes the clone's `.git` only as the directory the runner recorded
 
@@ -4616,7 +4904,7 @@ wrote neither line; the same run with `{}` wrote both.
 Codex and opencode are not changed: their configuration references list no
 attribution setting (not tried with the binaries).
 
-## `maity runner install` sets up the system service; an incomplete configuration is enabled, not started
+## `maity-runner install` sets up the system service; an incomplete configuration is enabled, not started
 
 **Id:** 84732ea1-d314-465d-939c-fd274b2f8b0d
 **Type:** decision
@@ -4625,7 +4913,7 @@ attribution setting (not tried with the binaries).
 **Source:** card tsk-sxpjwek61bhv (the maintainer agreed the scope on 2026-11-10: a system service only, the shipped unit's manual steps done by one command, `uninstall` keeping state unless `--purge`); the team lead narrowed it on 2026-11-10 to fixed paths, refusing instead of repairing, a root-owned creation record, and no removal while agents may run; `cli/src/maity/runner/install.py`. The choices below are the implementer's within that scope, not confirmed by the maintainer.
 **Revisit when:** a per-user (`systemctl --user`) variant is wanted, the shipped unit's `ExecStart` line changes, or `install` learns to write `[limits]` and a harness itself
 
-`sudo maity runner install <pairing url> --code-file -` does the steps the
+`sudo maity-runner install <pairing url> --code-file -` does the steps the
 unit's header lists:
 1. It checks for Linux, root, systemd, tmux and runuser.
 2. It creates the `maity-runner` system user, records it in
@@ -4636,17 +4924,17 @@ unit's header lists:
 4. It writes the unit.
 5. It pairs as that user.
 6. It runs `systemctl daemon-reload` and `enable`.
-7. It runs `maity runner check`.
+7. It runs `maity-runner check`.
 
 A second run is safe. It creates only what is missing, pairs only an
 unpaired runner, and keeps a file that differs unless `--force`.
 `uninstall` stops and disables the service, ends its agents and removes the
 unit. `--purge` also removes state, workspaces, the configuration and the
 account install made. The paths are fixed; other paths are the manual steps
-of `maity runner unit`.
+of `maity-runner unit`.
 
-1. **`ExecStart` names the interpreter of the `maity` that runs `install`**
-   (`<python> -I -m maity runner serve …`), the way the agents' side already
+1. **`ExecStart` names the interpreter of the `maity-runner` that runs `install`**
+   (`<python> -I -m maity_runner serve …`), the way the agents' side already
    starts it. Every word is quoted for systemd: `%` and `$` are doubled, and
    control characters are refused.
    - Rejected: keeping `/usr/local/bin/maity`. A pipx install lives
@@ -4701,7 +4989,7 @@ of `maity runner unit`.
    - `install` and `uninstall` take no `--config`; they use
      `/etc/maity-runner/runner.toml`, the unit under
      `/etc/systemd/system` and `/var/lib/maity-runner`. Other paths are the
-     manual steps of `maity runner unit`.
+     manual steps of `maity-runner unit`.
    - Every directory on the way to a file root writes or removes is opened
      from `/` one component at a time with `O_NOFOLLOW`, and each must be a
      directory of root's that group and others cannot write. Files are made
@@ -4759,7 +5047,7 @@ run without root or systemd.
 **Status:** active
 **Evidence:** inferred
 **Source:** card tsk-2k0jcaxfd0ja, point 9 ("should find `/etc/maity-runner/runner.toml` or say to pass it"; on a fresh Debian host `maity runner tools` without `--config` failed on the service layout); `cli/src/maity/runner/config.py` (`_missing`). The choice between the two is the implementer's.
-**Revisit when:** `maity runner` learns which configuration a running service uses (for example from the unit), or a user-level service layout exists
+**Revisit when:** `maity-runner` learns which configuration a running service uses (for example from the unit), or a user-level service layout exists
 
 When `~/.config/maity-runner/runner.toml` is missing, no `--config` and no
 `MAITY_RUNNER_CONFIG` was given, and `/etc/maity-runner/runner.toml` exists,
@@ -5548,8 +5836,8 @@ spelling nobody listed (`${X@P}`, `$'…'`) falls outside it.
 Four rules hold a sandboxed Claude Code session to the hook of 63492c65:
 
 - **Settings that switch hooks off refuse the start.** Before every
-  sandboxed Claude Code start (supervisor `_refusal`) and in `maity
-  runner check`, the runner reads the managed settings (Linux
+  sandboxed Claude Code start (supervisor `_refusal`) and in
+  `maity-runner check`, the runner reads the managed settings (Linux
   `/etc/claude-code/managed-settings.json` and each `*.json` in
   `managed-settings.d/` beside it, macOS under `/Library/Application
   Support/ClaudeCode/`; on an ssh host the Linux paths, read there) and
@@ -5594,7 +5882,7 @@ configured `agent_path` is the one `check` reported.
 - Starting unsandboxed when hooks are switched off: the session would
   run with the exclusion for `maity` and no hook, or without its sandbox
   where the operator installed one.
-- Checking the settings only in `maity runner check`: managed settings
+- Checking the settings only in `maity-runner check`: managed settings
   change without the runner; they are read at every start.
 - Making `require_sandbox = true` the default: a host without
   bubblewrap, where Claude Code has never run sandboxed, would stop
@@ -5664,7 +5952,7 @@ the CLI tests (a pull request that changes only `tools/` does not run them; ever
 does). Until #2396, Git for Windows' bash in the C locale refused there a non-ASCII
 branch maity printed (exit 2, failing closed; #2364's Windows CI run), and the test skipped that
 case and checked a copy of the old pattern; both are gone (tsk-mee02aedta3t). An `allow` entry naming gh is not applied:
-`maity runner check` warns about it and names `pull_requests`, and the
+`maity-runner check` warns about it and names `pull_requests`, and the
 runner still starts. Codex gets neither `allow` nor `pull_requests`
 (79837674-493a-43dd-8670-e8b163309bca): it cannot honour a command
 allowlist, and its `maity` runs inside its sandbox, while `maity gh` is
@@ -5682,12 +5970,12 @@ the repository. A glob rule cannot.
   denied (this PR's first version): `-dR other/repo` bundles the flag past
   every glob, `gh pr view <URL>` names another repository, and `-F` reads
   any file the agent names, so a rule never pins anything (review of #1663).
-- For `pr view`, requiring a newer gh in `maity runner check` instead of
+- For `pr view`, requiring a newer gh in `maity-runner check` instead of
   naming the fields: runners use their distribution's gh, and the next
   field the forge retires would break the text view again (#1663's E2E).
 - Granting all of `gh`, or api.github.com: `gh api` and any tool could
   then act on every repository the account reaches. The sandbox network
-  gets no api.github.com, and `maity runner check` warns when a grant
+  gets no api.github.com, and `maity-runner check` warns when a grant
   adds it.
 - Hiding gh's configuration from the sandbox (denyRead): `git push` in
   the sandbox authenticates through `gh auth git-credential`, which reads
@@ -5784,11 +6072,151 @@ device or inode;
 `maity gh` reads the record and compares the walk through that
 descriptor.
 
+## Which forge a repository is on is the runner's own `[forges]` list; only GitLab's records carry a first line
+
+**Id:** ad67c871-730e-4cb8-bdfb-ab4af39b9d3f
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-hbe2rrx3h2ja (card 2 of the GitLab design proposal, PR #2717, gap 3 and section 6), the design as both reviewers approved it at e7069d9e and the lead's note on the card (nte-1v1rphh23g70: card 2 runner-local only, GitHub records byte for byte, the hub comparison moved to card 2b), and the owner's decision on the card (card update 314820: one command prefix per forge, so the deny list covers gh and glab together), 2026-12-15
+**Revisit when:** the hub's kind is to decide more than a warning, a forge other than GitHub and GitLab gets commands on the agent side, or a record has to carry more than the kind
+**See:** runner.md#placed-agents-open-and-read-their-pull-requests-through-maity-gh-pinned-to-the-clones-repository — 9f43804d-cfdc-4496-b07b-b01e65fc6410 — as of 2026-12-14
+**See:** runner.md#serve-warns-when-the-hubs-forge-kind-differs-from-forges-and-only-warns — 64d836f4-71e8-4fcc-b0f6-df2afb8688d7 — as of 2026-12-15
+
+The runner decides which forge a repository's host is from its own
+configuration: `gitlab.com` is GitLab built in, and the operator lists
+other GitLab hosts under `[forges]` (`config.forge_of`). The supervisor
+puts that kind into the placement's context. For GitLab the runner writes
+a first line `gitlab` into the `pull_requests` and `push` records, three
+lines then; GitHub's records stay byte for byte as before, two lines, and
+`gh_lead` stays `lead` on every forge, since every lead command reads
+`pull_requests` first. maity reads two lines as GitHub's, three lines
+whose first is exactly `gitlab` as GitLab's (`ghpr.record_kind`), and
+refuses every other record, a first line `github` included. `maity gh`
+and `maity git push` refuse a GitLab record in words. `glab` is denied in
+Claude Code's, opencode's and agy's rules beside `gh`, whatever the
+repository's forge, a `glab` entry in a grant's `allow` is set aside as a
+`gh` entry is, and `.config/glab-cli` is among the home paths every
+sandbox hides (`private.HOME_SECRETS`). `check` only compares on the
+runner: a host GitLab by its name but not in `[forges]`, and a glab login
+in the agents' home. The upgrade order is in `docs/runners.md`, "GitLab
+repositories".
+
+**Reason:** what the kind decides later is where a forge credential goes
+and which API maity speaks to; neither may follow a word a member or a
+project admin typed. The operator's list on the runner is the trust model
+the hub uses for its own reads (its read list `MAITY_FORGE_HOSTS`). Every
+maity in use refuses a `pull_requests` or `push` record that is not two
+lines and a `gh_lead` that is not exactly `lead`, so leaving GitHub's
+records alone changes nothing there, and an older maity fails closed on a
+GitLab record instead of starting gh against a GitLab host. On GitLab the
+API is on the host git reaches, which the sandbox allows, so a glab login
+a session can read is an API credential for repository code; one agent
+can work on repositories of both forges, so both tools are denied
+together.
+
+**Rejected alternatives:**
+- The kind the hub declares for the project: a credential would then go
+  wherever a project's settings point it. At most a cross-check: card 2b
+  (tsk-7g73s1b8zc3t) gave the placement and the hello the kind of the
+  hub's read list, and `serve` logs where it differs, never `check`,
+  which must not call the state-changing hello (64d836f4-71e8-4fcc-b0f6-df2afb8688d7).
+- Probing the host (`GET /api/v4/version`) at each start: a network call
+  per start that proves nothing about the operator's intent.
+- A kind line in all three records (`github` too), which this card's first
+  push had: every maity in use would then refuse GitHub's records after a
+  runner update.
+- Denying glab only on GitLab repositories: an agent's other repositories
+  may be on GitLab, and the login is the account's, not the repository's.
+
+## `gitlab` is the only `[forges]` kind, and the GitLab prompt names no command before `maity glab` exists
+
+**Id:** 74e08d8a-b4ad-4d09-a34c-aed0c052fbb4
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** the pull request of card tsk-hbe2rrx3h2ja, 2026-12-14 and 2026-12-15, where neither the card nor the design settled these
+**Revisit when:** another kind than `gitlab` is needed in `[forges]`, or `maity glab mr` lands (the design's card 5) and the prompt names it
+**See:** runner.md#which-forge-a-repository-is-on-is-the-runners-own-forges-list-only-gitlabs-records-carry-a-first-line — ad67c871-730e-4cb8-bdfb-ab4af39b9d3f — as of 2026-12-15
+
+A host `[forges]` does not name is GitHub's, so `gitlab` is the only
+kind an entry takes; `github.com` cannot be listed, and `gitlab.com`
+cannot be given another kind. A placement with `pull_requests = true` on
+a GitLab repository gets `GITLAB_PROMPT` in place of the `maity gh`
+prompt: it names no command, says that `maity gh` and `maity git push`
+refuse there and that neither gh nor glab runs, and that merge requests
+and pushes go through the lead.
+
+**Reason:** an unlisted host stays what `maity gh` always took it for
+(GitHub Enterprise included), and the `maity gh` prompt on a GitLab
+repository would name commands that only refuse.
+
+**Rejected alternatives:**
+- A `github` kind in `[forges]`: it would say what every unlisted host
+  already is.
+- Leaving the `maity gh` prompt on GitLab placements until card 5: it
+  tells the agent to run commands that refuse.
+
+## `serve` warns when the hub's forge kind differs from `[forges]`, and only warns
+
+**Id:** 64d836f4-71e8-4fcc-b0f6-df2afb8688d7
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-7g73s1b8zc3t (card 2b of `docs/design/gitlab-agent-side.md`, section 6 and gap 3), the go request nte-s9q86hwvkdkt and the lead's go on it (nte-jc0gnv8r21s0: one PR, `forge_kind` always present, `null` for unlisted, withheld or absent, the runner's warning log-only, `[forges]` alone decides, and the plan's three proposals taken as planned), 2026-12-15
+**Revisit when:** the hub's kind is to decide anything on the runner, the warning proves too noisy on long-running services (repeated after every reconnect), or a read-only hub endpoint lists the projects' kinds so `check` could compare
+**See:** runner.md#which-forge-a-repository-is-on-is-the-runners-own-forges-list-only-gitlabs-records-carry-a-first-line — ad67c871-730e-4cb8-bdfb-ab4af39b9d3f — as of 2026-12-15
+**See:** https://github.com/oliver-zehentleitner/maity — e668c084-ec3e-4028-8efd-a1388775f01f — as of 2026-12-15
+
+The hub names, beside each repository it hands over, the kind its read
+list `MAITY_FORGE_HOSTS` gives the host (`forge_kind`, docs/api.md §15.8).
+`config.forge_disagreement` compares it with `forge_of`: the hub's `null`
+reads as `github`, the default every unlisted host has here, so a hub
+`null` against a `[forges]` `gitlab` warns, and so does a hub `gitea` or
+`bitbucket` against the runner's `github`. A value outside the hub's
+kinds is logged as unknown and not compared: a string cut to 40
+characters before it is cleaned, anything else by its type name only.
+No key (an older hub) and no repository (withheld, none, or longer than
+2048 characters) log nothing. Every value from the hub is validated and
+bounded before it reaches the line: the project is named only by a full
+name `FULL_NAME` takes, the placement only by an id `PLACEMENT_ID`
+takes, each else by a fixed label, and the host is the runner's own
+parse of the URL (a DNS name, else a fixed text), never the hub's text. `serve` logs it on each hello,
+per project, and the supervisor at each placement start, before the
+context is built. Nothing else reads the hub's kind: the records, the
+prompt and the deny list follow `forge_of` alone. `check` does not
+compare.
+
+**Reason:** the operator should learn when the hub and the runner disagree
+on a host, the case where `maity gh` would be pointed at GitLab, or a
+GitLab credential (later cards) at a host the hub does not read as
+GitLab; but a credential must never follow a kind the hub's
+configuration names. `check` would need the hello, which ends the live
+runner session and overwrites the stored capabilities, and no read-only
+runner endpoint lists the projects' kinds. Repeating the line on every
+hello and every start is the design's wording, kept as the lead's go
+took the plan; a warning that the operator fixes once stops by itself.
+
+**Rejected alternatives:**
+- Letting the hub's kind override or refuse a start: the trust model of
+  ad67c871, where only the operator's list on the runner decides.
+- Reading the hub's `null` as "nothing to compare": a host the runner
+  sends GitLab's records for while the hub does not read it as GitLab
+  would go unnoticed.
+- Once per project and kind per service run (as `_probe_warning`
+  does): proposed as an alternative in the go request; the lead kept the
+  design's repetition.
+- Comparing in `check`: it would have to call the state-changing hello.
+- Writing the hub's text as it came, only cleaned by `textsafe.inline`:
+  the runner's log keeps every line, so a value the hub sends must not
+  decide how long a line gets or what it says beyond the kind; the first
+  review round of the card's pull request asked for the bounds.
+
 ## A placed lead merges, edits, readies and reads CI through `maity gh`, gated by a grant and the hub's role
 
 **Id:** fada2113-3767-4eb2-a26a-c21e693a4e1a
 **Type:** decision
-**Status:** active
+**Status:** needs-review
 **Evidence:** confirmed
 **Source:** the maintainer's decision on req-ynxe01x39drc (option A), 2026-11-20; card tsk-pvnj16k8d6m0 and the lead's approval of the plan with its decisions (edit lead-only, whole-line footer filter, 400-line log cut), 2026-11-20; the arbiter's go on req-mvdwmhwymgyb for the files list in docs/api.md; card tsk-bmknv06ps0c6 and the lead's approval of its plan (the edit through one REST PATCH), 2026-11-21; `cli/src/maity/ghpr.py`
 **See:** runner.md#placed-agents-open-and-read-their-pull-requests-through-maity-gh-pinned-to-the-clones-repository — 9f43804d-cfdc-4496-b07b-b01e65fc6410 — as of 2026-11-20
@@ -5874,7 +6302,7 @@ its end, and a whole log would flood the lead's context.
 - `gh pr edit` for the edit (as #2054 shipped it): its GraphQL field set
   depends on gh's version, and older ones ask for `projectCards`, which
   the forge refuses (tsk-bmknv06ps0c6).
-- A lowest gh version named by `maity runner check` instead of fixing the
+- A lowest gh version named by `maity-runner check` instead of fixing the
   edit: runners with a distribution's older gh would lose `pr edit`
   altogether, and the forge may drop more fields that a newer gh still
   asks for.
@@ -5923,9 +6351,97 @@ its end, and a whole log would flood the lead's context.
 - A grant per placement instead of per repository: the runner's grants
   are per repository. The per-member gate is the hub's role, which an
   admin changes without touching the runner.
-- A `maity runner check` warning for a lead placement whose member is
+- A `maity-runner check` warning for a lead placement whose member is
   not a manager: the check reads no member from the hub, so it cannot
   know. The role is checked at each call instead.
+
+## `maity gh` refuses an attribution line in the body of `pr create` and of an agent's own `pr edit`
+
+**Id:** d5121d92-f47b-4660-9f1c-eed3d780e268
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-y2ydmwqnjrd0 (its done condition names the attribution check `create` applies) and the lead's decision on it, 2026-12-13 (the shared check in `create` accepted: it moves the `tools/pr.sh` rule into maity); `cli/src/maity/ghpr.py` (`ATTRIBUTION`, `check_attribution`, `checked_body`)
+**See:** https://github.com/oliver-zehentleitner/maity — fa985d49-8a00-4e9a-b05a-a16d7cd1fd58 — as of 2026-12-13
+**Revisit when:** the project's rule on attribution lines in pull requests changes, or `tools/pr.sh`'s list changes
+
+`maity gh pr create` and an agent's own `maity gh pr edit` read their
+body through one function, `checked_body`: the file and size checks
+`pr create` always made, then `check_attribution`, which refuses a body
+with a line that starts (after anything but ASCII letters and digits)
+with Generated with, Generated by, Co-Authored-By: or Claude-Session:,
+or has one of the last two as a link's text. It is `tools/pr.sh`'s
+pattern, ported to Python with the same reading: lines split at `\r\n`,
+a lone `\r` and `\n`, ASCII case folding only, as pr.sh's grep in the C
+locale. The project rule is unchanged; only where it is enforced moved.
+The lead's `pr merge` and `pr edit` keep dropping their footer lines
+instead of refusing (fada2113).
+
+**Reason:** the card asked that the edit run "the attribution check that
+`create` applies", but `create` had none: the rule lived only in
+`tools/pr.sh`, which placed agents do not use. A check in maity that both
+commands share cannot drift between them, and it matches the lead's
+condition that every check `create` runs on a body runs on the edit too.
+
+**Rejected alternatives:**
+- A check in the edit alone: `create` and the edit would apply different
+  rules to the same body, against the lead's condition.
+- Leaving the rule in `tools/pr.sh` only: placed agents open their pull
+  requests through `maity gh`, never through pr.sh, so nothing would
+  check their bodies.
+- Dropping the lines as the lead's commands do: an author's own body is
+  sent as written or refused, never rewritten.
+
+## A placed agent's `pr edit` sets the body of its own pull request; anything else stays the lead's
+
+**Id:** 7c37d156-6edf-4e7f-b5cf-ffd98899202f
+**Type:** decision
+**Type:** constraint
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-y2ydmwqnjrd0 and the lead's two conditions on it (the body only; every body check of `create` on the edit too), and the lead's decision on its open points, 2026-12-13 (the Windows limit accepted for now, no follow-up card); `cli/src/maity/ghpr.py` (`lead_or_why`, `_own_edit_command`, `own_pull_request`)
+**See:** runner.md#a-placed-lead-merges-edits-readies-and-reads-ci-through-maity-gh-gated-by-a-grant-and-the-hubs-role — fada2113-3767-4eb2-a26a-c21e693a4e1a — as of 2026-12-13
+**See:** runner.md#maity-gh-refuses-an-attribution-line-in-the-body-of-pr-create-and-of-an-agents-own-pr-edit — d5121d92-f47b-4660-9f1c-eed3d780e268 — as of 2026-12-13
+**Revisit when:** maity accepts --body on Windows, or the edit gets an inline body; or agents push as separate forge accounts
+
+`maity gh pr edit` first asks whether the placement holds the lead's
+grant, with the lead commands' own checks (the runner's `gh_lead` record,
+then the hub's role `manager`). With it, the lead's edit runs as before.
+Without it, the call is the agent's own edit, not a refusal:
+`pr edit <number> --body-file <file>` and nothing else (`--title`,
+`--body`, a branch selector and gh's other options are refused before gh
+runs). maity reads the pull request on the pinned repository
+(`gh api repos/<owner>/<name>/pulls/<number>`) and patches its body only
+if its base repository and its head repository are the pinned one (owner
+and name without case) and its head branch is the clone's current
+branch. A head branch cannot change once a pull request is open, so the
+read and the PATCH name the same one. Because the runner writes the
+lead record per repository, a coder beside the lead holds it too; its
+role decides, and the refusal names why the lead's edit did not apply.
+
+**Known limitation:** the edit takes `--body-file` only, and maity
+refuses every `--body-file` on Windows (no descriptor walk), so placed
+agents on Windows cannot edit their bodies. Accepted for now by the lead,
+with no follow-up card.
+
+**Reason:** after each review round the lead had to paste a placed
+agent's new body by hand. The rejection of this in fada2113 rested on
+maity not being able to tell whose pull request it is, the forge login
+being the operator's; the head branch on the pinned repository answers
+that well enough here, as it does for `tools/pr.sh edit` (fa985d49): a
+guard that keeps an agent to its own pull request, not an access control
+against an agent that checks out another's branch.
+
+**Rejected alternatives:**
+- Refusing every edit without the lead's grant (as before): it kept the
+  lead pasting bodies by hand.
+- Letting the own edit set the title, base, labels or state too: outside
+  the card, and the lead's condition limits it to the body.
+- `--body` as well: the card and the order name `--body-file` alone;
+  why beyond that is not recorded (unknown). It is what leaves Windows
+  out (the known limitation above).
+- Deciding the form by the options given rather than by the grant: a
+  lead's body-only edit of another's pull request would then be refused.
 
 ## Under a placement maity writes a file only inside the clone, and reads its records from the runner's directory
 
@@ -6292,6 +6808,37 @@ without actual.json, would otherwise hold 0 for a session that runs, and a
 saving the count at the start alone would still miss a lost actual.json.
 The refusal's report would carry the generation before's count.
 
+## A new generation on an unknown target resets the record in full
+
+**Id:** af8eca49-d7f8-4c73-8660-7fda0762940f
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-kfya5xadmn3p, the lead's decision for option (b), 2026-12-13; follow-up of the pinning tests of card tsk-ch70sv61w8f4 (cli/tests/test_supervisor_twice.py)
+**See:** runner.md#a-placement-without-a-target-stays-on-the-host-it-was-first-given — 0448a690-171f-4f75-8f33-a896dd3f7e0a — as of 2026-12-13
+**Revisit when:** a field of `Record` must outlive a generation change at one of the two sites but not the other
+
+`Supervisor._place`, for a target the runner lacks, resets a record of an
+older generation with the same `Record.new_generation` as `_step`, then
+enters `failed`/`harness_refused`/`target_unknown`. Only `target` (the last
+known host, not the unknown name) and what both resets leave alone stay.
+
+**Reason:** the reset there was in part (counts, sessions, finding) and
+kept the rest, a watch end whose TERM was sent among it. `_step` enters a
+kept end before it checks `failed`, so the same generation stepped later
+on a known target (a runner restarted with the target added) left
+`failed` for the old generation's restart: `exited`/`hung`, resuming, its
+finding filed, a new start after 10 s, without a new generation. A full
+reset leaves it `failed` until the next generation, as a refusal should.
+The visible cost is accepted: the failed report no longer carries the old
+generation's `exit_code`, and its `since` is the refusal's own. A wait
+reason already logged, such as a tmux session collision, is logged again
+in the new generation: a new generation starts clean, its warnings
+included (the lead's decision in review, 2026-12-13).
+
+**Rejected alternatives:** keeping the part reset (option a): rejected
+because of the watch-end restart above.
+
 ## A report the hub refuses as `invalid` is sent once more without its detail, or dropped
 
 **Id:** b68a2e8b-8472-4cfe-88b1-8531d7275949
@@ -6368,7 +6915,7 @@ answer: something in the clone may still be needed.
   choice, with "remove immediately" among it.
 - The runner removes only on the hub's word (a stopped or closed
   placement it lists), never because a placement is missing from its
-  list, and under the checks of `maity runner gc` plus a process check
+  list, and under the checks of `maity-runner gc` plus a process check
   and stashes, because the service runs on while it removes. The removed
   clone's credential is revoked, so nothing carries over to a later
   start.
@@ -6438,7 +6985,7 @@ in his words are this design's (inferred).
 - **Beside, never under.** A newer version goes in beside the one in
   use and is used from the next start of a session, and only after it
   answered its version; a running session keeps what it started with.
-  The previous version stays for `maity runner tools rollback`, a local
+  The previous version stays for `maity-runner tools rollback`, a local
   command, because a rollback is the operator's call on the machine.
   An older version goes only once no running session started from it,
   and an install and a rollback hold the tool's lock across processes,
@@ -6487,7 +7034,7 @@ in his words are this design's (inferred).
   the runner's last report, since a late or missing report moves it back
   and a reissued time is settled by an old report (hcrb's review), and a
   runner's far-future value would push it (47me's review).
-- **A rollback is a state of its own.** After `maity runner tools
+- **A rollback is a state of its own.** After `maity-runner tools
   rollback`, the tool reports `rolled_back` while the version in use is
   older than `latest` (a second rollback back to `latest` reports
   `current`), and while it is, the runner does not take the version it
@@ -6567,7 +7114,7 @@ archive errors and ends as `installer_failed` like a damaged archive.
 
 The versions live in `~/.local/share/maity-runner/tools`, not in the
 state directory: the state directory is hidden from every sandboxed
-command (supervisor.private_paths), and Codex's sandbox starts the Codex
+command (private.private_paths), and Codex's sandbox starts the Codex
 binary and its bundled helpers inside the sandbox. In the agent_user
 layout `install` and `update` are refused at load for now: the agents
 run as another OS user, and the runner user's own directory is not
@@ -6913,7 +7460,7 @@ Every placed session gets `GIT_AUTHOR_NAME`, `GIT_AUTHOR_EMAIL`,
 configuration's `[git]` table (`name`, `email`, both required in it), for
 every harness and layout (`adapters.git_identity`). Without the table the
 default is the generic `Maity agent <maity-agent@invalid>`, and
-`maity runner check` warns while a harness other than `stub` is configured.
+`maity-runner check` warns while a harness other than `stub` is configured.
 `config user.name` and `config user.email` are no longer among the granted
 git subcommands. It is the session's default, not a lock: `git commit
 --author` sets another author, and a program the session runs (an allowed
@@ -7052,7 +7599,7 @@ count, and reopens the path when the file there is no longer the one it
 holds (device and inode). Bytes another writer appends count at the
 module's next write, so the log holds the limit after each of its
 writes and when it ends.
-`maity runner logs --follow` starts again at the log's beginning when it
+`maity-runner logs --follow` starts again at the log's beginning when it
 finds the log shorter than what it showed.
 
 **Reason:** the writer is the only process that sees every byte as it
@@ -7102,7 +7649,7 @@ scratch tmp with no room is the usual case: a home longer than `/home/ab` alread
 when the placement closes; after a stop it is to go on the clone's clock,
 which is not built yet (tsk-34gb7frfbsk7). Nothing
 in it counts as unsaved work, and only the operator sees its size and
-removals (`maity runner status`, `removed.jsonl`). `maity runner gc
+removals (`maity-runner status`, `removed.jsonl`). `maity-runner gc
 --scratch` removes one only when the hub's list says its placement is
 not active and the sessions it read first hold none of it; sessions it
 cannot read keep every scratch. It is the rule the service applies when
@@ -7114,7 +7661,7 @@ clone, `external_directory: deny`).
 maity reads a named file there as in the clone, which widens the
 clone-only read (the entry under See) to the path the runner recorded.
 `maity runner scratchop` works only on a placement's scratch below the
-root it is given, and `maity runner` refuses its operator commands to a
+root it is given, and `maity-runner` refuses its operator commands to a
 placed agent; an agent's
 scratch of another placement of the same OS user stays reachable until
 the operation has a runner-only entry (tsk-54492gk4xp69).
@@ -7166,7 +7713,7 @@ writes and which goes when the placement closes. Within a placement,
 
 Two hardening steps keep the scratch the placement's own:
 - **Other scratches denied.** Every other placement's scratch is listed at
-  the start (`supervisor.other_scratches`) and joins the private paths, as
+  the start (`private.other_scratches`) and joins the private paths, as
   the other clones' credentials do. Claude Code denies them (`denyRead`,
   `denyWrite`). In Codex they stay inside the hidden workspaces root, so
   `outermost` leaves them out of the profile. A listing that cannot be
@@ -7263,7 +7810,7 @@ a slot lock the runner holds and agents cannot write (tsk-w7dx3h9mn8dp).
 **Revisit when:** every move of the Claude Code version pin (`capabilities.CHECKED`): run the `check` probe, and read the supported machines and the probe's two lines from the binary again; Claude Code shows the block's state itself or fails closed without the step; it is verified whether Claude Code reloads user settings during a session; each placement runs as its own OS user
 
 **Decision.** On Linux, before every start of a sandboxed Claude Code
-placement (`Supervisor._refusal`) and in `maity runner check` (local and
+placement (`Supervisor._refusal`) and in `maity-runner check` (local and
 each ssh host), the runner reads as the agents' user the machine
 (`uname -m`; `x86_64`/`amd64` as `x64`, `aarch64`/`arm64` as `arm64`, in
 lower case) and `/proc/self/status` (`capabilities.claude_seccomp`). It
@@ -7536,7 +8083,7 @@ runner fetches it and hands it to the session read-only:
   (`skills.json`), which no session reaches, since a manifest rewritten
   beside its files would pass a check of the copy alone (the security
   leg of the review of #2056; without a record the commit is fetched
-  again and compared): every
+  again and compared, and the copy replaced when it differs, 71806341): every
   directory, the manifest and every file checked for its type through no
   link, and the same bounds as at the fetch. Of the runner's environment
   the fetch keeps only the proxy and trust-root variables, never git
@@ -7658,7 +8205,7 @@ otherwise still load a skill this launch did not hand it (the review of
 one the runner wrote from a checked copy, and it is not worth refusing the
 start for.
 
-**`maity runner check`** lists the runner's own copies with their state
+**`maity-runner check`** lists the runner's own copies with their state
 (whole and recorded, unrecorded, or changed), as a warning at worst: a
 start fetches again or goes without the skill. It fetches nothing. The
 agents'-side copies are not listed: they are checked against the same
@@ -7687,8 +8234,171 @@ again. Copies on ssh hosts are not collected: `gc` is for the local
 backend.
 
 **Not built yet:** hiding a hand-installed `~/.claude/skills/keep-the-why`
-from placed sessions; `maity runner check` only warns about one, and ops
+from placed sessions; `maity-runner check` only warns about one, and ops
 removes them on the runner hosts.
+
+## An unrecorded skill copy that differs from a fresh fetch is replaced by it, by two renames; a recorded one never is
+
+**Id:** 71806341-b1e6-40e4-81cc-fddb14002958
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-xn6m7cx4ft16 (found in tsk-p955hzehqdkk) and the lead's order for it: the pins first on the unchanged code, then the fix, an atomic replace with a crash and a Windows fallback, and the lead's question whether a running session can hold an unrecorded copy (answered yes; such a copy is not replaced); the two reviews of PR 2669 and the lead's fix order on them (retain before any rename, the skills directory through a descriptor, adopted sessions with an unknown copy, the commit checked); `cli/runner/src/maity_runner/skills.py` (`ensure`, `_holder`, `_put`, `_swap`, `_kept`, `_anchors_lock`), `supervisor.py` (`_skill`, `Record.skill_known`); tests in `cli/tests/test_skills.py`, `cli/tests/test_supervisor.py`; card tsk-6y750whjf96m (found in #2669: the reads by path, the cross-process race, the win32 typecheck, and the review's notes on orphans, `gc`'s `skill_known` and `_AT`): skills.py (`_opened`, `_locked`, `payload`, `copies`), `operate._skills_running`, `supervisor.orphans_live`, `cli/Makefile` (typecheck), tests in `cli/tests/test_skillop.py` and the above
+**See:** runner.md#the-runner-delivers-the-keep-the-why-skill-at-the-commit-the-hub-names-as-a-per-session-plugin — 0e5f69e1-dfac-4cc6-9673-40006c22d697 — as of 2026-12-14
+**Revisit when:** a recorded copy may change under the runner for a reason other than tampering (then a recorded copy needs a way to be replaced too); the runner runs on Windows with its own skills directory; `skills_dir` becomes configurable, or two runner versions are meant to run as one user (then `in_use` must span the runners sharing a directory)
+
+A copy whose manifest's hash is not in `skills.json` (a state directory
+made anew, the skills directory kept) was kept only when a fresh fetch
+gave the same manifest, and refused otherwise. Any change to a hashed
+file the runner writes itself, such as `plugin.json`'s description, made
+every such copy a `keep_the_why_unavailable` until someone removed it by
+hand; `gc --skills` keeps a copy a placement names.
+
+**The rule.** Without a record, the fresh fetch decides: a copy whose
+manifest is the fresh one stays in place and is recorded; any other one,
+also one that no longer checks out, is replaced by the fresh fetch,
+unless a running session started with it (below). A
+copy with a record is handed out as it is or refused, never fetched for
+or replaced: the record is what says the runner fetched it, and a
+recorded copy that changed is tampering to report, not to paper over.
+The replace takes nothing on trust from the old copy: what is handed out
+is the fresh fetch, checked and recorded as a first fetch is. Whatever is
+at the copy's name, an empty directory included, is looked at before any
+rename: a recorded one is checked against its record and handed out or
+refused at once, with no fetch (a missing manifest included), and an
+unrecorded one is kept, refused or swapped aside, never renamed over (a
+rename onto an empty directory succeeds on POSIX, so "try the rename
+first" would replace an empty copy without a look). The commit is
+checked to be 40 hex before anything is made from it.
+
+**The skills directory through a descriptor.** `skills_dir/keep-the-why`
+is opened without following a link (`_holder`), as `gc --skills` opens it
+(`remove_unused`); a link or anything but a directory there is
+Unavailable, on the recorded path and the fetch path alike. Every look,
+write, rename and removal in it goes through that descriptor (`dir_fd`,
+skillop's `_write_into`, `_verify_staged` and `_remove_tree`), so none
+lands anywhere else, as the supervisor's resolution of the copy assumes.
+The fetch itself runs in a private temporary directory, and only the
+checked files are written into the skills directory. Where the platform
+has no descriptor calls (Windows, where the runner's service does not
+run; `_AT` is skillop's `supported()` plus `mkdir` and `stat` relative
+to a directory), no copy is kept, written or read. The directories above
+`keep-the-why` may be links (a linked home), as before. The reads go the
+same way (tsk-6y750whjf96m): `verify`, the document `deliver` and a Codex
+launch send (`skills.payload`), and the listing `check` and `gc --skills`
+take (`copies`) open `keep-the-why` without following a link (`_opened`)
+and the copy relative to it, so a link there makes them Unavailable as it
+makes a start, and nothing it points to is read; `check` warns, and `gc`
+lists nothing there. A missing `keep-the-why` is still no copy for
+`copies`. The document reads only the names its manifest lists that pass
+the agents' side's own check of them (`skillop._check_names`, one helper
+for `payload` and `_decoded`: below `plugin/`, no empty, `.` or `..`
+part, not absolute, no `.git` path, within the file count), checked
+before any file is opened, and within the byte bound as a whole. skills.py and skillop.py are in the win32 typecheck; skillop's
+POSIX-only calls (`fwalk`, `fchmod`, `getuid`) sit behind a
+`sys.platform` check that raises, never reached there.
+
+**The swap.** The fresh copy is staged in a `.fetch-` directory beside
+the copy, on its filesystem. The old copy is renamed aside (to
+`<staging>-aside`), the staged one renamed into place, and the aside one
+removed. There is no single atomic
+exchange of two directories in Python's standard library
+(`renameat2(RENAME_EXCHANGE)` is Linux only, through ctypes), so two
+renames it is. What a failure leaves:
+- the first rename fails (on Windows a directory with a file open in it
+  cannot be renamed): the old copy is untouched, and the answer is
+  Unavailable, the start going on without the skill as before;
+- the second fails, or the process is interrupted there: the old copy is
+  renamed back, Unavailable for an OSError;
+- the process dies between the two: no copy at the key and the old one
+  in a `.fetch-` leftover. The next start finds no copy and fetches as
+  for a first one, and `gc --skills` removes the leftover as it removes
+  any. Dying after the second leaves the new copy in place, which the
+  next start keeps as the fresh one.
+The aside directory's removal ignores errors, so a copy that cannot be
+removed at once stays a leftover for `gc` rather than failing a start
+whose copy is already in place.
+
+**Never under a running session.** A session reads its copy by path for as
+long as it runs: Claude Code is given `--plugin-dir=<copy>/plugin` at
+launch, every harness `MAITY_KTW_SKILL_DIR`, and the skill sends the agent
+to its `references/` later. A swap under it would give it the old files
+it holds open and the new ones it opens later, a mix, and the old ones it
+had not opened are gone once the aside copy is removed. Such a copy can
+look unrecorded: `skills.json` that cannot be read counts as empty, and a
+second runner whose state names another `skills.json` may share the
+skills directory. So `ensure` takes the copies in use (`in_use`), and
+the supervisor passes every key its records name (`Record.skill_key`, the
+one `gc --skills` keeps by, this placement's earlier start included); a
+caller that cannot tell passes none, and then nothing is replaced. A copy
+in use that differs is answered Unavailable, as before the replace. Not
+the `gc` rule "named by an active placement": the starting placement
+names its own copy, and agents of one project share a commit, so that
+rule would keep the fix from ever applying. A copy that is only named
+has no session reading it. The main case still works: a state directory
+made anew has no records either, so nothing holds the copy. A session the
+runner adopts there (still running from before, found again by its
+backend) has a record whose copy is unknown: `Record.skill_known` is set
+only by a start of this runner, so while such a session runs (`running`
+or `stopping`) the supervisor passes None and nothing is replaced, as
+`gc --skills` keeps every copy while a running session's copy is unknown
+(the review of #2669). The replace then waits until those sessions have
+been restarted. A `starting` record has no session yet and holds nothing.
+A session in its orphan grace (its placement gone, `_orphans`) has lost
+its record at once, so while one runs (`orphans_live`, set at each tick)
+it is unknown too. `gc --skills` reads `skill_known` the same way: a
+running session's null `skill_key` means "started without the skill"
+only when its start set `skill_known`; an adopted session's null, or one
+from before that field, keeps every copy (tsk-6y750whjf96m).
+Sessions the runner cannot see at all (a state directory replaced so that
+their backend is lost too) are not covered; that is the residual risk.
+
+**Concurrency.** Start tasks run in threads of one runner. The install,
+the swap and the record run under the module's lock (made reentrant,
+since the record takes it too), and the record is read again under it:
+the second of two starts finds the first one's fresh copy in place and
+keeps it, so one start swaps. Two runner processes can share one skills
+directory: `skills_dir` is not configurable, it is the user's
+`~/.local/share/maity-runner/skills`, while `state_dir` is, so two
+configurations run as one user (two hubs, `--config`) share it with two
+`skills.json`. So the same section also holds an exclusive `flock` on
+the open `keep-the-why` directory itself (`_locked`, tsk-6y750whjf96m):
+the look at the name and the rename onto it are one step for both
+processes, and a copy the other one put in between is looked at (kept,
+refused or swapped as above), never renamed over. `gc --skills`
+(`remove_unused`) lists and removes under the same lock, so a `.fetch-`
+or aside directory of a start in mid-swap is not removed under it; it
+also forgets the records of the copies it removed (`forget`) before it
+lets the lock go, so a start that puts and records one of them again
+right after keeps its record (forgetting after the lock would drop it,
+and the copy would then not be delivered). The
+directory, not a
+lock file: nothing new appears beside the copies, and `gc` and `check`
+see the same entries. Only the fetch runs outside it, so it is held for
+file operations alone. Without the lock the worst case was small: a
+POSIX rename of a directory onto a non-empty one fails (ENOTEMPTY or
+EEXIST), so the start went without the skill once; only an empty
+directory could be replaced. That is also what a filesystem without
+`flock` (ENOLCK) gets: the lock is skipped there, never a failed start.
+Windows needs none, since no copy is written there (`_AT`). Not solved
+by the lock: the other runner's running sessions are not in this one's
+`in_use`, so where two runner versions fetch different manifests for
+one commit (a changed `plugin.json`), each replaces the other's
+unrecorded copy at its next start; one version per user is the
+assumption.
+
+**Rejected alternatives:**
+- Removing the old copy, then renaming the new one in: a crash between
+  the two leaves nothing, and a running session's later reads find no
+  files.
+- Replacing a recorded copy that differs as well: it would hide a copy
+  rewritten beside the runner's state, which the record exists to catch
+  (the security leg of the review of #2056).
+- Having `gc --skills` remove an unrecorded copy a placement names: the
+  start that needs it would still fail until gc ran, by hand.
+- Staging in a temporary directory made by path inside the skills
+  directory, as before the review of #2669: that path, and its removal,
+  follow a link at `keep-the-why`.
 
 ## The start prompt names the Keep the Why confirmation; the runner never confirms for the agent
 
@@ -8018,7 +8728,7 @@ git worktree in its clone:
   switch the hook off. In an unsandboxed placement it also turns that
   user's own hooks on.
 
-`maity runner check` reports this configuration for each Claude Code
+`maity-runner check` reports this configuration for each Claude Code
 target, not a live test. It warns about a clone the runner recorded there
 that already holds a worktree, and tells a registration the start clears
 from one a person must remove, and both from a bare directory, which does
@@ -8535,7 +9245,7 @@ A sandboxed Claude Code placement with a scratch beside its clone
 (`<root>/<project>/.scratch/<placement id>`) gets its project's whole
 `.scratch` in `denyRead`, and its own scratch in `allowRead` beside
 `allowWrite`. The holder is not in `denyWrite`. The other entries in that
-holder stay listed at the start as before (`supervisor.other_scratches`),
+holder stay listed at the start as before (`private.other_scratches`),
 and another project's `.scratch` is now listed whole instead of entry by
 entry. Both go in `denyRead` and `denyWrite` through the private paths.
 `allowRead` and `allowWrite` name exactly the own scratch, plus the own
@@ -8675,8 +9385,8 @@ Codex, agy and opencode are not refused: Codex hides the whole root, and
 the other two get no such deny.
 
 **gc lists as the agents' user.** In the `agent_user` layout the holder
-is the agents' user's 0700 directory, closed to the runner, so `maity
-runner gc --scratch` lists both layouts through the agents' side
+is the agents' user's 0700 directory, closed to the runner, so
+`maity-runner gc --scratch` lists both layouts through the agents' side
 (`AsUser.entries`, a fixed depth, links listed and never gone into), with
 the same name checks (review A2045, P2); a link it skips is named in one line,
 nothing behind it listed (A2055). A former-layout host's close asks only
@@ -9025,7 +9735,7 @@ cover and when it goes back are in the entry of their own,
 
 **The entries by name stay.** The other clones' `.git/maity`, the other
 scratches and the password holder are still listed at each start
-(`supervisor.other_credentials`, `other_scratches`). They cost nothing,
+(`private.other_credentials`, `other_scratches`). They cost nothing,
 and they stand on their own should the root's deny ever be dropped.
 
 **`allowWrite` is left as it was.** The clone is the session's working
@@ -9131,7 +9841,7 @@ the probe was run on it before the merge.
 **Source:** card tsk-fjq2k0sx1n3r (the fix it states: keep the account shell at nologin, so no login is possible)
 **Revisit when:** the service account is made a login account for another reason, or `install` stops making the account
 
-`maity runner install` makes the service account with
+`maity-runner install` makes the service account with
 `--shell /usr/sbin/nologin` (`install.py`), and the fix for the sessions'
 shell leaves it so. The sessions get their shell from the environment the
 runner builds instead (next entry).
@@ -9221,8 +9931,8 @@ venv for each at the start, because the session cannot reach PyPI. The runner ru
 sandbox, so the build is held to running nothing the clone holds:
 
 - The lock is `<sub>/requirements/dev.txt` as the placement's branch has it in the project's
-  repository, fetched into a bare repository of the runner's own (`skills._git`: no hooks, no
-  user or system configuration), one per placement so two starts never share a FETCH_HEAD. The
+  repository, fetched into a bare repository of the runner's own (`skills.bare_fetch`: no hooks,
+  no user or system configuration), one per placement so two starts never share a FETCH_HEAD. The
   runner runs no git in a clone (workspace.py), and the work tree's copy is the agent's to edit.
 - Only `name==version` lines with sha256 hashes pass, extras and markers allowed; an option
   (any token starting with `-` but a sha256 `--hash`, also after a marker), a URL, a path or an
@@ -9232,7 +9942,10 @@ sandbox, so the build is held to running nothing the clone holds:
   environment is no hold against an option on a lock line, for which a pip 24.0 started a source
   build all the same, so refusing that line in the lock check is the one hold) into a venv the runner's
   python3 (the first on its PATH, which may be a pyenv or uv one) made just now, so no build
-  script of any package runs.
+  script of any package runs. The venv and pip runs keep the same proxy and trust-root
+  variables as the fetch for the lock (`skills.NETWORK_ENV`, git adding only its own two trust
+  roots), so on a host that sets only `ALL_PROXY` pip goes through the proxy as the fetch does
+  (tsk-x4vdrp4452x0).
 - The clone's own package is not built (hatch_build.py and setup.py are clone code): a `.pth`
   names `<sub>/src`. The hub, run from a checkout, reads `web/` and `docs/join-page.md` from the
   repository (`config.checkout_web_dir`, `joins.py`), as tools/guards.sh already runs it with
@@ -9284,7 +9997,7 @@ guards.sh's clean check would otherwise list, since it reads `.gitignore` files 
 **See:** https://github.com/oliver-zehentleitner/maity — 44fe553d-74c0-495d-80c4-e1af00a65f57 — as of 2026-11-24
 **See:** runner.md#local-mode-one-agent-in-the-foreground-no-pairing-also-on-windows — dd77eab8-46a3-45dd-9f08-bde11f926942 — as of 2026-11-17
 **See:** runner.md#a-stopped-agents-clone-stays-for-its-retention-time-then-the-runner-removes-it — 161d5507-5b44-45d6-8bec-cacd58de58a2 — as of 2026-11-17
-**Revisit when:** clone paths stop being shared by the two layouts (tsk-rfa7fwa2sz5g kept them shared: a new placement still continues the membership's held clone), or a harness gets a third layout; or the runner's retention removal and `gc --revoked` learn `.replaced-*` paths (the follow-up of tsk-9f69y1hr1m6z); or the dashboard should reach a set-aside clone (in this contract only the runner's log and `maity runner status` do, lead's decision seq 152442)
+**Revisit when:** clone paths stop being shared by the two layouts (tsk-rfa7fwa2sz5g kept them shared: a new placement still continues the membership's held clone), or a harness gets a third layout; or the runner's retention removal and `gc --revoked` learn `.replaced-*` paths (the follow-up of tsk-9f69y1hr1m6z); or the dashboard should reach a set-aside clone (in this contract only the runner's log and `maity-runner status` do, lead's decision seq 152442)
 
 Contracted, not built yet. Both layouts use `<workspaces>/<project_id>/<clone>`:
 a plain clone, or for `antigravity` a folder with the clone as `repo`.
@@ -9303,8 +10016,8 @@ the hub's state stays, and the next start reports `set_aside` again at
 the new epoch (revoking nothing more) and retries the rename, also when
 the harness was switched back to the clone's layout, since its
 credential and epoch are spent. The report names `detail:
-workspace_set_aside`, the log the old and the new path, and `maity
-runner status` the set-aside clone with its unsaved count. That count's
+workspace_set_aside`, the log the old and the new path, and
+`maity-runner status` the set-aside clone with its unsaved count. That count's
 git runs as `gc`'s does (`not_inspectable` first, then `SAFE_GIT` and
 no system or global configuration): no `core.hooksPath`,
 `core.fsmonitor` or `include` from the clone, since a set-aside clone is
@@ -9544,10 +10257,10 @@ is truthy (an ssh host: the target's `host`, or `not as_user.here` where only
 the user is at hand) and `root.resolve()` otherwise. It is the one place the
 expression is written. Its callers: `scratch_of`, `scratch_holder_of` and
 `locate` in `workspace`; the layout probe, the password file removal, the git
-leftovers cleanup, the scratch holder at a start, `_pg_holder`, the sandbox
-context's `workspaces` and `other_credentials` / `other_scratches` in
-`supervisor`; and the `check` lines for antigravity, codex and Claude Code in
-`commands`. The password holder and its file stay `root / scratchop.PG_HOLDER`
+leftovers cleanup, the scratch holder at a start, `_pg_holder` and the
+sandbox context's `workspaces` in `supervisor`; `other_credentials` /
+`other_scratches` in `private`; and the `check` lines for antigravity, codex
+and Claude Code in `commands`. The password holder and its file stay `root / scratchop.PG_HOLDER`
 at their two callers: the join is not the duplicated part.
 
 **Reason:** the clone's path and the scratch are built under the root as the
@@ -9640,7 +10353,7 @@ never passing such a root and on pathlib keeping the dots in `.parts`.
 `scratch.size` runs `du -sbP` and returns `None` on a non-zero exit, a timeout
 (up to `SIZE_TIMEOUT`, 60 s) or unparseable output, including a path that
 churns during the walk. The supervisor stores those sizes on the placement
-record for `maity runner status` (§15.5) and never sends them to the hub.
+record for `maity-runner status` (§15.5) and never sends them to the hub.
 A measure is due every `SIZE_EVERY` (10 min) after a success. A failed
 measure does not set `sized_at` and does not clear the last good
 `clone_bytes` or `scratch_bytes`. The last attempt is recorded on
@@ -9992,3 +10705,120 @@ next `open`, showed the hub `open` twice.
   `waiting`'s time, 30 s behind the `open` already read.
 - Starting without checking that the earlier file was removed (round 1):
   a start could read the prior run's file.
+
+## Who runs the agents' commands is one rule, `config.Local.as_user()`
+
+**Id:** 6b3888b8-27a4-41c6-b36f-91d87d424ee2
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-es92hh4pk6tc (the runner's repeated small helpers); pins in `cli/tests/test_runner_small_helpers.py` taken on the code before the change
+**Revisit when:** agents run as one OS user per agent, or `config.parse` starts to accept the `agent_user` layout without a user
+
+`config.Local.as_user()` answers who runs the agents' commands: the
+agents' user in the `agent_user` layout, the runner's own user otherwise.
+`Config.as_user()` asks it, and gives the runner's own user without a
+local backend. The supervisor, `serve`, `check`, the operator's commands,
+the local target and the advertised capabilities all read it there;
+`supervisor.agents_user`, `operate._as_user` and `check`'s own copy are
+gone. The `agent_user` layout with an empty user, which `parse` refuses
+and so only a `Local` built in code can have, is the runner's own user
+(`AsUser(None)`), as `check` read it; the other readers had named an
+empty user (`AsUser("")`), which ran directly all the same but advertised
+`runner_separate: true` with no user to be separate as.
+
+The same change drops the `is_dir()` guard before `state.load_state`:
+`load_state` already reads a missing file, a missing state directory
+and a file in the directory's place as empty. A state directory that is
+a dangling link, which the guard had read as no state, is now refused,
+as a link at the state directory that leads somewhere always was.
+
+**Reason:** the rule was written out four times with one condition and
+once with another; one place to read it keeps them from drifting again.
+The empty user goes to the runner's own user because that is what
+`AsUser` does with it anyway, and the advertisement should say so.
+
+**Rejected alternatives:**
+- Keeping `AsUser("")` for the empty user, as four of the five readers
+  had it: it differs from `AsUser(None)` only in what it advertises,
+  and there it claimed a separation that does not exist.
+- Keeping `supervisor.agents_user` as the shared function: the rule
+  belongs to the backend's configuration, which `check` reads without
+  a supervisor.
+- Keeping the `is_dir()` guard: it repeated what `load_state` does, and
+  read a dangling link as absence where `load_state` refuses links.
+
+## The local target and an ssh host probe a harness with one reader; how each runs it stays its own
+
+**Id:** 146f5021-4f21-47f9-b80c-9b8c657ae1dd
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-hk9fhc23955d (the harness probe written once for local hosts and once for ssh hosts); pins in `cli/tests/test_harness_probe.py` taken on the code before the change; card tsk-7gpz8r3wncb5 (an ssh host's timeout escaped `Target.connect`, `which` looked on the runner's machine for an ssh host, a failed lookup was read), 2026-12-14
+**Revisit when:** an ssh host's probe should cache the Codex trial as the local one does, or a supervisor reconnect should log a host's unavailable harnesses too
+
+One copy each, in `capabilities`, serves both host kinds: `WHICH` and
+`which_paths` find the binaries (the ssh probe, `pin_maity`, the host
+check and `which` as the agents' user), `version_of` runs and reads
+`--version`, `codex_starts` is Codex's sandbox trial, `sandbox_switch`
+says which harness has a sandbox and how it is found available, and
+`sandbox_state` turns that and the version into on and held (local
+target, keeper, ssh probe). An ssh host's Claude Code tools are
+`LINUX_SANDBOX_TOOLS`, whatever the runner's platform. What differed
+between the copies is kept, each at its call site:
+
+- here as the runner's own user, `--version` and the trial run through
+  `proc.run` from the runner's home with the runner's environment
+  (`FROM_HOME`); as the agents' user and on a host, with `PATH` set to
+  the agents' PATH, except the agents' user's Codex trial, which gets no
+  PATH (its binary is absolute);
+- `--version` waits 10 s here and 15 s on a host; the trial 30 s on both;
+- a timeout is `version_failed` and a trial that times out is off on
+  both host kinds; here a missing program reads so too (`proc.ToolError`,
+  which an ssh host's call does not raise). At `serve`'s start a host's
+  unavailable harness is logged as the local one is, with the target in
+  front: `target <name>: harness <id> is advertised as unavailable
+  (<reason>)` (`serve.connect_hosts`);
+- the trial is cached per binary and user here, tried at every probe on
+  a host; here a managed Codex is tried, and `codex` is the binary when
+  none is configured;
+- `which` here as the runner's own user (`as_user.direct`) is Python's
+  `shutil.which`; as the agents' user and for an ssh host it is the
+  `WHICH` template on that side, so the host check's agy probe
+  (`_check_antigravity`, `agy_sandbox`) finds `unshare` on the host. On a
+  host it waits `asuser.TIMEOUT` (60 s), as every other lookup there:
+  ssh's own `ConnectTimeout` is 15 s, so the 10 s of a lookup through
+  sudo would end a slow handshake as a failure.
+
+A lookup that exits non-zero, other than ssh's 255, finds nothing: a
+failed lookup is not read. ssh's 255 raises `Unreachable`, or with
+`partial` (the host check alone) keeps the rows that arrived, complete
+lines only (a last line without its newline may hold half a path).
+
+No ssh call of `Target.connect` lets a timeout through: the home, the
+`maity` lookup and the probe's lookup raise `Unreachable` ("no answer
+within the timeout", as `Tmux.sessions` does), which every caller
+handles as an unreachable host; `--version` is `version_failed` and the
+trial off. A timeout through sudo here is raised as it was, for the
+callers that handle it (`check`'s grant programs).
+
+**Reason:** the version reading, the lookup's parsing and the sandbox
+rules had drifted apart once already (the ssh copy had its own tools and
+switch); one copy keeps what is advertised the same on both host kinds.
+The differences in running the commands are each the behaviour of a
+host kind, and folding them would change what one of them advertises or
+when it fails, which this change was not to do. The ssh host's timeout
+was the exception: it is no `OSError`, so it passed every handler of
+`Target.connect` and could end `serve` or a supervisor tick; read as the
+local probe reads it, the host stays reachable and the harness is
+advertised unavailable with its reason, the same answer as here.
+
+**Rejected alternatives:**
+- One `probe(runner, harnesses, agent_path)` for both: the local probe
+  also takes managed tools, finds a binary with `shutil.which`, catches
+  timeouts and caches the trial; one function would need a flag for each.
+- Leaving an ssh host's timeout uncaught: one hanging harness would
+  take the whole runner down instead of only that harness.
+- A wording of its own for a host's timeout (`version_timed_out`): the
+  local probe says `version_failed` for it, and the hub's reasons are the
+  same for both host kinds.

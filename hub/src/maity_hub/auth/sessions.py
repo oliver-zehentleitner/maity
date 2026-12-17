@@ -21,6 +21,7 @@ from maity_hub import tables as t
 from maity_hub.auth import known_sources
 from maity_hub.auth.caller import (
     SESSION_ABSOLUTE,
+    account_status_of,
     live_session_clause,
     session_alive,
     session_expires_at,
@@ -98,6 +99,27 @@ def good_standing(row: Any, *, account_status: str) -> bool:
     )
 
 
+def caller_in_good_standing(conn: Connection, caller: Any) -> bool:
+    """Whether the calling human's own session (`caller.human_session`) is in good standing
+    (`good_standing`, with the account's status as `account_status_of` reads it). A caller
+    without a session, `None` included, and a session row not found answer False."""
+    session_hash = getattr(caller, "human_session", None)
+    if session_hash is None:
+        return False
+    session = conn.execute(
+        select(t.human_session).where(t.human_session.c.id_hash == session_hash)
+    ).first()
+    return session is not None and good_standing(
+        session, account_status=account_status_of(conn, caller)
+    )
+
+
+def not_in_good_standing(message: str) -> ApiError:
+    """The refusal of a call only a session in good standing may make (§2.6.5): `forbidden`
+    with `details.reason: not_in_good_standing`; the message is the call site's."""
+    return ApiError(403, "forbidden", message, {"reason": "not_in_good_standing"})
+
+
 def ended(row: Any, now: datetime) -> tuple[datetime, str] | None:
     """When and why a session ended, or None while it is alive; an expired session
     ended at its expiry."""
@@ -118,10 +140,14 @@ def view(
 ) -> dict[str, Any]:
     finished = ended(row, now)
     record = (sign_ins or {}).get(row.public_id)
+    # A provider sign-in names its provider beside `method: provider` (§2.6.5); no other
+    # session carries the key.
+    named = {"provider": row.provider} if row.method == "provider" else {}
     return {
         "id": row.public_id,
         "current": row.id_hash == current,
         "method": row.method,
+        **named,
         "created_at": ts(row.created_at),
         "last_seen_at": ts(row.last_seen_at),
         "expires_at": ts(session_expires_at(row)),
@@ -271,9 +297,11 @@ def create(
     approved_by: str | None = None,
     state: str = "full",
     next_route: str | None = None,
+    provider: str | None = None,
 ) -> tuple[str, str, str]:
     """A new session of `human_id`: (cookie value, CSRF token, public id). Only the
-    cookie value's hash is stored. A session that still owes the second step of a
+    cookie value's hash is stored. `provider` names the sign-in provider of `method:
+    provider` (§2.11.3). A session that still owes the second step of a
     two-factor sign-in (`state` other than `full`, §2.8.2) is not a sign-in yet: no
     record, no `last_login_at`; `complete_sign_in` makes it one."""
     account = conn.execute(
@@ -309,6 +337,7 @@ def create(
             sign_in_complete=complete,
             password_at=now if method in ("password", "register") else None,
             next=next_route,
+            provider=provider,
         )
     )
     if complete:
@@ -344,6 +373,8 @@ def _signed_in(conn: Connection, human_id: str, public_id: str, now: datetime) -
         "ip": row.ip,
         "approved_by": row.approved_by,
     }
+    if row.provider is not None:
+        data["provider"] = row.provider  # beside `method: provider` (§2.6.5, §2.11.3)
     if row.second_factor is not None:
         data["second_factor"] = row.second_factor
     records.session_created(conn, human_id, data)

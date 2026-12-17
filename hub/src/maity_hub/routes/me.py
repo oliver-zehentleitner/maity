@@ -37,10 +37,10 @@ from maity_hub.notifications import preferences
 from maity_hub.ratelimit import Limiter
 from maity_hub.views import (
     agent_member,
+    handles_of,
     human_member,
     isolated,
     meat_proxy_member,
-    owner_handles,
     paused,
 )
 
@@ -75,7 +75,7 @@ def me_body(conn: Connection, caller: Caller) -> dict[str, Any]:
                 **agent_member(
                     agent,
                     avatar_url=None,
-                    owner_handle=owner_handles(conn, [agent.owner_id])[agent.owner_id],
+                    owner_handle=handles_of(conn, [agent.owner_id])[agent.owner_id],
                 ),
                 # The calling instance's own id (§5.1, §6.17): one credential, one instance.
                 "instance": caller.instance,
@@ -226,6 +226,9 @@ def _human_projects(conn: Connection, human_id: str) -> list[dict[str, Any]]:
     ).all()
     shown = images.views(conn, [row.project_id for row in rows])
     names = namespace.full_names(conn, [row.project_id for row in rows])
+    # Every project's open requests in one read, each decided for its membership as that read
+    # sees it, not as the list above did (§5.1).
+    waiting = inbox.open_requests_of(conn, [row.id for row in rows])
     return [
         {
             **_project_row(
@@ -236,7 +239,7 @@ def _human_projects(conn: Connection, human_id: str) -> list[dict[str, Any]]:
                 shown[row.project_id],
                 names[row.project_id],
             ),
-            "open_requests": inbox.open_requests(conn, row.id),
+            "open_requests": waiting[row.id],
             # The project's own setting (§16.9), so the tabs mark a private project without a read
             # per project (§5.1); whether a page is served is the public read's business.
             "public_page": row.public_page,

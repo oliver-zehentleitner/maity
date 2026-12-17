@@ -37,7 +37,9 @@ def parse_until(text: str) -> datetime:
     if not RFC3339.fullmatch(text):
         raise invalid({"until": "format"}, "until must be RFC 3339 with an offset")
     try:
-        written = datetime.fromisoformat(text.upper().replace("Z", "+00:00"))
+        # Upper-cased: the pattern takes a lower-case `t` and `z` (RFC 3339 §5.6), and
+        # `fromisoformat` reads no lower-case `z`.
+        written = clock.parse_rfc3339(text.upper())
     except ValueError:
         raise invalid({"until": "format"}, "until must be RFC 3339 with an offset") from None
     moment = in_utc(written)

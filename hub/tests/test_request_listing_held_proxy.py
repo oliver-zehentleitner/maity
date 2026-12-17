@@ -128,7 +128,8 @@ def test_a_bridge_consent_is_not_the_proxys_to_relay_anywhere(
     assert counts(migrated, proxy.id)["to_me"] == 0
     with migrated.connect() as conn:  # what /me and the notifications count
         row = conn.execute(select(t.membership).where(t.membership.c.agent_id == proxy.id)).one()
-        assert inbox.open_requests(conn, row.id) == 0
+        project = conn.execute(select(t.project).where(t.project.c.id == row.project_id)).one()
+        assert inbox.open_requests(conn, Membership(project, row, "agent")) == 0
 
 
 def test_the_counts_python_branch_reads_the_status_for_a_proxy(

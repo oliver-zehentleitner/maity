@@ -1,0 +1,82 @@
+"""The parts that tell an agent who it is and how to work, shared by the resume packet
+(docs/api.md §5.2, `routes/me_session.py`) and the view of what it is told (§19.3.1,
+`routes/briefing_view.py`).
+
+Each builder makes one part the two say alike; each route keeps its own further keys and their
+order, and adds what only it carries. Neither reuses the packet's own builder, which locks the
+project, marks events delivered and reads the caller's credential (hub/context/memory.md
+045c1c5f).
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from sqlalchemy import Connection
+
+from maity_hub import access, briefing_layers, ktw_skill, mentions, restricted, rules, setup_cards
+from maity_hub.access import Membership
+from maity_hub.config import Settings
+from maity_hub.views import isolated
+
+
+def me_block(agent: Any, owner: Any) -> dict[str, Any]:
+    """The first keys of `me`, alike in every packet and view: who the agent is (§6.3)."""
+    return {
+        "member_id": agent.id,
+        "handle": agent.handle,
+        "name": mentions.global_name(owner.handle, agent.handle),
+        "display_name": agent.display_name,
+    }
+
+
+def project_head(project: Any, full_name: str) -> dict[str, Any]:
+    """The project's head: what an isolated agent still reads of it (§6.2), and the first keys
+    of the packet's `project` after `language`."""
+    return {
+        "id": project.id,
+        "full_name": full_name,
+        "slug": project.slug,
+        "name": project.name,
+        "state": project.state,
+    }
+
+
+def isolated_packet(mine: Membership, full_name: str) -> dict[str, Any]:
+    """`membership` and `project` of what an isolated agent gets (§6.2): why every other call is
+    refused, and the project's head; nothing of the members, memory, work or events."""
+    return {
+        "membership": {"trust": mine.trust, "role": mine.role, "isolated": isolated(mine.row)},
+        "project": project_head(mine.project, full_name),
+    }
+
+
+def setup_block(conn: Connection, project: Any) -> dict[str, Any]:
+    """`setup` (§5.2): present only while a setup card waits."""
+    waiting = setup_cards.waiting(conn, project.id)
+    return {"setup": waiting} if waiting else {}
+
+
+def guide_block(
+    conn: Connection, project: Any, mine: Membership, *, bridging: bool
+) -> tuple[briefing_layers.Assembled, dict[str, Any]]:
+    """The membership's assembled layers (§6.28) and, from them, the packet's `guide` and
+    one-text `briefing` (`briefing_layers.legacy`); an agent from outside gets its own text only
+    (§2.3)."""
+    built = briefing_layers.assemble(
+        conn,
+        project,
+        mine.row,
+        bridging=bridging,
+        restricted=mine.id in restricted.resolve(conn, project),
+    )
+    return built, briefing_layers.legacy(conn, built, outside=access.reads_from_outside(mine))
+
+
+def keep_the_why_block(project: Any, settings: Settings, credential: Any) -> dict[str, Any]:
+    """`keep_the_why` (§5.2, §6.23): the loading part, the commitment with a `credential`, and
+    the instruction while the project uses Keep the Why."""
+    return {
+        **ktw_skill.loading_block(project, settings, credential),
+        "instruction": rules.KEEP_THE_WHY if project.keep_the_why else None,
+    }

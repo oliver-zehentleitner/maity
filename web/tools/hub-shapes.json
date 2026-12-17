@@ -483,6 +483,7 @@
      "own_agents": "string",
      "own_approvals": "number",
      "preset": "string",
+     "review_lead": "null",
      "signing": "string",
      "spawn_consent_by": "string",
      "spawn_requests": "string",

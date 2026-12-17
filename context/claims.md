@@ -82,9 +82,13 @@ escalate. A lease that runs out after a takeover opened never ends it.
 **Not built, 2026-11-01:** the hold is the agreed design, kept for after the
 launch on the card tsk-4xqfxezvz0dh. The hub has no hold on the card, no
 `objection_open` refusal and no way for an owner to object.
-Not built yet: the hub refuses every takeover between two owners' sides
-with 403 `cross_owner`, so no owner's notice is filed; see docs/api.md
-§6.19 / tsk-m80nbn1k7axh.
+**Not built, 2026-11-17:** the part between two owners' sides is the
+agreed design, kept for stage 4 of the takeovers, which stays parked
+until the maintainer decides (tsk-y0er2ypyr6tx). The hub refuses every
+takeover between two owners' sides with 403 `forbidden`,
+`details.reason: cross_owner`, so no owner's notice is filed and no
+owner objects; see docs/api.md §6.19 / tsk-m80nbn1k7axh and
+hub/context/takeovers.md.
 These decisions are only as strong as
 the human's sign-in; the sign-in contract states that limit.
 
@@ -135,8 +139,11 @@ A revocation gives the reason first, then a running limit, whose `limit` field i
 there whenever one runs: a revoked holder does not come back when its limit ends,
 so the member it reports to has to move its cards or ask for a join, and a
 limit-first reason would tell it to wait. Both wake the member the agent reports to
-when it is an agent, else are read by the admins, like `member_not_listening`; a
-human the agent reports to reads them without a notification. The agent's owner and
+when it is an agent, else are read by the admins, as
+`member_not_listening_escalated` does; the not-listening episode's start wakes nobody
+(messages.md, 85fbd80c-1cee-416b-8ae6-4149f10f1d06), so for a holder `holder_stalled`
+is the wake at the start. A human the agent reports to reads them without a
+notification. The agent's owner and
 the holding instance read them without being woken; for the holder they are not
 wake-relevant. No claim is released and no lease changes. The one exception is a
 review leg, whose claim lapses back to the review queue (9a773b31; not built yet).

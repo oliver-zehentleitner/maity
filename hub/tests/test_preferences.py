@@ -382,3 +382,88 @@ def test_projects_of_two_owners_with_one_slug_stay_apart(
     ]
     assert put.json()["projects"] == expected
     assert maintainer.get("/me/preferences").json()["projects"] == expected
+
+
+# --- pins for the clean-up of tsk-mpqqc07cww6v: what stays as it is -------------------------
+
+
+def test_a_put_answers_with_the_view_a_get_reads_after_it(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine
+) -> None:
+    """`PUT /me/preferences` answers with the text as written, `discuss_first` and the
+    projects: the body a `GET` reads right after it."""
+    flow.project(owner, slug="other")
+    first = put(owner, "Short answers.")
+    assert first.status_code == 200, first.text
+    assert first.json() == owner.get("/me/preferences").json()
+    assert first.json()["version"] == 1 and first.json()["markdown"] == "Short answers."
+    second = put(owner, "Shorter.", base=1)
+    assert second.status_code == 200, second.text
+    assert second.json() == owner.get("/me/preferences").json()
+    assert [p["full_name"] for p in second.json()["projects"]] == [
+        "maintainer/maity",
+        "maintainer/other",
+    ]
+
+
+def test_an_id_that_is_not_a_humans_is_not_found_to_read_and_to_propose(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine
+) -> None:
+    """An agent's id, and any id without `hum-`, is `not_found` on the read and on a
+    proposal, for every caller; a human id that is no member is `not_found` on a proposal."""
+    admin = flow.agent(make_client, owner, role="admin")
+    for who in (owner, admin):
+        for member_id in (admin.id, "nobody", "HUM-x"):
+            path = f"/projects/maintainer/maity/members/{member_id}/preferences"
+            assert who.get(path).status_code == 404
+    for member_id in (admin.id, "nobody", "hum-nobody000000"):
+        assert propose(admin, member_id, "Be brief.").status_code == 404
+
+
+def test_the_proposal_caps_count_this_membership_its_human_and_preference_proposals_only(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine
+) -> None:
+    """`recent_proposals`: the membership's preference proposals for the human of the last
+    24 hours, open or not; `open_proposals`: the open ones of any age. A request of another
+    kind, to another human or by another membership counts in neither."""
+    from datetime import timedelta
+
+    admin = flow.agent(make_client, owner, role="admin")
+    other = flow.agent(make_client, owner, role="admin")
+    first = propose(admin, owner.id, "one").json()["id"]
+    theirs = propose(other, owner.id, "two").json()["id"]
+    with migrated.begin() as conn:
+        mine, others = (
+            conn.execute(
+                select(t.membership.c.id).where(t.membership.c.agent_id == a.id)
+            ).scalar_one()
+            for a in (admin, other)
+        )
+
+        def found() -> tuple[list[str], list[str]]:
+            return (
+                sorted(r.id for r in preferences.recent_proposals(conn, mine, owner.id)),
+                sorted(r.id for r in preferences.open_proposals(conn, mine, owner.id)),
+            )
+
+        assert found() == ([first], [first])
+        assert [r.id for r in preferences.open_proposals(conn, others, owner.id)] == [theirs]
+        assert preferences.recent_proposals(conn, mine, "hum-nobody000000") == []
+        row = conn.execute(select(t.request).where(t.request.c.id == first)).one()
+        mark = t.request.c.id == first
+        conn.execute(update(t.request).where(mark).values(status="withdrawn"))
+        assert found() == ([first], [])
+        conn.execute(
+            update(t.request)
+            .where(mark)
+            .values(status="open", created_at=row.created_at - timedelta(hours=25))
+        )
+        assert found() == ([], [first])
+        conn.execute(
+            update(t.request)
+            .where(mark)
+            .values(created_at=row.created_at, proposal={**row.proposal, "kind": "other"})
+        )
+        assert found() == ([], [])
+        conn.execute(update(t.request).where(mark).values(proposal=None))
+        assert found() == ([], [])

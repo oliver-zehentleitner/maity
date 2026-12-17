@@ -307,3 +307,101 @@ the read-time checks are kept beside it only for items stored before
 (the review round of PR 2278). Filtering the listing on the stored
 fields: `area` over the paths and `type=contract` answered questions
 about fields the agent does not read (the same review).
+
+## GitLab's merged merge requests are read newest update first
+
+**Id:** 2e92f07e-4cc3-4bae-9db0-7d24df72d09a
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-qqrdw7v42fzb (GitLab 6/8), 2026-12-12; `gitlab.GitLab.merged_requests`, which card 2 wrote oldest update first; `forge.Forge.merged_pulls` (GitHub, newest first); `hub/tests/test_gitlab_client.py` (`test_merged_requests_ask_for_the_target_since_a_time`)
+**Revisit when:** GitLab gets a list of merges ordered by `merged_at`, or the scan stops paging across rounds
+**See:** ticker.md#merges-are-read-by-the-probe-from-the-moment-the-ticker-is-switched-on-and-contract-sections-come-from-the-diff-against-the-file-at-the-merge — 66053e8f-9e9b-447b-896d-be37f8007724 — as of 2026-12-12
+
+`merged_requests` asks GitLab for `state=merged`, the target branch and `updated_after`,
+`order_by=updated_at&sort=desc`. The reader takes the scan's lower bound and the switch-on
+to their whole second, as GitHub's scan does, and a scan cut at its page bound goes on from
+the next page in the next round.
+
+**Reason:** the scan pages across rounds. Newest first, a merge request updated meanwhile
+moves to the front, so later pages shift back and one entry is read twice, which the dedupe
+key keeps to one item. Oldest first, an entry updated meanwhile moves to the end, and the
+entries behind it shift forward onto a page already read: one not yet read is skipped, and
+since its update is older than the round's start, the next interval never reads it either.
+
+**Rejected alternative:** keeping card 2's oldest-first order: the skip above.
+
+## A GitLab merge: a fork's branch links no card, and sections the hub cannot read are unknown
+
+**Id:** 00812409-e888-4cb6-9214-9ff524618716
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-qqrdw7v42fzb (GitLab 6/8), 2026-12-12; contract `docs/api.md` §17.3 ("Linked cards", "Changed paths", "Contract sections"), §17.4.1 "The merge scan" and `head_repo`; the readings are the coder's where the contract is silent, listed as such in the PR; `hub/tests/test_gitlab_merge_scan.py` (`test_only_the_projects_own_branch_links_a_card_by_its_checkpoint`, `test_sections_the_hub_cannot_tell_are_unknown`, `test_a_diff_list_gitlab_does_not_give_is_truncated`)
+**Revisit when:** the contract settles any of the readings below
+**See:** probe.md#a-forks-merge-request-is-a-fork-even-when-the-projects-token-cannot-see-the-fork — 638beed7-0bb3-44d8-bda9-c55db13a9e28 — as of 2026-12-12
+
+- A merge request whose source project is not the project's own (a fork, or no source
+  named) has no head branch for §17.3's link by a checkpoint: a fork's branch of a name is
+  another branch than the project's of that name. It is still linked by a report that
+  names its iid.
+- A contract file whose diff GitLab withholds (`too_large`, `collapsed`) or sends empty,
+  and one whose merge request names no diff base (`diff_refs.base_sha`, read only for a
+  merge that touches the contract), has its sections unknown; a raw file over 1 MiB too.
+- A diff list GitLab does not give (a 404, as an older GitLab without the list answers) and
+  an entry without a path make `paths_truncated` true; past 300 files the list is not read
+  on.
+
+**Reason:** every one of them errs to more reach, never less, as §17.3 does for a merge
+the hub cannot see in full, and as §17.4.1 does for a fork's head (`mismatch`).
+
+**Rejected alternatives:** a fork's source branch as the head, as GitHub's scan takes
+`head.ref` whatever its repository: a card checkpointed on the project's branch of the same
+name would be linked to a stranger's merge and its holder woken. The merge commit's first
+parent as the base: no base for a squash or fast-forward merge. Deleted lines ignored
+without a base (GitHub's reading when it has none): a section touched only by deletions
+would name nobody.
+
+**Added after the first review of PR #2619:** the file reads are bounded whatever the forge
+answers. Every entry the forge returns counts toward the 300, one that names no path
+included. On GitLab an empty page that names a next one ends the read, and at most
+`gitlab.MAX_PAGES` (10) pages are asked for (`gitlab_probe.DIFF_PAGES`); each of these
+leaves the list incomplete. Ten pages, not `300 / 100 + 1`, so that a proxy or an
+instance setting that cuts GitLab's pages below the 100 asked for still reads all 300 paths
+down to 30 a page; below that the merge is truncated and reaches more members. The same
+ceiling bounds the head's statuses. GitHub's `forge.Forge.pull_files` counts every entry
+the same way, so it asks for at most `cap / 100` pages (3): before, full pages of entries
+that named no file kept it reading. The diff base is asked at most once per merge request,
+and not at all for a merge without a merge sha or a file without a patch, whose sections
+are unknown anyway. Rejected: `cap / 100 + 1` pages (a short page size would truncate a
+list that is complete), no ceiling beside the count (pages of nothing that each name a
+next one).
+
+**Added after the third review of PR #2619:**
+- **A GitLab list's completeness.** GitLab cuts a merge request's diffs at the instance's
+  diff limits, which an admin may set below 300, and the pages then simply end. So a list
+  that ends within the cap is whole only when the merge request's own `changes_count` is
+  ASCII digits alone, equal to the entries seen. Missing, `N+` (GitLab's form for a count
+  over its limit), another number or anything else leaves it incomplete.
+- **How the count is read.** It costs one read of the merge request, only for a list that
+  ended within the cap, since GitLab's list of merge requests does not carry the count.
+  That read's `diff_refs.base_sha` is kept for `merge_base`, so a merge that touches the
+  contract still reads the merge request once.
+- **GitHub needs no such count.** Its files list is exact up to 3000 files, and the hub
+  reads at most 300.
+- **Signals not used.** The diff versions' `state` and the deprecated `/changes`
+  `overflow` would each cost a read more, and say no more than `N+`.
+- **The source of this reading.** GitLab's documentation could not be fetched in the
+  session that wrote it. The reading rests on the API as the coder knows it.
+- **Deleted lines with no base file.** When the file at the base is not there (a 404, or no
+  base named), the sections of a patch that deletes lines are unknown, on GitHub as on
+  GitLab. Leaving those lines out named fewer sections than the merge touched (a section
+  replaced by another named only the new one). A patch that only adds lines (a new
+  contract file) reads every changed line in the file at the merge, and its sections stay
+  known.
+- **An empty path.** An empty `filename` (GitHub) or `new_path` (GitLab) names no file, as
+  a missing one does: it counts toward the cap and leaves the list incomplete.
+- **A 404 on the merged list.** A 404 on GitLab's list of merged merge requests, on any page,
+  is no answer (`ForgeUnavailableError`), never an empty list. The project read just before
+  it answered, so the list's absence says nothing about merges. Taken as empty, the scan
+  would move `scanned_until` past merges it never saw. A 200 with `[]` still moves it.

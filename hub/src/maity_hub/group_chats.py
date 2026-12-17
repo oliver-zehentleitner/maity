@@ -30,13 +30,13 @@ from maity_hub import (
     clock,
 )
 from maity_hub import tables as t
-from maity_hub.errors import ApiError, invalid
+from maity_hub.board import history
+from maity_hub.errors import ApiError, invalid, require_open
 from maity_hub.events import Actor, emit, lock_project, newest_seq
 from maity_hub.ids import new_id
 from maity_hub.mentions import global_name
-from maity_hub.policy import CLOSED_STATES
 from maity_hub.scopes import OUTSIDE
-from maity_hub.views import principal_ids, ts
+from maity_hub.views import member_id, principal_ids, ts
 
 PREFIX = "cnv-"
 MIN_PARTICIPANTS, MAX_PARTICIPANTS = 2, 12  # the creator included (§1.7)
@@ -117,44 +117,23 @@ def last_stay(conn: Connection, conversation_id: str, membership_id: int) -> Any
     ).first()
 
 
-def principal(row: Any) -> str:
-    found: str = row.agent_id or row.human_id
-    return found
-
-
 def people(conn: Connection, membership_ids: Iterable[int]) -> dict[int, dict[str, Any]]:
-    """`{member_id, kind, handle, owner_id}` of each membership, and an agent's global
-    `name` (§6.3)."""
+    """`{member_id, handle, kind}` of each membership as `history.members` gives it, with
+    `owner_id` and an agent's global `name` (§6.3)."""
     wanted = set(membership_ids)
     if not wanted:
         return {}
     owner = t.human.alias("owner")
     rows = conn.execute(
-        select(
-            t.membership.c.id,
-            t.membership.c.agent_id,
-            t.membership.c.human_id,
-            t.agent_profile.c.handle.label("agent_handle"),
-            t.agent_profile.c.owner_id,
-            t.human.c.handle.label("human_handle"),
-            t.human.c.deleted_at.label("human_deleted_at"),
-            owner.c.handle.label("owner_handle"),
-        )
-        .select_from(t.membership)
-        .outerjoin(t.agent_profile, t.agent_profile.c.id == t.membership.c.agent_id)
+        history.member_select(wanted)
+        .add_columns(t.agent_profile.c.owner_id, owner.c.handle.label("owner_handle"))
         .outerjoin(owner, owner.c.id == t.agent_profile.c.owner_id)
-        .outerjoin(t.human, t.human.c.id == t.membership.c.human_id)
-        .where(t.membership.c.id.in_(wanted))
     ).all()
     return {
         r.id: {
-            "member_id": r.agent_id or r.human_id,
-            "kind": "agent" if r.agent_id else "human",
-            "handle": r.agent_handle or r.human_handle,
+            **history.member_entry(r),
             **({"name": global_name(r.owner_handle, r.agent_handle)} if r.agent_id else {}),
             "owner_id": r.owner_id if r.agent_id else None,
-            # A deleted account shows no handle (§2.9).
-            **({"handle": None, "deleted": True} if r.human_deleted_at is not None else {}),
         }
         for r in rows
     }
@@ -175,14 +154,8 @@ def observers(conn: Connection, current: list[Any]) -> list[str]:
     agents = [s.agent_id for s in current if _reads_along_through(s)]
     if not agents:
         return []
-    owners = dict(
-        conn.execute(
-            select(t.agent_profile.c.id, t.agent_profile.c.owner_id).where(
-                t.agent_profile.c.id.in_(agents)
-            )
-        ).all()
-    )
-    return observers_of(current, owners)
+    # In chunks of 500 by design (one statement up to 500 ids): under bind-parameter limits.
+    return observers_of(current, agent_owners.owners_of(conn, agents))
 
 
 def observers_of(current: list[Any], owners: dict[str, str]) -> list[str]:
@@ -388,7 +361,7 @@ def reason_readers(conn: Connection, conversation_ids: Iterable[str]) -> dict[st
 def audience(current: list[Any]) -> list[str]:
     """The chat's participants as an event's audience (§8.2): a waiting agent as
     `waiting:<id>`, which it does not read and its owner reads along by (§9.6)."""
-    return [f"{'waiting' if s.waiting else 'member'}:{principal(s)}" for s in current]
+    return [f"{'waiting' if s.waiting else 'member'}:{member_id(s)}" for s in current]
 
 
 def _members(conn: Connection, project_id: str, member_ids: Iterable[str]) -> dict[str, Any]:
@@ -405,7 +378,7 @@ def _members(conn: Connection, project_id: str, member_ids: Iterable[str]) -> di
         if wanted
         else []
     )
-    found = {principal(r): r for r in rows}
+    found = {member_id(r): r for r in rows}
     if any(m not in found for m in wanted):
         raise invalid({"participants": "not_a_member"}, "participants are active members")
     return {m: found[m] for m in wanted}
@@ -413,8 +386,7 @@ def _members(conn: Connection, project_id: str, member_ids: Iterable[str]) -> di
 
 def refuse_closed_project(project: Any) -> None:
     """A closed project refuses what adds to a room (§9.2)."""
-    if project.state in CLOSED_STATES:
-        raise ApiError(409, "project_closed", f"the project is {project.state}")
+    require_open(project.state)
 
 
 def round_thread() -> ApiError:
@@ -496,8 +468,8 @@ def create(
     project = lock_project(conn, project.id)  # its state as of the lock, not the read before
     refuse_closed_project(project)
     names = list(member_ids)
-    if creator is not None and principal(creator) not in names:
-        names.insert(0, principal(creator))
+    if creator is not None and member_id(creator) not in names:
+        names.insert(0, member_id(creator))
     members = _members(conn, project.id, names)
     if not hub_thread:
         if len(members) < MIN_PARTICIPANTS:
@@ -539,7 +511,7 @@ def create(
         )
     )
     after = newest_seq(conn, project.id)
-    by = principal(creator) if creator is not None else None
+    by = member_id(creator) if creator is not None else None
     for row in members.values():
         _join(conn, conversation_id, row.id, by, after)
     if round_id is not None:
@@ -582,7 +554,7 @@ def add(conn: Connection, conversation: Any, member_id: str, by: str, actor: Act
     row = _members(conn, conversation.project_id, [member_id])[member_id]
     if stay(conn, conversation.id, row.id) is not None:
         return False
-    if not conversation.hub_thread and len(stays(conn, conversation.id)) >= MAX_PARTICIPANTS:
+    if len(stays(conn, conversation.id)) >= MAX_PARTICIPANTS:
         raise invalid({"participants": "too_many"}, "a group chat has at most twelve")
     _join(conn, conversation.id, row.id, by, newest_seq(conn, conversation.project_id))
     said_yes = False

@@ -25,12 +25,11 @@ from maity_hub import clock, events, idempotency, plain_text, restricted
 from maity_hub import tables as t
 from maity_hub.access import Membership, membership
 from maity_hub.auth import sessions
-from maity_hub.auth.caller import Caller, account_status_of
+from maity_hub.auth.caller import Caller
 from maity_hub.deps import AnyCaller, engine_of
-from maity_hub.errors import ApiError, invalid, rate_limited
+from maity_hub.errors import ApiError, invalid, rate_limited, require_open
 from maity_hub.namespace import ProjectRoute
-from maity_hub.policy import CLOSED_STATES
-from maity_hub.routes.tasks import _locked, _project_card
+from maity_hub.routes.tasks import locked_membership, project_card
 from maity_hub.views import deleted, ts
 
 router = APIRouter(route_class=ProjectRoute)
@@ -58,23 +57,15 @@ def _admit(conn: Connection, caller: Caller, slug: str, card_id: str) -> tuple[M
     standing. The answer outside the set is the same whether or not the card has a text."""
     mine = membership(conn, caller, slug)
     mine.require("project:read")
-    card = _project_card(conn, mine, card_id)
+    card = project_card(conn, mine, card_id)
     if mine.bridged or caller.bridge is not None:
         raise _refused("bridge_no_restricted", "a bridged call reaches no restricted text")
     if not restricted.in_set(conn, mine.project, mine.id):
         raise _refused("restricted", "you are not in this project's restricted-access set")
-    if caller.kind == "human":
-        session = None
-        if caller.human_session is not None:
-            session = conn.execute(
-                select(t.human_session).where(t.human_session.c.id_hash == caller.human_session)
-            ).first()
-        if session is None or not sessions.good_standing(
-            session, account_status=account_status_of(conn, caller)
-        ):
-            raise _refused(
-                "not_in_good_standing", "confirm this session's sign-in to read restricted text"
-            )
+    if caller.kind == "human" and not sessions.caller_in_good_standing(conn, caller):
+        raise sessions.not_in_good_standing(
+            "confirm this session's sign-in to read restricted text"
+        )
     return mine, card
 
 
@@ -306,7 +297,7 @@ def _admit_locked(
     """The project lock first, then the access check inside it (§6.4 "Access"): a set or
     membership change committed before the lock is seen, so a caller it removed writes
     nothing. The project the write decides on is the one read under the lock."""
-    locked = _locked(conn, membership(conn, caller, slug))
+    locked = locked_membership(conn, membership(conn, caller, slug))
     mine, card = _admit(conn, caller, slug, card_id)
     return replace(mine, project=locked.project), card
 
@@ -329,8 +320,7 @@ def put_restricted(slug: str, card_id: str, request: Request, caller: AnyCaller)
         row = _row(conn, card.id)
         if row is not None and row.text == text:
             return idempotency.Outcome(200, RESOURCE, card.id, _state(conn, card.id, row))
-        if mine.project.state in CLOSED_STATES:
-            raise ApiError(409, "project_closed", f"the project is {mine.project.state}")
+        require_open(mine.project.state)
         now = clock.now()
         _caps(conn, mine, card.id, put=True, now=now)
         if base_version != (row.version if row is not None else 0):

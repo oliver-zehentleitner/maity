@@ -175,21 +175,41 @@ def membership(conn: Connection, caller: Caller, slug: str) -> Membership:
     ).first()
     if row is None:
         raise not_found()
+    return of_row(conn, caller, project, row)
+
+
+def bridge_windows(conn: Connection, caller: Caller) -> tuple[dict[str, int], ...]:
+    """A bridge's call: its own membership's hidden windows (§6.2), which the reads hide beside
+    the served agent's; none, and no statement, for any other call."""
+    if caller.bridge is None:
+        return ()
+    return tuple(
+        conn.execute(
+            select(t.membership.c.isolation_windows).where(
+                t.membership.c.id == caller.bridge.membership_id
+            )
+        ).scalar()
+        or ()
+    )
+
+
+def of_row(
+    conn: Connection,
+    caller: Caller,
+    project: Any,
+    row: Any,
+    windows: tuple[dict[str, int], ...] | None = None,
+) -> Membership:
+    """The caller's `Membership` from its own active membership `row` in `project`, as
+    `membership` hands it to a route: a proxy's call with the owner's go for it (§2.3), a
+    bridge's with its own windows (`bridge_windows`, read here unless a list read them once
+    for all its rows as `windows`). A route that read the row itself builds it here, so a
+    proxy and a bridge are the same `Membership` either way (`routes.projects.list_projects`)."""
     go = (
         proxy_go.ProxyGo(conn, project.id, row.id, caller.on_request, caller.actor(row.id))
         if row.role_base == "proxy"
         else None
     )
-    bridge_windows: tuple[dict[str, int], ...] = ()
-    if caller.bridge is not None:
-        bridge_windows = tuple(
-            conn.execute(
-                select(t.membership.c.isolation_windows).where(
-                    t.membership.c.id == caller.bridge.membership_id
-                )
-            ).scalar()
-            or ()
-        )
     return Membership(
         project,
         row,
@@ -197,7 +217,7 @@ def membership(conn: Connection, caller: Caller, slug: str) -> Membership:
         caller.instance,
         caller.bridge is not None,
         go,
-        bridge_windows,
+        bridge_windows(conn, caller) if windows is None else windows,
     )
 
 
@@ -938,7 +958,7 @@ def owns_agent(conn: Connection, caller: Caller, agent_id: str) -> bool:
     """The caller is the human who owns the agent profile, a deleted one included (§6.3)."""
     if caller.kind != "human":
         return False
-    owner = conn.execute(
-        select(t.agent_profile.c.owner_id).where(t.agent_profile.c.id == agent_id)
-    ).scalar()
+    from maity_hub import agent_owners  # agent_owners -> isolation -> takeovers -> access
+
+    owner = agent_owners.owner_of(conn, agent_id)
     return owner is not None and owner == caller.human_id

@@ -2327,6 +2327,75 @@ def test_the_merges_index_is_built_over_existing_events_and_dropped_again(
     migrate(migrated)
 
 
+def test_verdict_set_seq_gets_its_index_and_the_placement_credential_index_goes(
+    migrated: Engine,
+) -> None:
+    """20261213011231 (§9.7, §8.5): the upgrade indexes `chat_verdict.set_seq`, which the
+    redaction of a `chat_verdict` event updates by, and drops `ix_placement_credential_id`,
+    which `uq_placement_credential_id_active` covers; the downgrade brings the old index back
+    and drops the new one, the verdict and its foreign key on `set_seq` kept either way."""
+    from sqlalchemy import insert, inspect, select
+
+    from maity_hub import tables as t
+    from tests import factory
+
+    revision = "20261213011231_verdict_set_seq"
+    project_id = factory.project(migrated, "alpha")
+    human_id = factory.human(migrated, "ada")
+    with migrated.begin() as conn:
+        for kind in ("message", "chat_verdict"):
+            conn.execute(
+                insert(t.event).values(
+                    project_id=project_id,
+                    kind=kind,
+                    at=factory.at("2026-12-13T01:00:00Z"),
+                    audience=[],
+                    payload={},
+                    redacted=False,
+                )
+            )
+        seqs = (
+            conn.execute(
+                select(t.event.c.seq).where(t.event.c.project_id == project_id).order_by("seq")
+            )
+            .scalars()
+            .all()
+        )
+        assert len(seqs) == 2
+        conn.execute(
+            insert(t.chat_verdict).values(
+                message_seq=seqs[0],
+                human_id=human_id,
+                project_id=project_id,
+                conversation_id="mem_alpha",
+                value="disagree",
+                sentence="Not so.",
+                set_seq=seqs[1],
+                at=factory.at("2026-12-13T01:00:00Z"),
+            )
+        )
+
+    def indexes(table: str) -> dict[str | None, list[str | None]]:
+        return {i["name"]: i["column_names"] for i in inspect(migrated).get_indexes(table)}
+
+    def kept() -> None:
+        with migrated.connect() as conn:
+            assert conn.execute(select(t.chat_verdict.c.set_seq)).scalars().all() == [seqs[1]]
+        keys = inspect(migrated).get_foreign_keys("chat_verdict")
+        assert ["set_seq"] in [k["constrained_columns"] for k in keys]
+
+    for _ in range(2):  # down and up again, twice
+        assert current_revision(migrated) == head_revision(migrated)
+        assert indexes("chat_verdict")["ix_chat_verdict_set_seq"] == ["set_seq"]
+        assert "ix_placement_credential_id" not in indexes("placement")
+        kept()
+        downgrade(migrated, _before(migrated, revision))
+        assert "ix_chat_verdict_set_seq" not in indexes("chat_verdict")
+        assert indexes("placement")["ix_placement_credential_id"] == ["credential_id"]
+        kept()
+        migrate(migrated)
+
+
 # What 20261121120000_inst_attach moves from `credential` to `instance_attachment` and from
 # `agent_session` to `agent_session_project` (§6.17, §5.3).
 _ATTACHMENT_MOVED = (
@@ -2905,6 +2974,56 @@ def test_review_signer_adds_two_null_columns_and_drops_them_again(engine: Engine
     migrate(engine)
 
 
+def test_the_review_signer_downgrade_keeps_the_event_seq_autoincrement_and_its_high_mark_on_sqlite(
+    engine: Engine,
+) -> None:
+    """The downgrade rebuilds `event` on SQLite: AUTOINCREMENT stays, and the seq of a highest
+    event deleted before it is not handed out again, after the downgrade nor after the upgrade
+    back (0002, §8.1: a reader that read it would skip the next one)."""
+    if engine.dialect.name != "sqlite":
+        return
+    from datetime import UTC, datetime
+
+    from tests import factory
+
+    rev = "20261123170000_review_signer"
+    migrate(engine, rev)
+    project = factory.project(engine, "seqs")
+
+    def ddl() -> str:
+        with engine.connect() as conn:
+            sql: str = conn.exec_driver_sql(
+                "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'event'"
+            ).scalar_one()
+        return sql
+
+    def insert_one() -> int:
+        with engine.begin() as conn:
+            seq = conn.exec_driver_sql(
+                "INSERT INTO event (project_id, kind, at, audience, payload, redacted)"
+                " VALUES (?, 'message', ?, '[\"all\"]', '{}', 0)",
+                (project, datetime(2026, 11, 23, 17, 0, tzinfo=UTC)),
+            ).lastrowid
+        assert isinstance(seq, int)
+        return seq
+
+    first, second = insert_one(), insert_one()
+    assert second == first + 1
+    with engine.begin() as conn:
+        conn.exec_driver_sql("DELETE FROM event WHERE seq = ?", (second,))
+    downgrade(engine, _before(engine, rev))
+    assert "AUTOINCREMENT" in ddl()
+    after_downgrade = insert_one()
+    assert after_downgrade == second + 1  # not `second` again
+    with engine.begin() as conn:
+        conn.exec_driver_sql("DELETE FROM event WHERE seq = ?", (after_downgrade,))
+    freed = insert_one()
+    assert freed == after_downgrade + 1  # AUTOINCREMENT: a freed highest seq stays unused
+    migrate(engine, rev)
+    assert "AUTOINCREMENT" in ddl()
+    assert insert_one() == freed + 1
+
+
 def test_org_link_check_adds_two_null_columns_and_its_downgrade_drops_organisation_links(
     engine: Engine,
 ) -> None:
@@ -3251,9 +3370,15 @@ def test_request_tombstone_brings_an_earlier_redaction_to_every_event_of_its_req
         for values in rows:  # one at a time: the seqs follow the list
             conn.execute(insert(t.event).values(**values))
 
+    from sqlalchemy import inspect
+
+    # The columns this revision knows: a later one adds to `event` (`wake_target`).
+    present = {column["name"] for column in inspect(engine).get_columns("event")}
+    known = [c for c in t.event.c if c.name in present]
+
     def stored() -> list[Any]:
         with engine.connect() as conn:
-            return list(conn.execute(select(t.event).order_by(t.event.c.seq)))
+            return list(conn.execute(select(*known).order_by(t.event.c.seq)))
 
     before = stored()
     assert [r.kind for r in before] == [r["kind"] for r in rows]
@@ -3540,3 +3665,189 @@ def test_a_pictures_source_is_checked_exactly_and_the_upgrade_stops_on_a_padded_
     drop("hum-padded", "hum-exact", "hum-uploaded", "hum-generated")
     migrate(engine)
     assert current_revision(engine) == head_revision(engine)
+
+
+def test_nl_request_id_withdraws_the_leftover_requests_once_and_drops_the_column(
+    migrated: Engine,
+) -> None:
+    """20261215095643 (§5.3, tsk-mpqqc07cww6v): an open per-episode notice a session still
+    names and an open digest request without stored lines are withdrawn, each with its
+    addressee's `personal_request_withdrawn` record and no event; a notice no session names,
+    one already closed, a digest with its lines, an owner's open chat-access consent and an
+    open report request (the last two of the digest's shape but for class, proposal or
+    report) stay as they are; the column goes. A downgrade re-adds it empty and reopens
+    nothing, the upgrade run again changes nothing, and the hourly digest pass afterwards
+    leaves the consent and the report request open."""
+    from sqlalchemy import insert, inspect, select, update
+
+    from maity_hub import clock, not_listening_digest
+    from maity_hub import tables as t
+    from maity_hub.events import transaction
+    from maity_hub.routes.requests import (
+        file_hub_digest,
+        file_hub_notice,
+        file_hub_report,
+        withdraw_hub_notice,
+    )
+    from tests import factory
+
+    revision = "20261215095643_nl_request_id"
+    before = _before(migrated, revision)
+    downgrade(migrated, before)
+    owner = factory.human(migrated, "owner")
+    project_id = factory.project(migrated, "alpha")
+    factory.membership(migrated, project_id, "owner", human_id=owner)
+    agent = factory.agent(migrated, project_id, owner, "coder")
+    line = {"membership_id": agent.membership_id, "instance": "wle2", "kind": "episode"}
+    other = factory.human(migrated, "other")
+    admin = factory.human(migrated, "admin")
+    # A second, ended session of the same instance (one live session per credential), so a
+    # second position row can name a request.
+    second_session = "ses-nl-second"
+    with migrated.begin() as conn:
+        conn.execute(
+            insert(t.agent_session).values(
+                id=second_session,
+                credential_id=agent.credential_id,
+                harness="Claude Code",
+                started_at=clock.now(),
+                last_seen_at=clock.now(),
+                live=None,
+                ended_at=clock.now(),
+            )
+        )
+        conn.execute(
+            insert(t.agent_session_project).values(
+                session_id=second_session, membership_id=agent.membership_id, acknowledged_seq=0
+            )
+        )
+        conn.execute(
+            insert(t.abuse_report).values(
+                id="rpt-nl-control",
+                reporter=owner,
+                account_id=other,
+                target_type="profile",
+                target_id=other,
+                reason="spam",
+                status="open",
+                created_at=clock.now(),
+            )
+        )
+    with transaction(migrated) as conn:
+
+        def notice() -> str:
+            return file_hub_notice(
+                conn, project_id, agent.membership_id, agent.agent_id, "agent is not listening", "-"
+            )
+
+        named, closed, unnamed = notice(), notice(), notice()
+        withdraw_hub_notice(conn, closed, "answered elsewhere")
+        legacy = file_hub_digest(conn, owner, "1 of your agent instances", "-", [line])
+        conn.execute(update(t.request).where(t.request.c.id == legacy).values(not_listening=None))
+        # A second owner's digest with its lines: the shape that stays.
+        current = file_hub_digest(conn, other, "1 of your agent instances", "-", [line])
+        # The owner's open chat-access consent, as `chat_request._insert` files it: the
+        # digest's shape but for its class and its proposal, and no lines either.
+        consent = "req-nl-chat-consent"
+        conn.execute(
+            insert(t.request).values(
+                id=consent,
+                project_id=None,
+                org_id=None,
+                **{"class": "consent"},
+                title="Chat access",
+                summary="-",
+                options=[{"id": "go", "label": "Allow"}, {"id": "no", "label": "Deny"}],
+                priority="normal",
+                to_kind="human",
+                to_human=owner,
+                personal=True,
+                filed_by="hub",
+                asked_by=None,
+                asked_by_human=None,
+                asked_session_id=None,
+                while_open="wait",
+                status="open",
+                humans_only=True,
+                proposal={"kind": "chat_access", "side": "in", "agents": [], "held": []},
+                created_at=clock.now(),
+            )
+        )
+        reported = file_hub_report(conn, admin, "rpt-nl-control", "A profile was reported")
+    position = _reflected(migrated, "agent_session_project")["agent_session_project"]
+    with migrated.begin() as conn:
+        conn.execute(
+            update(position)
+            .where(position.c.session_id == agent.session_id)
+            .values(not_listening_request_id=named)
+        )
+        # A second session row that names the closed one: it stays closed as it was.
+        conn.execute(
+            update(position)
+            .where(position.c.session_id == second_session)
+            .values(not_listening_request_id=closed)
+        )
+        links: dict[str, str | None] = dict(
+            conn.execute(select(position.c.session_id, position.c.not_listening_request_id)).all()
+        )
+    assert links == {agent.session_id: named, second_session: closed}
+
+    def state() -> tuple[dict[str, Any], list[Any], list[Any]]:
+        with migrated.connect() as conn:
+            requests = {r.id: r._asdict() for r in conn.execute(select(t.request))}
+            records = conn.execute(
+                select(
+                    t.account_record.c.human_id, t.account_record.c.type, t.account_record.c.data
+                ).order_by(t.account_record.c.n)
+            ).all()
+            kinds = conn.execute(select(t.event.c.kind).order_by(t.event.c.seq)).scalars().all()
+        return requests, list(records), list(kinds)
+
+    old_requests, old_records, old_events = state()
+    migrate(migrated, revision)
+    requests, records, kinds = state()
+    assert kinds == old_events  # no event
+    for request_id, reason in (
+        (named, "the owner's digest replaces it"),
+        (legacy, "what the digest shows changed; a new one follows when something is new"),
+    ):
+        row = requests[request_id]
+        assert (row["status"], row["withdraw_reason"]) == ("withdrawn", reason)
+        assert row["withdrawn_at"] is not None and row["task_snapshot"] is None
+        assert row["changed_by_credential"] is None
+    for request_id in (closed, unnamed, current, consent, reported):
+        assert requests[request_id] == old_requests[request_id]
+    assert (requests[consent]["status"], requests[reported]["status"]) == ("open", "open")
+    assert records[: len(old_records)] == old_records
+    assert records[len(old_records) :] == [
+        (
+            owner,
+            "personal_request_withdrawn",
+            {"request_id": named, "project_id": project_id, "org_id": None, "status": "withdrawn"},
+        ),
+        (
+            owner,
+            "personal_request_withdrawn",
+            {"request_id": legacy, "project_id": None, "org_id": None, "status": "withdrawn"},
+        ),
+    ]
+    columns = {c["name"] for c in inspect(migrated).get_columns("agent_session_project")}
+    assert "not_listening_request_id" not in columns
+
+    # The downgrade re-adds the column empty and reopens nothing; the upgrade again changes
+    # nothing.
+    downgrade(migrated, before)
+    position = _reflected(migrated, "agent_session_project")["agent_session_project"]
+    with migrated.connect() as conn:
+        assert set(conn.execute(select(position.c.not_listening_request_id)).scalars()) == {None}
+    assert state() == (requests, records, kinds)
+    migrate(migrated, revision)
+    assert state() == (requests, records, kinds)
+    migrate(migrated)
+    assert current_revision(migrated) == head_revision(migrated)
+    # The hourly digest pass takes neither for a digest (the other owner's digest goes, as
+    # nobody of theirs is away).
+    not_listening_digest.run(migrated)
+    after, _, _ = state()
+    for request_id in (consent, reported):
+        assert after[request_id] == requests[request_id], request_id

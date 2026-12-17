@@ -2,8 +2,10 @@
 // (js/chats.js): a room the owner holds for agent profiles they own,
 // including agents that share no project. No attachments, no meat-proxy
 // switch and no per-participant wake: a mention is the only wake, and
-// reporting a message here is not built (§16.8). Messages are drawn as
-// in a group chat (js/chat.js, M.chatParts).
+// reporting a message here is not built (§16.8). The open conversation is
+// the pane every chat shares (js/conversation-pane.js), as a group chat's
+// messages; a cross chat keeps its head, managing it, leaving, and the
+// re-read of the chat itself on each round of the Chats page.
 "use strict";
 
 window.Maity = window.Maity || {};
@@ -12,7 +14,6 @@ window.Maity = window.Maity || {};
   const { h, append, clear } = M.dom;
 
   const MAX_PEOPLE = 12;
-  const EARLIER_PAGE = 50;
 
   const REFUSED = {
     get too_few() { return M.t("cross.refused.too_few"); },
@@ -36,7 +37,8 @@ window.Maity = window.Maity || {};
     return err;
   }
 
-  const titleOf = (ctx, view) => view.title || M.fmt.list(view.participants.filter((p) => p.member_id !== ctx.me.id).map((p) => ctx.nameOf(p.member_id))) || M.t("cross.untitled");
+  // The title, or the names of the others, without bidi controls, as a member's name is drawn (tsk-4t267a0r0272).
+  const titleOf = (ctx, view) => M.dom.bareName(view.title || M.fmt.list(view.participants.filter((p) => p.member_id !== ctx.me.id).map((p) => ctx.nameOf(p.member_id))) || M.t("cross.untitled"));
 
   // One's own agent profiles (§6.3). A profile with no membership cannot be added.
   async function profiles(ctx) {
@@ -64,7 +66,7 @@ window.Maity = window.Maity || {};
       const known = (ctx.projects || []).find((p) => p.full_name === full);
       const name = (known && known.name) || full;
       return h("span", { class: "msg-project", title: name },
-        M.projectMark(full, name, (ctx.projectViews || {})[full], "small"),
+        M.projectMark(full, name, known, "small"),
         h("span", { class: "visually-hidden" }, (i ? ", " : "") + name));
     }));
   }
@@ -137,7 +139,8 @@ window.Maity = window.Maity || {};
 
   // ---- the open chat -----------------------------------------------------
 
-  async function open(ctx, holder, list, id, parts) {
+  async function open(ctx, holder, list, id) {
+    const P = M.chatParts;
     const base = "/me/cross-chats/" + encodeURIComponent(id);
     const path = base + "/messages";
     let view;
@@ -162,7 +165,7 @@ window.Maity = window.Maity || {};
       if (!person || person.kind !== "agent") return [];
       return (person.projects || []).map((full) => {
         const known = (ctx.projects || []).find((p) => p.full_name === full);
-        return { slug: full, name: (known && known.name) || full, view: (ctx.projectViews || {})[full] };
+        return { slug: full, name: (known && known.name) || full, view: known };
       });
     };
     const item = list.crossItem ? list.crossItem(id) : null;
@@ -171,144 +174,80 @@ window.Maity = window.Maity || {};
     const owner = () => view.created_by === ctx.me.id;
     const inChat = (memberId) => view.participants.some((p) => p.member_id === memberId);
 
-    const pane = h("section", { class: "chat-pane cross-chat", "aria-label": M.t("cross.pane", { title: titleOf(ctx, view) }) });
-    append(holder, pane);
-    const pollStatus = M.statusLine();
-    const status = M.statusLine();
-    status.el.setAttribute("tabindex", "-1");
+    const section = h("section", { class: "chat-pane cross-chat", "aria-label": M.t("cross.pane", { title: titleOf(ctx, view) }) });
+    append(holder, section);
+    const heading = h("h2", { class: "group-title", tabindex: "-1" }, M.dom.isolated(titleOf(ctx, view)));
+    const offered = () => view.participants.map((p) => {
+      const member = ctx.memberById[p.member_id] || {};
+      return Object.assign({}, member, { id: p.member_id, kind: p.kind, handle: p.handle, display_name: member.display_name || p.handle });
+    });
 
-    const first = await parts.newestPage(path, item && item.last_message && item.last_message.seq ? item.last_message.seq + 1 : null, ctx.stale);
-    if (ctx.stale && ctx.stale()) return;
-    const all = first.items;
-    let earlier = first.earlier;
-    let cursor = first.cursor || 0;
-    if (list.refresh) list.refresh(false);
-    const theirs = all.filter((m) => m.from !== ctx.me.id);
-    const firstUnread = unreadBefore && theirs.length >= unreadBefore ? theirs[theirs.length - unreadBefore].seq : null;
-
-    async function redact(msg) {
-      const reason = parts.askReason(M.t("group.redact.ask"));
-      if (reason === null) return;
-      status.busy(M.t("group.redact.busy"));
-      try {
-        const fresh = await M.api.post(base + "/messages/" + encodeURIComponent(msg.id) + "/redact", { reason });
-        const at = all.findIndex((m) => m.seq === msg.seq);
-        if (at >= 0) all[at] = fresh;
-        redraw();
-        status.ok(M.t("group.redact.done"));
-      } catch (err) {
-        status.fail(M.t("group.redact.failed"), said(err));
-      }
-    }
-
-    function quote(msg) {
-      if (!text) return;
-      if (text.composeOpen) text.composeOpen();
-      text.value = parts.quoteOf(ctx, msg) + text.value;
-      parts.drafts.set(key, text.value);
-      text.focus();
-    }
-    const mayRedact = () => owner();
-    const opts = { group: true, onRedact: mayRedact() ? redact : null, canDeleteFile: () => false };
-    const messages = h("ol", { class: "messages", "aria-live": "polite" });
-    let text = null;
-    const follow = parts.follower(messages, () => (text || heading).focus());
-    let draw = null;
-    function redraw() {
-      opts.onRedact = mayRedact() ? redact : null;
-      draw = parts.timeline(ctx, new Map(), firstUnread, closed() ? null : quote, opts);
-      clear(messages);
-      if (!all.length) {
-        append(messages, h("li", { class: "empty" }, h("p", null, earlier === null ? M.t("group.empty.none") : M.t("group.empty.nothing_new")),
-          h("p", { class: "muted" }, earlier === null ? M.t("group.empty.none_hint") : M.t("group.empty.nothing_new_hint"))));
-      } else {
-        all.forEach((m) => append(messages, draw(m)));
-      }
-    }
-    redraw();
-
-    const earlierBox = h("div", { class: "earlier" });
-    let readingOlder = false;
-    async function older(focusAfter) {
-      if (earlier === null || readingOlder) return;
-      readingOlder = true;
-      try {
-        const page = await M.api.get(path + "?before=" + encodeURIComponent(earlier) + "&limit=" + EARLIER_PAGE);
-        const fresh = page.items.filter((m) => !all.some((x) => x.seq === m.seq));
-        earlier = page.earlier === undefined ? null : page.earlier;
-        const height = messages.scrollHeight;
-        const top = messages.scrollTop;
-        all.unshift(...fresh);
-        redraw();
-        messages.scrollTop = top + (messages.scrollHeight - height);
-        drawEarlier();
-        if (focusAfter) { const again = earlierBox.querySelector("button"); (again || messages).focus(); }
-      } catch (err) {
-        const button = earlierBox.querySelector("button");
-        if (button) button.disabled = false;
-        pollStatus.fail(M.t("group.earlier.failed"), err);
-      } finally {
-        readingOlder = false;
-      }
-    }
-    function drawEarlier() {
-      clear(earlierBox);
-      if (earlier === null) return;
-      append(earlierBox, h("button", {
-        type: "button", class: "small",
-        onclick: (e) => { e.target.disabled = true; older(true); },
-      }, M.t("group.earlier.show")));
-    }
-    drawEarlier();
-    messages.addEventListener("scroll", () => { if (messages.scrollTop < parts.NEAR_TOP) older(false); });
-
-    function add(msg) {
-      if (all.some((m) => m.seq === msg.seq)) return;
-      all.push(msg);
-      const empty = messages.querySelector(".empty");
-      if (empty) redraw();
-      else append(messages, draw(msg));
-      follow.added(msg.from === ctx.me.id);
-      if (msg.seq > cursor) cursor = msg.seq;
-    }
-
-    // A cross chat has no feed (§9.5): what is new comes after the cursor, and a
-    // removal made elsewhere (another session of the owner) by reading again one
-    // page per nudge, walking back over what is shown, as a group chat does
-    // (js/group-chat.js).
-    let resyncBefore = null;
-    async function removals() {
-      const before = resyncBefore || cursor + 1;
-      const page = await M.api.get(path + "?before=" + encodeURIComponent(before) + "&limit=" + parts.HISTORY_PAGE);
-      const oldestShown = all.length ? all[0].seq : 0;
-      const lowest = page.items.length ? Math.min(...page.items.map((m) => m.seq)) : null;
-      resyncBefore = lowest !== null && page.items.length === parts.HISTORY_PAGE && lowest > oldestShown ? lowest : null;
-      let changed = false;
-      page.items.forEach((m) => {
-        const at = all.findIndex((x) => x.seq === m.seq);
-        if (at >= 0 && parts.isRemoved(m) && !parts.isRemoved(all[at])) { all[at] = m; changed = true; }
-      });
-      if (changed) { const top = messages.scrollTop; redraw(); messages.scrollTop = top; }
-    }
-
-    ctx.onEvents(async (events) => {
-      if (!events.some((e) => e.kind === "message" || e.kind === parts.RESYNC)) return;
-      try {
-        const fresh = await M.api.get(path + "?after=" + encodeURIComponent(cursor));
-        fresh.items.forEach(add);
-        if (events.some((e) => e.kind === parts.RESYNC)) await removals();
-        const again = await M.api.get(base);
-        if (again.access !== view.access || !!again.closed_at !== closed()) { ctx.refresh(); return; }
+    // The shared pane with a cross chat's rules: no file, no verdict (§9.7), the owner removes a
+    // message (also once it is closed) by its id on the chat's own route, the draft under
+    // "cross/<id>", a closed chat read only. The rule of every open chat (firstUnreadSeq): more
+    // unread than the page holds puts the line at its first.
+    let pane = null;
+    pane = await M.conversationPane(ctx, {
+      path, kind: "cross", id, list, newest: item && item.last_message && item.last_message.seq ? item.last_message.seq + 1 : null,
+      unread: unreadBefore, isTheirs: (m) => m.from !== ctx.me.id, heading,
+      // Only ever on Chats, which fits its own layout and reads the list after each round (js/chats.js update).
+      fit: null, listByCaller: true,
+      mayRedact: owner(), redactSaid: (err) => said(err),
+      redactPath: (msg) => base + "/messages/" + encodeURIComponent(msg.id) + "/redact",
+      canDeleteFile: () => false, verdictPath: null,
+      empty: (earlier) => [h("p", null, earlier === null ? M.t("group.empty.none") : M.t("group.empty.nothing_new")),
+        h("p", { class: "muted" }, earlier === null ? M.t("group.empty.none_hint") : M.t("group.empty.nothing_new_hint"))],
+      words: {
+        earlier: M.t("group.earlier.show"), earlierFailed: M.t("group.earlier.failed"), newFailed: M.t("group.fetch_failed"),
+        againFailed: M.t("group.fetch_failed"), removeAsk: M.t("group.redact.ask"),
+        removeBusy: M.t("group.redact.busy"), removeDone: M.t("group.redact.done"), removeFailed: M.t("group.redact.failed"),
+      },
+      readonly: closed() ? h("p", { class: "muted group-readonly" }, M.t("cross.readonly.closed")) : null,
+      compose: closed() ? null : {
+        key: "cross/" + id, placeholder: M.t("group.compose.placeholder"),
+        label: h("label", { for: "chat-text" }, M.tn("group.compose.label", { keys: h("span", { class: "visually-hidden" }, M.t("group.compose.keys", { keys: M.dom.SEND_KEYS })) })),
+        // A short @handle only: a global name (@owner/agent) is not checked here, the hub resolves it. The group
+        // words are off, as the hub reads a cross chat (cross_chats.py, candidates): @all stays text, no hint.
+        hint: (value) => {
+          const handles = new Set(view.participants.map((p) => p.handle));
+          const outside = M.mentionsIn(value).filter((x) => !x.owner && !handles.has(x.handle)).map((x) => x.handle);
+          return outside.length ? M.t("group.compose.outside", { handle: outside[0] }) : null;
+        },
+        picker: (text, typed) => M.mentionPicker(text, () => Promise.resolve(offered()), ctx.me.id, { allowed: (m) => inChat(m.id), onPick: typed }),
+        files: null,
+        words: { send: M.t("group.compose.send"), sending: M.t("group.compose.sending"), failed: M.t("group.compose.failed") },
+        said: (err) => said(err),
+      },
+      // A cross chat has no feed (§9.5): Chats drives the pane, which walks back over what is shown
+      // for a removal made elsewhere (another session of the owner) and reads what is new. Before
+      // what is new, the chat itself is read again: its people and title drawn in place, a change of
+      // access or of closed draws the page anew.
+      onPull: async () => {
+        let again;
+        try {
+          again = await M.api.get(base);
+        } catch (err) {
+          // A newer chat opened meanwhile: this one's answer redraws nothing.
+          if (ctx.stale && ctx.stale()) return false;
+          if (err.status === 404) pane.pollStatus.fail(M.t("group.gone"), { message: M.t("cross.missing") });
+          else pane.pollStatus.fail(M.t("group.fetch_failed"), err);
+          return false;
+        }
+        if (ctx.stale && ctx.stale()) return false;
+        if (again.access !== view.access || !!again.closed_at !== closed()) { ctx.refresh(); return false; }
         view = again;
         ctx.memberById = indexMembers(ctx, view);
         drawHead();
-        pollStatus.done();
-        // The list is read by the page right after this (js/chats.js update), not here as well.
-      } catch (err) {
-        if (err.status === 404) pollStatus.fail(M.t("group.gone"), { message: M.t("cross.missing") });
-        else pollStatus.fail(M.t("group.fetch_failed"), err);
-      }
+        return true;
+      },
+      gone: (err) => {
+        if (err.status !== 404) return false;
+        pane.pollStatus.fail(M.t("group.gone"), { message: M.t("cross.missing") });
+        return true;
+      },
     });
+    if (ctx.stale && ctx.stale()) return;
+    const { status, pollStatus } = pane;
 
     const listed = (nodes) => nodes.map((n, i) => [i ? ", " : null, n]);
     const people = () => h("p", { class: "muted group-people-line" }, M.tn("cross.people", {
@@ -382,92 +321,38 @@ window.Maity = window.Maity || {};
       return box;
     }
 
-    const key = "cross/" + id;
-    let compose = null;
-    let hintMention = () => {};
-    if (closed()) {
-      compose = h("p", { class: "muted group-readonly" }, M.t("cross.readonly.closed"));
-    } else {
-      text = h("textarea", { id: "chat-text", rows: "3", placeholder: M.t("group.compose.placeholder") });
-      text.value = parts.drafts.get(key) || "";
-      const hint = h("p", { class: "hint mention-hint", "aria-live": "polite", hidden: true });
-      // A short @handle only: a global name (@owner/agent) is not checked here, the hub resolves it.
-      hintMention = () => {
-        const handles = new Set(view.participants.map((p) => p.handle));
-        const outside = parts.shortMentions(text.value).filter((hd) => !handles.has(hd));
-        clear(hint);
-        hint.hidden = !outside.length;
-        if (outside.length) append(hint, M.t("group.compose.outside", { handle: outside[0] }));
-      };
-      const typedInChat = () => {
-        if (text.value.trim()) parts.drafts.set(key, text.value); else parts.drafts.delete(key);
-        hintMention();
-      };
-      text.addEventListener("input", typedInChat);
-      hintMention();
-      const button = h("button", { type: "submit", class: "primary" }, M.t("group.compose.send"));
-      const offered = () => view.participants.map((p) => {
-        const member = ctx.memberById[p.member_id] || {};
-        return Object.assign({}, member, { id: p.member_id, kind: p.kind, handle: p.handle, display_name: member.display_name || p.handle });
-      });
-      const sendIt = async (e) => {
-        e.preventDefault();
-        const body = text.value.trim();
-        if (!body) { text.focus(); return; }
-        button.disabled = true;
-        status.busy(M.t("group.compose.sending"));
-        try {
-          add(await M.api.post(path, { body }));
-          text.value = "";
-          parts.drafts.delete(key);
-          hintMention();
-          status.done();
-          if (list.refresh) list.refresh(false);
-        } catch (err) {
-          status.fail(M.t("group.compose.failed"), said(err));
-        } finally {
-          button.disabled = false;
-        }
-      };
-      M.dom.sendOnCtrlEnter(text, sendIt, button);
-      compose = h("form", { class: "compose", onsubmit: sendIt });
-      append(compose,
-        parts.composeHead(compose, text, h("label", { for: "chat-text" }, M.tn("group.compose.label", { keys: h("span", { class: "visually-hidden" }, M.t("group.compose.keys", { keys: M.dom.SEND_KEYS })) }))),
-        text, M.mentionPicker(text, () => Promise.resolve(offered()), ctx.me.id, { allowed: (m) => inChat(m.id), onPick: typedInChat }), hint,
-        parts.actionRow(null, button, null, status));
-    }
-
-    const heading = h("h2", { class: "group-title", tabindex: "-1" }, titleOf(ctx, view));
     const head = h("div", { class: "group-head" });
     function drawHead() {
       const had = document.activeElement && head.contains(document.activeElement) ? document.activeElement.id : null;
-      heading.textContent = titleOf(ctx, view);
-      pane.setAttribute("aria-label", M.t("cross.pane", { title: titleOf(ctx, view) }));
+      append(clear(heading), M.dom.isolated(titleOf(ctx, view)));
+      section.setAttribute("aria-label", M.t("cross.pane", { title: titleOf(ctx, view) }));
       append(clear(head), people(), manage());
       const again = had && Array.from(head.querySelectorAll("input, select, button")).find((e) => e.id === had);
       if (again) again.focus();
-      hintMention();
+      pane.hintMention();
     }
     async function refreshView() {
       let fresh;
       try {
         fresh = await M.api.get(base);
       } catch (err) {
+        // A newer chat opened on Chats meanwhile: this one's answer redraws nothing, as a group chat's.
+        if (ctx.stale && ctx.stale()) return;
         if (err.status === 404) { ctx.refresh(); return; }
         pollStatus.fail(M.t("group.fetch_failed"), err);
         return;
       }
+      if (ctx.stale && ctx.stale()) return;
       if (fresh.access !== view.access || !!fresh.closed_at !== closed()) { ctx.refresh(); return; }
       view = fresh;
       ctx.memberById = indexMembers(ctx, view);
       drawHead();
     }
     drawHead();
-    append(pane,
+    pane.mount(section,
       h("a", { class: "chat-back", href: "/chats" }, M.t("group.back")),
-      h("div", { class: "toolbar" }, heading, parts.fullScreen(ctx, pane), closed() ? h("span", { class: "flag" }, M.t("group.closed_flag")) : null),
-      head, earlierBox, messages, follow.pill, pollStatus.el, compose,
-      status.el.parentNode ? null : status.el);
+      h("div", { class: "toolbar" }, heading, P.fullScreen(ctx, section), closed() ? h("span", { class: "flag" }, M.t("group.closed_flag")) : null),
+      head);
     profiles(ctx).then((agents) => {
       if (ctx.stale && ctx.stale()) return;
       agentList = agents;
@@ -481,11 +366,8 @@ window.Maity = window.Maity || {};
       agentList = [];
       pollStatus.fail((reason) => M.t("agents.project.read_failed", { reason }), err);
     });
-    window.setTimeout(() => {
-      parts.fitToScreen(holder.parentNode || holder);
-      follow.open(messages.querySelector(".new-line"));
-      if (window.matchMedia && window.matchMedia("(max-width: 720px)").matches) heading.focus();
-    }, 0);
+    // The open pane, for Chats to drive (js/chats.js: pull, resync, close).
+    return pane;
   }
 
   M.crossChat = { create, open };

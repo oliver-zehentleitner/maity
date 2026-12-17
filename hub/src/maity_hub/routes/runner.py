@@ -49,6 +49,7 @@ from maity_hub import placements as pl
 from maity_hub import tables as t
 from maity_hub.auth.caller import Caller
 from maity_hub.codes import digest, new_code, new_token, normalise_code
+from maity_hub.config import Settings
 from maity_hub.db import retrying
 from maity_hub.deps import RunnerCaller, engine_of, settings_of, wait_of
 from maity_hub.errors import ApiError, hub_revoked_reason, invalid, not_found
@@ -267,8 +268,11 @@ def _settle_requests(conn: Connection, runner_id: str, capabilities: Capabilitie
         )
 
 
-def _projects(conn: Connection, runner_id: str) -> list[dict[str, Any]]:
-    """The projects a runner reads: attached, or with an active placement of it (§15.8)."""
+def _projects(
+    conn: Connection, runner_id: str, forge_hosts: tuple[tuple[str, str], ...]
+) -> list[dict[str, Any]]:
+    """The projects a runner reads: attached, or with an active placement of it (§15.8), each
+    with the kind the operator's read list gives its repository (`pl.runner_forge_kind`)."""
     ids = pl.reading_projects(conn, runner_id)
     owner_id = conn.execute(select(t.runner.c.owner_id).where(t.runner.c.id == runner_id)).scalar()
     rows = conn.execute(
@@ -285,16 +289,20 @@ def _projects(conn: Connection, runner_id: str) -> list[dict[str, Any]]:
         .where(t.project.c.id.in_(ids))
         .order_by(t.project.c.slug)
     ).all()
-    return [
-        {
-            "slug": r.slug,
-            "full_name": f"{r.handle}/{r.slug}",
-            "name": r.name,
-            # Withheld from an outsider's runner while not found public (§15.8, ruling Q1).
-            "repository": repository_for(conn, r, owner_id),
-        }
-        for r in rows
-    ]
+    found = []
+    for r in rows:
+        # Withheld from an outsider's runner while not found public (§15.8, ruling Q1).
+        repository = repository_for(conn, r, owner_id)
+        found.append(
+            {
+                "slug": r.slug,
+                "full_name": f"{r.handle}/{r.slug}",
+                "name": r.name,
+                "repository": repository,
+                "forge_kind": pl.runner_forge_kind(repository, forge_hosts),
+            }
+        )
+    return found
 
 
 def _refuse_revoked(conn: Connection, caller: Caller) -> None:
@@ -323,7 +331,9 @@ def hello(body: Hello, request: Request, caller: RunnerCaller) -> JSONResponse:
     `resume` (§15.8)."""
     runner_id = caller.runner_id
     assert runner_id is not None
-    skill = ktw_skill.for_runner(settings_of(request))
+    settings = settings_of(request)
+    skill = ktw_skill.for_runner(settings)
+    hosts = settings.forge_hosts
 
     def run() -> dict[str, Any]:
         with events.transaction(engine_of(request)) as conn:
@@ -371,8 +381,10 @@ def hello(body: Hello, request: Request, caller: RunnerCaller) -> JSONResponse:
             packet = {
                 "server_time": clock.rfc3339(now),
                 "runner": {"id": runner_id, "name": name, "session_id": session_id},
-                "projects": _projects(conn, runner_id),
-                "placements": [pl.for_runner(conn, p, skill, sessions) for p in rows],
+                "projects": _projects(conn, runner_id, hosts),
+                "placements": [
+                    pl.for_runner(conn, p, skill, sessions, forge_hosts=hosts) for p in rows
+                ],
                 "cursor": events.highest_for_runner(
                     conn, event_project_ids(conn, runner_id), runner_id
                 ),
@@ -604,10 +616,11 @@ def _own_placement(conn: Connection, runner_id: str, placement_id: str) -> Any:
     return found
 
 
-def _runner_answer(conn: Connection, placement: Any, skill: dict[str, str]) -> dict[str, Any]:
+def _runner_answer(conn: Connection, placement: Any, settings: Settings) -> dict[str, Any]:
     """The runner gets its own finding back with its log lines (§15.7)."""
+    skill = ktw_skill.for_runner(settings)
     return {
-        **pl.for_runner(conn, placement, skill),
+        **pl.for_runner(conn, placement, skill, forge_hosts=settings.forge_hosts),
         "active": placement.active is True,
         "reported": pl.shown_report(placement.reported, logs=True),
     }
@@ -619,14 +632,16 @@ def runner_placements(request: Request, caller: RunnerCaller, closed: bool = Fal
     has not reported removed, wherever they are (§15.5, §15.8)."""
     runner_id = caller.runner_id
     assert runner_id is not None
-    skill = ktw_skill.for_runner(settings_of(request))
+    settings = settings_of(request)
+    skill = ktw_skill.for_runner(settings)
+    hosts = settings.forge_hosts
     with engine_of(request).begin() as conn:
         if closed:
             rows = pl.runner_reads_closed(conn, runner_id)
             sessions = pl.runner_sessions(conn, rows)
             items = [
                 {
-                    **pl.for_runner(conn, p, skill, sessions),
+                    **pl.for_runner(conn, p, skill, sessions, forge_hosts=hosts),
                     "active": False,
                     "closed_reason": p.closed_reason,
                 }
@@ -635,7 +650,7 @@ def runner_placements(request: Request, caller: RunnerCaller, closed: bool = Fal
         else:
             rows = pl.runner_reads(conn, runner_id)
             sessions = pl.runner_sessions(conn, rows)
-            items = [pl.for_runner(conn, p, skill, sessions) for p in rows]
+            items = [pl.for_runner(conn, p, skill, sessions, forge_hosts=hosts) for p in rows]
         return JSONResponse({"items": items, "next_cursor": None})
 
 
@@ -660,8 +675,7 @@ def report_status(
             # Supervised only (§15.7); a report of an older generation may predate a mode change.
             raise invalid({"run": "only_supervised"})
         after = pl.report(conn, placement, body.model_dump(), caller.runner_actor())
-        skill = ktw_skill.for_runner(settings_of(request))
-        return JSONResponse(_runner_answer(conn, after, skill))
+        return JSONResponse(_runner_answer(conn, after, settings_of(request)))
 
 
 class WorkspaceReport(Strict):
@@ -711,7 +725,7 @@ def report_workspace(
         after = pl.workspace_report(conn, placement, body.model_dump(), caller.runner_actor())
         return JSONResponse(
             {
-                **_runner_answer(conn, after, ktw_skill.for_runner(settings_of(request))),
+                **_runner_answer(conn, after, settings_of(request)),
                 "workspace_outcome": pl.workspace_outcome(after),
             }
         )

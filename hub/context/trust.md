@@ -172,9 +172,11 @@ answers the built-in role first, as it always did. What tells a kept project rol
 one's is the membership's `role_base`: the built-in role's is the role itself, the project role's is its
 base. So every place that looks a member's role up in `project.roles` takes the row's `role_base` too:
 `project_roles.custom_of(project, role, base)` answers the project role only where the base is not the
-built-in role, and `rules.generate`, `rules.rule_role`/`reviews`, `guide.of` and `guide.role_guide` take
-`base` from the three callers that hold the membership (the resume, the briefing view and the rules
-route). `GET …/roles` asks `role_guide` with the built-in role as its own base, so a kept project role's
+built-in role; `rules.generate`, `rules.rule_role`/`reviews` and `guide.role_guide` take `base`, which
+`rules.for_member` reads from the membership for the three callers that render a member's rules (the
+resume, the briefing view and the rules route, rules.md 4c5601f9), and the guide's layers take it from
+the row (`briefing_layers`). `guide.of` keeps the parameter but has no caller in the hub's code.
+`GET …/roles` asks `role_guide` with the built-in role as its own base, so a kept project role's
 guide never stands in a built-in role's row. `project_roles.parse` takes the names the project already has
 (`kept`), so a `PUT` keeps the stored entry and refuses a new one as `reserved`. `uses` counts only the
 memberships whose `role_base` is not the name, and for a name that is a built-in role it stops there: every
@@ -633,3 +635,38 @@ for a hidden member, given before any lookup, leaves nothing to tell apart.
 - A reason of its own (`outside_trust`) for these tokens: it would tell the
   agent that the token form exists and is closed to it, where the contract
   already answers any recipient it may not name as `not_a_member`.
+
+## The done authority is one table of roles; `holder` and `admin` stay each reader's own check
+
+**Id:** 67d30095-a4d3-4f26-b1e8-dfb2d60a0e67
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** clean-up card tsk-kj17zr6m1mv2 item 1 (from audit tsk-hgnbapyw7hnh), the plan and the lead's go on the card, 2026-12-15; `cards.DONE_AUTHORITY`, `hub/tests/test_done_authority.py`
+**Revisit when:** `done_authority` gains a value, a role other than `reviewer` and `tester` decides done, or the admins' check is made one rule across the hub
+
+Which built-in roles hold each `done_authority` (§6.4) is written once, as
+`cards.DONE_AUTHORITY`: `reviewer` → `reviewer`, `tester` → `tester`,
+`reviewer_and_tester` → both, `admin` → none. The readers derive their own
+shape from it: the scopes that hold it (`cards.done_scopes`, which
+`has_done_authority`, the refusal's one scope `authority_scope` and
+`cover.may_take_card` use), the `role:` tokens of a `task_merged`
+(`cards.done_role_tokens`), the roles `events._merge_wakes` wakes, the
+testers in a `task_reported`'s audience, and the authorities a merge narrows
+to one reviewer (`review_wake.NARROWED_AUTHORITIES`). `holder` is not in the
+table, and `admin` names no role: each reader keeps its own check for them
+(the holding instance; `tasks:admin`, `trust:admin` or `in_admin_team`).
+
+**Reason:** the same rule stood in seven places, each in a shape of its own, and they
+had already drifted apart in what they spelled out (one scope here, two there).
+A new authority value, or a change to which role signs, had to be made in
+every place. With one table it is made once, and pin tests hold each reader's
+outcome.
+
+**Rejected alternatives:**
+- One table that also covers `holder` and `admin`: the admins are checked
+  three different ways at the readers, by a scope, an audience token and the
+  admin team, and the holder by its instance. A table entry for them would
+  only move those differences into special cases inside the helpers.
+- Keeping the per-module tables and adding a test that they agree: it leaves
+  the seven places to edit, and a test only for the cases it lists.

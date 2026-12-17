@@ -73,6 +73,10 @@ SHAPES: dict[str, tuple[str, set[str]]] = {
         {"roles", "guides"},
     ),
     "/projects/{}/{}/claim-requests": PAGE,  # §6.5 "What waits for a confirmer"
+    "/projects/{}/{}/forge/token": (
+        "| `GET /projects/{owner}/{slug}/forge/token` |",
+        {"configured", "url", "set_at", "set_by", "expires_at", "scopes", "last_result"},
+    ),
     "/projects/{}/{}/contribution": (
         "What is built so far answers `{agent_owners, outside_roles,",
         {
@@ -98,6 +102,7 @@ KNOWN_GAPS: dict[str, set[str]] = {}
 
 # GET routes under /api/v1/ that answer no contract shape, each with its reason.
 OUTSIDE = {
+    "/auth/oauth/{}/callback",  # a page or a `303` for the browser, no JSON shape (§2.11.2)
     "/openapi.json",  # the machine form of the routes, not an answer the contract shapes (§12)
 }
 

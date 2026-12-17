@@ -31,14 +31,11 @@ from starlette.staticfiles import NotModifiedResponse
 from starlette.types import Receive, Scope, Send
 
 from maity_hub import compression, paths, public_pages, render
+from maity_hub.asset_dirs import ASSET_DIRS
 from maity_hub.auth.caller import raw_path_of
 from maity_hub.errors import error_response
 from maity_hub.frame import Frame, frame_sheets
 
-# The built files the dashboard names under `/assets/` (§16.11): web/'s directories of
-# scripts, stylesheets and brand files, and the vendored libraries (web/vendor/). Everything
-# else in web/ (the page itself, fixtures, tools, the README, context/) is not served as a file.
-ASSET_DIRS = frozenset({"brand", "css", "js", "vendor"})
 SHELL_HEADERS = {
     "Cache-Control": "no-cache",  # small, and it must follow a deploy at once (§16.11)
     "X-Robots-Tag": "noindex",
@@ -451,10 +448,12 @@ def page_in_shell(shell: bytes, body: str, frame: Frame | None = None) -> bytes 
     done = _SHELL_TITLE.sub(lambda _: title + head, done, count=1)
     after = b""
     if frame:
+        # The frame comes with the ids `js/site-chrome.js` draws it under, marked as drawn by
+        # the hub (`render.stored_page_frame`): the script replaces it once its own read is in.
         done = _SHELL_BAR.sub(
-            lambda bar: _hidden_bar(bar[0]) + _served(frame.header, b"header"), done, count=1
+            lambda bar: _hidden_bar(bar[0]) + frame.header.encode(), done, count=1
         )
-        after = _served(frame.footer, b"footer")
+        after = frame.footer.encode()
     return _SHELL_MAIN.sub(
         lambda _: b'<main id="main" data-public-page>' + inner + b"</main>" + after, done, count=1
     )
@@ -468,13 +467,6 @@ def _hidden_bar(bar: bytes) -> bytes:
     """The app's bar, hidden: the frame's header stands in its place, as `js/site-chrome.js`
     hides it once the frame is drawn."""
     return bar.replace(b'<header id="header"', b'<header id="header" hidden', 1)
-
-
-def _served(markup: str, tag: bytes) -> bytes:
-    """One element of the frame as the shell serves it: with the id `js/site-chrome.js` draws it
-    under, and marked as drawn by the hub, which the script replaces once its own read is in."""
-    opened = b"<" + tag + b" "
-    return markup.encode().replace(opened, opened + b'id="site-' + tag + b'" data-served-frame ', 1)
 
 
 class ShellRoute(BaseRoute):

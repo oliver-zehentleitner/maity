@@ -621,3 +621,81 @@ setting's description points at `hub/README.md` on GitHub, as the product line's
 - A tab of its own: two sections answering what this hub runs, one of them only the version.
 - Values as inputs for the settings an admin can also set: those have their own sections, where the
   environment's value wins; the overview names that section instead.
+
+## The admin sections are read at once into places drawn first; the lists and tab rows share one helper; the site file reads lazily
+
+**Id:** 58236949-5b32-42ae-a194-767faab797c6
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-4e7ctx876pqg (the web clean-up audit, area 17, findings #68 and #70); the go request with its default decisions and the lead's go of 2026-12-14
+**See:** admin.md#the-instance-admin-area-shows-one-section-at-a-time — 4c499cf2-cd9d-4ce1-be8d-639aa32306b6 — as of 2026-12-14
+**See:** admin.md#the-whole-site-is-one-json-maity-site1-checked-part-by-part-and-saved-in-turn-by-the-dashboard — 3b7c4d67-90b2-497a-9dd7-1f7a7ddfb7bd — as of 2026-12-14
+**Revisit when:** a section needs what another section read first, or the hub offers one read of the whole admin area
+
+`js/instance-admin.js` draws the row of section buttons and every section's empty place first, in
+the order of before, then reads all sections at once (`Promise.allSettled`); a section that fails says
+so in its own place with the same line as before. The view still resolves only after every section has
+settled, because `js/app.js` renders after it and smoke reads the page then. The Pages tab does the same
+for its sub-tabs and the whole site's file. `M.pagedList` (`js/admin-parts.js`) is the one cursor list
+of Users, Reports and the maintenance changes, with the stale-answer guard each had or lacked; a
+filter being edited (`stop()`) drops the read on its way at once, not only the next read, because the
+users' search waits 300 ms before it reads again and an old answer would draw rows and Load more
+for the old search in that pause; `M.sectionTabs` is the one tab row of the area and of Pages. The whole site's file reads only its
+values on open and every other setting when it checks, exports or downloads, which it already did.
+
+**Reason:** the area waited for nine sections in turn, each a round trip, before the row of buttons
+appeared, and the site file read landing, legal, registration and the sign-in pages a second time
+beside their own editors. The sections share no state that would need an order (the sign-in and
+sign-up editors already share one read), so reading them together changes no answer.
+
+**Rejected alternatives:**
+- Resolving the view before the sections settle: the render step in `js/app.js` and smoke's "ready once it
+  resolves" would no longer hold.
+- Keeping the site file's read on open for its overview: nothing on open uses it, and a check, an
+  export and a download read again anyway, because another section may have saved since. The cost: a
+  failed read of one of those settings is said when the file is checked or exported, not on open.
+- One file per helper: the shell's file count and budget grow for two small parts used only here.
+
+
+## The four settings forms share one read-and-save helper; mail moves to its own file; the source and result words are shared
+
+**Id:** 3ac1b31f-6288-48c6-8ed7-67587f84d5f6
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-4e7ctx876pqg (the web clean-up audit, area 17, finding #66); the go request with its default decisions and the lead's go of 2026-12-14 for part B
+**See:** admin.md#the-admin-sections-are-read-at-once-into-places-drawn-first-the-lists-and-tab-rows-share-one-helper-the-site-file-reads-lazily — 58236949-5b32-42ae-a194-767faab797c6 — as of 2026-12-14
+**Revisit when:** a fifth settings form is added, or the hub gives the settings one shape (one route with the fields described)
+
+`M.settingsForm` (`js/admin-parts.js`) is the read and the save of Limits, Registration, Sign-in and Mail settings:
+the read says a failure in the section's own status line (`admin.section_failed`; Mail keeps its own
+`mail.read_failed`), and Save checks the form through the section's `collect()`, says "nothing changed" without
+a call, sends only what changed through the step-up, stays silent on a cancelled step-up, hands a refusal to
+the section to say at its fields, and draws the form again from the hub's answer. Each section keeps its fields,
+how it draws, its own extras (the registration JSON import and the waiting accounts, the sign-in question for the
+mailed code, the mail test form and the password handling) and its refusal words. The mail section moved
+unchanged in behaviour to `js/admin-mail.js`; the instance information stays in `js/instance-admin.js`.
+The shared words are `settings.saving/saved/unchanged/not_saved/locked/source*`, which were Limits' and
+Sign-in's keys; Registration's four and Mail's two copies of the same English are gone.
+
+**Reason:** the four forms had grown the same twenty lines each (diff the fields, ask for the second factor,
+say saved, say unchanged, free the button, redraw), and a fix to one (the cancelled step-up, the button left
+disabled) had to be made four times. What differs is small and stays in the section, so a helper with a
+`collect` and a few hooks covers all four without a form builder.
+
+**Rejected alternatives:**
+- Unifying the sentences that say where a value comes from (Limits "Set by: {source}.", Registration
+  "(set here)", Mail "Source: {source}."): that changes visible English; the three shapes stay and only the
+  words of Limits and Sign-in, which already shared keys, moved to `settings.*`.
+- The helper owning the whole form (fields from a table): the fields differ in kind (a mode and a number,
+  switches, lists and terms, text with a sender pair and a password) and a table that bends to all of them is
+  harder to read than four `collect` functions.
+- Admin → Maintenance's save in the helper: it is a PUT with no step-up and a different answer.
+- Moving the instance information into the mail file as the card says: it does not fit; only the mail section moved.
+- A load failure kept as before (heading, an empty status and the section wrapper's line): three forms now say
+  the one line in their own status, which is what the other sections' failures look like since part A.
+
+**Consequence:** the catalogs lose their duplicates, so in six languages (es, fr, it, ja, ko, zh-Hans) the
+words of Registration's saved, saving, unchanged and not-saved lines now read as Limits' did; the English
+words are the same.

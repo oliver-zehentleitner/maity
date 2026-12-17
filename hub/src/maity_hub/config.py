@@ -13,7 +13,7 @@ from urllib.parse import urlsplit
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import ArgumentError
 
-from maity_hub import github_app, secretbox
+from maity_hub import github_app, policy, secretbox
 from maity_hub.github_app import GitHubApp
 from maity_hub.mail import environment as mail_environment
 from maity_hub.mail.environment import MailEnvironment
@@ -33,9 +33,13 @@ _COMMIT = re.compile(r"[0-9a-fA-F]{40}")
 _WILDCARD_HOSTS = {"0.0.0.0", "::"}
 
 # Settings whose empty value is a value, not unset: MAITY_WEB_DIR set and empty serves no
-# dashboard (the chart's `config.dashboard: false`). Kept in `Settings.environment` when empty,
-# so the admin's overview shows it as set (§16.14, settings_overview).
-EMPTY_IS_SET = frozenset({"MAITY_WEB_DIR"})
+# dashboard (the chart's `config.dashboard: false`); MAITY_FORGE_HOSTS set and empty is an
+# empty read list, `gitlab.com` included (§17.4.1). Kept in `Settings.environment` when
+# empty, so the admin's overview shows it as set (§16.14, settings_overview).
+EMPTY_IS_SET = frozenset({"MAITY_WEB_DIR", "MAITY_FORGE_HOSTS"})
+
+# MAITY_FORGE_HOSTS while it is unset: GitLab's own host is read (§16.14, §17.4.1).
+DEFAULT_FORGE_HOSTS = "gitlab.com=gitlab"
 
 
 class ConfigError(ValueError):
@@ -54,6 +58,16 @@ class AttachmentS3:
     region: str | None = None
     access_key_id: str | None = field(default=None, repr=False)
     secret_access_key: str | None = field(default=None, repr=False)
+
+
+@dataclass(frozen=True)
+class ProviderClient:
+    """`MAITY_SIGN_IN_<PROVIDER>_CLIENT_ID` and `…_CLIENT_SECRET` (§2.11.1): a sign-in
+    provider's client, both set or the client is missing. Neither is ever in a repr, a log or
+    an answer."""
+
+    client_id: str = field(repr=False)
+    client_secret: str = field(repr=False)
 
 
 # The CLI as published on PyPI (§3.2); a fork points MAITY_CLI_INSTALL at its own.
@@ -79,10 +93,10 @@ class Settings:
     # MAITY_FORGE_INSTANCE_NAMESPACES: the operator's own namespaces, in lower case, the only
     # ones the instance token reads for (§11.4); empty: it serves no project.
     forge_instance_namespaces: frozenset[str] = frozenset()
-    # MAITY_FORGE_HOSTS: the operator's read list, `(host, kind)` sorted by host (§16.14). It
-    # names the hosts a forge read built later may request; nothing reads one yet, and it
-    # never chooses a link's kind (§6.1).
-    forge_hosts: tuple[tuple[str, str], ...] = ()
+    # MAITY_FORGE_HOSTS: the operator's read list, `(host, kind)` sorted by host (§16.14). A
+    # project whose host it lists with kind `gitlab` is read as GitLab (§17.4.1); it never
+    # chooses a link's kind (§6.1). Unset: `gitlab.com=gitlab`; set and empty: no host.
+    forge_hosts: tuple[tuple[str, str], ...] = (("gitlab.com", "gitlab"),)
     # MAITY_JOIN_URL: a second hostname that serves the agent join only (§1.1).
     join_url: str | None = None
     # MAITY_CLI_INSTALL: the one line that installs the CLI, wherever the hub tells an
@@ -152,6 +166,14 @@ class Settings:
     sign_in_device_code: bool | None = None
     sign_in_email_link: bool | None = None
     sign_in_password_reset: bool | None = None
+    # MAITY_SIGN_IN_GITHUB, MAITY_SIGN_IN_GITLAB: a sign-in provider's switch when the
+    # environment sets it (§2.11.1, §2.6.6); None leaves it to the instance admin (default off).
+    sign_in_github: bool | None = None
+    sign_in_gitlab: bool | None = None
+    # MAITY_SIGN_IN_GITHUB_CLIENT_*, MAITY_SIGN_IN_GITLAB_CLIENT_*: the providers' clients,
+    # None while either half is unset (§2.11.1).
+    sign_in_github_client: ProviderClient | None = field(default=None, repr=False)
+    sign_in_gitlab_client: ProviderClient | None = field(default=None, repr=False)
     # MAITY_ON_RUNNER_REVOKE: what revoking a runner does to its agents where a project
     # says `inherit` (§15.3, §16): keep, stop, or stop_floor (stop, and a project's keep
     # is refused).
@@ -270,7 +292,8 @@ class Settings:
             forge_instance_namespaces=parse_namespaces(
                 env.get("MAITY_FORGE_INSTANCE_NAMESPACES", "")
             ),
-            forge_hosts=parse_forge_hosts(env.get("MAITY_FORGE_HOSTS", "")),
+            # Unset takes the default; set and empty (or only spaces) is an empty list (§16.14).
+            forge_hosts=parse_forge_hosts(env.get("MAITY_FORGE_HOSTS", DEFAULT_FORGE_HOSTS)),
             allow_plain_http=parse_flag(
                 env.get("MAITY_ALLOW_PLAIN_HTTP", ""), "MAITY_ALLOW_PLAIN_HTTP"
             ),
@@ -317,8 +340,12 @@ class Settings:
             sign_in_device_code=parse_switch(env, "MAITY_SIGN_IN_DEVICE_CODE"),
             sign_in_email_link=parse_switch(env, "MAITY_SIGN_IN_EMAIL_LINK"),
             sign_in_password_reset=parse_switch(env, "MAITY_SIGN_IN_PASSWORD_RESET"),
+            sign_in_github=parse_provider_switch(env, "github"),
+            sign_in_gitlab=parse_provider_switch(env, "gitlab"),
+            sign_in_github_client=parse_provider_client(env, "github"),
+            sign_in_gitlab_client=parse_provider_client(env, "gitlab"),
             on_runner_revoke=parse_choice(
-                env, "MAITY_ON_RUNNER_REVOKE", ("keep", "stop", "stop_floor"), "keep"
+                env, "MAITY_ON_RUNNER_REVOKE", policy.INSTANCE_RULES, "keep"
             ),
             ktw_skill_source=parse_skill_source(env.get("MAITY_KTW_SKILL_SOURCE", "")),
             ktw_skill_commit=parse_skill_commit(
@@ -897,6 +924,42 @@ def parse_sealed_verifiers_only(env: dict[str, str]) -> bool:
             "MAITY_SEALED_VERIFIERS_ONLY=1 needs MAITY_SEAL_VERIFIERS=1 and MAITY_SECRET_KEY"
         )
     return only
+
+
+# Each sign-in provider's switch and the two names of its client (§2.11.1).
+SIGN_IN_PROVIDERS = {
+    "github": (
+        "MAITY_SIGN_IN_GITHUB",
+        "MAITY_SIGN_IN_GITHUB_CLIENT_ID",
+        "MAITY_SIGN_IN_GITHUB_CLIENT_SECRET",
+    ),
+    "gitlab": (
+        "MAITY_SIGN_IN_GITLAB",
+        "MAITY_SIGN_IN_GITLAB_CLIENT_ID",
+        "MAITY_SIGN_IN_GITLAB_CLIENT_SECRET",
+    ),
+}
+
+
+def parse_provider_client(env: dict[str, str], provider: str) -> ProviderClient | None:
+    """The provider's client id and secret, trimmed; None while either is unset or only
+    spaces (the client is then `missing`, §2.11.1)."""
+    _, id_name, secret_name = SIGN_IN_PROVIDERS[provider]
+    client_id = env.get(id_name, "").strip()
+    client_secret = env.get(secret_name, "").strip()
+    if not client_id or not client_secret:
+        return None
+    return ProviderClient(client_id, client_secret)
+
+
+def parse_provider_switch(env: dict[str, str], provider: str) -> bool | None:
+    """A provider's switch (§2.11.1): set to `1` while its client is incomplete, the hub does
+    not start, as for an invalid setting (§16.2)."""
+    name, id_name, secret_name = SIGN_IN_PROVIDERS[provider]
+    value = parse_switch(env, name)
+    if value and parse_provider_client(env, provider) is None:
+        raise ConfigError(f"{name}=1 needs {id_name} and {secret_name}")
+    return value
 
 
 def parse_switch(env: dict[str, str], name: str) -> bool | None:

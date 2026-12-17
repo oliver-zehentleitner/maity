@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 from sqlalchemy import Engine, select, update
 
-from maity_hub import events, guide, merged, project_roles, scopes
+from maity_hub import cards, events, guide, project_roles, scopes
 from maity_hub import tables as t
 from maity_hub.views import principal_id
 from tests import flow
@@ -288,7 +289,7 @@ def test_a_merge_wakes_a_project_role_on_the_done_authoritys_base(
             conn,
             project_id,
             "task_merged",
-            merged.AUTHORITY["reviewer"],
+            cards.done_role_tokens("reviewer"),
             {"done_authority": "reviewer", "closed": False},
         )
     with migrated.connect() as conn:
@@ -362,3 +363,34 @@ def test_an_open_cards_needs_keeps_the_role_in_use(owner: flow.Human) -> None:
     closed = owner.patch(f"{BASE}/tasks/{made.json()['id']}", {"status": "cancelled"})
     assert closed.status_code == 200, closed.text
     assert put(owner, []).status_code == 200
+
+
+def test_a_role_is_looked_up_by_name_first_match_as_stored() -> None:
+    """`base_of` and `custom_of` read the stored list as it is: the first entry of a name
+    wins, the entry itself comes back (not a copy), and a name the list lacks is None."""
+    first = {"name": "legal", "base": "reviewer", "description": ""}
+    second = {"name": "legal", "base": "writer", "description": ""}
+    kept = {"name": "marketing", "base": "coder", "description": ""}
+    project = SimpleNamespace(roles=[first, second, kept])
+    nothing: Any = None
+    assert project_roles.custom_of(project, "legal") is first
+    assert project_roles.custom_of(project, "legal", "reviewer") is first
+    assert project_roles.base_of(project, "legal") == "reviewer"
+    assert project_roles.custom_of(project, "translator") is None
+    assert project_roles.base_of(project, "translator") is None
+    assert project_roles.custom_of(project, nothing) is None
+    assert project_roles.base_of(project, nothing) is None
+    # A built-in role is itself; a project role that kept its name only with another base.
+    assert project_roles.base_of(project, "coder") == "coder"
+    assert project_roles.custom_of(project, "coder") is None
+    assert project_roles.base_of(project, "marketing") == "marketing"
+    assert project_roles.custom_of(project, "marketing") is None
+    assert project_roles.custom_of(project, "marketing", "marketing") is None
+    assert project_roles.custom_of(project, "marketing", "coder") is kept
+    # A built-in name the list lacks, held with another base: no project role.
+    assert project_roles.custom_of(project, "writer", "coder") is None
+    # No roles stored at all.
+    bare = SimpleNamespace(roles=None)
+    assert project_roles.custom_of(bare, "legal") is None
+    assert project_roles.base_of(bare, "legal") is None
+    assert project_roles.base_of(bare, "reviewer") == "reviewer"

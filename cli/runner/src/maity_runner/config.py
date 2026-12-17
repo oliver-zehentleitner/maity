@@ -4,7 +4,7 @@ TOML, read with `tomllib`. Unknown
 keys are refused, like unknown fields in the API, so a typo fails at `check` instead of
 silently meaning a default. Keys left out take the defaults below; `~` is expanded in paths.
 What a runner may do at all — projects, repositories, harnesses, how many agents — is this
-file, and the hub cannot widen it. Every default is listed by `maity runner check --explain`.
+file, and the hub cannot widen it. Every default is listed by `maity-runner check --explain`.
 """
 
 from __future__ import annotations
@@ -18,7 +18,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from maity import repourl
+from maity import clonecheck, forgeurl, ghpr, repourl, textsafe
 from maity.hub import HubError, hub_base
 
 # A project as the hub names it (§6.25): the namespace owner's handle and the slug.
@@ -26,8 +26,11 @@ from maity.names import FULL_NAME as FULL_NAME
 from maity.names import SLUG as SLUG
 from maity.runner.restart import Restart as Restart
 
+from .asuser import REMOTE_PATH as REMOTE_PATH
+from .asuser import AsUser
+
 DEFAULT_PATH = Path("~/.config/maity-runner/runner.toml")
-# The configuration `maity runner install` writes (install.CONFIG): named when the default is
+# The configuration `maity-runner install` writes (install.CONFIG): named when the default is
 # missing, never read in its place.
 SERVICE_PATH = Path("/etc/maity-runner/runner.toml")
 DEFAULT_STATE_DIR = "~/.local/state/maity-runner"
@@ -47,6 +50,26 @@ PYTHON_TOOLS_DIR = re.compile(rf"{_TOOLS_PART}(?:/{_TOOLS_PART}){{0,3}}")
 # configuration, which in the `single` layout is the operator's (cli/context/runner.md).
 DEFAULT_GIT_NAME = "Maity agent"
 DEFAULT_GIT_EMAIL = "maity-agent@invalid"
+# Which forge a repository's host is (`[forges]`, cli/context/runner.md): the runner's own list
+# decides, never a kind the hub or a member names. gitlab.com is GitLab built in; every host the
+# list does not name is GitHub's, as `maity gh` has always taken it (GitHub Enterprise included).
+# A GitLab repository's records for maity get the first line `gitlab` (adapters._with_path).
+FORGE_KINDS = (ghpr.GITLAB,)
+BUILTIN_FORGES = (("gitlab.com", ghpr.GITLAB),)
+# The kinds the hub's read list `MAITY_FORGE_HOSTS` takes, which it names as `forge_kind` beside a
+# repository (§15.8, `forge_disagreement`). Only compared and logged: `[forges]` decides.
+HUB_FORGE_KINDS = ("gitlab", "gitea", "bitbucket")
+# What of the hub's values reaches that log line: a string kind cut to this many characters
+# before it is cleaned, any other unknown value named by its type only, a project by a full name
+# that `FULL_NAME` takes (127 characters at most) or a fixed label, and a repository read only up
+# to this length, its host from the runner's own parse.
+SHOWN_KIND_MAX = 40
+FORGE_CHECK_URL_MAX = repourl.STORED_URL_MAX  # the hub's stored maximum, one number
+UNNAMED_PROJECT = "a project without a valid name"
+UNNAMED_PLACEMENT = "a placement without a valid id"
+# The forges' own command-line tools, which no session runs (adapters.GH_DENIED, GLAB_DENIED): a
+# grant's `allow` entry for one is left out and named by `check`.
+FORGE_CLIS = ("gh", "glab")
 
 HARNESSES = (
     "claude-code", "codex", "opencode", "antigravity", "pi", "hermes", "kimi", "cline", "omp",
@@ -125,6 +148,11 @@ class Local:
     # each one's hash-locked requirements/dev.txt (venvs.py; cli/context/runner.md).
     clone_venvs: tuple[str, ...] = ()
 
+    def as_user(self) -> AsUser:
+        """Who runs the agents' commands: their own user in the agent_user layout, else (and
+        for an empty user, which `parse` refuses) the runner's own user."""
+        return AsUser(self.agent_user if self.layout == "agent_user" and self.agent_user else None)
+
 
 @dataclass(frozen=True)
 class SshHost:
@@ -180,8 +208,8 @@ class RepositoryGrant:
     # A placed lead (role `manager`, read from the hub per call) also merges, edits, readies
     # and reads CI through `maity gh`; only together with `pull_requests` (cli/context/runner.md).
     lead: bool = False
-    # `allow` entries for gh, which no session runs any more: left out of `allow`, named by
-    # `maity runner check`, never a reason to stop the runner or its other placements.
+    # `allow` entries for gh or glab (FORGE_CLIS), which no session runs: left out of `allow`,
+    # named by `maity-runner check`, never a reason to stop the runner or its other placements.
     refused: tuple[str, ...] = ()
     # Directories of the clone (PYTHON_TOOLS_DIR) whose `<name>.py` scripts a sandboxed Claude
     # Code session may run as `python3 <dir>/<name>.py …` from the clone's root, held to that
@@ -220,6 +248,13 @@ class Config:
     # The dev venvs the runner builds for its coders' clones (`clone_venvs`, venvs.py): beside
     # state_dir too, a session reads its own and writes nothing there.
     venvs_dir: Path = Path(DEFAULT_VENVS_DIR).expanduser()
+    # `[forges]` with the built-in entries, `(host, kind)` sorted by host (`forge_of`).
+    forges: tuple[tuple[str, str], ...] = BUILTIN_FORGES
+
+    def as_user(self) -> AsUser:
+        """Who runs the agents' commands on this machine (Local.as_user); the runner's own user
+        without a local backend."""
+        return self.local.as_user() if self.local is not None else AsUser()
 
 
 # --- reading ---------------------------------------------------------------------------------
@@ -337,6 +372,13 @@ def plain_command(rule: str) -> bool:
 # What can stand between the parts of an argument: path separators, a drive's or a rule's
 # colon, an option's `=`, list separators.
 _ARGUMENT_PARTS = re.compile(r"[/:=@%+,]")
+
+
+def allowed_programs(grant: RepositoryGrant) -> tuple[str, ...]:
+    """The programs the grant's allow rules name (`plain_command`), each once and in order, as
+    a program is found by (`_program_name`)."""
+    names = (_program_name(rule.split(" ")[0]) for rule in grant.allow if plain_command(rule))
+    return tuple(dict.fromkeys(name for name in names if name))
 
 
 def _names_maity(argument: str) -> bool:
@@ -587,12 +629,12 @@ def parse(raw: dict[str, Any], path: Path) -> Config:
             table = repos_in.table(name)
             wrong = repourl.problem(name)
             if wrong:
-                problems.append(f"repositories.{name}: expected host/owner/name: {wrong}")
+                problems.append(f"repositories.{name}: expected host/<path>: {wrong}")
                 continue
             if table is None:
                 continue
             allow = tuple(table.get("allow", list, [], check=_commands))
-            gh = tuple(rule for rule in allow if _program_name(rule.split(" ")[0]) == "gh")
+            gh = tuple(rule for rule in allow if _program_name(rule.split(" ")[0]) in FORGE_CLIS)
             grants[normalise_repository(name)] = RepositoryGrant(
                 allow=tuple(rule for rule in allow if rule not in gh),
                 network=tuple(table.get("network", list, [], check=_strings())),
@@ -615,6 +657,8 @@ def parse(raw: dict[str, Any], path: Path) -> Config:
             configured=True,
         )
         git_in.done()
+
+    forges = _forges(root.table("forges"), problems)
 
     maity_update = "never"
     maity_in = root.table("maity")
@@ -640,7 +684,119 @@ def parse(raw: dict[str, Any], path: Path) -> Config:
     if problems:
         raise ConfigError(problems)
     return Config(
-        path, hub_url, state_dir, limits, kind, local, harnesses, grants, ssh, git, maity_update
+        path,
+        hub_url,
+        state_dir,
+        limits,
+        kind,
+        local,
+        harnesses,
+        grants,
+        ssh,
+        git,
+        maity_update,
+        forges=forges,
+    )
+
+
+def _forges(table: _Reader | None, problems: list[str]) -> tuple[tuple[str, str], ...]:
+    """`[forges]`: `"<host>" = "gitlab"` per host, a lower-case DNS name without a port, never
+    github.com, beside the built-in gitlab.com, which no entry turns into another kind. Only
+    `gitlab` is a kind: every unlisted host is GitHub's already, so a `github` entry would say
+    nothing (cli/context/runner.md)."""
+    found = dict(BUILTIN_FORGES)
+    if table is None:
+        return tuple(sorted(found.items()))
+    for host in list(table.data):
+        kind = table.get(host, str, check=_one_of(*FORGE_KINDS))
+        if kind is None:
+            continue
+        if host != host.lower() or not forgeurl.dns_host(host):
+            problems.append(
+                f"forges.{host}: not a host name in lower case (DNS labels, no port or path)"
+            )
+        elif host == "github.com":
+            problems.append("forges.github.com: github.com is GitHub's and is never listed")
+        elif found.get(host, kind) != kind:
+            problems.append(f"forges.{host}: {host} is {found[host]} built in")
+        else:
+            found[host] = kind
+    table.done()
+    return tuple(sorted(found.items()))
+
+
+def forge_of(forges: tuple[tuple[str, str], ...], repository: str) -> str:
+    """The kind of `repository`'s forge (any form `normalise_repository` reads) by the runner's
+    own list (`Config.forges`): the listed kind for its host, port or not, else `github`. Never
+    from the hub, the placement or the clone (cli/context/runner.md)."""
+    repo = repourl.parse(repository)
+    host = repo.host if repo is not None else ""
+    return next((kind for listed, kind in forges if listed == host), ghpr.GITHUB)
+
+
+def project_label(name: Any) -> str:
+    """`project <owner>/<slug>` for a hub's full name that `FULL_NAME` takes, else a fixed label:
+    never the hub's text as it came (`forge_disagreement`)."""
+    if isinstance(name, str) and FULL_NAME.fullmatch(name):
+        return f"project {name}"
+    return UNNAMED_PROJECT
+
+
+def placement_label(placement_id: Any) -> str:
+    """`placement <id>` for an id `clonecheck.PLACEMENT_ID` takes, else a fixed label."""
+    if isinstance(placement_id, str) and clonecheck.PLACEMENT_ID.fullmatch(placement_id):
+        return f"placement {placement_id}"
+    return UNNAMED_PLACEMENT
+
+
+def _shown_kind(kind: Any) -> str:
+    """An unknown `forge_kind` as the log shows it: a string cut to `SHOWN_KIND_MAX` before it is
+    cleaned, anything else by its type alone, so no structure the hub sent is written out."""
+    if isinstance(kind, str):
+        cleaned = textsafe.inline(kind[:SHOWN_KIND_MAX])  # cut first, then cleaned
+        shown = cleaned[:SHOWN_KIND_MAX]  # the escapes of `inline` lengthen it
+        cut = len(kind) > SHOWN_KIND_MAX or len(cleaned) > SHOWN_KIND_MAX
+        return f"'{shown}…'" if cut else f"'{shown}'"
+    return f"of type {type(kind).__name__}"
+
+
+def forge_disagreement(forges: tuple[tuple[str, str], ...], label: str, entry: Any) -> str | None:
+    """The log line when the hub's `forge_kind` for a repository it hands over (a hello's
+    `projects[]` entry or a placement's `workspace`) differs from this runner's `[forges]`
+    (`forge_of`), else None. `label` is `project_label` or `placement_label`'s, never the hub's
+    raw text. The hub's `null` (a host its list does not name) reads as `github`, the default
+    `forge_of` takes; a value outside the hub's kinds is named as unknown (`_shown_kind`) and not
+    compared. None too without the key (an older hub) or without a repository the runner reads
+    (withheld, none, or longer than `FORGE_CHECK_URL_MAX`). The host shown is the runner's own
+    parse of the URL, a DNS name or a fixed text. Only a warning: the runner's own list decides
+    (cli/context/runner.md)."""
+    if not isinstance(entry, dict) or "forge_kind" not in entry:
+        return None
+    repository = entry.get("repository")
+    if not isinstance(repository, str) or len(repository) > FORGE_CHECK_URL_MAX:
+        return None
+    repo = repourl.parse(repository)
+    if repo is None:
+        return None
+    host = repo.host if forgeurl.dns_host(repo.host) else "(not a DNS name)"
+    decides = "the runner's [forges] decides"
+    kind = entry["forge_kind"]
+    if kind is not None and (not isinstance(kind, str) or kind not in HUB_FORGE_KINDS):
+        return (
+            f"{label}: the hub names an unknown forge kind {_shown_kind(kind)} for host {host}; "
+            f"ignored, {decides}"
+        )
+    ours = forge_of(forges, repository)
+    if (kind or ghpr.GITHUB) == ours:
+        return None
+    if kind is None:
+        return (
+            f"{label}: the hub does not list host {host} in MAITY_FORGE_HOSTS, this runner reads "
+            f"it as {ours} ([forges]); {decides}"
+        )
+    return (
+        f"{label}: the hub reads host {host} as {kind} (MAITY_FORGE_HOSTS), this runner as {ours} "
+        f"([forges]); {decides}"
     )
 
 
@@ -650,7 +806,7 @@ _LIMITS = Limits(projects=(), repositories=())
 
 
 def normalise_repository(value: str) -> str:
-    """`host[:port]/owner/name` for a repository URL or config entry, as `maity.repourl` reads
+    """`host[:port]/<path>` for a repository URL or config entry, as `maity.repourl` reads
     it: https, ssh, the scp form `git@host:owner/name` or a bare `host/owner/name`; scheme and
     user dropped, the port kept, trailing `/` and `.git` stripped, host lowercased. Both the
     runner's `repositories` and the project's `repository.url` go through this, so
@@ -664,8 +820,13 @@ _URL_NOISE = re.compile(r"[\s#?\\%]")
 
 def repository_url_ok(url: str) -> bool:
     """A repository URL the runner may clone: https, or ssh with at most a user name, a host,
-    and `owner/name`; nothing a URL parser and git could read differently (`#`, `?`, `\\`,
-    percent escapes, whitespace) and no local or other transport (`file://`, `ext::`)."""
+    and a path the hub stores (`repourl.problem`: a host name, `owner/name` on github.com and
+    bitbucket.org, 2 to 22 segments elsewhere for GitLab's subgroups, every segment checked:
+    none empty, `.`, `..`, `-` or `*`, none ending in `.git` or `.atom` once one `.git` is
+    dropped from the last, no character outside the segment grammar, no control character);
+    nothing a URL parser and git could read differently (`#`, `?`, `\\`, percent escapes,
+    whitespace) and no local or other transport (`file://`, `ext::`). The wildcard of a
+    configuration entry is never a URL's: `repository_allowed` matches it only after this."""
     if not url or _URL_NOISE.search(url):
         return False
     try:
@@ -677,8 +838,7 @@ def repository_url_ok(url: str) -> bool:
         return False
     if parts.username is not None and parts.scheme != "ssh":
         return False
-    segments = [s for s in parts.path.split("/") if s]
-    return len(segments) == 2
+    return repourl.problem(url) is None
 
 
 def repository_allowed(url: str, allowed: tuple[str, ...]) -> bool:
@@ -697,7 +857,10 @@ def _repositories(values: Any) -> str | None:
     bad = [(v, repourl.problem(v, wildcard=True)) for v in values]
     wrong = [f"{v!r} ({why})" for v, why in bad if why]
     if wrong:
-        return "expected host/owner/name or host/owner/* (no other wildcard): " + ", ".join(wrong)
+        return (
+            "expected host/owner/name or host/owner/*, or host/group/.../name or host/group/.../*"
+            " off github.com and bitbucket.org (no other wildcard): " + ", ".join(wrong)
+        )
     return None
 
 
@@ -734,7 +897,7 @@ def _no_glob(value: Any) -> str | None:
 def home_of(user: str) -> Path:
     """A user's home directory; `/home/<user>` when this host does not know the user (the
     check reports that separately)."""
-    import pwd  # POSIX only, and every maity command imports this module
+    import pwd  # POSIX only: maity_runner.cli loads this module before its Windows refusal
 
     try:
         return Path(pwd.getpwnam(user).pw_dir)
@@ -764,7 +927,6 @@ HOST_ADDRESS = re.compile(
     r"^[A-Za-z0-9][A-Za-z0-9.:-]{0,252}$"
 )  # a name or an address, never an option
 REMOTE_USER = re.compile(r"^[a-z_][a-z0-9_-]{0,31}$")
-REMOTE_PATH = re.compile(r"^/[A-Za-z0-9._/-]*$")
 
 
 def _ssh(table: _Reader, problems: list[str]) -> Ssh:

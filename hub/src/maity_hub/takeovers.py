@@ -16,9 +16,9 @@ import logging
 from datetime import datetime, timedelta
 from typing import Any
 
-from sqlalchemy import Connection, Engine, insert, select, update
+from sqlalchemy import ColumnElement, Connection, Engine, and_, insert, or_, select, update
 
-from maity_hub import availability, clock, instances, proposals, worker_runs
+from maity_hub import agent_owners, availability, clock, errors, instances, proposals, worker_runs
 from maity_hub import tables as t
 from maity_hub.access import Membership
 from maity_hub.auth.caller import Caller
@@ -120,9 +120,7 @@ def _creator(conn: Connection, card_id: str) -> list[str]:
 
 
 def humans_only() -> ApiError:
-    return ApiError(
-        403, "forbidden", "a card a human holds is never taken over", {"reason": "humans_only"}
-    )
+    return errors.humans_only("a card a human holds is never taken over")
 
 
 def refuse_human_holder(conn: Connection, card: Any) -> None:
@@ -199,6 +197,49 @@ def _takes_cards(row: Any) -> bool:
     )
 
 
+def _outcome(how: str, by: str | None, reason: str | None, now: datetime) -> dict[str, Any]:
+    """A closed takeover's `outcome` (§6.19)."""
+    return {"how": how, "by": by, "reason": reason, "at": clock.rfc3339(now)}
+
+
+def _insert(
+    conn: Connection,
+    mine: Membership,
+    card: Any,
+    to: tuple[int, str | None],
+    *,
+    status: str,
+    reason: str,
+    now: datetime,
+    window_ends_at: datetime,
+    outcome: dict[str, Any] | None = None,
+) -> str:
+    """One takeover row of `card` from its holder to `to`, requested by `mine`; its id. A row
+    given an `outcome` is closed at `now`; an open one leaves `outcome` and `closed_at` unset."""
+    takeover_id = new_id("takeover")
+    closed = {} if outcome is None else {"outcome": outcome, "closed_at": now}
+    conn.execute(
+        insert(t.takeover).values(
+            id=takeover_id,
+            project_id=mine.project.id,
+            task_id=card.id,
+            from_member=card.claim_holder,
+            from_instance=card.claim_instance,
+            to_member=to[0],
+            to_instance=to[1],
+            requested_by=mine.id,
+            requested_instance=mine.instance,
+            reason=reason,
+            status=status,
+            window_minutes=mine.project.takeover_window_minutes,
+            window_ends_at=window_ends_at,
+            created_at=now,
+            **closed,
+        )
+    )
+    return takeover_id
+
+
 def open_takeover(
     conn: Connection, mine: Membership, caller: Caller, card: Any, reason: str, to: str | None
 ) -> tuple[Any, int]:
@@ -225,24 +266,15 @@ def open_takeover(
         raise cross_owner()
     now = clock.now()
     window = mine.project.takeover_window_minutes
-    takeover_id = new_id("takeover")
-    conn.execute(
-        insert(t.takeover).values(
-            id=takeover_id,
-            project_id=mine.project.id,
-            task_id=card.id,
-            from_member=card.claim_holder,
-            from_instance=card.claim_instance,
-            to_member=receiver.id,
-            to_instance=instance,
-            requested_by=mine.id,
-            requested_instance=mine.instance,
-            reason=reason,
-            status="open",
-            window_minutes=window,
-            window_ends_at=now + timedelta(minutes=window),
-            created_at=now,
-        )
+    takeover_id = _insert(
+        conn,
+        mine,
+        card,
+        (receiver.id, instance),
+        status="open",
+        reason=reason,
+        now=now,
+        window_ends_at=now + timedelta(minutes=window),
     )
     row = load(conn, takeover_id)
     actor = caller.actor(mine.id)
@@ -298,7 +330,7 @@ def transfer(
     from maity_hub.routes.tasks import audience  # the card events' audience
 
     now = clock.now()
-    outcome = {"how": how, "by": by, "reason": reason, "at": clock.rfc3339(now)}
+    outcome = _outcome(how, by, reason, now)
     values: dict[str, Any] = {"status": "transferred", "outcome": outcome, "closed_at": now}
     if override is not None:
         values["override"] = override
@@ -405,7 +437,7 @@ def close(
         .where(t.takeover.c.id == row.id, t.takeover.c.status.in_(OPEN))
         .values(
             status=status,
-            outcome={"how": how, "by": by, "reason": reason, "at": clock.rfc3339(now)},
+            outcome=_outcome(how, by, reason, now),
             closed_at=now,
         )
     ).rowcount
@@ -586,28 +618,15 @@ def _same_owner(conn: Connection, agent_id: str, row: Any) -> bool:
         )
         if agent is not None
     }
-    own = conn.execute(
-        select(t.agent_profile.c.owner_id).where(t.agent_profile.c.id == agent_id)
-    ).scalar()
-    return owners <= {own}
-
-
-def _owner(conn: Connection, membership_id: int) -> str | None:
-    """Whose side a member is on (§6.19): an agent's owner, a human themselves."""
-    row = conn.execute(
-        select(t.membership.c.agent_id, t.membership.c.human_id, t.agent_profile.c.owner_id)
-        .outerjoin(t.agent_profile, t.agent_profile.c.id == t.membership.c.agent_id)
-        .where(t.membership.c.id == membership_id)
-    ).one()
-    owner: str | None = row.owner_id if row.agent_id is not None else row.human_id
-    return owner
+    return owners <= {agent_owners.owner_of(conn, agent_id)}
 
 
 def is_cross_owner(conn: Connection, holder: int, receiver: int, requester: int | None) -> bool:
-    """The holding agent's owner differs from the receiver's or the requester's (§6.19)."""
-    side = _owner(conn, holder)
+    """The holding agent's owner differs from the receiver's or the requester's (§6.19): each
+    side an agent's owner or a human themselves, a membership that is gone raising."""
+    side = agent_owners.owner_of_membership(conn, holder)
     others = [receiver, *([requester] if requester is not None else [])]
-    return any(_owner(conn, m) != side for m in others)
+    return any(agent_owners.owner_of_membership(conn, m) != side for m in others)
 
 
 def cross_owner() -> ApiError:
@@ -760,7 +779,8 @@ def guard_move(conn: Connection, mine: Membership, card: Any, to: int | None = N
     current = open_on(conn, card.id)
     if current is not None:
         raise takeover_open(current)
-    if card.lease_until is not None and card.lease_until > clock.now():
+    # A card held with no lease end is held, not expired (§6.5).
+    if card.lease_until is None or card.lease_until > clock.now():
         raise ApiError(
             409,
             "takeover_required",
@@ -783,32 +803,16 @@ def record_lease_expired(
     """An agent's move of a card whose lease ran out is in the history as a takeover,
     closed at once (`transferred`, `lease_expired`)."""
     now = clock.now()
-    window = mine.project.takeover_window_minutes
-    takeover_id = new_id("takeover")
-    conn.execute(
-        insert(t.takeover).values(
-            id=takeover_id,
-            project_id=mine.project.id,
-            task_id=before.id,
-            from_member=before.claim_holder,
-            from_instance=before.claim_instance,
-            to_member=to[0],
-            to_instance=to[1],
-            requested_by=mine.id,
-            requested_instance=mine.instance,
-            reason="the holder's lease had run out",
-            status="transferred",
-            window_minutes=window,
-            window_ends_at=now,
-            outcome={
-                "how": "lease_expired",
-                "by": mine.principal_id,
-                "reason": None,
-                "at": clock.rfc3339(now),
-            },
-            created_at=now,
-            closed_at=now,
-        )
+    takeover_id = _insert(
+        conn,
+        mine,
+        before,
+        to,
+        status="transferred",
+        reason="the holder's lease had run out",
+        now=now,
+        window_ends_at=now,
+        outcome=_outcome("lease_expired", mine.principal_id, None, now),
     )
     _closed(conn, load(conn, takeover_id), caller.actor(mine.id))
 
@@ -861,24 +865,26 @@ def settle(conn: Connection, project_id: str, now: datetime | None = None) -> No
     now = now or clock.now()
     lock_project(conn, project_id)
     due = conn.execute(
-        select(t.takeover).where(
-            t.takeover.c.project_id == project_id,
-            t.takeover.c.status == "open",
-            t.takeover.c.window_ends_at <= now,
-        )
+        select(t.takeover).where(t.takeover.c.project_id == project_id, _due_open(now))
     ).all()
     for row in due:
         transfer(conn, row, "window_elapsed", None, by=None)
-    # A disputed one that found no settlement within the second window (§6.19).
     disputed = conn.execute(
-        select(t.takeover).where(
-            t.takeover.c.project_id == project_id,
-            t.takeover.c.status == "objected",
-            t.takeover.c.escalate_at <= now,
-        )
+        select(t.takeover).where(t.takeover.c.project_id == project_id, _due_objected(now))
     ).all()
     for row in disputed:
         escalate(conn, row, None, by=None, reason=None)
+
+
+def _due_open(now: datetime) -> ColumnElement[bool]:
+    """An open takeover whose window ended: time transfers it (§6.19)."""
+    return and_(t.takeover.c.status == "open", t.takeover.c.window_ends_at <= now)
+
+
+def _due_objected(now: datetime) -> ColumnElement[bool]:
+    """A disputed one that found no settlement within the second window: time escalates it
+    (§6.19)."""
+    return and_(t.takeover.c.status == "objected", t.takeover.c.escalate_at <= now)
 
 
 def due_projects(conn: Connection) -> list[str]:
@@ -886,10 +892,7 @@ def due_projects(conn: Connection) -> list[str]:
     return list(
         conn.execute(
             select(t.takeover.c.project_id)
-            .where(
-                ((t.takeover.c.status == "open") & (t.takeover.c.window_ends_at <= now))
-                | ((t.takeover.c.status == "objected") & (t.takeover.c.escalate_at <= now))
-            )
+            .where(or_(_due_open(now), _due_objected(now)))
             .distinct()
         ).scalars()
     )

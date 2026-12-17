@@ -48,6 +48,20 @@ def _shard() -> tuple[int, int] | None:
     return int(match[1]), int(match[2])
 
 
+UPDATE_PUBLIC_FRAME = "--update-public-frame"
+
+
+def pytest_addoption(parser: pytest.Parser) -> None:
+    # The one way to rewrite the frame's byte snapshots (tests/test_public_frame_bytes.py,
+    # tsk-phjz93fq73zn): an option of the run, so a rewrite is always asked for by name.
+    parser.addoption(
+        UPDATE_PUBLIC_FRAME,
+        action="store_true",
+        default=False,
+        help="rewrite tests/data/public_frame/ from the frame as the code serves it now",
+    )
+
+
 def pytest_configure(config: pytest.Config) -> None:
     _shard()  # a bad MAITY_TEST_SHARD stops the run before collection, with a usage error
     # Which check refused a join (`routes.joins._gone`, at info, and the attempt slot's join
@@ -454,6 +468,7 @@ def _fresh_process_state(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
         public_pages,
         shared_budget,
         shared_counts,
+        statistics,
     )
     from maity_hub.auth import caller, nonces, verifiers
     from maity_hub.auth.credentials import NonceWindow
@@ -483,7 +498,7 @@ def _fresh_process_state(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     from maity_hub import read_limits
 
     read_limits.reset()  # the reads per credential, and the instance's value kept for them
-    device_codes._breaker["until"] = 0.0
+    device_codes.BREAKER.reset()
     # Tests run the availability sweep themselves; a worker's sweep in the middle of a
     # slow test would write to its database unasked.
     availability.INTERVAL = 24 * 3600.0
@@ -493,19 +508,29 @@ def _fresh_process_state(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     jour_fixe_worker.INTERVAL = 24 * 3600.0
     from maity_hub.auth import second_factor
 
-    second_factor._wrong_in_session.clear()
+    second_factor.WRONG_CODES_IN_SESSION.reset()
     caller.NONCES = NonceWindow()
     # Where the database keeps the nonces, every `SWEEP_EVERY`th claim of the process deletes
     # the expired ones (`nonces.first_use`). The count would come from whatever tests ran
     # before in this worker, so each test starts it at zero and no test's statements hold
     # that delete by chance (review A3228 of #2409); none claims that many itself.
     nonces._claims[0] = 0
-    forge._visible.clear()
-    forge._public.clear()
+    forge._seen.clear()
+    forge._marks.clear()
+    forge._marks_floor = 0
     forge._budgets.clear()
+    from maity_hub import github_app, probe
+
+    with probe._missing_lock:  # a missing ref one test's reader looked at is not the next's
+        probe._missing.clear()
+    github_app._refused.clear()  # a mint refused in one test is not refused in the next
+    github_app._forgets.clear()
     images.reset()
     ktw.CACHE.clear()
     ktw.RAW.clear()
+    # `GET /admin/statistics` keeps its answer for an hour per window (§16.6): one test's read
+    # (every GET route of tests/test_list_rows.py) must not answer the next test's.
+    statistics.CACHE.clear()
     from maity_hub import ktw_reads
 
     ktw_reads.FOREIGN.clear()

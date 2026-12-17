@@ -467,3 +467,72 @@ An address verification mail is kind `verification` (`verification_max_per_hour`
 - Leave both on the security budget with only the per-project and per-human limits: those bound one source, not the sum over many projects or accounts that fills the budget.
 - Drop them over budget like the anonymous kinds: the invitee or the human would get nothing, with no sign why, for a link that would still have worked hours later.
 - One shared budget for the two: invitations sent in bulk would stop a human's own address confirmation.
+
+## The SMTP conversation keeps one deadline, kept by a timer that shuts its connection
+
+**Id:** bf5240af-1411-41c7-901b-ec0fd7c231e5
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-pfraffsdrnpb, item 6 (2026-12-13), the coordinator's order to use the `outbound._Watch` pattern; contract `docs/api.md` §16.3 (`timeout`); `hub/tests/test_mail_settings.py` (`test_a_server_that_sends_one_byte_at_a_time_is_cut_at_the_conversations_deadline`, `test_addresses_that_never_answer_share_the_conversations_one_deadline`, `test_the_conversations_time_starts_after_the_names_resolution`, `test_a_reply_to_data_the_deadline_cut_is_no_acceptance`, `test_the_deadline_holds_the_socket_object_and_shuts_it`, `test_an_address_family_the_host_cannot_open_moves_on_to_the_next_address`, `test_the_hubs_own_ehlo_name_is_looked_up_before_the_conversations_time`)
+**Revisit when:** smtplib stops opening its connection through `SMTP._get_socket`, or the outbox sends with an SMTP library of another kind
+**See:** mail.md#the-mail-counters-from-a-delivery-table-the-conversation-on-the-standard-library — 2b0a92f1-f958-4945-b49f-58f0e294a7b6 — as of 2026-12-13
+
+`smtp.send` resolves the name once, then starts a `_Deadline` of `timeout` (20 s): the
+contract's clock starts at the connection, the resolution before it. The conversation runs
+through `_SMTP` and `_SMTPS`, whose `_get_socket` connects (`_connect`) to the addresses
+resolved before, one after the other, each attempt given only what is left and held by the
+deadline before it connects, so several addresses that never answer share the one deadline
+instead of taking a full timeout each. As `outbound._Watch` does, the deadline holds the
+socket objects themselves: each attempt's before it connects, and the TLS socket before its
+handshake, through `_HeldContext`, the context smtplib calls `wrap_socket` on for SMTP_SSL
+and STARTTLS, which wraps with the handshake deferred until the TLS socket is held.
+`_SMTP.close` and `_SMTPS.close` let go of the socket before smtplib closes it, so the
+timer never shuts a socket being closed. At the deadline the timer shuts every held socket
+both ways, so whatever connect, read, handshake or reply line is under way returns, and the
+outcome is stage `timeout`; a reply the shutdown cut (smtplib returns a `250` without its
+line end as a whole reply) is checked against the deadline after each command, so a cut
+`250` to DATA is never taken for acceptance. `_step`'s per-step socket timeout stays.
+
+**Changed after the review of #2642:** the deadline held the descriptor's number and inode,
+checked the inode, then shut the number: two steps, while smtplib can close its socket (its
+`quit`) and the number go to another connection in between; and `os.fstat` on Windows has
+no descriptor to read. The clock started before the name's resolution, which the contract
+leaves outside it; `socket.create_connection` gave each resolved address the full time left,
+the socket held only once one connected; and a `250` to DATA the deadline cut was taken as
+the mail delivered.
+
+**Reason:** each step's socket timeout was cut to what was left, but a reply read a line at
+a time (smtplib's `getreply`) returns as soon as a byte comes, so a server that sent a byte
+now and then held the conversation, and the outbox's worker, past its 20 seconds. The
+greeting was read inside the constructor, before any step.
+
+**Rejected alternatives:**
+- Holding the plain socket through a TLS wrap: the wrap takes over its descriptor, so the
+  plain object cannot be shut during the handshake; the TLS object, held before its
+  handshake, can.
+- Holding the descriptor's number, or a duplicate of it: the number can be closed and given to
+  another connection between a check and the shutdown, and Windows hands out socket handles,
+  not descriptors; a duplicate kept the connection open after smtplib closed it.
+- A thread per conversation joined with a timeout: the thread and its socket would stay
+  behind after the deadline.
+
+Accepted: the name's resolution is outside the deadline (it cannot be interrupted, and the
+contract leaves it out).
+
+Round 2 of the review of #2642: a socket of a family the host cannot open (no IPv6) is
+created inside its attempt, so the next address is tried, as `socket.create_connection`
+does. The timer never shuts a socket while it is really closed: smtplib closes its socket
+only in `close` (its `quit`, and on a failed send or reply too), which `_Released` makes let
+go of it first, under the deadline's lock; a failed attempt and a failed TLS wrap let go
+before they close, and the plain socket a wrap takes over is let go of before the wrap.
+Nothing else reads through the socket after `close` (smtplib closes its reader there
+first), so no close is left for later, unlike `http.client`'s answers. A duplicate
+(`socket.dup`) would give nothing more here.
+
+Round 3: smtplib looked up its own EHLO name (`socket.getfqdn`) in its constructor, after the
+connection, on the conversation's time, and a shutdown cannot interrupt a lookup, so a slow
+resolver held the worker past the deadline. `_local_hostname` finds it as smtplib does (the
+fully qualified name, else a domain literal of the host's address) before the time starts,
+and both constructors take it (`local_hostname`); EHLO, HELO and the EHLO after STARTTLS use
+it as given. No lookup is left after the timer starts.

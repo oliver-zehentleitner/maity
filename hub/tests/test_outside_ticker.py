@@ -13,7 +13,7 @@ from typing import Any
 
 from sqlalchemy import Engine, func, select
 
-from maity_hub import clock, events, merged, not_listening, public_snapshot
+from maity_hub import cards, clock, events, not_listening, public_snapshot
 from maity_hub import tables as t
 from maity_hub.views import principal_id
 from tests import factory, flow
@@ -216,7 +216,7 @@ def test_a_batch_with_a_merge_and_a_ticker_item_wakes_the_outside_agent_by_neith
             conn,
             project_id,
             "task_merged",
-            merged.AUTHORITY["reviewer"],
+            cards.done_role_tokens("reviewer"),
             {"done_authority": "reviewer", "closed": False},
         )
     reasons = [

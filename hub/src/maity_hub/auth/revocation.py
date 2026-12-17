@@ -10,14 +10,14 @@ placements lose and the `runner_credential_revoked` event per attached project (
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from typing import Any
 
 from sqlalchemy import Connection, select, update
 
 from maity_hub import clock, environment, placements
 from maity_hub import tables as t
-from maity_hub.events import emit, lock_projects
+from maity_hub.events import Actor, emit, lock_projects
 from maity_hub.instances import live_attachments
 from maity_hub.runners import attached_project_ids, human_actor
 
@@ -134,6 +134,56 @@ def revoke(
     if stops_placements:
         placements.credential_revoked(conn, credential_id, by)
     return won == 1
+
+
+# Where a revocation is told, read only once it is to be told: (project, agent, actor) per
+# project, in the order they are told in.
+Told = Callable[[], Iterable[tuple[str, str, Actor | None]]]
+
+
+def tell_revoked(
+    conn: Connection,
+    project_id: str,
+    agent_id: str,
+    credential_id: str,
+    reason: str,
+    actor: Actor | None,
+) -> None:
+    """`credential_revoked` in one project, to the agent and the owners (§15.10): the one
+    place its audience and payload are written for the four paths that use it (a runner's
+    stop, a removed clone, a leak, the credential revoke route). Other senders (the caller's
+    due revocation, moderation, joins and others) still write it themselves."""
+    emit(
+        conn,
+        project_id,
+        "credential_revoked",
+        [f"member:{agent_id}", "trust:owner"],
+        {"credential_id": credential_id, "reason": reason},
+        actor=actor,
+        subject=("credential", credential_id),
+    )
+
+
+def revoke_and_tell(
+    conn: Connection,
+    credential_id: str,
+    reason: str,
+    by: str | None,
+    told: Told,
+    *,
+    tell_lost: bool = False,
+    stops_placements: bool = True,
+) -> bool:
+    """`revoke`, then `credential_revoked` in each project `told` gives; returns whether this
+    call revoked it. Told only when it won, unless `tell_lost`: the caller read the
+    credential unrevoked itself before and tells either way (`routes/members`). `told` is
+    called after the revocation, so what it reads is read as the callers always read it.
+    Locks are the caller's and `revoke`'s, as without this helper."""
+    won = revoke(conn, credential_id, reason, by, stops_placements=stops_placements)
+    if won or tell_lost:
+        for project_id, agent_id, actor in told():
+            tell_revoked(conn, project_id, agent_id, credential_id, reason, actor)
+    return won
 
 
 def _lead_revoked(conn: Connection, attached: Sequence[Any], *, announce: bool) -> None:

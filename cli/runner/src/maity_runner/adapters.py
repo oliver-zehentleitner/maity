@@ -1,9 +1,12 @@
 """Harness adapters (runner design §6): what the runner starts for a placement.
 
 An adapter turns a placement into a launch: the argv for tmux, the environment added to the
-session's clean one, and the files it needs, written by the runner outside the workspace
-(`<state_dir>/agents/<placement>/`) so the agent cannot change them. It takes nothing from
-the hub but the validated tokens of the placement; the prompt is a fixed text.
+session's clean one, and the files it needs, written by the runner outside the workspace, in
+`agents/<placement>/` of the agents' files directory (`config.Local.agent_files`: the
+runner's state directory in the `single` layout, `~/.maity-runner` of the agents' user in the
+`agent_user` layout and on an ssh host), so they are not in the clone the agent works in. It
+takes nothing from the hub but the validated tokens of the placement; the prompt is a fixed
+text.
 
 `interactive`: the harness's own UI in the tmux pane, started with the prompt. `supervised`:
 `maity.runner.loop` in the pane, which runs the harness headless on each event (§6.2); the
@@ -28,11 +31,12 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from maity import __version__, clonecheck, ghpr, proc
-from maity.runner import skillop, trust
+from maity import __version__, clonecheck, ghpr, gitpush, proc
+from maity.runner import plaincall, skillop, trust
 
 from . import capabilities, config, scratch, skills, stub
 from .asuser import AsUser
+from .tomltext import toml_str
 from .workspace import SCRATCH, TMP_SCRATCH_HARNESSES
 
 # The Keep the Why sentence comes from the owner's side, in the start prompt, because a careful
@@ -119,11 +123,25 @@ GIT_WORKTREE_DENIED = ("git worktree", "git worktree *")
 # with `maity gh`, which runs outside the sandbox with the repository fixed by the runner
 # (cli/context/runner.md).
 GH_DENIED = ("gh", "gh *")
+# glab the same way, whatever forge the placement's repository is on: its login reaches every
+# project the account may, and `--repo`, a URL or `glab api` defeat any glob. On GitLab the API
+# is on the host git reaches, so a glab login is an API credential to whoever runs it there
+# (cli/context/runner.md). One agent can have repositories on several forges: both are denied.
+GLAB_DENIED = ("glab", "glab *")
 # Where a repository's grant has `pull_requests = true`.
 PULL_REQUEST_PROMPT = (
     " Open your pull request with `maity gh pr create --title <title> --body-file <file>` "
-    "(a file in this clone), read one with `maity gh pr view [<number>]` and list the open "
-    "ones with `maity gh pr list`; `gh` itself does not run here."
+    "(a file in this clone), update its body with `maity gh pr edit <number> --body-file "
+    "<file>`, read one with `maity gh pr view [<number>]` and list the open ones with "
+    "`maity gh pr list`; `gh` itself does not run here."
+)
+# The same grant on a repository the runner's `[forges]` lists as GitLab: maity has no GitLab
+# commands yet (cli/context/runner.md), so the prompt names none and says what refuses; merge
+# requests and pushes on this project go through the lead.
+GITLAB_PROMPT = (
+    " This clone's repository is on GitLab: `maity gh` and `maity git push` work on GitHub "
+    "only and refuse here, and neither `gh` nor `glab` runs here. Merge requests and pushes "
+    "on this project go through your lead: tell your lead which branch is ready."
 )
 
 # `maity runner` is the operator's and the runner's; no agent runs it from its shell. Its
@@ -183,14 +201,21 @@ GIT_PROTECTED = ("config", "config.worktree", "hooks", "info", "objects/info/alt
 READY = ("stub", "claude-code", "codex", "opencode", "antigravity")  # harnesses with an adapter
 # `gc.auto=0`: no background `git gc --auto` after a commit or merge. In a placed session it
 # is killed when the session's command ends and leaves `.git/gc.pid` and empty locks the agent
-# cannot remove (gitleftovers, tsk-t21af5gdhsnz). Set through the session's environment, so it
-# changes neither the clone's `.git/config` nor the user's own git configuration; fetches bring
-# packs, so the clone's loose objects grow by a few per commit only.
+# cannot remove (gitleftovers, tsk-t21af5gdhsnz). `maintenance.auto=false`: git 2.29 and
+# later start that gc through `git maintenance run --auto` (detached from 2.47), which
+# `gc.auto=0` does not stop: it is still started after every commit, can outlive the command,
+# and runs every task the configuration enables (`maintenance.<task>.enabled`), each with
+# locks of its own in `.git`. Scheduled runs (`git maintenance start`) run outside the session
+# and are not affected (cli/context/runner.md, tsk-yf58mbvppvd8).
+# Set through the session's environment, so it changes neither the clone's `.git/config` nor
+# the user's own git configuration; fetches bring packs, so the clone's loose objects grow by
+# a few per commit only.
 SESSION_GIT_CONFIG = {
-    "GIT_CONFIG_COUNT": "3",
+    "GIT_CONFIG_COUNT": "4",
     "GIT_CONFIG_KEY_0": "core.fsmonitor", "GIT_CONFIG_VALUE_0": "false",
     "GIT_CONFIG_KEY_1": "diff.ignoreSubmodules", "GIT_CONFIG_VALUE_1": "all",
     "GIT_CONFIG_KEY_2": "gc.auto", "GIT_CONFIG_VALUE_2": "0",
+    "GIT_CONFIG_KEY_3": "maintenance.auto", "GIT_CONFIG_VALUE_3": "false",
 }  # fmt: skip
 # Only where the harness's sandbox keeps `.git/config` unwritable: `branch.autoSetupMerge=false`
 # cuts a branch from a remote one without storing an upstream there (which fails), and
@@ -269,7 +294,7 @@ class Context:
     harness: config.Harness
     binary: str | None  # the probed absolute path; None for stub
     clone: Path
-    agent_dir: Path  # <state_dir>/agents/<placement>, the runner's, never the agent's
+    agent_dir: Path  # agents/<placement> in the agents' files directory, never in the clone
     grant: config.RepositoryGrant
     restart: config.Restart
     sandbox: bool = False  # the harness's own OS sandbox can be switched on here
@@ -320,6 +345,10 @@ class Context:
     # reads its user's configuration from, so it must not lie under a hidden workspaces root
     # (root_blockers). None where it is not known; then it is not among what is checked.
     agents_home: Path | None = None
+    # The forge of the placement's repository by the runner's own `[forges]` (config.forge_of),
+    # never the hub's word: a GitLab repository's `pull_requests` and `push` records get the
+    # first line `gitlab` (_with_path); GitHub's stay as they were.
+    forge: str = ghpr.GITHUB
 
 
 def skill_env(ctx: Context) -> dict[str, str]:
@@ -643,7 +672,7 @@ def launch(ctx: Context) -> Launch:
     # clone's real .git: a `.git/commondir` the agent writes from the sandbox redirects
     # nothing. The agent can unset it for its own commands, which stay in the sandbox.
     env = {
-        "MAITY_PLACEMENT": ctx.placement["id"],
+        clonecheck.PLACEMENT_ENV: ctx.placement["id"],
         # The agent's `maity resume` sends it, and the hub answers a supervised session
         # (§15.11): no `maity wait`, a narrower wake set. Only where the loop wakes the
         # harness: an interactive session told not to wait would miss every later event.
@@ -696,6 +725,8 @@ def launch(ctx: Context) -> Launch:
     ctx.as_user.write(records / ghpr.PULL_REQUESTS, pull_requests_record(ctx))
     # Whether `maity gh`'s lead commands are granted here; the role is checked per call.
     ctx.as_user.write(records / ghpr.LEAD, lead_record(ctx))
+    # Where `maity git push` pushes and the gh whose login it uses, or nothing.
+    ctx.as_user.write(records / gitpush.PUSH, push_record(ctx))
     # Where maity also reads a file the agent names (inclone): its scratch, or nowhere.
     scratch_record = f"{ctx.scratch}\n" if ctx.scratch is not None else ""
     ctx.as_user.write(records / clonecheck.SCRATCH_RECORD, scratch_record)
@@ -812,6 +843,16 @@ def python_tools_dirs(ctx: Context) -> tuple[str, ...]:
     return ctx.grant.python_tools
 
 
+def uuid_hint(grant: config.RepositoryGrant) -> bool:
+    """Whether the hook gets `--uuid-hint`: only when the grant allows none of the programs
+    of its two forms (plaincall.UUID_PROGRAMS), by any path or Windows extension
+    (config.allowed_programs) and also by any name whose part before its first `.` is one of
+    them. A grant that may allow one of them gets no hint, so the hint never refuses a call
+    the grant lets through (cli/context/runner.md)."""
+    names = config.allowed_programs(grant)
+    return not any(n.split(".", 1)[0] in plaincall.UUID_PROGRAMS for n in names)
+
+
 def claude_settings(ctx: Context) -> dict[str, Any]:
     """The grant (§6.1): maity, git, the repository's own allow list, and file tools inside
     the clone and the placement's scratch only. Absolute paths take a double slash in Claude
@@ -857,7 +898,8 @@ def claude_settings(ctx: Context) -> dict[str, Any]:
     # beside it and runs nothing from a venv the session could have reached (venvs.py).
     deny += [f"Edit(/{venv}/**)" for venv in ctx.venvs]
     deny += [f"Bash({rule})" for rule in
-             (*GIT_DENIED, *GIT_WORKTREE_DENIED, *GH_DENIED, *MAITY_RUNNER_DENIED)]  # fmt: skip
+             (*GIT_DENIED, *GIT_WORKTREE_DENIED, *GH_DENIED, *GLAB_DENIED,
+              *MAITY_RUNNER_DENIED)]  # fmt: skip
     # The same git escapes through `git -C <clone>` (the allow forms above), mirrored so a deny
     # wins over the `git -C <clone> <sub> *` allow: every git deny begins `git `, replaced here by
     # `git -C <clone> ` (tsk-66zyvc4xnhtv).
@@ -967,6 +1009,12 @@ def claude_settings(ctx: Context) -> dict[str, Any]:
         # version that predates exec form runs it too; `|| exit 2` refuses on any version
         # when the hook cannot start or fails.
         words = ctx.as_user.runner_module("plaincall")
+        if ctx.as_user.here and uuid_hint(ctx.grant):
+            # The hint for `uuidgen` and a read of the kernel's uuid file, which the rules
+            # refuse without naming `maity uuid` (plaincall.uuid_command). One flag, whatever
+            # the grant holds. Only for the runner's own hook: an ssh host's `maity` may not
+            # know it (python_tools_dirs).
+            words += ["--uuid-hint"]
         if python_tools_dirs(ctx):
             # What the hook holds a python3 tool line to: this clone, its tool directories, and
             # the paths the session may write besides it, where no accepted python3 may lie: the
@@ -1048,15 +1096,40 @@ def pull_requests_record(ctx: Context) -> str:
     repository = config.normalise_repository(workspace.get("repository") or "")
     if not repository:
         return ""
-    # Whole entries, in PATH's order, as many as fit the size `maity gh` reads
-    # (ghpr.RECORD_MAX; review A2160 of #2125): the earlier ones are the ones that win.
-    room = ghpr.RECORD_MAX - len(f"{repository}\n\n".encode())
+    return _with_path(ctx.forge, repository)
+
+
+def _with_path(kind: str, repository: str) -> str:
+    """`repository` and the runner's PATH, a line each, after a first line `gitlab` for a
+    repository `[forges]` makes GitLab's (`Context.forge`): a GitHub record stays the two lines
+    every maity reads, and a GitLab one has three, which an older maity refuses as "not one it
+    writes" before it starts gh or git (cli/context/runner.md). Whole entries, in PATH's order,
+    as many as fit the size `maity gh` and `maity git push` read (ghpr.RECORD_MAX; review A2160
+    of #2125): the earlier ones are the ones that win."""
+    marker = f"{ghpr.GITLAB}\n" if kind == ghpr.GITLAB else ""
+    room = ghpr.RECORD_MAX - len(f"{marker}{repository}\n\n".encode())
     kept: list[str] = []
     for entry in (e for e in proc.search_path().split(os.pathsep) if e):
         if len(os.pathsep.join([*kept, entry]).encode()) > room:
             break
         kept.append(entry)
-    return f"{repository}\n{os.pathsep.join(kept)}\n"
+    return f"{marker}{repository}\n{os.pathsep.join(kept)}\n"
+
+
+def push_record(ctx: Context) -> str:
+    """The content of the runner's record `gitpush.PUSH`: the placement's repository and the
+    runner's PATH (`_with_path`, where `maity git push` looks gh up at each call), for Claude
+    Code, whose `maity` runs outside its sandbox; else empty, which also clears one a former
+    launch left. Codex's `maity` runs inside its sandbox, opencode and agy have none. Only a
+    plain `host/<path>` (`gitpush.plain_repository`: no port, the hub's segment rule, no `.`,
+    `..` or `-` segment): the push goes to `https://<host>/<path>.git`."""
+    if ctx.harness.id != "claude-code":
+        return ""
+    workspace = ctx.placement.get("workspace") or {}
+    repository = config.normalise_repository(workspace.get("repository") or "")
+    if not gitpush.plain_repository(repository):
+        return ""
+    return _with_path(ctx.forge, repository)
 
 
 def lead_record(ctx: Context) -> str:
@@ -1071,8 +1144,11 @@ def _sandbox_prompt(ctx: Context) -> str:
     """What the start prompt adds. Claude Code's `dontAsk` allowlist is set for every placement
     (claude_settings), sandbox or not, so a claude-code session always gets the command-phrasing
     guidance; the git-config notice and the `maity`-alone hint are only about the sandbox (the
-    unwritable `.git/config`, the plaincall hook); with the grant's pull requests, `maity gh`."""
-    pulls = PULL_REQUEST_PROMPT if pull_requests_record(ctx) else ""
+    unwritable `.git/config`, the plaincall hook); with the grant's pull requests, `maity gh`, or
+    on a repository the runner lists as GitLab, what is not there yet (GITLAB_PROMPT)."""
+    pulls = ""
+    if pull_requests_record(ctx):
+        pulls = GITLAB_PROMPT if ctx.forge == ghpr.GITLAB else PULL_REQUEST_PROMPT
     is_claude = ctx.harness.id == "claude-code"
     command = CLAUDE_COMMAND_PROMPT if is_claude else ""
     if not writes_denied(ctx):
@@ -1197,7 +1273,7 @@ def outermost(paths: Sequence[Path], opened: Sequence[Path] = ()) -> tuple[Path,
     path is dropped only when nothing in `opened` (a more specific rule that opens a
     directory again: the clone's, the scratch's) lies between it and the hidden one that
     contains it: there the outer path no longer hides it, and it stays listed. Compared as
-    given: the runner lists them resolved where it can (supervisor.private_paths)."""
+    given: the runner lists them resolved where it can (private.private_paths)."""
     unique = tuple(dict.fromkeys(paths))
 
     def hidden_by(p: Path, q: Path) -> bool:
@@ -1218,7 +1294,7 @@ def codex_home(ctx: Context) -> Path:
     home (bwrap mounts over it), and then Codex runs no command at all, so `maity resume`
     never starts (card tsk-hv7jbgy75zjt). Without a scratch (no workspaces root to carve, or
     one that could not be made) it stays in the runner's directory as before, where the
-    sandbox hides it; `maity runner check` verifies from the local configuration that Codex is
+    sandbox hides it; `maity-runner check` verifies from the local configuration that Codex is
     given a scratch and the workspaces root is outside the state directory, but does not catch
     a runtime fall-back to no scratch."""
     return codex_home_of(ctx.scratch, ctx.agent_dir)
@@ -1235,9 +1311,11 @@ def codex_home_of(scratch: Path | None, agent_dir: Path) -> Path:
 def codex_config(ctx: Context) -> str:
     """`config.toml` in the placement's own CODEX_HOME (§6.1): Codex's sandbox with the
     workspace profile, the clone's `.git` writable (commits need it), no approvals asked,
-    network to the hub, the forge and the model provider only."""
+    network to the hub, the forge and the model provider only. Every host, path and the
+    effort is quoted by `toml_str`, never `json.dumps`, whose surrogate pair for a character
+    outside the BMP would make the whole file unreadable."""
     hosts = sorted({*ctx.hosts, *CODEX_PROVIDER_HOSTS, *ctx.grant.network})
-    domains = "".join(f'{json.dumps(host)} = "allow"\n' for host in hosts)
+    domains = "".join(f'{toml_str(host)} = "allow"\n' for host in hosts)
     # Unreadable: other clones (the workspaces root), the runner's state and the secrets in
     # the agents' home. The clone's own rules are more specific and win; its credential
     # stays readable, since the agent's `maity` runs inside the sandbox. Every directory
@@ -1251,7 +1329,7 @@ def codex_config(ctx: Context) -> str:
     shared = (ctx.tmp_scratch_parent,) if ctx.tmp_scratch_parent is not None else ()
     roots = outermost((*((ctx.workspaces,) if ctx.workspaces else ()), *ctx.private, *shared),
                       opened=reopened)  # fmt: skip
-    hidden = "".join(f'{json.dumps(str(path))} = "none"\n' for path in roots)
+    hidden = "".join(f'{toml_str(str(path))} = "none"\n' for path in roots)
     # The placement's effort, a top-level key before any table. In this file, not a `-c` flag:
     # a resume reads the same home, so the first start and every resume run the same level.
     effort = ctx.placement.get("effort")
@@ -1260,25 +1338,25 @@ def codex_config(ctx: Context) -> str:
         'default_permissions = "maity"\n'
         # One poll covers Maity's 600-second wait with time for the response (docs/agents.md).
         "background_terminal_max_timeout = 660000\n"
-        + (f"model_reasoning_effort = {json.dumps(effort)}\n" if effort else "")
+        + (f"model_reasoning_effort = {toml_str(effort)}\n" if effort else "")
         # A version the runner manages is never swapped by Codex itself (§15.16).
         + ("check_for_update_on_startup = false\n" if managed(ctx) else "") + "\n"
         # The clone's own .codex/config.toml would override this profile; an untrusted
         # project's configuration layers are not loaded.
-        f'[projects.{json.dumps(str(ctx.clone))}]\ntrust_level = "untrusted"\n\n'
+        f'[projects.{toml_str(str(ctx.clone))}]\ntrust_level = "untrusted"\n\n'
         "[features]\nnetwork_proxy = true\n\n"
         '[permissions.maity]\nextends = ":workspace"\n\n'
-        "[permissions.maity.filesystem]\n" + hidden + f'{json.dumps(str(ctx.clone))} = "write"\n'
-        f"{json.dumps(str(ctx.clone / '.git'))} = \"write\"\n"
+        "[permissions.maity.filesystem]\n" + hidden + f'{toml_str(str(ctx.clone))} = "write"\n'
+        f"{toml_str(str(ctx.clone / '.git'))} = \"write\"\n"
         # Commits need .git (lock files are created there, so the directory stays writable).
         # Its hooks and config are read-only; a `commondir` the agent writes is ignored by
         # every git outside the sandbox, which runs with GIT_COMMON_DIR set (launch()).
-        f"{json.dumps(str(ctx.clone / '.git' / 'hooks'))} = \"read\"\n"
-        f"{json.dumps(str(ctx.clone / '.git' / 'config'))} = \"read\"\n"
+        f"{toml_str(str(ctx.clone / '.git' / 'hooks'))} = \"read\"\n"
+        f"{toml_str(str(ctx.clone / '.git' / 'config'))} = \"read\"\n"
         # The placement's scratch (§15.5), under the hidden workspaces root, opened again.
-        + (f'{json.dumps(str(ctx.scratch))} = "write"\n' if ctx.scratch is not None else "")
+        + (f'{toml_str(str(ctx.scratch))} = "write"\n' if ctx.scratch is not None else "")
         # Its own TMPDIR leaf, under the hidden per-user `/tmp` parent, opened again.
-        + (f'{json.dumps(str(own_tmp))} = "write"\n' if own_tmp is not None else "")
+        + (f'{toml_str(str(own_tmp))} = "write"\n' if own_tmp is not None else "")
         # Codex's own CODEX_HOME sits inside that writable scratch (codex_home), so the profile
         # names it read, not write: a sandboxed command may read the home — its config.toml,
         # any rules file, the auth.json link, and the per-command helper under tmp, which it
@@ -1287,12 +1365,11 @@ def codex_config(ctx: Context) -> str:
         # restart reads. Read also keeps the home reachable (not hidden), so the helper stays
         # readable and runnable. The same single source builds the launch env's CODEX_HOME, so
         # the two never drift. Omitted when there is no scratch to carve: CODEX_HOME then stays
-        # in the runner's directory, which this profile hides, and `maity runner check` verifies
+        # in the runner's directory, which this profile hides, and `maity-runner check` verifies
         # the configuration before a placement starts (Codex is given a scratch, the workspaces
         # root is outside the state directory), though a runtime fall-back to no scratch is
         # beyond what it catches.
-        + (f'{json.dumps(str(codex_home(ctx)))} = "read"\n' if ctx.scratch is not None else "")
-        + "\n"
+        + (f'{toml_str(str(codex_home(ctx)))} = "read"\n' if ctx.scratch is not None else "") + "\n"
         "[permissions.maity.network]\nenabled = true\n\n"
         "[permissions.maity.network.domains]\n" + domains
         # Nobody answers a headless run: the question tool is not offered (cli/context/runner.md).
@@ -1315,10 +1392,13 @@ def codex_skill(ctx: Context, home: Path) -> bool:
     copy stays, one the runner wrote from a checked copy."""
     if ctx.scratch is None:
         return False
-    errors = (OSError, ValueError, KeyError, subprocess.SubprocessError, skillop.Mismatch)
+    errors = (
+        OSError, ValueError, KeyError, subprocess.SubprocessError, skillop.Mismatch,
+        skills.Unavailable,
+    )  # fmt: skip
     if ctx.skill_source is not None:
         try:
-            payload = skillop.payload(ctx.skill_source, ctx.skill_source.name)
+            payload = skills.payload(ctx.skill_source)
             scratch.write_codex_skill(home, payload, ctx.as_user)
             return True
         except errors:
@@ -1377,7 +1457,7 @@ def opencode_config(ctx: Context) -> dict[str, Any]:
     # After the allows: the last match wins. The rules are meant to allow `maity` only as one
     # plain call, as the Claude Code hook has it (plaincall). Without a sandbox these rules are
     # not a boundary, see cli/context/runner.md.
-    for rule in (*GIT_DENIED, *GIT_WORKTREE_DENIED, *GH_DENIED, *MAITY_RUNNER_DENIED):
+    for rule in (*GIT_DENIED, *GIT_WORKTREE_DENIED, *GH_DENIED, *GLAB_DENIED, *MAITY_RUNNER_DENIED):
         bash.pop(rule, None)  # a grant's allow of the same pattern would keep its earlier place
         bash[rule] = "deny"
     bash.update({f"maity *{char}*": "deny" for char in MAITY_NOT_PLAIN})
@@ -1435,7 +1515,7 @@ def _opencode(ctx: Context, env: dict[str, str]) -> Launch:
     # .opencode/ directories bring agents, commands and plugins.
     env = {**env, "OPENCODE_DISABLE_PROJECT_CONFIG": "1", "OPENCODE_CONFIG": str(path)}
     prompt = START_PROMPT + _sandbox_prompt(ctx)
-    # The flags here are the ones `maity runner check` probes for (capabilities.OPENCODE_FLAGS).
+    # The flags here are the ones `maity-runner check` probes for (capabilities.OPENCODE_FLAGS).
     if ctx.placement.get("mode") == "interactive":
         # `--standalone`: without it 2.3's TUI attaches to the user's shared background service
         # (`opencode serve --service`), which has its own configuration, so neither
@@ -1470,12 +1550,12 @@ AGY_MAITY_PROMPT = (
 # agy's sign-in, a file in its directory under the agents' home when there is no keyring. The
 # rest of `~/.gemini` stays readable to agy's own sandbox, which keeps its scratch there.
 AGY_LOGIN = Path(".gemini") / "antigravity-cli" / "antigravity-oauth-token"
-# What agy's command rules match by prefix: GIT_DENIED without its globs, gh, and the runner's
+# What agy's command rules match by prefix: GIT_DENIED without its globs, gh, glab, and the runner's
 # commands, `maity runner` and `maity-runner`, and the runner's module (`maity_runner`, by its
 # name and through `python3 -m`, which a prefix also matches for `maity_runner.cli`).
 AGY_DENIED_COMMANDS = (
-    "git -c", "git --config-env", "git --exec-path", "gh", "maity runner", "maity-runner",
-    "maity_runner", *RUNNER_MODULE_STARTS,
+    "git -c", "git --config-env", "git --exec-path", "gh", "glab", "maity runner",
+    "maity-runner", "maity_runner", *RUNNER_MODULE_STARTS,
 )  # fmt: skip
 
 
@@ -1491,7 +1571,7 @@ AGY_COMMAND_LEFT_OUT = "agy does not match a command grant the way Claude Code d
 @dataclass(frozen=True)
 class AgyGrants:
     """The command grants mapped for agy: every one is left out with why. agy gets no
-    `command(...)` allow from them; `maity runner check` names those it leaves out."""
+    `command(...)` allow from them; `maity-runner check` names those it leaves out."""
 
     left_out: tuple[tuple[str, str], ...] = ()
 
@@ -1507,7 +1587,7 @@ def agy_grants(rules: Sequence[str]) -> AgyGrants:
     """agy reads the invoked command from a line, stepping over a leading environment
     assignment or command wrapper, before it compares any `command(...)` rule, so a rule
     cannot say what Claude Code's grant says. Neither an exact entry (`a b`) nor a ` *` prefix
-    entry (`a b *`) is given to agy: each is left out, named by `maity runner check`, and runs
+    entry (`a b *`) is given to agy: each is left out, named by `maity-runner check`, and runs
     in agy's sandbox like every unlisted command. An entry with another `*` (`a *.py`,
     `npm run test:*`) is left out without a word, since a rule word is matched on its own, so
     no rule says what it says. agy therefore gets no `command(...)` allow from a grant's
@@ -1536,7 +1616,7 @@ def antigravity_settings(ctx: Context) -> dict[str, Any]:
     skill; no `write_file` allow.
     A grant's `allow` command list is not given to agy (agy_grants):
     agy does not match a `command(...)` rule the way Claude Code does, so each such entry is
-    left out and runs in agy's sandbox, named by `maity runner check`.
+    left out and runs in agy's sandbox, named by `maity-runner check`.
 
     Denied: the clone's credential (`.git/maity`), writing what makes git run something
     (GIT_PROTECTED), the other clones' credentials, the runner's private paths and writing the

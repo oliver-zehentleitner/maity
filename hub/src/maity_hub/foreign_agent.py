@@ -26,6 +26,7 @@ from maity_hub import (
     agent_owners,
     availability,
     cross_owner,
+    handles,
     instances,
     jcs,
     namespace,
@@ -67,9 +68,6 @@ ORDER = (
     "availability_policy",
     "dormant",
 )
-# A raw JSON field whose tokens are checked before a model coerces a number. `dormant` is the
-# one boolean; a `true` anywhere else is not an integer token.
-TOKEN_FIELDS = frozenset(ORDER)
 OMITTED = "full value in agent_change"
 SUMMARY_CAP = 16384  # characters, the Markdown cap (§1.7)
 
@@ -84,24 +82,11 @@ def is_foreign(conn: Connection, who: Any, target: Any) -> bool:
 
 def consented(values: dict[str, Any], pause: tuple[bool, str | None]) -> dict[str, Any]:
     """The fields of a change that wait for the owner. A cross-owner `reports_to` is not among
-    them: the caller leaves it out (`for_consent`)."""
+    them: `Split.ask_owner` leaves it out."""
     wanted = {k: v for k, v in values.items() if k in FIELDS or k == "reports_to"}
     if pause[0]:
         wanted["paused"] = pause[1]
     return wanted
-
-
-def for_consent(values: dict[str, Any], *, cross_reports_to: bool) -> dict[str, Any]:
-    """The values the owner's request holds. A cross-owner `reports_to` stays on the pair."""
-    held = {k: v for k, v in values.items() if k in FIELDS or k == "reports_to"}
-    if cross_reports_to:
-        held.pop("reports_to", None)
-    return held
-
-
-def without_consent(values: dict[str, Any], held: dict[str, Any]) -> dict[str, Any]:
-    """What still applies on the call once `held` waits for the owner."""
-    return {k: v for k, v in values.items() if k not in held}
 
 
 def reject_tokens(raw: bytes) -> None:
@@ -127,22 +112,8 @@ def reject_tokens(raw: bytes) -> None:
 
 
 def open_for(conn: Connection, target_id: int, besides: str | None = None) -> list[Any]:
-    rows = conn.execute(
-        select(t.request)
-        .where(
-            t.request.c.status == "open",
-            t.request.c.proposal.is_not(None),
-            t.request.c.personal.is_(True),
-        )
-        .order_by(t.request.c.created_at, t.request.c.id)
-    ).all()
-    return [
-        r
-        for r in rows
-        if (r.proposal or {}).get("kind") == KIND
-        and (r.proposal or {}).get("target") == target_id
-        and r.id != besides
-    ]
+    """The open requests for the member, oldest first."""
+    return [r for r in proposals.open_of_kind(conn, KIND, target_id) if r.id != besides]
 
 
 def withdraw_open(conn: Connection, target_id: int, actor: Actor | None, reason: str) -> None:
@@ -166,9 +137,9 @@ def _reports_to_text(conn: Connection, membership_id: int | None) -> str:
     if membership_id is None:
         return "null"
     row = conn.execute(select(t.membership).where(t.membership.c.id == membership_id)).one()
-    handle = cross_owner._handle(conn, row)
+    handle = str(handles.of_member(conn, row) or principal_id(conn, row.id))
     owner = agent_owners.human_behind(conn, row)
-    owner_handle = cross_owner._human_handle(conn, owner) if owner is not None else handle
+    owner_handle = str(handles.of_human(conn, owner)) if owner is not None else handle
     public = principal_id(conn, membership_id)
     return f"{public} ({handle}, owner {owner_handle})"
 
@@ -258,8 +229,7 @@ def _summary(
             )
             continue
         if name == "dormant":
-            held = _credential(conn, target.id, instance)
-            now = "dormant" if held is not None and held.dormant_since is not None else "awake"
+            now = "dormant" if _current(conn, target, name, instance) else "awake"
             label = f"dormant (instance {instance})" if instance else "dormant"
             rows.append(
                 (
@@ -269,23 +239,7 @@ def _summary(
                 )
             )
             continue
-        if name == "paused":
-            current: Any = (
-                target.paused_reason
-                if instance is None and target.paused_since is not None
-                else None
-            )
-            if instance is not None:
-                cred = _credential(conn, target.id, instance)
-                current = (
-                    cred.paused_reason
-                    if cred is not None and cred.paused_since is not None
-                    else None
-                )
-        elif name == "availability_policy":
-            current = availability.policy_of(target)
-        else:
-            current = getattr(target, name)
+        current = _current(conn, target, name, instance)
         rows.append(
             (name, _Piece(index, False, _quote(current)), _Piece(index, True, _quote(shown[name])))
         )
@@ -347,8 +301,8 @@ def file(
         digest[name] = hashed
     owner = agent_owners.human_behind(conn, target)
     assert owner is not None
-    handle = cross_owner._handle(conn, target)
-    asker = cross_owner._handle(conn, mine.row)
+    handle = str(handles.of_member(conn, target) or principal_id(conn, target.id))
+    asker = str(handles.of_member(conn, mine.row) or principal_id(conn, mine.row.id))
     proposal = {
         "kind": KIND,
         "target": target.id,
@@ -369,7 +323,7 @@ def file(
     )
 
 
-def remember_pair(conn: Connection, request_id: str, pair: list[str]) -> None:
+def _remember_pair(conn: Connection, request_id: str, pair: list[str]) -> None:
     """The cross-owner pair this change also filed, so a replay of the PATCH `202` lists the
     same ids. The request read and a replay of the owner's answer do not: only
     `load_member_patch`, which builds that `202`, adds them."""
@@ -379,6 +333,81 @@ def remember_pair(conn: Connection, request_id: str, pair: list[str]) -> None:
         .where(t.request.c.id == request_id)
         .values(proposal={**row.proposal, "cross_owner_reports_to": list(pair)})
     )
+
+
+def withdraw_pair(conn: Connection, target_id: int, actor: Actor | None) -> None:
+    """A newer change of `reports_to` ends the member's open pair (§6.2 "Pending")."""
+    cross_owner.withdraw_open(conn, target_id, actor, "superseded")
+
+
+@dataclass
+class Split:
+    """The consent split of a member change (§6.2): what waits for the agent's owner, what
+    waits for both owners as a cross-owner pair, and what applies now. The members `PATCH` and
+    an admin agent's change at its go (`admin_agents.settle`) both split through here, each in
+    its own order: the `PATCH` asks the owner, withdraws the pair and files the pair before it
+    applies the rest; the go withdraws the pair first, asks the owner, applies the rest and
+    files the pair after it. `ask_owner`, `withdraw_pair` and `file_pair` are those steps."""
+
+    values: dict[str, Any]
+    pause: tuple[bool, str | None]
+    instance: str | None
+    cross_boss: Any = None  # the boss's row when the edge crosses owners
+    consent_id: str | None = None  # the owner's request, once filed
+
+    @classmethod
+    def of(
+        cls,
+        conn: Connection,
+        target: Any,
+        boss: Any,
+        values: dict[str, Any],
+        pause: tuple[bool, str | None],
+        instance: str | None,
+    ) -> Split:
+        """`boss` is the row `reports_to` names, or None for no boss or no `reports_to`."""
+        crosses = boss is not None and cross_owner.owners(conn, target, boss) is not None
+        return cls(values, pause, instance, boss if crosses else None)
+
+    @property
+    def now(self) -> dict[str, Any]:
+        """What applies on the change: a cross-owner `reports_to` waits for the pair."""
+        if self.cross_boss is None:
+            return self.values
+        return {k: v for k, v in self.values.items() if k != "reports_to"}
+
+    def ask_owner(
+        self,
+        conn: Connection,
+        project: Any,
+        mine: Membership,
+        caller: Caller,
+        target: Any,
+        actor: Actor,
+    ) -> None:
+        """Another owner's agent: a newer change ends the open request and files one for the
+        fields it names, a cross-owner `reports_to` left to the pair; those fields and the
+        pause then wait, and the rest applies now."""
+        withdraw_open(conn, target.id, actor, "superseded")
+        held = {k: v for k, v in self.values.items() if k in FIELDS or k == "reports_to"}
+        if self.cross_boss is not None:
+            held.pop("reports_to", None)
+        self.consent_id = file(conn, project, mine, caller, target, held, self.pause, self.instance)
+        if self.consent_id is not None:
+            self.values = {k: v for k, v in self.values.items() if k not in held}
+            self.pause, self.instance = (False, None), None
+
+    def file_pair(
+        self, conn: Connection, project: Any, mine: Membership, caller: Caller, target: Any
+    ) -> list[str] | None:
+        """File the pair of a cross-owner edge, beside the owner's request when there is one;
+        its ids, None when the edge does not cross owners."""
+        if self.cross_boss is None:
+            return None
+        asked = cross_owner.file(conn, project, mine, caller, target, self.cross_boss)
+        if self.consent_id is not None and asked:
+            _remember_pair(conn, self.consent_id, asked)
+        return asked
 
 
 def _refuse(why: str) -> ApiError:
@@ -499,13 +528,7 @@ def settle(conn: Connection, s: proposals.Settlement) -> None:
     if dormant is not None:
         # One instance's rest, with the owner's `go` (§6.17); an instance revoked meanwhile
         # leaves nothing to change.
-        held = conn.execute(
-            instances.credential_rows().where(
-                t.instance_attachment.c.membership_id == target.id,
-                t.credential.c.instance == proposal.get("instance"),
-                instances.attached_now(),
-            )
-        ).first()
+        held = _credential(conn, target.id, proposal.get("instance"))
         if held is not None:
             instances.set_dormant(conn, target, held, bool(dormant), by, s.proposer, own=False)
     if asker.agent_id is not None:
@@ -520,11 +543,11 @@ def _proposed(proposal: dict[str, Any], name: str) -> Any:
     return proposal["values"][name]
 
 
-def _current(conn: Connection, target: Any, name: str, proposal: dict[str, Any]) -> Any:
-    """The member's value at the time of the read."""
+def _current(conn: Connection, target: Any, name: str, instance: str | None) -> Any:
+    """The member's value now, or that of its `instance` for `paused` and `dormant`: for the
+    summary at filing and for `agent_change` on the request read."""
     if target is None:
         return None
-    instance = proposal.get("instance")
     if name == "paused":
         if instance is None:
             return target.paused_reason if target.paused_since is not None else None
@@ -565,7 +588,7 @@ def _agent_change(conn: Connection, request: Any, proposal: dict[str, Any]) -> d
         fields.append(
             {
                 "name": name,
-                "current": _current(conn, target, name, proposal),
+                "current": _current(conn, target, name, proposal.get("instance")),
                 "proposed": proposed,
                 "canonical": canonical,
                 "sha256": digest,
@@ -574,16 +597,9 @@ def _agent_change(conn: Connection, request: Any, proposal: dict[str, Any]) -> d
     return {"agent_change": {"fields": fields}}
 
 
-def _addressee_only(conn: Connection, request: Any, mine: Any) -> str | None:
-    return None
-
-
 proposals.register(
     KIND,
     settle,
-    proposals.Answerer(
-        refusal="only the agent's owner answers this consent",
-        predicate=_addressee_only,
-    ),
+    proposals.Answerer(refusal="only the agent's owner answers this consent"),
     view=_agent_change,
 )

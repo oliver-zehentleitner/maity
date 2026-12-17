@@ -9611,6 +9611,70 @@ def forge_access_step(run: Run, page: Page) -> None:
     expect(page.locator("header .project")).to_have_text("Everything waiting for you")
 
 
+@SCENARIO.step(4750)
+def gitlab_token_step(run: Run, page: Page) -> None:
+    """A GitLab project's token and the webhook's GitLab steps (docs/api.md §17.4.1) in Project
+    settings, against the real hub. The e2e project has no repository, so the project's read is
+    answered with a gitlab.com one for this step alone, as project_links_step does for GitHub. The
+    token's state is the hub's own answer; a token sent with the URL shown is refused by the hub
+    as `repository_changed` with no URL, since the project has none, and the page says so. Nothing
+    is stored and GitLab is never called."""
+    run.step("gitlab: the token panel and the webhook's GitLab steps; a token for a repository the project lacks is refused")
+    project_read = re.compile(r"/api/v1/projects/owner/e2e-alpha$")
+
+    def repo_on(body) -> None:
+        body["repository"] = {
+            "url": "https://gitlab.com/owner/e2e-alpha", "default_branch": "main", "required_check": None,
+            "forge": "gitlab", "probe_configured": False, "probe_via": None, "owner_confirmed": False, "confirmed_by": None,
+        }
+
+    def with_repo(route) -> None:
+        if route.request.method != "GET":
+            route.fallback()
+            return
+        body = route.fetch().json()
+        repo_on(body)
+        route.fulfill(json=body)
+
+    repo_in_bundle = bundled("project", repo_on)
+    page.route(project_read, with_repo)
+    page.route(BOOTSTRAP, repo_in_bundle)
+    try:
+        page.goto(f"{run.base}/owner/e2e-alpha/settings")
+        box = page.locator("section.gitlab-token")
+        expect(box).to_contain_text("Only a project access token is taken")
+        expect(box).to_contain_text("the merges it announces in the ticker")
+        expect(box).not_to_contain_text("Not built yet")
+        expect(box).to_contain_text("No token is set")
+        hook = page.locator("section.webhook")
+        expect(hook).to_contain_text("X-Gitlab-Token")
+        expect(hook).to_contain_text("A successful deploy reaches the ticker only through this webhook")
+        expect(hook).to_contain_text("read again when it is merged, closed or gets new commits")
+        expect(hook).not_to_contain_text("Not built yet")
+        expect(hook).to_contain_text("Admin → Settings → Network → Outbound requests")
+        expect(hook).to_contain_text("Requests to the local network are not allowed")
+        page.locator("#gitlab-token").fill("glpat-e2e-not-a-real-token")
+        box.get_by_role("button", name="Store the token", exact=True).click()
+        expect(box.locator(".send-status")).to_have_text(
+            "Storing the token failed: the project's repository was removed, so the new token was not stored"
+        )
+        # That refusal is the hub's answer to a project without a repository, the expected one here.
+        refused = "PUT /api/v1/projects/owner/e2e-alpha/forge/token answered 409"
+        run.problems = [p for p in run.problems if p != refused]
+        stored = page.request.get(f"{run.base}/api/v1/projects/owner/e2e-alpha/forge/token")
+        assert stored.status == 200, (stored.status, stored.text())
+        assert stored.json() == {
+            "configured": False, "url": None, "set_at": None, "set_by": None,
+            "expires_at": None, "scopes": None, "last_result": None,
+        }, stored.json()
+        run.shot(page, "gitlab-token")
+        run.a11y(page, "gitlab token")
+        no_problems(run, "gitlab token")
+    finally:
+        page.unroute(project_read, with_repo)
+        page.unroute(BOOTSTRAP, repo_in_bundle)
+
+
 @SCENARIO.step(5600)
 def join_expiry_step(run: Run, page: Page) -> None:
     """A join that expires while Agents is open leaves the seats for the record, without Revoke."""

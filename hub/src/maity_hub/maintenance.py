@@ -55,10 +55,6 @@ _lock = threading.Lock()
 _cached: tuple[float, dict[str, Any] | None] | None = None
 
 
-def _parse(value: str) -> datetime:
-    return datetime.fromisoformat(value.replace("Z", "+00:00"))
-
-
 def current(conn: Connection, now: datetime | None = None) -> Any:
     """The window that is active or upcoming at `now` (the clock's, when not given), or None.
     One the clock has passed but whose deadlines are not moved yet is settled first, in this
@@ -77,15 +73,19 @@ def state(row: Any, now: datetime | None = None) -> str:
     return "running" if row.starts_at <= (now or clock.now()) else "upcoming"
 
 
+def window_fields(starts_at: datetime, ends_at: datetime, text: str) -> dict[str, Any]:
+    """`{from, until, text}` of a window, in that order: the part its view, its broadcast and
+    each row of the admin's change list share (§16.12)."""
+    return {"from": clock.rfc3339(starts_at), "until": clock.rfc3339(ends_at), "text": text}
+
+
 def view(row: Any | None, *, admin: bool = False) -> dict[str, Any] | None:
     """`{from, until, text, state}` of a window, for `GET /maintenance`, `/me` and the packet;
     the admin's read adds who set it and when."""
     if row is None:
         return None
     found: dict[str, Any] = {
-        "from": clock.rfc3339(row.starts_at),
-        "until": clock.rfc3339(row.ends_at),
-        "text": row.text,
+        **window_fields(row.starts_at, row.ends_at, row.text),
         "state": state(row),
     }
     if admin:
@@ -106,7 +106,7 @@ def window_now(engine: Engine) -> dict[str, Any] | None:
             found = _cached[1]
             # The clock may pass `from` inside the cache's few seconds; past `until` the
             # window is read again, so the deadlines are settled before a sweep acts on them.
-            if found is None or _parse(found["until"]) > clock.now():
+            if found is None or clock.parse_rfc3339(found["until"]) > clock.now():
                 return _refreshed(found)
     with engine.begin() as conn:
         found = view(current(conn))
@@ -119,7 +119,7 @@ def _refreshed(found: dict[str, Any] | None) -> dict[str, Any] | None:
     if found is None:
         return None
     now = clock.now()
-    if found["state"] == "upcoming" and _parse(found["from"]) <= now:
+    if found["state"] == "upcoming" and clock.parse_rfc3339(found["from"]) <= now:
         return {**found, "state": "running"}
     return found
 
@@ -229,8 +229,6 @@ def refusal_page(
     """The `503` page of the hub's own pages while a window runs (§16.12): in the landing page's
     header and footer around the door (§16.7.5) where `frame` could be read, else the small page
     with the product line, so it never depends on more than the window it reports."""
-    from html import escape
-
     from starlette.responses import HTMLResponse
 
     from maity_hub import product_line, render
@@ -264,7 +262,7 @@ def refusal_page(
 
 def retry_after(found: dict[str, Any]) -> int:
     """Seconds until the window's `until`, at least 1."""
-    left = (_parse(found["until"]) - clock.now()).total_seconds()
+    left = (clock.parse_rfc3339(found["until"]) - clock.now()).total_seconds()
     return max(1, math.ceil(left))
 
 
@@ -278,7 +276,7 @@ BANNER_STYLE = (
 
 def _utc(stamp: str) -> str:
     """`2026-11-02 13:30` from an RFC 3339 UTC timestamp."""
-    return _parse(stamp).strftime("%Y-%m-%d %H:%M")
+    return clock.parse_rfc3339(stamp).strftime("%Y-%m-%d %H:%M")
 
 
 def banner(found: dict[str, Any] | None) -> str:
@@ -570,7 +568,7 @@ def _shift_held_changes(
         change = found.address_change
         if not isinstance(change, dict) or not isinstance(change.get("requested_at"), str):
             continue
-        requested = _parse(change["requested_at"])
+        requested = clock.parse_rfc3339(change["requested_at"])
         if starts_at < requested + HELD_FOR <= ends_at + MARGIN:
             moved = {**change, "requested_at": clock.rfc3339(requested + length)}
             conn.execute(
@@ -592,7 +590,7 @@ def _shifted_steps(
         live = isinstance(step, dict) and step.get("closed_at") is None
         closes = step.get("closes_at") if live else None
         if isinstance(closes, str):
-            at = _parse(closes)
+            at = clock.parse_rfc3339(closes)
             if starts_at < at <= ends_at + MARGIN:
                 step = {**step, "closes_at": clock.rfc3339(at + length)}
                 moved = True
@@ -632,13 +630,10 @@ def broadcast(conn: Connection, kind: str, row: Any, by: str) -> None:
         .where(t.membership.c.active.is_(True), t.membership.c.agent_id.is_not(None))
         .order_by(t.membership.c.project_id, t.membership.c.id)
     ).all()
-    owners = dict(
-        conn.execute(
-            select(t.agent_profile.c.id, t.agent_profile.c.owner_id).where(
-                t.agent_profile.c.id.in_({m.agent_id for m in members})
-            )
-        ).all()
-    )
+    from maity_hub import agent_owners  # worker_runs -> maintenance -> agent_owners -> worker_runs
+
+    # In chunks of 500 by design (one statement up to 500 ids): under bind-parameter limits.
+    owners = agent_owners.owners_of(conn, {m.agent_id for m in members})
     choices = dict(
         conn.execute(
             select(t.human.c.id, t.human.c.broadcasts).where(t.human.c.id.in_(set(owners.values())))
@@ -648,14 +643,7 @@ def broadcast(conn: Connection, kind: str, row: Any, by: str) -> None:
     for m in members:
         if accepts(choices.get(owners.get(m.agent_id)), m.agent_id):
             audience.setdefault(m.project_id, []).append(f"member:{m.agent_id}")
-    payload = {
-        "window": {
-            "from": clock.rfc3339(row.starts_at),
-            "until": clock.rfc3339(row.ends_at),
-            "text": row.text,
-        },
-        "by": by,
-    }
+    payload = {"window": window_fields(row.starts_at, row.ends_at, row.text), "by": by}
     for project_id, tokens in audience.items():
         events.emit(conn, project_id, kind, tokens, payload, actor=events.Actor(None, human_id=by))
 

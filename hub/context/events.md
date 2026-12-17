@@ -211,9 +211,16 @@ instance (`events.wakes`, and, where the team's wake rule chose no
 instance, the lead or every instance) is 10 minutes old and the session
 made no call for events in that time, and it ends one when the
 acknowledged cursor reaches that event, the session ends or an exclusion
-begins. A session with an open long-poll is listening. The start of
-`member_not_listening` wakes only an agent the event names by
-`member:`, the reports-to; the end wakes nobody.
+begins. A session with an open long-poll is listening. Neither the start
+nor the end of `member_not_listening` wakes anybody (`NON_WAKING`); an
+episode still open 30 minutes after the session stopped listening writes
+`member_not_listening_escalated` once, which wakes only an agent the
+event names by `member:`, the reports-to. A fourth column on the episode,
+`not_listening_escalated_at`, keeps it to once: set under the project's
+lock, only where still unset, in the pass that writes the event, and
+cleared at the episode's end and its start. The pass that starts an
+episode checks it too, since a late first sweep may find it due already
+and a read before the next pass would end it unwoken.
 
 A resume counts as a call for events through the fallback `session.events_at or
 session.started_at` (`not_listening.py`): a resume sets `events_at` to its own moment, and a
@@ -240,6 +247,55 @@ lead ruled on the card: not listening and the event position are per project
 under the contract of one instance in several projects (§5.3). The reason
 above holds for that row: an episode belongs to one session in one project and
 ends with it.
+
+**Updated 2026-12-11 (tsk-j8fccggzb6ev):** `events_at` is no longer written by every call for
+events but at most once every `SEEN_EVERY`, and the check counts the 10 minutes from
+`seen.latest_call` of it ("A session's call for events is written at most once a minute", below).
+The fallback to `started_at` and what a resume counts for hold as described above; the resume's
+own `events_at` is read the same way, a minute later.
+
+## A session's call for events is written at most once a minute, and the check counts from the latest call it may stand for
+
+**Id:** 100b68a5-fb54-49a9-befc-fcb5b2cef5ac
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** owner decision req-x9xagndv1a6m, 2026-12-11 (the §5.3 sentence adopted); card tsk-j8fccggzb6ev, part (b), from the analysis on tsk-xgtzhy14nz2b and the owner's decision req-460mg43h0j6r (2026-12-11), as relayed by the project's lead; implementation session, 2026-12-11; `not_listening.called`, `not_listening._check`, `auth/caller.py` `_present`, `Caller.events_at`; docs/api.md §5.3 "Not listening"; `hub/tests/test_agent_call_statements.py`, `hub/tests/test_not_listening.py`
+**Revisit when:** §5.3 counts not listening against a window shorter than a few minutes, a reader needs `events_at` exact, or a second reader of `events_at` turns it into a state without `seen.latest_call`
+**See:** events.md#an-episode-of-not-listening-lives-on-the-session-checked-by-a-minute-worker — 0cbc3037-5834-4a6d-b518-ae640fb47046 — as of 2026-12-11
+**See:** auth.md#an-agents-call-sends-its-side-effect-writes-only-when-a-row-it-has-read-says-one-is-due — 90147887-ab10-465a-a60f-1e809a7d605e — as of 2026-12-11
+
+Every `GET …/events` (a wait, a read, the head, the `head` of `GET /bootstrap`) used to write
+the session's `events_at`. `_present` now reads `events_at` with the session row authentication
+reads anyway and keeps it on the caller (`Caller.events_at`); `not_listening.called` sends the
+update only when that stored value is at least `SEEN_EVERY` (60 s) old or was never written, and
+its WHERE repeats the test, so two calls racing in the same minute write once. The minute
+worker reads it as the latest call it may stand for, `seen.latest_call(events_at)`, so a
+session is counted as not listening up to a minute later than 10 minutes after its last call,
+never earlier; `not_listening_since` is counted the same way. A resume still writes `events_at`
+on its own row as it opens it, and is read the same way.
+
+**Reason:** an idle agent's wait is answered and opened again about once a minute, so the write
+was due on about every other wait and on almost every woken one: the analysis put it near
+9 SQL/s of 11 at the measured mix. The pattern and its bound are the ones `last_seen_at` and the
+credential's `last_used_at` already follow; the test reads columns the call sends anyway, and
+the bound holds across replicas without any state in the process.
+
+**Rejected alternatives:**
+- Folding the write into the presence update, the analysis's first proposal: moot since #2409
+  sends that update at most once a minute itself.
+- Writing on every call: correct, and the statement this removes.
+- Reading the stored `events_at` as the latest call: a call within the minute after a write is
+  not stored, so a session that called 9 min 45 s ago could be counted not listening early.
+- A period of 120 s for `events_at` (the card's variant that would save the whole write on an
+  idle wait): not taken; it doubles the delay for the same saving on a woken wait. The owner
+  adopted the 60 s period (req-x9xagndv1a6m).
+
+**Confirmed in part:** the decision itself, the call for events stored at most once every 60
+seconds and the 10 minutes counted from the latest call it may stand for, is confirmed by the
+owner, who adopted the §5.3 sentence on 2026-12-11 (req-x9xagndv1a6m). The reasons given against
+the rejected alternatives are the implementation session's reading, so the entry stays
+`inferred`. The statement counts are measured on SQLite only.
 
 ## A supervised session is left out of not listening only while an active placement names its credential
 
@@ -529,6 +585,58 @@ round named owner and supervisor changes, and a removal ends an address too, and
 **Known limit:** `changed` is what decides; a writer that moves `reports_to` without naming it would
 wake too few. `reports_to` moves through `members.apply_patch` and a removal today, and tests hold
 both. Nothing changes an agent's owner yet, so `owner_id` holds the rule for when something does.
+
+## Presence events wake only where the cover policy leaves a person something to do
+
+**Id:** e543f759-f5f8-4842-96ec-96818cf5592c
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-tyrsht33svn7; the owner's decisions req-45686s38qtaq ("Alle 5 wie empfohlen") and the balance note req-y22t2vvv184m (an empty wake is better than a missed one); the design note on tsk-wrhfybw02sws (12 presence events reached the lead and 4 the review lead in 24 h); the lead's decision of 2026-12-13 on PR 2628 (option b: `cover: null` keeps waking until an event at the grace's end exists, follow-up card tsk-5apmy9hew2xw); `tests/test_presence_wake.py`
+**See:** events.md — 67c594b0-ca9e-4ef6-a3d7-e684c38a1085 — as of 2026-12-13
+**See:** events.md — b5396b5d-0e6c-4377-93bd-eaffe35da18f — as of 2026-12-13
+**Revisit when:** a presence kind is added, the cover policy gains an outcome, the hub comes to emit an event when the grace ends (tsk-5apmy9hew2xw; then `cover: null` at the start can stop waking), a member is to be woken for another member's presence without holding the work, or the replay after deploy shows a boss missing an outage it had to act on
+
+`member_availability_changed` wakes its audience under `cover` `none_available`, under `wait`
+while the member holds open claims, and under `null` (within the grace); under `substitute` it
+wakes nobody, nor under `wait` without open claims. `session_paused` always wakes the paused member's own token, the member it reports to only
+while the member holds open claims, and never an admin through `trust:admin`.
+`session_model_changed` wakes its boss only while the instance holds open claims. The audience is
+untouched (`events._presence_waking` picks the tokens that wake, read through `_WithAudience`), so
+everyone named reads the event, and the not-listening check, which asks `events.wakes`, waits only
+for those woken. Whether claims are held is decided in `events._append` with one query
+(`cards.open_claims`; the instance's own for a model change) and stored in the internal
+`event.claims_held`, never served; the availability kind asks only under `wait`, every other
+event never.
+
+**Reason:** a presence event is news for a person only when its work is left with nobody: the
+substitute and the boss already get `cover_started`, and a member without open claims leaves
+nothing to re-route. An outage within the grace may end before anyone could act, but the hub
+writes no event when the grace ends and the policy acts, so the start is the only event that can
+wake anyone about it: `null` keeps waking until such an event exists (the lead's option b,
+tsk-5apmy9hew2xw). Each wake is a
+model run, and the design note counted presence among the idle wakes of the leads. Where the
+claims are what decides, a row without the record, written before it, wakes as it did: the cost
+of a wrong wake is one idle run, the cost of a missed one a card that stands still (the balance
+note). `none_available` wakes even without claims: requests and assignments wait for a person too.
+Deciding at write keeps `events.wakes` free of database reads, as for the review target
+(b5396b5d).
+
+**Rejected alternatives:**
+- Narrowing the audiences: readers would lose the event in the stream and in the resume, which
+  the card keeps.
+- Checking the claims at read: a query in every wake check, the long-poll's and the not-listening
+  worker's, and two readers could answer differently.
+- An empty list in `event.wakes` for the bosses left unwoken: the not-listening check reads that
+  as "the team chose none" and would wait for them (as for b5396b5d).
+- The instance's claims for a pause too: the card names the paused member, and a sibling's claims
+  are still that member's work.
+
+**Known limit:** with a grace above 0 the outage's start carries `cover: null` and wakes everyone
+named, also where a substitute will take the work 15 minutes later: the idle wakes of `null` stay
+until tsk-5apmy9hew2xw. `cover: wait` appears at the start only with a grace of 0; otherwise it
+appears only on the return, which carries the cover that ran (a return within the grace carries
+`null` and wakes).
 
 ## A member event's view loses `last_delivered` in `events.emit`, not at each writer
 
@@ -1041,3 +1149,146 @@ hiding behind a look that no longer lists them.
 - Hashed tokens on the PostgreSQL payload, so other replicas could skip too: the notice says
   only where to look, never what happened (hub/context/replicas.md); left to follow-up
   tsk-xfjac4902vh4, Oliver's decision.
+
+## The review lead is a policy seat that ships before the narrow wake it targets, unset keeping the existing wake rules
+
+**Id:** 3695060a-cf27-4091-9e2b-fdc7c8458787
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-640bgvqgd5qy; the owner's decisions req-45686s38qtaq ("Alle 5 wie empfohlen") and the balance note req-y22t2vvv184m (an empty wake is better than a missed one); the lead's split of 2026-12-11 (the seat first, the wake change on top); a replay of 24 h of events (`wake_replay.py`, attached to the design card tsk-wrhfybw02sws): 35 `task_reported` and 7 `task_merged`, 42 events, to 25 reviewer and purple-team agents, 1050 potential recipients, and 1036 waking events as the replay reported them; the difference is not explained here; `tests/test_review_lead.py`
+**See:** events.md — 67c594b0-ca9e-4ef6-a3d7-e684c38a1085 — as of 2026-12-11
+**Revisit when:** the narrow wake of `task_reported` and `task_merged` lands (it reads the seat through `seats.review_lead_of`), a second seat comes to name a reviewing agent, or a reviewing role gains a base other than `reviewer`
+
+`policy.review_lead` names one active agent member with trust `owner`, `admin` or `member`
+(`restricted.SEATED_TRUSTS`) whose role counts as `reviewer` (the built-in `reviewer` or
+`purple-team`, or a project role based on `reviewer`, since `purple-team` is no project role's
+base; `seats.may_lead_review`), never an outside agent, a guest or a human;
+null is unset and the default, and a preset keeps it. It is set by whoever sets
+`coordinator_substitute` (`project:admin`, with a reason) and refused otherwise with
+`policy.review_lead: not_a_reviewer_agent`. Like the coordinator seats it goes back to null in
+the transaction that removes its holder or changes that holder's trust or role so it may no
+longer hold it (`seats._reset`, `seats.demoted`), and also when a `PUT …/roles` moves the
+holder's project role off the reviewer base (`seats.rebased`), each with one
+`policy_changed`. An isolated holder keeps the seat and the policy shows it;
+`seats.review_lead_of`, the read the wake will use, takes it as unset then, and also when the
+holder no longer qualifies behind the resets' back.
+
+**Reason:** the review lead hands out the reviews, yet every report, and every merge whose
+done authority is a reviewing role, woke every reviewer: the narrowing needs a target, and the
+seat changes nothing without the narrowing. An unset seat keeps the existing wake rules, so
+the seat can ship first without changing any wake, and every case where the target cannot be
+relied on falls back to those rules unchanged, the done authority and the closed-card check of
+a `task_merged` included (the balance note): an unset seat, an isolated holder, a holder that
+no longer reviews. A reset rather than a quiet hand-over follows the seat rule of §6.2 (context
+members.md, "Removing a member resets every seat").
+
+**Rejected alternatives:**
+- A separate card for the seat: the narrowing has no target without it, and it changes nothing
+  alone (the card's scope).
+- Resetting the seat on isolation: an isolation is reversible and leaves the coordinator seat
+  in place too; it reads as unset instead, so lifting it brings the target back.
+- Letting a human or any admin agent hold it: the wake it targets is an agent's model run, and
+  a reviewer by trust alone is not the role that takes reviews.
+- Every trust but `guest` (the first build): it failed open and let an outsider's reviewing
+  agent hold the seat (review round 1 of PR 2607). The trusts are named, as for the
+  restricted set, so `outside` and any trust added later stay out until the contract names
+  them.
+
+## A posted message's view is built from its row as written, and the writer's own row is passed to the check-in
+
+**Id:** 891f7eb3-51e6-4de0-ba81-0b5606b7fbab
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** owner decision req-460mg43h0j6r (2026-12-11), analysis on tsk-xgtzhy14nz2b of the load test on 0.1.2; card tsk-vq4aph0fd6bs
+**Revisit when:** `event` gets a column with a server default or a type the database changes on the way in (a rounding, a normalisation beyond JSON's), or `onboarding.observe` decides on a column of the writer's row that can change back
+
+A message's POST used to read back the event it had just inserted to build its answer
+(`load_event`), and the check-in (`onboarding.observe`, called from `events.emit`) read the
+writer's membership row once more, though the route had read it in the same transaction. Now
+`events.emit_row` returns the row as a read right after the insert would give it, built from
+the inserted values and the new `seq` (`events._as_read`: the JSON columns through a JSON round
+trip, `at` in UTC to the microsecond, which every engine keeps, `types.UtcDateTime`), and
+`post_message` builds the view from it. `emit` stays the seq-only call every other writer uses,
+and builds no row (`_append` with `as_read=False`): the JSON round trip runs under the project
+lock, so only the one writer that answers with the view pays for it.
+The route's membership row reaches `observe` as `actor_row`: it only decides whether to look
+further, the update that marks the check-in re-checks `onboarded_at` itself, and neither
+`agent_id` nor a set `onboarded_at` ever changes back, so a row read earlier in the transaction
+gives the same answer. `tests/test_event_view_as_written.py` holds the built row and view to a
+read of the row, field by field, for a notice, a direct chat either way, a go request, a
+message on a card, one with attachments and a group chat message.
+
+**Rejected alternatives:**
+- `INSERT … RETURNING` of the whole row: one statement still, but MySQL has no RETURNING, so a
+  second path, and the values are already in hand.
+- Changing `emit` to return the row: every writer that takes its `seq` would change with it.
+- Passing the writer's row through a context variable or `conn.info`: a hidden input that
+  outlives the transaction on a pooled connection unless it is cleared.
+
+## A report or a merge wakes one reviewer, decided at write, and the existing rules whenever that one cannot be relied on
+
+**Id:** b5396b5d-0e6c-4377-93bd-eaffe35da18f
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-640bgvqgd5qy; the owner's decisions req-45686s38qtaq and the balance note req-y22t2vvv184m (an empty wake is better than a missed one); the lead's acceptance of the nine design points of 2026-12-11 (an internal event column, only the reviewing role narrowed, only agents, the fallbacks, the checks at write); the replay on the design card tsk-wrhfybw02sws (42 events to 25 reviewer and purple-team agents in 24 h); `tests/test_review_wake.py`: seven events to three reviewers woke 7/7/7 without a target and 7/0/0 with the lead, 7/7/7 again with the lead paused; a target costs 7 reads at write on SQLite (one more on PostgreSQL for the listening registry), none while the seat is unset and the card names no reviewer
+**See:** events.md — 3695060a-cf27-4091-9e2b-fdc7c8458787 — as of 2026-12-12
+**Revisit when:** another kind is to wake through a target, a team wake rule is added or comes to choose instances at read instead of in `event.wakes`, a reviewer is to be woken by its team's wake rule alone, the not-listening check comes to read the event's audience instead of `events.wakes`, or the replay after deploy shows a reviewer missing a report
+
+`review_wake.target` runs in the report's and the merge's write and stores its answer in the
+internal column `event.wake_target`, which no view of an event serves. The target is the
+card's named reviewer (its assignee when that membership's role counts as reviewer), else the
+review lead (`seats.review_lead_row`). It is none, and the event wakes by the existing rules,
+when the named reviewer is a human, a guest, an outside agent (trust or owner) or isolated,
+when there is no named reviewer and no usable seat, when the target wrote the event itself,
+when its stored or computed availability is not `available` (a stored state not set yet
+included), when none of its instances is online (attached, not dormant, not paused, an open
+long-poll or a call within 120 s, no runner revocation due), and when one of its live sessions
+has an open not-listening episode in the project. One more is judged on the event's own row:
+the target's team wake rule (`lead`, `next_free`) may choose none of its instances, written in
+`event.wakes` with the event, or only one that waits while paused or with its runner
+revocation due (a paused instance keeps its wait, §5.3), which nothing wakes and the
+not-listening check skips. `review_wake.target` returns the target's usable instances with it
+(`Target`, from the rows it read anyway), and `events._append` stores no target unless the
+rule chose one of them or narrowed nothing. `_review_narrowed` narrows only while `wakes`
+chooses an instance of the target or leaves its team unnarrowed, so for a rule that chose none
+the read decides the same, also for a row written before. A merge names a target only
+under `reviewer` or
+`reviewer_and_tester`, and never on a card the hub closed. `events.wakes` then leaves unwoken an
+agent the event reaches through the reviewing role tokens alone (`REVIEW_TOKENS`) that is not
+the target; its own `member:` token, a watch, `trust:admin` or `role:tester` wake it as before,
+and so does every human. The audience is untouched, so every reviewer reads the event, and the
+not-listening check, which asks `events.wakes`, waits for the target alone; the team wake rule
+in `event.wakes` is unchanged and still picks the target's instance.
+
+**Reason:** one report woke every reviewer and purple-team agent, each a model run, while the
+review lead hands the reviews out anyway. Deciding at write keeps `events.wakes` free of
+database reads (every wait and the not-listening worker call it), and a decision taken once
+cannot differ between readers. The checks at write are the ones that tell whether the target
+will see the event soon; when one fails, the cost of waking everyone is a few idle runs, the
+cost of waking nobody a review that waits (the balance note).
+
+**Rejected alternatives:**
+- Reusing `event.wakes` with an empty instance list for every other reviewer: the not-listening
+  check reads an empty list as "the hub chose none" and would wait for, and open episodes on,
+  every reviewer.
+- A payload field: the contract would serve whom the hub woke to every reader, outside readers
+  of a card's events included.
+- Deciding at read time: a database read in every wake check, and two readers could disagree.
+- Narrowing testers, humans or `trust:admin` too: not asked for; the measured cost was the
+  reviewing agents, and each narrowing is a wake that can be missed.
+- Falling through to the review lead when the named reviewer cannot be relied on: the card named
+  its reviewer; waking the role is the safer answer, as for every other fallback.
+- An online instance as enough (the first build): under a team rule of `lead` or `next_free`
+  that chose no instance (the lead instance paused while a sibling called, or every instance
+  between two long-polls) the target was woken nowhere and every other reviewer was narrowed
+  away, nor did the not-listening check wait for anyone: zero wakes, found in review round 1 of
+  PR 2611; and in round 2 the same with a rule that picked a paused or revocation-due instance
+  that still waited.
+- Filtering paused and revocation-due instances in `instances.team_wakes` itself: it serves
+  every narrowed event, direct messages to a paused lead included; the check belongs to the
+  review wake alone. Repeating the team rule in `review_wake` instead was rejected: the rule's own stored
+  choice is the one the read applies, so the narrowing follows that, no second copy to keep
+  equal.

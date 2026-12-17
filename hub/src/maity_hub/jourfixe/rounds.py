@@ -15,11 +15,11 @@ from zoneinfo import ZoneInfo
 
 from sqlalchemy import Connection, delete, func, insert, or_, select, update
 
-from maity_hub import availability, clock
+from maity_hub import agent_owners, availability, clock
 from maity_hub import tables as t
 from maity_hub.cards import open_claims
 from maity_hub.db import insert_ignoring_duplicates
-from maity_hub.errors import ApiError
+from maity_hub.errors import ApiError, project_closed_message
 from maity_hub.events import Actor, emit, lock_project
 from maity_hub.ids import new_id
 from maity_hub.jourfixe import circle, schedule
@@ -265,13 +265,8 @@ def _in_circle(conn: Connection, series: Any, members: list[Any]) -> set[int]:
         return {m.id for m in members}
     if series.circle == "humans":
         return {m.id for m in members if m.agent_id is None}
-    owners = dict(
-        conn.execute(
-            select(t.agent_profile.c.id, t.agent_profile.c.owner_id).where(
-                t.agent_profile.c.id.in_([m.agent_id for m in members if m.agent_id] or [""])
-            )
-        ).all()
-    )
+    # In chunks of 500 by design (one statement up to 500 ids): under bind-parameter limits.
+    owners = agent_owners.owners_of(conn, [m.agent_id for m in members if m.agent_id])
     return {
         m.id
         for m in members
@@ -299,7 +294,9 @@ def _members(conn: Connection, project_id: str) -> list[Any]:
 
 
 def _principal(row: Any) -> str:
-    return str(row.agent_id or row.human_id)
+    from maity_hub.views import member_id
+
+    return str(member_id(row))
 
 
 def _who(conn: Connection, rows: list[Any]) -> dict[int, dict[str, Any]]:
@@ -322,7 +319,7 @@ def prepare(conn: Connection, project: Any, series: Any) -> dict[str, Any]:
     round cannot open now (§20.1, §20.2). The circle decides who is asked; a moderator
     outside it moderates and answers nothing."""
     if project.state in CLOSED_STATES:
-        raise _refuse("project_closed", f"the project is {project.state}")
+        raise _refuse("project_closed", project_closed_message(project.state))
     running = current(conn, series.id)
     if running is not None:
         raise _refuse("jour_fixe_open", "an earlier round is not yet final", {"round": running.id})

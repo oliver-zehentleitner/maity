@@ -34,12 +34,11 @@ from maity_hub import (
 from maity_hub import tables as t
 from maity_hub.access import Membership, membership
 from maity_hub.deps import AnyCaller, engine_of, settings_of
-from maity_hub.errors import ApiError, forbidden, humans_only, invalid, not_found
+from maity_hub.errors import ApiError, forbidden, humans_only, invalid, not_found, require_open
 from maity_hub.events import emit, lock_project, on_commit
 from maity_hub.ids import new_id
 from maity_hub.namespace import ProjectRoute
-from maity_hub.policy import CLOSED_STATES
-from maity_hub.routes.conversations import Outsider, _reader
+from maity_hub.routes.conversations import Outsider, reader
 from maity_hub.routes.events import chat_parties
 from maity_hub.scopes import in_admin_team
 
@@ -111,8 +110,7 @@ def upload(slug: str, request: Request, caller: AnyCaller) -> JSONResponse:
     sniffed = image_tools.sniff(data, allow=image_tools.WITH_GIF)
     if sniffed is not None and declared != sniffed:
         raise invalid({"body": "unsupported_type"}, "the declared type does not name the image")
-    if mine.project.state in CLOSED_STATES:
-        raise ApiError(409, "project_closed", f"the project is {mine.project.state}")
+    require_open(mine.project.state)
     rate_key = str(mine.id)
     charged = attachments.check_rate(rate_key, len(data))  # the refund is this, whatever follows
     kind, width, height = "file", None, None
@@ -182,8 +180,7 @@ def upload(slug: str, request: Request, caller: AnyCaller) -> JSONResponse:
         _require_post(locked)
         if locked.project.id != mine.project.id:  # the blob's key names the project it was for
             raise not_found()
-        if project.state in CLOSED_STATES:
-            raise ApiError(409, "project_closed", f"the project is {project.state}")
+        require_open(project.state)
         _check_room(conn, locked, settings, len(data))
         if attachments.upload_clock() - started > attachments.UPLOAD_FRESH:
             # The database did not take the row in time (a lock wait, retries); the sweep may
@@ -293,7 +290,7 @@ def get_attachment(
 ) -> JSONResponse:
     blobs.store_of(settings_of(request))  # every attachment call: configured, or 409
     with engine_of(request).begin() as conn:
-        mine = _reader(conn, caller, slug)
+        mine = reader(conn, caller, slug)
         if isinstance(mine, Membership):
             mine.require("project:read")
         row = _row(conn, mine, attachment_id)
@@ -307,7 +304,7 @@ def get_content(slug: str, attachment_id: str, request: Request, caller: AnyCall
     settings = settings_of(request)
     store = blobs.store_of(settings)  # also before a 304: configured, or 409
     with engine_of(request).begin() as conn:
-        mine = _reader(conn, caller, slug)
+        mine = reader(conn, caller, slug)
         if isinstance(mine, Membership):
             mine.require("project:read")
         row = _row(conn, mine, attachment_id)
@@ -323,7 +320,7 @@ def get_content(slug: str, attachment_id: str, request: Request, caller: AnyCall
         # The bytes may have gone since the row was read: a redaction or a deletion commits
         # and removes them. Read the row again; gone or unreadable now is `not_found`.
         with engine_of(request).begin() as conn:
-            mine = _reader(conn, caller, slug)
+            mine = reader(conn, caller, slug)
             again = _row(conn, mine, attachment_id)
             if again.deleted_at is not None or not attachments.readable(conn, mine, again):
                 raise not_found()
@@ -445,7 +442,7 @@ def delete_attachment(
     store = blobs.store_of(settings_of(request))
 
     def action(conn: Connection) -> idempotency.Outcome:
-        mine = _reader(conn, caller, slug)
+        mine = reader(conn, caller, slug)
         project = lock_project(conn, mine.project.id)
         del project
         row = _row(conn, mine, attachment_id)

@@ -203,8 +203,8 @@ missing picture.
 **Type:** decision
 **Status:** active
 **Evidence:** confirmed
-**Source:** the maintainer's chat feedback (Markdown with code blocks and a copy button, no raw HTML), relayed by the coordinator, 2026-10-22; the dashboard's implementation, 2026-10-22; card tsk-qzvb0c0abm3a (bounded work per line, 2026-11-04)
-**Revisit when:** messages need tables or images, or another view wants Markdown beyond what the renderer covers
+**Source:** the maintainer's chat feedback (Markdown with code blocks and a copy button, no raw HTML), relayed by the coordinator, 2026-10-22; the dashboard's implementation, 2026-10-22; card tsk-qzvb0c0abm3a (bounded work per line, 2026-11-04); card tsk-z35f1csb31jx (mentions read code by the hub's rule, one finder in js/mentions.js, the renderer as it is), 2026-12-14; the owner's request for tables, card tsk-8bv5q0nb726c, and the lead's answers on its plan (the visitor views kept in step with the hub, a table ending at a line without a pipe, the caps), 2026-12-15
+**Revisit when:** messages need images, or another view wants Markdown beyond what the renderer covers, or the hub reads fences for mentions as CommonMark does, or the hub's renderer draws tables (then the visitor views draw them too)
 
 A chat message is drawn as Markdown by `js/markdown.js`: paragraphs
 with their line breaks, headings (a line of strong text, not a page
@@ -221,6 +221,33 @@ text, and anything not understood is shown as written. Quote puts a
 message into the composer as `>` lines, which the renderer draws as a
 quote.
 
+Since 2026-12-15 it also draws GitHub's pipe tables (the owner's request,
+tsk-8bv5q0nb726c; until then "messages need tables" was this entry's
+revisit). A table is a header row and a delimiter row of as many cells
+(`---`, `:--`, `--:`, `:-:`, one hyphen or more), with or without pipes at
+the ends; a table may follow a paragraph's line directly, as on GitHub.
+`\|` is a pipe in a cell; any other `|` ends the cell, inside code too,
+as on GitHub, so a table reads the same there and here. A cell takes the
+paragraph's inline Markdown. A short row is filled with empty cells, the
+extra cells of a long one dropped. A column's alignment is a class
+(`md-align-*`), never a `style` attribute, which the page's policy
+refuses. The table stands in a focusable region named "Table n" that
+scrolls sideways, so a wide one never widens the message. A table ends at
+a blank line, a line that opens another block, or the first line without
+a pipe. That last one is not GitHub's rule, which makes such a line a row
+of one cell: a sentence written right under a table would be swallowed
+into its first column. At most 32 columns and 1000 rows: padding rows to
+the header makes columns × rows cells, and a browser lays out every cell
+before it draws the table. Above either cap, and wherever the rows are not
+a table, the lines stay text exactly as before; a table over either cap
+is taken as text all at once, up to where it would end, and not read
+again from its next line: that would find a smaller table among its rows
+(review round 1 of #2729, for the column cap), and for a text of nothing
+but delimiter rows it would grow with the square of the lines. The signed-out visitor views (`js/visitor.js`) pass
+`{ tables: false }` and draw a table's lines as text, because docs/api.md
+§16.9 has them render a public `about` or card "as the page does", and the
+hub's renderer (`hub/src/maity_hub/markdown.py`) has no tables yet.
+
 Its work on one line grows with the line's length, since the contract
 view (§6.8) draws files of up to 4 MiB with it (card tsk-qzvb0c0abm3a).
 Each backtick run's closing run is found from a table built once per
@@ -232,6 +259,20 @@ text, and the address inside them is a bare link. Nodes are appended
 one by one, since spreading a long line's thousands of them into one
 `push` overflowed the call stack.
 
+What counts as code for a mention is read elsewhere, by the hub's rule:
+`js/mentions.js` alone finds it (`M.mentionCode`, for the @ picker, the
+chats' hints and the fixture hub), and there a fence opens only at a
+line's first character and closes on any line that starts with its
+character at least as often, text after it or not, as
+`hub/src/maity_hub/mentions.py` reads it (card tsk-z35f1csb31jx). The
+renderer keeps CommonMark's three spaces in, no backtick in a backtick
+fence's info string and a closing line of fence characters alone, since
+it draws what people pasted, and a
+mention the hub stored inside what the renderer draws as code is
+restored there as written (4315382f). Making the renderer follow the
+hub would draw an indented fence as text; making the mention reader
+follow the renderer would hint at mentions the hub never stores.
+
 **Reason:** what people paste into a chat with an agent is code, commands
 and short lists; a dozen rules cover that. Building nodes keeps the rule
 that nothing from data becomes markup (the entries above), so no
@@ -240,7 +281,13 @@ sanitiser has to be trusted.
 **Rejected alternative:** a Markdown library that produces HTML plus a
 sanitiser — a dependency from a CDN, and the safety of the page would
 rest on the sanitiser's completeness. Plain text with `pre` wrapping, as
-before — code and lists from agents were unreadable.
+before — code and lists from agents were unreadable. For tables: GitHub's
+rule that any line after a table is a row (it swallows the next
+sentence); keeping pipes inside code in their cell (the same text would
+read differently here and on GitHub); a table cut at the row cap (it
+hides rows without saying so); alignment as a `style` attribute (refused
+by the policy); tables in the visitor views before the hub's renderer
+draws them (the two would differ, §16.9).
 
 ## Inline code copies itself on a click; no copy icon beside it
 
@@ -1819,6 +1866,44 @@ seconds everywhere, with one pair of catalog keys in place of about
 twenty-six: a visible change in ten languages, which is the owner's to
 want, not a clean-up's to bring. Leaving the eleven places as they were:
 the next Copy would have been a twelfth copy of the same lines.
+
+## The typed-handle confirm and the file download are one helper each in dom.js; each place keeps its words and its way of ending
+
+**Id:** d87ce43f-400d-414b-b0e6-553141f79894
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the clean-up audit's findings #53 and #54 (card tsk-eed6xxgbssxn); the lead's go for them as a clean-up without a change of behaviour, 2026-12-14
+**Revisit when:** a fourth place asks for a typed handle, or a place wants its confirm to end differently from the three below
+
+Deleting an agent profile (account.js), the account (your-data.js) and an
+organisation (orgs.js) each ask for the handle to be typed, with the same
+field, the same button that stays off until the handle is typed (with or
+without its @), the same one-call-at-a-time lock and the same way of opening
+the field again when the call fails. `M.dom.typedConfirm(opts)` is that form
+once. What differs stays with the place, through `opts`: the field's id and
+the form's classes (the smoke test and the e2e steps find them), the words
+(label, button, running line), `run(status)` (the call and how it ends: the
+profile says done and tells its list, the account redraws its page, the
+organisation changes the route) and `onError(err, status)` (the profile says
+which projects keep it, the other two say a cancelled step-up is no failure).
+The generic file download left your-data.js for `M.dom.saveFile`: the
+recovery codes (security.js) called it without a guard and the site's bundle
+(site-io.js) behind `if (M.yourData)`, so two of its three callers depended on
+a file that loads later.
+
+**Reason:** the lock and the comparison are the part that must not drift: a
+fourth copy with the check on the untrimmed value, or without the lock, would
+let a second call go out or a wrong handle through. A clean-up changes no
+text and no id, so nothing a person sees or a test finds is different.
+
+**Rejected alternatives:**
+- One catalog sentence and one set of classes for the three forms: a visible
+  change in ten languages, and the ids and classes other tests rely on.
+- The helper doing the ending too (done, redraw, route): the three endings
+  differ in kind, and a parameter for each would be the three forms again.
+- Keeping the download in your-data.js and guarding it everywhere: the guard
+  only hides that a file for an unrelated page is needed to save a text.
 
 ## The three size formatters stay apart: each puts a different unit into its own catalog sentence
 

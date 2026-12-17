@@ -23,9 +23,9 @@ from sqlalchemy.exc import NoResultFound
 from maity_hub import attachment_store, clock, events, image_tools, worker_runs
 from maity_hub import tables as t
 from maity_hub.access import Membership
+from maity_hub.chunks import chunks
 from maity_hub.config import Settings
-from maity_hub.errors import ApiError, invalid, rate_limited
-from maity_hub.policy import CLOSED_STATES
+from maity_hub.errors import ApiError, invalid, rate_limited, require_open
 from maity_hub.ratelimit import Limiter, Mark
 from maity_hub.views import principal_ids, ts
 
@@ -143,6 +143,22 @@ def used(conn: Connection, project_id: str | None = None) -> int:
     if project_id is not None:
         query = query.where(t.attachment.c.project_id == project_id)
     return int(conn.execute(query).scalar() or 0)
+
+
+def used_by(conn: Connection, project_ids: Sequence[str]) -> dict[str, int]:
+    """`used` for several projects, by project id: one grouped statement for every
+    `chunks.CHUNK` ids, none for none; a project with no attachment counts 0."""
+    found = dict.fromkeys(project_ids, 0)
+    a = t.attachment.c
+    for part in chunks(project_ids):
+        rows = conn.execute(
+            select(a.project_id, func.coalesce(func.sum(a.size), 0))
+            .where(a.deleted_at.is_(None), a.project_id.in_(part))
+            .group_by(a.project_id)
+        )
+        for project_id, size in rows:
+            found[project_id] = int(size or 0)
+    return found
 
 
 def pending_of(conn: Connection, membership_id: int) -> tuple[int, int]:
@@ -308,8 +324,7 @@ def bind(
         return []
     if not attachment_store.configured(settings):
         raise attachment_store.not_configured()
-    if mine.project.state in CLOSED_STATES:
-        raise ApiError(409, "project_closed", f"the project is {mine.project.state}")
+    require_open(mine.project.state)
     if len(ids) > MESSAGE_MAX:
         raise invalid({"attachments": "too_many"})
     rows = {
@@ -517,7 +532,12 @@ def sweep(
     older than a transaction can be. Returns what it removed, by kind. Without `expiring` it
     leaves the rows alone and only cleans `store`: `copy-to-s3` cleans the bucket that way
     while the hub still serves from the volume, whose own sweep expires the rows. Without
-    `apply` (and without `expiring`) it removes nothing and counts what it would remove."""
+    `apply` (and without `expiring`) it removes nothing and counts what it would remove.
+
+    The tombstoned bytes and the strays are both found from the store's listing, its keys read
+    against their rows `ROWS_PER_LOOK` at a time (`_rows_named`): a pass costs one read per that
+    many blobs the store holds, and the store and the project's lock are asked only for a blob
+    without a row. Tombstones whose bytes are gone, and live rows, cost nothing more."""
     if expiring and not apply:
         raise ValueError("a sweep that expires rows cannot only count")
     done = {"expired": 0, "tombstoned": 0, "orphans": 0}
@@ -534,21 +554,8 @@ def sweep(
             if expiring
             else []
         )
-        tombstoned = conn.execute(
-            select(t.attachment.c.id, t.attachment.c.project_id).where(
-                t.attachment.c.deleted_at.is_not(None)
-            )
-        ).all()
     if expiring:
         done["expired"] = expire(engine, store, candidates, cutoff)
-    for row in tombstoned:  # a tombstone never comes back: its bytes can go without a lock
-        if stop is not None and stop.is_set():
-            return done
-        key = attachment_store.key_of(row.project_id, row.id)
-        if store.age(key, time.time()) is not None:
-            if apply:
-                store.delete(key)
-            done["tombstoned"] += 1
     for project in store.projects():
         # A folder no project has is skipped before its keys are read: its blobs are not the
         # hub's, and one the hub cannot read (`lost+found`, 0700 root) would fail the pass.
@@ -557,12 +564,43 @@ def sweep(
         if known is None:
             _left_alone(project)
             continue
-        for key in store.keys(project):
-            if stop is not None and stop.is_set():
-                return done
-            if remove_stray(engine, store, key, apply=apply):
-                done["orphans"] += 1
+        keys = store.keys(project)
+        for start in range(0, len(keys), ROWS_PER_LOOK):
+            batch = keys[start : start + ROWS_PER_LOOK]
+            rows = _rows_named(engine, batch)
+            for key in batch:
+                if stop is not None and stop.is_set():
+                    return done
+                row = rows.get(key.partition("/")[2])
+                if row is None:
+                    if remove_stray(engine, store, key, apply=apply):
+                        done["orphans"] += 1
+                elif row.deleted_at is not None and row.project_id == project:
+                    # A tombstone never comes back: its bytes can go without a lock.
+                    if apply:
+                        store.delete(key)
+                    done["tombstoned"] += 1
+                # A live row names it: kept, as `remove_stray` keeps it, without its lock.
     return done
+
+
+# The blobs of one project whose rows are read in one statement (`sweep`).
+ROWS_PER_LOOK = 500
+
+
+def _rows_named(engine: Engine, keys: Sequence[str]) -> dict[str, Any]:
+    """The rows the keys name, by attachment id, in one unlocked read. A key whose row is live
+    is kept, a tombstone's bytes go, and only a key without a row goes through `remove_stray`,
+    whose look under the project's lock decides. Keeping a key removes nothing, so a row read
+    here that is deleted before the next pass only leaves its blob to that pass."""
+    ids = [key.partition("/")[2] for key in keys]
+    with engine.connect() as conn:
+        found = conn.execute(
+            select(t.attachment.c.id, t.attachment.c.project_id, t.attachment.c.deleted_at).where(
+                t.attachment.c.id.in_(ids)
+            )
+        ).all()
+    return {row.id: row for row in found}
 
 
 class Worker(worker_runs.SweepWorker):

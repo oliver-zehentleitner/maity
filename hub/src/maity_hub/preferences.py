@@ -13,7 +13,7 @@ from typing import Any
 
 from sqlalchemy import Connection, func, insert, select, update
 
-from maity_hub import agent_owners, clock, events, proposals
+from maity_hub import agent_owners, clock, events, handles, proposals
 from maity_hub import tables as t
 from maity_hub.errors import ApiError, invalid
 from maity_hub.plain_text import plain
@@ -45,16 +45,6 @@ def check(text: str) -> None:
         raise invalid({"markdown": "control_character"}, "preferences are plain text")
 
 
-def _handle(conn: Connection, kind: str, principal: str) -> str | None:
-    if kind == "human":
-        found = conn.execute(select(t.human.c.handle).where(t.human.c.id == principal)).scalar()
-    else:
-        found = conn.execute(
-            select(t.agent_profile.c.handle).where(t.agent_profile.c.id == principal)
-        ).scalar()
-    return str(found) if found is not None else None
-
-
 def view(conn: Connection, human_id: str) -> dict[str, Any]:
     """The current text, or the empty version 0."""
     row = conn.execute(select(t.preferences).where(t.preferences.c.human_id == human_id)).first()
@@ -82,7 +72,9 @@ def _version_view(conn: Connection, row: Any) -> dict[str, Any]:
         "by": {
             "kind": row.by_kind,
             "id": row.by_id,
-            "handle": _handle(conn, row.by_kind, row.by_id),
+            "handle": (handles.of_human if row.by_kind == "human" else handles.of_agent)(
+                conn, row.by_id
+            ),
         },
         "proposed_by": row.proposed_by,
         "confirmed_by": row.confirmed_by,
@@ -231,7 +223,7 @@ def set_discuss_first(conn: Connection, human_id: str, on: bool, actor_of: Any) 
 
 
 def switch(conn: Connection, membership: Any, include: bool, actor: Any) -> None:
-    """`PUT /me/preferences/projects/{slug}`: the project reads the text or not."""
+    """`PUT /me/preferences/projects/{owner}/{slug}`: the project reads the text or not."""
     if membership.preferences_include == include:
         return
     conn.execute(
@@ -278,7 +270,7 @@ def item(conn: Connection, human_id: str) -> dict[str, Any] | None:
     shown = view(conn, human_id)
     if not shown["markdown"]:
         return None
-    handle = _handle(conn, "human", human_id)
+    handle = handles.of_human(conn, human_id)
     return {
         "human": {"id": human_id, "handle": handle},
         **{k: v for k, v in shown.items() if k != "human_id"},
@@ -382,18 +374,23 @@ def may_propose(conn: Connection, mine: Any, human_id: str) -> bool:
     return owner is not None
 
 
-def recent_proposals(conn: Connection, membership_id: int, human_id: str) -> list[Any]:
-    """This membership's preference proposals for this human in the last 24 hours."""
-    since = clock.now() - PROPOSAL_WINDOW
+def _proposals(conn: Connection, membership_id: int, human_id: str, which: Any) -> list[Any]:
+    """This membership's preference proposals for this human that `which` selects."""
     rows = conn.execute(
         select(t.request).where(
             t.request.c.asked_by == membership_id,
             t.request.c.to_kind == "human",
             t.request.c.to_human == human_id,
-            t.request.c.created_at > since,
+            which,
         )
     ).all()
     return [r for r in rows if (r.proposal or {}).get("kind") == KIND]
+
+
+def recent_proposals(conn: Connection, membership_id: int, human_id: str) -> list[Any]:
+    """This membership's preference proposals for this human in the last 24 hours."""
+    since = clock.now() - PROPOSAL_WINDOW
+    return _proposals(conn, membership_id, human_id, t.request.c.created_at > since)
 
 
 def proposal_view(conn: Connection, request: Any, proposed: dict[str, Any]) -> dict[str, Any]:
@@ -424,15 +421,7 @@ def review_view(conn: Connection, request: Any) -> dict[str, Any]:
 
 def open_proposals(conn: Connection, membership_id: int, human_id: str) -> list[Any]:
     """This membership's open preference proposals for this human, of any age."""
-    rows = conn.execute(
-        select(t.request).where(
-            t.request.c.asked_by == membership_id,
-            t.request.c.to_kind == "human",
-            t.request.c.to_human == human_id,
-            t.request.c.status == "open",
-        )
-    ).all()
-    return [r for r in rows if (r.proposal or {}).get("kind") == KIND]
+    return _proposals(conn, membership_id, human_id, t.request.c.status == "open")
 
 
 def _require_proposer(conn: Connection, request: Any, human_id: str) -> None:

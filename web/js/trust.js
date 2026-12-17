@@ -189,6 +189,16 @@ window.Maity = window.Maity || {};
   // read-along. Card and request ids in text stay unlinked for any outsider (js/ids.js `where`).
   const opensViews = (ctx) => !!ctx && (!outsider(ctx) || ctx.outsideViews === true);
 
+  // "Is this my agent" (tsk-kgph82yystd8): an agent member whose owner is the reader. Ownership
+  // only: an outsider owns their agents as a member does, so no write access is asked here.
+  // `o.live` leaves out a removed member; without it a removed agent of one's own still counts,
+  // as Team counts it. A reader who is an agent owns none: its id is never an owner_id.
+  const ownAgent = (ctx, m, o) => m.kind === "agent" && m.owner_id === ctx.me.id && !(o && o.live && m.removed_at);
+  // One's own agent as a member who may act on it: a human reader with a membership here
+  // (`writes`). The gate of the controls an owner has on Team, Agents and a member's page.
+  // Removed agents count, as they did before this helper (Team's Manage and Only my agents).
+  const managesOwn = (ctx, m) => writes(ctx) && ctx.me.kind === "human" && ownAgent(ctx, m);
+
   // Reporting lines (§2.3, §6.2), asked the same way by Team's Manage, an owner's Reports to and
   // the join panel. Would `m` reporting to `boss` close a circle? `boss`'s chain is followed
   // upwards through `members`; a loop in the data that never reaches `m` closes nothing new.
@@ -204,7 +214,7 @@ window.Maity = window.Maity || {};
   }
   // A boss as its option names it to the caller, who owns the subordinate: oneself, one of one's
   // own agents, or anyone else, a cross-owner edge said as waiting for consent (§6.2 "Own consent").
-  const ownBoss = (ctx, x) => x.id === ctx.me.id || (x.kind === "agent" && x.owner_id === ctx.me.id);
+  const ownBoss = (ctx, x) => x.id === ctx.me.id || ownAgent(ctx, x);
   function bossLabel(ctx, x) {
     if (x.id === ctx.me.id) return M.t("members.reports.you", { name: x.display_name });
     const values = { name: x.display_name, handle: M.dom.handleOf(ctx, x) };
@@ -287,5 +297,42 @@ window.Maity = window.Maity || {};
     return { memberAdds, mayAdd: (ctx.canAdmin || memberAdds) && !!M.join, policy };
   };
 
-  M.trust = { trustWord, roleWord, keptCustom, customWord, memberRoleWord, keptValue, isKeptValue, currentValue, TRUSTS, ROLES, NEEDS_ROLES, MEMBER_TRUSTS, MEMBER_ROLES, EXPERT_FIELD_ROLES, STEWARD_EXPERT_FOR, STEWARD_SOURCES, offered, roleLabel, roleHelp, projectRoles, fillRoles, roleHint, governs, owner, guest, roleIs, reviews, tests, releases, outsider, writes, opensViews, closesCircle, ownBoss, bossLabel, isConsent, words, tokenWords, tokenWordsAny, bringing };
+  // The trusts a form offers (tsk-kgph82yystd8), each form's list in its own order, which its
+  // default follows. Only an owner grants trust owner or admin (§2.3 "The owner's rights",
+  // `owner_only`): an invitation, a human's, offers from an owner every trust in TRUSTS' order,
+  // owner, admin, member and guest (docs/api.md §3.4; js/invite.js chooses member); owner is
+  // `invalid` for an agent (§3.1, `humans_only`), so an agent is offered admin, member and guest,
+  // or in the join's order (o.adminLast) member, guest and admin, starting on member. Anyone
+  // else is offered member and guest. o.member: a member's join for
+  // their own agent (§3.1), member and guest; o.outside: an outsider's join, `outside` alone.
+  // o.edit with o.current (the member a form changes): an owner edited by a non-owner is offered
+  // owner alone, as a non-owner never lowers it. o.current's own trust stays offered, last.
+  function offeredTrusts(ctx, kind, o) {
+    const opts = o || {};
+    const current = opts.current || null;
+    const list = opts.outside ? ["outside"]
+      : opts.member ? MEMBER_TRUSTS.slice()
+        : !ctx.isOwner ? (opts.edit && owner(current) ? ["owner"] : ["member", "guest"])
+          : kind === "human" ? TRUSTS.slice()
+            : opts.adminLast ? ["member", "guest", "admin"] : TRUSTS.filter((t) => t !== "owner");
+    if (current && current.trust && !list.includes(current.trust)) list.push(current.trust);
+    return list;
+  }
+  // The built-in roles a form offers for `trust` (before the project's own roles): proxy only
+  // with trust admin and from an owner (§2.3, §3.1 `proxy_needs_admin`, §3.4), or where the
+  // member a form changes (o.current) is a proxy already; o.member: a member's join for their own
+  // agent, the roles such a join may give (MEMBER_ROLES). The steward follows `offered`, which
+  // answers the list it is given where it removes nothing: MEMBER_ROLES goes in as a copy, so a
+  // caller never holds the constant itself.
+  function offeredRoles(ctx, trust, o) {
+    const opts = o || {};
+    if (opts.member) return offered(ctx, MEMBER_ROLES.slice());
+    const proxyOk = trust === "admin" && (!!ctx.isOwner || (!!opts.current && opts.current.role === "proxy"));
+    return offered(ctx, ROLES.filter((r) => r !== "proxy" || proxyOk));
+  }
+
+  M.trust = { trustWord, roleWord, keptCustom, customWord, memberRoleWord, keptValue, isKeptValue, currentValue, TRUSTS, ROLES, NEEDS_ROLES, MEMBER_TRUSTS, MEMBER_ROLES, EXPERT_FIELD_ROLES, STEWARD_EXPERT_FOR, STEWARD_SOURCES, offered, roleLabel, roleHelp, projectRoles, fillRoles, roleHint, governs, owner, guest, roleIs, reviews, tests, releases, outsider, writes, opensViews, ownAgent, managesOwn, closesCircle, ownBoss, bossLabel, isConsent, words, tokenWords, tokenWordsAny, bringing };
+  // What the trust and role pickers of the join, the invitation and Manage offer.
+  M.trust.offeredTrusts = offeredTrusts;
+  M.trust.offeredRoles = offeredRoles;
 })(window.Maity);

@@ -36,6 +36,7 @@ from maity_hub import (
     forge_webhook,
     image_tools,
     join_host,
+    landing_files,
     maintenance,
     net,
     paths,
@@ -43,6 +44,7 @@ from maity_hub import (
     route_limits,
     shell,
 )
+from maity_hub.asset_dirs import ASSET_DIRS
 from maity_hub.auth import caller, credentials
 from maity_hub.auth.leaks import revoke_leaked
 from maity_hub.config import Settings
@@ -129,19 +131,23 @@ AVATARS_CACHE = b"private, max-age=31536000, immutable"
 SEO_PATHS = re.compile(r"/robots\.txt|/sitemap\.xml|/sitemap-\d+\.xml")
 # The landing page's own files (§16.7): a file asked for under its digest may be cached for good;
 # one asked for under another answers `no-cache` (in ROUTE_CACHE), so a stale link repairs itself.
-LANDING_FILES = re.compile(r"/assets/landing/.+")
+LANDING_FILES = re.compile(re.escape(landing_files.PREFIX) + ".+")
 LANDING_FILES_CACHE = b"public, max-age=31536000, immutable"
 # The dashboard's files (§16.11) the same way: one asked for under its version may be cached for
 # good, any other answers `no-cache` (shell.AssetFiles decides, hub/context/serving.md).
-DASHBOARD_FILES = re.compile(r"/assets/(?:brand|css|js|vendor)/.+")
+DASHBOARD_FILES = re.compile(
+    "/assets/(?:" + "|".join(re.escape(name) for name in sorted(ASSET_DIRS)) + ")/.+"
+)
 
 
 # Not refused during a maintenance window (§16.12): health, the window's own routes, the
 # sign-in a signed-out admin needs to end it early, and `GET /bootstrap`, whose project parts
-# carry the refusal themselves (§5.4). Registration is refused like the rest.
+# carry the refusal themselves (§5.4). Registration is refused like the rest. A provider's
+# sign-in stays open too; its callback refuses an identity no account has itself (§2.11.2).
 MAINTENANCE_OPEN = re.compile(
     r"/api/v1/(health|maintenance|bootstrap|admin/maintenance(/end|/changes)?"
-    r"|auth/(login|logout|session|methods|pages/sign_in|email-link|email-code|second-factor/(verify|email)))"
+    r"|auth/(login|logout|session|methods|pages/sign_in|email-link|email-code|second-factor/(verify|email))"
+    r"|auth/oauth/(github|gitlab)/(start|callback))"
     r"|/mail/sign-in/[^/]+"
 )
 # Read only: the web learns from `GET /me` who signed in, so the instance admin finds the
@@ -256,12 +262,13 @@ class HubMiddleware:
                 _access(scope, 429)
                 return
 
-        if not on_join_host and forge_webhook.matches(scope):
+        hook = None if on_join_host else forge_webhook.matches(scope)
+        if hook is not None:
             # Signed, not authenticated, and limited before its body is read (§17.4).
             status = 500
             try:
                 status = await forge_webhook.handle(
-                    scope, receive, send, self.engine, self.settings.secret_key
+                    scope, receive, send, self.engine, self.settings.secret_key, hook
                 )
             except PoolTimeout:
                 # A used-up pool is load: the retryable 503 of any other call (§1.3).
@@ -283,7 +290,9 @@ class HubMiddleware:
         # Only the join is served on the join host, and it takes no large body: there every
         # body is held to the default cap, so none is read past it for a caller never checked.
         cap, refuse = (BODY_CAP, _too_large) if on_join_host else _body_cap(scope)
-        declared = _content_length(scope)
+        # A length that is missing, repeated or no plain number pre-checks nothing: the body
+        # read below still stops at the cap.
+        declared = net.content_length(scope)
         if declared is not None and declared > cap:
             await refuse(scope, receive, send)
             return
@@ -622,16 +631,6 @@ def _logged_path(scope: Scope) -> str:
         if masked == path:
             masked = _FIRST_SEGMENT.sub(r"\1…", path)
     return masked
-
-
-def _content_length(scope: Scope) -> int | None:
-    for key, value in scope.get("headers", []):
-        if key.lower() == b"content-length":
-            try:
-                return int(value)
-            except ValueError:
-                return None
-    return None
 
 
 def _header_path(raw_path: bytes) -> str:

@@ -40,7 +40,7 @@ from maity_hub.access import Membership, membership
 from maity_hub.auth.caller import Caller
 from maity_hub.deps import AnyCaller, ConversationsCaller, engine_of, settings_of
 from maity_hub.errors import ApiError, forbidden, humans_only, invalid, not_found
-from maity_hub.models import Strict, Written, markdown, title
+from maity_hub.models import Name, Strict, Written, markdown, title
 from maity_hub.namespace import ProjectRoute
 from maity_hub.routes.events import (
     MessageIn,
@@ -77,12 +77,12 @@ class ChatIn(Written):
 
 
 class GroupIn(Strict):
-    title: str | None = title(default=None)
+    title: Name | None = title(default=None)  # one line of plain text, as a name (§1.7.1)
     participants: list[str] = Field(max_length=200)
 
 
 class GroupPatch(Strict):
-    title: str | None = title()  # given, `null` clears it
+    title: Name | None = title()  # given, `null` clears it; one line of plain text (§1.7.1)
 
 
 class ParticipantIn(Strict):
@@ -127,7 +127,7 @@ def outsider(conn: Connection, caller: Caller, slug: str) -> Outsider | None:
     return Outsider(project, caller.human_id) if agent is not None else None
 
 
-def _reader(conn: Connection, caller: Caller, slug: str) -> Any:
+def reader(conn: Connection, caller: Caller, slug: str) -> Any:
     """A member, or an owner outside the project, who may read chats; `not_found` for
     anyone else, so the route says nothing of the project to an outsider (§9.2)."""
     try:
@@ -435,7 +435,7 @@ def list_conversations(
     if request.query_params.get("renew", "true") not in ("true", "false"):
         raise invalid({"renew": "not_a_boolean"})
     with engine_of(request).begin() as conn:
-        mine = _reader(conn, caller, slug)
+        mine = reader(conn, caller, slug)
         items = []
         if isinstance(mine, Membership):
             owned = conversation_list.owned_agents(conn, [mine], caller)
@@ -618,8 +618,8 @@ def _pin_target(conn: Connection, caller: Caller, slug: str, conversation_id: st
     any other (§9.1, §9.2)."""
     if caller.kind != "human" or caller.human_id is None:
         raise humans_only("only a human pins a chat")
-    events.lock_project(conn, _reader(conn, caller, slug).project.id)
-    mine = _reader(conn, caller, slug)
+    events.lock_project(conn, reader(conn, caller, slug).project.id)
+    mine = reader(conn, caller, slug)
     if group_chats.is_group(conversation_id):
         _group(conn, mine, conversation_id)
     else:
@@ -764,7 +764,7 @@ def get_conversation(
     slug: str, conversation_id: str, request: Request, caller: AnyCaller
 ) -> JSONResponse:
     with engine_of(request).begin() as conn:
-        mine = _reader(conn, caller, slug)
+        mine = reader(conn, caller, slug)
         if group_chats.is_group(conversation_id):
             return JSONResponse(_load(conn, mine, conversation_id))
         # A direct one answers its list item, so any item opens by its id (§9.1).
@@ -908,7 +908,7 @@ def put_meat_proxy(
     with engine_of(request).begin() as conn:
         if caller.kind != "human":
             raise humans_only("only a human sets the meat-proxy mode, for itself")
-        mine = _reader(conn, caller, slug)
+        mine = reader(conn, caller, slug)
         if group_chats.is_group(conversation_id):
             _, found = _group(conn, mine, conversation_id)
             if found != "participant":  # it reads along without taking part
@@ -945,7 +945,7 @@ def read_messages(
     if after is not None and before is not None:
         raise invalid({"before": "with_after"}, "after or before, not both")
     with engine_of(request).begin() as conn:
-        mine = _reader(conn, caller, slug)
+        mine = reader(conn, caller, slug)
         group = None
         found = "party"
         window = 0
@@ -1031,7 +1031,7 @@ def _sees_message(conn: Connection, seq: str, caller: Any) -> bool:
     ).first()
     if row is None or row.conversation_id is None:
         return False
-    # An outsider passes where a member does, as `_reader` hands one to the read routes: a
+    # An outsider passes where a member does, as `reader` hands one to the read routes: a
     # group chat it reads along, or its own agent's direct chat with trust `outside` (§9.1).
     mine: Any = outsider(conn, caller, namespace.name_of(conn, row.project_id))
     return mine is not None and reads_messages(conn, mine, row.conversation_id)
@@ -1118,21 +1118,19 @@ def _verdict(
     def action(conn: Connection) -> idempotency.Outcome:
         # Everything as of the project's lock: a leave, a close or a redaction that commits
         # first is seen, and the audience is the chat's participants at the write (§9.2).
-        events.lock_project(conn, _reader(conn, caller, slug).project.id)
-        mine = _reader(conn, caller, slug)
+        events.lock_project(conn, reader(conn, caller, slug).project.id)
+        mine = reader(conn, caller, slug)
         if group_chats.is_group(conversation_id):
             group, _ = _group(conn, mine, conversation_id)  # a participant or an observer
             group_chats.refuse_closed(group)
             current = group_chats.stays(conn, group.id)
             audience = group_chats.audience(current)  # a waiting agent reads none (§9.6)
             conversation = {"id": group.id, "kind": "group", "title": group.title}
-            sides = chat_gate.sides_of(conn, current)
         else:  # a cross-project chat's id is none of this project's: not_found (§9.5)
             # An owner outside: only its own agent's chat with trust `outside` (§9.1).
             _, owner = _party(conn, mine, conversation_id, hidden=True)
             audience = [f"member:{conversation_id}", f"member:{owner.human_id}"]
             conversation = {"id": conversation_id, "kind": "direct", "title": None}
-            sides = [owner.human_id]
         row = conn.execute(
             _messages(mine.project.id, conversation_id, getattr(mine, "row", None)).where(
                 t.event.c.seq == seq
@@ -1149,7 +1147,7 @@ def _verdict(
         value = body.value if body is not None else None
         sentence = body.sentence if body is not None else None
         if sentence is not None:  # a text of its author in that chat (§9.6)
-            chat_gate.boundary(conn, mine.project.id, human_id, sentence, sides)
+            chat_gate.boundary(conn, mine.project.id, sentence)
         actor = caller.nonmember_actor() if isinstance(mine, Outsider) else caller.actor(mine.id)
         chat_verdicts.change(
             conn,

@@ -63,6 +63,16 @@ window.Maity = window.Maity || {};
     return req.on_behalf_of ? M.t("inbox.asker_for", { by, name: req.on_behalf_of.display_name }) : by;
   }
 
+  // The hub's own mark: a badge with its own class and label, a distinct marker and not text alone
+  // (tsk-4t267a0r0272). The argument is what it reads; the label is the full phrase for whoever does not
+  // see the colour.
+  const hubBadge = (words) => h("span", { class: "badge by-hub", role: "img", "aria-label": M.t("inbox.fact.by_hub") }, words);
+  // The asker as the list row draws it; asker() stays the text that sorting compares.
+  function askerLabel(req) {
+    if (!byHub(req)) return asker(req);
+    return req.on_behalf_of ? M.tn("inbox.asker_for", { by: hubBadge("Maity"), name: req.on_behalf_of.display_name }) : hubBadge("Maity");
+  }
+
   function comparator(names) {
     const priority = (a, b) => (PRIORITY_RANK[a.priority] - PRIORITY_RANK[b.priority])
       || a.created_at.localeCompare(b.created_at);
@@ -115,10 +125,11 @@ window.Maity = window.Maity || {};
       const of = p.name || (req.org ? "@" + req.org.handle : "");
       return h("span", { class: "project-label personal" }, M.t("inbox.personal"), of ? h("span", { class: "muted" }, " · " + of) : null);
     }
+    const mine = ctx.projects.find((q) => q.full_name === p.full_name);
     return h("a", { class: "project-label", href: ctx.projectLink(p.full_name, "inbox") },
-      M.projectMark(p.full_name, p.name, (ctx.projectViews || {})[p.full_name], "small"),
+      M.projectMark(p.full_name, p.name, mine, "small"),
       p.name,
-      M.privateMark(ctx.projects.find((q) => q.full_name === p.full_name)),
+      M.privateMark(mine),
       p.state ? h("span", { class: "state state-" + p.state }, ctx.stateLabel(p.state)) : null);
   }
 
@@ -157,7 +168,7 @@ window.Maity = window.Maity || {};
         h("span", { class: "kind" }, Object.hasOwn(CLASS_LABELS, req.class) ? CLASS_LABELS[req.class] : req.class),
         h("span", { class: "title" }, req.title),
         ui.later.has(keyOf(req)) ? h("span", { class: "muted" }, M.t("inbox.later_mark")) : null,
-        h("span", { class: "meta" }, asker(req) + " · " + formatAgo(req.created_at))].filter(Boolean);
+        h("span", { class: "meta" }, askerLabel(req), " · " + formatAgo(req.created_at))].filter(Boolean);
       return ctx.scope === "all" || req.personal ? labelled(req, names, entry) : entry;
     })());
   }
@@ -393,7 +404,7 @@ window.Maity = window.Maity || {};
         ? [h("dt", null, M.t("inbox.fact.project")), h("dd", null, h("a", { href: ctx.projectLink(req.slug, "inbox") }, names.project(req)))]
         : null,
       titleRefs.length ? [h("dt", null, M.t("inbox.fact.title_refs")), h("dd", { class: "title-refs" }, titleRefs.map((a, i) => [i ? ", " : null, a]))] : null,
-      h("dt", null, M.t("inbox.fact.asked_by")), h("dd", null, req.asked_by ? who(ctx, req, req.asked_by) : byHub(req) ? M.t("inbox.fact.by_hub") : "—"),
+      h("dt", null, M.t("inbox.fact.asked_by")), h("dd", null, req.asked_by ? who(ctx, req, req.asked_by) : byHub(req) ? hubBadge(M.t("inbox.fact.by_hub")) : "—"),
       req.on_behalf_of ? [h("dt", null, M.t("inbox.fact.on_behalf_of")), h("dd", null, who(ctx, req, req.on_behalf_of))] : null,
       req.to ? [h("dt", null, M.t("inbox.fact.to")), h("dd", null, addressee(ctx, req))] : null,
       h("dt", null, M.t("inbox.fact.asked")), h("dd", null, formatTime(req.created_at)),

@@ -455,7 +455,8 @@ def test_the_claude_code_rules_are_exactly_the_expected_list(tmp_path: Path) -> 
         f"Edit(/{ws}/.git/objects/info/alternates)",
         f"Edit(/{ws}/.git/maity/**)", f"Read(/{ws}/.git/maity/**)",
         *(f"Bash(git {rule})" for rule in _GIT_DENIES),
-        "Bash(gh)", "Bash(gh *)", *(f"Bash({rule})" for rule in RUNNER_RULES),
+        "Bash(gh)", "Bash(gh *)", "Bash(glab)", "Bash(glab *)",
+        *(f"Bash({rule})" for rule in RUNNER_RULES),
         *(f"Bash(git -C {ws} {rule})" for rule in _GIT_DENIES),
         "EnterWorktree",
     ]  # fmt: skip
@@ -517,7 +518,9 @@ def test_under_the_sandbox_every_tool_call_passes_the_plain_call_hook(tmp_path: 
     # The runner's own interpreter and module, isolated from the session's environment.
     module = [sys.executable, "-I", "-m", "maity.runner.plaincall"]
     # A hook that cannot start or fails refuses the call on any version, not only with onFailure.
-    assert shlex.split(hook["command"]) == [*module, "||", "exit", "2"]
+    # The UUID hint: the grant (`make test`) allows none of its programs (adapters.uuid_hint).
+    hint = ["--uuid-hint"]
+    assert shlex.split(hook["command"]) == [*module, *hint, "||", "exit", "2"]
     assert "args" not in hook  # shell form: also runs on a version without exec form
     remote = Ssh(name="b", address="b.lan", login="m", known_hosts=tmp_path / "k")
     remote_hook = adapters.claude_settings(context(tmp_path / "r", sandbox=True, as_user=remote))
@@ -729,11 +732,12 @@ def test_the_sandboxed_session_prompt_and_git_settings(tmp_path: Path) -> None:
     launch = adapters.launch(ctx)
     spec = json.loads(Path(launch.argv[-1]).read_text())
     assert spec["first"][-1] == adapters.SUPERVISED_PROMPT + SANDBOXED
-    assert spec["env"]["GIT_CONFIG_COUNT"] == "6"
+    assert spec["env"]["GIT_CONFIG_COUNT"] == "7"
     keys = {spec["env"][f"GIT_CONFIG_KEY_{i}"]: spec["env"][f"GIT_CONFIG_VALUE_{i}"]
-            for i in range(6)}  # fmt: skip
+            for i in range(7)}  # fmt: skip
     assert keys == {"core.fsmonitor": "false", "diff.ignoreSubmodules": "all",
-                    "gc.auto": "0", "branch.autoSetupMerge": "false",
+                    "gc.auto": "0", "maintenance.auto": "false",
+                    "branch.autoSetupMerge": "false",
                     "push.default": "current", "fetch.recurseSubmodules": "false"}  # fmt: skip
     codex = context(tmp_path / "c", harness_id="codex", binary="/usr/bin/codex", sandbox=True)
     assert adapters.launch(codex).argv[-1] == adapters.START_PROMPT + adapters.GIT_PROMPT
@@ -772,6 +776,63 @@ def test_the_session_git_runs_no_background_gc(tmp_path: Path, sandbox: bool) ->
     plain = subprocess.run(["git", "-C", str(clone), "config", "--get", "gc.auto"],
                            capture_output=True, text=True)  # fmt: skip
     assert plain.stdout.strip() != "0"  # the control: without the session's env, no such value
+
+
+@pytest.mark.parametrize("sandbox", [False, True])
+def test_a_session_commit_starts_no_background_maintenance(tmp_path: Path, sandbox: bool) -> None:
+    """With the session's environment a commit starts neither `git maintenance run --auto` nor
+    `git gc --auto`. Since git 2.29 a commit starts gc through that automatic maintenance run,
+    which `gc.auto=0` alone does not stop (from 2.47 detached by default, so it can outlive the
+    command and be killed with the session, as the gc of tsk-t21af5gdhsnz was). An automatic
+    run takes the tasks with `maintenance.<task>.enabled`; the user's configuration here
+    enables one more and the repository's own sets `maintenance.auto=true`, and the session's
+    value still wins. Scheduled runs (`git maintenance start`, outside the session) are not
+    what this covers (tsk-yf58mbvppvd8)."""
+    clone = tmp_path / "clone"
+    subprocess.run(["git", "init", "-q", str(clone)], check=True, capture_output=True)
+    user = tmp_path / "gitconfig"
+    user.write_text('[maintenance "commit-graph"]\n\tenabled = true\n')
+    subprocess.run(["git", "-C", str(clone), "config", "maintenance.auto", "true"], check=True)
+    base = {**os.environ, "GIT_CONFIG_GLOBAL": str(user), "GIT_CONFIG_NOSYSTEM": "1",
+            "GIT_TRACE": "1", "GIT_AUTHOR_NAME": "a", "GIT_AUTHOR_EMAIL": "a@b",
+            "GIT_COMMITTER_NAME": "a", "GIT_COMMITTER_EMAIL": "a@b"}  # fmt: skip
+
+    def spawned(env: dict[str, str], message: str) -> list[str]:
+        done = subprocess.run(["git", "-C", str(clone), "commit", "-q", "--allow-empty",
+                               "-m", message], env=env, capture_output=True, text=True,
+                              check=True)  # fmt: skip
+        return [
+            line
+            for line in done.stderr.splitlines()
+            if "run_command:" in line and ("maintenance" in line or " gc" in line)
+        ]
+
+    # The control: without the session's environment the commit starts maintenance.
+    assert spawned(base, "plain")
+    launched = adapters.launch(context(tmp_path, clone=clone, sandbox=sandbox))
+    session = {k: v for k, v in launched.env.items() if k.startswith("GIT_CONFIG_")}
+    assert spawned({**base, **session}, "session") == []
+
+
+def test_the_sandbox_leaves_git_its_own_files_in_dot_git(tmp_path: Path) -> None:
+    """Claude Code's sandbox denies writes in `.git` by path only for the protected paths and
+    the credential, so the session's git can create and remove its lock files, `gc.pid` and
+    `gc.log` there, while `.git/maity` stays unreadable and unwritable. A sandboxed run of
+    Claude Code 2.1.346 with these deny paths removed `.git/HEAD.lock`, `gc.pid` and `gc.log`
+    and was refused `.git/config` and `.git/hooks/` (EROFS) (tsk-yf58mbvppvd8)."""
+    ctx = context(tmp_path, sandbox=True)
+    fs = adapters.claude_settings(ctx)["sandbox"]["filesystem"]
+    git = ctx.clone / ".git"
+    own = ("HEAD.lock", "index.lock", "packed-refs.lock", "ORIG_HEAD.lock", "gc.pid", "gc.log",
+           "refs/heads/main.lock", "objects/maintenance.lock")  # fmt: skip
+
+    def covered(path: Path, denied: list[str]) -> bool:
+        return any(path == Path(d) or Path(d) in path.parents for d in denied)
+
+    assert not [name for name in own if covered(git / name, fs["denyWrite"])]
+    assert str(git / "maity") in fs["denyWrite"] and str(git / "maity") in fs["denyRead"]
+    assert covered(git / "config", fs["denyWrite"])
+    assert covered(git / "hooks" / "x", fs["denyWrite"])
 
 
 def test_the_session_git_needs_no_configuration_write(tmp_path: Path) -> None:
@@ -1462,7 +1523,8 @@ def test_opencode_launch(tmp_path: Path) -> None:
     assert rules["bash"]["*"] == "deny" and rules["bash"]["make test *"] == "allow"
     assert "git *" not in rules["bash"] and rules["bash"]["git commit *"] == "allow"
     denied = (*adapters.GIT_DENIED, *adapters.GIT_WORKTREE_DENIED, *adapters.GH_DENIED,
-              *adapters.MAITY_RUNNER_DENIED)  # fmt: skip
+              *adapters.GLAB_DENIED, *adapters.MAITY_RUNNER_DENIED)  # fmt: skip
+    assert {"glab", "glab *"} <= set(denied)
     maity = [f"maity *{char}*" for char in adapters.MAITY_NOT_PLAIN]
     # Denies last: the last match wins. `maity` only as one plain call, as for Claude Code.
     assert list(rules["bash"])[-len(maity) - len(denied) :] == [*denied, *maity]
@@ -2670,3 +2732,80 @@ def test_without_a_scratch_nothing_names_one(tmp_path: Path) -> None:
     assert "MAITY_SCRATCH" not in launched.env and "TMPDIR" not in launched.env
     assert not {"MAITY_RUN_SLOTS_DIR", "MAITY_PG_DIR", "MAITY_PG_PASSWORD",
                 "MAITY_RUN_NAME"} & set(launched.env)  # fmt: skip
+
+
+# The forge kind on the runner (tsk-hbe2rrx3h2ja): the runner's `[forges]` kind is the first line
+# of each record for maity, and a GitLab repository gets a prompt that names no command maity
+# does not have.
+
+GITLAB_REPOSITORY = "https://gitlab.example.org/g/sub/p"
+
+
+def test_a_gitlab_placement_records_the_gitlab_kind_and_gets_the_gitlab_prompt(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    gh = fake_gh(tmp_path, monkeypatch)
+    monkeypatch.setenv("PATH", str(Path(gh).parent))
+    placed = {**PLACEMENT, "workspace": {"repository": GITLAB_REPOSITORY}}
+    ctx = context(tmp_path, sandbox=True, grant=LEAD, placement=placed, forge=ghpr.GITLAB)
+    (ctx.clone / ".git").mkdir(parents=True)
+    launch = adapters.launch(ctx)
+    records = ctx.agent_dir / "git"
+    expected = f"gitlab\ngitlab.example.org/g/sub/p\n{Path(gh).parent}\n"
+    assert (records / ghpr.PULL_REQUESTS).read_text() == expected
+    assert (records / ghpr.LEAD).read_text() == "lead\n"  # no kind: pull_requests says it
+    assert launch.argv[-1] == adapters.START_PROMPT + SANDBOXED + adapters.GITLAB_PROMPT
+    assert "maity gh pr" not in launch.argv[-1] and "maity glab" not in launch.argv[-1]
+    assert "neither `gh` nor `glab` runs here" in adapters.GITLAB_PROMPT
+    assert "go through your lead" in adapters.GITLAB_PROMPT
+    # A GitHub repository's records stay exactly as before the forge kind.
+    github = dataclasses.replace(ctx, forge=ghpr.GITHUB)
+    assert (
+        adapters.pull_requests_record(github) == f"gitlab.example.org/g/sub/p\n{Path(gh).parent}\n"
+    )
+
+
+def test_a_github_placement_keeps_the_pull_request_prompt(tmp_path: Path) -> None:
+    placed = {**PLACEMENT, "workspace": {"repository": REPOSITORY}}
+    ctx = context(tmp_path, grant=PULLS, placement=placed)
+    assert ctx.forge == ghpr.GITHUB
+    assert adapters.PULL_REQUEST_PROMPT in adapters._sandbox_prompt(ctx)
+    assert adapters.GITLAB_PROMPT not in adapters._sandbox_prompt(ctx)
+    plain = context(tmp_path / "p", placement=placed, forge=ghpr.GITLAB)  # no pull requests
+    assert adapters.GITLAB_PROMPT not in adapters._sandbox_prompt(plain)
+
+
+def test_glab_is_denied_as_gh_in_each_harness_with_rules(tmp_path: Path) -> None:
+    """Claude Code, opencode and agy deny glab whatever the repository's forge: one agent can
+    have repositories on several forges. Codex has no command rules (codex_left_out)."""
+    for forge in (ghpr.GITHUB, ghpr.GITLAB):
+        where = tmp_path / forge
+        deny = adapters.claude_settings(context(where / "c", forge=forge))["permissions"]["deny"]
+        assert {"Bash(glab)", "Bash(glab *)", "Bash(gh)", "Bash(gh *)"} <= set(deny)
+        o_ctx = context(where / "o", "opencode", grant=PULLS, forge=forge)
+        bash = adapters.opencode_config(o_ctx)["permission"]["bash"]
+        assert bash["glab"] == "deny" and bash["glab *"] == "deny"
+        a_ctx = context(where / "a", "antigravity", forge=forge, folder=where / "a" / "ws")
+        agy = adapters.antigravity_settings(a_ctx)
+        assert "command(glab)" in agy["permissions"]["deny"]
+
+
+def test_a_glab_allow_in_a_grant_never_outranks_the_deny(tmp_path: Path) -> None:
+    """A grant's `allow` for glab is set aside by the configuration (config.FORGE_CLIS); were
+    one to reach opencode's rules, the deny still comes after it, and the last match wins."""
+    grant = config.RepositoryGrant(allow=("glab mr list",))
+    bash = adapters.opencode_config(context(tmp_path, "opencode", grant=grant))["permission"][
+        "bash"
+    ]
+    rules = list(bash)
+    assert rules.index("glab *") > rules.index("glab mr list *")
+    assert bash["glab *"] == "deny"
+
+
+def test_glabs_login_directory_is_hidden_from_every_sandbox_and_ghs_is_not(tmp_path: Path) -> None:
+    """glab's configuration holds a login that, on GitLab, reaches the API on the git host the
+    sandbox lets a session reach; no push in the sandbox needs it, unlike gh's (private.py)."""
+    home = tmp_path / "home"
+    found = supervisor.private_paths(tmp_path / "st", home, tmp_path / "ws" / "agent-3")
+    assert home / ".config" / "glab-cli" in found
+    assert home / ".config" / "gh" not in found

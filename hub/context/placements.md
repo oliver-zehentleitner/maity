@@ -276,8 +276,10 @@ every call, and the credential is the row each call already writes first.
 **Source:** the clean-up survey of the card tsk-wgg2t8ngx9xg and its review; `test_runner_revoke.py`
 **Revisit when:** a runner credential gets its own check of a due revocation, or `revoke_due_at` moves to a table both kinds share
 
-`runner_revoke.due(row)` is called with an agent credential's row (`revoke_agent`'s path) and with a
-runner credential's row (`auth/caller.py`, on every call a runner makes). Only the first has the
+`runner_revoke.due(row)` is called with agent credential rows (`auth/caller.py`, `revoke_due`,
+`not_listening.py`, `bridges.py`, `review_wake.py`, `merged.py`, and `views.py` for the credential
+list and counts) and with a runner credential's row (`auth/caller.py`, on every call a runner
+makes); `revoke_agent` itself never calls it. Only the first has the
 column `revoke_due_at`, so `getattr(row, "revoke_due_at", None)` is not a fallback for an old schema
 and is not dead defensive code; it is the one way the two callers share the check.
 
@@ -403,7 +405,7 @@ database aborts such a deadlock and `idempotency.run` runs the loser again.
 
 A second cycle runs through the owner's `human` row, not the project's.
 While `max_agents_per_human` caps the owner (the default does),
-`create_profile` locks that row for its count (`_refuse_over_agents`)
+`create_profile` locks that row for its count (`limits.refuse_over`)
 before it takes the handle's lock, on every path that gives a new profile
 other than the exchange: `POST /agents` and join creation alike. The
 placement's `INSERT INTO placement` takes the foreign key's shared lock on
@@ -1546,3 +1548,86 @@ have hidden a field added to the error.
 - Giving `revoke_unused_joins` no `now` and letting the pickup's revocation
   carry the helper's clock: the two times differ only by the time between
   two reads, but the rows of one transaction stay on one time.
+
+## One builder for the 409 `project_closed`; the jour fixe's rounds keep their own refusal
+
+**Id:** d39414c1-d989-4988-a6d4-e04482c5c7e4
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-p3a14j8p1rg9 (the clean-up audit's finding on the `project_closed` part, 13 sites) and the previous holder's handover notes on it
+**See:** placements.md#one-rule-for-when-a-placement-may-start-one-close-for-what-ends-it-from-outside — 2b1fd437-a82e-48a2-a1a2-31ea6ad6c39e — as of 2026-12-11
+**Revisit when:** a caller catches `placements.Refusal` or an `ApiError` by type to tell `project_closed` apart, or the scheduler stops recording a refusal's code as a slot's skip reason
+
+No behaviour changed: every site answers the 409 `project_closed` with the
+message "the project is <state>" as before.
+
+- `errors.project_closed(state)` builds the error and `errors.require_open(state)`
+  raises it for a state in `policy.CLOSED_STATES`. Both take the project's state, not
+  the project, so a site passes `project.state` or `mine.project.state` and `errors`
+  does not depend on the project's type. `errors` imports `CLOSED_STATES` from
+  `policy`, which imports nothing from the hub, so there is no cycle.
+- `placements.require_open(project)` now raises the plain `ApiError` and no longer a
+  `Refusal`: nothing catches a `Refusal` by type, and the app answers a subclass and
+  its parent alike. The other `Refusal`s stay.
+- `jourfixe.rounds.prepare` keeps raising `Refused` and takes only the text from
+  `errors.project_closed_message`: the scheduler catches `Refused` and records its
+  code as the slot's skip reason (§20.1), so a plain `ApiError` would not be caught there
+  and would not be recorded as a skip.
+- `routes/invitations._accept` keeps returning the error, `project_closed(state)`
+  instead of raising it: the accept route returns every refusal out of its transaction
+  and raises it after the commit, because a refusal that changes the invitation (used up,
+  voided) must be committed before it is answered (§3.4).
+- `routes/tasks._require_open_project` stays, because it also asks for a reason in
+  plan and review; it calls `require_open` for the closed case.
+- `jourfixe/triage.py` is not a site: it uses `project_closed` as a reason string in a payload.
+
+**Reason:** the same check and the same error were written by hand at 13 places, so
+the code or the message could drift at one of them.
+
+**Rejected alternatives:**
+- Taking the project instead of its state: the sites hold a project, a membership or
+  only a state, and the state is all the rule reads.
+- Making `jourfixe.rounds` raise the plain error too: it would lose the code the
+  scheduler records; the message builder is shared instead.
+- Making `routes/invitations._accept` raise: a raise inside the transaction rolls back
+  what the other refusals of that route commit, so the route would have two ways to refuse.
+
+## A runner reads the operator's listed forge kind beside each repository, always present, `null` when unlisted or withheld
+
+**Id:** e668c084-ec3e-4028-8efd-a1388775f01f
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-7g73s1b8zc3t (card 2b of `docs/design/gitlab-agent-side.md`, section 6 and gap 3), the go request nte-s9q86hwvkdkt and the lead's go on it (nte-jc0gnv8r21s0: one PR, `forge_kind` always present, `null` for unlisted, withheld or absent, the runner's warning log-only, `[forges]` alone decides, and the plan's three proposals taken as planned), 2026-12-15
+**Revisit when:** the runner takes the hub's kind as more than a warning, `MAITY_FORGE_HOSTS` takes `github` or another kind, or a read-only runner endpoint gets the projects' kinds so `check` could compare
+**See:** https://github.com/oliver-zehentleitner/maity — 64d836f4-71e8-4fcc-b0f6-df2afb8688d7 — as of 2026-12-15
+
+Each `repository` a runner reads, in the hello's `projects[]` and in a
+placement's `workspace`, carries `forge_kind`: the kind the operator's
+read list `MAITY_FORGE_HOSTS` gives the URL's host (`forge.listed_kind`,
+through `placements.runner_forge_kind`), else `null`. It is computed from
+the URL the runner is given, after `repository_for`, so a repository
+withheld from an outsider's runner gives `null` for both. The key is
+always there; `for_runner` takes the list as a required keyword, so no
+caller can leave it out by accident.
+
+**Reason:** the runner's `[forges]` decides where a forge credential goes;
+the hub's kind is only a cross-check that tells the operator when the two
+lists disagree. The operator's list is the hub's only trust source for a
+host's kind (a project's `settings.repository_forge` names a link's kind,
+never a read), so it is the one to compare with. A key that is always
+present lets the runner tell an older hub (no key, no warning) from a
+host the hub does not list (`null`), as §15.8 does for `keep_the_why` and
+`session.limit_until`. The kind of a withheld repository's host would say
+part of what ruling Q1 withholds.
+
+**Rejected alternatives:**
+- `github` for github.com (by `forge.kind_of`): the list never names
+  github.com, and the runner reads `null` as GitHub anyway, as every
+  unlisted host is GitHub's on the runner.
+- The host's kind by its name (`forge.kind_of`) or the project's setting:
+  a member could then make the runner warn, and neither is what the hub
+  itself trusts for a read.
+- Leaving the key out where the kind is `null`: the runner could not tell
+  an older hub from an unlisted host.

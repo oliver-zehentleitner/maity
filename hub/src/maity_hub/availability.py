@@ -46,6 +46,7 @@ def policy_errors(
     from maity_hub.access import member_row
     from maity_hub.errors import ApiError
     from maity_hub.scopes import token_known
+    from maity_hub.views import member_id  # views reads this module for its fields
 
     project = conn.execute(select(t.project).where(t.project.c.id == project_id)).one()
     custom = project_roles.names(project)
@@ -63,7 +64,7 @@ def policy_errors(
             elif entry == "role:steward":  # no cover's substitute (§2.3 "The steward")
                 errors["availability_policy.substitutes"] = "steward"
             continue
-        if entry == (target.agent_id or target.human_id):
+        if entry == member_id(target):
             errors["availability_policy.substitutes"] = "self"
             continue
         try:
@@ -88,6 +89,33 @@ def _live(until: datetime | None, now: datetime) -> bool:
     return until is not None and until > now
 
 
+def _limit_of(row: Any, human: Any | None, project: Any, now: datetime) -> dict[str, Any] | None:
+    """The limit that holds the member now, as `computed` shows it, or None: an agent's own
+    stored limit; for a human, the account's limit, else the owner's absence. A pause and
+    the dormancy are no limit of this kind, and neither is presence."""
+    if row.agent_id is not None:
+        if not _live(row.limit_until, now):
+            return None
+        return {
+            "state": "limited",
+            "until": row.limit_until,
+            "source": row.limit_source,
+            "harness": row.limit_harness,
+            "reason": row.limit_reason,
+        }
+    if human is not None and _live(human.limit_until, now):
+        return {
+            "state": "limited",
+            "until": human.limit_until,
+            "source": "self",
+            "reason": human.limit_reason,
+            "show_reason_in": list(human.limit_show_reason_in or []),
+        }
+    if row.trust == "owner" and _live(project.absence_until, now):
+        return {"state": "limited", "until": project.absence_until, "source": "absence"}
+    return None
+
+
 def computed(
     row: Any,
     presence: str,
@@ -101,27 +129,12 @@ def computed(
     `{state, until?, source?, harness?, reason?, show_reason_in?}`."""
     if row.agent_id is not None and row.paused_since is not None:
         return {"state": "paused"}
-    if row.agent_id is not None and _live(row.limit_until, now):
-        return {
-            "state": "limited",
-            "until": row.limit_until,
-            "source": row.limit_source,
-            "harness": row.limit_harness,
-            "reason": row.limit_reason,
-        }
+    limit = _limit_of(row, human, project, now)
+    if limit is not None:
+        return limit
     if row.agent_id is not None and dormant:
         # Every active instance is dormant: only an instance address reaches the team (§6.17).
         return {"state": "limited", "until": None, "source": "dormant"}
-    if row.agent_id is None and human is not None and _live(human.limit_until, now):
-        return {
-            "state": "limited",
-            "until": human.limit_until,
-            "source": "self",
-            "reason": human.limit_reason,
-            "show_reason_in": list(human.limit_show_reason_in or []),
-        }
-    if row.agent_id is None and row.trust == "owner" and _live(project.absence_until, now):
-        return {"state": "limited", "until": project.absence_until, "source": "absence"}
     if presence == "offline":
         return {"state": "offline"}
     return {"state": "available"}
@@ -248,17 +261,10 @@ def _owner_member(conn: Connection, row: Any) -> str | None:
     """For an agent, its human's member id when the human is a member of the project."""
     if row.agent_id is None:
         return None
-    owner = conn.execute(
-        select(t.agent_profile.c.owner_id).where(t.agent_profile.c.id == row.agent_id)
-    ).scalar_one()
-    member = conn.execute(
-        select(t.membership.c.id).where(
-            t.membership.c.project_id == row.project_id,
-            t.membership.c.human_id == owner,
-            t.membership.c.active.is_(True),
-        )
-    ).first()
-    return str(owner) if member is not None else None
+    from maity_hub import agent_owners  # auth.caller -> availability -> agent_owners -> access
+
+    owner = agent_owners.require_owner(conn, row.agent_id)
+    return owner if agent_owners.owner_is_member(conn, row.project_id, owner) else None
 
 
 def changed_audience(conn: Connection, row: Any, project: Any) -> list[str]:
@@ -599,8 +605,10 @@ def reconcile(
 
 
 def _payload(row: Any, found: dict[str, Any], since: datetime, cover: str | None) -> dict[str, Any]:
+    from maity_hub.views import member_id  # views reads this module for its fields
+
     payload: dict[str, Any] = {
-        "member_id": row.agent_id or row.human_id,
+        "member_id": member_id(row),
         "state": found["state"],
         "since": clock.rfc3339(since),
     }
@@ -658,13 +666,12 @@ def hold_cap(conn: Connection, membership_id: int, now: datetime) -> datetime | 
         human = conn.execute(select(t.human).where(t.human.c.id == row.human_id)).one()
     project = conn.execute(select(t.project).where(t.project.c.id == row.project_id)).one()
     # A limit that exists holds, whether or not a pause shows first; a pause alone
-    # holds nothing. Presence decides nothing here.
-    held = _live(row.limit_until, now) if row.agent_id is not None else False
-    if row.agent_id is None and human is not None:
-        held = _live(human.limit_until, now) or (
-            row.trust == "owner" and _live(project.absence_until, now)
-        )
-    if not held:
+    # holds nothing, nor does the dormancy. Presence decides nothing here. A human
+    # membership whose account is not found is held by nothing, its project's absence
+    # included.
+    if row.agent_id is None and human is None:
+        return None
+    if _limit_of(row, human, project, now) is None:
         return None
     start: datetime = row.outage_since or now
     return start + LEASE_HOLD
@@ -683,6 +690,24 @@ def renewed_lease(conn: Connection, membership_id: int, now: datetime, lease_sec
     # stored in the session's time zone (hub/context/persistence.md).
     held = literal(target, t.card.c.lease_until.type)
     return case((t.card.c.lease_until > held, t.card.c.lease_until), else_=held)
+
+
+# An agent's limit cleared, on its membership.
+NO_LIMIT: dict[str, Any] = {
+    "limit_until": None,
+    "limit_since": None,
+    "limit_source": None,
+    "limit_harness": None,
+    "limit_reason": None,
+    "limit_placement_id": None,
+}
+# A human's limit cleared, on the account.
+NO_HUMAN_LIMIT: dict[str, Any] = {
+    "limit_until": None,
+    "limit_since": None,
+    "limit_reason": None,
+    "limit_show_reason_in": None,
+}
 
 
 def set_agent_limit(
@@ -728,16 +753,6 @@ def set_agent_limit(
         holder_stalled.limit_started(conn, row.id)
 
 
-NO_LIMIT: dict[str, Any] = {
-    "limit_until": None,
-    "limit_since": None,
-    "limit_source": None,
-    "limit_harness": None,
-    "limit_reason": None,
-    "limit_placement_id": None,
-}
-
-
 def set_human_limit(
     conn: Connection,
     human_id: str,
@@ -754,10 +769,16 @@ def set_human_limit(
         update(t.human)
         .where(t.human.c.id == human_id)
         .values(
-            limit_until=until,
-            limit_since=now if until is not None else None,
-            limit_reason=reason if until is not None else None,
-            limit_show_reason_in=show_reason_in if until is not None else None,
+            **(
+                {
+                    "limit_until": until,
+                    "limit_since": now,
+                    "limit_reason": reason,
+                    "limit_show_reason_in": show_reason_in,
+                }
+                if until is not None
+                else NO_HUMAN_LIMIT
+            )
         )
     )
     ids = human_memberships(conn, human_id)
@@ -1018,9 +1039,7 @@ def expire_human_limits(conn: Connection) -> list[str]:
         won = conn.execute(
             update(t.human)
             .where(t.human.c.id == human_id, t.human.c.limit_until == until)
-            .values(
-                limit_until=None, limit_since=None, limit_reason=None, limit_show_reason_in=None
-            )
+            .values(**NO_HUMAN_LIMIT)
         ).rowcount
         if won == 1:
             cleared.append(human_id)

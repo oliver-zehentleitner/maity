@@ -68,6 +68,7 @@ window.Maity = window.Maity || {};
     "PATCH /projects/{owner}/{slug}",
     "POST /projects/{owner}/{slug}/transfer",
     "POST /projects/{owner}/{slug}/repository/confirm",
+    "PUT /projects/{owner}/{slug}/forge/token",
     "POST /projects/{owner}/{slug}/joins",
     "POST /projects/{owner}/{slug}/requests/{request_id}/answer",
     "POST /requests/{request_id}/answer",
@@ -1049,6 +1050,7 @@ window.Maity = window.Maity || {};
     const mine = me().projects.map((x) => [x, Object.assign({}, x)]);
     const renames = (nameChanges[p.id] || []).length;
     const repos = Object.assign({}, earlierRepos);
+    const token = Object.hasOwn(forgeTokens, slug) ? [forgeTokens[slug]] : null;
     const tasks = fixtures()[slug + "/tasks.json"];
     const cards = tasks ? tasks.items.length : 0;
     const ktw = ktwSet.has(p) ? [ktwSet.get(p)] : null;
@@ -1061,6 +1063,7 @@ window.Maity = window.Maity || {};
       if (nameChanges[p.id]) nameChanges[p.id].length = renames;
       Object.keys(earlierRepos).forEach((k) => { delete earlierRepos[k]; });
       Object.assign(earlierRepos, repos);
+      if (token) forgeTokens[slug] = token[0]; else delete forgeTokens[slug];
       if (tasks) tasks.items.length = cards;
       if (ktw) ktwSet.set(p, ktw[0]); else ktwSet.delete(p);
       throw err;
@@ -1103,6 +1106,11 @@ window.Maity = window.Maity || {};
   const attachmentBlobs = {};  // "<slug>/<attachment id>" -> object URL of the file uploaded in this tab
   const earlierRepos = {};  // "<slug> <url>" -> the repository and export it had, for a repository set again
   const webhooks = {};  // slug -> the forge webhook's secret and times (§17.4), fixture mode only
+  // slug -> a GitLab project's stored token as GET …/forge/token answers it (§17.4.1), the token itself
+  // never kept; a project without an entry starts from fixtures/<slug>/forge-token.json, else unconfigured.
+  const forgeTokens = {};
+  // The operator's read list (MAITY_FORGE_HOSTS, §16.14) as the fixture hub plays it: unset, the default.
+  const FORGE_HOSTS = [["gitlab.com", "gitlab"]];
   // The address a forge would deliver to: this page's origin, or a placeholder on file://.
   const hubOrigin = () => (window.location && window.location.origin && window.location.origin !== "null" ? window.location.origin : "https://<hub>");
   const avatarChanges = {};  // member id -> times of its last PUT or DELETE (§6.10: 10 per hour)
@@ -1177,6 +1185,13 @@ window.Maity = window.Maity || {};
     forHumans(path);
     if (!scopeIn(slug, "project:admin")) fail(403, "forbidden", "project:admin needed", path, { scope: "project:admin" });
   };
+  // GET …/forge/token (§17.4.1, forge_project_tokens.view): the stored token's facts, never the token;
+  // unconfigured, every field but `configured` null.
+  const TOKEN_NONE = { configured: false, url: null, set_at: null, set_by: null, expires_at: null, scopes: null, last_result: null };
+  function tokenView(slug) {
+    const stored = Object.hasOwn(forgeTokens, slug) ? forgeTokens[slug] : fixtures()[slug + "/forge-token.json"] || null;
+    return stored && stored.configured ? JSON.parse(JSON.stringify(stored)) : Object.assign({}, TOKEN_NONE);
+  }
   // §6.5 "Who confirms", as the fixture hub plays it: a human member, not from outside, with
   // tasks:admin or seated as policy.coordinator, and never the human who owns the requesting agent
   // (one the member list does not hold is taken as another owner's). The one check behind
@@ -2600,12 +2615,9 @@ window.Maity = window.Maity || {};
     if (!c) fail(404, "not_found", "Not found", path);
     return c;
   }
-  function crossProfile(id) {
-    return (fixtures()["agents.json"] || { items: [] }).items.find((a) => a.id === id) || null;
-  }
   function crossPerson(id) {
     if (id === me().member.id) return { member_id: id, kind: "human", handle: me().member.handle, owner_id: null, projects: null };
-    const agent = crossProfile(id);
+    const agent = profileOf(id);
     if (!agent) return null;
     return { member_id: id, kind: "agent", handle: agent.handle, name: agent.name, owner_id: agent.owner_id,
       projects: (agent.memberships || []).map((m) => m.project).slice().sort() };
@@ -2639,12 +2651,12 @@ window.Maity = window.Maity || {};
     (Array.isArray(raw) ? raw : []).forEach((id) => { if (id !== owner && !ids.includes(id)) ids.push(id); });
     if (ids.some((id) => /^hum-/.test(id))) fail(400, "invalid", "agents only", path, { fields: { participants: "agents_only" } });
     ids.forEach((id) => {
-      const agent = crossProfile(id);
+      const agent = profileOf(id);
       if (!agent || agent.owner_id !== owner) fail(404, "not_found", "Not found", path);
     });
-    ids.forEach((id) => { if (crossProfile(id).deleted_at) fail(400, "invalid", "deleted", path, { fields: { participants: "deleted" } }); });
+    ids.forEach((id) => { if (profileOf(id).deleted_at) fail(400, "invalid", "deleted", path, { fields: { participants: "deleted" } }); });
     ids.forEach((id) => {
-      if (!(crossProfile(id).memberships || []).length) fail(400, "invalid", "no membership", path, { fields: { participants: "no_membership" }, member_id: id });
+      if (!(profileOf(id).memberships || []).length) fail(400, "invalid", "no membership", path, { fields: { participants: "no_membership" }, member_id: id });
     });
     if (minimum && ids.length < 2) fail(400, "invalid", "too few", path, { fields: { participants: "too_few" } });
     if (ids.length > room) fail(400, "invalid", "too many", path, { fields: { participants: "too_many" } });
@@ -2653,7 +2665,7 @@ window.Maity = window.Maity || {};
   // Some project the owner can create a group chat in already holds every agent.
   function crossShares(agentIds) {
     return me().projects.filter((p) => p.trust !== "guest" && p.state !== "archived").some((p) => agentIds.every((id) => {
-      const agent = crossProfile(id);
+      const agent = profileOf(id);
       return agent && (agent.memberships || []).some((m) => m.project === p.full_name);
     }));
   }
@@ -2708,19 +2720,76 @@ window.Maity = window.Maity || {};
       last_message: last ? { seq: last.seq, from: last.from, body: last.redacted ? null : [...(last.body || "")].slice(0, 200).join(""), sent_at: last.sent_at, redacted: !!last.redacted } : null,
     };
   }
-  function crossMentions(body, people, author) {
+  // §8.6, every text the fixture hub resolves read by the page's own scanner (js/mentions.js
+  // M.mentionCandidates, the hub's `candidates` and `code_ranges`, group words off), looked up
+  // when called: that file loads after this one. `offset` and `length` count code points, as
+  // the hub stores them.
+  function mentionCandidates(text) {
+    return M.mentionCandidates(text).map((c) => ({ at: c.at, offset: Array.from(text.slice(0, c.at)).length,
+      length: Array.from(text.slice(c.at, c.end)).length, handle: c.handle, owner: c.owner, instance: c.instance }));
+  }
+  // A member's earlier handles (§6.24), by its id and current handle: the caller's from me.json,
+  // an agent's from agents.json (none for an agent the caller does not own: never a human's),
+  // another human's from people.json, whose entries carry no id and are found by their handle
+  // as every other people.json lookup here finds them.
+  function aliasesOf(id, handle) {
+    if (!id) return [];
+    if (id === me().member.id) return me().member.aliases || [];
+    if (/^agt-/.test(id)) { const agent = profileOf(id); return (agent && agent.aliases) || []; }
+    const person = ((fixtures()["people.json"] || { items: [] }).items).find((x) => x.kind === "human" && ((x.id && x.id === id) || (handle && x.handle === handle)));
+    return (person && person.aliases) || [];
+  }
+  // The candidates resolved against `people` ({member_id, kind, handle, name, owner_id}), as the
+  // hub's `mentions.resolve` and `cross_chats._resolve` do: a short handle matches a member's
+  // handle or an earlier one, a global name an agent's handle or an earlier one after its owner's
+  // handle or an earlier one; an entry names the current handle and name. Several matches are
+  // refused (ambiguous_mention, with the names each could mean), unless exactly one is a human
+  // whose current handle it is, who comes first; an instance resolves when `known` (member id,
+  // instance id) says so, else that occurrence stays text; every occurrence is kept; the caps
+  // of 10 members and 50 occurrences.
+  function resolveMentions(text, people, known, path) {
+    const found = mentionCandidates(text);
+    const names = people.map((p) => [p.handle].concat(aliasesOf(p.member_id, p.handle)).filter(Boolean));
+    const owners = people.map((p) => {
+      if (p.kind !== "agent") return [];
+      const owner = String(p.name || "").split("/")[0];
+      return [owner].concat(aliasesOf(p.owner_id, owner));
+    });
+    const matches = (c) => people.filter((p, i) => names[i].includes(c.handle) && (c.owner === null || (p.kind === "agent" && owners[i].includes(c.owner))));
+    const picked = {};
+    const shared = {};
+    found.forEach((c) => {
+      const hits = matches(c);
+      const human = hits.filter((p) => p.kind === "human" && p.handle === c.handle);
+      const pick = hits.length <= 1 ? hits : human.length === 1 ? human : null;
+      const key = c.owner === null ? c.handle : c.owner + "/" + c.handle;
+      if (pick === null) shared[key] = hits.map((p) => (p.kind === "agent" ? p.name : p.handle)).sort();
+      else picked[key] = pick[0] || null;
+    });
+    if (Object.keys(shared).length) fail(400, "invalid", "a short handle names more than one member: use the global name", path, { fields: { body: "ambiguous_mention" }, mentions: shared });
     const out = [];
-    const seen = {};
-    const re = /(?:^|[^A-Za-z0-9_.@/+-])@([a-z0-9-]*[a-z0-9])/g;
-    let found;
-    while ((found = re.exec(body))) {
-      const handle = found[1];
-      const person = people.find((p) => p.handle === handle && p.member_id !== author);
-      if (!person || seen[person.member_id]) continue;
-      seen[person.member_id] = true;
-      out.push({ member_id: person.member_id, handle, field: "body", offset: found.index + found[0].lastIndexOf("@"), length: handle.length + 1 });
-    }
+    found.forEach((c) => {
+      const p = picked[c.owner === null ? c.handle : c.owner + "/" + c.handle];
+      if (!p || (c.instance !== null && !known(p.member_id, c.instance))) return;
+      out.push({ member_id: p.member_id, handle: p.handle, name: p.kind === "agent" ? p.name || null : null, instance: c.instance, group: null,
+        field: "body", offset: c.offset, length: c.length });
+    });
+    if (new Set(out.map((x) => x.member_id)).size > 10 || out.length > 50) fail(400, "invalid", "too many mentions", path, { fields: { body: "too_many_mentions" } });
     return out;
+  }
+  // An agent's instance in the given members lists, as the hub reads one for a mention: for a
+  // project text hub/src/maity_hub/mentions.py `_known_instances` over the project's memberships
+  // (instanceIn([members])), for a cross chat cross_chats.py's function of the same name over the
+  // agent's active memberships in every project (instanceIn(allMemberLists())). Live (not
+  // revoked), or replaced by a successor in the same membership (one whose `replaces` names it),
+  // whose mention pings that successor. Revoked and never replaced, or unknown: none.
+  const instanceIn = (lists) => (memberId, id) => lists.some((items) => (items || []).some((x) => {
+    const own = x.id === memberId ? x.instances || [] : [];
+    return own.some((i) => i.id === id && (!i.revoked_at || own.some((s) => s.replaces === id)));
+  }));
+  function allMemberLists() {
+    const all = fixtures();
+    return Object.keys(all).filter((k) => k.endsWith("/members.json")).map((k) => (all[k] || {}).items);
   }
   // §18.2 counts, overall and per project. Items from events carry seq,
   // those from account records record "acr-<n>"; a position is "a.b".
@@ -3004,6 +3073,11 @@ window.Maity = window.Maity || {};
     : mockFactorOn ? "totp" : signInSetting.second_factor.value === "email" ? "email" : null);
   const resetLinks ={ "reset-plain": null, "reset-totp": "totp", "reset-email": "email" };
   const resetUsed = new Set();
+  // §2.11.1: the hub's sign-in providers, both off as on a fresh instance; the dashboard's part
+  // of them comes later (tsk-0w4vqp95bmfr).
+  const SIGN_IN_PROVIDERS = {
+    github: { value: false, source: "default", label: "GitHub", available: false, missing: ["client", "switched_off"] },
+    gitlab: { value: false, source: "default", label: "GitLab", available: false, missing: ["client", "switched_off"] } };
   function signInView() {
     const missing = [];
     if (!signInSetting.email_link.value) missing.push("switched_off");
@@ -3019,7 +3093,7 @@ window.Maity = window.Maity || {};
     if (!mailReady()) resetMissing.push("mail");
     if (!signInSetting.signing_key) resetMissing.push("signing_key");
     return JSON.parse(JSON.stringify({ password, device_code, email_link, password_reset, second_factor, email_link_available: available, missing,
-      password_reset_available: !resetMissing.length, password_reset_missing: resetMissing }));
+      password_reset_available: !resetMissing.length, password_reset_missing: resetMissing, providers: SIGN_IN_PROVIDERS }));
   }
   const limitsSetting = {
     max_agents_per_human: { value: 100, source: "default" }, humans_at_limit: 0,
@@ -3132,7 +3206,7 @@ window.Maity = window.Maity || {};
   // What a running window does not refuse (§16.12, MAINTENANCE_OPEN in the hub's middleware),
   // the sign-in page's two reads included, as the lead decided on tsk-12hwmpykz2ht (hub: #1241);
   // GET /me is read only.
-  const MAINTENANCE_OPEN = /^\/(health|maintenance|admin\/maintenance(\/end|\/changes)?|auth\/(login|logout|session|methods|pages\/sign_in|email-link|email-code|second-factor\/(verify|email)))$/;
+  const MAINTENANCE_OPEN = /^\/(health|maintenance|admin\/maintenance(\/end|\/changes)?|auth\/(login|logout|session|methods|pages\/sign_in|email-link|email-code|second-factor\/(verify|email))|auth\/oauth\/(github|gitlab)\/(start|callback))$/;
 
   const PRESETS = {
     hierarchical: {
@@ -3303,7 +3377,7 @@ window.Maity = window.Maity || {};
     // §2.6.1–2.6.3 in one tab: this tab makes the code, and a simulated
     // phone has entered it by the second read, so the approval can be seen.
     ["GET", /^\/auth\/methods$/, () => ({ password: true, device_code: signInSetting.device_code.value, email_link: signInView().email_link_available,
-      password_reset: signInView().password_reset_available, registration: false, terms: null })],
+      password_reset: signInView().password_reset_available, registration: false, terms: null, providers: [] })],
     // §2.10 a forgotten password. The fixture's links: reset-plain (no second factor), reset-totp
     // (its code 123456, a recovery code ABCD-EFGH-JKMN), reset-email (the mail is the factor);
     // any other token is dead. A link is used once.
@@ -5229,6 +5303,8 @@ window.Maity = window.Maity || {};
           p.repository.required_check = check;
         }
         if (!same && "keep_the_why_export" in p) p.keep_the_why_export = back ? back.export : null;
+        // §17.4.1: a GitLab token is bound to the URL it was checked for; another URL, or none, removes it.
+        if (!same) forgeTokens[m[1]] = null;
         // The repository first set: the setup cards chosen at creation (§6.21).
         if (url && p.setup.cards === null && p.state !== "archived") makeSetupCards(m[1], p.setup, me().member.id, url);
       }
@@ -6045,29 +6121,9 @@ window.Maity = window.Maity || {};
       else if (body.review !== undefined && body.review !== null) errors.review = "not_allowed";
       if (Object.keys(errors).length) fail(400, "invalid", "invalid fields", path, { fields: errors });
       const text = String(body.body);
-      const code = M.mentionCode ? M.mentionCode(text) : [];
-      const mentions = [];
-      // §8.6: a short handle or a global name (owner/handle) as one
-      // candidate; a human comes first; a short handle two agents share is
-      // refused with the long forms it could mean.
-      const re = /(^|[^A-Za-z0-9_.@/+-])@([a-z0-9-]*[a-z0-9](?:\/[a-z0-9-]*[a-z0-9])?)(?![A-Za-z0-9_])/g;
-      const ambiguous = {};
-      for (let x = re.exec(text); x; x = re.exec(text)) {
-        const at = x.index + x[1].length;
-        if (body.type === "chat" || code.some(([a, b]) => at >= a && at < b)) continue;
-        const long = x[2].includes("/");
-        let hits = members.filter((mm) => (long ? mm.name === x[2] : mm.handle === x[2]));
-        if (!long && hits.length > 1) {
-          const human = hits.filter((mm) => mm.kind === "human");
-          if (human.length) hits = human;
-          else { ambiguous[x[2]] = hits.map((mm) => mm.name).sort(); continue; }
-        }
-        if (hits.length !== 1 || ["all", "here", "everyone", "owner"].includes(x[2])) continue;
-        mentions.push({ member_id: hits[0].id, handle: hits[0].handle, name: hits[0].name || null, instance: null, field: "body",
-          offset: Array.from(text.slice(0, at)).length, length: Array.from(x[2]).length + 1 });
-      }
-      if (Object.keys(ambiguous).length) fail(400, "invalid", "a short handle is two agents here", path, { fields: { body: "ambiguous_mention" }, mentions: ambiguous });
-      if (new Set(mentions.map((x) => x.member_id)).size > 10 || mentions.length > 50) fail(400, "invalid", "too many mentions", path, { fields: { body: "too_many_mentions" } });
+      // §8.6 as the hub resolves a project text (resolveMentions); a chat's are not resolved here.
+      const people = members.map((mm) => ({ member_id: mm.id, kind: mm.kind, handle: mm.handle, name: mm.name, owner_id: mm.owner_id }));
+      const mentions = body.type === "chat" ? [] : resolveMentions(text, people, instanceIn([members]), path);
       const log = eventsOf(m[1]);
       const seq = nextLogSeq(log);
       const files = bindAttachments(m[1], body.attachments, seq, path);
@@ -7333,6 +7389,62 @@ window.Maity = window.Maity || {};
       webhooks[m[1]] = {};
       return null;
     }],
+    // §17.4.1: a GitLab project's token (routes/forge_token.py). GET: HumanCaller, then project:admin.
+    ["GET", /^\/projects\/([^/]+)\/forge\/token$/, (m, body, path) => {
+      webhookAdmin(m[1], path);
+      return tokenView(m[1]);
+    }],
+    // PUT: HumanCaller; the token's form (TokenIn, then printable ASCII without spaces); the namespace
+    // owner, an organisation's owner for its project; the step-up (before this handler, STEP_UP_ROUTES);
+    // the URL the owner saw; a GitLab project on the read list; then GitLab's answer. Nothing is kept on
+    // a refusal. The fixture hub has an instance key. GitLab is played by the token's text: one naming
+    // "down" is not answered, "refused" refused, "guest" a Guest's, "broad" one with api beside read_api,
+    // "group" a group token; any other is a project access token of this project, read_api, Reporter.
+    ["PUT", /^\/projects\/([^/]+)\/forge\/token$/, (m, body, path) => {
+      forHumans(path);
+      const fields = {};
+      if (typeof body.token !== "string") fields.token = "missing";
+      else if (!body.token.length || body.token.length > 255) fields.token = body.token.length ? "string_too_long" : "string_too_short";
+      if (typeof body.url !== "string") fields.url = "missing";
+      else if (!body.url.length) fields.url = "string_too_short";
+      if (Object.keys(fields).length) fail(400, "invalid", "the request does not validate", path, { fields });
+      if (![...body.token].every((c) => c >= "!" && c <= "~")) fail(400, "invalid", "the token is printable ASCII without spaces", path, { fields: { token: "malformed" } });
+      const p = project(m[1], path);
+      const from = p.owner && orgsData().items.find((o) => o.id === p.owner.id);
+      if (from) {
+        if (orgRole(from) !== "owner") fail(403, "forbidden", "the role in the organisation does not allow this", path, { reason: "org_role" });
+      } else if (!p.owner || p.owner.id !== me().member.id) {
+        fail(403, "forbidden", "only the project's namespace owner sets its GitLab token", path);
+      }
+      const repo = p.repository;
+      if (!repo || body.url !== repo.url) fail(409, "conflict", "the project's repository is not the one the token was checked for", path, { reason: "repository_changed", url: repo ? repo.url : null });
+      const host = repo.url.split("://")[1].split("/")[0];
+      if (!FORGE_HOSTS.some(([h, k]) => h === host && k === "gitlab")) {
+        fail(409, "probe_not_configured", "the probe is not configured", path, { reason: repo.forge === "gitlab" ? "host_not_listed" : "forge_not_gitlab" });
+      }
+      const t = body.token;
+      if (t.includes("down")) fail(503, "forge_unavailable", "GitLab did not answer", path);
+      if (t.includes("group")) fail(400, "invalid", "not a project access token of this project", path, { fields: { token: "not_a_project_token" } });
+      if (t.includes("refused")) fail(400, "invalid", "GitLab refused the token", path, { fields: { token: "rejected" } });
+      if (t.includes("broad")) fail(400, "invalid", "the token may have the scope read_api alone", path, { fields: { token: "too_broad" } });
+      if (t.includes("guest")) fail(400, "invalid", "the token's role in the project is below Reporter", path, { fields: { token: "rejected" }, role: "guest" });
+      // GitLab's expiry date of a new project access token, a day: 30 days on from today here.
+      const expires = new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10);
+      forgeTokens[m[1]] = { configured: true, url: repo.url, set_at: nowIso(), set_by: { id: me().member.id, handle: me().member.handle },
+        expires_at: expires, scopes: ["read_api"], last_result: "ok" };
+      return tokenView(m[1]);
+    }],
+    // DELETE: the namespace owner, or any human with project:admin; no step-up. With none stored,
+    // the unconfigured shape.
+    ["DELETE", /^\/projects\/([^/]+)\/forge\/token$/, (m, body, path) => {
+      forHumans(path);
+      const p = project(m[1], path);
+      const from = p.owner && orgsData().items.find((o) => o.id === p.owner.id);
+      const owner = from ? orgRole(from) === "owner" : !!p.owner && p.owner.id === me().member.id;
+      if (!owner && !scopeIn(m[1], "project:admin")) fail(403, "forbidden", "project:admin needed", path, { scope: "project:admin" });
+      forgeTokens[m[1]] = null;
+      return tokenView(m[1]);
+    }],
     // §9.3: the direct conversations and the group chats, in the four bands,
     // newest activity first inside each; with observed=true also the group
     // chats read along as an agent's owner. The cursor carries the band.
@@ -7455,7 +7567,7 @@ window.Maity = window.Maity || {};
       const seq = chat.items.reduce((n, row) => Math.max(n, row.seq), 0) + 1;
       const people = chat.participants.map((p) => crossPerson(p.member_id)).filter(Boolean);
       const row = { id: localId("xmsg"), seq, from: me().member.id, body: text, sent_at: nowIso(),
-        mentions: crossMentions(text, people, me().member.id), from_instance: null, redacted: false, redaction: null };
+        mentions: resolveMentions(text, people, instanceIn(allMemberLists()), path), from_instance: null, redacted: false, redaction: null };
       chat.items.push(row);
       chat.read[me().member.id] = seq;
       return crossMessage(chat, row);

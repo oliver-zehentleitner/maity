@@ -28,8 +28,7 @@ from sqlalchemy import ColumnElement, Connection, Engine, and_, insert, select, 
 from maity_hub import clock, proposals, worker_runs
 from maity_hub import tables as t
 from maity_hub.auth import sessions
-from maity_hub.auth.caller import account_status_of
-from maity_hub.errors import ApiError, invalid, not_found, rate_limited
+from maity_hub.errors import ApiError, invalid, not_found, rate_limited, require_open
 from maity_hub.events import Actor, emit, lock_project, newest_seq
 from maity_hub.plain_text import plain_line
 from maity_hub.policy import CLOSED_STATES
@@ -540,23 +539,10 @@ def standing_refusal(conn: Connection, caller: Any) -> ApiError | None:
     token and by a `go` on the request of one by handle alike, and so is an organisation's
     (§6.26, `org_invitations.settle`); the refusal, or None. A caller
     without a session (none answers here today) is refused as well."""
-    session_hash = getattr(caller, "human_session", None)
-    session = (
-        None
-        if session_hash is None
-        else conn.execute(
-            select(t.human_session).where(t.human_session.c.id_hash == session_hash)
-        ).first()
-    )
-    if session is not None and sessions.good_standing(
-        session, account_status=account_status_of(conn, caller)
-    ):
+    if sessions.caller_in_good_standing(conn, caller):
         return None
-    return ApiError(
-        403,
-        "forbidden",
-        "confirm this session's sign-in, or sign in with your password, to accept",
-        {"reason": "not_in_good_standing"},
+    return sessions.not_in_good_standing(
+        "confirm this session's sign-in, or sign in with your password, to accept"
     )
 
 
@@ -610,8 +596,7 @@ def settle(conn: Connection, s: proposals.Settlement) -> None:
             announce(conn, "invitation_declined", after, Actor(None, human_id=human_id))
         return
     project = conn.execute(select(t.project).where(t.project.c.id == row.project_id)).one()
-    if project.state in CLOSED_STATES:  # the request stays open with the invitation
-        raise ApiError(409, "project_closed", f"the project is {project.state}")
+    require_open(project.state)  # the request stays open with the invitation
     if member is not None:
         raise _stale(
             s.request.id,

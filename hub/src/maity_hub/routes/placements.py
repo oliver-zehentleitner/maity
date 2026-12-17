@@ -683,10 +683,7 @@ def _lock_named_profile(conn: Connection, mine: Any, body: PlacementCreate) -> N
     of a row it read but did not return."""
     if mine.kind != "human" or body.agent.id is None or body.agent.handle is not None:
         return
-    owner = conn.execute(
-        select(t.agent_profile.c.owner_id).where(t.agent_profile.c.id == body.agent.id)
-    ).scalar()
-    if owner != mine.principal_id:
+    if agent_owners.owner_of(conn, body.agent.id) != mine.principal_id:
         return
     conn.execute(
         select(t.agent_profile.c.id)
@@ -851,16 +848,11 @@ def _admitted(
     return {"agent_id": body.agent.id, "new_profile": fields}, named.handle
 
 
-def _profile_owner(conn: Connection, agent_id: str) -> str:
-    owner: str = conn.execute(
-        select(t.agent_profile.c.owner_id).where(t.agent_profile.c.id == agent_id)
-    ).scalar_one()
-    return owner
-
-
 def _callers_human(conn: Connection, mine: Membership) -> str:
-    """The calling human, or the human who owns the calling agent's profile."""
-    return mine.principal_id if mine.kind == "human" else _profile_owner(conn, mine.principal_id)
+    """The calling human, or the human who owns the calling agent's profile (strict)."""
+    if mine.kind == "human":
+        return mine.principal_id
+    return agent_owners.require_owner(conn, mine.principal_id)
 
 
 def _runner_side(conn: Connection, mine: Membership, runner: Any) -> bool:

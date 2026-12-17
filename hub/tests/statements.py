@@ -112,6 +112,54 @@ def count_ok(engine: Engine, call: Any, async_engines: bool = True) -> int:
     return seen
 
 
+def counts_for(
+    engine: Engine,
+    call: Callable[[], Any],
+    grow: Callable[[int], None],
+    sizes: tuple[int, ...] = (1, 5),
+    have: int = 0,
+    async_engines: bool = False,
+) -> tuple[int, ...]:
+    """The statements `call` sends with each of `sizes` rows, as `count_answer` counts them:
+    `grow(n)` adds `n` rows, from the `have` the test starts with to each size in turn. One
+    call before the first count, so a one-time write of a first read (a presence, a baseline)
+    is not taken for row cost; each counted call must answer 200. Without `async_engines` the
+    sign-in's statements on the app's async engine are not counted (`list_rows`, which
+    measures 3 against 30 rows the same way)."""
+    first = call()
+    assert getattr(first, "status_code", 200) == 200, first.text
+    found: list[int] = []
+    for size in sizes:
+        assert size >= have, f"the sizes grow: {sizes}, {have} rows there"
+        grow(size - have)
+        have = size
+        seen, answer = count_answer(engine, call, async_engines)
+        assert getattr(answer, "status_code", 200) == 200, answer.text
+        found.append(seen)
+    return tuple(found)
+
+
+def in_lists(statement: str) -> list[int]:
+    """How many values each `IN (…)` of `statement` binds, as the driver receives it: the
+    top-level commas up to the list's own closing bracket, plus one. A named placeholder holds
+    brackets of its own (`%(id_1_1)s` on PostgreSQL and MariaDB), so the list ends where its
+    brackets balance, not at the first `)`; a qmark list (`?, ?` on SQLite) counts the same."""
+    widths: list[int] = []
+    upper = statement.upper()
+    at = upper.find(" IN (")
+    while at != -1:
+        end = at + len(" IN (")
+        depth, commas = 1, 0
+        while depth and end < len(statement):
+            char = statement[end]
+            depth += {"(": 1, ")": -1}.get(char, 0)
+            commas += char == "," and depth == 1
+            end += 1
+        widths.append(commas + 1)
+        at = upper.find(" IN (", end)
+    return widths
+
+
 def count_executions(engine: Engine, call: Any) -> int:
     """Like `count_statements`, but a list of parameters (`executemany`) counts once per row,
     as sqlite3 and psycopg run it: one INSERT with many VALUES rows counts once. A driver that

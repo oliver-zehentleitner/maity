@@ -92,6 +92,10 @@ never stands in for the project's own approval (`docs/api.md` §2.3
 "Own approvals", §6.1 `merged_closes`, §6.6; members.md, dab6ae4a).
 Since 2026-11-20 `auto` closes only when the pull request is the
 card's own, and one pull request closes at most one card (d068e91d).
+Since 2026-12-12 a reviewing authority is woken through its target: of
+the reviewing agents only the card's reviewer or the review lead, when
+the hub can rely on one, and the existing rules otherwise; testers, the
+holder and the admins as before (hub/context/events.md, 3695060a).
 
 **Reason:** on 2026-10-28, 17 of 36 cards in `review` had a pull request
 that was long merged. Reviews ran through messages and the forge, and
@@ -157,7 +161,7 @@ waits behind; the merge is the result review asked for.
 **Type:** decision
 **Status:** active
 **Evidence:** confirmed
-**Source:** card tsk-yfv9rnxpcwjd; the lead's rulings of 2026-11-20 on its plan (the card named in the pull request and the merge after the report both required, `upstream`'s remote branch compared, forks never, a cancelled card still counting, the four `blocked_by` names); contract `docs/api.md` §6.1 `merged_closes`, §6.6 "A merge closes the loop", §8.2 `task_merged`, §11; it narrows hub/context/probe.md f89f3f4d (where the close happens) and qualifies cli/context/report.md f720dd3c (a deleted branch is still no mismatch, but no longer enough to close)
+**Source:** card tsk-yfv9rnxpcwjd; the lead's rulings of 2026-11-20 on its plan (the card named in the pull request and the merge after the report both required, `upstream`'s remote branch compared, forks never, a cancelled card still counting, the four `blocked_by` names); the merge after the current claim and the holder who may close, by card tsk-chezrmh2tgah and the lead's go of 2026-12-13 on its readings; contract `docs/api.md` §6.1 `merged_closes`, §6.6 "A merge closes the loop", §8.2 `task_merged`, §11; it narrows hub/context/probe.md f89f3f4d (where the close happens) and qualifies cli/context/report.md f720dd3c (a deleted branch is still no mismatch, but no longer enough to close)
 **See:** reports.md#a-merged-pull-request-wakes-the-done-authority-and-may-close-the-card — ee81b817-86bb-4185-80c6-e0598132d5bd — as of 2026-11-20
 **Revisit when:** a card's work spans more than one pull request on purpose, the forge tool can link a pull request to its card by something better than its text, or a forge other than GitHub is read
 
@@ -172,7 +176,26 @@ the hub cannot tell (an observation stored before these fields were
 kept) counts as not holding. In every other case `auto` acts as
 `notify`, and `task_merged` names the reason in `blocked_by`:
 `head_ref`, `pull_request_unnamed`, `merged_before_report`,
-`pull_request_shared`.
+`pull_request_shared`. Since 2026-12-13 three more conditions hold
+(tsk-chezrmh2tgah):
+- `reported_head`: the merged head commit is not the head the report
+  delivered (`head` and `pr.head`).
+- `merged_before_claim`: the pull request was merged before the card's
+  current claim began (a claim, a takeover or a cover's move sets its
+  start), or nobody holds the card; with no holder and no merge time
+  both time reasons are named.
+- `done_authority`: the card has no holder who may close it: an active
+  member who is not isolated, with a live account (a human), an
+  attached, unrevoked holding instance whose revocation after a runner's
+  stop is not due (an agent), or a live owner's account and a bridge that
+  could act for it now (an agent holding through a bridge), with `tasks:write`
+  and, under `done_authority: holder`, whose own move to `done` would
+  pass the check of every status change; under `admin` the merge stands
+  for the admin's step.
+A holder's report with `"done": true` on a `blocked` card likewise
+closes it only where the same caller's `blocked→done` could; otherwise
+the report is kept without `done`, also from a holder without done
+authority, and the card stays blocked.
 
 **Reason:** a merge should close only the work it belongs to. The match
 compared only the pull request's head commit, which does not tie a pull

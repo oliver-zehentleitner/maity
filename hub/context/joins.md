@@ -402,7 +402,12 @@ instance comes to be: `POST …/joins` (a first join, a `new_instance` and a `re
 creation of a placement and every approval of a proposed one, the `go` on its consent request and the runner owner's acting on
 it by right alike (`403` as well, so nobody approves what cannot start), the pickup
 (`409 pickup_not_allowed`, `why: project_not_allowed`, a rejoin included) and the exchange (`not_found`, as for any join that no
-longer holds). `GET /agents?allowed_in=` filters with the same function, by the name as written when the project does not exist yet.
+longer holds). `GET /agents?allowed_in=` filters with the same rule, by the name as written when the project does not exist yet:
+`allowed_projects.admits_names` compares every profile's list with the project's names, the name resolved and the names read
+once for the whole list and only when a list needs them (tsk-m49x61yesmb6), as `admits` reads them for one list. `names_of`
+reads the handles of every owner the project's names go back to, its own and those of its aliases, in one read of the aliases
+and one of the current handles per kind of owner, however many aliases it has; a transfer history has no bound, so each of
+these reads takes at most `chunks.CHUNK` owners (persistence.md, "An IN list over many ids is cut into chunks").
 Nothing ends a membership: the list is read only where something new would start.
 The column is added nullable without a backfill: null means "any project", so existing profiles and memberships keep working.
 
@@ -670,7 +675,7 @@ trust of the membership it is about: the active row, and for own approvals the a
 the most recent one, for a reporter who has left. An agent with trust `outside` stays outside
 when its owner becomes a member, so `check_policy` and `refuse_lift` (through
 `agent_owners.bound_by_outside_roles`), `check_assignment` (its own trust-`outside` branch, first)
-and `own_approvals.outside_agent` (which merged.py's `outsiders_work` calls) count it whoever its
+and `own_approvals.outside_agent` (which `own_approvals.outsiders_work` calls) count it whoever its
 owner is now; a rejoin as an outsider's agent makes a new row with trust `outside` again. That
 predicate has three terms on that current row, as the lead ruled on 2026-11-23: trust `outside`,
 the row's `joined_outside` mark (#2135: it joined while its owner held no membership), or its
@@ -1433,3 +1438,39 @@ caller.
 - Using it for the selectors handed to `join_revocation.revoke` as well: two of them name no
   expiry (a leaving creator's joins, a blocked outsider's) and so also revoke and announce an
   expired join, two do not; making them one is a change of behaviour and a decision of its own.
+
+## A human's outside chats are read by one grouped read: marks, unread counts and last messages
+
+**Id:** 85676497-42a3-4697-8b65-e11a1b36b2d7
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-cegwjfz94y97 and the lead's order on it (pins first, one grouped helper, a statement count for 1, 3 and 10 chats, portable SQL); `outside_chat.chats`, `owner_marks`, `unread_by_project`, `entries`; `tests/test_outside_chat_grouped.py`, `tests/test_outside_chat_statements.py`
+**Revisit when:** a human may own so many agents with trust `outside` that a list of their membership ids nears an engine's bind-parameter limit; the unread count of such a chat is to count anything but the agent's own messages past the mark; or the window functions of every supported engine are wanted elsewhere too
+**See:** joins.md#an-outsiders-agent-reads-at-most-what-its-owner-reads-from-outside-plus-its-own-cards-a-hidden-card-is-taken-from-it-and-its-joins-are-bounded — ca6ae088-db3e-4689-9f5a-48e08912ad4b — as of 2026-12-14
+
+The bell (`notifications.listing.counts`), the bell's read marks (`items._chat_marks`), the
+conversation lists and `GET /me/conversations` read a human's outside chats through
+`outside_chat.chats`, which sends one statement for the agents with their marks (an outer join
+on `conversation_read`, 0 without a row), one grouped count of the agent's messages past the
+mark (`seq >`, the same comparison as `unread`), and one read of the newest message per chat
+(the highest `seq` per agent membership joined back to its event row). `owner_marks` asks for
+the marks alone. The statements no longer grow with the chats: for 1, 3 and 10 chats on
+SQLite, `owner_marks` 2, 4, 11 became 1; `unread_by_project` 3, 7, 21 became 2; `entries` 8,
+14, 35 became 7. The single-chat `mark` and `unread` stay for the routes that read one chat.
+
+**Reason:** `unread_by_project` runs on every bell read, and each of the three read a mark, a
+count and a last message per agent. `max(seq)` joined back is what `conversation_list._latest`
+already runs on SQLite, PostgreSQL and MariaDB alike, and a `seq` is unique, so the newest
+message has no tie to break. The counts and the newest messages name the chats by their
+membership ids in a list, not by repeating the agents' filter as a subquery: the list is a
+human's own agents, short, and its ints cost the planner nothing.
+
+**Rejected alternatives:**
+- A window function (`row_number() over (partition by …)`) for the newest message: MariaDB
+  11.4 has them, but the codebase reads "latest per group" by `max` joined back, and one pattern
+  is easier to check than two.
+- Folding the counts into the first statement as a correlated subquery per row: one statement
+  fewer, but a subquery the engine runs per chat again, and a harder query to read.
+- One read of marks, counts and last messages for every caller: `owner_marks` would then count
+  and read messages it never uses, on every member's bell read.

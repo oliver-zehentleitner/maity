@@ -19,6 +19,7 @@ from sqlalchemy import Connection, select, update
 
 from maity_hub import clock, forge, forge_access
 from maity_hub import tables as t
+from maity_hub.cards import dependencies
 from maity_hub.events import emit
 
 # A version is the one its tag carries without the `v` (§6.7), in one of two syntaxes.
@@ -70,17 +71,6 @@ def _observation(conn: Connection, project_id: str, kind: str, ref: str) -> dict
     data: dict[str, Any] = dict(row.data)
     data["observed_at"] = clock.rfc3339(row.observed_at)
     return data
-
-
-def _shipped(conn: Connection, card_id: str) -> list[Any]:
-    return list(
-        conn.execute(
-            select(t.card)
-            .join(t.card_edge, t.card_edge.c.to_card == t.card.c.id)
-            .where(t.card_edge.c.from_card == card_id, t.card_edge.c.kind == "depends_on")
-            .order_by(t.card.c.id)
-        ).all()
-    )
 
 
 def _entry(
@@ -214,14 +204,18 @@ def probe_configured(conn: Connection, project_id: str, fg: forge.Forge) -> bool
         )
     ).one()
     via = forge_access.probe_via(
-        project_id, url, stored, forge_access.instance_serves(conn, fg, owner_id)
+        project_id,
+        url,
+        stored,
+        forge_access.instance_serves(conn, fg, owner_id),
+        forge_access.hosts_of(fg),
     )
     return via is not None
 
 
 def _live(conn: Connection, card: Any, fg: forge.Forge) -> dict[str, Any]:
     """Pull requests, groups and readiness as the release stands now."""
-    shipped = _shipped(conn, card.id)
+    shipped = dependencies(conn, card.id)
     prs = pull_requests(conn, card, shipped)
     grouped = groups(conn, shipped)
     ready = readiness(card, shipped, prs, grouped, probe_configured(conn, card.project_id, fg))

@@ -180,11 +180,6 @@ def handles_of(conn: Connection, principal_ids: Iterable[str | None]) -> dict[st
     return found
 
 
-def owner_handles(conn: Connection, owner_ids: Iterable[str]) -> dict[str, str]:
-    """Per human id its handle: the first half of an agent's global name (§6.3)."""
-    return handles_of(conn, owner_ids)
-
-
 def agent_member(row: Any, *, avatar_url: str | None, owner_handle: str) -> dict[str, Any]:
     return {
         "id": row.id,
@@ -230,7 +225,9 @@ def repository(
     instance = settings.forge_github_token is not None and forge_access.serves(
         settings.forge_instance_namespaces, owner_handle
     )
-    via = forge_access.probe_via(project.id, project.repository_url, project.probe_via, instance)
+    via = forge_access.probe_via(
+        project.id, project.repository_url, project.probe_via, instance, settings.forge_hosts
+    )
     return {
         "url": project.repository_url,
         "default_branch": project.repository_default_branch,
@@ -324,6 +321,13 @@ def project_view(
     }
 
 
+def member_id(row: Any) -> str:
+    """The member id (`agt-…`/`hum-…`) of a row that carries a membership's `agent_id` and
+    `human_id`."""
+    found: str = row.agent_id or row.human_id
+    return found
+
+
 def principal_id(conn: Connection, membership_id: int | None) -> str | None:
     """The member id (`hum-…`/`agt-…`) of a membership row id."""
     if membership_id is None:
@@ -355,7 +359,7 @@ def principal_ids(conn: Connection, membership_ids: Iterable[int | None]) -> dic
             t.membership.c.id.in_(wanted)
         )
     ).all()
-    found = {row.id: row.agent_id or row.human_id for row in rows}
+    found = {row.id: member_id(row) for row in rows}
     missing = wanted - found.keys()
     if missing:
         raise LookupError(f"membership rows {sorted(missing)} do not exist")
@@ -682,7 +686,7 @@ def member_views(
 
     suspended = moderation.suspensions(conn, rows, {a.id: a.owner_id for a in agents.values()})
     profile_holds = moderation.holds_of(
-        conn, "profile", [r.agent_id or r.human_id for r in rows if r.agent_id or r.human_id]
+        conn, "profile", [member_id(r) for r in rows if member_id(r)]
     )
     seen_links: set[str] = set()
     if links is not None:
@@ -707,7 +711,7 @@ def member_views(
         )
         view: dict[str, Any] = {
             **head,
-            "aliases": aliased[row.agent_id or row.human_id],
+            "aliases": aliased[member_id(row)],
             "trust": row.trust,
             "role": row.role,
             "role_base": row.role_base,  # the role itself for a built-in one (§2.3)
@@ -834,7 +838,7 @@ def member_views(
                 if row.subagents and row.subagents_by
                 else None
             )
-        held = profile_holds.get(row.agent_id or row.human_id or "")
+        held = profile_holds.get(member_id(row) or "")
         if held is not None:  # only while a hold stands on the profile (§16.8)
             view["moderation"] = held
         views.append(view)
@@ -857,7 +861,7 @@ def _covers(
                 "member_id": principals[row.cover_by],
                 "since": ts(row.cover_since),
             }
-    by_principal = {(r.project_id, r.agent_id or r.human_id): r.id for r in rows}
+    by_principal = {(r.project_id, member_id(r)): r.id for r in rows}
     projects = list({r.project_id for r in rows})
     found: dict[int, dict[str, str]] = {}  # the substitute's row -> covered member -> since
     if projects:
@@ -964,7 +968,8 @@ def _credential_counts(conn: Connection, membership_ids: set[int]) -> dict[int, 
         return {}
     recent = clock.now() - REVOKED_LISTED
     counted: dict[int, dict[str, Any]] = {}
-    from maity_hub import instances  # instances reads the tables views also reads
+    # instances reads the tables views also reads; runner_revoke reads views through runners
+    from maity_hub import instances, runner_revoke
 
     # Per project: an instance attached to several counts once in each (§6.17).
     a = t.instance_attachment
@@ -975,7 +980,7 @@ def _credential_counts(conn: Connection, membership_ids: set[int]) -> dict[int, 
     ):
         found = counted.setdefault(c.membership_id, dict(NO_CREDENTIALS))
         revoked = c.revoked_at
-        if revoked is None and c.revoke_due_at is not None and c.revoke_due_at <= clock.now():
+        if runner_revoke.due(c):
             revoked = c.revoke_due_at  # due after a runner's stop (§15.3)
         if revoked is not None:
             if revoked >= recent:
@@ -997,7 +1002,7 @@ def _credential_counts(conn: Connection, membership_ids: set[int]) -> dict[int, 
 
 def human_paused(row: Any) -> bool:
     """Paused by someone other than the member itself: the soft stop of §5.3."""
-    return row.paused_since is not None and row.paused_by != (row.agent_id or row.human_id)
+    return row.paused_since is not None and row.paused_by != member_id(row)
 
 
 def agent_view(
@@ -1011,7 +1016,7 @@ def agent_view(
         .where(t.membership.c.agent_id == row.id, t.membership.c.active.is_(True))
         .order_by(t.project.c.slug)
     ).all()
-    owner_handle = owner_handles(conn, [row.owner_id])[row.owner_id]
+    owner_handle = handles_of(conn, [row.owner_id])[row.owner_id]
     names = namespace.full_names(conn, [m.id for m in memberships])
     shown = {
         "id": row.id,
@@ -1067,15 +1072,13 @@ def credential_view(conn: Connection, row: Any) -> dict[str, Any]:
 def _revocation(row: Any) -> dict[str, Any]:
     """A credential a runner's stop revokes after the grace shows as revoked once that
     has passed, before its first use writes it (§15.3, `runner_revoke`)."""
-    if (
-        row.revoked_at is None
-        and row.revoke_due_at is not None
-        and row.revoke_due_at <= clock.now()
-    ):
+    from maity_hub import runner_revoke  # it reads views through runners
+
+    if runner_revoke.due(row):
         return {
             "revoked_at": ts(row.revoke_due_at),
             "revoked_by": row.revoke_due_by,
-            "revoked_reason": "runner_revoked",
+            "revoked_reason": runner_revoke.REASON,
         }
     return {
         "revoked_at": ts(row.revoked_at),
@@ -1210,7 +1213,9 @@ def _claim_requests(conn: Connection, card_ids: Sequence[str]) -> dict[str, list
     table's key. Every reader of the card reads it, an outsider included; the reason and who
     settled a request never appear here. The public HTML card does not show it (the lead's
     ruling of 2026-11-25, Q14: `public_cards.render_card` builds its page from its own
-    fields)."""
+    fields). Each item is `claim_requests.item`, the request's own view."""
+    from maity_hub import claim_requests  # it reads views; imported here, not at the top
+
     c = t.claim_request.c
     found: dict[str, list[dict[str, Any]]] = {}
     rows = conn.execute(
@@ -1221,14 +1226,21 @@ def _claim_requests(conn: Connection, card_ids: Sequence[str]) -> dict[str, list
     members = principal_ids(conn, (row.member_id for row in rows))
     for row in rows:
         found.setdefault(row.task_id, []).append(
-            {
-                "id": row.id,
-                "member_id": members.get(row.member_id),
-                "instance": row.instance,
-                "requested_at": ts(row.requested_at),
-            }
+            claim_requests.item(row, members.get(row.member_id))
         )
     return found
+
+
+def children_counts(conn: Connection, card_ids: Sequence[str]) -> dict[str, dict[str, int]]:
+    """Each card's `children` (§6.4 Child cards): `{open, total}` of the cards that name it as
+    their `parent`, `open` those not done or cancelled; one query for all of them."""
+    children = {card_id: {"open": 0, "total": 0} for card_id in card_ids}
+    for child in conn.execute(
+        select(t.card.c.parent, t.card.c.status).where(t.card.c.parent.in_(children))
+    ):
+        children[child.parent]["total"] += 1
+        children[child.parent]["open"] += child.status not in CLOSED
+    return children
 
 
 def _task_views(conn: Connection, rows: Sequence[Any], fg: forge.Forge) -> list[dict[str, Any]]:
@@ -1241,12 +1253,7 @@ def _task_views(conn: Connection, rows: Sequence[Any], fg: forge.Forge) -> list[
         )
     ):
         edges[edge.from_card].setdefault(edge.kind, []).append(edge.to_card)
-    children = {r.id: {"open": 0, "total": 0} for r in rows}
-    for child in conn.execute(
-        select(t.card.c.parent, t.card.c.status).where(t.card.c.parent.in_(children))
-    ):
-        children[child.parent]["total"] += 1
-        children[child.parent]["open"] += child.status not in CLOSED
+    children = children_counts(conn, [r.id for r in rows])
     members = principal_ids(
         conn, (m for r in rows for m in (r.claim_holder, r.created_by, r.assigned_to))
     )
@@ -1433,17 +1440,10 @@ def _standing_of(conn: Connection, events: Sequence[Any], reader: Any) -> dict[i
     owners = {r.id: r.owner_id if r.agent_id is not None else r.human_id for r in rows}
     mine = owners.get(reader.id)
     bridges = {e.actor_bridge["member_id"] for e in events if e.actor_bridge}
-    bridge_owners: dict[str, str] = (
-        dict(
-            conn.execute(
-                select(t.agent_profile.c.id, t.agent_profile.c.owner_id).where(
-                    t.agent_profile.c.id.in_(bridges)
-                )
-            ).all()
-        )
-        if bridges
-        else {}
-    )
+    from maity_hub import agent_owners  # agent_owners -> isolation -> views
+
+    # In chunks of 500 by design (one statement up to 500 ids): under bind-parameter limits.
+    bridge_owners = agent_owners.owners_of(conn, bridges)
     found: dict[int, dict[str, Any]] = {}
     for event in events:
         row = members.get(event.actor_membership)

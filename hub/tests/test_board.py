@@ -7,7 +7,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
-from sqlalchemy import Engine, insert, select
+from sqlalchemy import Engine, insert, select, update
 
 from maity_hub import clock, forge, probe
 from maity_hub import tables as t
@@ -83,6 +83,41 @@ def test_a_forge_link_is_parsed_by_the_hub_and_changes_the_card(
     assert updated.payload["links"] == {"added": shown}
     assert updated.payload["history"] == [entry["id"]]
     assert (entry["field"], entry["before"], entry["after"]) == ("links", None, shown)
+
+
+def test_a_link_added_and_removed_is_told_as_it_is_written(
+    owner: flow.Human, migrated: Engine
+) -> None:
+    """§8.2: each link change's `task_updated`, its payload keys in their order where the
+    database keeps it, its subject, audience and actor."""
+    ordered = migrated.dialect.name != "postgresql"  # JSONB keeps no key order
+    card = task(owner)
+    with migrated.connect() as conn:
+        me = conn.execute(
+            select(t.membership.c.id).where(t.membership.c.human_id == owner.id)
+        ).scalar_one()
+    added = link(owner, card, kind="url", url="https://example.com/notes")
+    assert added.status_code == 201, added.text
+    removed = owner.delete(
+        f"/projects/maintainer/maity/tasks/{card['id']}/links/{added.json()['id']}"
+    )
+    assert removed.status_code == 200, removed.text
+    told = [e for e in events(migrated, "task_updated") if e.subject_id == card["id"]][-2:]
+    entries = [e["id"] for e in history(owner, card)[:2]]
+    for event, change, entry in zip(told, ("added", "removed"), reversed(entries), strict=True):
+        assert event.payload == {
+            "id": card["id"],
+            "fields": ["links"],
+            "links": {change: event.payload["links"][change]},
+            "history": [entry],
+            "project_state": "build",
+        }
+        if ordered:
+            assert list(event.payload) == ["id", "fields", "links", "history", "project_state"]
+        assert event.subject_type == "task"
+        assert event.audience == [f"member:{owner.id}"]
+        assert event.actor_membership == me
+    assert told[0].payload["links"]["added"] == added.json()
 
 
 @pytest.mark.parametrize(
@@ -687,6 +722,163 @@ def test_a_link_event_names_the_source_that_read_it(
     [seen] = events(migrated, "link_observed")
     assert seen.payload["public"] is True  # the read said so
     assert seen.payload["read_via"] == (granted or "instance")
+
+
+def test_a_projects_many_links_stop_at_its_sources_share_and_go_on_next_round(
+    owner: flow.Human, migrated: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One project's links, one read each (a batch of one): each read takes a little over half
+    of the source's share on a stepped clock. The round reads two and leaves the third due;
+    the next round reads that one first."""
+    monkeypatch.setattr(links, "BATCH", 1)
+    now = [0.0]
+    monkeypatch.setattr(probe, "_monotonic", lambda: now[0])
+    card = task(owner)
+    for number in (41, 42, 43):
+        added = link(owner, card, kind="issue", forge_url=f"{REPOSITORY}/issues/{number}")
+        assert added.status_code in (200, 201), added.text
+    answer = {"type": "Issue", "title": "A", "state": "open", "merged": False}
+
+    class Slow(FakeForge):
+        def items(
+            self, repository: str, numbers: list[int]
+        ) -> tuple[dict[int, dict[str, Any] | None], bool]:
+            now[0] += probe.SOURCE_SECONDS / 2 + 1  # answered, slowly
+            return super().items(repository, numbers)
+
+    fg = Slow({n: answer for n in (41, 42, 43)})
+    with migrated.connect() as conn:
+        project_id = conn.execute(select(t.project.c.id)).scalar_one()
+    first = probe._Sources()
+    first.note(project_id, fg)
+    first.run(project_id, probe.observe_links, migrated, fg, project_id)
+    read_first = [numbers[0] for _, numbers in fg.reads]
+    assert len(read_first) == 2, "the share stops the third read"
+    assert first.skipped(project_id), "the source sits out the rest of the round"
+    second = probe._Sources()
+    second.note(project_id, fg)
+    second.run(project_id, probe.observe_links, migrated, fg, project_id)
+    [left] = {41, 42, 43} - set(read_first)
+    assert fg.reads[2][1] == [left], "the link not read goes first"
+
+
+def test_links_of_a_project_without_a_source_now_ask_nothing(
+    owner: flow.Human, migrated: Engine
+) -> None:
+    """A reader without a token (the choice had no answer): the links read nothing, raise
+    nothing, and stay due for the next round."""
+    card = task(owner)
+    assert link(owner, card, kind="issue", forge_url=ISSUE).status_code in (200, 201)
+    with migrated.connect() as conn:
+        project_id = conn.execute(select(t.project.c.id)).scalar_one()
+    reader = forge.Forge(None, project_id=project_id, choice_unanswered=True)
+    assert probe.observe_links(migrated, reader, project_id) == 0
+    with migrated.connect() as conn:
+        assert conn.execute(select(t.card_link.c.observed)).scalar_one() is None
+
+
+def test_a_link_never_read_goes_before_commit_links_read_already(
+    owner: flow.Human, migrated: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The links are read oldest first whatever their kind: commit links read before, each
+    read slow enough to use the source's share, do not keep an issue link never read from
+    its turn."""
+    now = [0.0]
+    monkeypatch.setattr(probe, "_monotonic", lambda: now[0])
+    card = task(owner)
+    for n in range(3):
+        sha = f"{n + 1:040x}"
+        added = link(owner, card, kind="commit", forge_url=f"{REPOSITORY}/commit/{sha}")
+        assert added.status_code in (200, 201), added.text
+    added = link(owner, card, kind="issue", forge_url=ISSUE)
+    assert added.status_code in (200, 201), added.text
+    with migrated.begin() as conn:  # the commit links were read before
+        conn.execute(
+            update(t.card_link)
+            .where(t.card_link.c.kind == "commit")
+            .values(observed={"found": False, links.READ_AT: "2026-01-01T00:00:00.000000"})
+        )
+        project_id = conn.execute(select(t.project.c.id)).scalar_one()
+
+    def slow_commit(_engine: Engine, _fg: Any, _project: Any, sha: str, *_a: Any) -> Any:
+        now[0] += probe.SOURCE_SECONDS + 1
+        return probe.CommitObservation({"sha": sha, "found": False}, clock.now(), True)
+
+    monkeypatch.setattr(probe, "observe_commit", slow_commit)
+    answer = {"type": "Issue", "title": "A", "state": "open", "merged": False}
+    fg = FakeForge({41: answer})
+    sources = probe._Sources()
+    sources.note(project_id, fg)
+    sources.run(project_id, probe.observe_links, migrated, fg, project_id)
+    assert [numbers for _, numbers in fg.reads] == [[41]], "the issue link had its turn"
+
+
+def link_failures() -> dict[str, forge.ForgeUnavailableError]:
+    """The failures a link run meets in the tests of which one goes to the round."""
+    return {
+        "5xx": forge.ForgeUnavailableError("the forge answered 502", status=502),
+        "403": forge.ForgeUnavailableError("the forge answered 403", status=403),
+        "401": forge.ForgeUnavailableError("the forge answered 401", status=401),
+        "moved": forge.NotCoveredError("repository_moved"),
+        "spent": forge.ForgeUnavailableError("spent", status=403, rate_limited=True),
+    }
+
+
+# (first run, the commit run's failure, the other run's failure, which is raised, the reads)
+LINK_FAILURES = {
+    # a 5xx goes to the round whether it came first or after a commit's refusal
+    "5xx-on-the-commit-first": ("commit", "5xx", "403", "commit", ["commit"]),
+    "5xx-after-a-commit-refusal": ("commit", "403", "5xx", "other", ["commit", "other"]),
+    # a commit run's 401 or move ends the reads at once
+    "401-on-the-commit": ("commit", "401", "403", "commit", ["commit"]),
+    "moved-on-the-commit": ("commit", "moved", "403", "commit", ["commit"]),
+    # a commit's spent budget (REST) leaves the items (GraphQL) read; it outranks their 403
+    "spent-on-the-commit": ("commit", "spent", "403", "commit", ["commit", "other"]),
+    # any failure of the other kinds ends them at once
+    "403-on-the-other-first": ("other", "5xx", "403", "other", ["other"]),
+    "401-on-the-other-first": ("other", "5xx", "401", "other", ["other"]),
+    "moved-on-the-other-first": ("other", "5xx", "moved", "other", ["other"]),
+}
+
+
+@pytest.mark.parametrize("case", sorted(LINK_FAILURES))
+def test_the_links_raise_the_worst_failure_and_stop_where_the_reads_must(
+    owner: flow.Human, migrated: Engine, monkeypatch: pytest.MonkeyPatch, case: str
+) -> None:
+    """GitHub, as GitLab: the round is given the worst failure of a project's link runs (a
+    5xx before a refusal), so a later, milder refusal never hides a forge that did not
+    answer; a 5xx, a 401 or a move on a commit run, and any failure of the other kinds, end
+    the reads at once."""
+    first, on_commit, on_other, raised_by, reads = LINK_FAILURES[case]
+    failures = link_failures()
+    card = task(owner)
+    for kind, url in (("commit", f"{REPOSITORY}/commit/{1:040x}"), ("issue", ISSUE)):
+        added = link(owner, card, kind=kind, forge_url=url)
+        assert added.status_code in (200, 201), added.text
+    with migrated.connect() as conn:
+        project_id = conn.execute(select(t.project.c.id)).scalar_one()
+    runs = links._runs
+    commit_first = first == "commit"
+    monkeypatch.setattr(  # the order the test wants, whatever `due` gave
+        links, "_runs", lambda rows: sorted(runs(rows), key=lambda run: run[0] != commit_first)
+    )
+    order: list[str] = []
+
+    def commits(*_args: Any) -> int:
+        order.append("commit")
+        raise failures[on_commit]
+
+    def items(*_args: Any) -> int:
+        order.append("other")
+        raise failures[on_other]
+
+    monkeypatch.setattr(links, "_observe_commits", commits)
+    monkeypatch.setattr(links, "_observe_items", items)
+    with pytest.raises(forge.ForgeUnavailableError) as raised:
+        links.observe(migrated, FakeForge({}), project_id)
+    expected = failures[on_commit if raised_by == "commit" else on_other]
+    assert raised.value is expected
+    assert order == reads
 
 
 def test_the_probe_reads_own_repository_links_in_one_batch(

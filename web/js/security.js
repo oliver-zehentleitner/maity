@@ -27,7 +27,7 @@ window.Maity = window.Maity || {};
       h("p", { class: "hint" }, M.t("security.codes.hint")),
       h("ul", { class: "security-code-list" }, codes.map((c) => h("li", null, h("code", null, c)))),
       h("div", { class: "actions" },
-        h("button", { type: "button", onclick: () => M.yourData.save("maity-recovery-codes.txt", words, "text/plain") }, M.t("security.codes.download")),
+        h("button", { type: "button", onclick: () => M.dom.saveFile("maity-recovery-codes.txt", words, "text/plain") }, M.t("security.codes.download")),
         leave)));
     window.setTimeout(() => leave.focus(), 0);
   }

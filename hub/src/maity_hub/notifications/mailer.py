@@ -545,7 +545,7 @@ def _sign_in_mail(
         browser=data.get("browser") or "?",
         os=data.get("os") or "?",
         ip=data.get("ip") or "?",
-        sessions=f"{public_url}/account/sessions",
+        sessions=f"{public_url}/account/security/sessions",
     )
     body += _footer(words, public_url, {"security": stop}, settings=False)
     outbox.enqueue(

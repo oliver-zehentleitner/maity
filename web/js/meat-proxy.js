@@ -12,10 +12,10 @@ window.Maity = window.Maity || {};
   const { h } = M.dom;
 
   // own: the caller's entry in the chat's participants, or null; base: the
-  // conversation's path. Nothing for an agent, an observer (no entry of its
-  // own) or a hub whose entry has no meat_proxy_lead field.
+  // conversation's path. Nothing for an agent or an observer (no entry of its
+  // own). The hub gives every human entry meat_proxy_lead (§9.3, chat_meat_proxy.shown).
   function toggle(ctx, base, own) {
-    if (ctx.me.kind !== "human" || !own || !("meat_proxy_lead" in own)) return null;
+    if (ctx.me.kind !== "human" || !own) return null;
     let chosen = own.meat_proxy_chat === true || own.meat_proxy_chat === false ? own.meat_proxy_chat : null;
     let holds = !!own.meat_proxy_lead;
     const status = M.statusLine();

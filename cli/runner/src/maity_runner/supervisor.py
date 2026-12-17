@@ -26,13 +26,13 @@ import subprocess
 import threading
 import time
 import urllib.parse
-from collections.abc import Callable, Sequence
+from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from maity import __version__, clonecheck, hub, repourl, state, textsafe
+from maity import clonecheck, hub, repourl, state, textsafe
 from maity.runner import gitleftovers, limitread, loop, restart, scratchop
 from maity.stamp import stamp as utc_stamp
 
@@ -41,6 +41,7 @@ from . import (
     capabilities,
     codexd,
     config,
+    join,
     keeper,
     scratch,
     skills,
@@ -49,8 +50,22 @@ from . import (
     watch,
     workspace,
 )
-from .asuser import REALPATHS, RUNNER, AsUser, Unreachable, present
+from .asuser import AsUser, Unreachable, present
 from .capabilities import ClaudeSeccomp
+from .join import (
+    DETAIL_CODE,
+    STATE_MAX,
+    HubRefused,
+    Retry,
+    _code_or_dash,
+    join_detail,
+    refusal_line,
+)
+from .private import MAITY_HOME_STATE as MAITY_HOME_STATE
+from .private import MAITY_OUTSIDE_HARNESSES as MAITY_OUTSIDE_HARNESSES
+from .private import other_credentials as other_credentials
+from .private import other_scratches as other_scratches
+from .private import private_paths as private_paths
 from .targets import Target
 from .tmux import IDLE, WAITING, WORKING, Session, Tmux, TmuxError, session_name
 
@@ -62,107 +77,6 @@ NO_SKILL_FIELD = (
     "runner delivers none; where the project uses Keep the Why, install the skill by hand for "
     'the agents\' user (docs/runners.md, "The Keep the Why skill") or update the hub'
 )
-JOIN_TIMEOUT = 120.0
-# `join_failed` carries the hub's own error code (§15.7): any code in this form, never text.
-DETAIL_CODE = hub.ERROR_CODE  # fullmatch only
-# The child's last stderr line under MAITY_ERROR_LINE=<nonce> (cli.main), and nothing else.
-_ERROR_LINE = re.compile(
-    r"maity-error ([0-9a-f]{32}): (?:-|([a-z][a-z0-9_]{0,63})(?: ([a-z][a-z0-9_]{0,63}))?)"
-)
-
-
-def join_detail(code: str | None, reason: Any = None) -> str | None:
-    """The `join_failed` detail for a hub refusal: its error code, or for `forbidden` the
-    `details.reason` that says which rule refused (`member_join_limit`, `member_agents_max`,
-    §3.1). None when neither has the form of a code, or `code` is no string at all."""
-    if code == "forbidden" and isinstance(reason, str) and DETAIL_CODE.fullmatch(reason):
-        return reason
-    return code if isinstance(code, str) and DETAIL_CODE.fullmatch(code) else None
-
-
-def _code_or_dash(value: Any) -> str:
-    """`value` when it has the form of a code, else `-`: only values of code form reach the
-    log, so no line break, control character, message text or token-shaped value does. The
-    form says nothing about where a value came from: an unknown code shows as itself."""
-    return value if isinstance(value, str) and DETAIL_CODE.fullmatch(value) else "-"
-
-
-def refusal_line(step: str, code: Any, reason: Any = None, why: Any = None) -> str:
-    """The warning the runner logs for a refused join step (`pickup` or `exchange`, §15.9):
-    the hub's code, `details.reason` and `details.why`, each in code form or `-`. A pickup's
-    `pickup_not_allowed` names its cause only in `why` (`credential_issued`, `handle_taken`,
-    …), which the reported detail does not carry (tsk-fveaj86ec6e2)."""
-    return (
-        f"warning: join {step} refused: {_code_or_dash(code)}"
-        f" (reason {_code_or_dash(reason)}, why {_code_or_dash(why)})"
-    )
-
-
-class Retry(Exception):
-    """A step that may succeed on the next tick (a pickup whose answer was lost)."""
-
-
-class HubRefused(workspace.Refused):
-    """A pickup or join the hub refused with an error code (`detail`): `join_failed` as any
-    refusal, and the watch's `pickup_refused` finding on that report (§15.7, §15.14). Not for
-    `network`, a bare 404, a refusal without a code or a missing credential: no hub answer
-    named a code there."""
-
-
-def run_join(
-    place: workspace.Workspace,
-    url: str,
-    code: str,
-    cwd: Path,
-    as_user: AsUser = RUNNER,
-    agent_path: str | None = None,
-) -> tuple[bool, str | None]:
-    """`maity join --join-file -` in the clone: (joined, the `join_failed` detail when not:
-    the hub's code, `network`, or None). The detail comes only from the child's last stderr
-    line, `maity-error <nonce>: …` with this call's own nonce (`MAITY_ERROR_LINE`), built from
-    the error's code fields: no message or traceback text knows the nonce, so none can pass for
-    a code.
-
-    `MAITY_STATE_DIR` points at the clone's own state directory, so the agent-side CLI
-    finds it without running git in a clone the agent can write (§5.3). Python runs isolated
-    (`-I`) from a directory outside the clone, so no module in the repository is imported
-    by the process that reads the code. In the agent_user layout it runs as the agents'
-    user, who then owns the credential; on an ssh host it is the host's own `maity`, found
-    on the target's `agent_path`. Its output is never logged: an error names the join URL,
-    and with it the token."""
-    nonce = secrets.token_hex(16)  # only this call's own machine line carries it
-    if not as_user.direct:  # sudo and ssh start empty: pass only what the join needs
-        env = {state.STATE_DIR_ENV: str(place.credential.parent), hub.ERROR_LINE_ENV: nonce}
-        if not as_user.here and agent_path:
-            env["PATH"] = agent_path
-        cwd = Path("/")
-    else:
-        env = {k: v for k, v in os.environ.items() if k != state.STATE_DIR_ENV}
-        env[state.STATE_DIR_ENV] = str(place.credential.parent)
-        env[hub.ERROR_LINE_ENV] = nonce
-    command = [
-        *as_user.maity, "join", "--join-file", "-", "--no-resume", "--no-pointer",
-        "--client", f"maity-runner/{__version__}",
-    ]  # fmt: skip
-    try:
-        done = subprocess.run(  # noqa: S603 - this interpreter, fixed arguments
-            as_user.argv(command, env) if not as_user.direct else command,
-            cwd=cwd, env=None if not as_user.direct else env, input=f"{url}\n{code}\n",
-            capture_output=True, text=True, timeout=JOIN_TIMEOUT, check=False,
-        )  # fmt: skip
-    except subprocess.TimeoutExpired:
-        return False, "network"
-    if done.returncode == 0:
-        return True, None
-    lines = done.stderr.splitlines()
-    found = _ERROR_LINE.fullmatch(lines[-1]) if lines else None
-    if found is None or not secrets.compare_digest(found.group(1), nonce) or not found.group(2):
-        return False, None
-    if found.group(2) == "network" and found.group(3) is None:
-        return False, "network"
-    return False, join_detail(found.group(2), found.group(3))
-
-
 RUNNING_AFTER = 10.0  # a process alive this long is `running`
 # Codex's folder prompt at an interactive start (Codex 0.169, tui/src/onboarding): the
 # runner answers only its restricted choice, looked for this long after the start.
@@ -194,9 +108,6 @@ TMP_NAMES_FILE = "tmp_scratch.json"
 # retried at every start and at the close, so a failed removal orphans nothing (review A1769).
 TMP_STALE_FILE = "tmp_scratch_stale.json"
 APPROVED_FILE = "approved.json"
-LOGS = "logs"
-# The agent-side state the runner reads after a join (its member id): far below this.
-STATE_MAX = 64 * 1024
 ADVERTISE_EVERY = 60.0  # at most one PATCH /runner for a changed `running` per this
 SIZE_EVERY = 600.0  # a placement's clone and scratch are measured at most this often
 # After a failed measure, wait this long before retrying. TICK is 5 s and
@@ -215,7 +126,7 @@ REPLY_WITHIN_MINUTES = 10
 TYPED_TRIES, TYPED_PAUSE = 10, 0.2  # up to 2 s for the nudge's line to show in the pane
 NUDGE_CAP = 3  # nudges answered in a row without a `maity wait`: the next quiet spell ends it
 NUDGE_LINE = (
-    "maity runner: you have not been listening for a while: no `maity wait` ran and nothing "
+    "maity-runner: you have not been listening for a while: no `maity wait` ran and nothing "
     "changed on this screen. Run `maity resume` if you lost track, then go back to your wait "
     "loop."
 )
@@ -244,7 +155,6 @@ CAUSE_WORDS = {
 }
 LIMIT_BACKOFF = 15 * 60.0  # reset_unknown: 15 min, doubling ...
 LIMIT_BACKOFF_MAX = 2 * 3600.0  # ... up to 2 h
-PLACEMENT_ID = clonecheck.PLACEMENT_ID  # one pattern, beside clonecheck.placement_id
 HARNESS_ID = re.compile(r"^[a-z0-9-]{1,40}$")
 
 
@@ -256,7 +166,7 @@ def valid(p: Any) -> bool:
     generation = p.get("generation")
     return (
         isinstance(p.get("id"), str)
-        and PLACEMENT_ID.fullmatch(p["id"]) is not None
+        and clonecheck.PLACEMENT_ID.fullmatch(p["id"]) is not None
         and isinstance(p.get("project"), str)
         and workspace.FULL_NAME.fullmatch(p["project"]) is not None
         and isinstance(p.get("project_id"), str)
@@ -438,6 +348,10 @@ class Record:
     # The copy this start got (skills.key), so `gc --skills` keeps it while the session runs,
     # even after the hub names another commit; None when it started without one.
     skill_key: str | None = None
+    # Whether `skill_key` is this record's start's own answer; False for a session adopted from
+    # before (a state directory made anew, a record from before the field): its copy is unknown,
+    # and while it runs no copy is replaced (`_skill`, the review of #2669).
+    skill_known: bool = False
     resume: bool = False  # the next start resumes the harness's session (after `hung`)
     # Fresh sessions started in this generation (§15.7 `sessions`), and whether the hub reads
     # them: one whose placement carries `fresh_session` (§15.6) takes the field in a report.
@@ -446,7 +360,7 @@ class Record:
     nudges: int = 0  # nudges answered since a `maity wait` was last seen
     unsent: bool = False  # the nudge's line is typed but did not show yet: Enter waits for it
     left_typed: bool = False  # a dropped nudge's line may still sit in the input: not again
-    # The sizes of its clone and its scratch as last measured (§15.5), for `maity runner
+    # The sizes of its clone and its scratch as last measured (§15.5), for `maity-runner
     # status`; None until measured or where there is none.
     clone_bytes: int | None = None
     scratch_bytes: int | None = None
@@ -520,6 +434,24 @@ class Record:
         self.run = self.activity_at = self.activity_read_at = None
         self.run_next = self.run_next_at = None
         self.waits = 0
+
+    def new_generation(self, generation: int) -> None:
+        """A new generation, where the placement is stepped (`_step`) and where its target is
+        one the runner lacks (`_place`): its counts, its state, its activity and everything
+        the watch counted or found start over. `target` is kept: `_step` sets it, and `_place`
+        leaves the last known one (not the unknown name) for the report."""
+        self.generation, self.restarts, self.crashes, self.retry_at = generation, 0, [], None
+        self.hung_exits, self.resume, self.sessions = [], False, 0
+        self.forget_activity()
+        self.state = self.reason = self.detail = None
+        self.waiting = None
+        self.exit_code = None
+        self.limits_unknown = 0
+        # The watch counts over again, and nothing it found is the new generation's.
+        self.watch_restarts, self.watch_end, self.watch_verdict = [], None, None
+        self.watch_looked_at = self.watch_episode = self.watch_acted_at = None
+        self.watch_seen, self.finding = None, None
+        self.exit_before = None
 
     def waiting_taken(self) -> bool:
         """Whether the last report the hub settled (took, or refused for good) said `run:
@@ -629,10 +561,12 @@ class Supervisor:
     records: dict[str, Record] = field(default_factory=dict)
     tasks: dict[str, threading.Thread] = field(default_factory=dict)
     orphans: dict[str, float] = field(default_factory=dict)
+    # A session of a placement this runner no longer has is still running (its grace, `_orphans`):
+    # its record is gone, so the copy it reads is not known (`_skill`).
+    orphans_live: bool = False
     lock: threading.RLock = field(default_factory=threading.RLock)
     first_tick: bool = True  # until the first tick after the hub's placements were read
     capabilities: dict[str, Any] | None = None  # for PATCH /runner when `running` changes
-    advertised_running: int = 0
     advertised_at: float = 0.0
     advertised_counts: dict[str, int] = field(default_factory=dict)
     # A reconnect bumps `invalidation_gen`; a successful live-count advertise records the
@@ -1207,13 +1141,9 @@ class Supervisor:
         # is checked first and wins over the watch's (the lead's ruling, Codex A1940):
         # `failed`/`crash_loop`, with the finding.
         backend.kill(session.name)
-        rec.limits_unknown = 0  # a plain exit ends a row of limits, as in `_exited`
         policy, code = self.cfg.limits.restart, session.exit_status
-        started = rec.started_at if rec.started_at is not None else now - policy.quick_exit
-        decision = restart.on_exit(policy, rec.crashes, started, now, self.rand)
+        decision = self._restart_or_fail(rec, code, now)  # a plain exit, as in `_exited`
         if decision.crash_loop:
-            rec.enter(now, "failed", "crash_loop", exit_code=code, crashes=decision.crashes,
-                      retry_at=None)  # fmt: skip
             said = f"{what}: crash loop after {len(decision.crashes)} quick exits"
             return self._file(pid, rec, verdict, said)
         if not allowed:
@@ -1273,7 +1203,8 @@ class Supervisor:
         good = [
             p for p in placements
             if isinstance(p, dict) and isinstance(p.get("id"), str)
-            and PLACEMENT_ID.fullmatch(p["id"]) is not None and p.get("active") is False
+            and clonecheck.PLACEMENT_ID.fullmatch(p["id"]) is not None
+            and p.get("active") is False
             and isinstance(p.get("project_id"), str)
             and workspace.TOKEN.fullmatch(p["project_id"]) is not None
         ]  # fmt: skip
@@ -1292,8 +1223,6 @@ class Supervisor:
     # --- persistence -----------------------------------------------------------------------
 
     def load(self) -> None:
-        if not self.cfg.state_dir.is_dir():
-            return
         for pid, data in state.load_state(self.cfg.state_dir, name=ACTUAL_FILE).items():
             if isinstance(data, dict):
                 known = {k: v for k, v in data.items() if k in Record.__dataclass_fields__}
@@ -1310,11 +1239,20 @@ class Supervisor:
             if isinstance(pid, str) and isinstance(leaves, list)
         }  # fmt: skip
 
-    def save(self) -> None:
+    def save(self, if_changed: bool = False) -> None:
+        """Write actual.json and the scratch names. Every save writes, except actual.json at
+        the end of a tick (`if_changed`): it is left alone when the file on disk, read without
+        following a link, already holds exactly the text that would be written, so an idle
+        runner neither writes nor syncs it every tick. A file that is missing, a link, no
+        regular file of this user's alone, or holds anything else is written; whatever was
+        written or replaced there before is judged by its bytes alone. The scratch names are
+        written on every save."""
         with self.records_save_lock:
             with self.lock:
                 data = {pid: asdict(r) for pid, r in self.records.items()}
-            state.save_state(self.cfg.state_dir, data, name=ACTUAL_FILE)
+            text = state.state_text(data)
+            if not (if_changed and state.holds_state_text(self.cfg.state_dir, text, ACTUAL_FILE)):
+                state.save_state(self.cfg.state_dir, data, name=ACTUAL_FILE)
         self._save_scratch_names()
 
     def _save_scratch_names(self) -> None:
@@ -1394,6 +1332,11 @@ class Supervisor:
                 wanted = {p["id"] for p in desired}
                 for name, found in snapshots.items():
                     self._orphans(self.targets[name], found, wanted, now)
+                self.orphans_live = any(
+                    session in self.orphans and not s.dead
+                    for found in snapshots.values()
+                    for session, s in found.items()
+                )
                 for pid in [pid for pid in self.records if pid not in wanted]:
                     if pid not in self.tasks:
                         del self.records[pid]  # closed or gone: nothing left to report
@@ -1415,7 +1358,7 @@ class Supervisor:
         self._advertise(running, now)
         self._clear_scratch(set(labelled), set(snapshots))
         self._measure(desired, now)
-        self.save()
+        self.save(if_changed=True)
 
     # --- the scratch (§15.5) ---------------------------------------------------------------
 
@@ -1633,7 +1576,7 @@ class Supervisor:
         """The closed placement's test cluster password file removed from the holder on
         `target` (its name only, never through a link); False when it could not be, so the
         sweep tries again. The password itself is never logged."""
-        if not workspace.SCRATCH_ID.fullmatch(p["id"]):
+        if not clonecheck.PLACEMENT_ID.fullmatch(p["id"]):
             return True
         root = workspace.agents_root(target.workspaces, target.host)
         leaf = root / scratchop.PG_HOLDER / p["id"]
@@ -1652,7 +1595,7 @@ class Supervisor:
 
     def _measure(self, desired: list[dict[str, Any]], now: float) -> None:
         """The sizes of each placement's clone and scratch on its target, at most every
-        SIZE_EVERY after a success, or SIZE_RETRY after a failure, for `maity runner
+        SIZE_EVERY after a success, or SIZE_RETRY after a failure, for `maity-runner
         status` (§15.5); never sent to the hub. A failed measure does not set sized_at
         and does not clear the last good size. A scratch that is missing is not a failed
         measure, only one that could not be measured is (scratch.Measured)."""
@@ -1732,9 +1675,9 @@ class Supervisor:
         if where not in self.targets:
             record = self.records.setdefault(p["id"], Record(generation=p["generation"], since=now))
             if record.generation != p["generation"]:
-                record.generation, record.restarts, record.crashes = p["generation"], 0, []
-                record.sessions = 0  # the failure report is the new generation's (§15.7)
-                record.finding = None  # a finding belongs to its generation
+                # In full, as in `_step` (tsk-kfya5xadmn3p): nothing of the old generation, a
+                # watch end with its TERM sent included, outlives the `failed` entered here.
+                record.new_generation(p["generation"])
             record.reports_sessions = "fresh_session" in p
             record.enter(now, "failed", "harness_refused", detail="target_unknown")
             return
@@ -1814,18 +1757,7 @@ class Supervisor:
         rec.reports_finding = watch.takes_finding(p)
         rec.reports_health = "health" in p
         if rec.generation != generation:
-            rec.generation, rec.restarts, rec.crashes, rec.retry_at = generation, 0, [], None
-            rec.hung_exits, rec.resume, rec.sessions = [], False, 0
-            rec.forget_activity()
-            rec.state = rec.reason = rec.detail = None
-            rec.waiting = None
-            rec.exit_code = None
-            rec.limits_unknown = 0
-            # The watch counts over again, and nothing it found is the new generation's.
-            rec.watch_restarts, rec.watch_end, rec.watch_verdict = [], None, None
-            rec.watch_looked_at = rec.watch_episode = rec.watch_acted_at = None
-            rec.watch_seen, rec.finding = None, None
-            rec.exit_before = None
+            rec.new_generation(generation)
 
         if p.get("desired") == "stopped":
             rec.watch_verdict = rec.watch_end = None  # a stop wins over a reaction to come
@@ -1906,7 +1838,7 @@ class Supervisor:
             return 0
         if self.cfg.limits.require_local_approval and pid not in approved(self.cfg.state_dir):
             Supervisor._wait_after_exit(rec)
-            rec.enter(now, "pending", "awaiting_operator")  # §7.1: `maity runner approve`
+            rec.enter(now, "pending", "awaiting_operator")  # §7.1: `maity-runner approve`
             return 0
         # A restart at retry_at takes the slot it kept: it never waits for capacity (§15.7).
         own = rec.state == "rate_limited"
@@ -1985,12 +1917,6 @@ class Supervisor:
             if self._watch_ended(rec, now, code, resting):
                 return
             # A restart end whose agent is resting now: handled as any other exit below.
-        # An adopted session's start is unknown: its exit is not counted as a quick one.
-        started = (
-            rec.started_at
-            if rec.started_at is not None
-            else now - self.cfg.limits.restart.quick_exit
-        )
         if code == loop.EXIT_REVOKED:
             rec.enter(now, "failed", "agent_credential_revoked", exit_code=code, retry_at=None)
             return
@@ -2006,11 +1932,8 @@ class Supervisor:
         if code in (loop.EXIT_RATE_LIMITED, loop.EXIT_RATE_LIMITED_AFTER_CLEAN):
             self._limit_exit(rec, code, now, target)
             return
-        rec.limits_unknown = 0
-        decision = restart.on_exit(self.cfg.limits.restart, rec.crashes, started, now, self.rand)
+        decision = self._restart_or_fail(rec, code, now)
         if decision.crash_loop:
-            rec.enter(now, "failed", "crash_loop", exit_code=code, crashes=decision.crashes,
-                      retry_at=None)  # fmt: skip
             said = f"crash loop after {len(decision.crashes)} quick exits"
             if pid is not None:
                 self.note(pid, said)
@@ -2019,6 +1942,20 @@ class Supervisor:
         else:
             rec.enter(now, "exited", exit_code=code, crashes=decision.crashes,
                       retry_at=decision.retry_at)  # fmt: skip
+
+    def _restart_or_fail(self, rec: Record, code: int | None, now: float) -> restart.Decision:
+        """A plain exit under the restart policy (`_exited`, and `_react` for a session the
+        watch found gone): it ends a row of limits, and a crash loop enters `failed`/
+        `crash_loop`. The caller logs it, and enters the exit that is no crash loop."""
+        rec.limits_unknown = 0
+        policy = self.cfg.limits.restart
+        # An adopted session's start is unknown: its exit is not counted as a quick one.
+        started = rec.started_at if rec.started_at is not None else now - policy.quick_exit
+        decision = restart.on_exit(policy, rec.crashes, started, now, self.rand)
+        if decision.crash_loop:
+            rec.enter(now, "failed", "crash_loop", exit_code=code, crashes=decision.crashes,
+                      retry_at=None)  # fmt: skip
+        return decision
 
     def _folder_prompt(self, rec: Record, session: Session, backend: Tmux, now: float) -> None:
         """Codex asks at an interactive start about a folder it is told not to trust (the
@@ -2254,10 +2191,7 @@ class Supervisor:
     def _clear_agent_file(path: Path, target: Target) -> bool:
         """Remove a file the loop leaves on the agents' side; whether it is gone (or was never
         there). A removal there that answers non-zero leaves it, and says so."""
-        if not target.as_user.direct:  # through sudo, or on the ssh host
-            return target.as_user.run(["rm", "-f", "--", str(path)]).returncode == 0
-        path.unlink(missing_ok=True)
-        return True
+        return target.as_user.remove_file(path)
 
     def _limit_exit_code(self, pid: str, target: Target) -> int | None:
         """The harness's exit code from the loop's `limit.json`, nothing but a plain exit code
@@ -2321,7 +2255,11 @@ class Supervisor:
             else:
                 raw = limitread.read(str(path), under=under) or ""
             return json.loads(raw, parse_constant=_refuse_constant)
-        except Exception:  # noqa: BLE001 - whatever the agents' side left there: nothing
+        # Whatever the agents' side left there reads as nothing: a read that failed or did not
+        # end (OSError, Unreachable included), output that is no UTF-8 or no JSON or holds NaN
+        # (ValueError), JSON nested too deep (RecursionError). Any other exception is a bug here
+        # and goes on.
+        except (OSError, subprocess.TimeoutExpired, ValueError, RecursionError):
             return None
 
     # --- starting --------------------------------------------------------------------------
@@ -2359,10 +2297,7 @@ class Supervisor:
         if harness.id == "codex" and not on:
             # The grant parts Codex starts without are left out only for its sandbox to take
             # their place; without it, a grant that asked for them refuses the start.
-            repository = config.normalise_repository(p["workspace"].get("repository") or "")
-            if adapters.codex_left_out(
-                self.cfg.repositories.get(repository, config.RepositoryGrant())
-            ):
+            if adapters.codex_left_out(self._grant(p)):
                 return ("harness_refused", None)
         if on and harness.id == "claude-code":
             # The sandboxed session relies on the runner's hook; settings that switch hooks
@@ -2385,6 +2320,12 @@ class Supervisor:
                 self.log(capabilities.claude_seccomp_line(seccomp))
                 return ("harness_refused", None)
         return None
+
+    def _grant(self, p: dict[str, Any]) -> config.RepositoryGrant:
+        """The operator's grant for the placement's repository, an empty one where it names
+        none."""
+        repository = config.normalise_repository(p["workspace"].get("repository") or "")
+        return self.cfg.repositories.get(repository, config.RepositoryGrant())
 
     def _probe_warning(self, target: Target, view: GateView, name: str) -> None:
         """A sandboxed Claude Code start on Linux whose installed version is not the one
@@ -2483,8 +2424,7 @@ class Supervisor:
             self._probe_warning(target, view, name)
         if harness.id == "codex":  # starts without what it cannot enforce, said at each start
             repository = config.normalise_repository(p["workspace"].get("repository") or "")
-            grant = self.cfg.repositories.get(repository, config.RepositoryGrant())
-            for part in adapters.codex_left_out(grant):
+            for part in adapters.codex_left_out(self._grant(p)):
                 self.log(f"{name}: repositories.{repository}: {part}")
         as_user = target.as_user
         agent = p.get("agent") or {}
@@ -2692,6 +2632,7 @@ class Supervisor:
                 # Any value but null names a skill, a malformed one included (skills.named).
                 rec.skill_missing = skill is None and p.get("keep_the_why") is not None
                 rec.skill_key = skill.parent.name if skill is not None else None
+                rec.skill_known = True
             # Before `_context` removes the old TMPDIR leaf and before the session starts.
             self._stop_codex_daemon(p, harness, target, scratch, view)
             self._stop_former_codex_daemon(p, harness, target, scratch, view)
@@ -2703,6 +2644,13 @@ class Supervisor:
             # A reset (§15.6): the generation's first session is a fresh one, never the last
             # conversation resumed; a later resume in it (after `hung`) continues the new one.
             reset = bool(p.get("fresh_session")) and rec.sessions == 0
+            # The hub's kind for the repository against `[forges]`, at each start: logged only,
+            # `forge_of` alone decides the records and the prompt (card 2b).
+            disagrees = config.forge_disagreement(
+                self.cfg.forges, config.placement_label(p["id"]), p["workspace"]
+            )
+            if disagrees is not None:
+                self.log(disagrees)
             context = self._context(p, harness, place, target, rec.resume and not reset,
                                     view=view, scratch=scratch, skill=skill,
                                     venvs=built)  # fmt: skip
@@ -2879,11 +2827,8 @@ class Supervisor:
         assert self.client is not None  # noqa: S101 - _launch checks it
         target = target or self.targets[self._default_target()]
         as_user = target.as_user
-        if rejoin:  # only a rejoin removes a credential
-            if not as_user.direct:
-                as_user.run(["rm", "-f", "--", str(place.credential)])
-            else:
-                place.credential.unlink(missing_ok=True)
+        if rejoin:  # only a rejoin removes a credential; a failed removal goes on unsaid
+            self._clear_agent_file(place.credential, target)
         try:
             pickup = self.client.call(
                 "POST",
@@ -2904,7 +2849,9 @@ class Supervisor:
         url, code = pickup.get("join_url"), pickup.get("code")
         if not isinstance(url, str) or not isinstance(code, str):
             raise workspace.Refused("join_failed")
-        joined, why = run_join(place, url, code, self.cfg.state_dir, as_user, target.agent_path)
+        joined, why = join.run_join(
+            place, url, code, self.cfg.state_dir, as_user, target.agent_path
+        )
         if not joined:
             # The child's machine line carries the code only (for `forbidden`, the reason in
             # its place), and the exchange answers `not_found` without a why (§15.9).
@@ -2941,7 +2888,6 @@ class Supervisor:
         view = view or GateView.of(target, harness.id)
         assert target.agent_files is not None  # noqa: S101 - connected before a launch
         agent_dir = agent_dir_for(target.as_user, target.agent_files, p["id"])
-        repository = config.normalise_repository(p["workspace"].get("repository") or "")
         found = view.found
         # The password holder first, so every sandbox of this start is denied a path that exists;
         # only here: an ssh host's sessions get no test cluster (adapters.pg_launch).
@@ -2973,7 +2919,7 @@ class Supervisor:
             clone=place.repo,
             folder=place.path if place.folder else None,
             agent_dir=agent_dir,
-            grant=self.cfg.repositories.get(repository, config.RepositoryGrant()),
+            grant=self._grant(p),
             restart=self.cfg.limits.restart,
             sandbox=view.sandbox,
             hosts=tuple(
@@ -2998,6 +2944,7 @@ class Supervisor:
             skill=skill,
             skill_source=self._skill_source(p) if skill is not None else None,
             venvs=venvs,
+            forge=config.forge_of(self.cfg.forges, p["workspace"].get("repository") or ""),
         )
 
     def _skill_source(self, p: dict[str, Any]) -> Path | None:
@@ -3031,13 +2978,27 @@ class Supervisor:
             return None
         if wanted is None:
             return None
+        # The copies a session may be reading by path: never swapped for a fresh fetch under it
+        # (skills.ensure, tsk-xn6m7cx4ft16). Every record's, this placement's earlier one too, as
+        # `gc --skills` keeps them; a record outlives its session, which only keeps more. A
+        # running session whose copy is unknown (adopted, `skill_known` False) may read any:
+        # then None, and no copy is replaced, as `gc` keeps every copy then (the review of
+        # #2669). A `starting` record has no session yet, so it holds nothing. A session ending
+        # in its orphan grace has no record any more: unknown too (tsk-6y750whjf96m).
+        with self.lock:
+            unknown = self.orphans_live or any(
+                r.state in LIVE and r.state != "starting" and not r.skill_known
+                for r in self.records.values()
+            )
+            keys = {r.skill_key for r in self.records.values() if r.skill_key}
+        in_use: set[str] | None = None if unknown else keys
         try:
             if target.as_user.direct and target.as_user.here and not target.host:
-                found = skills.ensure(self.cfg.skills_dir, self.cfg.state_dir, *wanted)
+                found = skills.ensure(self.cfg.skills_dir, self.cfg.state_dir, *wanted, in_use)
             else:
                 home = self._agents_home(target)
                 found = skills.deliver(
-                    target.as_user, home, self.cfg.skills_dir, self.cfg.state_dir, *wanted
+                    target.as_user, home, self.cfg.skills_dir, self.cfg.state_dir, *wanted, in_use
                 )
             # Resolved on this machine, as the workspaces are (`_context`): a link above the
             # skills directory (a linked home) would otherwise give MAITY_KTW_SKILL_DIR and every
@@ -3511,18 +3472,8 @@ class Supervisor:
                              (self.cfg.path, target.agent_files),
                              maity_outside=outside)  # fmt: skip
 
-    @property
-    def as_user(self) -> AsUser:
-        """The local target's: who runs the agents on this machine."""
-        local = self.targets.get("local")
-        return local.as_user if local is not None else RUNNER
-
     def _default_target(self) -> str:
         return next(iter(self.targets), "local")
-
-    def agent_path(self) -> str:
-        """The PATH the agents get: where their sandbox tools must be found."""
-        return capabilities.agent_path(self.cfg, os.environ.get("PATH", ""))
 
     def _wants(self, pid: str, generation: int) -> bool:
         with self.lock:
@@ -3653,13 +3604,12 @@ class Supervisor:
             return
         with self.lock:
             # Commit only if no invalidation arrived while this PATCH was in flight; otherwise a
-            # stale (older) PATCH would write its counts into `advertised_counts`/
-            # `advertised_running`/the capabilities, over the live state. Left uncommitted it stays
-            # dirty (its captured `gen` is older than the reconnect's) and the next tick re-sends.
+            # stale (older) PATCH would write its counts into `advertised_counts`/the
+            # capabilities, over the live state. Left uncommitted it stays dirty (its captured
+            # `gen` is older than the reconnect's) and the next tick re-sends.
             if self.invalidation_gen != gen:
                 return
             self.advertised_counts, self.advertised_at = counts, now
-            self.advertised_running = total
             # Advance the advertised generation only on a live send (`running` is the tick's
             # per-target counts). A forced cached send (`running is None`: `advertise_now`, a
             # reachability change) leaves the generation behind, so a reconnect's invalidation
@@ -3879,95 +3829,6 @@ def _refused(exc: hub.HubError) -> bool:
     return exc.status == 400 and exc.code == "invalid"
 
 
-# In the agents' home: logins and keys a sandboxed command never needs. A list, so not every
-# secret a home can hold; the README says so. The forge login (gh) is not among them:
-# pushing needs it, and the agents share the operator's in the single layout.
-HOME_SECRETS = (
-    ".ssh", ".gnupg", ".codex", ".claude", ".claude.json", ".git-credentials", ".netrc",
-    ".config/maity-runner", ".local/state/maity-runner", ".aws", ".azure", ".config/gcloud",
-    ".kube", ".docker", ".local/share/opencode", ".config/opencode", ".gemini",
-)  # fmt: skip
-# In the agents' home too: where `maity` keeps the state of agents joined by hand outside a
-# clone (maity's state.py), which `maity` alone reads. Hidden from a sandbox outside which
-# `maity` runs (MAITY_OUTSIDE_HARNESSES: Claude Code's). Not from the others: Codex's `maity`
-# runs inside its sandbox and reads the home's own `env-secret` there for `maity resume`
-# (maity's environment.py), and agy keeps the test slots' default under it (tools/run_slot.sh).
-MAITY_HOME_STATE = (".local/state/maity",)
-MAITY_OUTSIDE_HARNESSES = ("claude-code",)
-
-
-def private_paths(
-    state_dir: Path | None, home: Path, clone: Path, others: Sequence[Path] = (),
-    extra: Sequence[Path] = (), here: bool = True, maity_outside: bool = False,
-) -> tuple[Path, ...]:  # fmt: skip
-    """What no sandboxed command may read: the runner's state (on the runner's machine), the
-    secrets in the agents' home, other clones' credentials (`others`) and `extra` (the
-    runner's configuration, the agents' own files). A path that contains the clone is left
-    out: it would hide the clone itself. Paths on an ssh host (`here` false) are never
-    resolved against this machine's file system. With `maity_outside` (a harness whose `maity`
-    runs outside its sandbox), MAITY_HOME_STATE in the agents' home as well."""
-
-    def norm(path: Path) -> Path:
-        return path.resolve() if here else path
-
-    clone = norm(clone)
-    # The home resolved too: with a link in its path, its secrets and the runner's own
-    # configuration (resolved) would no longer be seen as one inside the other
-    # (adapters.outermost).
-    found = [*((norm(state_dir),) if state_dir else ()),
-             *(norm(home) / n for n in HOME_SECRETS),
-             *(norm(home) / n for n in (MAITY_HOME_STATE if maity_outside else ()))]  # fmt: skip
-    found += [*others, *(norm(path) for path in extra)]
-    return tuple(dict.fromkeys(p for p in found if p != clone and p not in clone.parents))
-
-
-# The fail-closed listings below decide with stat, never with pathlib's predicates, which stop
-# raising from Python 3.14 (asuser.present, tsk-0tje3vzzedtx).
-def _is_dir(path: Path) -> bool:
-    return present(path, "-d")
-
-
-def _is_link(path: Path) -> bool:
-    return present(path, "-L")
-
-
-def _is_present(path: Path) -> bool:
-    return present(path, "-e")
-
-
-def other_credentials(workspaces: Path, clone: Path, as_user: AsUser) -> list[Path]:
-    """The credential directories of the other clones under `workspaces` as they stand now,
-    a workspace folder's clone `repo` included
-    (a clone made later is covered from the agent's next start), listed as the agents' user,
-    who owns them and may be the only one able to list them. A start whose other clones
-    cannot be checked completely is refused (`workspace.Refused`): an unreadable directory
-    could hide a credential, and the sandbox would start without its deny. Each is named
-    where it lies, as the agents' side resolves it; one inside the workspaces root is named
-    below `workspaces` as given (resolved here), the form the clone's own path and the
-    root's deny have."""
-    root = workspace.agents_root(workspaces, not as_user.here)
-    refused = workspace.Refused("harness_refused")
-    if as_user.direct:
-        found: list[Path] = []
-        try:
-            for project in root.iterdir() if _is_dir(root) else ():
-                if _is_dir(project) and not _is_link(project):
-                    found += [c / ".git" / "maity" for d in project.iterdir()
-                              for c in (d, d / workspace.REPO)
-                              if _is_dir(c / ".git" / "maity")]  # fmt: skip
-        except OSError as exc:
-            raise refused from exc
-        real_root, real_clone = root, clone.resolve()
-    elif not as_user.exists(root, "-d"):
-        return []  # no clone yet: nothing to hide
-    else:
-        real_root, real_clone = _canonical([root, clone], as_user, refused)
-        found = _listed(real_root, as_user, refused)
-    own = _below_root(real_clone, real_root, root) / ".git" / "maity"
-    named = {_below_root(p, real_root, root) for p in _canonical(found, as_user, refused)}
-    return sorted(named - {own})
-
-
 def scratch_layout(scratch: Path | None) -> str | None:
     """`holder` for a scratch at `<root>/.scratch/<project>/<id>`, `former` for one at
     `<root>/<project>/.scratch/<id>`, None for none or one elsewhere (agy's under `/tmp`)."""
@@ -3975,225 +3836,6 @@ def scratch_layout(scratch: Path | None) -> str | None:
     if scratch is None or holder is None:
         return None
     return "former" if holder == scratch.parent else "holder"
-
-
-def other_scratches(
-    workspaces: Path, own: Path | None, as_user: AsUser, host: str = ""
-) -> list[Path]:
-    """The other placements' scratches under `workspaces`, so the sandbox hides them as it hides
-    the other clones' credentials (tsk-w7qtcbzcshn9, the security review of #2032), in both
-    layouts while the former one lasts (tsk-c7zzd440x8pn):
-    - in the holder `<root>/.scratch/<project>/<placement id>` (workspace.scratch_of), another
-      project's directory is named whole, and in the own project's each other entry; Claude
-      Code's settings also deny the whole holder and open the own scratch again
-      (adapters.claude_settings), which covers a scratch of any project made after the start;
-    - in the former `<root>/<project>/.scratch/<placement id>`, another project's `.scratch` is
-      named whole (tsk-07dwr3t80rg0), and in the own project's each other entry; a start in the
-      holder names every one of them whole, so each stays private until none is left.
-    Named as scratch_of names them: below the root resolved here, as given on an ssh host. A
-    listing that cannot be completed refuses the start (`workspace.Refused`): an unreadable
-    directory could hide one, and the sandbox would start without its deny; so does a holder
-    that is a link or no directory."""
-    root = workspace.agents_root(workspaces, host)
-    refused = workspace.Refused("harness_refused")
-    own_holder = own.parent if own is not None and own.parent.name == workspace.SCRATCH else None
-    own_project = (own.parent if own is not None and own_holder is None
-                   and own.parent.parent.name == workspace.SCRATCH else None)  # fmt: skip
-    new_holder = root / workspace.SCRATCH
-    found: list[Path] = []
-    if as_user.direct:
-        try:
-            if _is_link(new_holder) or (_is_present(new_holder) and not _is_dir(new_holder)):
-                raise refused
-            if _is_dir(new_holder):
-                if not os.access(new_holder, os.R_OK | os.X_OK):
-                    raise refused
-                for project in new_holder.iterdir():
-                    named = new_holder / project.name
-                    if named != own_project or _is_link(project):
-                        if _is_dir(project) and not _is_link(project) and not os.access(
-                                project, os.R_OK | os.X_OK):  # fmt: skip
-                            raise refused
-                        found.append(named)
-                        continue
-                    found += [named / e.name for e in project.iterdir()]
-            for project in root.iterdir() if _is_dir(root) else ():
-                holder = project / workspace.SCRATCH
-                if _is_link(project) or _is_link(holder) or not _is_dir(holder):
-                    continue
-                named = root / project.name / workspace.SCRATCH
-                if named != own_holder:
-                    # Named whole, but only once it can be read and searched, as the delegated
-                    # listing checks (`-r`, `-x`): an unreadable `.scratch` still refuses the start.
-                    # Its kind came from stat above (_is_dir); os.access is no pathlib predicate
-                    # and answers False on any error, so it fails closed on 3.14 too.
-                    if not os.access(holder, os.R_OK | os.X_OK):
-                        raise refused
-                    found.append(named)
-                    continue
-                found += [named / e.name for e in holder.iterdir()]
-        except OSError as exc:
-            raise refused from exc
-    elif as_user.exists(root, "-d"):
-        # The root with a trailing slash, so a root that is a link is listed through it; only the
-        # projects' own `.scratch` (never a clone's content, which may be unreadable) is read.
-        # The separator added only when absent: a root of `/` given as `//` comes back from find
-        # as `//<project>/...`, which is not below `/` for Path and would be lost (A1930).
-        given = str(root) if str(root).endswith("/") else f"{root}/"
-        listed = as_user.run(["sh", "-c", _SCRATCHES, "sh", given])
-        if listed.returncode != 0:  # some `.scratch` could not be read: the list may be short
-            raise refused
-        for entry in listed.stdout.split("\0"):
-            # Told apart by depth below the root and the literal holder name at a fixed place,
-            # never by a name the agents' user could pick: `.scratch/<project>` is a project's
-            # directory in the holder and `.scratch/<project>/<name>` an entry in it;
-            # `<project>/.scratch` is a former holder and `<project>/.scratch/<name>` an entry
-            # in one. A project's name never starts with a dot (workspace.TOKEN), so the two
-            # cannot be confused. Anything else (not below the root, another depth) means the
-            # script and this parser are out of step: refuse, never skip, since a skipped
-            # record shortens the denies.
-            if not entry:  # after the last NUL
-                continue
-            try:
-                parts = Path(entry).relative_to(root).parts
-            except ValueError as exc:
-                raise refused from exc
-            if len(parts) not in (2, 3):
-                raise refused
-            if parts[0] == workspace.SCRATCH:
-                named = new_holder / parts[1]
-                if len(parts) == 2 and named != own_project:
-                    found.append(named)
-                elif len(parts) == 3 and named == own_project:
-                    found.append(named / parts[2])
-                continue
-            if parts[1] != workspace.SCRATCH:
-                raise refused
-            named = root / parts[0] / workspace.SCRATCH
-            if len(parts) == 2 and named != own_holder:
-                found.append(named)
-            elif len(parts) == 3 and named == own_holder:
-                found.append(named / parts[2])
-    return sorted(set(found) - ({own} if own is not None else set()))
-
-
-# Under the root given (with a trailing slash), one NUL after each record:
-# - in the holder `.scratch`, every project's directory and every entry in it (a holder that is
-#   a link or no directory ends with 3, as on the direct side);
-# - every project's former `.scratch` and every entry in it: the projects are the root's own
-#   entries (a project's name never starts with a dot, workspace.TOKEN, so the glob never takes
-#   the holder), a project or a `.scratch` that is a link is skipped, as on the direct side.
-# A root, a project or a directory that cannot be read and searched ends with 3, as a
-# PermissionError does on the direct side: it could hide a scratch (the review of #2032).
-_SCRATCHES = r"""[ -r "$1" ] && [ -x "$1" ] || exit 3
-n=$1.scratch
-if [ -e "$n" ] || [ -L "$n" ]; then
-  [ -d "$n" ] && ! [ -L "$n" ] || exit 3
-  [ -r "$n" ] && [ -x "$n" ] || exit 3
-  for p in "$n"/*; do
-    [ -e "$p" ] || [ -L "$p" ] || continue
-    if [ -d "$p" ] && ! [ -L "$p" ]; then
-      [ -r "$p" ] && [ -x "$p" ] || exit 3
-      find "$p" -maxdepth 1 -print0 || exit 3
-    else
-      printf '%s\0' "$p"
-    fi
-  done
-fi
-for p in "$1"*; do
-  [ -d "$p" ] && ! [ -L "$p" ] || continue
-  [ -r "$p" ] && [ -x "$p" ] || exit 3
-  h=$p/.scratch
-  [ -d "$h" ] && ! [ -L "$h" ] || continue
-  [ -r "$h" ] && [ -x "$h" ] || exit 3
-  find "$h" -maxdepth 1 -print0 || exit 3
-done
-[ -r "$1" ] && [ -x "$1" ] || exit 3"""
-
-
-# For each clone entry given: its two places for a credential, looked at through a link as
-# Path.is_dir does on the direct side, one NUL after each found. A place that cannot be
-# looked at (a directory on its way, where it lies, that cannot be searched) ends the
-# listing with 3, as a PermissionError does there: it could hide one. Only `test` and
-# `readlink -n` (no `realpath -m`, which not every system has; `-n` keeps a name's own
-# last line break on every system). Links the system does not resolve are followed here
-# one by one; what cannot be checked completely (a loop, a chain too long to follow, a
-# place that cannot be searched) ends the listing with 3: the start is refused.
-_SLOTS = r"""blocked() (
-  q=$1 n=${3:-0}
-  if [ -e "$q" ]; then
-    if [ "$2" = self ] && [ -d "$q" ] && ! [ -x "$q" ]; then exit 0; fi
-    exit 1
-  fi
-  p=${q%/*}
-  [ -n "$p" ] || p=/
-  if [ "$p" != "$q" ] && blocked "$p" self "$n"; then exit 0; fi
-  [ -L "$q" ] || exit 1
-  [ "$n" -lt 40 ] || exit 0
-  t=$(readlink -n -- "$q" && printf x) || exit 0
-  t=${t%x}
-  case $t in /*) ;; *) t=${p%/}/$t ;; esac
-  blocked "$t" "$2" $((n + 1))
-)
-for d; do
-  for c in "$d" "$d/repo"; do
-    for q in "$c" "$c/.git"; do
-      if blocked "$q" self; then exit 3; fi
-    done
-    if blocked "$c/.git/maity" parent; then exit 3; fi
-    if [ -d "$c/.git/maity" ]; then printf '%s\0' "$c/.git/maity"; fi
-  done
-done"""
-
-
-def _listed(root: Path, as_user: AsUser, refused: workspace.Refused) -> list[Path]:
-    """The credential directories under the real directory `root`, listed as the agents'
-    user on their side, as the direct side lists them: every clone's two places for one
-    (`<clone>/.git/maity`, `<clone>/repo/.git/maity`) under every project that is not a
-    link, looked at through a link."""
-    entries = as_user.run(["find", str(root), "-mindepth", "2", "-maxdepth", "2", "-print0"])
-    if entries.returncode != 0:  # some directory could not be read: the list may be short
-        raise refused
-    clones = [d for d in entries.stdout.split("\0") if d]
-    if not clones:
-        return []
-    checked = as_user.run(["sh", "-c", _SLOTS, "sh", *clones])
-    if checked.returncode != 0:
-        raise refused
-    return [Path(p) for p in checked.stdout.split("\0") if p]
-
-
-def _below_root(path: Path, real_root: Path, root: Path) -> Path:
-    """`path`, resolved on the agents' side, named below `root` when it lies in `real_root`
-    (what `root` resolves to there); a path outside it stays as it was resolved."""
-    try:
-        return root / path.relative_to(real_root)
-    except ValueError:
-        return path
-
-
-def _canonical(paths: list[Path], as_user: AsUser, refused: workspace.Refused) -> list[Path]:
-    """`paths` as the agents' side resolves them, so that a path's place in the listing is
-    its place on disk (adapters.outermost compares them as written). Resolved where the
-    agents run, as their user; any path that cannot be resolved fails closed."""
-    if not paths:
-        return []
-    if as_user.direct:
-        try:
-            return [path.resolve(strict=True) for path in paths]
-        except OSError as exc:
-            raise refused from exc
-    done = as_user.run(["sh", "-c", REALPATHS, "sh", *(str(path) for path in paths)])
-    resolved = [Path(p) for p in done.stdout.split("\0")[:-1]]
-    if done.returncode != 0 or len(resolved) != len(paths):
-        raise refused
-    return resolved
-
-
-def agents_user(cfg: config.Config) -> AsUser:
-    """Who runs the agents' commands on this machine: their user in the agent_user layout."""
-    local = cfg.local
-    return AsUser(local.agent_user if local and local.layout == "agent_user" else None)
 
 
 def local_backend(cfg: config.Config) -> Tmux:
@@ -4204,8 +3846,8 @@ def local_backend(cfg: config.Config) -> Tmux:
 
 
 def approved(state_dir: Path) -> dict[str, Any]:
-    """Placements the operator approved on this host (`maity runner approve`)."""
-    return state.load_state(state_dir, name=APPROVED_FILE) if state_dir.is_dir() else {}
+    """Placements the operator approved on this host (`maity-runner approve`)."""
+    return state.load_state(state_dir, name=APPROVED_FILE)
 
 
 def build(cfg: config.Config, client: hub.Client | None, log: Log,

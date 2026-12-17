@@ -687,3 +687,24 @@ def test_a_forget_on_a_plain_begin_raises_and_forgets_nothing(
         else:
             wakeups.forget_token_everywhere(conn, SimpleNamespace(app_id="app-1"), 7)  # type: ignore[arg-type]
     assert forgotten == []
+
+
+def test_a_lost_listener_connection_logs_its_cause(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A background loop: the broad catch stays, and the warning carries the cause
+    (tsk-mpqqc07cww6v, item 6)."""
+    listener = object.__new__(wakeups.Listener)
+    listener._stop = threading.Event()
+    listener.listening = threading.Event()
+
+    def listen(catch_up: bool) -> None:
+        listener._stop.set()  # one pass of the loop, then it ends
+        raise RuntimeError("the connection went away")
+
+    monkeypatch.setattr(listener, "_listen", listen)
+    monkeypatch.setattr(wakeups, "forget_all", lambda: None)
+    with caplog.at_level("WARNING", logger=wakeups.log.name):
+        listener._run()
+    [warned] = [r for r in caplog.records if "has no connection" in r.getMessage()]
+    assert warned.exc_info is not None

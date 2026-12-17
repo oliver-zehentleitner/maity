@@ -805,7 +805,15 @@ in the listing's order and in growing chunks, until the page is full (`items._pa
 next entry). The events of a personal request never make an item (`_classify`: it is one
 item, from its record), so they are left out in SQL instead of being read and dropped one
 by one; `open_requests` skips personal requests the same way, and the open personal
-requests are counted per project in SQL. A request lists one item, its latest addressed
+requests are counted per project in SQL. Since tsk-m49x61yesmb6 the count of the open requests
+reads those of all the human's projects in one statement for every `chunks.CHUNK` projects
+(`inbox.open_requests_of`, which `GET /me` and `/bootstrap` use too) and decides each for its
+membership by `inbox.addressed_to`, on the stored row as a plain membership, never a bridge's
+view of it: still the rule `GET …/requests?to=me` lists by. The membership rows are read in
+that same statement, joined to the requests, never taken from the caller's earlier read: under
+READ COMMITTED a demotion that commits after `/me` listed the projects would otherwise count
+the admins' requests, even one filed after it, against the old trust (security review of
+#2745); a membership no longer active then counts 0. One statement per chunk either way. A request lists one item, its latest addressed
 event (`ADDRESSED`); `_items_of` replaces the earlier one only among the rows it is given,
 so the paged read takes only each request's newest such event in SQL, and a forward never
 brings back the item it replaced on a later page. Measured on SQLite with 1,000 and 2,000 hub
@@ -1320,9 +1328,10 @@ newest record is open; it does not grow with the number of items.
 Until 2026-10-30 an owner under `inbox` got one request per episode, filed when it
 started; a mode that left `inbox` mid-episode kept it open beside the bell item, so every
 digest hour withdrew those still open for an owner not under `inbox`. Since the digest
-request (tsk-9cft0j3wz3tz) an episode files no request in any mode, and the hour withdraws
-the per-episode requests still open for every owner (`withdraw_episode_requests`, §5.3 "at
-the first digest hour"); the episode itself goes on.
+request (tsk-9cft0j3wz3tz) an episode files no request in any mode, and the hour withdrew
+the per-episode requests still open for every owner (`withdraw_episode_requests`); the
+episode itself goes on. Since revision 20261215095643 the hour no longer looks: that
+revision withdrew the last ones and dropped the column that named them (8677c895 below).
 
 **Reason:** `account_record` is append-only; read marks are its only change after the
 write. Deriving the open state and the count on read keeps that, lists the item exactly
@@ -1334,6 +1343,48 @@ state of its own to lose.
   that would be rewritten after it was written.
 - Keep "is an item open" in the worker's memory: lost at a restart, and the bell would
   need the worker to answer.
+
+## The last per-episode requests are withdrawn by an SQL-only migration, and the hourly pass stops looking for them
+
+**Id:** 8677c895-f90d-464f-8399-f3f49f731f20
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-mpqqc07cww6v (from the clean-up audit tsk-hgnbapyw7hnh), item 1; the project lead's choice between the three options in the card's notes, 2026-12-15; migration `20261215095643_nl_request_id`
+**See:** notifications.md#the-agents_not_listening-record-is-written-only-when-it-flips-the-bell-reads-whether-it-is-open-and-its-count-live — 5e46712b-271b-4b43-ba30-8017f745184e — as of 2026-12-15
+
+Two compatibility paths carried the requests from before the owner's digest: every hourly
+pass joined every owner's sessions for an open per-episode request
+(`agent_session_project.not_listening_request_id`) and withdrew it, the end of an episode
+withdrew its own, and a digest request filed before its lines were stored counted as
+changed. Nothing had written that column since the digest, but a running hub could still
+hold such rows, so they could not simply be dropped. Revision 20261215095643 withdraws
+them once, in SQL (status, `withdrawn_at`, the reason the pass gave, the addressee's
+`personal_request_withdrawn` record), touching only rows still open and, for the notices,
+still named by a session, so a second run changes nothing; then it drops the column, and
+the code paths and their tests go. Its downgrade re-adds the column empty and reopens
+nothing. A digest without lines is selected by the digest's whole identity (class `info`,
+no proposal, no asker, besides hub, no project, no organisation, no report), not by the
+shape alone, which an owner's open chat-access consent shares; the hourly pass finds the
+digest by the same identity, its lines included (284b887f).
+
+What the migration does not do is what the app did around it: no `request_withdrawn` event
+for such a notice and no bell ring, and a pre-lines digest is not re-filed in the same step,
+so until the next hourly pass files a new one (while an instance is away) the owner can be
+without a digest request for up to an hour.
+
+**Reason:** no migration in this project writes events or imports app logic, and the
+leftovers did not justify the first one; the event and the hour without a digest were
+accepted as the only visible effect.
+
+**Rejected alternatives:**
+- The migration calls the app's `withdraw_hub_notice` and `close_request`: the same events
+  as before, but a migration tied to app code that later changes, which could break a fresh
+  install that replays it.
+- Two releases, the withdraw kept until no row names a request and the drop in a follow-up:
+  a release of carrying the join for leftovers.
+- Drop the paths without a migration step: an open notice that a session still named would
+  have stayed open for good.
 
 ## The digest request is found by its shape, rewritten in place, and `seen` is compared by time
 
@@ -1406,7 +1457,13 @@ is silenced when its `last_seen_at` equals the row's, or, listed as an episode, 
 and no report). Since 2026-11-04 the instance admin's request about a new abuse report
 (reports.md 2011e591) has that shape too, apart from its `report_id`. Without that filter the
 hourly pass and a change of mode took it for a stale digest and withdrew it while the report
-was still open. The review of #1371 found this, and a test reproduced it.
+was still open. The review of #1371 found this, and a test reproduced it. The owner's
+chat-access consent (`chat_request`, §9.6) has the shape as well, apart from its class
+(`consent`) and its proposal, so since tsk-mpqqc07cww6v the digest is found by its whole
+identity as `file_hub_digest` writes it (`not_listening_digest._digest_identity`): class
+`info`, no proposal, no asker (`asked_by`, `asked_by_human`) and its stored lines, besides
+hub, no project, no organisation and no report. The migration that withdrew the digests
+without lines (8677c895) selects by the same identity, lines aside.
 Stalled holders are read from the claims of open cards (`claim_holder`, `claim_instance`;
 a `done` or `cancelled` card keeps both), the credential of that instance and its latest
 session by `started_at`; claims without an instance (a bridge's) and instances under a pause
@@ -2028,7 +2085,7 @@ as `_request_concerns` and `_items_of` drop them anyway; the asker's own outcome
 (review A3078). `may_concern_member` keeps its wider test, which `listing.quietly_moved` shares.
 Both regressions count the statements of an unread page for 40 against 240 closed requests,
 above a whole chunk (`CHUNK`). The full listing applies `settled` in Python, the read call too,
-and the counts are not touched: `inbox` counts open requests (`open_requests`, `_open_personal`).
+and the counts are not touched: `inbox` counts open requests (`open_requests_of`, `_open_personal`).
 
 **Reason:** a request closes along many paths: the answer and withdraw routes, and some thirty
 places that call `close_request` or `withdraw_hub_notice` (a takeover, a removed proposer, a member

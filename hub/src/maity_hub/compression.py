@@ -21,6 +21,7 @@ from starlette.middleware.gzip import GZipMiddleware
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from maity_hub import API_VERSION
+from maity_hub.asset_dirs import ASSET_DIRS
 
 MINIMUM_SIZE = 1024
 LEVEL = 6
@@ -32,9 +33,10 @@ UNCOMPRESSED = (
     f"/api/{API_VERSION}/join/",
     f"/api/{API_VERSION}/invitations/",
 )
-# The dashboard's own files (`shell.ASSET_DIRS`): `shell.AssetFiles` gzips them itself, so each
-# encoding carries its own strong ETag and a `304` its `Vary` (hub/context/serving.md c6768529).
-OWN_ENCODING = ("/assets/brand/", "/assets/css/", "/assets/js/", "/assets/vendor/")
+# The dashboard's own files (`asset_dirs.ASSET_DIRS`): `shell.AssetFiles` gzips them itself, so
+# each encoding carries its own strong ETag and a `304` its `Vary` (hub/context/serving.md
+# c6768529).
+OWN_ENCODING = tuple(f"/assets/{name}/" for name in sorted(ASSET_DIRS))
 # Named here rather than taken from Starlette's default, which older releases kept shorter.
 ALREADY_COMPRESSED = (
     "application/gzip",

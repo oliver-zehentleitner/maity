@@ -14,22 +14,17 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import Connection, select
 
 from maity_hub import (
-    access,
     avatars,
     bridges,
-    briefing_layers,
     clock,
     instances,
-    ktw_skill,
     memory,
-    mentions,
     namespace,
     onboarding,
     preferences,
-    restricted,
     rules,
-    setup_cards,
     subagents,
+    told,
 )
 from maity_hub import tables as t
 from maity_hub.access import Membership, member_row, membership
@@ -37,8 +32,7 @@ from maity_hub.auth.caller import Caller
 from maity_hub.deps import AnyCaller, engine_of, settings_of
 from maity_hub.errors import ApiError, forbidden, humans_only, invalid, not_found
 from maity_hub.namespace import ProjectRoute
-from maity_hub.routes.projects import arbiter_text
-from maity_hub.views import isolated, paused
+from maity_hub.views import paused
 
 router = APIRouter(route_class=ProjectRoute)
 
@@ -72,22 +66,22 @@ def _preferences(block: dict[str, Any], caller: Caller) -> dict[str, Any]:
 
 
 def _memory(
-    conn: Connection, told: Membership, agent_id: str, reader: Membership, owns: bool
+    conn: Connection, viewed: Membership, agent_id: str, reader: Membership, owns: bool
 ) -> dict[str, Any]:
     """The compact view, each store only for a caller who reads it (§19.1, §19.2)."""
-    block = memory.compact_block(conn, told, agent_id)
+    block = memory.compact_block(conn, viewed, agent_id)
     soul = block["soul"]
     if not owns:
         block["soul"] = {key: soul[key] for key in SOUL_OUTLINE}
     readers = {
-        "team": memory.reads_team(conn, reader, told.row),
-        "role": memory.reads_role(reader, told.role),
+        "team": memory.reads_team(conn, reader, viewed.row),
+        "role": memory.reads_role(reader, viewed.role),
         "community": reader.may("project:read"),
     }
     for store, reads in readers.items():
         if not reads:
             block[store] = {
-                **({"role": told.role} if store == "role" else {}),
+                **({"role": viewed.role} if store == "role" else {}),
                 "total": block[store]["total"],
             }
     return block
@@ -95,10 +89,7 @@ def _memory(
 
 def _me(conn: Connection, agent: Any, owner: Any, credential: Any) -> dict[str, Any]:
     me = {
-        "member_id": agent.id,
-        "handle": agent.handle,
-        "name": mentions.global_name(owner.handle, agent.handle),  # §6.3
-        "display_name": agent.display_name,
+        **told.me_block(agent, owner),  # §6.3
         "avatar_url": avatars.urls(conn, [agent.id])[agent.id],
         "owner": {"id": owner.id, "handle": owner.handle},
     }
@@ -154,7 +145,7 @@ def _view(
     credential: Any,
     settings: Any,
 ) -> dict[str, Any]:
-    told = Membership(project, target, "agent")
+    viewed = Membership(project, target, "agent")
     agent = conn.execute(
         select(t.agent_profile).where(t.agent_profile.c.id == target.agent_id)
     ).one()
@@ -165,35 +156,14 @@ def _view(
         "me": _me(conn, agent, owner, credential),
     }
     if target.isolated_since is not None:  # the small packet it would get (§6.2)
-        return {
-            **head,
-            "membership": {
-                "trust": told.trust,
-                "role": told.role,
-                "isolated": isolated(target),
-            },
-            "project": {
-                "id": project.id,
-                "full_name": namespace.full_name(conn, project),
-                "slug": project.slug,
-                "name": project.name,
-                "state": project.state,
-            },
-        }
-    texts, given = preferences.texts(conn, told)
-    bridging = bool(bridges.views(conn, [told.id])[told.id]["bridging_for"])
+        return {**head, **told.isolated_packet(viewed, namespace.full_name(conn, project))}
+    texts, given = preferences.texts(conn, viewed)
+    bridging_for = bridges.views(conn, [viewed.id])[viewed.id]["bridging_for"]
     # The resume's own assembly (§6.28), so the two cannot drift; the packet's shape of before
-    # the layers until the transition is decided (req-yg92aqzf1knw).
-    built = briefing_layers.assemble(
-        conn,
-        project,
-        target,
-        bridging=bridging,
-        restricted=told.id in restricted.resolve(conn, project),
-    )
-    # The target's own rule: an agent from outside gets the project's briefing in no packet,
-    # so the view shows its owner none either (§19.3.1: no right of its own).
-    legacy = briefing_layers.legacy(conn, built, outside=access.reads_from_outside(told))
+    # the layers until the transition is decided (req-yg92aqzf1knw). The target's own rule: an
+    # agent from outside gets the project's briefing in no packet, so the view shows its owner
+    # none either (§19.3.1: no right of its own).
+    built, legacy = told.guide_block(conn, project, viewed, bridging=bool(bridging_for))
     outside = {
         **legacy["briefing"],
         "discuss_first": built.discuss_first,
@@ -205,39 +175,34 @@ def _view(
     }
     if reader is None:  # what §6.2 lets an owner outside read of the agent
         return {**head, "membership": outside}
-    supervised = _supervised(conn, told.id, credential)
-    waiting = setup_cards.waiting(conn, project.id)
+    supervised = _supervised(conn, viewed.id, credential)
+    setup = told.setup_block(conn, project)
     check_in = onboarding.hint(conn, project, target, supervised=supervised)
-    loading = ktw_skill.loading_block(project, settings, credential)
+    keep_the_why = told.keep_the_why_block(project, settings, credential)
     return {
         **head,
         **({"onboarding": check_in} if check_in else {}),
         "membership": {
-            "trust": told.trust,
-            "role": told.role,
+            "trust": viewed.trust,
+            "role": viewed.role,
             "guide": legacy["guide"],
             "isolated": None,
             **outside,
         },
         "rules": {
             "version": project.rules_version,
-            "markdown": rules.generate(
-                project,
-                told.trust,
-                told.role,
-                arbiter_text(conn, project),
-                supervised=supervised,
-                bridging=bridging,
-                base=told.role_base,
+            "markdown": rules.for_member(
+                conn, project, viewed, supervised=supervised, bridging_for=bridging_for
             ),
         },
         "preferences": _preferences(texts, caller),
-        **({"setup": waiting} if waiting else {}),
+        **setup,
+        # The view's own key order, the instruction last (hub/context/memory.md 045c1c5f).
         "keep_the_why": {
-            **{key: loading[key] for key in (*KEEP_THE_WHY, *COMMITMENT) if key in loading},
-            "instruction": rules.KEEP_THE_WHY if project.keep_the_why else None,
+            **{k: keep_the_why[k] for k in (*KEEP_THE_WHY, *COMMITMENT) if k in keep_the_why},
+            "instruction": keep_the_why["instruction"],
         },
-        "memory": _memory(conn, told, agent.id, reader, owns),
+        "memory": _memory(conn, viewed, agent.id, reader, owns),
     }
 
 

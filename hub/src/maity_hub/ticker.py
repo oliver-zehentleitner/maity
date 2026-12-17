@@ -16,13 +16,13 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any
 
-from sqlalchemy import Connection, insert, select, update
+from sqlalchemy import Connection, insert, or_, select, update
 
 from maity_hub import cards, clock, events
 from maity_hub import tables as t
 from maity_hub.scopes import OUTSIDE, tokens_of
 from maity_hub.ticker_read import RequestReader, reason_of
-from maity_hub.views import event_views
+from maity_hub.views import event_views, member_id
 
 log = logging.getLogger(__name__)
 
@@ -96,7 +96,7 @@ def members(conn: Connection, project_id: str) -> list[Member]:
     return [
         Member(
             r.id,
-            r.agent_id or r.human_id,
+            member_id(r),
             r.trust,
             r.role,
             r.role_base,
@@ -293,7 +293,6 @@ def write(
     readers: Sequence[str] = (),
     broadcast: bool = True,
     facts: dict[str, Any] | None = None,
-    held: Sequence[str] = (),
     people: Sequence[Member] | None = None,
 ) -> int | None:
     """Emit one item; `None` when its dedupe key is taken (the first item stands, §17.7).
@@ -301,9 +300,10 @@ def write(
     `broadcast` puts `all` in the audience (every type but a decision, §17.12);
     `readers` are further members who may read it without a reason (a decision's
     request readers). Only members with a waking reason get a `member:` token beside
-    `all`; the actor is never woken by its own item. `held` stays `[]`: no item holds an
-    agent any more (§17.6); items written while manual posts still held keep their
-    `held:<id>` tokens, which keep `all` from reaching those agents. `people` is the project's
+    `all`; the actor is never woken by its own item. The payload's `held` is always `[]`
+    and no `held:` token is written: no item holds an agent any more (§17.6); items written
+    while manual posts still held keep their `held:<id>` tokens, which keep `all` from
+    reaching those agents. `people` is the project's
     active members as the caller has just read them; without it they are read here, and only
     when the audience names anyone."""
     events.lock_project(conn, project_id)
@@ -332,7 +332,6 @@ def write(
     for principal in readers:
         if f"member:{principal}" not in tokens:
             tokens.append(f"member:{principal}")
-    tokens.extend(f"held:{principal}" for principal in held)
     base: dict[str, Any] = {
         "merge": None,
         "request": None,
@@ -346,7 +345,7 @@ def write(
         "tasks": [],
     }
     payload = {
-        "held": list(held),
+        "held": [],
         "type": kind,
         "text": cut(text),
         "url": url,
@@ -390,7 +389,7 @@ def _principal_of(conn: Connection, membership_id: int | None) -> str | None:
             t.membership.c.id == membership_id
         )
     ).first()
-    return (row.agent_id or row.human_id) if row else None
+    return member_id(row) if row else None
 
 
 def decision_text(card: Any, request_id: str) -> str:
@@ -848,13 +847,8 @@ def missed_merge_too_old(merged_at: str, at: datetime) -> bool:
     """Whether a forge `merged_at` (RFC 3339, such as `2099-01-01T10:00:00Z`) is more
     than `MISSED_MERGE_MAX` before `at`. Exactly one hour before `at` is not too old.
     A value that is not a timestamp is not too old: the scan's other checks decide it."""
-    if not isinstance(merged_at, str):
-        return False
-    try:
-        moment = datetime.fromisoformat(merged_at.replace("Z", "+00:00"))
-    except ValueError:
-        return False
-    return moment < at - MISSED_MERGE_MAX
+    moment = clock.parse_rfc3339_or_none(merged_at)
+    return moment is not None and moment < at - MISSED_MERGE_MAX
 
 
 def switched_on(conn: Connection, project_id: str) -> None:
@@ -979,11 +973,24 @@ def implementers(mapping: dict[str, list[str]], section: str) -> list[str]:
 def linked_cards(conn: Connection, project_id: str, number: int, head: str | None) -> list[Any]:
     """§17.3: cards whose latest report names the pull request, cards whose latest
     checkpoint names its head branch, and release cards that list it typed; at most 20,
-    oldest first."""
+    oldest first. The read is narrowed in SQL to the cards that may match (a release card
+    whatever its list, compared here) and to the columns the merge item reads."""
+    c = t.card.c
+    maybe = [cards.may_name_pr(number), c.release_data.is_not(None)]
+    if head is not None:
+        maybe.append(c.checkpoint["branch"].as_string() == head)
     rows = conn.execute(
-        select(t.card)
-        .where(t.card.c.project_id == project_id)
-        .order_by(t.card.c.created_at, t.card.c.id)
+        select(
+            c.id,
+            c.claim_holder,
+            c.claim_instance,
+            c.assigned_to,
+            c.report,
+            c.checkpoint,
+            c.release_data,
+        )
+        .where(c.project_id == project_id, or_(*maybe))
+        .order_by(c.created_at, c.id)
     ).all()
     found = []
     for card in rows:
@@ -1015,6 +1022,9 @@ class Merge:
     contract: dict[str, set[str] | None] = field(default_factory=dict)
     # Whether the read found the repository public, whichever source read it (§11.4).
     public: bool = False
+    # How the text names it: `#<n>` a pull request, `!<n>` a GitLab merge request, since
+    # `#<n>` is an issue there (§17.4.1). The dedupe key and the subject keep the number.
+    sign: str = "#"
 
 
 def write_merge(
@@ -1087,7 +1097,7 @@ def write_merge(
     touches = ", ".join(areas) or "no area"
     title = _forge_quoted(merge.title)
     by = f" by {merge.author}" if merge.author else ""
-    text = f"#{merge.number} {title}{by} — merged into {merge.base}; touches {touches}"
+    text = f"{merge.sign}{merge.number} {title}{by} — merged into {merge.base}; touches {touches}"
     for f in touched:
         secs = merge.contract[f]
         text += (
@@ -1132,7 +1142,10 @@ def write_merge(
 
 
 URL_MAX = 2048
-_HTTPS = re.compile(r"https://\S+", re.IGNORECASE)  # fullmatch; the scheme in any case
+# fullmatch; the scheme in any case of ASCII letters only, spelled out: IGNORECASE folds U+017F
+# LATIN SMALL LETTER LONG S onto `s` (`http\u017f://` would pass for `https://`), and
+# `re.ASCII` would also narrow `\S`, so a URL with a Unicode space (U+00A0) would pass whole.
+_HTTPS = re.compile(r"[Hh][Tt][Tt][Pp][Ss]://\S+")
 
 
 def https_url(value: Any) -> bool:

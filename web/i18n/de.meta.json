@@ -5115,6 +5115,10 @@
     "en": "dba6103fe1872d61",
     "text": "dc87747d264f66f7"
   },
+  "error.provider_unavailable": {
+    "en": "90a6591f0e966673",
+    "text": "f36411b07741cdcd"
+  },
   "error.rate_limited": {
     "en": "eb225fd04f71a530",
     "text": "a3fea6582157a34d"
@@ -5426,6 +5430,170 @@
   "forge.failed": {
     "en": "30065ce0c5d151d1",
     "text": "fe325668cf0d5159"
+  },
+  "forge.gitlab.checked_for": {
+    "en": "5ccb97c316004f75",
+    "text": "3de0900dd33a042e"
+  },
+  "forge.gitlab.expires": {
+    "en": "65f1a099301335af",
+    "text": "772871a328bd6da1"
+  },
+  "forge.gitlab.expires_soon": {
+    "en": "fb40f81642604145",
+    "text": "88b056f2916f4b51"
+  },
+  "forge.gitlab.expiry_passed": {
+    "en": "b1de2231a1042114",
+    "text": "03d4660781c7e14b"
+  },
+  "forge.gitlab.forge_not_gitlab": {
+    "en": "8126dfabcdaff115",
+    "text": "7612c566b65b2112"
+  },
+  "forge.gitlab.hint": {
+    "en": "f698688ee87068a9",
+    "text": "cbf2237923bcc9c8"
+  },
+  "forge.gitlab.host_not_listed": {
+    "en": "a27568c0e50fabdc",
+    "text": "f4c419e3517bf40e"
+  },
+  "forge.gitlab.intro": {
+    "en": "7283a9e77c25ae19",
+    "text": "7779b9330cdd737b"
+  },
+  "forge.gitlab.label": {
+    "en": "da1cec3937e9c028",
+    "text": "ea134a9ab88b0a2a"
+  },
+  "forge.gitlab.last.none": {
+    "en": "c1c9acf7f861c9dc",
+    "text": "8f7356d8a1f2069f"
+  },
+  "forge.gitlab.last.ok": {
+    "en": "245aaf6d756914e8",
+    "text": "865c549369fae80e"
+  },
+  "forge.gitlab.last.rejected": {
+    "en": "1f30d3d68ecf886d",
+    "text": "d5fc8b4d7e084883"
+  },
+  "forge.gitlab.last_result": {
+    "en": "63551d1519482bd0",
+    "text": "fa77fca0c4df2633"
+  },
+  "forge.gitlab.malformed": {
+    "en": "1dd2fed9606260d3",
+    "text": "3f65babe9208c1a8"
+  },
+  "forge.gitlab.no_expiry": {
+    "en": "371a1f097d97fc7e",
+    "text": "f9433ac0f595d6a4"
+  },
+  "forge.gitlab.none": {
+    "en": "cfceeaf08f04ba39",
+    "text": "1d93889861aad305"
+  },
+  "forge.gitlab.not_a_project_token": {
+    "en": "38968fa2d8a61334",
+    "text": "7efb31b74d920944"
+  },
+  "forge.gitlab.org_owner_only": {
+    "en": "91844e8eafc32f7c",
+    "text": "e8c81c397226ea40"
+  },
+  "forge.gitlab.owner_only": {
+    "en": "789e7e927c024c3c",
+    "text": "a4bb85def5b76e55"
+  },
+  "forge.gitlab.project_tokens_only": {
+    "en": "32ac558abdc3c314",
+    "text": "aaccb5656655657f"
+  },
+  "forge.gitlab.reads": {
+    "en": "8b660073ef15af8f",
+    "text": "4454704765381be5"
+  },
+  "forge.gitlab.rejected": {
+    "en": "1c5193dd9c28660b",
+    "text": "c6f8d4955fa3a8e6"
+  },
+  "forge.gitlab.replace": {
+    "en": "d84423ff2c5082c2",
+    "text": "f86d5402a09169cb"
+  },
+  "forge.gitlab.repository_changed": {
+    "en": "31959e028ef8975e",
+    "text": "48717d2bf3d4eb4e"
+  },
+  "forge.gitlab.repository_gone": {
+    "en": "976e16e5ba53cbd8",
+    "text": "a5bb8a8333311544"
+  },
+  "forge.gitlab.repository_moved": {
+    "en": "6f3b82598ef76ac0",
+    "text": "da3539f9e9202cf0"
+  },
+  "forge.gitlab.role.guest": {
+    "en": "b3a866eab668e923",
+    "text": "b3a866eab668e923"
+  },
+  "forge.gitlab.role.minimal_access": {
+    "en": "c5b36d0619dd3360",
+    "text": "c5b36d0619dd3360"
+  },
+  "forge.gitlab.role.no_access": {
+    "en": "09b2975e2bb4547f",
+    "text": "09b2975e2bb4547f"
+  },
+  "forge.gitlab.role.planner": {
+    "en": "4dfcffd3b2cd868e",
+    "text": "4dfcffd3b2cd868e"
+  },
+  "forge.gitlab.role.unknown": {
+    "en": "7d9753c4de05cc46",
+    "text": "402fb0031a6994dc"
+  },
+  "forge.gitlab.role_low": {
+    "en": "da23b16685aa3aff",
+    "text": "0992947b3140f7fb"
+  },
+  "forge.gitlab.scopes": {
+    "en": "ee2a4869e206d5bc",
+    "text": "ee2a4869e206d5bc"
+  },
+  "forge.gitlab.set": {
+    "en": "4bf10608ddec6df2",
+    "text": "cbd6844ca00690d6"
+  },
+  "forge.gitlab.state": {
+    "en": "46a257ec631202f1",
+    "text": "46a257ec631202f1"
+  },
+  "forge.gitlab.title": {
+    "en": "133909585bb3ce7e",
+    "text": "2c079ba5d1f20afa"
+  },
+  "forge.gitlab.too_broad": {
+    "en": "1f23f1e0067df4cb",
+    "text": "d1d4202310087460"
+  },
+  "forge.gitlab.unavailable": {
+    "en": "40dbcbc90f1c1337",
+    "text": "2dcc994302bca938"
+  },
+  "forge.gitlab.unread": {
+    "en": "5fc99d25638f3e78",
+    "text": "b77642aa6feb1826"
+  },
+  "forge.gitlab.via.none": {
+    "en": "f91ecc86167fb072",
+    "text": "840544a26a77bec2"
+  },
+  "forge.gitlab.what": {
+    "en": "f22dcc7698a0b96d",
+    "text": "523337c98b947108"
   },
   "forge.intro": {
     "en": "4597536f99595f6b",
@@ -9707,6 +9875,10 @@
     "en": "8cde4f8b35fbec1c",
     "text": "4602ff50f9787282"
   },
+  "lead.read_failed": {
+    "en": "9d7ff85afd46944e",
+    "text": "3e2b64c27993ab95"
+  },
   "lead.talk_to": {
     "en": "fae784ecfe2187c1",
     "text": "6d7a230ff8915bea"
@@ -9879,10 +10051,6 @@
     "en": "54d8bf5b5906a888",
     "text": "7aa3cd040e9eb79c"
   },
-  "limits.locked": {
-    "en": "a87b5c526b3cfb3c",
-    "text": "335d75a9cf7d95fd"
-  },
   "limits.lowering": {
     "en": "214262917479dff7",
     "text": "a9665e322551f2a7"
@@ -9902,10 +10070,6 @@
   "limits.mode.unlimited": {
     "en": "69d9f48accd7fbb3",
     "text": "687ded507c6e67e8"
-  },
-  "limits.not_saved": {
-    "en": "831641bc8e3a7e90",
-    "text": "d872461cca3d4f4e"
   },
   "limits.orgs.at": {
     "en": "37e0896b14b20e29",
@@ -9943,33 +10107,9 @@
     "en": "91afeacb7d1aa481",
     "text": "e3fb66a9cbfcebbb"
   },
-  "limits.saved": {
-    "en": "29e85f4550e3e09e",
-    "text": "329f3900a2308fb1"
-  },
-  "limits.saving": {
-    "en": "4e65400e023b52a3",
-    "text": "8efa38438f5e434b"
-  },
   "limits.section": {
     "en": "de426ff2905e9741",
     "text": "de426ff2905e9741"
-  },
-  "limits.source": {
-    "en": "688ffabbf62e8510",
-    "text": "e8c5fd8c3ea7686f"
-  },
-  "limits.source.admin": {
-    "en": "6f4c569fd460bc40",
-    "text": "db70ddcb65361b73"
-  },
-  "limits.source.default": {
-    "en": "e2747baf77d4a22e",
-    "text": "7b95cd1dfa265891"
-  },
-  "limits.source.env": {
-    "en": "0ad0bc28626413bd",
-    "text": "576aae40cf5e993e"
   },
   "limits.step_up": {
     "en": "0c1c560285ad53c6",
@@ -9994,10 +10134,6 @@
   "limits.title": {
     "en": "de426ff2905e9741",
     "text": "de426ff2905e9741"
-  },
-  "limits.unchanged": {
-    "en": "47edb6b9c072e29c",
-    "text": "89afae945f632a91"
   },
   "login.busy": {
     "en": "8f8f7a7d741ceb59",
@@ -10367,10 +10503,6 @@
     "en": "7b7d7d550e618c05",
     "text": "1c9fe40536df9ed8"
   },
-  "mail.not_saved": {
-    "en": "831641bc8e3a7e90",
-    "text": "d872461cca3d4f4e"
-  },
   "mail.not_set": {
     "en": "80b321ec85bb1b4f",
     "text": "36a1ed86bca46f4e"
@@ -10482,10 +10614,6 @@
   "mail.saved": {
     "en": "eef638d5031e3028",
     "text": "e8b865644ea9ca07"
-  },
-  "mail.saving": {
-    "en": "4e65400e023b52a3",
-    "text": "8efa38438f5e434b"
   },
   "mail.set": {
     "en": "c7f5814b92ec9430",
@@ -10722,6 +10850,10 @@
   "md.invisible": {
     "en": "cf82414123bbaedf",
     "text": "60c362bf680a9e91"
+  },
+  "md.table": {
+    "en": "b322c4cf69af81a2",
+    "text": "a587dd3606b6eca2"
   },
   "meat.chat.follow": {
     "en": "92c9875e6cd90826",
@@ -16047,10 +16179,6 @@
     "en": "6727ec85be4e1c7b",
     "text": "75377bef2daddb2e"
   },
-  "reg.not_saved": {
-    "en": "831641bc8e3a7e90",
-    "text": "d872461cca3d4f4e"
-  },
   "reg.now.allowlist": {
     "en": "2e9df9384a7d0b60",
     "text": "5bfeee50f7ecd645"
@@ -16171,14 +16299,6 @@
     "en": "c1db83d165ed908a",
     "text": "821eaaa21d2d681e"
   },
-  "reg.saved": {
-    "en": "29e85f4550e3e09e",
-    "text": "329f3900a2308fb1"
-  },
-  "reg.saving": {
-    "en": "4e65400e023b52a3",
-    "text": "8efa38438f5e434b"
-  },
   "reg.source.admin": {
     "en": "aba004de0616c445",
     "text": "b84047c7af7f4e32"
@@ -16234,10 +16354,6 @@
   "reg.title": {
     "en": "db6193bb5277ebb8",
     "text": "b0ccd11bf2445ce1"
-  },
-  "reg.unchanged": {
-    "en": "47edb6b9c072e29c",
-    "text": "89afae945f632a91"
   },
   "register.address": {
     "en": "c6394f33e6b9bb97",
@@ -18539,6 +18655,10 @@
     "en": "071fb1e5be1a42dc",
     "text": "f8c063fd7c9694cd"
   },
+  "sessions.address.read_failed": {
+    "en": "c47541d01677b22e",
+    "text": "a8de49ce712ba1bf"
+  },
   "sessions.address.reject": {
     "en": "04737e50841f1496",
     "text": "9861ec52a2a85d97"
@@ -19283,6 +19403,10 @@
     "en": "95b7fb23ec1d83d4",
     "text": "538f207e57e93de2"
   },
+  "settings.locked": {
+    "en": "a87b5c526b3cfb3c",
+    "text": "335d75a9cf7d95fd"
+  },
   "settings.looking_for_coders.all": {
     "en": "a392accd3e935744",
     "text": "538545ec9bb0669f"
@@ -19366,6 +19490,10 @@
   "settings.member_agents.title": {
     "en": "bad8ca53bf7c8b49",
     "text": "c3c09553b2a7d507"
+  },
+  "settings.not_saved": {
+    "en": "831641bc8e3a7e90",
+    "text": "d872461cca3d4f4e"
   },
   "settings.not_saved_plain": {
     "en": "831641bc8e3a7e90",
@@ -19763,6 +19891,10 @@
     "en": "c6ef2fb0345c4753",
     "text": "c6ef2fb0345c4753"
   },
+  "settings.saved": {
+    "en": "29e85f4550e3e09e",
+    "text": "329f3900a2308fb1"
+  },
   "settings.saving": {
     "en": "4e65400e023b52a3",
     "text": "8efa38438f5e434b"
@@ -19838,6 +19970,22 @@
   "settings.signing.unused": {
     "en": "851d73e35f76c855",
     "text": "d2d195347f04ce90"
+  },
+  "settings.source": {
+    "en": "688ffabbf62e8510",
+    "text": "e8c5fd8c3ea7686f"
+  },
+  "settings.source.admin": {
+    "en": "6f4c569fd460bc40",
+    "text": "db70ddcb65361b73"
+  },
+  "settings.source.default": {
+    "en": "e2747baf77d4a22e",
+    "text": "7b95cd1dfa265891"
+  },
+  "settings.source.env": {
+    "en": "0ad0bc28626413bd",
+    "text": "576aae40cf5e993e"
   },
   "settings.state.change": {
     "en": "0e05781d4e227e38",
@@ -19938,6 +20086,10 @@
   "settings.title": {
     "en": "83909f82446ee9c3",
     "text": "e94e0e45ef8f0aaa"
+  },
+  "settings.unchanged": {
+    "en": "47edb6b9c072e29c",
+    "text": "89afae945f632a91"
   },
   "sf.elsewhere": {
     "en": "ec4f2b0545d4d3c3",
@@ -22403,6 +22555,22 @@
     "en": "46f3269b7e906043",
     "text": "917a3ec0295a40a7"
   },
+  "webhook.gitlab.admin_step": {
+    "en": "fc27f4e59e2f3b74",
+    "text": "de63be33c3d950f6"
+  },
+  "webhook.gitlab.reads": {
+    "en": "657ebc268b4b750a",
+    "text": "767fef0547c87ead"
+  },
+  "webhook.gitlab.shown_once": {
+    "en": "1feeba2d8e6d3443",
+    "text": "c4019f368e1c10d8"
+  },
+  "webhook.gitlab.steps": {
+    "en": "dc797d11bd8e0a3d",
+    "text": "6044b96cfa651db3"
+  },
   "webhook.hint": {
     "en": "4eee25e634965686",
     "text": "7735efbb9412638b"
@@ -22450,6 +22618,22 @@
   "webhook.removing": {
     "en": "e58493ed3baaf9ae",
     "text": "115fa7b0eb602987"
+  },
+  "webhook.result.ignored": {
+    "en": "f73837867df42fc9",
+    "text": "5a93dfdc68e8277e"
+  },
+  "webhook.result.not_read": {
+    "en": "eb823267a4e54a58",
+    "text": "0231a056351482db"
+  },
+  "webhook.result.ok": {
+    "en": "1bb6f72494c223c4",
+    "text": "a664e1fb8e56b5b0"
+  },
+  "webhook.result.rate_limited": {
+    "en": "2433d4adbe7bdf6c",
+    "text": "2a698f1aeff220d6"
   },
   "webhook.rotate": {
     "en": "8614ae4803bcd3ce",

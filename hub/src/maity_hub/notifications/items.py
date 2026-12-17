@@ -19,6 +19,7 @@ from maity_hub import (
     catalog,
     clock,
     events,
+    handles,
     inbox,
     invitations,
     namespace,
@@ -780,7 +781,7 @@ def _request_concerns(look: Lookup, request: Any, mine: Membership, row: Any) ->
     admin after another admin claimed it, no longer; an answer or a withdrawal of a
     request they asked."""
     if row.kind in ADDRESSED:
-        return inbox.addressed_to(look.conn, request, mine)
+        return inbox.addressed_to(request, mine)
     return inbox.is_asker(request, mine)
 
 
@@ -910,7 +911,7 @@ def _record_items(conn: Connection, where: Scope, now: datetime, rows: Sequence[
                         )
                     ),
                     target={"type": "session", "id": str(data.get("session_id"))},
-                    url=_url(where, "/account/sessions"),
+                    url=_url(where, "/account/security/sessions"),
                     read=row.read_at is not None,
                     record_type=row.type,
                     session_id=data.get("session_id"),
@@ -1150,7 +1151,7 @@ def _record_items(conn: Connection, where: Scope, now: datetime, rows: Sequence[
             seq = data.get("seq")
             if agent is None or not isinstance(seq, int) or isinstance(seq, bool):
                 continue
-            handle = _handle(conn, agent.agent_id)
+            handle = handles.of_agent(conn, agent.agent_id) or agent.agent_id
             home = f"/{namespace.name_of(conn, agent.project_id)}"
             items.append(
                 Item(
@@ -1568,7 +1569,7 @@ class Lookup:
 
     def handle(self, agent_id: str) -> str:
         if agent_id not in self.agent_ids:
-            return _handle(self.conn, agent_id)
+            return handles.of_agent(self.conn, agent_id) or agent_id
         return str(self.handles.get(agent_id) or agent_id)
 
 
@@ -1650,13 +1651,6 @@ def _principal_name(conn: Connection, principal: str | None) -> str:
         select(t.agent_profile.c.handle).where(t.agent_profile.c.id == principal)
     ).scalar()
     return f"{handle or principal} (agent)"
-
-
-def _handle(conn: Connection, agent_id: str) -> str:
-    handle = conn.execute(
-        select(t.agent_profile.c.handle).where(t.agent_profile.c.id == agent_id)
-    ).scalar()
-    return str(handle or agent_id)
 
 
 def _chat_marks(conn: Connection, mine: Membership) -> dict[str, int]:

@@ -7,9 +7,10 @@ from typing import Any
 
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
-from sqlalchemy import Connection, and_, func, insert, or_, select, update
+from sqlalchemy import Connection, and_, insert, or_, select, update
 
 from maity_hub import (
+    agent_owners,
     allowed_projects,
     avatars,
     chat_access,
@@ -115,7 +116,7 @@ def create_profile(
     if not plain_name(display_name):
         raise invalid({"display_name": "control_character"})
     if not placement:
-        _refuse_over_agents(conn, owner_id, limit)
+        limits.refuse_over(conn, limits.AGENTS, owner_id, limit)
     handles.ensure_free(conn, owner_id, handle, exclude="placement" if placement else None)
     agent_id = new_id("agent")
     conn.execute(
@@ -131,26 +132,6 @@ def create_profile(
     )
     avatars.store_generated(conn, agent_id)  # an agent always has a picture (§6.10)
     return agent_id
-
-
-def _refuse_over_agents(conn: Connection, owner_id: str, limit: int | None) -> None:
-    """`agent_limit` when `owner_id` holds `limit` profiles or more (§16.5)."""
-    # `limit` is the instance's value; an override on the owner's account comes first.
-    limit, source = limits.for_account(conn, "max_agents_per_human", owner_id, limit)
-    if limit is not None:
-        conn.execute(select(t.human.c.id).where(t.human.c.id == owner_id).with_for_update())
-        count = int(
-            conn.execute(
-                select(func.count())
-                .select_from(t.agent_profile)
-                .where(
-                    t.agent_profile.c.owner_id == owner_id,
-                    t.agent_profile.c.deleted_at.is_(None),
-                )
-            ).scalar_one()
-        )
-        if count >= limit:
-            raise limits.agent_limit(limit, count, source)
 
 
 @router.get("/agents")
@@ -169,11 +150,10 @@ def list_agents(
             .order_by(t.agent_profile.c.handle)
         ).all()
         if allowed_in is not None:  # only the profiles the project is allowed for (§6.3)
-            rows = [
-                r
-                for r in rows
-                if allowed_projects.admits_name(conn, r.allowed_projects, allowed_in)
-            ]
+            admitted = allowed_projects.admits_names(
+                conn, [r.allowed_projects for r in rows], allowed_in
+            )
+            rows = [r for r, admits in zip(rows, admitted, strict=True) if admits]
         pictures = avatars.states(conn, [r.id for r in rows])  # one query for the list
         items = [agent_view(conn, r, pictures[r.id]) for r in rows]
         return JSONResponse({"items": items, "next_cursor": None})
@@ -409,7 +389,5 @@ def delete_profile(
     chat_access.forget_agent(conn, agent_id)  # out of every allow and deny entry (§9.6)
     from maity_hub import chat_request
 
-    owner = conn.execute(
-        select(t.agent_profile.c.owner_id).where(t.agent_profile.c.id == agent_id)
-    ).scalar_one()
+    owner = agent_owners.require_owner(conn, agent_id)
     chat_request.sync(conn, owner)  # out of its owner's open requests, withdrawn when empty

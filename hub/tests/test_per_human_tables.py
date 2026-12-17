@@ -232,6 +232,7 @@ EXPORT_LEAVES_OUT = {
     "password_reset": _SECRET,
     "password_reset_wrong": _BOOKKEEPING,
     "forge_link_state": _SECRET,
+    "forge_project_token": _SECRET,  # a GitLab project's token, never in the export (§17.4.1)
     "handle_register": f"the handle is in the account; {_UNLISTED}",
     "human_device": _SECRET,
     "known_source": "not part of the export, by the maintainer's decision (§2.1)",
@@ -265,6 +266,9 @@ EXPORT_LEAVES_OUT = {
     "runner_enrollment": _SECRET,
     "second_factor_reset": _SECRET,
     "second_factor_day": _BOOKKEEPING,
+    # §2.11.6 puts `identities` in the export; it comes with linking (part 3 of
+    # tsk-0w4vqp95bmfr), and until then no path of the hub links an identity.
+    "sign_in_identity": "not exported yet: §2.11.6's `identities` come with linking (§2.11.5)",
 }
 
 

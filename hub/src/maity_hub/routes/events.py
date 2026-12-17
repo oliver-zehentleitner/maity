@@ -18,6 +18,7 @@ from starlette.concurrency import run_in_threadpool
 
 from maity_hub import (
     CLI_VERSION,
+    agent_owners,
     attachment_store,
     attachments,
     card_watches,
@@ -47,10 +48,11 @@ from maity_hub.auth.caller import Caller
 from maity_hub.config import Settings
 from maity_hub.deps import AnyCaller, EventsCaller, engine_of, settings_of, wait_of
 from maity_hub.errors import ApiError, forbidden, humans_only, invalid, not_found
+from maity_hub.ids import INSTANCE_PATTERN
 from maity_hub.models import Strict, Written, markdown
 from maity_hub.namespace import ProjectRoute
 from maity_hub.scopes import OUTSIDE
-from maity_hub.views import event_views
+from maity_hub.views import event_views, member_id
 
 router = APIRouter(route_class=ProjectRoute)
 log = logging.getLogger(__name__)
@@ -208,15 +210,10 @@ async def read_events(slug: str, request: Request, caller: EventsCaller) -> JSON
             mine = membership(conn, reader, slug)
             mine.require("project:read")
             # A runner supervises the bridge's session, not the agent it reads for (§15.11).
+            # The session's `supervisor` as authentication read it (`_present`): set when the
+            # session opens and never changed, so no statement of its own here.
             supervised = (
-                caller.kind == "agent"
-                and reader.bridge is None
-                and conn.execute(
-                    select(t.agent_session.c.supervisor).where(
-                        t.agent_session.c.id == caller.session_id
-                    )
-                ).scalar()
-                is not None
+                caller.kind == "agent" and reader.bridge is None and caller.supervisor is not None
             )
             if after_param == "latest":
                 after = events.highest_readable(
@@ -230,7 +227,7 @@ async def read_events(slug: str, request: Request, caller: EventsCaller) -> JSON
                 after = after_param
                 if reader.bridge is None:  # a bridge's read for an agent moves no cursor (§2.3)
                     _acknowledge(conn, caller, after)
-            not_listening.called(conn, caller.session_id)
+            not_listening.called(conn, caller.session_id, caller.events_at)
             return reader, mine, after, supervised
 
     reader, mine, after, supervised = await run_in_threadpool(start)
@@ -639,7 +636,7 @@ def head_body(conn: Connection, caller: Caller, slug: str) -> dict[str, Any]:
         mine.principal_id,
         carried=getattr(caller, "bridge", None) is not None,  # `Maity-For` (§2.3)
     )
-    not_listening.called(conn, caller.session_id)
+    not_listening.called(conn, caller.session_id, getattr(caller, "events_at", None))
     return answer_body([], after, superseded=False)
 
 
@@ -671,9 +668,7 @@ def chat_parties(conn: Connection, mine: Any, agent_id: str) -> tuple[Any, Any]:
     agent = member_row(conn, mine.project.id, agent_id)
     if agent.agent_id is None:
         raise not_found()
-    owner_id = conn.execute(
-        select(t.agent_profile.c.owner_id).where(t.agent_profile.c.id == agent.agent_id)
-    ).scalar_one()
+    owner_id = agent_owners.require_owner(conn, agent.agent_id)
     try:
         human = member_row(conn, mine.project.id, owner_id)
     except ApiError:
@@ -710,7 +705,6 @@ def post_message(
     group: Any = None
     agent: Any = None  # a direct chat's parties (`chat_parties`)
     human: Any = None
-    sides: list[str] = []  # a chat's sides as it is written (§9.6)
     review: dict[str, Any] | None = None
     if body.type == "review_result":
         review, problems = reviews.check(body.review)
@@ -757,7 +751,6 @@ def post_message(
         to = group.id
         current = group_chats.stays(conn, group.id)
         audience = group_chats.audience(current)
-        sides = chat_gate.sides_of(conn, current)
     elif body.type == "chat":
         assert body.conversation_id is not None
         if caller.bridge is not None:
@@ -787,13 +780,12 @@ def post_message(
             # outsider's chat, the owner's own channel (§9.1, the lead's ruling of 2026-11-28).
             raise invalid({"to": "isolated"}, "the agent is isolated")
         audience = [f"member:{p}" for p in parties]
-        sides = [human.human_id]  # the agent's owner: one side
         if body.to_instance is not None:
             # The human's message wakes exactly one instance of the agent, resolved as an
             # address in a message's `to` is; the whole team still reads it (§9.1, §8.2).
             if me != parties[1]:
                 raise invalid({"to_instance": "human_only"}, "only the human names an instance")
-            if not instances.INSTANCE_PATTERN.fullmatch(body.to_instance):
+            if not INSTANCE_PATTERN.fullmatch(body.to_instance):
                 raise invalid({"to_instance": "not_an_instance"})
             target = instances.addressed(
                 conn, agent.id, parties[0], body.to_instance, "to_instance"
@@ -862,7 +854,7 @@ def post_message(
     if group is not None:
         # Against the chat's participants only; anyone else's handle stays text, and
         # each participant mentioned but the writer counts one ping (§8.6).
-        inside = {group_chats.principal(s) for s in current if not s.waiting}  # §9.6
+        inside = {member_id(s) for s in current if not s.waiting}  # §9.6
         mentioned = mentions.resolve(
             conn, mine.project.id, body.body, "body", reader=mine, among=inside, groups=True
         )
@@ -875,11 +867,11 @@ def post_message(
             # names is this one eligible set: an outside agent named beside `@all` is not
             # charged either (§8.6 "Rate"; review A3104).
             charged = {
-                group_chats.principal(s)
+                member_id(s)
                 for s in current
                 if not s.waiting and not (s.agent_id and s.trust == OUTSIDE)
             }
-        mentions.charge(conn, mine.id, len(charged - {me}))
+        mentions.charge(conn, mentions.PINGS, mine.id, len(charged - {me}))
         # An instance mention wakes the instance it comes down to, a successor when the one
         # named was replaced (§8.2, §8.6): `events.wakes` reads that token, not the written id.
         audience = list(
@@ -918,7 +910,7 @@ def post_message(
                 reached = token in audience  # a dormant instance is reached by its token alone
             if not reached:
                 pinged[token] = m["member_id"]
-        mentions.charge(conn, mine.id, len({m for m in pinged.values() if m != me}))
+        mentions.charge(conn, mentions.PINGS, mine.id, len({m for m in pinged.values() if m != me}))
         audience = list(dict.fromkeys([*audience, *pinged]))
     # The card's own flow stays open (§9.6, "The work channel stays open"): an update's
     # watchers by a watch of their own, a review result's author and two leads (§8.4). `to`
@@ -940,7 +932,7 @@ def post_message(
         passes = [a for a, m in agents.items() if m in own]
         derived = {a: m for a, m in agents.items() if m not in own}
     if body.type == "chat":  # where a chat text may cross the owner boundary (§9.6)
-        chat_gate.boundary(conn, mine.project.id, me, body.body, sides)
+        chat_gate.boundary(conn, mine.project.id, body.body)
     # A work message from another side reaches an agent only on its owner's yes (§9.6).
     audience, held = chat_gate.hold(
         conn, mine.project.id, mine, body.type, audience, passes, derived
@@ -981,7 +973,8 @@ def post_message(
         # recipients' gate, the review was written (§6.2, "Last delivered"). `mine` is the
         # membership `_locked` read above; a bridge's counts on the served member alone.
         delivered.record(conn, mine, caller.credential_id, delivered.REVIEW_RESULT, clock.now())
-    seq = events.emit(
+    as_member = isinstance(mine, Membership)  # else an owner outside, who writes as no member
+    written = events.emit_row(
         conn,
         mine.project.id,
         "message",
@@ -992,7 +985,9 @@ def post_message(
         conversation_id=body.conversation_id,
         card_watchers=watching,
         review_record=record,
+        actor_row=mine.row if as_member else None,
     )
+    seq = written.seq
     attachments.attach(conn, named, seq)
     if held:  # the owner of each agent it was held for is asked (§9.6, "The request")
         chat_request.note_held_by(conn, mine, seq, body.type, held)
@@ -1001,9 +996,12 @@ def post_message(
     if agent is not None and me == agent.agent_id:
         # An owner who is no member hears of it by an account record (§9.1, §18.1).
         outside_chat.notify(conn, mine.project.id, agent, human, seq)
-    if not isinstance(mine, Membership):  # an owner outside reads the message, no event
-        return load_event(conn, str(seq))
-    return load_event(conn, str(seq), mine)
+    # The view from the row as written, not read back (tsk-vq4aph0fd6bs): what `load_event`
+    # gives, which `tests/test_event_view_as_written.py` holds for every kind of message.
+    views = event_views(conn, [written], mine if as_member else None)  # an owner outside: none
+    if not views:
+        raise not_found()
+    return views[0]
 
 
 def _watching_agents(conn: Connection, watching: list[int]) -> dict[str, int]:
@@ -1022,7 +1020,7 @@ def _watching_agents(conn: Connection, watching: list[int]) -> dict[str, int]:
 
 def _locked(conn: Connection, mine: Membership) -> Membership:
     """The caller's membership with the project row and its own row as read under the
-    project lock, as `tasks._locked`: a setting, a restriction or a member's state committed
+    project lock, as `locked_membership`: a setting, a restriction or a member's state committed
     before this is seen, and none commits after it until the event is written."""
     project = events.lock_project(conn, mine.project.id)
     row = conn.execute(
@@ -1188,7 +1186,7 @@ def _roles(conn: Connection, project_id: str, principals: list[str]) -> dict[str
             t.membership.c.agent_id.in_(principals) | t.membership.c.human_id.in_(principals),
         )
     ).all()
-    return {(r.agent_id or r.human_id): tokens_of(r.trust, r.role, r.role_base) for r in rows}
+    return {member_id(r): tokens_of(r.trust, r.role, r.role_base) for r in rows}
 
 
 def writer(

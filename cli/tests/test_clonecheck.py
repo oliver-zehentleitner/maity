@@ -100,22 +100,36 @@ def test_an_empty_placement_outside_any_clone_is_refused(
         clonecheck.placement_root(tmp_path)
 
 
-def test_supervisor_takes_the_placement_id_pattern_from_clonecheck() -> None:
-    from maity_runner import supervisor
-
-    assert supervisor.PLACEMENT_ID is clonecheck.PLACEMENT_ID
-
-
-def test_the_scratch_takes_the_placement_id_pattern_from_clonecheck() -> None:
+@pytest.mark.parametrize("value", [v for v in PLACEMENT_VALUES if v is not None])
+def test_the_runner_takes_the_same_placement_ids_as_clonecheck(tmp_path: Path, value: str) -> None:
+    """The scratch's path and the password file's name take exactly the ids clonecheck
+    takes, through the one pattern (clonecheck.PLACEMENT_ID)."""
     from maity_runner import workspace
 
     from maity.runner import scratchop
 
-    # By name, not only by identity: re.compile caches, so an equal pattern compiled again
-    # would be the same object.
-    assert scratchop.PLACEMENT_ID is clonecheck.PLACEMENT_ID
-    assert scratchop.SCRATCH_ID is clonecheck.PLACEMENT_ID
-    assert workspace.SCRATCH_ID is clonecheck.PLACEMENT_ID
+    taken = value == "plc-0003"
+    assert (clonecheck.PLACEMENT_ID.fullmatch(value) is not None) is taken
+    try:
+        workspace.scratch_of(tmp_path, "prj-1", value)
+    except workspace.Refused:
+        assert not taken
+    else:
+        assert taken
+    try:
+        scratchop._below(str(tmp_path / scratchop.SCRATCH / "prj-1" / value), str(tmp_path))
+    except OSError:
+        assert not taken
+    else:
+        assert taken
+    if value:  # empty: the holder itself, not a file in it
+        leaf = str(tmp_path / scratchop.PG_HOLDER / value)
+        try:
+            scratchop._pg_parts(leaf, str(tmp_path))
+        except OSError:
+            assert not taken
+        else:
+            assert taken
 
 
 def test_a_plain_clone_reads_as_before(placed: Path) -> None:
@@ -457,12 +471,9 @@ def test_a_repository_inside_the_clone_is_not_what_git_reads(
     assert branch == "work"
 
 
-def test_the_runner_and_maity_read_a_clone_the_same_way(placed: Path) -> None:
-    from maity_runner import operate
-
-    assert operate.not_inspectable(placed) is None
+def test_an_alias_in_the_clones_configuration_is_not_inspectable(placed: Path) -> None:
+    assert clonecheck.not_inspectable(placed) is None
     git(placed, "config", "alias.st", "status")
-    assert operate.not_inspectable(placed) == clonecheck.not_inspectable(placed)
     assert "alias.st" in (clonecheck.not_inspectable(placed) or "")
 
 

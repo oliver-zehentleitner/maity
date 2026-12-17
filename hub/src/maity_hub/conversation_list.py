@@ -17,10 +17,18 @@ from collections.abc import Iterable, Sequence
 from types import SimpleNamespace
 from typing import Any
 
-from sqlalchemy import Connection, String, and_, case, cast, func, insert, or_, select, update
+from sqlalchemy import Connection, and_, case, func, insert, or_, select, update
 from sqlalchemy.exc import IntegrityError
 
-from maity_hub import chat_gate, chat_meat_proxy, events, group_chats, mentions, outside_chat
+from maity_hub import (
+    agent_owners,
+    chat_gate,
+    chat_meat_proxy,
+    events,
+    group_chats,
+    mentions,
+    outside_chat,
+)
 from maity_hub import tables as t
 from maity_hub.access import Membership
 from maity_hub.chunks import slices
@@ -237,13 +245,8 @@ def _direct_chats(
             )
         )
     }
-    owners = dict(
-        conn.execute(
-            select(t.agent_profile.c.id, t.agent_profile.c.owner_id).where(
-                t.agent_profile.c.id.in_(agent_ids)
-            )
-        ).all()
-    )
+    # In chunks of 500 by design (one statement up to 500 ids): under bind-parameter limits.
+    owners = agent_owners.owners_of(conn, agent_ids)
     humans: dict[Key, Any] = {
         (row.project_id, row.human_id): row
         for row in conn.execute(
@@ -431,17 +434,8 @@ def group_entries(conn: Connection, mines: Sequence[Any], observed: bool) -> lis
     ):
         stays[row.conversation_id].append(row)
     agent_ids = {s.agent_id for rows in stays.values() for s in rows if s.agent_id}
-    owners_of = (
-        dict(
-            conn.execute(
-                select(t.agent_profile.c.id, t.agent_profile.c.owner_id).where(
-                    t.agent_profile.c.id.in_(agent_ids)
-                )
-            ).all()
-        )
-        if agent_ids
-        else {}
-    )
+    # In chunks of 500 by design (one statement up to 500 ids): under bind-parameter limits.
+    owners_of = agent_owners.owners_of(conn, agent_ids)
     rounds: set[str] = set()
     if any(m.kind == "human" and m.trust == "owner" for m in mines):
         rounds = set(
@@ -562,19 +556,21 @@ def _unread(
     conn: Connection, mines: dict[str, Any], windows: dict[Key, int]
 ) -> tuple[dict[Key, int], dict[Key, int]]:
     """Per chat the caller takes part in: the other members' messages after its read mark
-    and its window, and how many of them mention it."""
+    and its window, and how many of them mention it. Of those messages only the mentions are
+    read, as a JSON projection that every engine answers alike (as `chat_unread` does), never
+    the payload whole nor a text match on it."""
     if not windows:
         return {}, {}
     seen = _seen(conn, mines, windows)
     unread = _counts(conn, mines, seen)
     mentioned: dict[Key, int] = {}
     for batch in slices(list(seen), CHUNK):
-        for project_id, chat, redacted, payload, audience in conn.execute(
+        for project_id, chat, redacted, named, audience in conn.execute(
             select(
                 t.event.c.project_id,
                 t.event.c.conversation_id,
                 t.event.c.redacted,
-                t.event.c.payload,
+                t.event.c.payload["mentions"].label("mentions"),
                 t.event.c.audience,
             ).where(
                 t.event.c.kind == "message",
@@ -586,14 +582,11 @@ def _unread(
                         for k in batch
                     )
                 ),
-                _may_name({mines[k[0]].principal_id for k in batch}),
             )
         ):
             principal = mines[project_id].principal_id
             # Never the caller's own message (above): an `@all` that reached it counts (§8.6).
-            if not redacted and mentions.reaches(
-                (payload or {}).get("mentions"), principal, audience, own=False
-            ):
+            if not redacted and mentions.reaches(named, principal, audience, own=False):
                 mentioned[project_id, chat] = mentioned.get((project_id, chat), 0) + 1
     return unread, mentioned
 
@@ -646,22 +639,9 @@ def _participations(conn: Connection, mines: Sequence[Any]) -> dict[Key, int]:
     }
 
 
-def _may_name(principals: set[str]) -> Any:
-    """A payload whose text has a `member_id` and one of the principals' ids, or an `@all`
-    entry's `"all"` (§8.6): a superset of the messages that mention one (the exact test is
-    on the rows read). The id alone would not do, a chat message names its addressee in
-    `to`."""
-    text = cast(t.event.c.payload, String)
-    return and_(
-        text.contains("member_id", autoescape=True),
-        or_(
-            text.contains(f'"{mentions.ALL}"', autoescape=True),
-            *(text.contains(p, autoescape=True) for p in sorted(principals)),
-        ),
-    )
-
-
 __all__ = [
+    "SHORT",
+    "agent_cursor",
     "direct_entries",
     "group_entries",
     "memberships",

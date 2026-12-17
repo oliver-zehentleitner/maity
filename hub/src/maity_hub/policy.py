@@ -53,26 +53,9 @@ LEASE_MIN, LEASE_MAX, LEASE_DEFAULT = 600, 86400, 7200
 MAX_PLACEMENTS_DEFAULT = 8  # within the ceiling of §6.31 (ceilings.py)
 WINDOW_MIN, WINDOW_MAX, WINDOW_DEFAULT = 5, 1440, 60  # takeover_window_minutes (§6.19)
 MEMBER_AGENTS_MAX_DEFAULT = 3  # member_agents_max (§3.1), within its ceiling (ceilings.py)
-FIELDS = (
-    "preset",
-    *CHOICES,
-    "contract_arbiter",
-    "lease_seconds",
-    "max_placements",
-    "coordinator",
-    "coordinator_substitute",
-    "takeover_window_minutes",
-    "member_agents_max",
-    "agent_owners",
-    "outside_roles",
-    "own_approvals",
-    "own_agents",
-    "outside_claims_max",
-    "outside_claim_requests_open_max",
-)
 # Kept when a preset changes: a preset must not quietly loosen signing or who may start
-# agents, reset the placement limit, the coordinator seats or the takeover window, or
-# publish a badge, or change who may bring agents; only the field itself
+# agents, reset the placement limit, the coordinator seats, the review lead or the takeover
+# window, or publish a badge, or change who may bring agents; only the field itself
 # changes them (§6.1).
 KEPT_ON_PRESET = (
     "signing",
@@ -81,6 +64,7 @@ KEPT_ON_PRESET = (
     "max_placements",
     "coordinator",
     "coordinator_substitute",
+    "review_lead",
     "on_runner_revoke",
     "badge",
     "subtasks",
@@ -158,6 +142,7 @@ def filled(preset: str, owner_id: str) -> dict[str, Any]:
         "max_placements": MAX_PLACEMENTS_DEFAULT,
         "coordinator": "trust:admin",
         "coordinator_substitute": None,
+        "review_lead": None,  # unset: reviewer work wakes the whole role (§6.1)
         "on_runner_revoke": "inherit",
         "badge": "off",
         "subtasks": "proposed",
@@ -197,6 +182,7 @@ def of(project: Any) -> dict[str, Any]:
         "max_placements": project.max_placements,
         "coordinator": project.coordinator,
         "coordinator_substitute": project.coordinator_substitute,
+        "review_lead": project.review_lead,
         "on_runner_revoke": project.on_runner_revoke,
         "badge": project.badge,
         "subtasks": project.subtasks,
@@ -295,6 +281,7 @@ def columns(policy: dict[str, Any]) -> dict[str, Any]:
         "max_placements": policy["max_placements"],
         "coordinator": policy["coordinator"],
         "coordinator_substitute": policy["coordinator_substitute"],
+        "review_lead": policy["review_lead"],
         "on_runner_revoke": policy["on_runner_revoke"],
         "badge": policy["badge"],
         "subtasks": policy["subtasks"],
