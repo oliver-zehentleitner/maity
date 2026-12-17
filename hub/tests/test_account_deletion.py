@@ -185,6 +185,39 @@ def test_mail_and_a_verified_address_are_needed(
     assert (answer.status_code, code(answer)) == (409, "address_unverified")
 
 
+@pytest.mark.parametrize(
+    ("status", "address", "pending_address", "expected"),
+    [
+        ("verified", "pat@example.org", None, "pat@example.org"),
+        ("disabled", "pat@example.org", None, None),  # receives nothing (§18.7)
+        ("pending", None, "pat@example.org", None),  # not confirmed yet
+        (None, None, None, None),  # no settings row at all
+    ],
+)
+def test_the_link_goes_only_to_a_verified_address(
+    migrated: Engine, status: Any, address: Any, pending_address: Any, expected: Any
+) -> None:
+    """Where the confirmation link may go (§2.9): the verified address, never a disabled
+    one, a pending one or none."""
+    pat = factory.human(migrated, "pat")
+    with migrated.begin() as conn:
+        if status is not None:
+            conn.execute(
+                insert(t.notification_settings).values(
+                    human_id=pat,
+                    preferences={},
+                    address=address,
+                    address_normalized=address,
+                    address_status=status,
+                    pending_address=pending_address,
+                    epoch=0,
+                    hard_failures=0,
+                    updated_at=clock.now(),
+                )
+            )
+        assert account_deletion._verified_address(conn, pat) == expected
+
+
 def test_a_human_asks_for_the_deletion_three_times_an_hour(
     make_client: ClientFactory, migrated: Engine, moment: Clock
 ) -> None:

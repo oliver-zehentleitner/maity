@@ -43,6 +43,7 @@ from maity_hub.notifications import (
     records,
     retention,
 )
+from maity_hub.notifications.address import is_verified
 from maity_hub.notifications.items import Item
 from maity_hub.plain_text import plain_line
 from maity_hub.text_language import text_language
@@ -124,7 +125,7 @@ def for_human(
         .where(t.notification_settings.c.human_id == human_id)
         .with_for_update()
     ).one()
-    if row.address_status != "verified" or row.address is None:
+    if not is_verified(row):
         return 0
     state = _state(conn, human_id)
     # The settings, with the language this mail is in (§6.2).
