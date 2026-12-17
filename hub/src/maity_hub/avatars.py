@@ -32,12 +32,13 @@ from collections.abc import Iterable
 from pathlib import Path
 from typing import Any, NamedTuple
 
-from sqlalchemy import Connection, Engine, Select, delete, insert, select, update
+from sqlalchemy import Connection, Engine, Select, delete, insert, or_, select, update
 from sqlalchemy.exc import IntegrityError
 
 from maity_hub import avatar_decode, avatar_generated, clock, image_tools, motifs
 from maity_hub import tables as t
 from maity_hub.avatar_decode import NO_PRIVS, REFUSED
+from maity_hub.chunks import chunks
 from maity_hub.config import Settings
 from maity_hub.errors import ApiError, decoder_unavailable, invalid, rate_limited
 from maity_hub.ratelimit import Limiter
@@ -323,14 +324,15 @@ class Picture(NamedTuple):
 def chosen_motifs(conn: Connection, agent_ids: Iterable[str]) -> dict[str, str | None]:
     """`avatar_motif` per agent profile id: the name it chose, or None."""
     ids = {i for i in agent_ids if i and i.startswith("agt-")}
-    if not ids:
-        return {}
-    rows = conn.execute(
-        select(t.agent_profile.c.id, t.agent_profile.c.avatar_motif).where(
-            t.agent_profile.c.id.in_(ids)
-        )
-    ).all()
-    return {row.id: row.avatar_motif for row in rows}
+    found: dict[str, str | None] = {}
+    for part in chunks(ids):
+        for row in conn.execute(
+            select(t.agent_profile.c.id, t.agent_profile.c.avatar_motif).where(
+                t.agent_profile.c.id.in_(part)
+            )
+        ):
+            found[row.id] = row.avatar_motif
+    return found
 
 
 def _rows(conn: Connection, owner_ids: Iterable[str]) -> dict[str, Picture]:
@@ -340,12 +342,13 @@ def _rows(conn: Connection, owner_ids: Iterable[str]) -> dict[str, Picture]:
     if not wanted:
         return {}
     stored: dict[str, dict[str, str]] = {}
-    for row in conn.execute(
-        select(t.avatar_image.c.owner_id, t.avatar_image.c.source, t.avatar_image.c.etag).where(
-            t.avatar_image.c.owner_id.in_(wanted)
-        )
-    ).all():
-        stored.setdefault(row.owner_id, {})[row.source] = row.etag
+    for part in chunks(wanted):
+        for row in conn.execute(
+            select(t.avatar_image.c.owner_id, t.avatar_image.c.source, t.avatar_image.c.etag).where(
+                t.avatar_image.c.owner_id.in_(part)
+            )
+        ).all():
+            stored.setdefault(row.owner_id, {})[row.source] = row.etag
     chosen = chosen_motifs(conn, wanted)
     serving = motifs.current() if any(chosen.values()) else motifs.EMPTY
     found: dict[str, Picture] = {}
@@ -713,109 +716,227 @@ def _touch_page(conn: Connection, owner_id: str) -> None:
 
 
 def may_read(conn: Connection, caller: Any, owner_id: str) -> bool:
-    """§6.10, who may read an image: the member itself, the agent's owner, a caller
-    sharing a project with it, a `members:admin` of a project where an agent the human
-    owns is a member, and the instance admin for a human's picture; an organisation's
-    picture its members and the members of its projects, nobody else."""
-    from maity_hub.admin import is_instance_admin
+    """§6.10, who may read the image of `owner_id`: `readable` for that one id, so the image
+    route and every list decide by one rule (hub/context/images.md bfafc5c9)."""
+    return owner_id in readable(conn, caller, [owner_id])
 
+
+def readable(conn: Connection, caller: Any, owner_ids: Iterable[str]) -> set[str]:
+    """§6.10, which of these images the caller may read: the member itself, the agent's owner,
+    a caller sharing a project with it, a `members:admin` of a project where an agent the
+    human owns is a member, and the instance admin for a human's picture; an organisation's
+    picture its members and the members of its projects, nobody else.
+
+    The set form of the rule, for a page at once: each branch reads all of its ids in one
+    statement for every `chunks.CHUNK` ids, whatever their number. A branch that compares the
+    caller's memberships with the target's (a shared project, an admin of the agent's project,
+    an agent caller) reads both in one statement (a join) and decides on the rows it returned:
+    the two memberships come from one statement's snapshot, never from reads at two moments.
+    Nothing holds after that statement: a membership that ends later, before the page is sent,
+    is not seen by this answer, as it was not when the rule was asked one id at a time (then
+    the caller's and the target's memberships were read in two statements even for one id).
+    The image itself is decided again when it is fetched (`GET /avatars/{id}`). The agents'
+    owners come from `agent_owners.owners_of`, the one batch read of an agent's owner by id."""
+    wanted = {i for i in owner_ids if i}
+    if not wanted:
+        return set()
     if caller.kind == "agent":
-        if caller.agent_id == owner_id:
-            return True
-        # A project the instance shares with the member: on a project route the one it acts
-        # in, else any of its live attachments that is not isolated (§6.17), never a project
-        # its profile is in without this instance.
-        from maity_hub import attached
-
-        if caller.membership_id is not None:
-            memberships = select(t.membership.c.id).where(t.membership.c.id == caller.membership_id)
-        else:
-            memberships = attached.free_memberships(caller)
-        mine = set(
-            conn.execute(
-                select(t.membership.c.project_id).where(
-                    t.membership.c.id.in_(memberships), t.membership.c.trust != OUTSIDE
-                )
-            ).scalars()
-        )
-        return bool(mine & _projects_of(conn, owner_id))
+        return _agent_reads(conn, caller, wanted)
     if caller.kind != "human":
-        return False
+        return set()
     me = caller.human_id
-    if me == owner_id:
-        return True
-    if owner_id.startswith("org-"):
-        return _reads_org(conn, me, owner_id)
-    if owner_id.startswith("agt-"):
+    found = {i for i in wanted if i == me}
+    orgs = {i for i in wanted - found if i.startswith("org-")}
+    # An organisation's picture: its members and the members of its projects, nobody else.
+    found |= _reads_orgs(conn, me, orgs)
+    rest = wanted - found - orgs
+    agents = {i for i in rest if i.startswith("agt-")}
+    if agents:
         from maity_hub import agent_owners  # views -> avatars -> agent_owners -> views
 
-        if agent_owners.owner_of(conn, owner_id) == me:
-            return True
-    elif is_instance_admin(conn, me):
-        return True
-    my_projects = {
-        row.project_id: (row.trust, row.role_base)
-        for row in conn.execute(
-            select(t.membership.c.project_id, t.membership.c.trust, t.membership.c.role_base).where(
-                t.membership.c.human_id == me, t.membership.c.active.is_(True)
-            )
-        )
-    }
-    if set(my_projects) & _projects_of(conn, owner_id):
-        return True
-    if owner_id.startswith("hum-"):
-        # The owner of an agent is shown to admins only (§6.2), and so is their picture.
-        admin_of = {
-            p
-            for p, (trust, role) in my_projects.items()
-            if has_scope(trust, role, "human", "members:admin")
-        }
-        agents_in = set(
-            conn.execute(
-                select(t.membership.c.project_id)
-                .join(t.agent_profile, t.agent_profile.c.id == t.membership.c.agent_id)
-                .where(t.agent_profile.c.owner_id == owner_id, t.membership.c.active.is_(True))
-            ).scalars()
-        )
-        return bool(admin_of & agents_in)
-    return False
+        owners = agent_owners.owners_of(conn, agents)
+        found |= {a for a in agents if owners.get(a) == me}
+    rest -= found
+    # The instance admin reads every human's picture (any id but an agent's or an
+    # organisation's, as the rule asked it one id at a time).
+    others = {i for i in rest if not i.startswith("agt-")}
+    if others:
+        from maity_hub.admin import is_instance_admin
+
+        if is_instance_admin(conn, me):
+            found |= others
+            rest -= others
+    if rest:
+        found |= _shares_a_project(conn, me, rest)
+    rest -= found
+    # The owner of an agent is shown to admins only (§6.2), and so is their picture.
+    found |= _admin_of_their_agents(conn, me, {i for i in rest if i.startswith("hum-")})
+    return found
 
 
-def _reads_org(conn: Connection, human_id: str, org_id: str) -> bool:
-    """A member of the organisation, or of a project it owns (§6.10)."""
-    if (
-        conn.execute(
-            select(t.org_member.c.human_id).where(
-                t.org_member.c.org_id == org_id, t.org_member.c.human_id == human_id
-            )
-        ).first()
-        is not None
-    ):
-        return True
-    m = t.membership.c
-    return (
-        conn.execute(
-            select(m.id)
-            .join(t.project, t.project.c.id == m.project_id)
+def _target(row: Any) -> str:
+    return str(row.agent_id or row.human_id)
+
+
+def _shares_a_project(conn: Connection, me: str, ids: set[str]) -> set[str]:
+    """Of these members, those with an active membership in a project where the human holds
+    one too: both memberships read in one statement."""
+    mine, theirs = t.membership.alias("mine"), t.membership.alias("theirs")
+    found: set[str] = set()
+    for part in chunks(ids):
+        rows = conn.execute(
+            select(theirs.c.human_id, theirs.c.agent_id)
+            .select_from(theirs.join(mine, mine.c.project_id == theirs.c.project_id))
             .where(
-                t.project.c.owner_org_id == org_id,
-                m.human_id == human_id,
-                m.active.is_(True),
+                mine.c.human_id == me,
+                mine.c.active.is_(True),
+                theirs.c.active.is_(True),
+                _member_column_of(theirs, part),
             )
-            .limit(1)
-        ).first()
-        is not None
+            .distinct()
+        )
+        found |= {_target(row) for row in rows} & set(part)
+    return found
+
+
+def _member_column_of(table: Any, ids: list[str]) -> Any:
+    """The memberships in `table` of these members: an agent profile's by its id, any other's
+    by the human's, as the rule asked it one id at a time."""
+    agents = [i for i in ids if i.startswith("agt-")]
+    humans = [i for i in ids if not i.startswith("agt-")]
+    clauses = []
+    if agents:
+        clauses.append(table.c.agent_id.in_(agents))
+    if humans:
+        clauses.append(table.c.human_id.in_(humans))
+    return or_(*clauses)
+
+
+def _admin_of_their_agents(conn: Connection, me: str, humans: set[str]) -> set[str]:
+    """Of these humans, those who own an agent with an active membership in a project where
+    the caller holds `members:admin`: the caller's membership, the agent's and its profile
+    read in one statement, the scope decided on the caller's row as that statement read it."""
+    if not humans:
+        return set()
+    mine, theirs, profile = (
+        t.membership.alias("mine"),
+        t.membership.alias("theirs"),
+        t.agent_profile,
     )
+    found: set[str] = set()
+    for part in chunks(humans):
+        rows = conn.execute(
+            select(profile.c.owner_id, mine.c.trust, mine.c.role_base)
+            .select_from(
+                theirs.join(profile, profile.c.id == theirs.c.agent_id).join(
+                    mine, mine.c.project_id == theirs.c.project_id
+                )
+            )
+            .where(
+                profile.c.owner_id.in_(part),
+                theirs.c.active.is_(True),
+                mine.c.human_id == me,
+                mine.c.active.is_(True),
+            )
+            .distinct()
+        )
+        found |= {
+            row.owner_id
+            for row in rows
+            if has_scope(row.trust, row.role_base, "human", "members:admin")
+        }
+    return found
+
+
+def _reads_orgs(conn: Connection, me: str, orgs: set[str]) -> set[str]:
+    """Of these organisations, those the human is a member of, or of a project one owns."""
+    if not orgs:
+        return set()
+    m, p, om = t.membership.c, t.project.c, t.org_member.c
+    found: set[str] = set()
+    for part in chunks(orgs):
+        found |= set(
+            conn.execute(select(om.org_id).where(om.org_id.in_(part), om.human_id == me)).scalars()
+        )
+        left = [o for o in part if o not in found]
+        if left:
+            found |= set(
+                conn.execute(
+                    select(p.owner_org_id)
+                    .select_from(t.membership.join(t.project, p.id == m.project_id))
+                    .where(p.owner_org_id.in_(left), m.human_id == me, m.active.is_(True))
+                    .distinct()
+                ).scalars()
+            )
+    return found
+
+
+def _agent_reads(conn: Connection, caller: Any, ids: set[str]) -> set[str]:
+    """An agent reads its own picture and those of the members it shares a project with: on a
+    project route the one it acts in, else any of its live attachments that is not isolated
+    (§6.17), never a project its profile is in without this instance, nor one where it is an
+    outsider. Its memberships and the targets' are read in one statement."""
+    from maity_hub import attached
+
+    found = {i for i in ids if i == caller.agent_id}
+    rest = ids - found
+    if not rest:
+        return found
+    if caller.membership_id is not None:
+        memberships = select(t.membership.c.id).where(t.membership.c.id == caller.membership_id)
+    else:
+        memberships = attached.free_memberships(caller)
+    mine, theirs = t.membership.alias("mine"), t.membership.alias("theirs")
+    for part in chunks(rest):
+        rows = conn.execute(
+            select(theirs.c.human_id, theirs.c.agent_id)
+            .select_from(theirs.join(mine, mine.c.project_id == theirs.c.project_id))
+            .where(
+                mine.c.id.in_(memberships),
+                mine.c.trust != OUTSIDE,
+                theirs.c.active.is_(True),
+                _member_column_of(theirs, part),
+            )
+            .distinct()
+        )
+        found |= {_target(row) for row in rows} & set(part)
+    return found
+
+
+def public_ids(conn: Connection, hub: Settings, owner_ids: Iterable[str]) -> set[str]:
+    """`is_public` for several owners: the people in one read of their rows and one of their
+    holds for every `chunks.CHUNK` ids; an agent one at a time, by its owner's listed agents;
+    an organisation never."""
+    from maity_hub import public_people
+
+    wanted = {i for i in owner_ids if i}
+    if not hub.public_pages or not wanted:
+        return set()
+    people: list[Any] = []
+    for part in chunks(i for i in wanted if i.startswith("hum-")):
+        people += conn.execute(select(t.human).where(t.human.c.id.in_(part))).all()
+    found = set(public_people.served_of(conn, [h for h in people if h.public_profile]))
+    found |= {i for i in wanted if i.startswith("agt-") and is_public(conn, hub, i)}
+    return found
+
+
+def shown(conn: Connection, hub: Settings, caller: Any, owner_ids: Iterable[str]) -> dict[str, Any]:
+    """`avatar_url` per owner for a page (§6.10): the image's address where the caller may
+    read it (null when no picture applies, never the public address then); else, for a public
+    picture, its public address, which names no account; else null. One `urls` and one
+    `public_urls` read for the whole page."""
+    ids = [i for i in dict.fromkeys(owner_ids) if i]
+    read = readable(conn, caller, ids)
+    own = urls(conn, [i for i in ids if i in read]) if read else {}
+    public = public_ids(conn, hub, [i for i in ids if i not in read])
+    shared = public_urls(conn, [i for i in ids if i in public]) if public else {}
+    return {i: own.get(i) if i in read else shared.get(i) for i in ids}
 
 
 def _active_memberships(member_id: str, *columns: Any) -> Select[Any]:
     """`columns` of the member's active memberships: an agent profile's or a human's."""
     column = t.membership.c.agent_id if member_id.startswith("agt-") else t.membership.c.human_id
     return select(*columns).where(column == member_id, t.membership.c.active.is_(True))
-
-
-def _projects_of(conn: Connection, member_id: str) -> set[str]:
-    return set(conn.execute(_active_memberships(member_id, t.membership.c.project_id)).scalars())
 
 
 class Reencoded(NamedTuple):

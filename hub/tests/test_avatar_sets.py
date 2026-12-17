@@ -1,0 +1,531 @@
+"""Who may read a picture, decided for a page at once (docs/api.md §6.10; tsk-m49x61yesmb6, PR C).
+
+`avatars.readable(conn, caller, ids)` is the set form of the rule, and `avatars.may_read` is one
+id of it; `avatars.shown` gives a page's `avatar_url`s with one `urls` and one `public_urls`
+read. The rule is unchanged: a matrix of callers and targets is decided by a copy of the rule
+as it was read one id at a time (`_old_may_read`, `_old_avatar` below, the code of
+`avatars.may_read` and `routes.people._avatar` before this change) and by the set form, and
+the two agree everywhere on a stable database. A branch that compares the caller's memberships
+with the target's reads both in one statement, so a membership that ended before that
+statement is not paired with one read earlier; one that ends after it is the next read's.
+
+Measured on SQLite before the change, for 1 and 5 rows: `GET /me/contacts` 9 and 37
+statements, `GET /me/contact-of` 9 and 37, the reads of `avatars` for a person's listed agents
+11 and 23; an organisation's page with 3 and 7 members 30 and 58. After it: 8, 8, 9 and 21,
+each the same for both sizes."""
+
+from __future__ import annotations
+
+import traceback
+from dataclasses import replace
+from datetime import timedelta
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+from sqlalchemy import Connection, Engine, insert, select, update
+
+from maity_hub import avatars, chunks, clock, public_pages
+from maity_hub import tables as t
+from maity_hub.ids import new_id
+from maity_hub.scopes import OUTSIDE, has_scope
+from tests import factory, flow
+from tests.conftest import ClientFactory
+from tests.statements import counts, counts_for, in_lists, listening
+from tests.test_avatars import image
+from tests.test_orgs import add_member, make_org
+from tests.test_public_project_views import World, pages
+
+HUB = SimpleNamespace(public_pages=True)
+# The reads of the set form, by the function in `avatars` that sends them; `is_public` for an
+# agent stays one id at a time, and its owner's listed agents are `public_people`'s.
+BATCHED = {
+    "_reads_orgs",
+    "_shares_a_project",
+    "_admin_of_their_agents",
+    "_agent_reads",
+    "public_ids",
+    "_rows",
+    "chosen_motifs",
+}
+
+
+# --- the rule as it was read one id at a time (before tsk-m49x61yesmb6, PR C) -----------------
+
+
+def _old_active_memberships(member_id: str, *columns: Any) -> Any:
+    column = t.membership.c.agent_id if member_id.startswith("agt-") else t.membership.c.human_id
+    return select(*columns).where(column == member_id, t.membership.c.active.is_(True))
+
+
+def _old_projects_of(conn: Connection, member_id: str) -> set[str]:
+    return set(
+        conn.execute(_old_active_memberships(member_id, t.membership.c.project_id)).scalars()
+    )
+
+
+def _old_reads_org(conn: Connection, human_id: str, org_id: str) -> bool:
+    if (
+        conn.execute(
+            select(t.org_member.c.human_id).where(
+                t.org_member.c.org_id == org_id, t.org_member.c.human_id == human_id
+            )
+        ).first()
+        is not None
+    ):
+        return True
+    m = t.membership.c
+    return (
+        conn.execute(
+            select(m.id)
+            .join(t.project, t.project.c.id == m.project_id)
+            .where(
+                t.project.c.owner_org_id == org_id,
+                m.human_id == human_id,
+                m.active.is_(True),
+            )
+            .limit(1)
+        ).first()
+        is not None
+    )
+
+
+def _old_may_read(conn: Connection, caller: Any, owner_id: str) -> bool:
+    from maity_hub import agent_owners, attached
+    from maity_hub.admin import is_instance_admin
+
+    if caller.kind == "agent":
+        if caller.agent_id == owner_id:
+            return True
+        if caller.membership_id is not None:
+            memberships = select(t.membership.c.id).where(t.membership.c.id == caller.membership_id)
+        else:
+            memberships = attached.free_memberships(caller)
+        mine = set(
+            conn.execute(
+                select(t.membership.c.project_id).where(
+                    t.membership.c.id.in_(memberships), t.membership.c.trust != OUTSIDE
+                )
+            ).scalars()
+        )
+        return bool(mine & _old_projects_of(conn, owner_id))
+    if caller.kind != "human":
+        return False
+    me = caller.human_id
+    if me == owner_id:
+        return True
+    if owner_id.startswith("org-"):
+        return _old_reads_org(conn, me, owner_id)
+    if owner_id.startswith("agt-"):
+        if agent_owners.owner_of(conn, owner_id) == me:
+            return True
+    elif is_instance_admin(conn, me):
+        return True
+    my_projects = {
+        row.project_id: (row.trust, row.role_base)
+        for row in conn.execute(
+            select(t.membership.c.project_id, t.membership.c.trust, t.membership.c.role_base).where(
+                t.membership.c.human_id == me, t.membership.c.active.is_(True)
+            )
+        )
+    }
+    if set(my_projects) & _old_projects_of(conn, owner_id):
+        return True
+    if owner_id.startswith("hum-"):
+        admin_of = {
+            p
+            for p, (trust, role) in my_projects.items()
+            if has_scope(trust, role, "human", "members:admin")
+        }
+        agents_in = set(
+            conn.execute(
+                select(t.membership.c.project_id)
+                .join(t.agent_profile, t.agent_profile.c.id == t.membership.c.agent_id)
+                .where(t.agent_profile.c.owner_id == owner_id, t.membership.c.active.is_(True))
+            ).scalars()
+        )
+        return bool(admin_of & agents_in)
+    return False
+
+
+def _old_avatar(conn: Connection, caller: Any, owner_id: str) -> str | None:
+    if _old_may_read(conn, caller, owner_id):
+        return avatars.urls(conn, [owner_id])[owner_id]
+    if avatars.is_public(conn, HUB, owner_id):  # type: ignore[arg-type]
+        return avatars.public_urls(conn, [owner_id])[owner_id]
+    return None
+
+
+# --- the matrix ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def world(make_client: ClientFactory, migrated: Engine, settings: Any) -> World:
+    public_pages.configure(replace(settings, public_pages=True))
+    return World(make_client, migrated)
+
+
+def _human(engine: Engine, handle: str, **values: Any) -> str:
+    human_id = factory.human(engine, handle)
+    if values:
+        with engine.begin() as conn:
+            conn.execute(update(t.human).where(t.human.c.id == human_id).values(**values))
+    return human_id
+
+
+def _upload(engine: Engine, owner_id: str) -> None:
+    with engine.begin() as conn:
+        avatars.store_upload(conn, owner_id, image(size=(64, 64)))
+
+
+def _remove(engine: Engine, membership_id: int) -> None:
+    with engine.begin() as conn:
+        conn.execute(
+            update(t.membership)
+            .where(t.membership.c.id == membership_id)
+            .values(active=None, removed_at=clock.now())
+        )
+
+
+def _matrix(world: World, make_client: ClientFactory) -> tuple[dict[str, Any], dict[str, str]]:
+    """The callers and the targets: every branch of §6.10, both ways."""
+    engine = world.migrated
+    project = world.project_id
+    _upload(engine, world.owner.id)  # the instance admin, with an upload, public
+    _upload(engine, world.anna.id)  # a co-member with an upload, private below
+    with engine.begin() as conn:
+        conn.execute(
+            update(t.human).where(t.human.c.id == world.anna.id).values(public_profile=False)
+        )
+    flow.project(world.anna, "annas")  # a private project of anna's
+    with engine.connect() as conn:
+        annas = conn.execute(select(t.project.c.id).where(t.project.c.slug == "annas")).scalar_one()
+    unlisted = factory.agent(engine, annas, world.anna.id)  # anna's, in no public project
+    plain = _human(engine, "plain")  # no picture, in no project
+    shown = _human(engine, "shown")  # public, with an upload, in no project
+    _upload(engine, shown)
+    gone = _human(engine, "gone", deleted_at=clock.now())
+    _upload(engine, gone)
+    factory.membership(engine, project, "member", human_id=gone)
+    left = _human(engine, "left")
+    _upload(engine, left)
+    _remove(engine, factory.membership(engine, project, "member", human_id=left))
+    outsider = flow.human(pages(make_client), engine, "outsider")
+    outside_agent = factory.agent(engine, project, outsider.id, "coder", trust=OUTSIDE)
+    lead = flow.human(pages(make_client), engine, "lead")  # an admin of anna's project
+    factory.membership(engine, annas, "coder", "admin", human_id=lead.id)
+    org = make_org(world.owner)
+    add_member(engine, org["id"], world.anna.id, "member")
+    # Owners who share no project with their agent: only the owner branch lets them read it.
+    remote = _human(engine, "remote")  # its agent is in the public project, listed
+    remote_agent = factory.agent(engine, project, remote)
+    hermit = _human(engine, "hermit")  # its agent is in a private project, not listed
+    hidden = factory.project(engine, "hidden")
+    hermit_agent = factory.agent(engine, hidden, hermit)
+    # An agent in a project of the organisation: the organisation's member (anna, no member of
+    # the project) does not read it; its owner does. An agent's owner is always a human.
+    firm_project = factory.project(engine, "firm-work", owner_id=org["id"])
+    firm_agent = factory.agent(engine, firm_project, world.owner.id)
+    targets = {
+        "admin": world.owner.id,
+        "co-member": world.anna.id,
+        "listed agent": world.bot.id,
+        "unlisted agent": unlisted.agent_id,
+        "outside agent": outside_agent.agent_id,
+        "no picture": plain,
+        "public person": shown,
+        "deleted": gone,
+        "removed": left,
+        "outsider": outsider.id,
+        "lead": lead.id,
+        "organisation": org["id"],
+        "remote owner's listed agent": remote_agent.agent_id,
+        "hermit's unlisted agent": hermit_agent.agent_id,
+        "agent in the organisation's project": firm_agent.agent_id,
+    }
+    callers = {
+        "instance admin": SimpleNamespace(kind="human", human_id=world.owner.id),
+        "co-member": SimpleNamespace(kind="human", human_id=world.anna.id),
+        "stranger": SimpleNamespace(kind="human", human_id=plain),
+        "outsider": SimpleNamespace(kind="human", human_id=outsider.id),
+        "lead": SimpleNamespace(kind="human", human_id=lead.id),
+        "owner of a listed agent": SimpleNamespace(kind="human", human_id=remote),
+        "owner of an unlisted agent": SimpleNamespace(kind="human", human_id=hermit),
+        "agent": SimpleNamespace(
+            kind="agent",
+            agent_id=world.bot.id,
+            membership_id=None,
+            credential_id=world.bot.credential_id,
+        ),
+        "agent in its project": SimpleNamespace(
+            kind="agent",
+            agent_id=unlisted.agent_id,
+            membership_id=unlisted.membership_id,
+            credential_id=unlisted.credential_id,
+        ),
+        "outside agent": SimpleNamespace(
+            kind="agent",
+            agent_id=outside_agent.agent_id,
+            membership_id=None,
+            credential_id=outside_agent.credential_id,
+        ),
+        "runner": SimpleNamespace(kind="runner"),
+    }
+    return callers, targets
+
+
+def test_the_set_decides_every_caller_and_target_as_one_id_at_a_time(
+    world: World, make_client: ClientFactory
+) -> None:
+    callers, targets = _matrix(world, make_client)
+    ids = list(targets.values())
+    seen: set[tuple[bool, bool]] = set()
+    owned: set[tuple[str, str]] = set()
+    assert (len(callers), len(targets)) == (11, 15)
+    with world.migrated.connect() as conn:
+        for who, caller in callers.items():
+            read = avatars.readable(conn, caller, ids)
+            urls = avatars.shown(conn, HUB, caller, ids)  # type: ignore[arg-type]
+            for what, owner_id in targets.items():
+                old = _old_may_read(conn, caller, owner_id)
+                assert (owner_id in read) == old, (who, what)
+                assert avatars.may_read(conn, caller, owner_id) == old, (who, what)
+                before = _old_avatar(conn, caller, owner_id)
+                assert urls[owner_id] == before, (who, what)
+                seen.add((old, before is not None))
+                if old and _by_ownership_alone(conn, caller, owner_id):
+                    owned.add((who, what))
+    # Both answers occur, a readable target without a picture and a public picture included.
+    assert seen == {(True, True), (True, False), (False, True), (False, False)}, seen
+    # The owner branch (`agent_owners.owners_of`) is the one reason for these: the owner shares
+    # no project with its agent, and an agent's picture is no instance admin's to read.
+    assert owned == {
+        ("owner of a listed agent", "remote owner's listed agent"),
+        ("owner of an unlisted agent", "hermit's unlisted agent"),
+        ("outsider", "outside agent"),
+        ("instance admin", "agent in the organisation's project"),
+    }, owned
+    # A member of the organisation does not read the agent in its project.
+    with world.migrated.connect() as conn:
+        anna = callers["co-member"]
+        assert not avatars.may_read(conn, anna, targets["agent in the organisation's project"])
+
+
+def _by_ownership_alone(conn: Connection, caller: Any, owner_id: str) -> bool:
+    """Whether the caller, a human, reads this agent's picture only as its owner: it owns the
+    agent and holds no active membership in a project the agent is in."""
+    if caller.kind != "human" or not owner_id.startswith("agt-"):
+        return False
+    from maity_hub import agent_owners
+
+    if agent_owners.owners_of(conn, [owner_id]).get(owner_id) != caller.human_id:
+        return False
+    m = t.membership.c
+    theirs = set(
+        conn.execute(
+            select(m.project_id).where(m.agent_id == owner_id, m.active.is_(True))
+        ).scalars()
+    )
+    mine = set(
+        conn.execute(
+            select(m.project_id).where(m.human_id == caller.human_id, m.active.is_(True))
+        ).scalars()
+    )
+    return not theirs & mine
+
+
+def test_a_readable_person_without_a_picture_shows_none_even_when_public(
+    world: World, migrated: Engine
+) -> None:
+    """`avatar_url` is null where the caller may read the person and no picture applies,
+    though their profile is public: the public address is for a caller who may not read."""
+    plain = _human(migrated, "plain")
+    factory.membership(migrated, world.project_id, "member", human_id=plain)
+    anna = SimpleNamespace(kind="human", human_id=world.anna.id)
+    with migrated.connect() as conn:
+        assert avatars.readable(conn, anna, [plain]) == {plain}
+        assert avatars.shown(conn, HUB, anna, [plain]) == {plain: None}  # type: ignore[arg-type]
+
+
+# --- the statements -----------------------------------------------------------------------
+
+
+def _contacts(engine: Engine, me: str, reverse: bool) -> Any:
+    made = [0]
+
+    def grow(n: int) -> None:
+        for _ in range(n):
+            made[0] += 1
+            other = _human(engine, f"contact-{new_id('human')[4:]}")
+            _upload(engine, other)
+            pair = (other, me) if reverse else (me, other)
+            with engine.begin() as conn:
+                conn.execute(
+                    insert(t.contact).values(
+                        human_id=pair[0],
+                        contact_id=pair[1],
+                        since=clock.now() - timedelta(seconds=made[0]),
+                    )
+                )
+
+    return grow
+
+
+@pytest.mark.parametrize(("path", "reverse"), [("/me/contacts", False), ("/me/contact-of", True)])
+def test_the_contact_lists_cost_the_same_for_1_and_5_people(
+    world: World, make_client: ClientFactory, path: str, reverse: bool
+) -> None:
+    """Read by a human who is no instance admin, so every branch of the rule is asked."""
+    reader = flow.human(pages(make_client), world.migrated, "reader")
+    one, five = counts_for(
+        world.migrated,
+        lambda: reader.get(path, params={"limit": 200}),
+        _contacts(world.migrated, reader.id, reverse),
+    )
+    assert one == five, (one, five)
+    items = reader.get(path, params={"limit": 200}).json()["items"]
+    assert len(items) == 5 and all(i["avatar_url"] for i in items)  # public pictures
+
+
+def test_an_organisations_members_cost_the_same_for_1_and_5(
+    world: World, make_client: ClientFactory
+) -> None:
+    org = make_org(world.owner)
+    reader = flow.human(pages(make_client), world.migrated, "reader")
+    add_member(world.migrated, org["id"], reader.id, "member")
+
+    def grow(n: int) -> None:
+        for _ in range(n):
+            member = _human(world.migrated, f"member-{new_id('human')[4:]}")
+            _upload(world.migrated, member)
+            add_member(world.migrated, org["id"], member, "member")
+
+    # The organisation's owner and the reader are members already.
+    one, five = counts_for(
+        world.migrated, lambda: reader.get(f"/people/{org['handle']}"), grow, sizes=(3, 7), have=2
+    )
+    assert one == five, (one, five)
+    assert len(reader.get(f"/people/{org['handle']}").json()["members"]) == 7
+
+
+def _avatar_reads(engine: Engine, call: Any) -> int:
+    """The statements `call` sends from `avatars`: the rule and the pictures."""
+    seen = [0]
+
+    def count(_conn: Any, _cursor: Any, statement: str, *_: Any) -> None:
+        stack = traceback.extract_stack()
+        if counts(statement) and any(f.filename.endswith("avatars.py") for f in stack):
+            seen[0] += 1
+
+    with listening(engine, count, async_engines=False):
+        answer = call()
+    assert answer.status_code == 200, answer.text
+    return seen[0]
+
+
+def test_a_persons_listed_agents_cost_the_same_for_1_and_5(
+    world: World, make_client: ClientFactory
+) -> None:
+    """The listed agents of a person's page, read by a co-member of theirs."""
+    made = [1]  # the world's bot is listed already
+
+    def call() -> Any:
+        return world.anna.get(f"/people/{world.owner.handle}")
+
+    found = []
+    for size in (1, 5):
+        while made[0] < size:
+            made[0] += 1
+            handle = f"bot-{made[0]}"
+            flow.agent(
+                pages(make_client),
+                world.owner,
+                agent={"handle": handle, "display_name": handle},
+            )
+        found.append(_avatar_reads(world.migrated, call))
+        assert len(call().json()["agents"]) == size
+    assert found[0] == found[1], found
+
+
+# --- a membership that ends while the page is read ------------------------------------------
+
+
+def test_a_membership_ended_while_the_page_is_read_shows_no_picture(
+    world: World, make_client: ClientFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The reader shares a project with each contact, until its membership ends in `/me/
+    contacts`' own transaction, after the page's first read of the rule (a hook on the instance
+    admin's check, which the rule asks before it reads any membership). No contact's picture
+    is then the reader's to read: the membership ended before the statement that reads the
+    reader's memberships with the contact's, and the decision is made on that statement's
+    rows, not on a read of the reader's memberships taken before it."""
+    engine = world.migrated
+    reader = flow.human(make_client, engine, "reader")  # no public pages: no public fallback
+    member = factory.membership(engine, world.project_id, "member", human_id=reader.id)
+    contacts = []
+    for i in range(3):
+        other = _human(engine, f"colleague-{i}", public_profile=False)
+        _upload(engine, other)
+        factory.membership(engine, world.project_id, "member", human_id=other)
+        with engine.begin() as conn:
+            conn.execute(
+                insert(t.contact).values(
+                    human_id=reader.id, contact_id=other, since=clock.now() - timedelta(seconds=i)
+                )
+            )
+        contacts.append(other)
+    before = reader.get("/me/contacts").json()["items"]
+    assert all(i["avatar_url"] for i in before)  # a co-member reads them
+    from maity_hub import admin
+
+    real = admin.is_instance_admin
+    fired: list[bool] = []
+
+    def ending(conn: Connection, human_id: str) -> bool:
+        if not fired:
+            fired.append(True)
+            conn.execute(
+                update(t.membership)
+                .where(t.membership.c.id == member)
+                .values(active=None, removed_at=clock.now())
+            )
+        return real(conn, human_id)
+
+    monkeypatch.setattr(admin, "is_instance_admin", ending)
+    after = reader.get("/me/contacts")
+    monkeypatch.undo()
+    assert fired and after.status_code == 200, after.text
+    assert [i["avatar_url"] for i in after.json()["items"]] == [None, None, None]
+
+
+# --- the IN lists in chunks ---------------------------------------------------------------
+
+
+def test_many_targets_are_decided_in_chunks_alike(
+    world: World, make_client: ClientFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    callers, targets = _matrix(world, make_client)
+    ids = list(targets.values())
+    with world.migrated.connect() as conn:
+        by_default = {
+            who: (avatars.readable(conn, c, ids), avatars.shown(conn, HUB, c, ids))  # type: ignore[arg-type]
+            for who, c in callers.items()
+        }
+    monkeypatch.setattr(chunks, "CHUNK", 2)
+    widths: list[int] = []
+
+    def heard(_conn: Any, _cursor: Any, statement: str, *_: Any) -> None:
+        names = {f.name for f in traceback.extract_stack() if f.filename.endswith("avatars.py")}
+        if names & BATCHED and "is_public" not in names:
+            widths.append(max(in_lists(statement), default=0))
+
+    with (
+        listening(world.migrated, heard, async_engines=False),
+        world.migrated.connect() as conn,
+    ):
+        in_twos = {
+            who: (avatars.readable(conn, c, ids), avatars.shown(conn, HUB, c, ids))  # type: ignore[arg-type]
+            for who, c in callers.items()
+        }
+    assert in_twos == by_default
+    assert widths and max(widths) <= 2, widths

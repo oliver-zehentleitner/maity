@@ -395,7 +395,9 @@ says, and the answer never offers a page the visitor would not get. An unknown n
 deleted, suspended or pending account, a deleted organisation, and a person or an organisation
 that shows the caller nothing are the same `not_found`. `avatar_url` comes only where
 `avatars.may_read` lets the caller read the image; the organisation's picture got its rule there
-(its members and the members of its projects, §6.10), which the image route had lacked. The answer
+(its members and the members of its projects, §6.10), which the image route had lacked. Since
+tsk-m49x61yesmb6 the page asks it once for all its pictures, `avatars.readable` and `avatars.shown`
+(images.md bfafc5c9), by the same rule. The answer
 is `private, no-store`, a value `middleware.ROUTE_CACHE` now admits. `website` and `social` come
 from `person_links.admitted` and `person_links.shown`, the member views' rule, the hold rule
 included (under a hold on the profile `links_visible: everyone` counts as `colleagues`). A link
