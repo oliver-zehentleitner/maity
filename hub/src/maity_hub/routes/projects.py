@@ -56,7 +56,7 @@ from maity_hub import (
     wakeups,
 )
 from maity_hub import tables as t
-from maity_hub.access import Membership, member_row, membership
+from maity_hub.access import Membership, member_row_or_none, membership, membership_or_none
 from maity_hub.auth import second_factor
 from maity_hub.auth.caller import Caller
 from maity_hub.auth.caller import attachments as live_attachments
@@ -789,10 +789,12 @@ def _apply_policy(
         proposed["takeover_window_minutes"] = window
     if change.contract_arbiter is not None:
         arbiter = change.contract_arbiter
-        if arbiter != "trust:admin" and not _is_member(conn, project_id, arbiter):
-            errors["policy.contract_arbiter"] = "not_a_member"
-        elif arbiter != "trust:admin" and _is_guest(conn, project_id, arbiter):
-            errors["policy.contract_arbiter"] = "guest"
+        if arbiter != "trust:admin":
+            named = member_row_or_none(conn, project_id, arbiter)  # one read for both checks
+            if named is None:
+                errors["policy.contract_arbiter"] = "not_a_member"
+            elif named.trust == "guest":
+                errors["policy.contract_arbiter"] = "guest"
         proposed["contract_arbiter"] = arbiter
     if change.coordinator is not None:
         if (
@@ -872,18 +874,6 @@ def _agent_role(conn: Connection, project_id: str, member_id: str) -> str | None
     if row is None:
         return None
     return "admin" if in_admin_team(row.trust, row.role) else str(row.role)
-
-
-def _is_guest(conn: Connection, project_id: str, principal: str) -> bool:
-    return bool(member_row(conn, project_id, principal).trust == "guest")
-
-
-def _is_member(conn: Connection, project_id: str, principal: str) -> bool:
-    try:
-        member_row(conn, project_id, principal)
-    except ApiError:  # not_found is the answer here, not an error
-        return False
-    return True
 
 
 def _export(conn: Connection, project: Any, request: Request) -> dict[str, Any] | None:
@@ -970,10 +960,7 @@ def _reader(conn: Connection, project: Any, request: Request) -> Membership | No
     caller = getattr(request.state, "caller", None)
     if caller is None:
         return None
-    try:
-        return membership(conn, caller, namespace.full_name(conn, project))
-    except ApiError:
-        return None
+    return membership_or_none(conn, caller, namespace.full_name(conn, project))
 
 
 def _serve_restricted(
