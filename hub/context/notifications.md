@@ -1962,9 +1962,9 @@ marks are gone or its record items are security types mailed on their own.
 **Type:** decision
 **Status:** active
 **Evidence:** confirmed
-**Source:** card tsk-3ar6h2s0kff5, from the clean-up audit tsk-hgnbapyw7hnh (area 12, seq 125423); docs/api.md §2.6.5 and §18.1 ("kept 90 days"), §18.2 (open inbox items "stay listed while their matter is open, however old"; a stored position "kept at least 30 days after its last use"); `notifications/retention.py`, `mail/outbox.py` `Worker._prune`; tests in `tests/test_notification_retention.py`
+**Source:** card tsk-3ar6h2s0kff5, from the clean-up audit tsk-hgnbapyw7hnh (area 12, seq 125423); card tsk-n4k3tkacestm (one open-record rule for bell and sweep, `mail_disabled` past `records.KEPT`); docs/api.md §2.6.5 and §18.1 ("kept 90 days"), §18.2 (open inbox items "stay listed while their matter is open, however old"; a stored position "kept at least 30 days after its last use"), §18.7; `notifications/retention.py`, `notifications/records.py` `open_records`, `notifications/items.py` `_record_rows`, `mail/outbox.py` `Worker._prune`; tests in `tests/test_notification_retention.py` and `tests/test_bell_open_records.py`
 **See:** https://github.com/oliver-zehentleitner/maity — b735056d-fb73-458b-8a85-d656dc7e218b — as of 2026-11-14
-**Revisit when:** an index is built for the sweep (`mail_item_sent.mailed_at`, `notification_position.last_used_at`; card tsk-3ar6h2s0kff5 leaves it as a follow-up), the bell lists an open record past `records.KEPT` (TODO #280 for `mail_disabled`), or a new inbox record type is added to `records.INBOX`
+**Revisit when:** an index is built for the sweep (`mail_item_sent.mailed_at`, `notification_position.last_used_at`; card tsk-3ar6h2s0kff5 leaves it as a follow-up), the bell lists another open record type past `records.KEPT`, an open inbox record is mailed, or a new inbox record type is added to `records.INBOX`
 
 Nothing deleted `account_record`, `mail_item_sent`, `mail_delivery` or `notification_position`
 but an account's deletion, though the contract keeps records 90 days and stored positions 30 days
@@ -1981,9 +1981,24 @@ name `mail-retention`; the first sweep an hour after the process starts). It del
 - stored positions unused for 30 days.
 
 An inbox record whose matter is still open is kept past 90 days and goes on the first sweep
-after the matter closed, judged as the bell judges it: `registration_pending` while the
-registration it names is `pending`; `mail_disabled` while the human's `address_status` is
-`disabled`; `agents_not_listening` when it is the owner's newest of the type and its count is not 0.
+after the matter closed. The bell and the sweep judge it by one function, `records.open_records`
+(tsk-n4k3tkacestm; before, each had its own copy, and the bell judged `mail_disabled` by a 30-day
+window instead of the address): `registration_pending` while the registration it names is
+`pending`; `mail_disabled` when it is the human's newest of the type and their `address_status`
+is `disabled`, so an address disabled twice is one item, as §18.2 counts "a `mail_disabled`
+item while the address is disabled"; `agents_not_listening` when it is the owner's newest of the
+type and its count is not 0. The bell lists that one only while an instance is away under the
+`bell` mode, read live; the sweep keeps it without that look.
+
+The bell reads records of the last `records.KEPT` (`items._record_rows`), except `mail_disabled`,
+which it reads at any age: nothing writes it anew while the address stays disabled, so the bound
+would drop an open matter that §18.2 lists "however old". The other two keep the bound. A pending
+registration expires long before it. An `agents_not_listening` item is mailed, and the mailer
+remembers what it mailed for `SENT_KEPT` (`records.KEPT` plus a day); read past that, an item
+whose `mail_item_sent` row the sweep deleted would be mailed again. The digest writes a new
+record once the open one left `KEPT`, which keeps it listed
+(`test_an_open_record_older_than_the_bell_reads_is_written_anew`). `mail_disabled` is never
+mailed (`mailer.NEVER_MAILED`).
 
 Each table goes in batches of 500 rows chosen by key and deleted by key in a short transaction of
 their own; the DELETE checks the condition again, so a position used in between stays. Account

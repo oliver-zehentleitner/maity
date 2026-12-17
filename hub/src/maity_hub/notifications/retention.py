@@ -5,7 +5,8 @@ c28a0dba-829b-4476-a422-9eadcca9337a).
 Once an hour the mail worker (`outbox.Worker`) deletes:
 
 - account records past `records.KEPT` (90 days) and `MARGIN`, except an inbox record whose
-  matter is still open (`still_open`): it goes on the first sweep after its matter closed;
+  matter is still open (`records.open_records`, the bell's rule): it goes on the first sweep
+  after its matter closed;
 - `mail_item_sent` rows mailed more than `SENT_KEPT` ago: no item the mailer can still derive
   is that old, so the row can no longer stop a second mail;
 - `mail_delivery` rows past `DELIVERIES_KEPT`: the counters and the budget read the last hour;
@@ -28,7 +29,7 @@ from collections.abc import Sequence
 from datetime import datetime, timedelta
 from typing import Any
 
-from sqlalchemy import Column, Connection, Engine, Table, delete, func, or_, select, tuple_, update
+from sqlalchemy import Column, Engine, Table, delete, or_, select, tuple_, update
 
 from maity_hub import clock, worker_runs
 from maity_hub import tables as t
@@ -158,7 +159,7 @@ def _records(engine: Engine, before: datetime, stop: _Deadline) -> int:
             if not rows:
                 break
             after = rows[-1].n
-            kept = still_open(conn, rows)
+            kept = records.open_records(conn, rows)
             gone = [row.n for row in rows if row.n not in kept]
             if gone:
                 conn.execute(delete(t.account_record).where(c.n.in_(gone)))
@@ -166,61 +167,3 @@ def _records(engine: Engine, before: datetime, stop: _Deadline) -> int:
         if len(rows) < BATCH:
             break
     return done
-
-
-def still_open(conn: Connection, rows: Sequence[Any]) -> set[int]:
-    """The numbers of the inbox records among `rows` whose matter is still open (§18.1), read
-    as the bell reads them:
-
-    - `registration_pending`: while the registration it names waits for a decision;
-    - `mail_disabled`: while the human's address stays disabled;
-    - `agents_not_listening`: the human's newest record of the type, while its count is not 0.
-    """
-    by_type: dict[str, list[Any]] = {}
-    for row in rows:
-        if row.type in records.INBOX:
-            by_type.setdefault(row.type, []).append(row)
-    kept: set[int] = set()
-    pending = by_type.get("registration_pending", [])
-    if pending:
-        waiting = set(
-            conn.execute(
-                select(t.account_registration.c.human_id).where(
-                    t.account_registration.c.human_id.in_(
-                        {str((row.data or {}).get("human")) for row in pending}
-                    ),
-                    t.account_registration.c.status == "pending",
-                )
-            ).scalars()
-        )
-        kept |= {row.n for row in pending if str((row.data or {}).get("human")) in waiting}
-    disabled_rows = by_type.get("mail_disabled", [])
-    if disabled_rows:
-        disabled = set(
-            conn.execute(
-                select(t.notification_settings.c.human_id).where(
-                    t.notification_settings.c.human_id.in_({row.human_id for row in disabled_rows}),
-                    t.notification_settings.c.address_status == "disabled",
-                )
-            ).scalars()
-        )
-        kept |= {row.n for row in disabled_rows if row.human_id in disabled}
-    away = by_type.get("agents_not_listening", [])
-    if away:
-        c = t.account_record.c
-        newest = dict(
-            conn.execute(
-                select(c.human_id, func.max(c.n))
-                .where(
-                    c.human_id.in_({row.human_id for row in away}),
-                    c.type == "agents_not_listening",
-                )
-                .group_by(c.human_id)
-            ).all()
-        )
-        kept |= {
-            row.n
-            for row in away
-            if newest.get(row.human_id) == row.n and int((row.data or {}).get("instances", 0)) > 0
-        }
-    return kept
