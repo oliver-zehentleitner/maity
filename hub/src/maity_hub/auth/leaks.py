@@ -25,6 +25,7 @@ from maity_hub.auth.revocation import (
     tell_revoked,
 )
 from maity_hub.events import emit, lock_projects
+from maity_hub.notifications import security_events
 
 REASON = "leaked_in_payload"
 
@@ -102,9 +103,17 @@ def revoke_leaked(conn: Connection, found: list[credentials.Presented]) -> list[
         affected.update(placements.reading_projects(conn, runner.runner_id))
     lock_projects(conn, affected)
     revoked: list[str] = []
+    # The owners' records (§18.1), written last and in the order of the owners' ids: each
+    # locks its human's row (`records.write`), and two leaks of several credentials must take
+    # those rows in one order. Only for a revocation this call made: a concurrent leak of the
+    # same credential that revoked it first wrote the record already.
+    runners_told: list[Any] = []
     for runner in runners:
-        revoke_runner_credential(conn, runner.id, REASON, by=None)
+        if revoke_runner_credential(conn, runner.id, REASON, by=None):
+            runners_told.append(runner)
         revoked.append(runner.id)
+    # The projects each agent credential is told in, for its owner's one record (§18.1).
+    told_in: dict[str, list[str]] = {}
     # One row per project the instance was ever attached to: revoked once whatever its
     # attachments, told in each project it is in now. A project it was detached from hears
     # nothing (§6.17).
@@ -112,10 +121,13 @@ def revoke_leaked(conn: Connection, found: list[credentials.Presented]) -> list[
         if row.id not in verified:
             continue
         if row.id not in revoked:
-            revoke(conn, row.id, REASON, by=None)
+            if revoke(conn, row.id, REASON, by=None):
+                told_in[row.id] = []
             revoked.append(row.id)
         if row.detached_at is not None:
             continue
+        if row.id in told_in:
+            told_in[row.id].append(row.project_id)
         # Not `revoke_and_tell`: told per attachment row, each followed by its
         # `credential_in_payload`, and told even when a concurrent revocation won.
         tell_revoked(conn, row.project_id, row.agent_id, row.id, REASON, None)
@@ -127,6 +139,20 @@ def revoke_leaked(conn: Connection, found: list[credentials.Presented]) -> list[
             {"credential_id": row.id},
             subject=("credential", row.id),
         )
+    # One record per credential for its profile's owner, whatever its attachments (§18.1).
+    owners = {row.id: (str(row.owner_id), row.agent_id) for row in rows}
+    runner_of = {runner.id: runner.runner_id for runner in runners_told}
+    told = sorted(
+        [(security_events.runner_owner(conn, r.runner_id) or "", r.id) for r in runners_told]
+        + [(owners[c][0], c) for c in told_in]
+    )
+    for _, credential_id in told:
+        if credential_id in runner_of:
+            security_events.runner_credential_leaked(conn, credential_id, runner_of[credential_id])
+        else:
+            security_events.credential_leaked(
+                conn, credential_id, owners[credential_id][1], told_in[credential_id]
+            )
     return revoked
 
 
