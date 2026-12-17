@@ -196,20 +196,16 @@ def test_owned_target_reads_no_membership_of_the_caller(
 
 
 @pytest.mark.parametrize("member", [True, False])
-def test_change_of_owner_names_the_owner_as_actor_by_and_approver(
-    world: dict[str, Any], migrated: Engine, member: bool
-) -> None:
-    caller = Caller(
-        kind="human", via="cookie", human_id=world["outside"].id, credential_id="cred-x"
-    )
+def test_change_of_owner_names_the_owner_as_actor_by_and_approver(member: bool) -> None:
+    caller = Caller(kind="human", via="cookie", human_id="hum-outside", credential_id="cred-x")
     project = object()
     membership_id = 41 if member else None
     change = Change.of_owner(project, caller, membership_id)
     assert change == Change(
         project,
         line.owner_actor(caller, membership_id),
-        world["outside"].id,
-        world["outside"].id,
+        "hum-outside",
+        "hum-outside",
         "cred-x",
         "cookie",
     )
