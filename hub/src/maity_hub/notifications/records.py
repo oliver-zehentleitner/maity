@@ -63,7 +63,9 @@ OUTSIDE_CHAT = "outside_chat"
 def open_records(conn: Connection, rows: Sequence[Any]) -> set[int]:
     """The numbers of the inbox records among `rows` whose matter is still open (§18.1, §18.7):
     the one rule the bell (`items._record_items`) and the sweep (`retention`) read, in one
-    statement per type, whoever's records `rows` holds:
+    statement per type per call, two for `mail_disabled` when a human in `rows` has a disabled
+    address (the settings, then the newest record), whoever's records `rows` holds. A paged
+    listing calls it once per chunk, so this bounds the statements per call, not per request:
 
     - `registration_pending`: while the registration it names waits for a decision;
     - `mail_disabled`: the human's newest record of the type, while the address stays
