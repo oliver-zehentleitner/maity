@@ -1645,20 +1645,26 @@ part of what ruling Q1 withholds.
 No behaviour changed. `runners.repository_name(url)` names a stored
 repository URL as a runner's `repositories` patterns do: without
 `https://` and without trailing slashes, case kept.
-`runners.repository_offered(patterns, url)` says whether one of the
-patterns names it, by `fnmatchcase` (never `fnmatch`, which folds the case
+`runners.pattern_matches(pattern, name)` says whether one pattern names
+such a name, by `fnmatchcase` (never `fnmatch`, which folds the case
 where the platform does), a pattern that is not text naming nothing.
-`placements.check_repository` (a new placement, a spec change, the
-consent `go`) and `runners._capabilities_for` (the part of the runner a
-viewer who is not its owner reads, §15.3) both match by it.
+`runners.repository_offered(patterns, url)` names the URL once and asks
+it of each pattern. `placements.check_repository` (a new placement, a
+spec change, the consent `go`) calls `repository_offered`;
+`runners._capabilities_for` (the part of the runner a viewer who is not
+its owner reads, §15.3) names each of the viewer's URLs once per view and
+keeps a pattern that `pattern_matches` one of them. Both match by the one
+rule.
 
 Each caller keeps its own handling of what the other does not see, as it
 was before; none of these cases is settled:
 
 - A project without a repository (`None`): the check refuses it, 409
   `repository_not_offered` with "the project has no repository"; the view
-  skips it. A runner that does not offer the URL gets "the runner does not
-  offer the project's repository".
+  skips it. A project without a repository is reachable through the API
+  (a project may be created or changed without one). A runner that does
+  not offer the URL gets "the runner does not offer the project's
+  repository".
 - An empty URL: the check matches it as the name `""`, so a pattern `*`
   takes it; the view skips it (`if url`). The stored form refuses an empty
   URL, so only a row written by hand reaches either.
@@ -1667,8 +1673,10 @@ was before; none of these cases is settled:
   everything); the view shows it as it is. Hello's validation stores a
   list of text only.
 
-The order of the checks stays: placing refuses for the scope, the owner,
-the attachment, the project's state and the placement count first, then
+The order of the checks stays: placing refuses for the scope, the
+runner's attachment to the project (`runner_not_attached`), the runner's
+owner, the project's state, the live credential and the placement count
+first, then
 `harness_not_offered` (`check_offered`), then `repository_not_offered`.
 A spec change checks the harness and then the repository. The consent
 `go` (`_still_allowed`) checks the repository last, after the live
@@ -1685,8 +1693,12 @@ and left to a decision.
 - Moving the `None` and non-list guards into `repository_offered`: either
   choice changes one caller's answer.
 - A helper over many URLs for the view (`offered_patterns`): the view
-  calls `repository_offered([p], url)` per pair; the lists are at most 200
-  patterns and the viewer's few projects.
+  needs which patterns match, not whether one does; with `pattern_matches`
+  it names each URL once per view and asks each pattern of those names.
+- The view calling `repository_offered([p], url)` for each pattern and
+  URL (the first form of this change): it named every URL once per
+  pattern and built a list for each pair, where the code before named
+  each URL once per view.
 
 ## The request summary and the runner view drop the isolation's OS user by one strip; each keeps its own type handling
 

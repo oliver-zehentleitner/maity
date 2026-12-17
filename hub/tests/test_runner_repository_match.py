@@ -78,11 +78,31 @@ def test_a_pattern_offers_a_repository_by_fnmatchcase(
     assert runners.repository_offered(patterns, url) is offered
 
 
+@pytest.mark.parametrize(
+    ("pattern", "name", "matches"),
+    [
+        ("github.com/o/*", "github.com/o/maity", True),
+        ("github.com/o/maity", "github.com/o/maity", True),
+        ("github.com/o/*", "github.com/O/maity", False),
+        # The name is taken as given: no `https://` or slash is stripped here.
+        ("github.com/o/maity", "https://github.com/o/maity", False),
+        ("github.com/o/maity", "github.com/o/maity/", False),
+        ("*", "", True),
+        (None, "github.com/o/maity", False),
+        (7, "github.com/o/maity", False),
+        (["github.com/o/*"], "github.com/o/maity", False),
+    ],
+)
+def test_one_pattern_matches_a_name_already_made(pattern: Any, name: str, matches: bool) -> None:
+    assert runners.pattern_matches(pattern, name) is matches
+
+
 def test_the_case_is_kept_where_the_platform_folds_it(monkeypatch: pytest.MonkeyPatch) -> None:
     """`fnmatchcase`, not `fnmatch`: the latter folds the case where `os.path.normcase` does
     (Windows), which this POSIX host shows only with the fold put in."""
     monkeypatch.setattr(os.path, "normcase", str.lower)
     assert runners.repository_offered(["github.com/o/*"], "https://github.com/O/maity") is False
+    assert runners.pattern_matches("github.com/o/*", "github.com/O/maity") is False
 
 
 def _runner(capabilities: Any) -> Any:

@@ -326,8 +326,9 @@ def _capabilities_for(conn: Connection, row: Any, viewer_id: str | None) -> Any:
     names = set(namespace.full_names(conn, ids).values())
     # A project without a repository (or an empty URL) offers no pattern here; the
     # placement check refuses the first and matches the second (`check_repository`).
-    urls = [
-        url
+    # Each URL is named once per view, not once per pattern.
+    repositories = [
+        repository_name(url)
         for url in conn.execute(
             select(t.project.c.repository_url).where(t.project.c.id.in_(ids))
         ).scalars()
@@ -340,7 +341,7 @@ def _capabilities_for(conn: Connection, row: Any, viewer_id: str | None) -> Any:
         shown["repositories"] = [
             p
             for p in shown["repositories"]
-            if isinstance(p, str) and any(repository_offered([p], url) for url in urls)
+            if isinstance(p, str) and any(pattern_matches(p, r) for r in repositories)
         ]
     if isinstance(shown.get("targets"), list):
         shown["targets"] = [without_user(target) for target in shown["targets"]]
@@ -353,14 +354,21 @@ def repository_name(url: str) -> str:
     return url.removeprefix("https://").rstrip("/")
 
 
+def pattern_matches(pattern: Any, name: str) -> bool:
+    """Whether one of a runner's `repositories` patterns names the repository `name`, a
+    name already made by `repository_name`: `fnmatchcase`, never `fnmatch`, which folds the
+    case where the platform does; a pattern that is not text names nothing. The placement
+    check (`placements.check_repository`, through `repository_offered`) and a viewer's part
+    of the runner (`_capabilities_for`) match by this one rule; each keeps its own handling
+    of a missing URL and of a `repositories` value that is not a list."""
+    return isinstance(pattern, str) and fnmatch.fnmatchcase(name, pattern)
+
+
 def repository_offered(patterns: Iterable[Any], url: str) -> bool:
     """Whether one of the runner's `repositories` patterns names the repository at `url`:
-    `fnmatchcase` on `repository_name`, and a pattern that is not text names nothing. The
-    placement check (`placements.check_repository`) and a viewer's part of the runner
-    (`_capabilities_for`) match by this one rule; each keeps its own handling of a missing
-    URL and of a `repositories` value that is not a list."""
+    `pattern_matches` on its `repository_name`, the URL named once."""
     name = repository_name(url)
-    return any(fnmatch.fnmatchcase(name, p) for p in patterns if isinstance(p, str))
+    return any(pattern_matches(p, name) for p in patterns)
 
 
 def isolation_without_user(isolation: dict[str, Any]) -> dict[str, Any]:
