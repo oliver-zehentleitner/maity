@@ -9,13 +9,12 @@ from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 from pydantic import Field
 
-from maity_hub import events, forge, forge_project_tokens, orgs
+from maity_hub import events, forge, forge_project_tokens, orgs, project_names
 from maity_hub.access import Membership, membership
 from maity_hub.auth import second_factor
 from maity_hub.deps import HumanCaller, engine_of, settings_of
 from maity_hub.errors import (
     ApiError,
-    forbidden,
     invalid,
     probe_not_configured,
     require_secret_key,
@@ -75,11 +74,13 @@ def put_token(slug: str, body: TokenIn, request: Request, caller: HumanCaller) -
     with engine.begin() as conn:  # before the token goes to GitLab
         mine = membership(conn, caller, slug)
         project = mine.project
-        if project.owner_org_id is not None:
-            if orgs.role_of(conn, project.owner_org_id, mine.row.human_id) != "owner":
-                raise orgs.org_role()
-        elif not _namespace_owner(mine):
-            raise forbidden(message="only the project's namespace owner sets its GitLab token")
+        # No `humans_only` text: `HumanCaller` admits no agent (`this endpoint is for humans`).
+        project_names.require_namespace_owner(
+            conn,
+            mine,
+            humans=None,
+            others="only the project's namespace owner sets its GitLab token",
+        )
         second_factor.require_step_up(conn, settings, caller)  # §2.8.4
         if project.repository_url is None or not _same_repository(body.url, project.repository_url):
             # GitLab is not called: the token only ever goes to the host the owner saw.

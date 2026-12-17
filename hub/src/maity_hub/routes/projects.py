@@ -1841,13 +1841,12 @@ def confirm_repository(
         project = mine.project
         if project.owner_org_id != found_owner:
             raise orgs.project_moved()
-        if mine.kind != "human":
-            raise humans_only("only the namespace owner confirms the repository")
-        if project.owner_org_id is not None:
-            if orgs.role_of(conn, project.owner_org_id, mine.row.human_id) != "owner":
-                raise orgs.org_role()
-        elif mine.row.human_id != project.owner_id:
-            raise forbidden(message="only the project's namespace owner confirms its repository")
+        project_names.require_namespace_owner(
+            conn,
+            mine,
+            humans="only the namespace owner confirms the repository",
+            others="only the project's namespace owner confirms its repository",
+        )
         second_factor.require_step_up(conn, settings_of(request), caller)  # §2.8.4
         if project.repository_url is None or not _same_repository(body.url, project.repository_url):
             # A co-admin's change between what the owner saw and the click is never
@@ -1967,14 +1966,12 @@ def _namespace_owner_only(conn: Connection, mine: Membership) -> None:
     """The page is published under the namespace owner's name, so its existence and its words
     are theirs: the human who is the namespace owner, any owner of the organisation that is
     (§16.9, §6.26)."""
-    project = mine.project
-    if mine.kind != "human":
-        raise humans_only("the public page is set by the namespace owner, a human")
-    if project.owner_org_id is not None:
-        if orgs.role_of(conn, project.owner_org_id, mine.row.human_id) != "owner":
-            raise orgs.org_role()
-    elif mine.row.human_id != project.owner_id:
-        raise forbidden(message="only the project's namespace owner sets its public page")
+    project_names.require_namespace_owner(
+        conn,
+        mine,
+        humans="the public page is set by the namespace owner, a human",
+        others="only the project's namespace owner sets its public page",
+    )
 
 
 def _authorise_patch(mine: Membership, body: ProjectPatch, given: set[str]) -> None:

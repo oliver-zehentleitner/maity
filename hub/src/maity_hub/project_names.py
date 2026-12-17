@@ -175,17 +175,35 @@ def _receiver(conn: Connection, project_id: str, human_id: str) -> Any:
     ).first()
 
 
-def authority(conn: Connection, mine: Membership) -> None:
-    """Who transfers a project: its namespace owner, a human; for a project of an organisation
-    any owner of it (§6.25, §6.26)."""
+def require_namespace_owner(
+    conn: Connection, mine: Membership, *, humans: str | None, others: str
+) -> None:
+    """Only the project's namespace owner, a human; for a project of an organisation any owner
+    of it (§6.25, §6.26). In this order: an agent is `humans_only` with `humans` (None: the
+    route admits humans only already, and asks nothing here); for an organisation's project a
+    role other than `owner` is `org_role` (`orgs.role_of`, one read); for a human's project anyone
+    but its owner is `forbidden` with `others`, no scope named. Each route says in its own words
+    what only the namespace owner does, and asks it where it did: the transfer
+    (`authority`), the repository confirmation, the public page and the GitLab token."""
     project = mine.project
-    if mine.kind != "human":
-        raise humans_only("a project is transferred by a human")
+    if humans is not None and mine.kind != "human":
+        raise humans_only(humans)
     if project.owner_org_id is not None:
         if orgs.role_of(conn, project.owner_org_id, mine.row.human_id) != "owner":
             raise orgs.org_role()
     elif mine.row.human_id != project.owner_id:
-        raise forbidden(message="only the project's namespace owner transfers it")
+        raise forbidden(message=others)
+
+
+def authority(conn: Connection, mine: Membership) -> None:
+    """Who transfers a project: its namespace owner, a human; for a project of an organisation
+    any owner of it (§6.25, §6.26)."""
+    require_namespace_owner(
+        conn,
+        mine,
+        humans="a project is transferred by a human",
+        others="only the project's namespace owner transfers it",
+    )
 
 
 def transfer(

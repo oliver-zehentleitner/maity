@@ -242,7 +242,9 @@ asked, is the entry below (tsk-svg6mfthm7xv).
 **Revisit when:** a transfer may be answered by something other than a human's session, or §2.8.4 lists another call that moves a project
 
 `transfer_project` checks the caller's authority (`project_names.authority`: a human, the namespace owner
-or an owner of the project's organisation) and then `second_factor.require_step_up`, before it files or
+or an owner of the project's organisation, through `project_names.require_namespace_owner` in the
+transfer's own words, the one check the repository confirmation, the public page and the GitLab token
+ask too) and then `second_factor.require_step_up`, before it files or
 moves anything. That covers the three ways the call itself moves a project: into an organisation by one of
 its owners, out of an organisation to a human who is an owner, and an owner's hand-over of an
 organisation's project to themselves. The `go` that moves a project is asked as well, on the project route
