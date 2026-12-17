@@ -13,7 +13,7 @@ from fastapi import APIRouter, Path, Request
 from fastapi.responses import JSONResponse
 from pydantic import Field, ValidationInfo, field_validator
 from pydantic_core import PydanticCustomError
-from sqlalchemy import Connection, and_, func, select, true, update
+from sqlalchemy import Connection, func, select, update
 from starlette.concurrency import run_in_threadpool
 
 from maity_hub import (
@@ -44,7 +44,7 @@ from maity_hub import (
 )
 from maity_hub import tables as t
 from maity_hub.access import Membership, member_row, membership, reads_from_outside
-from maity_hub.auth.caller import Caller
+from maity_hub.auth.caller import Caller, still_holds
 from maity_hub.config import Settings
 from maity_hub.deps import AnyCaller, EventsCaller, engine_of, settings_of, wait_of
 from maity_hub.errors import ApiError, forbidden, humans_only, invalid, not_found
@@ -156,11 +156,10 @@ def _reads_event(conn: Connection, mine: Membership, seq: str) -> bool:
     return group_chats.access(conn, row.conversation_id, mine) is not None
 
 
-_IN_EVENTS_PROJECT = idempotency.in_project(idempotency.column_of(t.event, by="seq", key=int))
+_EVENTS_PROJECT = idempotency.column_of(t.event, by="seq", key=int)
+_IN_EVENTS_PROJECT = idempotency.in_project(_EVENTS_PROJECT)
 idempotency.register(
-    "event",
-    _load_for_caller,
-    idempotency.in_project(idempotency.column_of(t.event, by="seq", key=int), _reads_event),
+    "event", _load_for_caller, idempotency.in_project(_EVENTS_PROJECT, _reads_event)
 )
 
 
@@ -236,49 +235,12 @@ async def read_events(slug: str, request: Request, caller: EventsCaller) -> JSON
         # A bridge's read for an agent (`for`); without it, `head_body` above (§8.3).
         return answer([], after, superseded=False)
 
-    def live_column() -> Any:
-        """True while the caller's credential is not revoked and its dashboard session not
-        ended, as one scalar for the look (`quiet`); `gone` reads the same for the read."""
-        held = []
-        if caller.credential_id is not None:
-            held.append(
-                select(t.credential.c.id)
-                .where(
-                    t.credential.c.id == caller.credential_id,
-                    t.credential.c.revoked_at.is_(None),
-                )
-                .exists()
-            )
-        if caller.human_session is not None:
-            held.append(
-                select(t.human_session.c.id_hash)
-                .where(
-                    t.human_session.c.id_hash == caller.human_session,
-                    t.human_session.c.ended_at.is_(None),
-                )
-                .exists()
-            )
-        return and_(true(), *held)
-
     def gone(conn: Connection) -> bool:
         """The caller's credential was revoked or replaced, or its dashboard session ended
         (a sign-out, a suspension), since the call began: the wait reads nothing more,
-        on every replica, not only the one whose registry ended it (§8.3)."""
-        if caller.credential_id is not None:
-            revoked = conn.execute(
-                select(t.credential.c.revoked_at).where(t.credential.c.id == caller.credential_id)
-            ).scalar()
-            if revoked is not None:
-                return True
-        if caller.human_session is not None:
-            ended = conn.execute(
-                select(t.human_session.c.ended_at).where(
-                    t.human_session.c.id_hash == caller.human_session
-                )
-            ).first()
-            if ended is None or ended.ended_at is not None:
-                return True
-        return False
+        on every replica, not only the one whose registry ended it (§8.3). One statement, the
+        rule the look reads too (`still_holds`)."""
+        return not conn.execute(select(still_holds(caller))).scalar()
 
     def read(waking: bool, since: int) -> tuple[list[dict[str, Any]], int] | None:
         """The events after `since` and the new cursor; None when a bridge's connection
@@ -370,7 +332,7 @@ async def read_events(slug: str, request: Request, caller: EventsCaller) -> JSON
         head = select(func.max(t.event.c.seq)).where(*past).scalar_subquery()
         # In the same statement, so the look stays one: the caller's credential or
         # session still holds (`gone`), not null where it does.
-        live = live_column()
+        live = still_holds(caller)
         if caller.kind == "agent":
             found = conn.execute(
                 select(t.membership, head.label("head"), live.label("live")).where(

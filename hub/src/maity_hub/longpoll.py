@@ -253,11 +253,9 @@ class Registry:
         on a plain `engine.begin()` (a sign-out, a password change) at the connection's
         commit. The wait's next pass reads the credential or session too (`routes/events`),
         on any replica."""
-        from maity_hub.events import on_commit
-
-        try:
-            on_commit(conn, lambda: self.end_keys(keys))
-        except RuntimeError:
+        if events.in_transaction(conn):
+            events.on_commit(conn, lambda: self.end_keys(keys))
+        else:  # a caller with a plain `engine.begin()`
             sqlalchemy.event.listen(conn, "commit", lambda _conn: self.end_keys(keys), once=True)
 
     def end_bridge(self, bridge_id: str) -> None:
