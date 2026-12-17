@@ -52,8 +52,9 @@ def counts(
     (`look`); without it the counts look themselves."""
     by_project: dict[str, dict[str, Any]] = {}
     chats = conversation_list.unread_chats(conn, where.memberships, where.human_id)
-    # The open requests of every project at once, each decided on its membership's row.
-    addressed = open_requests_of(conn, [mine.row for mine in where.memberships])
+    # The open requests of every project at once, each decided on its membership's row as the
+    # same statement reads it.
+    addressed = open_requests_of(conn, [mine.id for mine in where.memberships])
     for mine in where.memberships:
         entry = dict.fromkeys(COUNTED, 0)
         entry["inbox"] = addressed[mine.id]

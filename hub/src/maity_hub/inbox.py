@@ -5,8 +5,9 @@ Pure decisions over rows; `routes/requests.py` applies them in a transaction.
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable
 from dataclasses import dataclass
+from types import SimpleNamespace
 from typing import Any, Protocol
 
 from sqlalchemy import Connection, select
@@ -119,35 +120,44 @@ def addressed_to(request: Any, mine: Reader) -> bool:
 def open_requests(conn: Connection, mine: Membership) -> int:
     """Open requests addressed to this membership: `GET …/requests` with `to=me` (§7),
     through the listing's own rule so that the two cannot drift (`open_requests_of`)."""
-    return open_requests_of(conn, [mine.row])[mine.id]
+    return open_requests_of(conn, [mine.id])[mine.id]
 
 
-def open_requests_of(conn: Connection, rows: Sequence[Any]) -> dict[int, int]:
-    """`open_requests` for several membership rows at once, by membership id: the open
-    requests of all their projects in one statement for every `chunks.CHUNK` projects, each
-    decided by `addressed_to` for the membership of its project. The rule reads the row as
-    stored, as a plain membership of its own kind: never a bridge's view of it, which would
-    read an owner's or an admin's trust as a member's (§2.3). It reads no project."""
-    from maity_hub.events import CarriedRow  # events reads modules that read this one
+# The membership columns `addressed_to` reads (`Membership.id`, `trust`, `role`, `role_base`,
+# `principal_id`), read with the requests under labels no request column has.
+_READER = ("id", "project_id", "human_id", "agent_id", "trust", "role", "role_base")
 
-    found = {row.id: 0 for row in rows}
-    by_project: dict[str, list[Membership]] = {}
-    for row in rows:
-        stored = row._row if isinstance(row, CarriedRow) else row
-        mine = Membership(None, stored, "agent" if stored.agent_id else "human")
-        by_project.setdefault(row.project_id, []).append(mine)
-    r = t.request.c
-    for part in chunks(by_project):
-        for request in conn.execute(
-            select(t.request).where(
-                r.project_id.in_(part),
+
+def open_requests_of(conn: Connection, membership_ids: Iterable[int]) -> dict[int, int]:
+    """`open_requests` for several memberships at once, by membership id: for every
+    `chunks.CHUNK` memberships one statement reads the open requests of their projects joined
+    to the membership rows themselves, and `addressed_to` decides each request for the row read
+    with it. So a request is decided on the membership as the same statement sees it, never on
+    a row the caller read before: under READ COMMITTED a demotion that commits between the
+    caller's read and this one cannot count requests against the old trust (the review of
+    #2745). A membership that is no longer active then counts 0. The row is the stored one, a
+    plain membership of its own kind, never a bridge's view of it, which reads an owner's or
+    an admin's trust as a member's (§2.3). No project is read. A membership named twice is
+    read and counted once (the keys of `found`, which `chunks` takes without repeats)."""
+    found = dict.fromkeys(membership_ids, 0)
+    r, m = t.request.c, t.membership.c
+    reader = [m[name].label(f"reader_{name}") for name in _READER]
+    for part in chunks(found):
+        rows = conn.execute(
+            select(t.request, *reader)
+            .join(t.membership, m.project_id == r.project_id)
+            .where(
+                m.id.in_(part),
+                m.active.is_(True),
                 r.status == "open",
                 # A personal request is never addressed to a membership (§7): not read here.
                 r.personal.is_(False),
             )
-        ):
-            for mine in by_project[request.project_id]:
-                found[mine.id] += int(addressed_to(request, mine))
+        )
+        for row in rows:
+            held = SimpleNamespace(**{name: getattr(row, f"reader_{name}") for name in _READER})
+            mine = Membership(None, held, "agent" if held.agent_id else "human")
+            found[mine.id] += int(addressed_to(row, mine))
     return found
 
 

@@ -809,7 +809,11 @@ requests are counted per project in SQL. Since tsk-m49x61yesmb6 the count of the
 reads those of all the human's projects in one statement for every `chunks.CHUNK` projects
 (`inbox.open_requests_of`, which `GET /me` and `/bootstrap` use too) and decides each for its
 membership by `inbox.addressed_to`, on the stored row as a plain membership, never a bridge's
-view of it: still the rule `GET …/requests?to=me` lists by. A request lists one item, its latest addressed
+view of it: still the rule `GET …/requests?to=me` lists by. The membership rows are read in
+that same statement, joined to the requests, never taken from the caller's earlier read: under
+READ COMMITTED a demotion that commits after `/me` listed the projects would otherwise count
+the admins' requests, even one filed after it, against the old trust (security review of
+#2745); a membership no longer active then counts 0. One statement per chunk either way. A request lists one item, its latest addressed
 event (`ADDRESSED`); `_items_of` replaces the earlier one only among the rows it is given,
 so the paged read takes only each request's newest such event in SQL, and a forward never
 brings back the item it replaced on a later page. Measured on SQLite with 1,000 and 2,000 hub
