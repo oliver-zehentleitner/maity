@@ -219,13 +219,7 @@ def create_join(slug: str, body: JoinCreate, request: Request, caller: HumanCall
         # The owner decides in advance where an agent may go: a first join, a new instance
         # and a replacement alike (§6.3).
         allowed_projects.refuse(conn, agent_id, mine.project)
-        existing = conn.execute(
-            select(t.membership).where(
-                t.membership.c.project_id == mine.project.id,
-                t.membership.c.agent_id == agent_id,
-                t.membership.c.active.is_(True),
-            )
-        ).first()
+        existing = _active_member(conn, mine.project.id, agent_id)
         values = assignment(conn, mine, body, member_rule=member_rule, existing=existing)
         if existing is not None:
             values = _as_member(body, values, existing)
@@ -327,7 +321,7 @@ def _outsider_join(
     )
     allowed_projects.refuse(conn, agent_id, outsider.project)  # §6.3
     project = lock_project(conn, outsider.project.id)  # project roles and the count (§3.1)
-    existing = _active_member(conn, SimpleNamespace(project_id=project.id, agent_id=agent_id))
+    existing = _active_member(conn, project.id, agent_id)
     if not outsiders.joins_open(conn, project):  # again, as read under the lock
         raise not_found()
     outsiders.refuse_blocked(conn, project.id, human)  # §3.1, "The outsiders of a project"
@@ -960,7 +954,8 @@ def admission_holds(conn: Connection, row: Any) -> bool:
         # An outsider's placement is their agent's join (§3.1, "An outsider's agent on their
         # own runner"): checked again as the outsider's join is at its exchange.
         project = conn.execute(select(t.project).where(t.project.c.id == row.project_id)).one()
-        return outsiders.still_holds(conn, row, project, _active_member(conn, row)) is None
+        member = _active_member(conn, row.project_id, row.agent_id)
+        return outsiders.still_holds(conn, row, project, member) is None
     creator = conn.execute(
         select(t.membership.c.trust, t.membership.c.role_base).where(
             t.membership.c.project_id == row.project_id,
@@ -970,13 +965,7 @@ def admission_holds(conn: Connection, row: Any) -> bool:
     ).first()
     if creator is None:
         return False
-    member = conn.execute(
-        select(t.membership).where(
-            t.membership.c.project_id == row.project_id,
-            t.membership.c.agent_id == row.agent_id,
-            t.membership.c.active.is_(True),
-        )
-    ).first()
+    member = _active_member(conn, row.project_id, row.agent_id)
     if has_scope(creator.trust, creator.role_base, "human", "members:admin"):
         if member is not None:
             # A new instance of an admin or a proxy is the owner's to give (§3.1).
@@ -1405,7 +1394,7 @@ def _restricted_sentence(conn: Connection, row: Any, project: Any) -> str:
     the exchange creates, resolved when the page is served (§3.2, §6.1). Nothing for an agent
     that is an active member already (a new instance or a replacement enters nothing), and
     never how many cards have a text: whoever holds the URL reads the page."""
-    if _active_member(conn, row) is not None:
+    if _active_member(conn, row.project_id, row.agent_id) is not None:
         return ""
     owner = _owner(conn, row)
     if not restricted.would_admit_agent(conn, project, row.agent_id, owner, row.trust):
@@ -1687,24 +1676,22 @@ def _consume(
     if not allowed_projects.admits(conn, allowed_projects.of_profile(conn, row.agent_id), project):
         # The list changed since the join was handed out (§6.3).
         raise _gone("the profile's allowed projects exclude this one", row)
+    # The agent's membership, read once under the project's lock: the checks below only read,
+    # so the row they are given is the one the exchange then adds to or creates beside.
+    member = _active_member(conn, row.project_id, row.agent_id)
     if row.trust == OUTSIDE:
         # An outsider's join (§3.1, "An outsider's agent"): the opt-in, the public page, the
         # creator still no member, the role and the count, again under the lock.
-        refused = outsiders.still_holds(conn, row, project, _active_member(conn, row))
+        refused = outsiders.still_holds(conn, row, project, member)
         if refused is not None:
             raise _gone(refused, row)
     elif row.member_rule:
-        _recheck_member_rule(conn, row, project, _active_member(conn, row))
+        _recheck_member_rule(conn, row, project, member)
     elif row.placement_id is None:
-        _recheck_creator(conn, row, _active_member(conn, row))
+        _recheck_creator(conn, row, member)
     agent_id = row.agent_id or _create_for_join(conn, row)
-    member = conn.execute(
-        select(t.membership).where(
-            t.membership.c.project_id == row.project_id,
-            t.membership.c.agent_id == agent_id,
-            t.membership.c.active.is_(True),
-        )
-    ).first()
+    if row.agent_id is None:  # the profile a pickup made just now: asked as before
+        member = _active_member(conn, row.project_id, agent_id)
     if member is None and (
         row.replaces is not None or (row.placement_id and row.agent_id and not admits(row))
     ):
@@ -1890,13 +1877,15 @@ def _told_of_takeover(conn: Connection, project: Any, new: Any) -> list[str]:
     return list(dict.fromkeys(told))
 
 
-def _active_member(conn: Connection, row: Any) -> Any:
-    if row.agent_id is None:
+def _active_member(conn: Connection, project_id: str, agent_id: str | None) -> Any:
+    """The agent's active membership in the project (its whole row), None for none; no
+    statement for a profile that does not exist yet (`agent_id` None, a pickup's new one)."""
+    if agent_id is None:
         return None
     return conn.execute(
         select(t.membership).where(
-            t.membership.c.project_id == row.project_id,
-            t.membership.c.agent_id == row.agent_id,
+            t.membership.c.project_id == project_id,
+            t.membership.c.agent_id == agent_id,
             t.membership.c.active.is_(True),
         )
     ).first()
