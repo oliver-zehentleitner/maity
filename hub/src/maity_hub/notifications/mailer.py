@@ -1,6 +1,7 @@
 """Notification mail (docs/api.md §18.4, §18.5): which items a human gets by mail, when,
 and what the mail says. The kinds are `inbox`, `chat`, `mention` and `invitation`; `security`
-is a mail of its own for a new sign-in.
+is a mail of its own for a new sign-in, and the security events of a project are notification
+mail by the `security` mode (`records.PROJECT_SECURITY`).
 
 Per kind the human chose `immediate` (within about two minutes, every item that fell due
 in that window in one mail, at most ten such mails an hour), `hourly` (at the full hour),
@@ -175,12 +176,16 @@ def for_human(
             continue
         _mark(conn, human_id, [item])
         queued += 1
-    # Security in a digest travels with it like any kind (§18.4).
+    # Security in a digest travels with it like any kind (§18.4). The security events of a
+    # project are notification mail in every mode, `immediate` included, by the `security`
+    # mode and against `max_per_hour`: others cause them, not the human's own account (§16.2).
     digested_security = modes.get("security") in preferences.DIGESTS
     mailable = [
         i
         for i in pending
-        if i.kind in MAILED_KINDS or (digested_security and i.record_type == SIGN_IN_ALERT)
+        if i.kind in MAILED_KINDS
+        or (digested_security and i.record_type == SIGN_IN_ALERT)
+        or i.record_type in records.PROJECT_SECURITY
     ]
     if _quiet(prefs.get("quiet_hours"), local):
         _set_state(conn, human_id, stamp=moved, waiting=_waiting(mailable, modes))
