@@ -11,7 +11,7 @@ a runner comes to read anything of the project. The routes are in
 from __future__ import annotations
 
 import fnmatch
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from typing import Any
 
 from sqlalchemy import Connection, insert, or_, select, update
@@ -324,8 +324,10 @@ def _capabilities_for(conn: Connection, row: Any, viewer_id: str | None) -> Any:
         return capabilities
     ids = _project_ids(conn, row.id, viewer_id)
     names = set(namespace.full_names(conn, ids).values())
-    repositories = [
-        url.removeprefix("https://").rstrip("/")
+    # A project without a repository (or an empty URL) offers no pattern here; the
+    # placement check refuses the first and matches the second (`check_repository`).
+    urls = [
+        url
         for url in conn.execute(
             select(t.project.c.repository_url).where(t.project.c.id.in_(ids))
         ).scalars()
@@ -334,23 +336,45 @@ def _capabilities_for(conn: Connection, row: Any, viewer_id: str | None) -> Any:
     shown = dict(capabilities)
     if isinstance(shown.get("projects"), list):
         shown["projects"] = [p for p in shown["projects"] if p in names]
-    if isinstance(shown.get("repositories"), list):
+    if isinstance(shown.get("repositories"), list):  # anything else is shown as it is
         shown["repositories"] = [
             p
             for p in shown["repositories"]
-            if isinstance(p, str) and any(fnmatch.fnmatchcase(r, p) for r in repositories)
+            if isinstance(p, str) and any(repository_offered([p], url) for url in urls)
         ]
     if isinstance(shown.get("targets"), list):
         shown["targets"] = [without_user(target) for target in shown["targets"]]
     return shown
 
 
+def repository_name(url: str) -> str:
+    """A stored repository URL as a runner's `repositories` patterns name it (§15.3):
+    without `https://` and without trailing slashes, its case kept."""
+    return url.removeprefix("https://").rstrip("/")
+
+
+def repository_offered(patterns: Iterable[Any], url: str) -> bool:
+    """Whether one of the runner's `repositories` patterns names the repository at `url`:
+    `fnmatchcase` on `repository_name`, and a pattern that is not text names nothing. The
+    placement check (`placements.check_repository`) and a viewer's part of the runner
+    (`_capabilities_for`) match by this one rule; each keeps its own handling of a missing
+    URL and of a `repositories` value that is not a list."""
+    name = repository_name(url)
+    return any(fnmatch.fnmatchcase(name, p) for p in patterns if isinstance(p, str))
+
+
+def isolation_without_user(isolation: dict[str, Any]) -> dict[str, Any]:
+    """A target's `isolation` without the OS user the agents run as (§15.3): a new dict,
+    the stored one untouched. It takes a dict; each caller keeps its own handling of
+    anything else (`without_user` passes it through, `placements._isolation` fails)."""
+    return {k: v for k, v in isolation.items() if k != "user"}
+
+
 def without_user(target: Any) -> Any:
     """A target with its `isolation` but not the OS user the agents run as."""
     if not isinstance(target, dict) or not isinstance(target.get("isolation"), dict):
         return target
-    isolation = {k: v for k, v in target["isolation"].items() if k != "user"}
-    return {**target, "isolation": isolation}
+    return {**target, "isolation": isolation_without_user(target["isolation"])}
 
 
 def runner_view(

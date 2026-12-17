@@ -1631,3 +1631,90 @@ part of what ruling Q1 withholds.
   itself trusts for a read.
 - Leaving the key out where the kind is `null`: the runner could not tell
   an older hub from an unlisted host.
+
+## A runner's repository patterns match by one rule for the placement check and the viewer's part; each caller keeps its own edge cases
+
+**Id:** 29730dad-3687-4fd9-87af-0d19a21510a5
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-3jhg5wn9r1xx (item 1), its survey and the lead's go on the plan; `hub/tests/test_runner_repository_match.py`
+**See:** placements.md#one-rule-for-when-a-placement-may-start-one-close-for-what-ends-it-from-outside — 2b1fd437-a82e-48a2-a1a2-31ea6ad6c39e — as of 2026-12-17
+**Revisit when:** the lead settles one of the edge cases below, the stored repository URL stops being `https://` with a lower-case host and no trailing slash (`forge.stored_repository_url`), or hello's `Capabilities` stops requiring `repositories` to be a list of non-empty text
+
+No behaviour changed. `runners.repository_name(url)` names a stored
+repository URL as a runner's `repositories` patterns do: without
+`https://` and without trailing slashes, case kept.
+`runners.repository_offered(patterns, url)` says whether one of the
+patterns names it, by `fnmatchcase` (never `fnmatch`, which folds the case
+where the platform does), a pattern that is not text naming nothing.
+`placements.check_repository` (a new placement, a spec change, the
+consent `go`) and `runners._capabilities_for` (the part of the runner a
+viewer who is not its owner reads, §15.3) both match by it.
+
+Each caller keeps its own handling of what the other does not see, as it
+was before; none of these cases is settled:
+
+- A project without a repository (`None`): the check refuses it, 409
+  `repository_not_offered` with "the project has no repository"; the view
+  skips it. A runner that does not offer the URL gets "the runner does not
+  offer the project's repository".
+- An empty URL: the check matches it as the name `""`, so a pattern `*`
+  takes it; the view skips it (`if url`). The stored form refuses an empty
+  URL, so only a row written by hand reaches either.
+- A `repositories` value that is not a list: the check iterates whatever
+  it is (a string's characters, a dict's keys, so `*` among them matches
+  everything); the view shows it as it is. Hello's validation stores a
+  list of text only.
+
+The order of the checks stays: placing refuses for the scope, the owner,
+the attachment, the project's state and the placement count first, then
+`harness_not_offered` (`check_offered`), then `repository_not_offered`.
+A spec change checks the harness and then the repository. The consent
+`go` (`_still_allowed`) checks the repository last, after the live
+credential, the open project, the owner's allowance and the harness. A
+restart and a `desired: running` do not check the repository.
+
+**Reason:** the match was written twice; a change to the normalisation or
+the matching function in one copy would let the check that decides where
+an agent may run and what a viewer is shown of the runner drift apart.
+Unifying the edge cases would change behaviour, so they are named here
+and left to a decision.
+
+**Rejected alternatives:**
+- Moving the `None` and non-list guards into `repository_offered`: either
+  choice changes one caller's answer.
+- A helper over many URLs for the view (`offered_patterns`): the view
+  calls `repository_offered([p], url)` per pair; the lists are at most 200
+  patterns and the viewer's few projects.
+
+## The request summary and the runner view drop the isolation's OS user by one strip; each keeps its own type handling
+
+**Id:** 69fbe112-1280-4e10-bb8e-e70aa3d4114e
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-3jhg5wn9r1xx (item 2), its survey and the lead's go on the plan; `hub/tests/test_runner_repository_match.py`
+**See:** placements.md#a-runners-repository-patterns-match-by-one-rule-for-the-placement-check-and-the-viewers-part-each-caller-keeps-its-own-edge-cases — 29730dad-3687-4fd9-87af-0d19a21510a5 — as of 2026-12-17
+**Revisit when:** a non-dict isolation can be stored (hello's `Isolation` model changes), or the request summary or the view starts showing more of the owner's target configuration
+
+No behaviour changed. `runners.isolation_without_user(isolation)` drops
+the OS `user` from a target's isolation in a shallow copy, the stored
+capabilities untouched; a missing `user` and `user: null` come out alike,
+without the key. `runners.without_user` (each target of a viewer's part of
+the runner, §15.3) and `placements._isolation` (the `isolation` of a
+consent request's placement summary, §15.11) call it, each with its own
+type handling as before: `without_user` returns a target that is not a
+dict, or whose isolation is not a dict, as it is; `_isolation` returns
+`None` for no isolation and fails on one that is neither a dict nor
+`None`. Hello's `Isolation` is always a dict, so neither case is reached
+from the API; which one is right is not settled.
+
+**Reason:** the user an owner's agents run as is the owner's
+configuration; two copies of the strip could drift and show it to one
+kind of reader and not the other.
+
+**Rejected alternatives:**
+- Having `_isolation` call `without_user({"isolation": found})`, as the
+  card proposed: it would pass a non-dict isolation through to the
+  request's readers instead of failing, a behaviour change.
