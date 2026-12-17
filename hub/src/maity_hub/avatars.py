@@ -729,10 +729,14 @@ def readable(conn: Connection, caller: Any, owner_ids: Iterable[str]) -> set[str
 
     The set form of the rule, for a page at once: each branch reads all of its ids in one
     statement for every `chunks.CHUNK` ids, whatever their number. A branch that compares the
-    caller's memberships with the target's reads both in the same statement (a join), so a
-    membership that ends while a page is built is never taken for one that still holds, as
-    the rule asked one id at a time read them again for every id. The agents' owners come
-    from `agent_owners.owners_of`, the one batch read of an agent's owner by its id."""
+    caller's memberships with the target's (a shared project, an admin of the agent's project,
+    an agent caller) reads both in one statement (a join) and decides on the rows it returned:
+    the two memberships come from one statement's snapshot, never from reads at two moments.
+    Nothing holds after that statement: a membership that ends later, before the page is sent,
+    is not seen by this answer, as it was not when the rule was asked one id at a time (then
+    the caller's and the target's memberships were read in two statements even for one id).
+    The image itself is decided again when it is fetched (`GET /avatars/{id}`). The agents'
+    owners come from `agent_owners.owners_of`, the one batch read of an agent's owner by id."""
     wanted = {i for i in owner_ids if i}
     if not wanted:
         return set()

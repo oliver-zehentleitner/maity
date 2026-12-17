@@ -502,21 +502,31 @@ Each branch reads all its ids in one statement per `chunks.CHUNK` ids:
 the organisations (membership, then a project it owns), the agents'
 owners (`agent_owners.owners_of`), the instance admin once, a shared
 project, and an admin of a project where the human's agent is a member.
-The last two read the caller's memberships in the statement that reads
-the target's (a join), and decide on the rows that statement returned.
+The last two, and an agent caller's shared project, read the caller's
+memberships in the statement that reads the target's (a join), and
+decide on the rows that statement returned.
+
+What this guarantees, and no more: the caller's and the target's
+memberships a branch compares come from one statement's snapshot. A
+membership that ends after that statement, while the page is still being
+built or sent, is not seen by this answer; the next read sees it, and
+the image itself is decided again when it is fetched (`GET
+/avatars/{id}`, `may_read`). The rule asked one id at a time was no
+stronger: it read the caller's facts again for every id, but the
+caller's and the target's memberships in two statements even for one id.
 
 **Reason:** a list paid the whole rule per row: 7 statements a contact
 (9 and 37 for 1 and 5 contacts, 8 and 8 now). The rule had to stay one:
 a second copy for lists would drift from the image route's. Reading the
-caller's memberships once for the page and comparing them with the
-targets' later would take a membership that ends while the page is built
-for one that still holds, which the rule asked one id at a time never
-did, since it read them again for every id; the join keeps that.
+caller's memberships once at the start of the page and comparing them
+with the targets' later would pair facts from two moments, further apart
+for the later ids of a page; the join pairs facts from one.
 
 **Rejected alternatives:**
 - A batch helper beside `may_read`, the route keeping the old one: two
   rules for one question.
 - The caller's memberships read once at the start of the page: cheaper
-  by nothing (one statement either way) and stale for the later ids.
+  by nothing (one statement either way), and it pairs the caller's
+  memberships with targets' read later.
 - Batching an agent's public picture too: no page lists many agents by
   that path (a person's page takes the picture from its listed agents).

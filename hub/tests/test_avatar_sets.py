@@ -5,9 +5,9 @@ id of it; `avatars.shown` gives a page's `avatar_url`s with one `urls` and one `
 read. The rule is unchanged: a matrix of callers and targets is decided by a copy of the rule
 as it was read one id at a time (`_old_may_read`, `_old_avatar` below, the code of
 `avatars.may_read` and `routes.people._avatar` before this change) and by the set form, and
-the two agree everywhere. Each decision reads the caller's memberships in the statement that
-reads the target's, so a membership that ends while a page is built is not taken for one
-that still holds.
+the two agree everywhere on a stable database. A branch that compares the caller's memberships
+with the target's reads both in one statement, so a membership that ended before that
+statement is not paired with one read earlier; one that ends after it is the next read's.
 
 Measured on SQLite before the change, for 1 and 5 rows: `GET /me/contacts` 9 and 37
 statements, `GET /me/contact-of` 9 and 37, the reads of `avatars` for a person's listed agents
@@ -456,8 +456,9 @@ def test_a_membership_ended_while_the_page_is_read_shows_no_picture(
     """The reader shares a project with each contact, until its membership ends in `/me/
     contacts`' own transaction, after the page's first read of the rule (a hook on the instance
     admin's check, which the rule asks before it reads any membership). No contact's picture
-    is then the reader's to read: the decision reads the reader's memberships in the statement
-    that reads the contact's, as one id at a time read them again for every contact."""
+    is then the reader's to read: the membership ended before the statement that reads the
+    reader's memberships with the contact's, and the decision is made on that statement's
+    rows, not on a read of the reader's memberships taken before it."""
     engine = world.migrated
     reader = flow.human(make_client, engine, "reader")  # no public pages: no public fallback
     member = factory.membership(engine, world.project_id, "member", human_id=reader.id)
