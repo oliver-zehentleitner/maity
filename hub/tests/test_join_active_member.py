@@ -15,7 +15,7 @@ from maity_hub import tables as t
 from maity_hub.routes import joins
 from tests import factory, flow
 from tests.conftest import ClientFactory
-from tests.statements import count_statements, listening
+from tests.statements import count_answer, listening
 
 # The read of an agent's active membership by project and agent id, as `_active_member` sends it.
 _ACTIVE_AGENT = re.compile(
@@ -60,7 +60,8 @@ def test_a_profile_that_does_not_exist_yet_asks_nothing(
     """A pickup's new profile has no id before the exchange makes it: no statement."""
     pid = project_id(migrated)
     with migrated.begin() as conn:
-        assert count_statements(migrated, lambda: joins._active_member(conn, pid, None)) == 0
+        sent, found = count_answer(migrated, lambda: joins._active_member(conn, pid, None))
+    assert (sent, found) == (0, None)
 
 
 def _member_reads_in_consume(engine: Engine, call: Any) -> tuple[int, Any]:
