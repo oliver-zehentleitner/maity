@@ -25,6 +25,7 @@ from maity_hub.config import (
 )
 from maity_hub.mail import settings as mail_settings
 from maity_hub.mail.environment import DEFAULT_PORTS
+from maity_hub.mail.kinds import KINDS
 
 # The groups in the order of the answer (§16.14).
 GROUPS = (
@@ -169,39 +170,8 @@ ENTRIES: tuple[Entry, ...] = (
     Entry("MAITY_SMTP_PASSWORD_FILE", "mail", secret=True, admin=MAIL),
     Entry("MAITY_SMTP_FROM", "mail", admin=MAIL),
     Entry("MAITY_SMTP_REPLY_TO", "mail", admin=MAIL),
-    Entry("MAITY_MAIL_MAX_PER_HOUR", "mail", _mail("max_per_hour"), admin=MAIL),
-    Entry("MAITY_MAIL_SECURITY_MAX_PER_HOUR", "mail", _mail("security_max_per_hour"), admin=MAIL),
-    Entry("MAITY_MAIL_SIGN_IN_MAX_PER_HOUR", "mail", _mail("sign_in_max_per_hour"), admin=MAIL),
-    Entry(
-        "MAITY_MAIL_PASSWORD_RESET_MAX_PER_HOUR",
-        "mail",
-        _mail("password_reset_max_per_hour"),
-        admin=MAIL,
-    ),
-    Entry(
-        "MAITY_MAIL_REGISTRATION_MAX_PER_HOUR",
-        "mail",
-        _mail("registration_max_per_hour"),
-        admin=MAIL,
-    ),
-    Entry(
-        "MAITY_MAIL_SECOND_FACTOR_MAX_PER_HOUR",
-        "mail",
-        _mail("second_factor_max_per_hour"),
-        admin=MAIL,
-    ),
-    Entry(
-        "MAITY_MAIL_VERIFICATION_MAX_PER_HOUR",
-        "mail",
-        _mail("verification_max_per_hour"),
-        admin=MAIL,
-    ),
-    Entry(
-        "MAITY_MAIL_INVITATION_MAX_PER_HOUR",
-        "mail",
-        _mail("invitation_max_per_hour"),
-        admin=MAIL,
-    ),
+    # the budgets (`mail.kinds`); the answer orders them by name
+    *(Entry(k.env, "mail", _mail(k.field), admin=MAIL) for k in KINDS),
     Entry("MAITY_MAIL_ONLINE_GRACE_MINUTES", "mail", _mail("online_grace_minutes"), admin=MAIL),
     Entry("MAITY_MAIL_SIGNING_KEY", "mail", secret=True),
     # agents
