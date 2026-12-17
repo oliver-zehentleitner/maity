@@ -5,6 +5,6 @@
   disabled), and which human holds a normalized address are each one helper in
   `notifications.address` (`is_verified`, `holds_address`, `holder_of`), used where the hub
   wrote the same check by hand: the mail factor's and the account deletion's address, the
-  notification mail pass, the mail sign-in and the password reset, the admin's test send, the
-  hard-failure count, and the address change, removal, verification and claim. Every check
+  notification mail pass, the mail sign-in and the password reset, the admin's test send, and the
+  address change, removal, verification and claim. Every check
   answers as before, in the same order.
