@@ -31,6 +31,7 @@ from maity_hub.notifications.address import (
     VERIFY_BY_RECIPIENT_MAILS_DAY,
     VERIFY_BY_RECIPIENT_MAILS_HOUR,
     _recipient_over,
+    claim_verified,
     decide_held,
     has_verified_address,
     row_of,
@@ -577,6 +578,26 @@ def test_setting_a_disabled_address_again_enables_no_ordinary_mail(
     assert owner.get(S).json()["email"]["address_status"] == "verified"
 
 
+def test_a_disabled_address_stays_held_against_a_claim(
+    make_client: ClientFactory, migrated: Engine
+) -> None:
+    """A disabled address is still the account's: a registration's claim of it fails, as it
+    does for a verified one (§18.4, §18.7)."""
+    owner = disabled(make_client, migrated)
+    other = factory.human(migrated, "other")
+    addresses.prepare(migrated, None)  # the claim takes the lock without a route
+    with migrated.begin() as conn:
+        assert has_verified_address(conn, "me@example.org") is True
+        assert claim_verified(conn, "me@example.org", other, secret_key=None) is False
+    with migrated.connect() as conn:
+        holder = conn.execute(
+            select(t.notification_settings.c.human_id).where(
+                t.notification_settings.c.address_normalized == "me@example.org"
+            )
+        ).scalar()
+    assert holder == owner.id
+
+
 def test_the_confirmation_link_is_marked_and_the_mark_is_never_a_header(
     make_client: ClientFactory, migrated: Engine
 ) -> None:
@@ -859,6 +880,17 @@ def test_a_verified_change_tells_the_old_address_where_it_was_asked_from(
     assert "\nFrom: Firefox on Linux, 198.51.100.7\n" in notice.body
     assert "Safari" not in notice.body
     assert _origin(migrated, owner.id) == (None, None, None)  # deleted at the verification
+
+
+def test_a_change_through_the_api_keeps_the_sessions_ip(
+    make_client: ClientFactory, migrated: Engine
+) -> None:
+    """A change asked through the API keeps the asking session's IP address with the pending
+    address, as the session has it, without a test setting it: only a row pending at the
+    migration has none (`verify`, migration 20261115000000_address_where)."""
+    owner = verified(make_client, migrated, "old@example.org")
+    owner.patch(S, {"email": {"address": "new@example.org"}, "current_password": factory.PASSWORD})
+    assert _origin(migrated, owner.id)[2] is not None
 
 
 def test_the_origin_is_replaced_removed_and_voided_with_the_pending_address(
