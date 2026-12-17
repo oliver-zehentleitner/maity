@@ -27,7 +27,7 @@ from sqlalchemy import (
 
 from maity_hub import cards, clock, commitment, delivered, errors, namespace
 from maity_hub import tables as t
-from maity_hub.access import Membership, member_row, membership
+from maity_hub.access import Membership, member_row_or_none, membership, membership_or_none
 from maity_hub.auth.caller import Caller
 from maity_hub.errors import ApiError, invalid, not_found
 from maity_hub.events import Actor, emit, lock_project
@@ -867,40 +867,55 @@ def team_target(
     `owner_preferences`, §19.4), with the caller's own: its agent's owner may call
     without being a member; to anyone else who is no member the project does not exist
     (§2.3)."""
-    found = _owner_or_member(conn, caller, slug, member_id)
+    found = owner_or_member(conn, caller, slug, member_id)
     if not found.owns:
         _require_profile_owner(conn, caller, found.target)
     return found.target, found.reader
 
 
-class _OwnerOrMember(NamedTuple):
+class OwnerOrMember(NamedTuple):
     project: Any
     target: Any  # the membership row of `member_id`
     reader: Membership | None  # the caller's own; None for an owner outside the project
     owns: bool  # the caller owns the target's agent
 
 
-def _owner_or_member(conn: Connection, caller: Caller, slug: str, member_id: str) -> _OwnerOrMember:
-    """Who calls a PATCH on an agent membership that its owner may make without being a
-    member (§6.17, §6.18, §19.4): the human who owns the agent, member or not, else a member
-    of the project; the gate after this is the caller's. To anyone who is neither the project
-    does not exist (`not_found`, §2.3), and to a member a member id it does not have."""
+def owner_or_member(conn: Connection, caller: Caller, slug: str, member_id: str) -> OwnerOrMember:
+    """Who calls on an agent membership that its owner may reach without being a member
+    (§6.17, §6.18, §19.4, §3.1 "Who changes it"): the human who owns the agent, member or not,
+    else a member of the project; the gate after this is the caller's. To anyone who is neither
+    the project does not exist (`not_found`, §2.3), and to a member a member id it does not
+    have. The reads in this order: the project, the member, its owner, the caller's membership.
+    The raising shape; `owned_target` is the one that falls through (hub/context/instances.md)."""
     project = namespace.resolve(conn, slug)
     if project is None or caller.kind == "runner":
         raise not_found()
-    try:
-        target = member_row(conn, project.id, member_id)
-    except ApiError:
-        target = None
+    target = member_row_or_none(conn, project.id, member_id)
     if target is not None and owns_agent(conn, caller, target):
-        try:
-            return _OwnerOrMember(project, target, membership(conn, caller, slug), True)
-        except ApiError:
-            return _OwnerOrMember(project, target, None, True)
+        return OwnerOrMember(project, target, membership_or_none(conn, caller, slug), True)
     mine = membership(conn, caller, slug)  # not_found for a stranger
     if target is None:
         raise not_found()
-    return _OwnerOrMember(project, target, mine, False)
+    return OwnerOrMember(project, target, mine, False)
+
+
+def owned_target(
+    conn: Connection, caller: Caller, slug: str, member_id: str
+) -> tuple[Any, Any] | None:
+    """The project and the agent membership `member_id` names when the caller owns that agent,
+    member of the project or not; None otherwise (no such project, no such member, another's
+    agent), and the call is then left to the ordinary rules, which answer it as they would.
+    The reads in this order: the project, the member, its owner; the caller's membership is
+    the caller's to read, where its own path needs it. The shape that falls through, for the
+    owner's own ways around `members:admin` in `PATCH …/members/{id}` (§2.3, §3.1);
+    `owner_or_member` is the one that raises (hub/context/instances.md)."""
+    project = namespace.resolve(conn, slug)
+    if project is None:
+        return None
+    target = member_row_or_none(conn, project.id, member_id)
+    if target is None or not owns_agent(conn, caller, target):
+        return None
+    return project, target
 
 
 def owns_agent(conn: Connection, caller: Caller, target: Any) -> bool:
@@ -1049,9 +1064,9 @@ def patch_dormant(
         raise invalid({"dormant": "required"})
     if instance is None:
         raise invalid({"instance": "required"})
-    project, target, reader, owns = _owner_or_member(conn, caller, slug, member_id)
+    project, target, reader, owns = owner_or_member(conn, caller, slug, member_id)
     if not owns:
-        assert reader is not None  # a member: `_owner_or_member` refused anyone else
+        assert reader is not None  # a member: `owner_or_member` refused anyone else
         reader.require("members:admin")
     if target.agent_id is None:
         raise invalid({"dormant": "agents_only"}, "dormant is for agent instances")

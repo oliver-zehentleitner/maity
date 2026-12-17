@@ -27,10 +27,10 @@ from maity_hub import (
     told,
 )
 from maity_hub import tables as t
-from maity_hub.access import Membership, member_row, membership
+from maity_hub.access import Membership, member_row_or_none, membership, membership_or_none
 from maity_hub.auth.caller import Caller
 from maity_hub.deps import AnyCaller, engine_of, settings_of
-from maity_hub.errors import ApiError, forbidden, humans_only, invalid, not_found
+from maity_hub.errors import forbidden, humans_only, invalid, not_found
 from maity_hub.namespace import ProjectRoute
 from maity_hub.views import paused
 
@@ -41,13 +41,6 @@ COMMITMENT = ("commitment", "acknowledged_at", "acknowledge_by", "ack")
 SOUL_OUTLINE = ("version", "by", "confirmed_by", "updated_at")
 # Never "all but the text": `proposed_by` can name a project the reader is no member of.
 PREFERENCES_OUTLINE = ("human", *SOUL_OUTLINE)
-
-
-def _caller_membership(conn: Connection, caller: Caller, slug: str) -> Membership | None:
-    try:
-        return membership(conn, caller, slug)
-    except ApiError:
-        return None  # an owner outside the project (§6.2)
 
 
 def _outline(text: dict[str, Any] | None) -> dict[str, Any] | None:
@@ -222,11 +215,10 @@ def read_briefing(
         if caller.kind != "human":
             membership(conn, caller, slug)  # not_found outside the project
             raise humans_only("a human reads what an agent is told")
-        reader = _caller_membership(conn, caller, slug)
-        try:
-            target = member_row(conn, project.id, member_id)
-        except ApiError:
-            target = None
+        # Not `instances.owner_or_member`: the caller's membership is read first here, before
+        # the member, and an owner outside the project gets none (§6.2).
+        reader = membership_or_none(conn, caller, slug)
+        target = member_row_or_none(conn, project.id, member_id)
         if target is None:
             raise not_found()
         owns = instances.owns_agent(conn, caller, target)

@@ -178,6 +178,16 @@ def membership(conn: Connection, caller: Caller, slug: str) -> Membership:
     return of_row(conn, caller, project, row)
 
 
+def membership_or_none(conn: Connection, caller: Caller, slug: str) -> Membership | None:
+    """`membership`, None wherever it raises: for a caller who may act without being a member
+    (an agent's owner outside the project, §6.2), or a read that serves anyone. Every
+    `ApiError` counts as none, not only `not_found`, as each such read did before it."""
+    try:
+        return membership(conn, caller, slug)
+    except ApiError:
+        return None
+
+
 def bridge_windows(conn: Connection, caller: Caller) -> tuple[dict[str, int], ...]:
     """A bridge's call: its own membership's hidden windows (§6.2), which the reads hide beside
     the served agent's; none, and no statement, for any other call."""
@@ -923,16 +933,22 @@ def member_row_or_removed(conn: Connection, project_id: str, principal_id: str) 
 
 def member_row(conn: Connection, project_id: str, principal_id: str) -> Any:
     """The active membership of a principal (`hum-…` or `agt-…`) in a project."""
-    row = conn.execute(
+    row = member_row_or_none(conn, project_id, principal_id)
+    if row is None:
+        raise not_found()
+    return row
+
+
+def member_row_or_none(conn: Connection, project_id: str, principal_id: str) -> Any | None:
+    """`member_row`, None where it would answer `not_found`: one read, for a caller to whom a
+    principal that is no member is an answer, not an error."""
+    return conn.execute(
         select(t.membership).where(
             t.membership.c.project_id == project_id,
             (t.membership.c.agent_id == principal_id) | (t.membership.c.human_id == principal_id),
             t.membership.c.active.is_(True),
         )
     ).first()
-    if row is None:
-        raise not_found()
-    return row
 
 
 def admin_humans(conn: Connection, project_id: str) -> list[str]:

@@ -770,3 +770,53 @@ instances is the contract's to say.
   statement on every cross-project post that names an instance.
 - Narrow the cross-project chat to one project's memberships (or widen the group chat to all): a
   behaviour change a clean-up does not make.
+
+## An owner who may act without being a member is found by one of two helpers: one raises, one falls through
+
+**Id:** a06e847d-923d-4132-825a-38f1f80dea5f
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-12ar0qkfg95p (clean-up audit), the survey of the copies at 36c6cb4f and the lead's order to keep every difference a helper would erase; docs/api.md §2.3, §3.1 ("Who changes it", "The owner changes the role"), §6.2, §6.17, §6.18, §19.4
+**Revisit when:** one of the owner's own ways around `members:admin` in `PATCH …/members/{id}` should answer `not_found` instead of leaving the call to the ordinary rules, or the briefing reads should read the caller's membership in the same order
+
+Several routes let the human who owns an agent act on its membership whether or not they are a
+member of the project. They begin the same way: resolve the project, read the member, ask
+`instances.owns_agent`, read the caller's membership or none (`access.membership_or_none`). That
+start is written twice, in `instances`, for the two answers the routes give when the caller is not
+the owner:
+
+- `instances.owner_or_member` **raises**: the owner (member or not) or a member gets through, the
+  caller's membership with it (`reader`, None for an owner outside the project); anyone else, and a
+  member id that does not exist, is `not_found` (§2.3). Used by `team_target` (`team`,
+  `owner_preferences`, `discuss_first`), `patch_dormant` and `_subagents`, which then tells an owner
+  outside the project `join_rule`.
+- `instances.owned_target` **falls through**: `(project, target)` when the caller owns the agent,
+  else None, and the `PATCH` goes on to the ordinary rules, which answer it as they always did,
+  `members:admin` included. Used by `_owner_lifts_line_pause`, `_owner_sets_role` (which tells an
+  owner outside the project `join_rule`) and `_owner_sets_reports_to`. It reads no membership: the
+  line pause's own reads (the instance, its pause) come first, so each caller reads it where it did.
+
+`Change.of_owner(project, caller, membership_id)` is the change such an owner makes, the owner the
+actor (`line.owner_actor`), for the lifted pause, the owner's `reports_to` and the owner's removal
+of an outsider's agent; `join_rule()` is the one refusal of the two routes that give it.
+
+Two reads that begin the same way are left as they are, because a helper would change their
+statements: `list_briefings` reads no membership for the owner, and `read_briefing` reads the
+caller's membership before the member. They use `access.member_row_or_none` and
+`access.membership_or_none` only.
+
+**Reason:** the start was written seven times, and the copies differed in what they answer to a
+caller who is not the owner. A hook of the `PATCH` that answered `not_found` there would take the
+ordinary rules' answer from every admin and member who sends `role`, `reports_to` or a `paused:
+null` for someone else's agent; a route that falls through where it should refuse would show a
+stranger that the project exists. One helper with a flag for that would hide the difference at
+each call; two names keep it in sight.
+
+**Rejected alternatives:**
+- One helper returning `(project, target, reader | None)` for the hooks too: `_owner_lifts_line_pause`
+  would read the membership before its instance and pause checks, one statement more on every call
+  that the hook then leaves to the ordinary rules.
+- `owner_or_member` for `list_briefings` and `read_briefing`: one more read for the owner in the
+  first, the reads in another order in the second, where the card asked for no change at all.
+- A flag on one helper choosing raise or fall through: the same two behaviours behind one name.
