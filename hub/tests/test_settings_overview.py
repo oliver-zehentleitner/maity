@@ -9,7 +9,9 @@ from typing import Any
 import pytest
 from sqlalchemy import Engine
 
-from maity_hub import settings_overview
+from maity_hub import instance_settings as store
+from maity_hub import registration, settings_overview
+from maity_hub.auth import sign_in_settings
 from maity_hub.config import EMPTY_IS_SET, Settings
 from tests import flow
 from tests.conftest import ClientFactory
@@ -314,6 +316,64 @@ def test_empty_is_set_is_what_the_parsers_do() -> None:
             if isinstance(empty, Settings) and empty != _loaded(without):
                 taken.add(entry.name)
     assert taken == set(EMPTY_IS_SET)
+
+
+# Entries whose default, set on its own, stops the hub, so it cannot be compared with unset.
+ALONE_RAISES = {
+    # Setting a source asks for its commit too (config.parse_skill_commit).
+    "MAITY_KTW_SKILL_SOURCE",
+}
+
+
+def test_each_written_default_is_what_unset_loads() -> None:
+    """A default the overview writes out as a string is the hub's own: setting it loads the
+    same settings as leaving it unset. Only entries without an admin side: for those, unset
+    means the admin's value (or the store's default), which the test below pins instead."""
+    unset = Settings.from_env({})
+    checked = []
+    for entry in settings_overview.ENTRIES:
+        if entry.secret or not isinstance(entry.default, str) or entry.admin is not None:
+            continue
+        if entry.name in ALONE_RAISES:
+            with pytest.raises(ValueError):
+                Settings.from_env({entry.name: entry.default})
+            continue
+        assert Settings.from_env({entry.name: entry.default}) == unset, entry.name
+        checked.append(entry.name)
+    assert len(checked) >= 30
+
+
+def test_the_admin_sides_written_defaults_are_the_stores() -> None:
+    """The overview's defaults of settings the admin sets too are the defaults of the store
+    the admin writes to (§2.6.6, §16.2, §16.4): the sign-in switches and the registration mode,
+    written out here as literals, and the mail entries."""
+
+    def written(value: object) -> str:
+        return ("1" if value else "0") if isinstance(value, bool) else str(value)
+
+    stored = {
+        **{f"MAITY_SIGN_IN_{n.upper()}": f"sign_in.{n}" for n in sign_in_settings.FIELDS},
+        **{
+            f"MAITY_SIGN_IN_{p.upper()}": f"sign_in.providers.{p}"
+            for p in sign_in_settings.PROVIDERS
+        },
+        "MAITY_REGISTRATION": "registration.mode",
+        "MAITY_SMTP_TLS": "mail.tls",
+        "MAITY_MAIL_MAX_PER_HOUR": "mail.max_per_hour",
+        "MAITY_MAIL_SECURITY_MAX_PER_HOUR": "mail.security_max_per_hour",
+        "MAITY_MAIL_VERIFICATION_MAX_PER_HOUR": "mail.verification_max_per_hour",
+        "MAITY_MAIL_INVITATION_MAX_PER_HOUR": "mail.invitation_max_per_hour",
+        "MAITY_MAIL_SIGN_IN_MAX_PER_HOUR": "mail.sign_in_max_per_hour",
+        "MAITY_MAIL_SECOND_FACTOR_MAX_PER_HOUR": "mail.second_factor_max_per_hour",
+        "MAITY_MAIL_PASSWORD_RESET_MAX_PER_HOUR": "mail.password_reset_max_per_hour",
+        "MAITY_MAIL_REGISTRATION_MAX_PER_HOUR": "mail.registration_max_per_hour",
+        "MAITY_MAIL_ONLINE_GRACE_MINUTES": "mail.online_grace_minutes",
+    }
+    assert len(stored) == 17
+    entries = {e.name: e for e in settings_overview.ENTRIES}
+    for name, key in stored.items():
+        assert entries[name].default == written(store.SETTINGS[key].default), name
+    assert entries["MAITY_REGISTRATION"].default == registration.DEFAULTS["mode"]
 
 
 def test_an_empty_web_dir_is_shown_as_set(make_client: ClientFactory, migrated: Engine) -> None:

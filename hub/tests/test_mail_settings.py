@@ -8,23 +8,26 @@ import socket
 import time
 from collections.abc import Iterator
 from dataclasses import replace
+from datetime import timedelta
 from email import message_from_bytes
 from email.policy import default
 from pathlib import Path
 from typing import Any
 
 import pytest
-from sqlalchemy import Engine, select, update
+from sqlalchemy import Engine, insert, select, update
 
-from maity_hub import secretbox
+from maity_hub import clock, secretbox
+from maity_hub import instance_settings as store
 from maity_hub import tables as t
 from maity_hub.config import ConfigError, Settings
-from maity_hub.mail import address, environment, headers, settings, smtp
+from maity_hub.mail import address, environment, headers, outbox, settings, smtp
 from maity_hub.mail.environment import Sender
 from maity_hub.notifications.address import claim_verified, row_of
 from tests import factory, flow
 from tests.conftest import ClientFactory
 from tests.smtpfake import FakeSmtp, Script, certificate
+from tests.statements import count_statements
 from tests.test_mentions import agent_named
 
 KEY = base64.b64encode(b"k" * 32).decode()
@@ -169,6 +172,62 @@ def test_the_environment_and_the_patch_share_one_set_of_checks() -> None:
     assert not environment.sender_ok(None, "Maity")
 
 
+# The eight mail budgets as each place names them, in the canonical order: the kind in the
+# outbox, the field of the API and of `MailEnvironment`, the environment's name, the default.
+BUDGET_KINDS = (
+    ("notification", "max_per_hour", "MAITY_MAIL_MAX_PER_HOUR", 500),
+    ("security", "security_max_per_hour", "MAITY_MAIL_SECURITY_MAX_PER_HOUR", 100),
+    ("verification", "verification_max_per_hour", "MAITY_MAIL_VERIFICATION_MAX_PER_HOUR", 60),
+    ("invitation", "invitation_max_per_hour", "MAITY_MAIL_INVITATION_MAX_PER_HOUR", 60),
+    ("sign_in", "sign_in_max_per_hour", "MAITY_MAIL_SIGN_IN_MAX_PER_HOUR", 60),
+    ("second_factor", "second_factor_max_per_hour", "MAITY_MAIL_SECOND_FACTOR_MAX_PER_HOUR", 60),
+    (
+        "password_reset",
+        "password_reset_max_per_hour",
+        "MAITY_MAIL_PASSWORD_RESET_MAX_PER_HOUR",
+        30,
+    ),
+    ("registration", "registration_max_per_hour", "MAITY_MAIL_REGISTRATION_MAX_PER_HOUR", 30),
+)
+
+
+def test_each_budget_kind_has_its_field_its_environment_name_and_its_default() -> None:
+    assert type(outbox.BUDGETS) is dict and type(outbox.DROPPED_OVER_BUDGET) is tuple
+    assert {kind: field for kind, field, _, _ in BUDGET_KINDS} == outbox.BUDGETS
+    assert list(outbox.BUDGETS) == [kind for kind, _, _, _ in BUDGET_KINDS]
+    dropped = ("sign_in", "second_factor", "password_reset", "registration")
+    assert dropped == outbox.DROPPED_OVER_BUDGET
+    fields = [field for _, field, _, _ in BUDGET_KINDS]
+    assert list(settings.VALUE_FIELDS[6:14]) == fields
+    assert [name for name in settings.DEFAULTS if name.endswith("max_per_hour")] == fields
+    for _, field, name, budget in BUDGET_KINDS:
+        assert settings.DEFAULTS[field] == budget, field
+        stored = store.SETTINGS[f"mail.{field}"]
+        assert stored.default == budget, field
+        assert (stored.check(0), stored.check(1), stored.check(environment.MAX_PER_HOUR)) == (
+            None,
+            1,
+            environment.MAX_PER_HOUR,
+        )
+        assert stored.check(environment.MAX_PER_HOUR + 1) is None
+        mail = env_of(**{name: "7"}).mail
+        assert getattr(mail, field) == 7, name
+        others = [other for _, other, _, _ in BUDGET_KINDS if other != field]
+        assert all(getattr(mail, other) is None for other in others), name
+
+
+def test_the_budgets_in_the_environment_are_checked_in_the_canonical_order() -> None:
+    """With several budgets unusable at once, the first in the canonical order is the one
+    named: the order `environment.parse` reads them in."""
+    bad = {name: "0" for _, _, name, _ in BUDGET_KINDS}
+    for _, _, name, _ in BUDGET_KINDS:
+        with pytest.raises(environment.MailConfigError) as raised:
+            environment.parse(bad)
+        assert str(raised.value) == f"{name} must be a whole number from 1 to 1000000"
+        del bad[name]
+    assert environment.parse(bad) == environment.MailEnvironment()
+
+
 # --- reading and changing the settings ----------------------------------------------
 
 
@@ -203,6 +262,133 @@ def test_the_defaults_and_who_may_read_them(make_client: ClientFactory, migrated
     assert agent.get(PATH).status_code == 403
     assert agent.patch(PATH, {"enabled": False}).status_code == 403
     assert agent.post(f"{PATH}/test", {"to": "a@example.org"}).status_code == 403
+
+
+# The answer's keys in the contract's order (docs/api.md §16.2), the counters' included.
+VIEW_KEYS = [
+    "enabled",
+    "complete",
+    "missing",
+    "host",
+    "port",
+    "tls",
+    "username",
+    "password",
+    "from",
+    "reply_to",
+    "max_per_hour",
+    "security_max_per_hour",
+    "verification_max_per_hour",
+    "invitation_max_per_hour",
+    "sign_in_max_per_hour",
+    "second_factor_max_per_hour",
+    "password_reset_max_per_hour",
+    "registration_max_per_hour",
+    "online_grace_minutes",
+    "signing_key",
+    "secret_key",
+    "warnings",
+    "last_test",
+    "sent_last_hour",
+    "security_sent_last_hour",
+    "security_queued",
+    "verification_sent_last_hour",
+    "verification_queued",
+    "invitation_sent_last_hour",
+    "invitation_queued",
+    "sign_in_sent_last_hour",
+    "sign_in_dropped_last_hour",
+    "second_factor_sent_last_hour",
+    "second_factor_dropped_last_hour",
+    "password_reset_sent_last_hour",
+    "password_reset_dropped_last_hour",
+    "registration_sent_last_hour",
+    "registration_dropped_last_hour",
+    "failed_last_hour",
+]
+
+
+def test_the_answer_has_every_key_in_the_contracts_order(
+    make_client: ClientFactory, migrated: Engine
+) -> None:
+    owner = admin(make_client, migrated, env_of())
+    got = owner.get(PATH)
+    assert got.status_code == 200, got.text
+    assert list(got.json()) == VIEW_KEYS
+    patched = owner.patch(PATH, {"max_per_hour": 50})
+    assert patched.status_code == 200, patched.text
+    assert list(patched.json()) == VIEW_KEYS
+
+
+KINDS = [kind for kind, _, _, _ in BUDGET_KINDS]
+
+
+def _mail_rows(engine: Engine) -> None:
+    """For each kind (its index `i`): outbox rows in every status, `i + 1` waiting and one each
+    sending, sent, dropped and failed; deliveries of the last hour, `i + 1` sent, `i + 2`
+    dropped and `i + 3` failed; and one delivery of each outcome two hours ago."""
+    now = clock.now()
+    mails = []
+    deliveries = []
+    for i, kind in enumerate(KINDS):
+        statuses = ["waiting"] * (i + 1) + ["sending", "sent", "dropped", "failed"]
+        mails += [
+            {
+                "kind": kind,
+                "human_id": None,
+                "recipient": "a@example.org",
+                "subject": "s",
+                "body": "b",
+                "headers": {},
+                "created_at": now,
+                "not_before": now,
+                "attempts": 0,
+                "status": status,
+            }
+            for status in statuses
+        ]
+        for outcome, count in (("sent", i + 1), ("dropped", i + 2), ("failed", i + 3)):
+            deliveries += [{"kind": kind, "outcome": outcome, "at": now}] * count
+            deliveries.append({"kind": kind, "outcome": outcome, "at": now - timedelta(hours=2)})
+    with engine.begin() as conn:
+        conn.execute(insert(t.mail_outbox), mails)
+        conn.execute(insert(t.mail_delivery), deliveries)
+
+
+def test_the_counters_count_the_last_hour_and_the_waiting_mail(migrated: Engine) -> None:
+    """`*_sent_last_hour`, `*_dropped_last_hour` and `failed_last_hour` count the deliveries
+    of the last hour; `*_queued` the outbox's waiting and sending rows, however old. A kind
+    that is never dropped has no dropped counter, whatever the deliveries say."""
+    _mail_rows(migrated)
+    with migrated.connect() as conn:
+        got = settings.counters(conn)
+    assert got == {
+        "sent_last_hour": 1,
+        "security_sent_last_hour": 2,
+        "security_queued": 3,
+        "verification_sent_last_hour": 3,
+        "verification_queued": 4,
+        "invitation_sent_last_hour": 4,
+        "invitation_queued": 5,
+        "sign_in_sent_last_hour": 5,
+        "sign_in_dropped_last_hour": 6,
+        "second_factor_sent_last_hour": 6,
+        "second_factor_dropped_last_hour": 7,
+        "password_reset_sent_last_hour": 7,
+        "password_reset_dropped_last_hour": 8,
+        "registration_sent_last_hour": 8,
+        "registration_dropped_last_hour": 9,
+        "failed_last_hour": sum(i + 3 for i in range(8)),
+    }
+    assert list(got) == VIEW_KEYS[VIEW_KEYS.index("sent_last_hour") :]
+
+
+def test_the_counters_cost_a_fixed_number_of_statements(migrated: Engine) -> None:
+    """Counted on a connection already in use, so what opening it costs is not counted."""
+    _mail_rows(migrated)
+    with migrated.connect() as conn:
+        settings.counters(conn)
+        assert count_statements(migrated, lambda: settings.counters(conn)) == 4
 
 
 def test_the_admin_sets_values_and_the_environment_wins(
