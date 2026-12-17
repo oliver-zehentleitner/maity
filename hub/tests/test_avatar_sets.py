@@ -16,6 +16,7 @@ each the same for both sizes."""
 
 from __future__ import annotations
 
+import re
 import traceback
 from dataclasses import replace
 from datetime import timedelta
@@ -23,7 +24,19 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from sqlalchemy import Connection, Engine, insert, select, update
+from sqlalchemy import (
+    Alias,
+    CompoundSelect,
+    Connection,
+    Engine,
+    Join,
+    Select,
+    insert,
+    select,
+    union,
+    update,
+)
+from sqlalchemy.sql import visitors
 
 from maity_hub import avatars, chunks, clock, public_pages
 from maity_hub import tables as t
@@ -148,6 +161,70 @@ def _old_may_read(conn: Connection, caller: Any, owner_id: str) -> bool:
     return False
 
 
+def _old_branches(conn: Connection, caller: Any, owner_id: str) -> set[str]:
+    """Every branch of the old per-id rule that admits the pair, each asked on its own (the
+    rule itself stops at the first): which one decides a pair, and whether it decides alone."""
+    from maity_hub import agent_owners
+    from maity_hub.admin import is_instance_admin
+
+    found: set[str] = set()
+    if caller.kind == "agent":
+        if caller.agent_id == owner_id:
+            found.add("self")
+        probe = SimpleNamespace(**{**vars(caller), "agent_id": None})
+        if _old_may_read(conn, probe, owner_id):
+            found.add("shared project")
+        return found
+    if caller.kind != "human":
+        return found
+    me = caller.human_id
+    if me == owner_id:
+        found.add("self")
+    if owner_id.startswith("org-"):
+        member = conn.execute(
+            select(t.org_member.c.human_id).where(
+                t.org_member.c.org_id == owner_id, t.org_member.c.human_id == me
+            )
+        ).first()
+        if member is not None:
+            found.add("organisation member")
+        m = t.membership.c
+        in_project = conn.execute(
+            select(m.id)
+            .join(t.project, t.project.c.id == m.project_id)
+            .where(t.project.c.owner_org_id == owner_id, m.human_id == me, m.active.is_(True))
+        ).first()
+        if in_project is not None:
+            found.add("organisation project")
+        return found
+    if owner_id.startswith("agt-"):
+        if agent_owners.owner_of(conn, owner_id) == me:
+            found.add("owner")
+    elif is_instance_admin(conn, me):
+        found.add("instance admin")
+    rows = conn.execute(
+        select(t.membership.c.project_id, t.membership.c.trust, t.membership.c.role_base).where(
+            t.membership.c.human_id == me, t.membership.c.active.is_(True)
+        )
+    ).all()
+    if {r.project_id for r in rows} & _old_projects_of(conn, owner_id):
+        found.add("shared project")
+    if owner_id.startswith("hum-"):
+        admin_of = {
+            r.project_id for r in rows if has_scope(r.trust, r.role_base, "human", "members:admin")
+        }
+        agents_in = set(
+            conn.execute(
+                select(t.membership.c.project_id)
+                .join(t.agent_profile, t.agent_profile.c.id == t.membership.c.agent_id)
+                .where(t.agent_profile.c.owner_id == owner_id, t.membership.c.active.is_(True))
+            ).scalars()
+        )
+        if admin_of & agents_in:
+            found.add("admin of their agents")
+    return found
+
+
 def _old_avatar(conn: Connection, caller: Any, owner_id: str) -> str | None:
     if _old_may_read(conn, caller, owner_id):
         return avatars.urls(conn, [owner_id])[owner_id]
@@ -226,6 +303,18 @@ def _matrix(world: World, make_client: ClientFactory) -> tuple[dict[str, Any], d
     # the project) does not read it; its owner does. An agent's owner is always a human.
     firm_project = factory.project(engine, "firm-work", owner_id=org["id"])
     firm_agent = factory.agent(engine, firm_project, world.owner.id)
+    # A member of the organisation's project with no `org_member` row: it reads the
+    # organisation's picture by the project alone (the second branch of `_reads_orgs`).
+    contributor = _human(engine, "contributor")
+    factory.membership(engine, firm_project, "member", human_id=contributor)
+    # An admin of a project where a person's agent is a member, sharing no project with the
+    # person themselves: it reads their picture by the admin branch alone.
+    patron = _human(engine, "patron")  # in no project of its own
+    _upload(engine, patron)
+    workshop = factory.project(engine, "workshop")
+    factory.agent(engine, workshop, patron)
+    steward = _human(engine, "steward")
+    factory.membership(engine, workshop, "coder", "admin", human_id=steward)
     targets = {
         "admin": world.owner.id,
         "co-member": world.anna.id,
@@ -242,6 +331,7 @@ def _matrix(world: World, make_client: ClientFactory) -> tuple[dict[str, Any], d
         "remote owner's listed agent": remote_agent.agent_id,
         "hermit's unlisted agent": hermit_agent.agent_id,
         "agent in the organisation's project": firm_agent.agent_id,
+        "owner of an agent in another's project": patron,
     }
     callers = {
         "instance admin": SimpleNamespace(kind="human", human_id=world.owner.id),
@@ -251,6 +341,8 @@ def _matrix(world: World, make_client: ClientFactory) -> tuple[dict[str, Any], d
         "lead": SimpleNamespace(kind="human", human_id=lead.id),
         "owner of a listed agent": SimpleNamespace(kind="human", human_id=remote),
         "owner of an unlisted agent": SimpleNamespace(kind="human", human_id=hermit),
+        "member of an organisation's project": SimpleNamespace(kind="human", human_id=contributor),
+        "admin of a project with that agent": SimpleNamespace(kind="human", human_id=steward),
         "agent": SimpleNamespace(
             kind="agent",
             agent_id=world.bot.id,
@@ -281,13 +373,18 @@ def test_the_set_decides_every_caller_and_target_as_one_id_at_a_time(
     ids = list(targets.values())
     seen: set[tuple[bool, bool]] = set()
     owned: set[tuple[str, str]] = set()
-    assert (len(callers), len(targets)) == (11, 15)
+    alone: dict[str, set[tuple[str, str]]] = {}
+    assert (len(callers), len(targets)) == (13, 16)
     with world.migrated.connect() as conn:
         for who, caller in callers.items():
             read = avatars.readable(conn, caller, ids)
             urls = avatars.shown(conn, HUB, caller, ids)  # type: ignore[arg-type]
             for what, owner_id in targets.items():
                 old = _old_may_read(conn, caller, owner_id)
+                branches = _old_branches(conn, caller, owner_id)
+                assert bool(branches) == old, (who, what, branches)
+                if len(branches) == 1:
+                    alone.setdefault(next(iter(branches)), set()).add((who, what))
                 assert (owner_id in read) == old, (who, what)
                 assert avatars.may_read(conn, caller, owner_id) == old, (who, what)
                 before = _old_avatar(conn, caller, owner_id)
@@ -305,6 +402,23 @@ def test_the_set_decides_every_caller_and_target_as_one_id_at_a_time(
         ("outsider", "outside agent"),
         ("instance admin", "agent in the organisation's project"),
     }, owned
+    # Every branch of the rule is the one reason for some pair, so the set form is checked
+    # against each branch on its own, not only where another branch admits the pair too.
+    assert set(alone) == {
+        "self",
+        "organisation member",
+        "organisation project",
+        "owner",
+        "instance admin",
+        "shared project",
+        "admin of their agents",
+    }, alone
+    # The second branch of an organisation's picture, and the admin of a project with the
+    # person's agent: each admits its pair alone.
+    assert ("member of an organisation's project", "organisation") in alone["organisation project"]
+    assert ("admin of a project with that agent", "owner of an agent in another's project") in (
+        alone["admin of their agents"]
+    )
     # A member of the organisation does not read the agent in its project.
     with world.migrated.connect() as conn:
         anna = callers["co-member"]
@@ -496,6 +610,161 @@ def test_a_membership_ended_while_the_page_is_read_shows_no_picture(
     monkeypatch.undo()
     assert fired and after.status_code == 200, after.text
     assert [i["avatar_url"] for i in after.json()["items"]] == [None, None, None]
+
+
+# --- the shape of the statements that compare memberships ----------------------------------
+
+# The branches that compare the caller's memberships with the target's, and the one other
+# branch that reads memberships (an organisation's projects, the caller's alone, by design).
+JOINED = {"_shares_a_project", "_admin_of_their_agents", "_agent_reads"}
+
+
+def _leaves(source: Any) -> list[Any]:
+    """The tables and aliases a FROM item joins, however the joins nest."""
+    if isinstance(source, Join):
+        return _leaves(source.left) + _leaves(source.right)
+    return [source]
+
+
+def _is_membership(source: Any) -> bool:
+    return source is t.membership or (isinstance(source, Alias) and source.element is t.membership)
+
+
+_MEMBERSHIP_NAME = re.compile(r"(?<![a-z0-9_])membership(?![a-z0-9_])")
+
+
+def _reads_membership(compiled: Any, sql: str = "") -> bool:
+    """Whether a statement reads the membership table anywhere, under any alias and in any
+    subquery, CTE or compound select: a Core select by its elements, not the rendered (and
+    maybe quoted) SQL. SQLAlchemy's traversal reaches a table from the columns it is selected
+    by, without `select_from` (every shape of `_membership_shapes`, checked on the real
+    library). Anything else (raw text, or a driver-level read, which reaches the listener with
+    no compiled statement) is judged on its SQL instead, `sql` as the cursor received it or the
+    compiled string, in any case and quoting, so the guard fails closed, not open."""
+    statement = getattr(compiled, "statement", None)
+    if isinstance(statement, (Select, CompoundSelect)):
+        return any(_is_membership(element) for element in visitors.iterate(statement))
+    rendered = f"{sql}\n{getattr(compiled, 'string', '') or ''}"
+    return _MEMBERSHIP_NAME.search(rendered.lower()) is not None
+
+
+def _listener(sent: list[tuple[str, set[str], bool, bool]], within: str | None = "readable") -> Any:
+    """The guard's `before_cursor_execute` listener: each statement sent from inside `within`
+    (a function of `avatars`; None: every statement), with the `avatars` frames it came from,
+    whether it joins two memberships and whether it reads one."""
+
+    def heard(
+        _conn: Any, _cursor: Any, statement: str, _params: Any, context: Any, *_: Any
+    ) -> None:
+        names = {f.name for f in traceback.extract_stack() if f.filename.endswith("avatars.py")}
+        if within is None or within in names:
+            compiled = getattr(context, "compiled", None)
+            sent.append(
+                (
+                    statement,
+                    names,
+                    _joins_two_memberships(compiled),
+                    _reads_membership(compiled, statement),
+                )
+            )
+
+    return heard
+
+
+def _membership_shapes() -> dict[str, Any]:
+    """Every way a statement may read the membership table, and one that reads none."""
+    m = t.membership
+    alias = m.alias("m")
+    sub = select(m.c.project_id).subquery()
+    cte = select(m.c.project_id).cte("c")
+    return {
+        "plain columns": select(m.c.project_id).where(m.c.human_id == "hum-x"),
+        "an alias's columns": select(alias.c.project_id),
+        "implicit FROM with a join": select(m.c.id).join(
+            t.project, t.project.c.id == m.c.project_id
+        ),
+        "IN a subquery": select(t.human.c.id).where(t.human.c.id.in_(select(m.c.human_id))),
+        "a FROM subquery": select(sub.c.project_id),
+        "a CTE": select(cte.c.project_id),
+        "a UNION": union(select(t.human.c.id), select(m.c.human_id)),
+        "select_from": select(t.human.c.id).select_from(m),
+    }
+
+
+def test_the_membership_detector_finds_every_shape_of_a_read(migrated: Engine) -> None:
+    """`_reads_membership` on real compiled statements, on the test engine's dialect: every
+    shape that reads the membership table, and none for a read of another table only."""
+    found = {
+        name: _reads_membership(statement.compile(dialect=migrated.dialect))
+        for name, statement in _membership_shapes().items()
+    }
+    assert all(found.values()), found
+    assert not _reads_membership(select(t.human.c.id).compile(dialect=migrated.dialect))
+    text = SimpleNamespace(statement=None, string='SELECT "MEMBERSHIP".id FROM "MEMBERSHIP"')
+    assert _reads_membership(text)  # no Core statement: the rendered SQL, any case or quoting
+    assert not _reads_membership(SimpleNamespace(statement=None, string="SELECT 1"))
+
+
+@pytest.mark.parametrize(
+    ("table", "quoted", "reads"),
+    [("membership", False, True), ("membership", True, True), ("human", False, False)],
+)
+def test_a_driver_level_read_is_classified_by_the_guards_listener(
+    migrated: Engine, table: str, quoted: bool, reads: bool
+) -> None:
+    """A read sent by `exec_driver_sql` reaches the listener with no compiled statement: the
+    guard's own listener (`_listener`) still classifies it, by the SQL the cursor received,
+    the table's name quoted as the engine's dialect quotes it or not."""
+    name = migrated.dialect.identifier_preparer.quote_identifier(table) if quoted else table
+    sql = f"SELECT id FROM {name}"
+    sent: list[tuple[str, set[str], bool, bool]] = []
+    with (
+        listening(migrated, _listener(sent, within=None), async_engines=False),
+        migrated.connect() as conn,
+    ):
+        conn.exec_driver_sql(sql).all()
+    driver = [entry for entry in sent if entry[0] == sql]
+    assert len(driver) == 1, sent
+    assert driver[0][3] is reads, driver
+
+
+def _joins_two_memberships(compiled: Any) -> bool:
+    """Whether a compiled statement joins two distinct occurrences of the membership table in
+    one FROM item, whatever their aliases are called: the structure, not the rendered SQL."""
+    statement = getattr(compiled, "statement", None)
+    if not isinstance(statement, Select):
+        return False
+    for source in statement.get_final_froms():
+        memberships = {id(leaf) for leaf in _leaves(source) if _is_membership(leaf)}
+        if len(memberships) >= 2:
+            return True
+    return False
+
+
+def test_each_comparison_of_memberships_is_one_statement(
+    world: World, make_client: ClientFactory
+) -> None:
+    """The mid-read test above catches the caller's memberships read before the page; this
+    one catches a branch split into two statements of its own (the caller's memberships, then
+    the target's), which would pair two moments again. Every statement a comparing branch
+    sends joins two occurrences of the membership table in one FROM (the compiled statement's
+    structure, whatever the aliases are called), and no other statement of the rule reads a
+    membership but an organisation's project's."""
+    callers, targets = _matrix(world, make_client)
+    ids = list(targets.values())
+    sent: list[tuple[str, set[str], bool, bool]] = []
+    with (
+        listening(world.migrated, _listener(sent), async_engines=False),
+        world.migrated.connect() as conn,
+    ):
+        for caller in callers.values():
+            avatars.readable(conn, caller, ids)
+    comparing = [(s, n, j) for s, n, j, _ in sent if n & JOINED]
+    assert {name for _, n, _ in comparing for name in n & JOINED} == JOINED  # each one ran
+    assert all(j for _, _, j in comparing), [s for s, _, j in comparing if not j]
+    others = [(s, n) for s, n, _, reads in sent if not n & JOINED and reads]
+    assert others, "the organisations' projects read no membership"  # the detector sees one
+    assert all("_reads_orgs" in n for _, n in others), [s for s, _ in others]
 
 
 # --- the IN lists in chunks ---------------------------------------------------------------
