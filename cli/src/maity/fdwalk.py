@@ -126,7 +126,8 @@ def descend(
     descriptor and name, may raise to refuse that level. A level above is let go with
     `release` once the one below it is held, so no descriptor is closed twice or left open.
     Every name must be one component (`_one`); all are checked before anything is made or
-    opened."""
+    opened. `names` is read once, so a one-shot iterable walks as a sequence does."""
+    names = tuple(names)
     for name in names:
         _one(name)
     current = fd
@@ -185,10 +186,20 @@ def read_regular(dir_fd: int, name: str, limit: int) -> bytes:
     """The regular file `name` in the open directory `dir_fd`, at most `limit` bytes, opened
     without following a link and without blocking on a FIFO (FILE), checked on its own
     descriptor (`read_fd`). The open's own OSError (FileNotFoundError for a missing name, an
-    ELOOP for a link) is raised as it came. `name` must be one component (`_one`)."""
+    ELOOP for a link) is raised as it came. When the file is refused (NotRegular, TooLarge),
+    the refusal is what the caller sees: the descriptor is let go with `release`, so a close
+    that then reports an error does not take its place. On any other way out, a read that
+    succeeded included, an error the close reports is raised. `name` must be one component
+    (`_one`)."""
     _one(name)
     fd = os.open(name, FILE, dir_fd=dir_fd)
     try:
-        return read_fd(fd, name, limit)
-    finally:
+        data = read_fd(fd, name, limit)
+    except (NotRegular, TooLarge):
+        release(fd)
+        raise
+    except BaseException:
         os.close(fd)
+        raise
+    os.close(fd)
+    return data

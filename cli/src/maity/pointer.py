@@ -147,7 +147,9 @@ def _read(root: _Root, name: str) -> str:
     """The file's text, opened in the root without following a link swapped in after the
     check; "" when there is none. At most POINTER_MAX bytes of UTF-8 (fdwalk.read_fd), line
     ends read as text mode reads them (CRLF and CR as LF); a larger file or one that is not
-    UTF-8 is refused, and left as it is."""
+    UTF-8 is refused, and left as it is. A refused file's descriptor is let go with
+    `fdwalk.release`, so a close that then reports an error does not replace the refusal; on
+    any other way out an error the close reports is raised, as before."""
     try:
         fd = root.open(name, os.O_RDONLY | _NONBLOCK)
     except FileNotFoundError:
@@ -156,14 +158,18 @@ def _read(root: _Root, name: str) -> str:
     try:
         data = fdwalk.read_fd(fd, name, POINTER_MAX)
     except fdwalk.NotRegular:
+        fdwalk.release(fd)
         raise Refused(f"{path} is not a regular file") from None
     except fdwalk.TooLarge:
+        fdwalk.release(fd)
         raise Refused(
             f"{path} is over {POINTER_MAX} bytes, more than a file of instructions holds;"
             " it is left as it is"
         ) from None
-    finally:
+    except BaseException:
         os.close(fd)
+        raise
+    os.close(fd)
     try:
         text = data.decode("utf-8")
     except UnicodeDecodeError:
