@@ -183,16 +183,12 @@ def withdraw_requests(
 
     for side in sides:
         request_id = getattr(row, f"{side}_request_id", None)
-        if request_id is None:
-            continue
-        status = conn.execute(
-            select(t.request.c.status).where(t.request.c.id == request_id)
-        ).scalar()
-        if status == "open":
+        if request_id is not None and is_open(conn, request_id):
             close_request(conn, request_id, "withdrawn", actor, reason=reason)
 
 
-def _open(conn: Connection, request_id: str | None) -> bool:
+def is_open(conn: Connection, request_id: str | None) -> bool:
+    """Whether the consent request is still open; no request is not open."""
     if request_id is None:
         return False
     status = conn.execute(select(t.request.c.status).where(t.request.c.id == request_id)).scalar()
@@ -267,7 +263,7 @@ def grant(
     asked = {
         side: getattr(existing, f"{side}_request_id")
         for side in SIDES
-        if existing is not None and _open(conn, getattr(existing, f"{side}_request_id"))
+        if existing is not None and is_open(conn, getattr(existing, f"{side}_request_id"))
     }
     missing = [
         side
@@ -401,10 +397,7 @@ def settle(conn: Connection, s: proposals.Settlement) -> None:
         return
     conn.execute(delete(t.jour_fixe_moderator).where(*where))
     for other in proposal.get("requests") or []:
-        if other == s.request.id:
-            continue
-        status = conn.execute(select(t.request.c.status).where(t.request.c.id == other)).scalar()
-        if status == "open":
+        if other != s.request.id and is_open(conn, other):
             close_request(conn, other, "withdrawn", s.closer, reason="consent_refused")
     if series is not None:
         series_mod.announce(
