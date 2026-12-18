@@ -246,6 +246,183 @@ smaller project quota refuses almost every upload.
   field.
 - The environment variable alone, as before: every limit has both sources.
 
+## A files view, a storage share per human and a personal archive, built together, contract first
+
+**Id:** 34f8dfab-caf1-4f84-acca-ab2906dba047
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the maintainer's decision of 2026-12-04 (request req-jqfmfwv78pzp, option 2), recorded on card tsk-yn7n6w9snsmm; his design notes of 2026-10-29 on the same card
+**Revisit when:** the contract draft (`docs/api.md` §8.7.1, §8.7.2) is adopted or changed, or plans (§2.7) set storage per account
+**See:** attachments.md#a-projects-attachment-quota-is-an-admin-limit-with-the-source-rules-of-every-limit-and-the-old-variable-is-gone — 24123f11-cf43-4cde-8a7f-bdd0b3b4cab3 — as of 2026-12-04
+**See:** attachments.md#pending-uploads-are-capped-per-membership-and-humans-can-clear-them — 5080eb65-475b-487a-9854-80757124ccf0 — as of 2026-12-04
+
+Both parts are built now, as one card, with the contract text first:
+part A, a "Files" view per project (own attachments for each person, all
+for a project admin, with deletion and the usage against the quota) and
+a storage limit per human per project with an instance default and an
+`account_override`, the project's limit staying and staying overridable
+per project; part B, an archive per person and per organisation, files
+referenced from messages instead of uploaded again, identical bytes
+stored once by hash, sharing by reference, and a shared file that the
+receiver may take over. Settled by the maintainer on 2026-10-29: a
+reference not taken over goes with the sender's deletion; a taken-over
+file survives it and counts against the receiver's storage while the
+bytes stay stored once; a project's attachments count for the project;
+the defaults of a person 10 MB and a project 50 MB come with the file
+manager, operator-changeable, the hosted instance keeping 1 GiB until
+then.
+Changed on 2026-12-04 (the maintainer's answers on the contract draft,
+entry de5070fd-af35-44c8-9fc4-2a7985a614b8): the project default with
+the files view is 200 MiB, not 50 MB; the archive stays at 10 MiB for a
+person and for an organisation.
+
+**Reason:** the attachment limits are active, but a person cannot see
+what they store or free room, and a limit can be raised for a project
+only, never for one person. A full quota needs a way to free room before
+the defaults can drop (the card).
+
+**Rejected alternatives:** unknown. The card records the choice as
+option 2 of the request but not the other options; its earlier notes
+had the archive at low priority, for later.
+
+## The files contract's proposals on the card's open design points
+
+**Id:** f5fe60e4-81b7-43b6-83ab-425d4fe7b1e2
+**Type:** decision
+**Status:** superseded
+**Superseded by:** de5070fd-af35-44c8-9fc4-2a7985a614b8
+**Evidence:** inferred
+**Source:** contract draft for card tsk-yn7n6w9snsmm, `docs/api.md` §8.7.1, §8.7.2, §16.5, §16.5.1, 2026-12-04; the open design points are the card's; the proposals and their reasons are the draft author's, awaiting the maintainer's adoption
+**Revisit when:** the maintainer adopts, amends or rejects the draft; then this entry is rewritten as confirmed or superseded
+**See:** attachments.md#a-files-view-a-storage-share-per-human-and-a-personal-archive-built-together-contract-first — 34f8dfab-caf1-4f84-acca-ab2906dba047 — as of 2026-12-04
+
+The draft proposes, each marked **[On]** in the contract:
+
+- A human's share in a project counts their own uploads and their
+  agents' (O1), so adding agents does not multiply it; the owner may
+  delete their agent's attachments to free it (O5). Rejected: a share
+  per membership, which an owner multiplies by adding agents.
+- A message's use of an archived file makes an ordinary project
+  attachment, bound to one message, counted against the project and
+  surviving the archive file's deletion (O6). That keeps the one read
+  rule of §8.7 (an attachment's audience is its one message's) and the
+  project's record. Rejected: one archive file referenced by many
+  messages with a tombstone everywhere on deletion, which needs a read
+  rule per reference and lets a person take files out of a project's
+  record after the fact.
+- Unasked deduplication only within one owner's archive (O7); bytes are
+  shared across owners only when the caller names a file it may read
+  (a message, a share, a take-over). Rejected: deduplication across
+  owners, whose "already there" reveals that someone else stored the
+  file; and matching a project's attachments against each other, since
+  a project's members do not all read each other's files.
+- Editing a file changes its name only (O9): a file's bytes never change
+  under its id, so a reference never shows other bytes than its reader
+  saw. Rejected: replacing the bytes in place, which changes the hash
+  under every reference.
+- A project admin sees per-human totals for attachments in chats they
+  are not part of, never the rows (O4); the archive is for humans only
+  (O10); a share reaches a human who shares a project with the owner or
+  has them as a contact (O8); the archive's files count toward the
+  instance's storage (O13); the export lists files as metadata, not
+  bytes (O12).
+
+**Reason:** each proposal keeps a rule that exists — the one read check
+of §8.7, the human as the seat (`scope.md`), a chat's privacy against
+admins — rather than adding an exception; inferred, not yet confirmed.
+
+## The files contract's open points, decided: one share per human, references with take-over, the defaults
+
+**Id:** de5070fd-af35-44c8-9fc4-2a7985a614b8
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** maintainer decisions relayed by the lead, 2026-12-04 (O1, O3, O6, seq 278287); maintainer decisions via inbox requests, 2026-12-04 (O4, O5, O7 to O13 as proposed, req-z5ta2wbev0vw, o1; O2, req-d7646exy5rss, o1); `docs/api.md` §8.7.1, §8.7.2, §16.5, §16.5.1
+**Revisit when:** the contract is adopted with changes, or the hub is built and one of these rules does not hold
+**See:** attachments.md#a-files-view-a-storage-share-per-human-and-a-personal-archive-built-together-contract-first — 34f8dfab-caf1-4f84-acca-ab2906dba047 — as of 2026-12-04
+**See:** attachments.md#files-on-messages-stored-by-the-hub-images-re-encoded-and-shown-inline-everything-else-an-inert-download — 2ff6d336-5d04-41f9-b6b9-f2979233b915 — as of 2026-12-04
+
+- **O1:** one storage share per human per project, their agents'
+  uploads included, as drafted.
+- **O2:** the share's default is 50 MiB, overridable per account.
+- **O3:** with the files view the project default becomes 200 MiB; a
+  project that needs more, Maity's own among them, gets the instance
+  admin's override for that project, not a higher default. The archive
+  holds 10 MiB for a person and for an organisation.
+- **O6:** a message references the sender's archive file; it is not
+  copied into the project. Whoever can read the referencing message may
+  read the file through it, and any such reader may take it over into
+  their own archive, where it counts for them and survives the sender's
+  deletion, the bytes still stored once. When the sender deletes the
+  file, the messages that only reference it show it deleted.
+- **O4, O5, O7 to O13, as proposed:** an admin sees per-human totals for
+  attachments in chats they are not part of, never the rows; an agent's
+  owner may delete the agent's attachments; unasked deduplication only
+  within one owner; a share reaches a human who shares a project with
+  the owner or has them as a contact; editing renames only; the archive
+  is for humans; an organisation's owners manage its archive; the
+  export lists files as metadata; archive files count toward the
+  instance's storage.
+
+O6 and O7 agree: O7 is about an upload that finds bytes it did not name,
+which across owners would reveal that someone stored the file; a
+take-over names a file its taker already reads, so sharing those bytes
+reveals nothing.
+
+**Reason:** O3's 200 MiB and O2's 50 MiB are the maintainer's numbers;
+he gave no further reason, beyond the card's that a full quota needs a
+way to free room. For O6 the maintainer kept his design of 2026-10-29,
+references rather than copies. The proposals adopted for O4, O5 and O7
+to O13 keep rules that exist: the one read check of §8.7, the human as
+the seat (`scope.md`), and a chat's privacy against admins.
+
+**Rejected alternatives:**
+- For O6, the draft's copy into a project attachment that would survive
+  the archive file's deletion and count against the project (entry
+  f5fe60e4): not chosen; the maintainer kept references, so the sender
+  controls the file and each reader may keep their own copy.
+- For O3, 50 MiB per project (the note of 2026-10-29) and 1 GiB (today):
+  both replaced by 200 MiB; why that number is not recorded.
+- For O2, `unlimited` (the draft's proposal): replaced by 50 MiB, which
+  the lead recommended.
+- For O1, a share per membership, which an owner multiplies by adding
+  agents.
+
+## The points the reference rule raised, proposed in the files contract
+
+**Id:** 9e26567b-1368-46de-bfa3-e8eba97e8c29
+**Type:** decision
+**Status:** open
+**Evidence:** inferred
+**Source:** contract draft for card tsk-yn7n6w9snsmm, `docs/api.md` §8.7.2, 2026-12-04; the proposals and their reasons are the draft author's, raised by the maintainer's answer on O6 and not yet answered by him
+**Revisit when:** the maintainer adopts or amends the contract
+**See:** attachments.md#the-files-contracts-open-points-decided-one-share-per-human-references-with-take-over-the-defaults — de5070fd-af35-44c8-9fc4-2a7985a614b8 — as of 2026-12-04
+
+- **O14:** a reference counts only in its owner's archive, never in a
+  project's quota, a human's share or the pending bytes (one pending
+  place, though). So what a project's messages show through references
+  is bounded by the senders' archives, not by the project's quota.
+- **O15:** a reference's metadata shows the file's current name; the
+  message's payload keeps the name it was written with, as the log is
+  append-only.
+- **O16:** deleting a reference in a project (§8.7's rules) or redacting
+  its message removes that reference alone, so harmful content leaves a
+  project without its owner, as today.
+- **O17:** a take-over is for a human reader, into their own archive,
+  and only of a reference; an upload is the project's and is kept by
+  downloading it.
+- **O18:** the owner's deletion, and an account's deletion, tombstone
+  every message that only references the file, with no event per
+  message (one deletion can reach any number of them); the projects'
+  record keeps the message, not the file.
+- **O19:** a forward passes a reference on as it passes an attachment.
+- **O20:** only the file's owner (or an owner of the organisation that
+  owns it) references it; a holder of a share takes it over first.
+
+**Reason:** each follows the maintainer's O6 rule with the fewest new
+exceptions to §8.7; inferred, awaiting his answer.
+
 ## While attachments are off, delete is refused too, and the upload keeps its own checks first
 
 **Id:** de8f3512-27b5-4b88-8751-6d5dc24dbe9c
