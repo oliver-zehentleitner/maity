@@ -69,15 +69,14 @@ def _open(path: str, under: str) -> int:
             if reparse or not (stat.S_ISREG if last else stat.S_ISDIR)(mode.st_mode):
                 raise OSError(f"{here} is not a plain {'file' if last else 'directory'}")
         return os.open(path, _flags())
-    directory = os.O_RDONLY | os.O_DIRECTORY | getattr(os, "O_CLOEXEC", 0)
     # The anchor itself is the runner's own path (configured, or a clone it located), opened
-    # as it stands; everything below it is the agents'.
-    at = os.open(under, directory)
+    # as it stands; everything below it is the agents' (fdwalk.descend).
+    anchor = os.open(under, fdwalk.DIRECTORY)
     try:
-        for name in names[:-1]:
-            step = os.open(name, directory | os.O_NOFOLLOW, dir_fd=at)
-            os.close(at)
-            at = step
+        at = fdwalk.descend(anchor, names[:-1])
+    finally:
+        os.close(anchor)
+    try:
         return os.open(names[-1], _flags(), dir_fd=at)
     finally:
         os.close(at)
