@@ -452,17 +452,16 @@ def serve(config_path: Path) -> int:
         return EXIT_CONFIG
     # Held from before the first probe to the end: a second `serve`, or one started under
     # `stop-all`, is refused before it probes a harness, reaches a host or builds a thread.
-    lock = ExitStack()
-    try:
-        runner_state = state.load_state(cfg.state_dir, name=RUNNER_FILE)
-        paired_key(cfg, runner_state)  # an unpaired runner hears to pair, not of a lock file
-        lock.enter_context(one_service(cfg.state_dir))
-        service = open_service(cfg, runner_state)
-    except (Fatal, state.StateError, hub.HubError, OSError) as exc:
-        lock.close()
-        log(f"cannot start: {exc}")
-        return EXIT_CONFIG
-    with lock:
+    # The `with` lets it go on any way out, an interrupt while probing included.
+    with ExitStack() as lock:
+        try:
+            runner_state = state.load_state(cfg.state_dir, name=RUNNER_FILE)
+            paired_key(cfg, runner_state)  # an unpaired runner hears to pair, not of a lock
+            lock.enter_context(one_service(cfg.state_dir))
+            service = open_service(cfg, runner_state)
+        except (Fatal, state.StateError, hub.HubError, OSError) as exc:
+            log(f"cannot start: {exc}")
+            return EXIT_CONFIG
         return _serve(service, config_path)
 
 

@@ -601,6 +601,33 @@ def test_an_error_inside_the_service_lock_is_not_read_as_a_second_service(
         pass
 
 
+def open_fds() -> int:
+    return len(os.listdir("/proc/self/fd"))
+
+
+@pytest.mark.parametrize("error", [KeyboardInterrupt, RuntimeError])
+def test_serve_lets_its_lock_go_on_any_error_while_opening_the_service(
+    tmp_path: Path, home: Path, fake: fakehub.FakeHub, monkeypatch: pytest.MonkeyPatch,
+    error: type[BaseException],
+) -> None:  # fmt: skip
+    """An error serve does not map to 78 (an interrupt while probing, a slip in a probe)
+    leaves serve as it is, and the lock with it: a fresh one_service takes it at once, and
+    no file is left open."""
+    path = paired(tmp_path, fake)
+
+    def open_service(*args: Any, **kwargs: Any) -> Any:
+        raise error("while probing")
+
+    monkeypatch.setattr(serve, "open_service", open_service)
+    before = open_fds() if os.path.isdir("/proc/self/fd") else None
+    with pytest.raises(error, match="while probing"):
+        serve.serve(path)
+    if before is not None:
+        assert open_fds() == before
+    with serve.one_service(tmp_path / "st"):
+        pass
+
+
 @contextmanager
 def held_elsewhere(path: Path) -> Iterator[None]:
     """`path` locked as another process holds it: its own open file, so flock contends."""
