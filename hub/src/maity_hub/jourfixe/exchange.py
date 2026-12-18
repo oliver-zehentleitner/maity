@@ -20,10 +20,10 @@ from sqlalchemy import Connection, select, update
 
 from maity_hub import chat_gate, clock, group_chats
 from maity_hub import tables as t
-from maity_hub.errors import ApiError, invalid
+from maity_hub.errors import invalid
 from maity_hub.events import Actor, emit, lock_project
 from maity_hub.jourfixe import circle, rounds
-from maity_hub.jourfixe.answers import refused
+from maity_hub.jourfixe.answers import refused, state_error
 from maity_hub.views import member_id, principal_ids
 
 PROPOSALS_PER_TOPIC, PROPOSALS_MAX = 5, 20
@@ -40,10 +40,6 @@ def too_long(caps: list[tuple[str, str | None, int]]) -> None:
 
 
 FURTHER_MAX = 3
-
-
-def _state(round_row: Any, step: str | None, message: str) -> ApiError:
-    return ApiError(409, "jour_fixe_state", message, {"status": round_row.status, "step": step})
 
 
 def _ended(step: dict[str, Any], now: datetime) -> bool:
@@ -223,7 +219,7 @@ def submit_statement(
         raise refused("waiting", "the moderator waits for its owner's yes (§9.6)")
     first = round_row.steps[0] if round_row.steps else None
     if round_row.status != "statement" or first is None or _ended(first, clock.now()):
-        raise _state(round_row, "statement", "the statement step is not open")
+        raise state_error(round_row, "the statement step is not open", step="statement")
     too_long(
         [("summary", topic.get("summary"), SUMMARY_BYTES) for topic in topics]
         + [("items", i["text"], ITEM_BYTES) for topic in topics for i in topic.get("items", [])]
@@ -313,7 +309,7 @@ def submit_post(
         or step["kind"] != body["step"]
         or _ended(step, clock.now())
     ):
-        raise _state(round_row, step["kind"] if step else None, "that step is not open")
+        raise state_error(round_row, "that step is not open", step=step["kind"] if step else None)
     me = mine.principal_id
     if round_row.conversation_id and chat_gate.waiting(conn, round_row.conversation_id, mine.id):
         raise chat_gate.refuse_waiting()  # as in any chat it waits in (§9.6, §20.5)
@@ -325,7 +321,7 @@ def submit_post(
         raise invalid({"topic_id": "unknown_topic"})
     posts = round_row.posts or []
     if any(p["step_n"] == step["n"] and p["topic_id"] == topic_id and p["by"] == me for p in posts):
-        raise _state(round_row, step["kind"], "one post per topic in a step")
+        raise state_error(round_row, "one post per topic in a step", step=step["kind"])
     to = list(dict.fromkeys(body.get("to") or []))
     if to and step["kind"] not in ("response", "further"):
         raise invalid({"to": "responses_only"}, "only a response or a further step addresses")
@@ -404,7 +400,7 @@ def add_step(
         or any(s["opened_at"] is None for s in further)
         or len(further) >= FURTHER_MAX
     ):
-        raise _state(round_row, step["kind"] if step else None, "no further step now")
+        raise state_error(round_row, "no further step now", step=step["kind"] if step else None)
     current = _participants(conn, round_row)
     named = list(dict.fromkeys(members)) if members is not None else current
     if not named or not set(named) <= set(current):

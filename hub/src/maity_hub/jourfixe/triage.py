@@ -18,12 +18,12 @@ from sqlalchemy import Connection, insert, or_, select, update
 from maity_hub import chat_gate, clock, inbox, namespace, preferences, ticker
 from maity_hub import tables as t
 from maity_hub.board import history
-from maity_hub.errors import ApiError, invalid
+from maity_hub.errors import invalid
 from maity_hub.events import Actor, emit, lock_project
 from maity_hub.forge import Forge
 from maity_hub.ids import new_id
 from maity_hub.jourfixe import choices, circle, rounds, views
-from maity_hub.jourfixe.answers import refused
+from maity_hub.jourfixe.answers import refused, state_error
 from maity_hub.policy import CLOSED_STATES, REASON_STATES
 from maity_hub.scopes import in_admin_team
 
@@ -32,10 +32,6 @@ FINDINGS_MAX, PROPOSALS_MAX = 50, 20  # §1.7
 FINDING_BYTES, SUMMARY_BYTES, REASON_BYTES = 1024, 8192, 2048
 CARD_REASON = "jour fixe proposal"  # the reason §6.1 asks for in plan and review
 OPTIONS = [{"id": "adopt", "label": "Adopt"}, {"id": "reject", "label": "Reject"}]
-
-
-def _state(round_row: Any, message: str) -> ApiError:
-    return ApiError(409, "jour_fixe_state", message, {"status": round_row.status, "step": None})
 
 
 def _day(round_row: Any) -> date:
@@ -111,7 +107,9 @@ def submit_report(
     if chat_gate.moderator_held(conn, round_row.conversation_id, mine.id):
         raise refused("waiting", "the moderator waits for its owner's yes (§9.6)")
     if round_row.status != "reporting":
-        raise _state(round_row, "the report is due once the exchange has closed, and only once")
+        raise state_error(
+            round_row, "the report is due once the exchange has closed, and only once", step=None
+        )
     from maity_hub.jourfixe.exchange import too_long
 
     too_long(
