@@ -4,6 +4,7 @@ The anchor itself is the runner's own path and is opened as it stands, a link in
 
 from __future__ import annotations
 
+import errno
 import os
 import subprocess
 import sys
@@ -69,9 +70,31 @@ def test_a_fifo_or_a_directory_is_no_file(tmp_path: Path) -> None:
 def test_a_missing_name_or_a_file_on_the_way_is_an_error(tmp_path: Path) -> None:
     under = _tree(tmp_path)
     for given in (under / "none", under / "nodir" / "f.txt", under / "dir" / "f.txt" / "x"):
-        with pytest.raises(OSError):
+        with pytest.raises(OSError) as failed:
             limitread.take(str(given), under=str(under))
+        assert type(failed.value) in (FileNotFoundError, NotADirectoryError), given
         assert limitread.read(str(given), under=str(under)) is None
+
+
+@pytest.mark.parametrize("way", ["missing", "file", "link"])
+def test_a_directory_on_the_way_fails_with_the_opens_own_error(tmp_path: Path, way: str) -> None:
+    """A directory between the anchor and the file that is missing, a file or a link raises
+    exactly what the open of that directory raised (a caller may catch FileNotFoundError),
+    as the last name does: the class Python gives the open's errno, nothing wrapped. A link
+    opened as a directory without following it is ENOTDIR on Linux, ELOOP elsewhere."""
+    under = _tree(tmp_path)
+    if way == "file":
+        (under / "step").write_text("x")
+    elif way == "link":
+        (under / "step").symlink_to(under / "dir", target_is_directory=True)
+    with pytest.raises(OSError) as failed:
+        limitread.take(str(under / "step" / "f.txt"), under=str(under))
+    found = failed.value
+    expected = {"missing": (errno.ENOENT,), "file": (errno.ENOTDIR,)}
+    assert found.errno in expected.get(way, (errno.ENOTDIR, errno.ELOOP, errno.EMLINK))
+    assert type(found) is type(OSError(found.errno, "")), type(found)
+    if way == "missing":
+        assert type(found) is FileNotFoundError
 
 
 def test_only_a_path_below_the_anchor_is_taken(tmp_path: Path) -> None:

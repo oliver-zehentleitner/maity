@@ -74,6 +74,8 @@ def _open(path: str, under: str) -> int:
     anchor = os.open(under, fdwalk.DIRECTORY)
     try:
         at = fdwalk.descend(anchor, names[:-1])
+    except fdwalk.StepError as exc:  # what the open raised, as the last name's open does
+        raise exc.original from None
     finally:
         os.close(anchor)
     try:

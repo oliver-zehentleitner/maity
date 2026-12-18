@@ -985,6 +985,29 @@ def test_the_workspaces_root_is_opened_as_it_stands_a_link_included(tmp_path: Pa
     assert scratchop.pg_read(str(root), str(leaf)) is not None
 
 
+@pytest.mark.skipif(hasattr(os, "geteuid") and os.geteuid() == 0, reason="root opens any mode")
+def test_a_level_that_is_missing_or_shut_fails_with_the_opens_own_error(tmp_path: Path) -> None:
+    """A link or a non-directory on the way is OnTheWay; a missing level raises exactly
+    FileNotFoundError (size and remove read it as `missing`) and a level that may not be opened
+    exactly PermissionError, as the open raised them, nothing wrapped."""
+    root = tmp_path / "ws"
+    (root / "shut" / "inner").mkdir(parents=True)
+    (root / "file").write_text("x")
+    for names, error in ((["none", "x"], FileNotFoundError), (["file", "x"], scratchop.OnTheWay)):
+        with pytest.raises(OSError) as failed:
+            with scratchop._opened(str(root), names, make=False):
+                pass
+        assert type(failed.value) is error, names
+    (root / "shut").chmod(0)
+    try:
+        with pytest.raises(OSError) as failed:
+            with scratchop._opened(str(root), ["shut", "inner"], make=False):
+                pass
+    finally:
+        (root / "shut").chmod(0o700)
+    assert type(failed.value) is PermissionError
+
+
 def test_directories_are_made_with_the_modes_each_caller_asks_for(tmp_path: Path) -> None:
     """`make` makes every level 0700; `_opened` with `make` makes the levels on the way 0777
     (the umask narrows them) and the last one 0700."""
