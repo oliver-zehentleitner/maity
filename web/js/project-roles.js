@@ -54,13 +54,16 @@ window.Maity = window.Maity || {};
     const body = h("div", { class: "project-roles-body" });
     const status = M.statusLine();
     append(section, body, status.el);
+    // The view's one read of the roles (M.trust.rolesRead), shared with the roles offered to
+    // outsiders' agents on this tab. Reload drops it first: the list changed since it was read.
     const load = () => {
       status.busy(M.t("roles.loading"));
-      M.api.get(ctx.base + "/roles").then((answer) => {
+      M.trust.rolesRead(ctx).then((answer) => {
         status.done();
-        draw(ctx, body, answer || {}, saved, load);
+        draw(ctx, body, answer || {}, saved, reload);
       }).catch((err) => status.fail(M.t("roles.load_failed"), err));
     };
+    const reload = () => { M.trust.forgetRoles(ctx); load(); };
     load();
     return section;
   }
@@ -184,6 +187,8 @@ window.Maity = window.Maity || {};
       status.busy(M.t("settings.saving"));
       try {
         await M.api.put(ctx.base + "/roles", { custom: next, base_version: version });
+        // The list read for this view is the old one now: whatever reads it next reads again.
+        M.trust.forgetRoles(ctx);
         saved(M.t("roles.saved"));
       } catch (err) {
         freeze(false);

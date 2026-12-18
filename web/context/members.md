@@ -455,7 +455,11 @@ by label, with the role's words as the option's tooltip and, under the
 picker, as a hint line the select is described by, following the chosen
 role. Since #1948 the project's own roles (§2.3 "Project roles") follow
 the built-in ones in the same select: read once per view
-(`M.trust.projectRoles`, one `GET …/roles` for every picker drawn in it),
+(`M.trust.projectRoles`, on the view's one `GET …/roles`, `M.trust.rolesRead`,
+which Needs on the board and Settings → Members and agents read too; since
+tsk-ts7pg7cpg56m each reader gets a copy of its own, so one that filters or
+changes its answer changes no other's, and a view that saved the roles drops
+the read with `M.trust.forgetRoles`),
 each as "name (permissions of its base)", with its description, or else
 "a role of this project, with the permissions of its base", as tooltip
 and hint. A picker drawn before that read answers is filled again when
