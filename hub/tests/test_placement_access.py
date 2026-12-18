@@ -86,6 +86,60 @@ def test_an_agents_side_is_read_once_and_only_when_asked(
     assert owners.calls == 1
 
 
+def test_an_agent_without_a_runner_reads_nothing(owners: Owners) -> None:
+    found = pa.relation(_agent(), None)
+    assert (found.of(NO_CONN), found.on_side(NO_CONN)) == (RunnerRelation.NONE, False)
+    assert owners.calls == 0
+
+
+def test_a_creation_is_not_asked_of_refusal(owners: Owners) -> None:
+    """A creation's scope is its own; `refusal` would let `OWNER` through where
+    `create_placement` asks the member rule first, so it refuses to answer for one."""
+    with pytest.raises(ValueError, match="a creation decides its scope itself"):
+        pa.relation(_human("hum-owner", False), RUNNER).refusal(
+            NO_CONN, Action.CREATE, profile_owner=False, proposer=False, admin=False
+        )
+    assert owners.calls == 0
+
+
+def test_the_agents_row_is_read_where_it_could_grant(
+    owners: Owners, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The `OWNERS_AGENT` row decides through the resolved relation: were it to hold a stop,
+    an agent's stop would read its human and pass on the relation alone, an agent of
+    someone else's would not."""
+    row = frozenset({Action.STOP})
+    monkeypatch.setitem(pa.BY_RELATION, RunnerRelation.OWNERS_AGENT, row)
+    for agents_human, refused in (("hum-owner", None), ("hum-x", "scope")):
+        owners.owner, owners.calls = agents_human, 0
+        found = pa.relation(_agent(), RUNNER)
+        answer = found.refusal(
+            NO_CONN, Action.STOP, profile_owner=False, proposer=False, admin=False
+        )
+        assert (answer, owners.calls) == (refused, 1)
+        assert found.grants(NO_CONN, Action.RETENTION) is False
+        assert owners.calls == 1
+
+
+SIDE_RELATIONS = [RunnerRelation.ADMIN_OWNER, RunnerRelation.OWNER, RunnerRelation.OWNERS_AGENT]
+
+
+@pytest.mark.parametrize("dropped", SIDE_RELATIONS, ids=[r.value for r in SIDE_RELATIONS])
+def test_the_side_is_the_resolved_relation_in_runner_side(
+    owners: Owners, monkeypatch: pytest.MonkeyPatch, dropped: RunnerRelation
+) -> None:
+    """`on_side` is the resolved relation's membership of `RUNNER_SIDE`, for humans and agents
+    alike: the relation left out of it is off the runner's side."""
+    callers = {
+        RunnerRelation.ADMIN_OWNER: _human("hum-owner", True),
+        RunnerRelation.OWNER: _human("hum-owner", False),
+        RunnerRelation.OWNERS_AGENT: _agent(),
+    }
+    monkeypatch.setattr(pa, "RUNNER_SIDE", pa.RUNNER_SIDE - {dropped})
+    for value, mine in callers.items():
+        assert pa.relation(mine, RUNNER).on_side(NO_CONN) is (value is not dropped), value
+
+
 def test_the_table() -> None:
     assert {
         RunnerRelation.ADMIN_OWNER: frozenset(Action),
@@ -183,10 +237,10 @@ def test_a_creation_is_its_own_consent_for_the_runners_owner_alone(owners: Owner
     """`create_placement`: with `members:admin`, or without it under the member rule its scope
     let through, the runner's owner places by right; nobody else does, an agent of theirs
     neither, which is asked for its side instead."""
-    assert pa.relation(_human("hum-owner", True), RUNNER).grants(Action.CREATE)
-    assert pa.relation(_human("hum-owner", False), RUNNER).grants(Action.CREATE)
-    assert not pa.relation(_human("hum-other", True), RUNNER).grants(Action.CREATE)
-    assert not pa.relation(_agent(), RUNNER).grants(Action.CREATE)
+    assert pa.relation(_human("hum-owner", True), RUNNER).grants(NO_CONN, Action.CREATE)
+    assert pa.relation(_human("hum-owner", False), RUNNER).grants(NO_CONN, Action.CREATE)
+    assert not pa.relation(_human("hum-other", True), RUNNER).grants(NO_CONN, Action.CREATE)
+    assert not pa.relation(_agent(), RUNNER).grants(NO_CONN, Action.CREATE)
     assert owners.calls == 0
 
 

@@ -1811,19 +1811,29 @@ route's `forbidden` with `details.scope`), then the side (`side`,
 (`patch_action`: a change of spec, then a start, then a stop alone, else
 the retention).
 
-- **An agent's side is lazy.** A human's relation costs no statement:
-  `members:admin` is pure for a human, whose call never carries a proxy's
-  go. Whether an agent's human owns the runner is one read of its
-  profile's owner (`agent_owners.require_owner`), made in `on_side` only,
-  and so only where the routes asked `_runner_side` before: a creation, a
-  change of spec, a start and a restart, after the scope passed. An agent
-  holds nothing by `OWNERS_AGENT` alone (`BY_RELATION` is empty for it),
-  so the scope never needs the read.
+- **An agent's relation is resolved lazily, and the resolved value
+  decides.** A human's relation costs no statement: `members:admin` is
+  pure for a human, whose call never carries a proxy's go. Whether an
+  agent's human owns the runner is one read of its profile's owner
+  (`agent_owners.require_owner`), made by `Relation.of` once (which caches the value), and
+  only when the resolved value is needed. The runner's side is the
+  resolved value's membership of `RUNNER_SIDE` (`on_side`), asked only
+  where the routes asked `_runner_side` before: a creation, a change of
+  spec, a start and a restart, after the scope passed. A grant is looked
+  up in the resolved value's row of `BY_RELATION` where the
+  `OWNERS_AGENT` row holds the action; it holds none, so the scope of an
+  agent's call, its stop, retention and removal included, never needs
+  the read. Changing that row or `RUNNER_SIDE` changes what the routes
+  answer, and the matrix's cells catch it.
 - **The other inputs stay where they were read.** The profile's owner
   (`pl.profile_owner`, up to 2 statements) is read by each route where it
-  was, before the gate; `agents:propose` is asked once, by the route's
-  `_proposer`, after `_placement`, so an agent proxy's go is spent once
-  there as before; `members:admin` is asked of humans only.
+  was, before the gate; `members:admin` is asked of humans only. On the
+  routes with an existing placement (a change, a restart, a removal),
+  `_placement`/`_visible` spends an agent proxy's go first, and the
+  route's `_proposer` re-checks the already-spent go without spending it
+  again (one read of its request). A creation has no `_placement`: its
+  `require("agents:propose")` comes before `_runner`, and spends the go
+  there, as before.
 - **The non-member paths stay apart.** A human who is no member is
   decided on the `Caller` before any membership or runner row exists:
   `_owns_its_runner` (a joined read sent for every non-member caller, the

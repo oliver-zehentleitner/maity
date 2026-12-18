@@ -4,10 +4,12 @@
 A member's relation to the runner of a placement is one of four values (`RunnerRelation`):
 its owner with `members:admin` (the right: their action is their own consent), its owner
 without it (any trust), an agent whose own human owns it, or none. The runner's side is the
-first three. Whether an agent's human owns the runner is a read of the agent's profile, so
-`Relation` reads it only when a route asks for the runner's side (`on_side`), where it always
-did: a creation, a change of spec, a start and a restart. A human's relation costs no
-statement.
+first three (`RUNNER_SIDE`). Whether an agent's human owns the runner is a read of the agent's
+profile, so `Relation.of` makes it only when the resolved value is needed: for the
+runner's side (`on_side`), which the routes ask where they always did (a creation, a change of
+spec, a start and a restart, after the scope passed), and for a grant only where the
+`OWNERS_AGENT` row of `BY_RELATION` holds the action, which today it never does. A human's
+relation costs no statement.
 
 What a relation lets a caller do is one table (`BY_RELATION`); the other inputs of the gate
 stay inputs of their own, read by the route where it always read them: the agent profile's
@@ -93,7 +95,7 @@ class Relation:
 
     mine: Any
     runner: Any
-    _agents_side: bool | None = field(default=None, repr=False)
+    _resolved: RunnerRelation | None = field(default=None, repr=False)
 
     @property
     def has_right(self) -> bool:
@@ -116,36 +118,39 @@ class Relation:
 
     @property
     def known(self) -> RunnerRelation:
-        """The relation as far as it is known without a statement: an agent's is `NONE` here,
-        whether its human owns the runner or not (`on_side`); it holds nothing by it."""
+        """The relation as far as it is known without a statement: a human's whole, an agent's
+        `NONE` until `of` reads whether its human owns the runner."""
         if self.has_right:
             return RunnerRelation.ADMIN_OWNER
         if self.owns:
             return RunnerRelation.OWNER
         return RunnerRelation.NONE
 
-    def on_side(self, conn: Connection) -> bool:
-        """The runner's owner, or an agent whose profile that owner owns (§15.6). For an agent
-        one read of its profile's owner, once."""
-        if self.runner is None:
-            return False
-        if self.mine.kind == "human":
-            return self.owns
-        if self._agents_side is None:
-            owner = agent_owners.require_owner(conn, self.mine.principal_id)
-            self._agents_side = owner == self.runner.owner_id
-        return self._agents_side
-
     def of(self, conn: Connection) -> RunnerRelation:
-        """The whole relation, an agent's read as `on_side` reads it."""
-        known = self.known
-        if known is RunnerRelation.NONE and self.mine.kind != "human" and self.on_side(conn):
-            return RunnerRelation.OWNERS_AGENT
-        return known
+        """The whole relation. A human's is `known`, with no statement; an agent's is one read
+        of its profile's owner (`OWNERS_AGENT` when that human owns the runner, else `NONE`),
+        made once and only when asked; none without a runner."""
+        if self._resolved is None:
+            found = self.known
+            if self.mine.kind != "human" and self.runner is not None:
+                owner = agent_owners.require_owner(conn, self.mine.principal_id)
+                ours = owner == self.runner.owner_id
+                found = RunnerRelation.OWNERS_AGENT if ours else RunnerRelation.NONE
+            self._resolved = found
+        return self._resolved
 
-    def grants(self, action: Action) -> bool:
-        """Whether the relation alone lets `action` through (`BY_RELATION`)."""
-        return action in BY_RELATION[self.known]
+    def on_side(self, conn: Connection) -> bool:
+        """The runner's side (§15.6): the resolved relation is one of `RUNNER_SIDE`."""
+        return self.of(conn) in RUNNER_SIDE
+
+    def grants(self, conn: Connection, action: Action) -> bool:
+        """Whether the relation alone lets `action` through (`BY_RELATION`). An agent's
+        relation is resolved for it only where `OWNERS_AGENT` would grant the action, which no
+        action is today: so the scope of an agent's call reads nothing."""
+        found = self.known
+        if self.mine.kind != "human" and action in BY_RELATION[RunnerRelation.OWNERS_AGENT]:
+            found = self.of(conn)
+        return action in BY_RELATION[found]
 
     def refusal(
         self,
@@ -158,12 +163,17 @@ class Relation:
     ) -> Refusal | None:
         """What refuses `action`, scope first: `scope` when neither the relation, the profile's
         ownership, `agents:propose` nor `members:admin` lets it through; then `side` when only
-        the runner's side does it and the caller is not on it. None: allowed."""
+        the runner's side does it and the caller is not on it. None: allowed. Not for
+        `CREATE`: a creation's scope is its own (`members:admin`, the member rule or
+        `agents:propose`, checked by `create_placement` before the runner is read), which these
+        tables do not hold, so it asks `grants` and `on_side` alone."""
+        if action is Action.CREATE:
+            raise ValueError("a creation decides its scope itself: ask grants and on_side")
         passes = (
-            self.grants(action)
-            or (proposer and action in BY_PROPOSER)
+            (proposer and action in BY_PROPOSER)
             or (profile_owner and action in BY_PROFILE_OWNER)
             or (admin and action in BY_ADMIN)
+            or self.grants(conn, action)
         )
         if not passes:
             return "scope"
@@ -173,5 +183,5 @@ class Relation:
 
 
 def relation(mine: Any, runner: Any) -> Relation:
-    """The caller's relation to the placement's runner; no statement until `on_side`."""
+    """The caller's relation to the placement's runner; no statement until it is resolved."""
     return Relation(mine, runner)

@@ -432,7 +432,7 @@ def create_placement(
         # The runner's owner places as their own consent: with `members:admin`, or under the
         # member rule the scope let through above (§15.6); an agent is asked for its side.
         mine_to_runner = placement_access.relation(mine, runner)
-        right = mine_to_runner.grants(Action.CREATE)
+        right = mine_to_runner.grants(conn, Action.CREATE)
         if not right and not mine_to_runner.on_side(conn):
             raise _runner_owner_only()
         if not right and project.spawn_requests == "off":
@@ -1001,7 +1001,7 @@ def patch_placement(
         )
         # The runner's owner stops every placement on their runner, whatever their trust
         # (§15.6); nothing else without the right.
-        by_runner_owner = action is Action.STOP and mine_to_runner.grants(Action.STOP)
+        by_runner_owner = action is Action.STOP and mine_to_runner.grants(conn, Action.STOP)
         _refuse(conn, mine, mine_to_runner, action, owner, proposer)
         if stop_only and (placement.active is None or placement.closing is not None):
             # A stop is never refused (§15.6): closed or closing, it is answered as it is.
