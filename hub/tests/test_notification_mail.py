@@ -1056,3 +1056,27 @@ def test_the_security_mails_read_exactly_as_composed(
     }
     for mail in (factor, reset, changed, capped_mail):  # at once, never an unsubscribe link
         assert mail.headers == {}, mail.headers
+
+
+def test_where_from_reads_as_composed_when_it_is_not_known(
+    make_client: ClientFactory, migrated: Engine, at: Any
+) -> None:
+    # A record without a browser, a system or an address: the sign-in mail's labelled lines
+    # and a bell title name what is missing.
+    from maity_hub.notifications import records
+
+    owner, _ = setup(make_client, migrated)
+    with migrated.begin() as conn:
+        records.session_created(conn, owner.id, {"method": "password"})
+        records.write(conn, owner.id, "password_changed", {"browser": "Firefox", "os": "Linux"})
+    answer = owner.get("/me/notifications")
+    assert answer.status_code == 200, answer.text
+    titles = {i["title"] for i in answer.json()["items"] if i["kind"] == "security"}
+    assert "Password changed: Firefox on Linux, ?" in titles
+    at(minutes=1)
+    run(migrated)
+    # The setup's own sign-in has an address; this record has none.
+    [sign_in] = [
+        r for r in outbox_rows(migrated) if "Method: password" in r.body and "203." not in r.body
+    ]
+    assert "\nBrowser: ?\nSystem: ?\nAddress: ?\n" in sign_in.body
