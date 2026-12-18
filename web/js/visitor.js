@@ -322,7 +322,9 @@ window.Maity = window.Maity || {};
       const found = /^@([^@/]+)@([a-z0-9.-]+)$/i.exec(n);
       return found ? "https://" + found[2] + "/@" + encodeURIComponent(found[1]) : null;
     },
-    bluesky: (n) => "https://bsky.app/profile/" + encodeURIComponent(n),
+    // A did:plc name keeps its colons, as the hub's address writes it; every other character of a
+    // name the hub stores (a DNS name, or did:plc: and base32) encodes to itself.
+    bluesky: (n) => "https://bsky.app/profile/" + encodeURIComponent(n).replace(/%3A/g, ":"),
     linkedin: (n) => "https://www.linkedin.com/in/" + encodeURIComponent(n),
   };
   // The networks in the order the dashboard names them, each by its own word, and a person's links'

@@ -27730,6 +27730,10 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     const snOdd = await snSocs({ mastodon: "sam@nowhere" });
     expect(JSON.stringify(snOdd) === JSON.stringify([["span", "Mastodon", "sam@nowhere", null, null]]),
       "visitor: a Mastodon name of an unexpected form is text, no link " + JSON.stringify(snOdd));
+    // A Bluesky did:plc name keeps its colons, as the hub's stored page links it (person_links.address).
+    const snDid = await snSocs({ bluesky: "did:plc:abcdefghijklmnopqrstuvwx" });
+    expect(JSON.stringify(snDid) === JSON.stringify([["a", "Bluesky", "did:plc:abcdefghijklmnopqrstuvwx", "https://bsky.app/profile/did:plc:abcdefghijklmnopqrstuvwx", "me nofollow"]]),
+      "visitor: a Bluesky did:plc name links as the hub links it, its colons kept " + JSON.stringify(snDid));
     viPages["/public/pages/sam"] = off;
   }
   // /<handle>/agents names nothing since the agents stand on the person's page (§16.9, tsk-2t7efzj1p8zt): no read, "not found".
