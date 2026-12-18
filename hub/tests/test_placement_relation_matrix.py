@@ -142,14 +142,15 @@ def world(make_client: ClientFactory, migrated: Engine) -> World:
 
 @dataclass
 class Phases:
-    """The statements a call sends in two phases of its route. `outside`: from a membership
+    """The statements a call sends in three phases of its route. `outside`: from a membership
     read that found none to the runner's read, or to the runner owner's own stop or removal.
-    `decision`: from the runner's read to the first step past who may act (the transition
-    check, the removal, the view, or a creation's check that the project is open), or to the
-    refusal."""
+    `runner`: the runner's read itself (`routes._runner`), 1 wherever the route reads it and 0
+    where it does not get that far. `decision`: from the runner's read to the first step past
+    who may act (the transition check, the removal, the view, or a creation's check that the
+    project is open), or to the refusal."""
 
     phase: str | None = None
-    seen: dict[str, int] = field(default_factory=lambda: {"outside": 0, "decision": 0})
+    seen: dict[str, int] = field(default_factory=lambda: {"outside": 0, "runner": 0, "decision": 0})
 
     def heard(self, conn: Any, cursor: Any, statement: str, *_: Any) -> None:
         if self.phase is not None and counts(statement):
@@ -169,7 +170,7 @@ def phases(monkeypatch: pytest.MonkeyPatch, engine: Engine) -> Iterator[Phases]:
             raise
 
     def runner(*args: Any, **kwargs: Any) -> Any:
-        found.phase = None
+        found.phase = "runner"
         try:
             return original_runner(*args, **kwargs)
         finally:
@@ -268,7 +269,15 @@ def _profile_owner(world: World) -> Caller:
 
 
 def _bridge(world: World) -> Caller:
-    """An agent of the runner's owner calling as a bridge for the placed agent."""
+    """An agent of the runner's owner calling as a bridge for the placed agent, which holds
+    `agents:propose` here (the role `ops`): called directly it would stop, change and delete
+    its own placements, so the refusals below are the bridge's."""
+    with world.engine.begin() as conn:
+        conn.execute(
+            update(t.membership)
+            .where(t.membership.c.agent_id == world.agent.id)
+            .values(role="ops", role_base="ops")
+        )
     bridge = flow.agent(world.make_client, world.owner, role="member")
     made = world.owner.post(
         f"{P}/members/{world.agent.id}/bridges",
@@ -361,8 +370,29 @@ def run_matrix(
     for name, method, path, body in calls:
         with phases(monkeypatch, world.engine) as seen:
             answer = caller.send(method, path, body)
-        got[name] = (*answer_of(answer), seen.seen["outside"], seen.seen["decision"])
+        found = effect(world, name, answer, placements.get(name))
+        counted = (seen.seen["outside"], seen.seen["runner"], seen.seen["decision"])
+        got[name] = (*answer_of(answer), found, *counted)
     return got
+
+
+def effect(world: World, action: str, answer: Any, placement_id: str | None) -> Any:
+    """What a successful action left stored, read after the call by the project's owner:
+    a change of spec's `stop_grace_seconds`, `pending_change` and whether a consent request is
+    open; a restart's `generation`; the retention's `workspace_retention`. None for a refusal
+    and for the other actions."""
+    if placement_id is None or answer.status_code >= 300:
+        return None
+    stored = world.project_owner.get(f"{P}/placements/{placement_id}").json()
+    approval = stored["approval"]
+    if action == "spec":
+        open_request = approval["request_id"] is not None
+        return (stored["stop_grace_seconds"], approval["pending_change"], open_request)
+    if action in ("restart", "restart_rejoin"):
+        return stored["generation"]
+    if action in ("retention", "stop_and_retention"):
+        return stored["workspace_retention"]
+    return None
 
 
 # The answers, then the statements of the two phases (`Phases`): `outside`, `decision`.
@@ -407,128 +437,147 @@ REMOVED = (200, "view", "stopped", False, "approved")
 LINE_STOPPED = (200, "line", "stopped")
 
 
-def cell(answer: tuple[Any, ...], outside: int, decision: int) -> tuple[Any, ...]:
-    return (*answer, outside, decision)
+def cell(
+    answer: tuple[Any, ...], outside: int, runner: int, decision: int, effect: Any = None
+) -> tuple[Any, ...]:
+    """The answer, what it left stored (`effect`), and the statements of the three phases."""
+    return (*answer, effect, outside, runner, decision)
 
+
+# What a successful action left stored (`effect`): a change of spec applied at once (grace 30,
+# no pending change, no request) or proposed for consent (grace still 120, the change pending,
+# its request open); a restart's generation 2 after 1; the retention's `3h` after `24h`.
+APPLIED = (30, None, False)
+PROPOSED_CHANGE = (120, {"stop_grace_seconds": 30}, True)
+RESTARTED = 2
+RETAINED = "3h"
 
 # The counts are SQLite's; `expected_for` adds the account lock's reads that PostgreSQL and
-# MariaDB send inside an `outside` phase (`FIRST_LOCK_OUTSIDE`).
+# MariaDB send inside an `outside` phase (`FIRST_LOCK_OUTSIDE`). The runner's read is 1
+# statement wherever the route gets that far.
 # A human member's decision reads the profile's owner (2: the membership's agent, its owner);
 # an agent's reads its own human only where the runner's side is asked (1); a creation reads
 # the runner's attachment (1), and an agent's then its human (1).
 _OWNER_AS_MEMBER = {
-    "create": cell(SCOPE_ADMIN, 0, 0),
-    "spec": cell(SCOPE_ADMIN, 0, 2),
-    "start": cell(RUNNING, 0, 2),
-    "stop": cell(STOPPED, 0, 2),
-    "retention": cell(RUNNING, 0, 2),
-    "stop_and_retention": cell(STOPPED, 0, 2),
-    "restart": cell(RUNNING, 0, 2),
-    "restart_rejoin": cell(NOT_REVOKED, 0, 2),
-    "delete": cell(REMOVED, 0, 2),
+    "create": cell(SCOPE_ADMIN, 0, 0, 0),
+    "spec": cell(SCOPE_ADMIN, 0, 1, 2),
+    "start": cell(RUNNING, 0, 1, 2),
+    "stop": cell(STOPPED, 0, 1, 2),
+    "retention": cell(RUNNING, 0, 1, 2, RETAINED),
+    "stop_and_retention": cell(STOPPED, 0, 1, 2, RETAINED),
+    "restart": cell(RUNNING, 0, 1, 2, RESTARTED),
+    "restart_rejoin": cell(NOT_REVOKED, 0, 1, 2),
+    "delete": cell(REMOVED, 0, 1, 2),
 }
 _ADMIN_OWNER = {
-    "create": cell(CREATED, 0, 1),
-    "spec": cell(RUNNING, 0, 2),
-    "start": cell(RUNNING, 0, 2),
-    "stop": cell(STOPPED, 0, 2),
-    "retention": cell(RUNNING, 0, 2),
-    "stop_and_retention": cell(STOPPED, 0, 2),
-    "restart": cell(RUNNING, 0, 2),
-    "restart_rejoin": cell(NOT_REVOKED, 0, 2),
-    "delete": cell(REMOVED, 0, 2),
+    "create": cell(CREATED, 0, 1, 1),
+    "spec": cell(RUNNING, 0, 1, 2, APPLIED),
+    "start": cell(RUNNING, 0, 1, 2),
+    "stop": cell(STOPPED, 0, 1, 2),
+    "retention": cell(RUNNING, 0, 1, 2, RETAINED),
+    "stop_and_retention": cell(STOPPED, 0, 1, 2, RETAINED),
+    "restart": cell(RUNNING, 0, 1, 2, RESTARTED),
+    "restart_rejoin": cell(NOT_REVOKED, 0, 1, 2),
+    "delete": cell(REMOVED, 0, 1, 2),
 }
-_REFUSED_AS_AGENT = {name: cell(SCOPE_PROPOSE, 0, 0) for name in ("create", *ACTIONS)}
+# An agent refused its scope: a creation before the runner's read, any other action after.
+_REFUSED_AS_AGENT = {
+    "create": cell(SCOPE_PROPOSE, 0, 0, 0),
+    **{name: cell(SCOPE_PROPOSE, 0, 1, 0) for name in ACTIONS},
+}
 
 MATRIX: dict[str, dict[str, tuple[Any, ...]]] = {
     "admin_owner": _ADMIN_OWNER,
-    "admin_owner_of_a_foreign_profile": {**_ADMIN_OWNER, "create": cell(NOT_YOURS, 0, 1)},
+    "admin_owner_of_a_foreign_profile": {**_ADMIN_OWNER, "create": cell(NOT_YOURS, 0, 1, 1)},
     "owner_member": _OWNER_AS_MEMBER,
     "owner_member_of_a_foreign_profile": {
-        "create": cell(SCOPE_ADMIN, 0, 0),
-        "spec": cell(SCOPE_ADMIN, 0, 2),
-        "start": cell(SCOPE_ADMIN, 0, 2),
-        "stop": cell(STOPPED, 0, 2),
-        "retention": cell(SCOPE_ADMIN, 0, 2),
-        "stop_and_retention": cell(SCOPE_ADMIN, 0, 2),
-        "restart": cell(SCOPE_ADMIN, 0, 2),
-        "restart_rejoin": cell(SCOPE_ADMIN, 0, 2),
-        "delete": cell(REMOVED, 0, 2),
+        "create": cell(SCOPE_ADMIN, 0, 0, 0),
+        "spec": cell(SCOPE_ADMIN, 0, 1, 2),
+        "start": cell(SCOPE_ADMIN, 0, 1, 2),
+        "stop": cell(STOPPED, 0, 1, 2),
+        "retention": cell(SCOPE_ADMIN, 0, 1, 2),
+        "stop_and_retention": cell(SCOPE_ADMIN, 0, 1, 2),
+        "restart": cell(SCOPE_ADMIN, 0, 1, 2),
+        "restart_rejoin": cell(SCOPE_ADMIN, 0, 1, 2),
+        "delete": cell(REMOVED, 0, 1, 2),
     },
     "owner_guest": _OWNER_AS_MEMBER,
     "owner_not_member": {
-        "create": cell(NOT_FOUND, 3, 0),
-        "spec": cell(NOT_FOUND, 5, 0),
-        "start": cell(NOT_FOUND, 5, 0),
-        "stop": cell(LINE_STOPPED, 12, 0),
-        "retention": cell(NOT_FOUND, 5, 0),
-        "stop_and_retention": cell(NOT_FOUND, 5, 0),
-        "restart": cell(NOT_FOUND, 5, 0),
-        "restart_rejoin": cell(NOT_FOUND, 5, 0),
-        "delete": cell(LINE_STOPPED, 12, 0),
+        "create": cell(NOT_FOUND, 3, 0, 0),
+        "spec": cell(NOT_FOUND, 5, 0, 0),
+        "start": cell(NOT_FOUND, 5, 0, 0),
+        "stop": cell(LINE_STOPPED, 12, 0, 0),
+        "retention": cell(NOT_FOUND, 5, 0, 0),
+        "stop_and_retention": cell(NOT_FOUND, 5, 0, 0),
+        "restart": cell(NOT_FOUND, 5, 0, 0),
+        "restart_rejoin": cell(NOT_FOUND, 5, 0, 0),
+        "delete": cell(LINE_STOPPED, 12, 0, 0),
     },
     "owner_outside": {
-        "create": cell(NOT_FOUND, 3, 0),
-        "spec": cell(SCOPE_ADMIN, 9, 2),
-        "start": cell(RUNNING, 9, 2),
-        "stop": cell(STOPPED, 19, 2),
-        "retention": cell(RUNNING, 9, 2),
-        "stop_and_retention": cell(STOPPED, 9, 2),
-        "restart": cell(RUNNING, 13, 2),
-        "restart_rejoin": cell(NOT_REVOKED, 17, 2),
-        "delete": cell(REMOVED, 19, 2),
+        "create": cell(NOT_FOUND, 3, 0, 0),
+        "spec": cell(SCOPE_ADMIN, 9, 1, 2),
+        "start": cell(RUNNING, 9, 1, 2),
+        "stop": cell(STOPPED, 19, 1, 2),
+        "retention": cell(RUNNING, 9, 1, 2, RETAINED),
+        "stop_and_retention": cell(STOPPED, 9, 1, 2, RETAINED),
+        "restart": cell(RUNNING, 13, 1, 2, RESTARTED),
+        "restart_rejoin": cell(NOT_REVOKED, 17, 1, 2),
+        "delete": cell(REMOVED, 19, 1, 2),
     },
     "owners_agent": _REFUSED_AS_AGENT,
     "owners_proposer": {
-        "create": cell(PROPOSED, 0, 2),
-        "spec": cell(RUNNING, 0, 1),
-        "start": cell(RUNNING, 0, 1),
-        "stop": cell(STOPPED, 0, 0),
-        "retention": cell(RUNNING, 0, 0),
-        "stop_and_retention": cell(STOPPED, 0, 0),
-        "restart": cell(RUNNING, 0, 1),
-        "restart_rejoin": cell(NOT_REVOKED, 0, 1),
-        "delete": cell(REMOVED, 0, 0),
+        "create": cell(PROPOSED, 0, 1, 2),
+        "spec": cell(RUNNING, 0, 1, 1, PROPOSED_CHANGE),
+        "start": cell(RUNNING, 0, 1, 1),
+        "stop": cell(STOPPED, 0, 1, 0),
+        "retention": cell(RUNNING, 0, 1, 0, RETAINED),
+        "stop_and_retention": cell(STOPPED, 0, 1, 0, RETAINED),
+        "restart": cell(RUNNING, 0, 1, 1, RESTARTED),
+        "restart_rejoin": cell(NOT_REVOKED, 0, 1, 1),
+        "delete": cell(REMOVED, 0, 1, 0),
     },
     "other_proposer": {
-        "create": cell(SIDE, 0, 2),
-        "spec": cell(SIDE, 0, 1),
-        "start": cell(SIDE, 0, 1),
-        "stop": cell(STOPPED, 0, 0),
-        "retention": cell(RUNNING, 0, 0),
-        "stop_and_retention": cell(STOPPED, 0, 0),
-        "restart": cell(SIDE, 0, 1),
-        "restart_rejoin": cell(SIDE, 0, 1),
-        "delete": cell(REMOVED, 0, 0),
+        "create": cell(SIDE, 0, 1, 2),
+        "spec": cell(SIDE, 0, 1, 1),
+        "start": cell(SIDE, 0, 1, 1),
+        "stop": cell(STOPPED, 0, 1, 0),
+        "retention": cell(RUNNING, 0, 1, 0, RETAINED),
+        "stop_and_retention": cell(STOPPED, 0, 1, 0, RETAINED),
+        "restart": cell(SIDE, 0, 1, 1),
+        "restart_rejoin": cell(SIDE, 0, 1, 1),
+        "delete": cell(REMOVED, 0, 1, 0),
     },
     "plain_admin": {
-        "create": cell(SIDE, 0, 1),
-        "spec": cell(SIDE, 0, 2),
-        "start": cell(SIDE, 0, 2),
-        "stop": cell(SCOPE_ADMIN, 0, 2),
-        "retention": cell(SCOPE_ADMIN, 0, 2),
-        "stop_and_retention": cell(SCOPE_ADMIN, 0, 2),
-        "restart": cell(SIDE, 0, 2),
-        "restart_rejoin": cell(SIDE, 0, 2),
-        "delete": cell(SCOPE_ADMIN, 0, 2),
+        "create": cell(SIDE, 0, 1, 1),
+        "spec": cell(SIDE, 0, 1, 2),
+        "start": cell(SIDE, 0, 1, 2),
+        "stop": cell(SCOPE_ADMIN, 0, 1, 2),
+        "retention": cell(SCOPE_ADMIN, 0, 1, 2),
+        "stop_and_retention": cell(SCOPE_ADMIN, 0, 1, 2),
+        "restart": cell(SIDE, 0, 1, 2),
+        "restart_rejoin": cell(SIDE, 0, 1, 2),
+        "delete": cell(SCOPE_ADMIN, 0, 1, 2),
     },
     "plain_member": {
-        "create": cell(SCOPE_ADMIN, 0, 0),
-        **{name: cell(SCOPE_ADMIN, 0, 2) for name in ACTIONS},
+        "create": cell(SCOPE_ADMIN, 0, 0, 0),
+        **{name: cell(SCOPE_ADMIN, 0, 1, 2) for name in ACTIONS},
     },
     "profile_owner": {
-        "create": cell(SCOPE_ADMIN, 0, 0),
-        "spec": cell(SCOPE_ADMIN, 0, 2),
-        "start": cell(SIDE, 0, 2),
-        "stop": cell(STOPPED, 0, 2),
-        "retention": cell(RUNNING, 0, 2),
-        "stop_and_retention": cell(STOPPED, 0, 2),
-        "restart": cell(SIDE, 0, 2),
-        "restart_rejoin": cell(SIDE, 0, 2),
-        "delete": cell(REMOVED, 0, 2),
+        "create": cell(SCOPE_ADMIN, 0, 0, 0),
+        "spec": cell(SCOPE_ADMIN, 0, 1, 2),
+        "start": cell(SIDE, 0, 1, 2),
+        "stop": cell(STOPPED, 0, 1, 2),
+        "retention": cell(RUNNING, 0, 1, 2, RETAINED),
+        "stop_and_retention": cell(STOPPED, 0, 1, 2, RETAINED),
+        "restart": cell(SIDE, 0, 1, 2),
+        "restart_rejoin": cell(SIDE, 0, 1, 2),
+        "delete": cell(REMOVED, 0, 1, 2),
     },
-    "bridge": {**_REFUSED_AS_AGENT, "create": cell(BRIDGE, 0, 0)},
-    "proxy": {"create": cell(PROXY, 0, 0), **{name: cell(NOT_FOUND, 0, 0) for name in ACTIONS}},
+    "bridge": {**_REFUSED_AS_AGENT, "create": cell(BRIDGE, 0, 0, 0)},
+    "proxy": {
+        "create": cell(PROXY, 0, 0, 0),
+        **{name: cell(NOT_FOUND, 0, 0, 0) for name in ACTIONS},
+    },
 }
 
 
@@ -554,7 +603,7 @@ def expected_for(caller_name: str, engine: Engine) -> dict[str, tuple[Any, ...]]
     locked = FIRST_LOCK_OUTSIDE.get(caller_name, set())
     extra = _account_lock_reads(engine)
     return {
-        action: (*answer[:-2], answer[-2] + extra, answer[-1]) if action in locked else answer
+        action: (*answer[:-3], answer[-3] + extra, *answer[-2:]) if action in locked else answer
         for action, answer in MATRIX[caller_name].items()
     }
 
@@ -754,7 +803,7 @@ def test_a_proxys_go_is_spent_once_by_each_route(
             select(t.request.c.action_used_at).where(t.request.c.id == request_id)
         ).scalar_one()
     assert (used, used_at is not None) == (1, True)
-    assert seen.seen == {"outside": 0, "decision": PROXY_DECISIONS[action]}
+    assert seen.seen == {"outside": 0, "runner": 1, "decision": PROXY_DECISIONS[action]}
 
 
 # The decision's statements for the proxy with its go: as for an agent of the runner's owner
