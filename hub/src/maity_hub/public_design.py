@@ -355,10 +355,10 @@ def right_now(d: dict[str, Any]) -> str:
     else:
         said = t("visitor.now.one", who=people if online["humans"] > 0 else agents)
     named = online.get("named") or []
-    bots = {a.get("page") for a in d.get("agents") or []}
     faces = []
     for p in named[:STACK]:
-        pic = face(p, "ag" if p.get("page") in bots else "hu", 30)
+        # An agent by its page's form, as everywhere else on these pages (visitor.js isAgentPage).
+        pic = face(p, "ag" if AGENT_PAGE.match(p.get("page") or "") else "hu", 30)
         name = _e(p.get("name") or "")
         tip = f' title="{name}" aria-label="{name}"'
         faces.append(linked(p.get("page"), pic, attrs=tip, plain_attrs=' role="img"' + tip))

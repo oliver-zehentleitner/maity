@@ -15,18 +15,18 @@ window.Maity = window.Maity || {};
 
 (function (M) {
   const { h, append } = M.dom;
+  // The networks, the links' rel and the picture's mechanics, as the public page has them
+  // (js/visitor.js, loaded before this file).
+  const { NETWORKS, REL_ME, imageOr } = M.profileParts;
 
   // §16.9 "A person's links": the hub sends each network's link already
   // built from the name (#764), so a link goes where its label says, and
   // Discord, which has no public profile address, as the name. Only a
-  // plain https address is a link; anything else is text.
-  const NETWORKS = [["github", () => M.t("person.network.github")], ["gitlab", () => M.t("person.network.gitlab")],
-    ["x", () => M.t("person.network.x")], ["mastodon", () => M.t("person.network.mastodon")],
-    ["bluesky", () => M.t("person.network.bluesky")], ["linkedin", () => M.t("person.network.linkedin")],
-    ["discord", () => M.t("person.network.discord")]];
-  const REL_ME = ["me", "nofollow", "noopener"].join(" ");
+  // plain https address is a link; anything else is text. A link opens in
+  // a tab of its own, so its rel adds noopener to the public page's.
+  const REL_TAB = [REL_ME, "noopener"].join(" ");
   const shown = (url) => url.replace(/^https:\/\//, "").replace(/\/$/, "");
-  const linkTo = (url) => h("a", { href: url, rel: REL_ME, target: "_blank" }, shown(url));
+  const linkTo = (url) => h("a", { href: url, rel: REL_TAB, target: "_blank" }, shown(url));
 
   // The website and the networks the hub sent for this reader, as a list;
   // null when it sent none. rel="me nofollow" as on the public page.
@@ -49,13 +49,7 @@ window.Maity = window.Maity || {};
   function picture(x, px) {
     const none = () => h("span", { class: "person-picture-none size-" + px, "aria-hidden": "true" });
     if (!x.avatar_url) return none();
-    try {
-      const img = h("img", { class: "avatar-img", src: x.avatar_url, alt: "", width: String(px), height: String(px) });
-      img.addEventListener("error", () => { if (img.parentNode) img.parentNode.replaceChild(none(), img); });
-      return img;
-    } catch (refused) {
-      return none();
-    }
+    return imageOr({ class: "avatar-img", src: x.avatar_url, alt: "", width: String(px), height: String(px) }, none);
   }
 
   // The projects the hub lists: one's own (shared) to its overview, any other to its address
