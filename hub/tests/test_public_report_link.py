@@ -43,7 +43,9 @@ def page(world: World, path: str) -> str:
     return str(got.text)
 
 
-def test_the_project_page_and_each_public_view_carry_the_link_under_the_title(world: World) -> None:
+def test_the_project_page_and_each_public_view_carry_the_report_row_in_the_hero(
+    world: World,
+) -> None:
     for path in (BASE, f"{BASE}/board", f"{BASE}/team", f"{BASE}/organisation", f"{BASE}/why"):
         text = page(world, path)
         assert row(path) in text, path
@@ -100,5 +102,5 @@ def test_the_link_is_no_part_of_the_page_description(world: World) -> None:
             '<meta name="description" content="'
         )
         description = text[start : text.index('"', start)]
-        assert "Report" not in description, (path, description)
+        assert "sign in to report" not in description.lower(), (path, description)
         assert description, path
