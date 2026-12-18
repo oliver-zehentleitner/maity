@@ -10,7 +10,7 @@ from collections.abc import Sequence
 from datetime import UTC, datetime
 from typing import Any
 
-from maity_hub import b64url, cards
+from maity_hub import b64url, cards, jcs
 from maity_hub.errors import invalid
 from maity_hub.tables import ID
 
@@ -172,14 +172,9 @@ def bindable(value: Any) -> bool:
 def _bindable(text: str) -> bool:
     """Whether `text` can be bound as a query's text on every database: no NUL and
     encodable as UTF-8 (`_id_shaped`). Otherwise the driver fails and the client gets a 500,
-    not 400 `invalid` (tsk-tjjgzhepgpdp)."""
-    if "\x00" in text:
-        return False
-    try:
-        text.encode("utf-8")
-    except UnicodeEncodeError:
-        return False
-    return True
+    not 400 `invalid` (tsk-tjjgzhepgpdp). UTF-8 encodes every code point but a surrogate,
+    which `jcs.has_lone_surrogate` finds."""
+    return "\x00" not in text and not jcs.has_lone_surrogate(text)
 
 
 def tag_of(text: str) -> str | None:

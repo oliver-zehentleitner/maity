@@ -839,6 +839,36 @@ def test_a_new_profiles_placement_takes_the_subagent_instruction(
     assert _membership(setup, joined.headers["Maity-Member-Id"]).subagents is True
 
 
+@pytest.mark.parametrize("stored", ["missing", "empty"])
+@pytest.mark.parametrize("kind", ["new", "admitted"])
+def test_a_stored_profile_without_trust_or_role_joins_as_member_and_coder(
+    setup: Setup, kind: str, stored: str
+) -> None:
+    """A placement's stored profile that names no trust or role (one stored before they were
+    always written) is picked up as `member` and `coder`, for a profile the exchange creates
+    and for one placed while not a member alike (`runner._standing`)."""
+    new = {"handle": "agent-d", "display_name": "D"}
+    agent = new if kind == "new" else {"id": _own_profile(setup)}
+    placement = placed(setup, agent=agent, trust="admin", role="reviewer")
+    with setup.engine.begin() as conn:
+        profile = conn.execute(
+            select(t.placement.c.new_profile).where(t.placement.c.id == placement["id"])
+        ).scalar_one()
+        kept = {k: v for k, v in profile.items() if k not in ("trust", "role")}
+        if stored == "empty":
+            kept |= {"trust": None, "role": ""}
+        conn.execute(
+            update(t.placement).where(t.placement.c.id == placement["id"]).values(new_profile=kept)
+        )
+    picked = pick_up(setup, placement)
+    assert picked.status_code == 201, picked.text
+    with setup.engine.connect() as conn:
+        join = conn.execute(
+            select(t.join_link).where(t.join_link.c.placement_id == placement["id"])
+        ).one()
+    assert (join.trust, join.role) == ("member", "coder")
+
+
 def test_a_profile_its_owner_no_longer_allows_here_is_not_picked_up(setup: Setup) -> None:
     agent_id = _own_profile(setup)
     placement = placed(setup, agent={"id": agent_id})

@@ -835,6 +835,16 @@ def pick_up(
         )
 
 
+# A placed profile's trust and role when its stored fields name none.
+NEW_PROFILE_DEFAULTS = {"trust": "member", "role": "coder"}
+
+
+def _standing(profile: dict[str, Any]) -> dict[str, str]:
+    """The trust and role a placement's stored profile gives, `NEW_PROFILE_DEFAULTS` for a
+    missing or empty one."""
+    return {key: profile.get(key) or default for key, default in NEW_PROFILE_DEFAULTS.items()}
+
+
 def _join_fields(conn: Connection, placement: Any) -> tuple[dict[str, Any], str]:
     """The join's agent, assignment and instance: for a member, a new instance within
     the team's `max_instances`, or for a rejoin one that replaces the instance of the
@@ -907,11 +917,9 @@ def _join_fields(conn: Connection, placement: Any) -> tuple[dict[str, Any], str]
     if handles.holder(conn, placement.created_by, placement.new_handle) not in (None, "placement"):
         # the exchange would refuse it: no code that can never work
         raise _pickup_refused("handle_taken")
+    standing = _standing(profile)
     creator = SimpleNamespace(
-        project_id=placement.project_id,
-        created_by=placement.created_by,
-        trust=profile.get("trust") or "member",
-        role=profile.get("role") or "coder",
+        project_id=placement.project_id, created_by=placement.created_by, **standing
     )
     if not invitations.issuer_holds(conn, creator):
         # The profile is what its creator may give now, as an invitation's (§3.4): one
@@ -920,8 +928,7 @@ def _join_fields(conn: Connection, placement: Any) -> tuple[dict[str, Any], str]
     return {
         "new_agent_handle": placement.new_handle,
         "new_agent_display_name": profile.get("display_name") or placement.new_handle,
-        "trust": profile.get("trust") or "member",
-        "role": profile.get("role") or "coder",
+        **standing,
         "reports_to": profile.get("reports_to"),
         "areas": profile.get("areas") or [],
         "capabilities": profile.get("capabilities") or [],
@@ -941,8 +948,7 @@ def _admission_fields(
     member's is."""
     fields = {
         "agent_id": placement.agent_id,
-        "trust": profile.get("trust") or "member",
-        "role": profile.get("role") or "coder",
+        **_standing(profile),
         "reports_to": profile.get("reports_to"),
         "areas": profile.get("areas") or [],
         "capabilities": profile.get("capabilities") or [],
