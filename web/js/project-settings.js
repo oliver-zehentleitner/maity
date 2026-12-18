@@ -776,7 +776,8 @@ window.Maity = window.Maity || {};
     // The project's own roles on a base that works may be offered too (§2.3, §6.1); without them the built-in ones stay.
     // Added beside the others, so that what was ticked or typed meanwhile stays. A failed read
     // is said in the hint line: else a custom role missing from the list looks like none offered.
-    M.api.get(ctx.base + "/roles").then((r) => {
+    // The view's one read (M.trust.rolesRead), which the Roles section on this tab shares.
+    M.trust.rolesRead(ctx).then((r) => {
       ((r && r.custom) || []).filter((x) => OUTSIDE_BASES.includes(x.base) && !M.trust.ROLES.includes(x.name)).map((x) => x.name)
         .filter((name) => !offered.includes(name)).forEach((name) => {
           offered.push(name);

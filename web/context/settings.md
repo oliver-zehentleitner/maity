@@ -454,6 +454,13 @@ stale page and two saves in the same instant alike, and a second read would only
 While the base-change question is open and while the call runs, the draft is frozen, so what is
 sent is what the page shows (review A963).
 
+The section and the roles offered to outsiders' agents on the same tab read the list once per
+draw (`M.trust.rolesRead`, the view's one `GET …/roles`, tsk-ts7pg7cpg56m), where each read its own
+before. A saved `PUT` and **Reload** drop that read (`M.trust.forgetRoles`) before the list is shown
+again: the next draw makes a new view anyway, but Reload stays in the same one, and would otherwise
+show the list it was refused on. Only the section's latest load draws or says its error, so a
+second Reload's list is not replaced by the first's answering late (#2768).
+
 **Rejected alternatives:**
 - Refusing a base change while the role is in use (new role, move, remove, as for a name): the
   contract's recorded behaviour is that the members move along with their signatures dropped (§2.3,

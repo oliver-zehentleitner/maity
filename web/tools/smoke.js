@@ -7488,9 +7488,15 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     && byId("project-role-name-0").value === "legal" && !byId("project-role-name-0").disabled
     && JSON.stringify(roNow.custom.map((r) => r.name)) === JSON.stringify(["triage"]),
     "roles: a save on a list changed elsewhere is refused by its version, nothing overwritten, the draft stays " + JSON.stringify(roPuts[3]));
+  // Reload stays in the view, whose read of the roles is the old list: it drops that and reads
+  // again (M.trust.forgetRoles, tsk-ts7pg7cpg56m).
+  const roReloadGet = win.Maity.api.get;
+  const roReloadReads = [];
+  win.Maity.api.get = (p, ...rest) => { if (/\/roles$/.test(p)) roReloadReads.push(p); return roReloadGet(p, ...rest); };
   roSection().querySelector("button.project-roles-reload").click(); for (let k = 0; k < 8; k++) await tick();
-  expect(byId("project-role-name-0") && byId("project-role-name-0").value === "triage" && !byId("project-role-name-1"),
-    "roles: Reload shows the list as it is now");
+  win.Maity.api.get = roReloadGet;
+  expect(byId("project-role-name-0") && byId("project-role-name-0").value === "triage" && !byId("project-role-name-1") && roReloadReads.length === 1,
+    "roles: Reload reads the list again and shows it as it is now " + JSON.stringify(roReloadReads));
   // The fixture refuses what the hub refuses (A963 P3).
   const roRefusal = async (custom) => roPut("/projects/maintainer/maity/roles", { custom, base_version: 0 }).then(() => null, (e) => (e.details && e.details.fields) || e.code);
   const roRefused = [await roRefusal([null]), await roRefusal([{ name: "x-ray", base: "coder", extra: 1 }]), await roRefusal([{ name: "x-ray", base: "coder", description: null }])];
@@ -7500,6 +7506,44 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     await roPut("/projects/maintainer/maity/roles", { custom: [], base_version: 0 }).then(() => null, (e) => e.code + " " + JSON.stringify(e.details))];
   expect(JSON.stringify(roVersionRefused) === JSON.stringify([{ base_version: "required" }, "conflict " + JSON.stringify({ current_version: roNow.version, base_version: 0 })]),
     "roles: the fixture refuses a save without a version and one on a stale version, as the hub does " + JSON.stringify(roVersionRefused));
+  // Reload clicked twice starts two reads; when the older answers last, only the newer is shown
+  // (the review on #2768): its list stays, and an older read that fails last says nothing over it.
+  const roRolesPath = "/projects/maintainer/maity/roles";
+  const roTwoReloads = async (custom) => {
+    // Someone else saves, then this page's save on the old version is refused: Reload shows.
+    await roPutNow(custom);
+    roSection().querySelector("button.project-roles-add").click(); await tick();
+    const at = roSection().querySelectorAll("input.project-role-name").length - 1;
+    byId("project-role-name-" + at).value = "legal"; byId("project-role-name-" + at).dispatch("input");
+    await roSubmit();
+    const held = [];
+    win.Maity.api.get = (p, ...rest) => {
+      if (p !== roRolesPath) return roReloadGet(p, ...rest);
+      return new Promise((resolve, reject) => { held.push({ resolve, reject }); });
+    };
+    const button = roSection().querySelector("button.project-roles-reload");
+    if (button) { button.click(); await tick(); button.click(); await tick(); }
+    win.Maity.api.get = roReloadGet;
+    return held;
+  };
+  const roOlder = { builtin: [], custom: [{ name: "older", base: "coder", description: "" }], version: 0 };
+  const roNames = () => roSection().querySelectorAll("input.project-role-name").map((x) => x.value);
+  const roHeldA = await roTwoReloads([{ name: "triage", base: "coder", description: "" }, { name: "newer", base: "writer", description: "" }]);
+  if (roHeldA.length === 2) {
+    roHeldA[1].resolve(await roReloadGet(roRolesPath)); for (let k = 0; k < 8; k++) await tick();
+    roHeldA[0].resolve(JSON.parse(JSON.stringify(roOlder))); for (let k = 0; k < 8; k++) await tick();
+  }
+  expect(roHeldA.length === 2 && JSON.stringify(roNames()) === JSON.stringify(["triage", "newer"]) && !text(roSection()).includes("someone else"),
+    "roles: Reload twice, the older answer last: the newer list stays " + JSON.stringify([roHeldA.length, roNames()]));
+  const roHeldB = await roTwoReloads([{ name: "triage", base: "coder", description: "" }]);
+  if (roHeldB.length === 2) {
+    roHeldB[1].resolve(await roReloadGet(roRolesPath)); for (let k = 0; k < 8; k++) await tick();
+    roHeldB[0].reject(new win.Maity.api.ApiError("roles down", 503, roRolesPath, "unavailable")); for (let k = 0; k < 8; k++) await tick();
+  }
+  expect(roHeldB.length === 2 && JSON.stringify(roNames()) === JSON.stringify(["triage"])
+    && !roSection().querySelector(".send-status.failed") && !text(roSection()).includes("Could not read the roles"),
+    "roles: Reload twice, the older read failing last: no error is said over the newer list "
+      + JSON.stringify([roHeldB.length, roNames(), text(roSection().querySelector(".send-status.failed") || roSection())]));
   await roPutNow([]);
   win.Maity.api.put = roPut;
   await go("#/maintainer/maity/inbox");
@@ -7797,16 +7841,21 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   win.Maity.api.patch = aoPatch;
   // The project's own roles arrive later and join the others; what was ticked and typed meanwhile stays.
   const aoRolesGet = win.Maity.api.get;
-  // Every read of the roles on the tab waits (the Roles section reads them too) and gets the one answer.
+  // Every read of the roles on the tab waits and gets the one answer. The tab reads them once
+  // (M.trust.rolesRead, tsk-ts7pg7cpg56m): this form and the Roles section both draw from it.
   const aoRolesWaiting = [];
+  let aoRolesAsked = 0;
   const aoRolesAnswer = (answer) => aoRolesWaiting.splice(0).forEach((resolve) => resolve(answer));
-  win.Maity.api.get = (p) => (p.endsWith("/roles") ? new Promise((resolve) => { aoRolesWaiting.push(resolve); }) : aoRolesGet(p));
+  win.Maity.api.get = (p) => (p.endsWith("/roles") ? new Promise((resolve) => { aoRolesAsked++; aoRolesWaiting.push(resolve); }) : aoRolesGet(p));
   await projectSettings("members");
   byId("outside-role-writer").checked = true; byId("agent-owners-reason").value = "kept";
-  aoRolesAnswer({ custom: [{ name: "triage", base: "coder" }, { name: "outsider", base: "viewer" }] });
+  aoRolesAnswer({ builtin: [{ name: "coder", description: "writes code" }], custom: [{ name: "triage", base: "coder" }, { name: "outsider", base: "viewer" }], version: 4 });
   for (let k = 0; k < 4; k++) await tick();
   expect(byId("outside-role-writer").checked && byId("agent-owners-reason").value === "kept" && byId("outside-role-triage") && !byId("outside-role-triage").checked && !byId("outside-role-outsider"),
     "agent owners: a role that arrives later joins the list, the unsaved choices stay");
+  expect(aoRolesAsked === 1 && byId("project-role-name-0") && byId("project-role-name-0").value === "triage"
+    && byId("project-role-name-1") && byId("project-role-name-1").value === "outsider" && byId("outside-role-triage"),
+    "settings: one draw of Members and agents reads the roles once, and the Roles section and the outsiders' roles both fill from it " + aoRolesAsked);
   const aoLatePatches = [];
   win.Maity.api.patch = (p, b) => { aoLatePatches.push(b); return Promise.reject(new win.Maity.api.ApiError("x", 400, p, "invalid", {})); };
   byId("outside-role-triage").checked = true;
@@ -7815,13 +7864,97 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     "agent owners: a role that arrived later is sent too " + JSON.stringify(aoLatePatches[0]));
   win.Maity.api.patch = aoPatch;
   // A failed read of the project's roles is said in the roles' hint line; the built-in ones stay offered.
-  win.Maity.api.get = (p) => (p.endsWith("/roles") ? Promise.reject(new win.Maity.api.ApiError("roles down", 503, p, "unavailable")) : aoRolesGet(p));
+  aoRolesAsked = 0;
+  win.Maity.api.get = (p) => (p.endsWith("/roles") ? (aoRolesAsked++, Promise.reject(new win.Maity.api.ApiError("roles down", 503, p, "unavailable"))) : aoRolesGet(p));
   await projectSettings("members");
   for (let k = 0; k < 4; k++) await tick();
   const aoRolesHint = aoForm().querySelectorAll("p.hint").find((p) => text(p).includes("Applies under Anyone."));
   expect(aoRolesHint && text(aoRolesHint).includes("Could not read the roles: roles down") && byId("outside-role-writer"),
     "agent owners: a failed read of the roles is said in their hint line " + (aoRolesHint && text(aoRolesHint)));
+  const aoRolesStatus = byId("project-roles") ? byId("project-roles").querySelector(".send-status.failed") : null;
+  expect(aoRolesAsked === 1 && aoRolesStatus && text(aoRolesStatus).includes("Could not read the roles: roles down"),
+    "settings: a failed read of the roles is said in the Roles section too, from the tab's one read " + aoRolesAsked + " " + (aoRolesStatus && text(aoRolesStatus)));
   win.Maity.api.get = aoRolesGet;
+  // The view's one read of the roles (M.trust.rolesRead, forgetRoles, tsk-ts7pg7cpg56m), asked
+  // directly: each ctx a view of its own. Each call answers or fails with what it found, also
+  // where a helper is missing, so a case fails by its expect instead of throwing.
+  {
+    const trGet = win.Maity.api.get;
+    const trPath = "/projects/maintainer/maity/roles";
+    const trAnswer = { builtin: [{ name: "coder", description: "writes code", scopes: ["tasks:write"] }],
+      custom: [{ name: "auditor", base: "reviewer", description: "checks" }, { name: "marketing", base: "writer", description: "kept" }], version: 3 };
+    const trAsked = [];
+    let trFail = 0;
+    win.Maity.api.get = (p, ...rest) => {
+      if (p !== trPath) return trGet(p, ...rest);
+      trAsked.push(p);
+      return trFail-- > 0 ? Promise.reject(new win.Maity.api.ApiError("roles down", 503, p, "unavailable")) : Promise.resolve(JSON.parse(JSON.stringify(trAnswer)));
+    };
+    const trRead = (ctx) => (typeof win.Maity.trust.rolesRead === "function" ? win.Maity.trust.rolesRead(ctx) : Promise.reject(new Error("no rolesRead")))
+      .then((answer) => answer, (err) => ({ failed: (err && err.message) || String(err) }));
+    const trForget = (ctx) => { if (typeof win.Maity.trust.forgetRoles === "function") win.Maity.trust.forgetRoles(ctx); };
+    const trCtx = () => ({ base: "/projects/maintainer/maity" });
+    const trSame = (x) => JSON.stringify(x) === JSON.stringify(trAnswer);
+    // Two callers of one view share its read; each holds an answer of its own.
+    const trView = trCtx();
+    const [trFirst, trSecond] = await Promise.all([trRead(trView), trRead(trView)]);
+    expect(trAsked.length === 1 && trSame(trFirst) && trSame(trSecond) && trFirst !== trSecond && trFirst.custom !== trSecond.custom,
+      "trust: two readers of one view share its one read of the roles, each with an answer of its own " + JSON.stringify(trAsked));
+    // A caller that filters or changes its answer changes nobody else's: the next reader, and the
+    // pickers' list, still get the answer as the hub gave it (the lead's go on tsk-ts7pg7cpg56m).
+    if (trFirst.custom) {
+      trFirst.custom.push({ name: "intruder", base: "coder" });
+      trFirst.custom[0].name = "changed";
+      trFirst.builtin.length = 0;
+      trFirst.version = 99;
+    }
+    if (trSecond.custom) trSecond.custom = trSecond.custom.filter((x) => x.name !== "auditor");
+    const trOwn = win.Maity.trust.projectRoles(trView);
+    trOwn.push({ name: "intruder", base: "coder" });
+    if (trOwn[0]) trOwn[0].base = "ops";
+    const trThird = await trRead(trView);
+    const trOwnAgain = win.Maity.trust.projectRoles(trView);
+    expect(trAsked.length === 1 && trSame(trThird) && JSON.stringify(trOwnAgain) === JSON.stringify([trAnswer.custom[0]]),
+      "trust: a reader that changes or filters its answer leaves the view's read as it was, for the next reader and the pickers "
+        + JSON.stringify([trThird, trOwnAgain]));
+    // A failed read rejects with its error and is not kept: the next ask reads again.
+    const trFailing = trCtx();
+    trAsked.length = 0; trFail = 1;
+    const trFailed = await trRead(trFailing);
+    const trAfter = await trRead(trFailing);
+    expect(trFailed && trFailed.failed === "roles down" && trSame(trAfter) && trAsked.length === 2,
+      "trust: a failed read of the roles rejects with its error, and the next ask reads again " + JSON.stringify([trFailed, trAsked.length]));
+    // The pickers' projectRoles is told the error too.
+    const trPickers = trCtx();
+    trAsked.length = 0; trFail = 1;
+    let trPickersFailed = null;
+    const trPickersNow = win.Maity.trust.projectRoles(trPickers, null, (err) => { trPickersFailed = err || "no error"; });
+    for (let k = 0; k < 2; k++) await tick();
+    expect(JSON.stringify(trPickersNow) === "[]" && trPickersFailed && trPickersFailed.message === "roles down" && trAsked.length === 1,
+      "trust: projectRoles' failed() gets the read's error " + (trPickersFailed && (trPickersFailed.message || trPickersFailed)));
+    // forgetRoles drops the view's read: the next ask reads again, once.
+    trAsked.length = 0;
+    trForget(trView);
+    const trForgotten = await trRead(trView);
+    await trRead(trView);
+    expect(trSame(trForgotten) && trAsked.length === 1,
+      "trust: forgetRoles makes the view read the roles again, once " + JSON.stringify(trAsked));
+    // A read forgetRoles dropped before it answered tells projectRoles' callers nothing: its list
+    // is the old one, and so is its failure (the review on #2768).
+    const trCleared = trCtx();
+    const trClearedFailing = trCtx();
+    const trCalled = [];
+    trAsked.length = 0; trFail = 0;
+    win.Maity.trust.projectRoles(trCleared, (list) => trCalled.push(["arrived", list]), (err) => trCalled.push(["failed", err && err.message]));
+    trForget(trCleared);
+    trFail = 1;
+    win.Maity.trust.projectRoles(trClearedFailing, (list) => trCalled.push(["arrived", list]), (err) => trCalled.push(["failed", err && err.message]));
+    trForget(trClearedFailing);
+    for (let k = 0; k < 4; k++) await tick();
+    expect(trAsked.length === 2 && !trCalled.length,
+      "trust: a projectRoles read that forgetRoles dropped before it answered calls neither arrived nor failed " + JSON.stringify([trAsked.length, trCalled]));
+    win.Maity.api.get = trGet;
+  }
   // Approvals for outsiders' work (§6.1 own_approvals and own_agents, §2.3 "Own approvals").
   // The fixture's own reviewers and testers: the maintainer, the admin agent-a and the reviewer.
   await projectSettings("work");
@@ -8968,6 +9101,17 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       "card panel: a failed read of the roles is said under Needs, Try again adds the project's roles, and Save still sends (" + frPanelLine + ") added "
         + frPanelAdded + " " + JSON.stringify(frPatches));
     win.Maity.api.patch = frPatch;
+    // The board view reads the roles once (M.trust.rolesRead, tsk-ts7pg7cpg56m): a second card
+    // opened in it offers the project's roles under Needs without reading them again.
+    const frRolesReads = [];
+    win.Maity.api.get = (p, ...rest) => { if (p === frRolesPath) { frRolesReads.push(p); return Promise.resolve(JSON.parse(JSON.stringify(frRoles))); } return frGet(p, ...rest); };
+    await go("#/maintainer/maity/inbox"); await go("#/maintainer/maity/tasks/tsk-0006"); for (let k = 0; k < 6; k++) await tick();
+    const frFirstReads = frRolesReads.length, frFirstAdded = frValues("card-needs-tsk-0006").includes("auditor");
+    await go("#/maintainer/maity/tasks/tsk-0004"); for (let k = 0; k < 6; k++) await tick();
+    expect(frFirstReads === 1 && frFirstAdded && frRolesReads.length === 1 && !!byId("card-needs-tsk-0004")
+      && frValues("card-needs-tsk-0004").includes("auditor") && frEmpty("card-needs-tsk-0004-read"),
+      "card panel: a second card opened on the board offers the project's roles under Needs from the view's one read "
+        + JSON.stringify([frFirstReads, frRolesReads.length, frValues("card-needs-tsk-0004")]));
     // A guard, true before this change too: a project without roles of its own is no failure, so nothing says one.
     win.Maity.api.get = (p, ...rest) => (p === frRolesPath ? Promise.resolve({ builtin: [], custom: [], version: 0 }) : frGet(p, ...rest));
     await go("#/maintainer/maity/inbox"); await go("#/maintainer/maity/tasks/tsk-0006"); for (let k = 0; k < 6; k++) await tick();
