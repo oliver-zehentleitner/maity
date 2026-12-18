@@ -4470,6 +4470,119 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     win.Maity.api.getAll = ctAll; win.Maity.api.patch = ctPatch; win.Maity.api.del = ctDel; win.confirm = ctConfirm;
     await go("#/all"); await go("#/runners"); await tick();
   }
+  // M.placements.controls on its own, no page (review of #2771, tsk-tty3c3yrs62v). opts.guard: one
+  // call at a time, the buttons disabled while it runs and free again however it ends, answered,
+  // rejected later, or thrown at once by act or by the status line's words (then nothing held them
+  // free before); Remove asks nothing while a call runs. opts.refusal hands act the error rewritten.
+  // No opts, as on Runners: no guard, each press sends its call.
+  {
+    const cgPatch = win.Maity.api.patch, cgDel = win.Maity.api.del, cgConfirm = win.confirm;
+    // A guarded call act rejects is passed on by the promise run returns, which no click reads.
+    const cgOnThrown = () => {};
+    process.on("unhandledRejection", cgOnThrown);
+    const cgSent = [], cgAsked = [], cgOpens = [];
+    let cgRefuse = null;
+    try {
+      win.Maity.api.patch = (p, b) => { cgSent.push(["PATCH", p, b.desired]); return cgRefuse ? Promise.reject(cgRefuse) : Promise.resolve({}); };
+      win.Maity.api.del = (p) => { cgSent.push(["DELETE", p]); return Promise.resolve({}); };
+      win.confirm = (q) => { cgAsked.push(q); return true; };
+      const cgPath = "/projects/maintainer/maity/placements/plc-cg01";
+      const cgW = (name, more) => Object.assign({ button: () => name, label: () => name + " agent-b", busy: () => name + " busy", failed: () => name + " failed" }, more || {});
+      const cgWords = () => ({ stop: cgW("Stop"), start: cgW("Start"), remove: cgW("Remove", { ask: () => "Remove agent-b?" }) });
+      // act: the call sent at once, then held until released; a refused call rejects act at once.
+      const cgHeld = async (busyWords, failedWords, call) => { await call(); await new Promise((r) => { cgOpens.push(r); }); };
+      const cgRelease = async () => { cgOpens.splice(0).forEach((r) => r()); await tick(); };
+      // A click whose handler throws: the shim's dispatch passes the throw on, a browser reports it.
+      const cgClick = (b) => { try { b.click(); return null; } catch (err) { return err.message; } };
+      const cgBuild = (words, act, opts) => { const c = win.Maity.placements.controls(cgPath, words, act, opts); return [c.stop(), c.start(), c.remove()]; };
+      const cgFree = (bs) => bs.every((b) => !b.disabled);
+      const cgHeldNow = (bs) => bs.every((b) => b.disabled);
+      {
+        const [stop, start, remove] = cgBuild(cgWords(), cgHeld, { guard: true });
+        cgClick(stop); await tick();
+        const held = cgHeldNow([stop, start, remove]);
+        cgClick(stop); cgClick(start); cgClick(remove); await tick();
+        const sentWhile = JSON.stringify(cgSent), askedWhile = cgAsked.length;
+        await cgRelease();
+        const freeAfter = cgFree([stop, start, remove]);
+        cgClick(start); await tick();
+        expect(held && sentWhile === JSON.stringify([["PATCH", cgPath, "stopped"]]) && !askedWhile,
+          "controls: guarded, while a call runs the buttons are disabled, a second press sends nothing and Remove asks nothing " + JSON.stringify([held, sentWhile, askedWhile]));
+        expect(freeAfter && JSON.stringify(cgSent) === JSON.stringify([["PATCH", cgPath, "stopped"], ["PATCH", cgPath, "running"]]),
+          "controls: guarded, once the call is answered the buttons are free and a press sends again " + JSON.stringify([freeAfter, cgSent]));
+        await cgRelease();
+      }
+      {
+        cgSent.length = 0;
+        cgRefuse = new win.Maity.api.ApiError("the project is closed", 409, cgPath, "project_closed");
+        const [stop, start, remove] = cgBuild(cgWords(), cgHeld, { guard: true });
+        cgClick(stop); await tick();
+        const freeAfter = cgFree([stop, start, remove]);
+        cgRefuse = null;
+        cgClick(stop); await tick();
+        expect(freeAfter && JSON.stringify(cgSent) === JSON.stringify([["PATCH", cgPath, "stopped"], ["PATCH", cgPath, "stopped"]]),
+          "controls: guarded, after act rejects later the buttons are free and a press sends again " + JSON.stringify([freeAfter, cgSent]));
+        await cgRelease();
+      }
+      {
+        cgSent.length = 0;
+        let throwNext = true;
+        const act = (busyWords, failedWords, call) => {
+          if (throwNext) { throwNext = false; throw new Error("act threw"); }
+          return cgHeld(busyWords, failedWords, call);
+        };
+        const [stop, start, remove] = cgBuild(cgWords(), act, { guard: true });
+        const thrown = cgClick(stop);
+        const freeAfter = cgFree([stop, start, remove]);
+        cgClick(stop); await tick();
+        expect(thrown === "act threw" && freeAfter && JSON.stringify(cgSent) === JSON.stringify([["PATCH", cgPath, "stopped"]]),
+          "controls: guarded, a throw from act at once is passed on, the buttons are free and a press sends again " + JSON.stringify([thrown, freeAfter, cgSent]));
+        await cgRelease();
+      }
+      {
+        cgSent.length = 0;
+        let throwNext = true;
+        const words = cgWords();
+        words.stop.busy = () => { if (throwNext) { throwNext = false; throw new Error("busy threw"); } return "Stop busy"; };
+        const [stop, start, remove] = cgBuild(words, cgHeld, { guard: true });
+        const thrown = cgClick(stop);
+        const freeAfter = cgFree([stop, start, remove]);
+        cgClick(stop); await tick();
+        expect(thrown === "busy threw" && freeAfter && JSON.stringify(cgSent) === JSON.stringify([["PATCH", cgPath, "stopped"]]),
+          "controls: guarded, a throw from the busy words is passed on, the buttons are free and a press sends again " + JSON.stringify([thrown, freeAfter, cgSent]));
+        await cgRelease();
+      }
+      {
+        cgSent.length = 0;
+        const seen = [];
+        const act = async (busyWords, failedWords, call) => {
+          try { await call(); seen.push([busyWords, failedWords, "done"]); } catch (err) { seen.push([busyWords, failedWords, err.message]); }
+        };
+        cgRefuse = new win.Maity.api.ApiError("the project is closed", 409, cgPath, "project_closed");
+        const [stop] = cgBuild(cgWords(), act, { refusal: (err) => ({ message: "rewritten: " + err.message }) });
+        cgClick(stop); await tick();
+        cgRefuse = null;
+        expect(JSON.stringify(seen) === JSON.stringify([["Stop busy", "Stop failed", "rewritten: the project is closed"]])
+          && JSON.stringify(cgSent) === JSON.stringify([["PATCH", cgPath, "stopped"]]),
+          "controls: a refused call reaches act with the error opts.refusal made of it, act handed this place's words " + JSON.stringify([seen, cgSent]));
+      }
+      {
+        cgSent.length = 0;
+        const [stop, start, remove] = cgBuild(cgWords(), cgHeld);
+        cgClick(stop); cgClick(stop); await tick();
+        const neverHeld = cgFree([stop, start, remove]);
+        expect(neverHeld && JSON.stringify(cgSent) === JSON.stringify([["PATCH", cgPath, "stopped"], ["PATCH", cgPath, "stopped"]]),
+          "controls: no opts, as on Runners: no guard, two quick presses send two calls, no button disabled " + JSON.stringify([neverHeld, cgSent]));
+        await cgRelease();
+      }
+    } finally {
+      cgRefuse = null;
+      cgOpens.splice(0).forEach((r) => r());
+      win.Maity.api.patch = cgPatch; win.Maity.api.del = cgDel; win.confirm = cgConfirm;
+      await tick();
+      process.removeListener("unhandledRejection", cgOnThrown);
+    }
+  }
   // Pair a runner is one button at the head, like Join an agent (tsk-raghxwjf3e0e): with runners
   // listed the form is closed; the button says so and opens it, the focus in its name field;
   // Cancel and a second press close it, the focus back on the button.
@@ -5246,16 +5359,19 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       };
       win.Maity.api.patch = (p, b) => { peSent.push(["PATCH", p, b]); return Promise.resolve({}); };
       const spLines = () => { const s = card("home-laptop").querySelector("section.runner-placements"); return s ? s.querySelectorAll("li").length : -1; };
+      // The held read's release, kept out here: the finally below always gives it, so a step failing
+      // before hold.open() cannot leave the page's poll waiting on it for the cases after.
+      let hold = null, spReleased = false;
       try {
         await peRedraw();
         const drawnFirst = spLines();
-        const hold = peHold(); spHold = hold;
+        hold = peHold(); spHold = hold;
         const periodic = fireIntervals(); for (let k = 0; k < 4; k++) await tick();
         const held = spHeld;
         const stop = btn(card("home-laptop").querySelector("section.runner-placements"), "Stop agent");
         stop.click(); await settle();
         const drawnAfter = spLines();
-        hold.open(); await periodic; await settle();
+        hold.open(); spReleased = true; await periodic; await settle();
         expect(drawnFirst === 1 && held && drawnAfter === 1 && spLines() === 1
           && JSON.stringify(peSent) === JSON.stringify([["PATCH", "/projects/maintainer/maity/placements/plc-0001", { desired: "stopped" }]]),
           "runners: an older periodic read of a runner's agents answering after a Stop's reload leaves the card on the newer list " + JSON.stringify([drawnFirst, held, drawnAfter, spLines(), peSent]));
@@ -5267,6 +5383,8 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
           + "maintainer/maity: the hub closes the placement of the 1 agent it runs there, and the runner stops it." && !peSent.length,
           "runners: with the count read failing, the detach question counts the newer list's one agent, not the older read's two " + JSON.stringify(peAsked));
       } finally {
+        spHold = null;
+        if (hold && !spReleased) { hold.open(); spReleased = true; await settle(); }
         peCountFail = false; win.Maity.api.getAll = spAll; win.Maity.api.patch = spPatch;
         if (peToggle("home-laptop") && peToggle("home-laptop").getAttribute("aria-expanded") === "true") { btn(peBody("home-laptop"), "Cancel").click(); await tick(); }
         await peRedraw();

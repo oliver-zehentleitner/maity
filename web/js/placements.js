@@ -147,8 +147,10 @@ window.Maity = window.Maity || {};
   // - act(busy, failed, call): runs the call (a function returning the request's promise).
   // - opts (all optional, each off by default, which is what both places do today):
   //   small: the buttons are small;
-  //   guard: one call at a time from these buttons, which are disabled while it runs (off: each
-  //     press sends its call, as on Runners; section guards a row in its own act);
+  //   guard: one call at a time from these buttons, which are disabled while it runs and free
+  //     again however it ends: answered, refused, or a throw from act or its words before any
+  //     promise, which is thrown on (off: each press sends its call, as on Runners; section
+  //     guards a row in its own act);
   //   refusal(err): what a refused call hands act instead of the hub's error.
   // Returns { stop, start, remove }: each builds its button.
   function controls(path, words, act, opts) {
@@ -162,10 +164,19 @@ window.Maity = window.Maity || {};
       if (!opts.guard) return act(w.busy(), w.failed(), call);
       running = true;
       built.forEach((b) => { b.disabled = true; });
-      return Promise.resolve(act(w.busy(), w.failed(), call)).finally(() => {
+      const free = () => {
         running = false;
         built.forEach((b) => { b.disabled = false; });
-      });
+      };
+      // act starts here, at once; a throw before it hands back a promise frees the buttons too.
+      let done;
+      try {
+        done = act(w.busy(), w.failed(), call);
+      } catch (err) {
+        free();
+        throw err;
+      }
+      return Promise.resolve(done).finally(free);
     };
     const button = (w, danger, onclick) => {
       const b = h("button", { type: "button", class: [opts.small ? "small" : "", danger ? "danger" : ""].filter(Boolean).join(" ") || null,
