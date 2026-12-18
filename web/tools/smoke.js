@@ -27437,6 +27437,28 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       expect(!/public-sections/.test(ppIndex) && !fs.existsSync(path.join(WEB, "css/public-sections.css"))
         && ppSheets && ppSheets[1].includes('"/assets/landing/public-sections.css"') && !/"(?:brand|css|js|vendor)\//.test(ppSheets[1]),
       "visitor: the sections' stylesheet is the frame's third under /assets/landing/, no dashboard copy named " + (ppSheets && ppSheets[1]));
+      // The repository button by its host (tsk-4p5151s9p1e5): gitlab.com names GitLab and any other host
+      // Repository, both without a mark; www.github.com names GitHub with the dashboard's GitHub mark. A team of
+      // agents alone counts only them.
+      {
+        const fgAgents = [plain.data.agents[0], Object.assign({}, plain.data.agents[0], { name: "Bot two", handle: "bot2", page: "/stranger/agents/bot2" })];
+        const fgSaid = [];
+        let fgMark = null;
+        let fgTeam = null;
+        for (const url of ["https://gitlab.com/stranger/tool", "https://codeberg.org/stranger/tool", "https://www.github.com/stranger/tool"]) {
+          viPages["/public/pages/stranger/tool"] = { path: "/stranger/tool", kind: "project", data: Object.assign({}, plain.data, { repository_url: url, people: [], agents: fgAgents }) };
+          await go("#/stranger/tool"); for (let k = 0; k < 4; k++) await tick();
+          const b = viView().querySelector("section.phero a.btn.btn-secondary");
+          fgSaid.push(b ? [text(b), b.getAttribute("href"), !!b.querySelector("svg")] : null);
+          fgMark = b && b.querySelector("svg path") ? b.querySelector("svg path").getAttribute("d") : null;
+          fgTeam = viView().querySelector("section.team-cards .sec-h p");
+        }
+        expect(JSON.stringify(fgSaid) === JSON.stringify([["GitLab", "https://gitlab.com/stranger/tool", false], ["Repository", "https://codeberg.org/stranger/tool", false],
+          ["GitHub", "https://www.github.com/stranger/tool", true]]) && fgMark === win.Maity.forgeMarkPath("github"),
+        "visitor: the repository button names GitLab and any other host without a mark, www.github.com as GitHub with its mark " + JSON.stringify(fgSaid));
+        expect(fgTeam && text(fgTeam) === "2 agents", "visitor: a team of agents alone counts only them " + (fgTeam ? text(fgTeam) : null));
+        viPages["/public/pages/stranger/tool"] = plain;
+      }
       // Ten online: the stack shows eight and how many more; a picture from elsewhere is the letter (h() refuses it), one that
       // does not load turns into the letter; a team of people alone counts only them, past twelve only twelve cards; a ticker of
       // decisions alone is "Recently", with no cards.
@@ -27685,6 +27707,31 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       "visitor: with the profile off, the letter for the picture and nothing but the name and handle");
     viPages["/public/pages/sam"] = off;
   }
+  {
+    // Each of the seven networks linked as the hub's person_links.address builds it, Discord as text, and a Mastodon
+    // name of an unexpected form as text too (tsk-4p5151s9p1e5).
+    const off = viPages["/public/pages/sam"];
+    const snSocs = async (social) => {
+      viPages["/public/pages/sam"] = { path: "/sam", kind: "person", data: Object.assign({}, off.data, { social }) };
+      await go("#/stranger/tool/board"); await go("#/sam"); for (let k = 0; k < 4; k++) await tick();
+      const hero = viView() && viView().querySelector("section.uhero");
+      return hero ? hero.querySelectorAll(".socs .soc").map((s) => [s.tagName.toLowerCase(), text(s.querySelector(".net")), text(s.childNodes[1]), s.getAttribute("href") || null, s.getAttribute("rel") || null]) : [];
+    };
+    const snAll = await snSocs({ github: "sam-gh", gitlab: "group/sub", x: "sam_x", bluesky: "sam.bsky.social", linkedin: "sam-li", mastodon: "@sam@mastodon.social", discord: "sam_01" });
+    expect(JSON.stringify(snAll) === JSON.stringify([
+      ["a", "GitHub", "sam-gh", "https://github.com/sam-gh", "me nofollow"],
+      ["a", "GitLab", "group/sub", "https://gitlab.com/group/sub", "me nofollow"],
+      ["a", "X", "sam_x", "https://x.com/sam_x", "me nofollow"],
+      ["a", "Mastodon", "@sam@mastodon.social", "https://mastodon.social/@sam", "me nofollow"],
+      ["a", "Bluesky", "sam.bsky.social", "https://bsky.app/profile/sam.bsky.social", "me nofollow"],
+      ["a", "LinkedIn", "sam-li", "https://www.linkedin.com/in/sam-li", "me nofollow"],
+      ["span", "Discord", "sam_01", null, null]]),
+    "visitor: the seven networks in the dashboard's order, linked as the hub links them, Discord as text " + JSON.stringify(snAll));
+    const snOdd = await snSocs({ mastodon: "sam@nowhere" });
+    expect(JSON.stringify(snOdd) === JSON.stringify([["span", "Mastodon", "sam@nowhere", null, null]]),
+      "visitor: a Mastodon name of an unexpected form is text, no link " + JSON.stringify(snOdd));
+    viPages["/public/pages/sam"] = off;
+  }
   // /<handle>/agents names nothing since the agents stand on the person's page (§16.9, tsk-2t7efzj1p8zt): no read, "not found".
   {
     const before = viAsked.length;
@@ -27821,6 +27868,25 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
         && JSON.stringify(pvLinks().map((a) => a.getAttribute("href"))) === JSON.stringify(["https://github.com/wolfgang"]),
         "person: no website, no website item beside the networks " + JSON.stringify([none, pvItems()]));
     }
+  }
+  {
+    // The picture where the hub gives its address, as given (no size added), at 64 px; one that does not load turns into
+    // the neutral placeholder. Each link opens in a tab of its own with rel "me nofollow noopener" (tsk-4p5151s9p1e5).
+    const pvPic = win.Maity.api.get;
+    const pvSrc = "/api/v1/avatars/public/0f3c9a2b7d1e4c580f3c9a2b7d1e4c58";
+    win.Maity.api.get = (p) => (p === "/people/wolfgang" ? pvPic(p).then((x) => Object.assign({}, x, { avatar_url: pvSrc })) : pvPic(p));
+    await go("#/maintainer/maity/inbox"); await go("#/wolfgang"); for (let k = 0; k < 4; k++) await tick();
+    win.Maity.api.get = pvPic;
+    const headPic = pvView().querySelector(".person-head").firstChild;
+    const drawn = headPic ? [headPic.tagName, headPic.className, headPic.getAttribute("src"), headPic.getAttribute("alt"), headPic.getAttribute("width"), headPic.getAttribute("height")] : null;
+    if (headPic && headPic.tagName === "IMG") headPic.dispatch("error");
+    const after = pvView().querySelector(".person-head").firstChild;
+    expect(JSON.stringify(drawn) === JSON.stringify(["IMG", "avatar-img", pvSrc, "", "64", "64"])
+      && after && after.tagName === "SPAN" && after.className === "person-picture-none size-64" && after.getAttribute("aria-hidden") === "true"
+      && !pvView().querySelector(".person-head img"),
+    "person: an avatar_url is the picture as given at 64 px, and one that does not load the neutral placeholder " + JSON.stringify(drawn));
+    expect(pvLinks().length === 3 && pvLinks().every((a) => a.getAttribute("target") === "_blank" && a.getAttribute("rel") === "me nofollow noopener"),
+      "person: each link opens in a tab of its own, rel me nofollow noopener " + JSON.stringify(pvLinks().map((a) => [a.getAttribute("target"), a.getAttribute("rel")])));
   }
   await go("#/wolf"); for (let k = 0; k < 4; k++) await tick();
   expect(win.location.hash === "#/wolfgang" && pvName() === "Wolfgang", "person: an alias goes to the current handle");
