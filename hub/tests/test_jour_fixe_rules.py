@@ -244,7 +244,7 @@ def test_the_keepers_of_an_owners_series(owners_circle: Circle) -> None:
         series_row = _series_row(conn, c.series)
         assert series.keeper_tokens(conn, series_row) == [f"member:{c.friend.id}"]
         assert [r.human_id for r in choices.recipients(conn, series_row)] == [c.friend.id]
-        assert [r.human_id for r in choices._keepers(conn, series_row)] == [c.friend.id]
+        assert [r.human_id for r in series.keepers(conn, series_row)] == [c.friend.id]
         assert f"member:{c.owner.id}" in series.seen_by(conn, series_row)  # an admin
     with c.engine.begin() as conn:
         conn.execute(
@@ -257,7 +257,7 @@ def test_the_keepers_of_an_owners_series(owners_circle: Circle) -> None:
         # As today: the tokens still name the owner who left, the keeper rows do not.
         assert series.keeper_tokens(conn, series_row) == [f"member:{c.friend.id}"]
         assert choices.recipients(conn, series_row) == []
-        assert choices._keepers(conn, series_row) == []
+        assert series.keepers(conn, series_row) == []
 
 
 def test_the_keepers_of_another_series_are_the_humans_with_project_admin(
@@ -275,7 +275,7 @@ def test_the_keepers_of_another_series_are_the_humans_with_project_admin(
         series_row = _series_row(conn, sid)
         tokens = series.keeper_tokens(conn, series_row)
         keepers = [r.human_id for r in choices.recipients(conn, series_row)]
-        rows = [r.human_id for r in choices._keepers(conn, series_row)]
+        rows = [r.human_id for r in series.keepers(conn, series_row)]
     assert sorted(tokens) == sorted([f"member:{owner.id}", f"member:{admin.id}"])
     assert sorted(keepers) == sorted(rows) == sorted([owner.id, admin.id])
 

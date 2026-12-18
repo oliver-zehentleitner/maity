@@ -169,22 +169,42 @@ def view(conn: Connection, series: Any, seen: Sight = "full") -> dict[str, Any]:
     }
 
 
-def _human_admins(conn: Connection, project_id: str) -> list[str]:
+def _human_rows(conn: Connection, project_id: str) -> list[Any]:
+    """The project's active human memberships."""
     m = t.membership.c
-    rows = conn.execute(
-        select(m.human_id, m.trust, m.role_base).where(
-            m.project_id == project_id, m.active.is_(True), m.human_id.isnot(None)
-        )
-    ).all()
-    return [r.human_id for r in rows if has_scope(r.trust, r.role_base, "human", "project:admin")]
+    return list(
+        conn.execute(
+            select(t.membership).where(
+                m.project_id == project_id, m.active.is_(True), m.human_id.isnot(None)
+            )
+        ).all()
+    )
+
+
+def _is_admin(row: Any) -> bool:
+    return has_scope(row.trust, row.role_base, "human", "project:admin")
+
+
+def _human_admins(conn: Connection, project_id: str) -> list[str]:
+    return [r.human_id for r in _human_rows(conn, project_id) if _is_admin(r)]
+
+
+def keepers(conn: Connection, series: Any) -> list[Any]:
+    """The keepers' memberships (§20.1): an owner series' `circle_owner` while it is a
+    member, else the humans with `project:admin`."""
+    rows = _human_rows(conn, series.project_id)
+    if series.circle == "owner":
+        return [r for r in rows if r.human_id == series.circle_owner]
+    return [r for r in rows if _is_admin(r)]
 
 
 def keeper_tokens(conn: Connection, series: Any) -> list[str]:
     """The series' keepers as an audience (§20.9): its `circle_owner`, or the humans with
-    `project:admin`."""
+    `project:admin` (`keepers`). The `circle_owner` is named as the series names it, also
+    once that human has left, where `keepers` has no row for it."""
     if series.circle == "owner":
         return [f"member:{series.circle_owner}"] if series.circle_owner else []
-    return [f"member:{human}" for human in _human_admins(conn, series.project_id)]
+    return [f"member:{r.human_id}" for r in keepers(conn, series)]
 
 
 def seen_by(conn: Connection, series: Any) -> list[str]:

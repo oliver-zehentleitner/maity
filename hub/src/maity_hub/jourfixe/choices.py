@@ -19,7 +19,6 @@ from maity_hub.access import Membership
 from maity_hub.errors import ApiError, invalid
 from maity_hub.jourfixe import series as series_mod
 from maity_hub.jourfixe.circle import owner_agents
-from maity_hub.scopes import has_scope
 from maity_hub.views import member_id
 
 
@@ -103,20 +102,6 @@ def reads_rounds(conn: Connection, series: Any, member: Any) -> bool:
     return member.id in series_mod.moderators(conn, series.id)
 
 
-def _keepers(conn: Connection, series: Any) -> list[Any]:
-    """The keepers' memberships (§20.1): an owner series' `circle_owner`, else the humans
-    with `project:admin`."""
-    m = t.membership.c
-    rows = conn.execute(
-        select(t.membership).where(
-            m.project_id == series.project_id, m.active.is_(True), m.human_id.isnot(None)
-        )
-    ).all()
-    if series.circle == "owner":
-        return [r for r in rows if r.human_id == series.circle_owner]
-    return [r for r in rows if has_scope(r.trust, r.role_base, "human", "project:admin")]
-
-
 def recipients(conn: Connection, series: Any) -> list[Any]:
     """The memberships the series' report goes to: the keepers that did not take themselves
     off and the members on the list, each only while it reads the rounds (§20.2)."""
@@ -124,7 +109,7 @@ def recipients(conn: Connection, series: Any) -> list[Any]:
     choices = dict(
         conn.execute(select(c.membership_id, c.receives).where(c.series_id == series.id)).all()
     )
-    keepers = [r for r in _keepers(conn, series) if choices.get(r.id) is not False]
+    keepers = [r for r in series_mod.keepers(conn, series) if choices.get(r.id) is not False]
     listed = [i for i, receives in choices.items() if receives]
     rows = conn.execute(select(t.membership).where(t.membership.c.id.in_(listed or [-1]))).all()
     found = {r.id: r for r in [*keepers, *sorted(rows, key=lambda r: r.id)]}
@@ -143,7 +128,7 @@ def set_recipient(conn: Connection, series: Any, member: Any, on: bool) -> None:
     conn.execute(
         delete(t.jour_fixe_recipient).where(c.series_id == series.id, c.membership_id == member.id)
     )
-    keeper = any(r.id == member.id for r in _keepers(conn, series))
+    keeper = any(r.id == member.id for r in series_mod.keepers(conn, series))
     if on != keeper:  # the default needs no row
         conn.execute(
             insert(t.jour_fixe_recipient).values(
