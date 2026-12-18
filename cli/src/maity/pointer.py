@@ -12,7 +12,7 @@ import os
 import stat
 from pathlib import Path
 
-from maity import proc
+from maity import fdwalk, proc
 
 BEGIN = "<!-- maity:begin -->"
 END = "<!-- maity:end -->"
@@ -20,9 +20,10 @@ END = "<!-- maity:end -->"
 _NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
 _BINARY = getattr(os, "O_BINARY", 0)  # Windows: the text layer translates line ends, once
 _NONBLOCK = getattr(os, "O_NONBLOCK", 0)  # a FIFO swapped in does not hang the join
-# Where the platform opens relative to a directory (not Windows): the files are opened in the
-# root directory opened once, so a directory swapped for another path later is not followed.
-_DIR_FD = os.open in os.supports_dir_fd and hasattr(os, "O_DIRECTORY")
+# Where the platform opens relative to a directory (not Windows, fdwalk.supported): the files
+# are opened in the root directory opened once, so a directory swapped for another path later
+# is not followed.
+_DIR_FD = fdwalk.supported()
 # The maintainer's request of 2026-10-27: once joined, an agent talks to its human through
 # Maity alone, because the human follows many agents in one place, not in many chat windows.
 HUMAN_CHANNEL = (

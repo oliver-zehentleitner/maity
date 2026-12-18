@@ -15,8 +15,8 @@ prints what it read. No `dd`: the one on macOS has no `iflag` and refuses `nofol
 
 `PATH` alone is the loop's limit file: at most LIMIT_BYTES, printed as text. With `--bytes N`
 (and `--offset N`) it prints at most N raw bytes from the offset on, and exits BEHIND when
-the offset lies past the file's end (a log that was cut). Only the standard library: the
-module runs with `-I` on the agents' side.
+the offset lies past the file's end (a log that was cut). Only the standard library and
+`maity.fdwalk`, which imports nothing else: the module runs with `-I` on the agents' side.
 """
 
 from __future__ import annotations
@@ -26,6 +26,8 @@ import stat
 import sys
 from collections.abc import Sequence
 from pathlib import PurePath
+
+from maity import fdwalk
 
 LIMIT_BYTES = 512
 BEHIND = 3  # the exit code for an offset past the end of the file
@@ -57,7 +59,7 @@ def _below(path: str, under: str) -> list[str]:
 def _open(path: str, under: str) -> int:
     """`path` opened for reading from `under` down, never through a link on the way."""
     names = _below(path, under)
-    if os.open not in os.supports_dir_fd:  # Windows: no openat, so look at each step first
+    if not fdwalk.supported():  # Windows: no openat, so look at each step first
         here = PurePath(under)
         for n, name in enumerate(names):
             here = here / name

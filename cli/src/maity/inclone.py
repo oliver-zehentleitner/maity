@@ -27,11 +27,11 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import IO
 
-from maity import clonecheck
+from maity import clonecheck, fdwalk
 
-# Whether this system can open a name in a directory's descriptor without following a link:
-# the walk needs both. Windows has neither; there maity reads and writes no such file.
-WALKS = os.open in os.supports_dir_fd and hasattr(os, "O_NOFOLLOW")
+# Whether this system can open a name in a directory's descriptor without following a link
+# (fdwalk.supported). Windows cannot; there maity reads and writes no such file.
+WALKS = fdwalk.supported()
 FOLDER = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
 # A directory on the way to the placement's scratch, opened only to be passed through: with
 # O_PATH (Linux) that needs the right to search it, not to read it. A harness's sandbox may

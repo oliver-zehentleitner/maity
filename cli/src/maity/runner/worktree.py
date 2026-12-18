@@ -41,7 +41,7 @@ import os
 import stat
 from pathlib import Path
 
-from .. import clonecheck
+from .. import clonecheck, fdwalk
 from . import scratchop
 
 _DIRECTORY = getattr(os, "O_DIRECTORY", 0)
@@ -54,8 +54,9 @@ _OPEN_DIR_NOFOLLOW = _OPEN_DIR | _NOFOLLOW
 
 def supported() -> bool:
     """Whether this system opens a directory from another without following a link (not
-    Windows); the runner is POSIX-only, but the op fails closed where it is not."""
-    return hasattr(os, "O_NOFOLLOW") and os.open in os.supports_dir_fd
+    Windows, fdwalk.supported); the runner is POSIX-only, but the op fails closed where it is
+    not."""
+    return fdwalk.supported()
 
 
 # --- the supervisor's hygiene step (no git) --------------------------------------------------

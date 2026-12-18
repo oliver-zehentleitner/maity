@@ -23,7 +23,7 @@ from collections.abc import Iterator, Mapping
 from pathlib import Path
 from typing import NamedTuple, Protocol
 
-from maity import proc, textsafe
+from maity import fdwalk, proc, textsafe
 from maity.redact import without_userinfo
 
 PLACEMENT_ENV = "MAITY_PLACEMENT"
@@ -838,8 +838,9 @@ def opened_git(root: Path) -> Iterator[int | None]:
 
 
 def _walks() -> bool:
-    """Whether a name can be opened in a directory's descriptor without following a link."""
-    return not _windows() and os.open in os.supports_dir_fd and hasattr(os, "O_DIRECTORY")
+    """Whether a name can be opened in a directory's descriptor without following a link
+    (fdwalk.supported)."""
+    return not _windows() and fdwalk.supported()
 
 
 def runner_dir(root: Path) -> Path | None:

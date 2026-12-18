@@ -17,7 +17,8 @@ there (`python -I -m maity.runner.scratchop`, `maity runner scratchop`), which p
 answer as one JSON line.
 
 Imports only the standard library and maity modules that do the same (today `maity.clonecheck`,
-for the placement id pattern, and `maity.names`): the module runs with `-I` on the agents' side.
+for the placement id pattern, `maity.names` and `maity.fdwalk`): the module runs with `-I` on the
+agents' side.
 """
 
 from __future__ import annotations
@@ -33,7 +34,7 @@ import sys
 from collections.abc import Callable, Iterator, Sequence
 from pathlib import PurePath
 
-from maity import clonecheck
+from maity import clonecheck, fdwalk
 from maity.names import TOKEN as TOKEN
 
 OPS = ("make", "size", "remove", "holder")
@@ -85,15 +86,12 @@ class Unsupported(OSError):
 
 
 def supported() -> bool:
-    """Whether this system opens a directory from another without following a link, removes a
-    tree from a descriptor, and writes and links a name relative to one (not Windows)."""
-    return (
-        hasattr(os, "O_NOFOLLOW") and os.open in os.supports_dir_fd
-        and os.rmdir in os.supports_dir_fd and hasattr(os, "fwalk")
-        # os.replace shares renameat with os.rename, which is the member listed for it.
-        and os.rename in os.supports_dir_fd and os.symlink in os.supports_dir_fd
-        and os.unlink in os.supports_dir_fd
-    )  # fmt: skip
+    """Whether this system opens a directory from another without following a link
+    (fdwalk.supported), removes a tree from a descriptor, and writes and links a name relative
+    to one (not Windows)."""
+    # os.replace shares renameat with os.rename, which is the member listed for it.
+    calls = (os.rmdir, os.rename, os.symlink, os.unlink)
+    return fdwalk.supported(calls) and hasattr(os, "fwalk")
 
 
 def _below(path: str, under: str, former: bool = False) -> list[str]:
