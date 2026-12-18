@@ -272,7 +272,10 @@ window.Maity = window.Maity || {};
   // the list does not offer stays chosen: a save never drops what it cannot show.
   // A failed read of the project's roles is said in `note`, which the form puts under the
   // select, with Try again: else a project role missing from the list looks like none kept
-  // (tsk-ampersnvpg34). Returns the select, its note on it.
+  // (tsk-ampersnvpg34). Returns the select, its note on it. The roles are the view's one read
+  // (M.trust.rolesRead), so a second card opened on the board reads them no more; every project
+  // role is added, a kept one too, not only what projectRoles offers. A failed read is not kept,
+  // so Try again reads again.
   function needsSelect(ctx, id, current) {
     const option = (r) => h("option", { value: r }, M.trust.roleLabel(r));
     const offered = M.trust.NEEDS_ROLES.slice();
@@ -281,7 +284,7 @@ window.Maity = window.Maity || {};
     if (current) add(current);
     select.value = current || "";
     const roles = M.readNote(select, id + "-read", (reason) => M.t("roles.load_failed", { reason }), async () => {
-      const r = await M.api.get(ctx.base + "/roles");
+      const r = await M.trust.rolesRead(ctx);
       ((r && r.custom) || []).forEach((x) => add(x.name));
     });
     select.note = roles.el;
