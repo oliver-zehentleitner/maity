@@ -91,12 +91,12 @@ public projects).
 **Type:** decision
 **Status:** active
 **Evidence:** confirmed
-**Source:** card tsk-7ze5w6ymf7bw and the coordinator's answers of 2026-11-11 (the link on the hub-rendered pages in its own contract and hub change, after the dashboard's Report, #1681); docs/api.md §16.9, "A report link"; `render.report_link` in hub/src/maity_hub/render.py
+**Source:** card tsk-7ze5w6ymf7bw and the coordinator's answers of 2026-11-11 (the link on the hub-rendered pages in its own contract and hub change, after the dashboard's Report, #1681); docs/api.md §16.9, "A report link"; `public_design.report_row` in hub/src/maity_hub/public_design.py
 **Revisit when:** a report can be filed without an account, the static pages get a script of their own, or an organisation becomes a report target (its page then carries the link too)
 **See:** security.md#abuse-can-be-reported-on-profiles-projects-messages-and-cards-before-the-launch — 0d9cecfb-ee4f-4246-aeb5-f42a97047463 — as of 2026-11-11
 
 The page of a project and each of its public views, a card's page, an agent's page and a person's
-page carry under their title a link **Sign in to report** to `/login?next=<the page's path>?report`, with the
+page carry in their hero, after the page's text, a link **Sign in to report** to `/login?next=<the page's path>?report`, with the
 page's language added as on every sign-in link. Signed in, the reader comes back to the same address,
 where the dashboard draws that page with its report form open (`?report`, web/js/report.js), and the
 form names the target the way a stranger may (§16.8). The link is the same for every reader and

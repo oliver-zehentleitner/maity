@@ -23,7 +23,6 @@ import re
 from collections.abc import Callable
 from html import escape, unescape
 from typing import Any
-from urllib.parse import quote
 
 from maity_hub import catalog, landing_files
 from maity_hub.frame import (
@@ -506,22 +505,12 @@ def text_of(html: str) -> str:
     return " ".join(unescape(_TAG.sub(" ", html)).split())
 
 
-# The report link's paragraph (`report_link`): no part of a page's description (§16.9).
-# The report control, and a letter drawn beside a name (`aria-hidden`): no words of the page's
-# own for its description.
+# The report row (`public_design.report_row`) with its form's empty slot, and a letter drawn
+# beside a name (`aria-hidden`): no words of the page's own, so no part of its description (§16.9).
 _REPORT_LINK = re.compile(
-    r'<p class="report-(?:link|row)">.*?</p>(?:<div class="report-slot"></div>)?'
+    r'<p class="report-row">.*?</p>(?:<div class="report-slot"></div>)?'
     r'|<(span|i) [^>]*aria-hidden="true"[^>]*>[^<]*</\1>'
 )
-
-
-def report_link(path: str) -> str:
-    """The link under a public page's title to report what it shows (docs/api.md §16.9, "A report
-    link"; §16.8): to the sign-in, whose way back is the same address with `?report`, where the
-    dashboard opens its report form. The same for every reader; it names nothing the page does not.
-    """
-    back = quote(f"{path}?report", safe="")
-    return f'<p class="report-link"><a href="/login?next={back}" rel="nofollow">Report</a></p>'
 
 
 def page_document(
@@ -534,7 +523,7 @@ def page_document(
     styled: bool = True,
 ) -> str:
     """A public page: its own `<title>`, a `<meta name="description">` from the first 160
-    characters of its text (cut first, then escaped), the Report link left out, and the absolute
+    characters of its text (cut first, then escaped), the report row left out, and the absolute
     canonical link (§16.9); `indexed=False` adds `noindex`. `content` is the HTML of the page's
     body, already made of escaped text and elements. `styled=False` leaves out the inline
     stylesheet: a page in the dashboard's design (`public_design`) is styled by the frame's
