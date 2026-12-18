@@ -3,12 +3,15 @@ has its kind, nothing the walk opened is left open, and only the standard librar
 
 from __future__ import annotations
 
+import contextlib
+import errno
 import os
 import stat
 import subprocess
 import sys
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
+from typing import Any
 
 import pytest
 from conftest import posix
@@ -129,6 +132,114 @@ def test_a_check_that_refuses_a_level_closes_it(top: int) -> None:
     with pytest.raises(ValueError, match="not this one"):
         fdwalk.descend(top, ["a", "b", "c"], check=refuse)
     assert _open_fds() == before
+
+
+class _FailingClose:
+    """`os.close` that really closes and then raises EIO on its `fail_on`-th call, as a close
+    may report an error after releasing the number; it notes any number closed again without
+    an open or dup handing it out in between (a second close of one descriptor)."""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch, fail_on: int) -> None:
+        self.calls = 0
+        self.again: list[int] = []
+        self.gone: set[int] = set()
+        real_close, real_open, real_dup = os.close, os.open, os.dup
+
+        def close(fd: int) -> None:
+            self.calls += 1
+            if fd in self.gone:
+                self.again.append(fd)
+            real_close(fd)
+            self.gone.add(fd)
+            if self.calls == fail_on:
+                raise OSError(errno.EIO, "Input/output error")
+
+        def opened(*args: Any, **kwargs: Any) -> int:
+            fd = real_open(*args, **kwargs)
+            self.gone.discard(fd)
+            return fd
+
+        def dup(fd: int) -> int:
+            new = real_dup(fd)
+            self.gone.discard(new)
+            return new
+
+        monkeypatch.setattr(os, "close", close)
+        monkeypatch.setattr(os, "open", opened)
+        monkeypatch.setattr(os, "dup", dup)
+        monkeypatch.setattr(os, "supports_dir_fd", os.supports_dir_fd | {opened})
+
+
+needs_proc = pytest.mark.skipif(
+    not os.path.isdir("/proc/self/fd"), reason="counts open descriptors in /proc/self/fd"
+)
+
+
+@needs_proc
+@pytest.mark.parametrize("fail_on", [1, 2])
+def test_a_close_that_fails_after_releasing_leaks_nothing_and_closes_nothing_twice(
+    tmp_path: Path, top: int, monkeypatch: pytest.MonkeyPatch, fail_on: int
+) -> None:
+    """descend lets a level go only once the one below it is held: a close that releases the
+    number and then reports an error neither leaves the new level unowned nor closes a
+    number a second time (by then perhaps another opener's). The walk still answers."""
+    before = len(_open_fds())
+    closes = _FailingClose(monkeypatch, fail_on)
+    fd = fdwalk.descend(top, ["a", "b", "c"])
+    monkeypatch.undo()
+    try:
+        assert os.path.samestat(os.fstat(fd), (tmp_path / "a" / "b" / "c").stat())
+    finally:
+        os.close(fd)
+    assert closes.calls >= fail_on and closes.again == []
+    assert len(_open_fds()) == before
+
+
+def _walked(tmp_path: Path) -> dict[str, Callable[[], object]]:
+    """Each caller's walk over a small tree, as the next test drives it."""
+    from maity import inclone
+    from maity.runner import limitread, scratchop, worktree
+
+    (tmp_path / "ws" / "a" / "b").mkdir(parents=True)
+    (tmp_path / "ws" / "a" / "b" / "f.txt").write_bytes(b"x")
+    clone = tmp_path / "clone"
+    (clone / ".claude" / "worktrees" / "agent-x").mkdir(parents=True)
+    (clone / ".git" / "worktrees" / "agent-x").mkdir(parents=True)
+    gitdir = f"{clone / '.claude' / 'worktrees' / 'agent-x' / '.git'}\n"
+    (clone / ".git" / "worktrees" / "agent-x" / "gitdir").write_text(gitdir)
+    ws = tmp_path / "ws"
+
+    def opened() -> None:
+        with scratchop._opened(str(ws), ["a", "b"], make=False):
+            pass
+
+    return {
+        "scratchop": opened,
+        "limitread": lambda: limitread.take(str(ws / "a" / "b" / "f.txt"), under=str(ws)),
+        "inclone": lambda: inclone.read(ws, str(ws / "a" / "b" / "f.txt"), "--body-file", 9),
+        "worktree": lambda: worktree.registrations(str(clone)),
+    }
+
+
+@needs_proc
+@pytest.mark.parametrize("caller", ["scratchop", "limitread", "inclone", "worktree"])
+@pytest.mark.parametrize("fail_on", [1, 2, 3, 4, 5])
+def test_each_caller_hands_descriptors_over_without_a_leak_or_a_second_close(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caller: str, fail_on: int
+) -> None:
+    """The root a caller opened, and each descriptor it holds, is let go only once what
+    replaces it is held: whichever close fails after releasing, nothing stays open and no
+    number is closed twice. The call itself may fail on that close."""
+    from maity import inclone
+
+    run = _walked(tmp_path)[caller]
+    before = len(_open_fds())
+    closes = _FailingClose(monkeypatch, fail_on)
+    with contextlib.suppress(OSError, inclone.Refused):
+        run()
+    monkeypatch.undo()
+    assert closes.again == []
+    assert len(_open_fds()) == before
 
 
 def test_read_regular_reads_up_to_its_limit_and_only_a_regular_file(top: int) -> None:

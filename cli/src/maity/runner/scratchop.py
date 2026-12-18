@@ -172,8 +172,8 @@ def _opened(under: str, names: Sequence[str], make: bool) -> Iterator[int]:
     fd = os.open(under, _FOLDER)  # the root the runner was configured with, as it stands
     try:
         inner = _down(fd, names, (lambda i, _: 0o700 if i == last else 0o777) if make else None)
-    finally:
-        os.close(fd)
+    finally:  # `inner` is held by now: a failing close of the root cannot leave it unowned
+        fdwalk.release(fd)
     try:
         yield inner
     finally:
@@ -360,7 +360,7 @@ def remove(under: str, path: str) -> dict[str, object]:
                 try:
                     project = _step(holder_fd, names[1], None)
                 finally:
-                    os.close(holder_fd)
+                    fdwalk.release(holder_fd)
                 try:
                     return _remove_in(project, names[-1])
                 finally:
@@ -685,7 +685,7 @@ def _tmp_parent(root: str, parent: str, uid: int) -> Iterator[int | None]:
             yield None
             return
     finally:
-        os.close(base_fd)
+        fdwalk.release(base_fd)
     try:
         _verify_dir(fd, parent, uid)
         yield fd
@@ -743,7 +743,7 @@ def tmp_make(path: str, uid: int | None = None) -> dict[str, object]:
     try:
         parent_fd = _tmp_dir(base_fd, parent, uid, TMP_PARENT_MODE, fresh=False)
     finally:
-        os.close(base_fd)
+        fdwalk.release(base_fd)
     try:
         leaf_fd = _tmp_dir(parent_fd, leaf, uid, TMP_LEAF_MODE, fresh=True)
         try:

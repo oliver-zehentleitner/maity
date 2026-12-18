@@ -76,12 +76,13 @@ def _open(path: str, under: str) -> int:
         at = fdwalk.descend(anchor, names[:-1])
     except fdwalk.StepError as exc:  # what the open raised, as the last name's open does
         raise exc.original from None
-    finally:
-        os.close(anchor)
+    finally:  # `at` is held by now: a failing close of the anchor cannot leave it unowned
+        fdwalk.release(anchor)
     try:
-        return os.open(names[-1], _flags(), dir_fd=at)
-    finally:
-        os.close(at)
+        leaf = os.open(names[-1], _flags(), dir_fd=at)
+    finally:  # nor, of `at`, the file just opened in it
+        fdwalk.release(at)
+    return leaf
 
 
 def take(path: str, offset: int = 0, limit: int = LIMIT_BYTES, *, under: str) -> bytes:

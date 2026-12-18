@@ -85,11 +85,11 @@ def prune_orphans(repo: str) -> dict[str, object]:
                     removed.append(f".claude/worktrees/{name}")
                 else:  # a link, a file, a device, or a race: never followed, left for a person
                     left.append(f".claude/worktrees/{name}")
-    finally:
+    finally:  # both, each once: a failing close of the first does not skip the second
         if admin_fd is not None:
-            os.close(admin_fd)
+            fdwalk.release(admin_fd)
         if scope is not None:
-            os.close(scope)
+            fdwalk.release(scope)
     return {"result": "pruned", "removed": removed, "left": left}
 
 
@@ -122,11 +122,11 @@ def registrations(repo: str) -> tuple[int, int] | None:
             if _removable(root, state, scope, _admin_working_tree(admin_fd, name))
         )  # fmt: skip
         return (cleared, len(names) - cleared)
-    finally:
+    finally:  # both, each once, as in prune_orphans
         if admin_fd is not None:
-            os.close(admin_fd)
+            fdwalk.release(admin_fd)
         if scope is not None:
-            os.close(scope)
+            fdwalk.release(scope)
 
 
 def _removable(root: Path, state: str, scope: int | None, working: Path | None) -> bool:
@@ -211,8 +211,8 @@ def _worktrees_scope(root: Path) -> tuple[str, int | None]:
         return ("absent" if exc.kind == "missing" else "blocked", None)
     except OSError:
         return ("blocked", None)
-    finally:
-        os.close(fd)
+    finally:  # the scope's descriptor is the caller's by now: the root's close cannot undo it
+        fdwalk.release(fd)
 
 
 def _descend(root: Path, parts: tuple[str, ...]) -> int | None:
@@ -227,7 +227,7 @@ def _descend(root: Path, parts: tuple[str, ...]) -> int | None:
     except OSError:
         return None
     finally:
-        os.close(fd)
+        fdwalk.release(fd)
 
 
 def _is_real_dir(parent_fd: int, name: str) -> bool:

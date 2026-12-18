@@ -7603,7 +7603,10 @@ link (the clone's root in inclone, pointer and `opened_clone`), since
 `descend` never opens a root; how a missing name reads (absent, missing,
 "no such file", an error); the refusal wording, from the failure's kind
 (`StepError`); what to do where the check is False; and inclone's `.git`
-device and inode check at each step, a hook. `read_regular` always opens
+device and inode check at each step, a hook. `descend` and the callers let
+a descriptor go only once the one that takes its place is held, and drop
+an error that close reports there (`release`), so a failing close leaves
+nothing open and closes no number twice. `read_regular` always opens
 with `O_NONBLOCK`: its type check runs on the open descriptor, so every
 kind of file has to open at once for a non-regular one to be refused
 there; the ref copy opened without it before, and now refuses a

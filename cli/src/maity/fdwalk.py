@@ -110,7 +110,8 @@ def descend(
     given the level's index and name that answers its mode, or None to leave that level as it
     is. A name already there (a link too) is not made again and is then opened as it is. An
     error from making a directory is raised as it came. `check`, given each level's new
-    descriptor and name, may raise to refuse that level."""
+    descriptor and name, may raise to refuse that level. A level above is let go with
+    `release` once the one below it is held, so no descriptor is closed twice or left open."""
     current = fd
     try:
         for index, name in enumerate(names):
@@ -118,17 +119,28 @@ def descend(
             if mode is not None:
                 with contextlib.suppress(FileExistsError):
                     os.mkdir(name, mode, dir_fd=current)
-            inner = open_at(current, name)
-            if current != fd:
-                os.close(current)
-            current = inner
+            # The new level is owned (`current`) before the one above it is let go, so a
+            # failing close of that one never leaves the new one unowned or closes it twice.
+            previous, current = current, open_at(current, name)
+            if previous != fd:
+                release(previous)
             if check is not None:
                 check(current, name)
     except BaseException:
         if current != fd:
-            os.close(current)
+            release(current)
         raise
     return current if current != fd else os.dup(fd)
+
+
+def release(fd: int) -> None:
+    """Close `fd` once, for good, when what it was opened for is done or another descriptor
+    has taken its place: an error the close reports is dropped. Linux releases the number even
+    then (POSIX leaves it open), and a directory opened only to look names up has nothing to
+    flush, so raising would only leave the descriptor that took its place without an owner, or
+    lead a caller to close the same number again (by then perhaps another opener's)."""
+    with contextlib.suppress(OSError):
+        os.close(fd)
 
 
 def read_fd(fd: int, name: str, limit: int) -> bytes:

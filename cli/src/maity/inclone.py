@@ -149,13 +149,13 @@ def _walk(
         fd = os.open(os.sep, PASS)
         try:
             for name in root.parts[1:]:
-                inner = _open_at(fd, name, PASS, given, what)
-                os.close(fd)
-                fd = inner
+                # The new level is held before the one above it is let go (fdwalk.release).
+                previous, fd = fd, _open_at(fd, name, PASS, given, what)
+                fdwalk.release(previous)
                 if not stat.S_ISDIR(os.fstat(fd).st_mode):
                     raise Refused(f"{what} {given}: {name} is not a directory")
         except (Refused, OSError):
-            os.close(fd)
+            fdwalk.release(fd)
             raise Refused(
                 f"{what} {given}: the way to the placement's scratch ({root}) is not plain"
                 " directories; maity takes no path through it"
@@ -190,12 +190,12 @@ def _walk(
         inner = fdwalk.descend(fd, path, made, not_git)
     except fdwalk.StepError as exc:
         raise _refused(exc, given, what) from None
-    finally:
-        os.close(fd)
+    finally:  # `inner` is held by now: a failing close of the root cannot leave it unowned
+        fdwalk.release(fd)
     try:
         yield inner
-    finally:
-        os.close(inner)
+    finally:  # nor one of the directory a descriptor the caller opened in it meanwhile
+        fdwalk.release(inner)
 
 
 def located(root: Path, given: str, what: str, scratch: Path | None) -> tuple[list[str], bool]:
