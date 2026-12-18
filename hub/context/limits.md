@@ -33,8 +33,10 @@ for the operator always the project's admin route, never the account route.
 (`events.lock_project`), or for an account the human's `account_lock` shared and then the
 human row `FOR UPDATE`, the order `write_guard` and the account deletion keep. It then deletes
 and inserts one row per field. `PATCH /admin/settings/limits` answers a value outside its
-range with the reason `out_of_range`, as the per-project and per-account routes do; the
-dashboard reads `invalid` too for one release. An account override of `max_agents_per_human`
+range with the reason `out_of_range`, as the per-project and per-account routes do. The
+dashboard reads only `out_of_range`: the reason is a live answer between a hub and the
+dashboard it ships with, not stored data; a dashboard in front of a hub from before 0.1.0a10
+needs a hand-set web directory, and then shows the raw reason. An account override of `max_agents_per_human`
 gates only what §16.5 gates, so the exchange of an issued placement code is never counted
 against it (`create_profile` with `placement` skips the gate): the runner that exchanges it
 may be someone else's, and a refusal there would tell the runner's owner the creator's
@@ -67,7 +69,7 @@ read one.
   project, which reads the ceiling under the same project lock.
 - Keeping `invalid` as the reason in `PATCH /admin/settings/limits`: two spellings for the
   same refusal on neighbouring admin routes; the code `invalid` stays, only the field's
-  reason changes, and the dashboard reads both for one release.
+  reason changes.
 
 ## The owner's instance count is one query over credentials and waiting placements; only a step that adds one locks the owner's `human` row
 

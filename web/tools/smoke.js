@@ -30426,6 +30426,11 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   await lmSubmit();
   expect(!text(lmSection()).includes("Not saved: ") && text(byId("limits-max_agents_per_human-error")) === "A whole number from 1 to 10000.",
     "limits: a field refused with a reason is said at the field " + text(lmSection()).slice(-160));
+  // The reason invalid, which only a hub before 0.1.0a10 sent, is no longer translated: it is said raw at the field.
+  lmRefuse({ max_agents_per_human: "invalid" });
+  await lmSubmit();
+  expect(!text(lmSection()).includes("Not saved: ") && text(byId("limits-max_agents_per_human-error")) === "invalid",
+    "limits: the reason invalid is said raw at the field " + text(lmSection()).slice(-160));
   win.Maity.api.patch = lmPatch;
   // The admin cases below count the mail settings' writes only.
   for (let i = adminWrites.length - 1; i >= 0; i--) if (adminWrites[i][0] === "/admin/settings/limits") adminWrites.splice(i, 1);
