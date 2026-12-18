@@ -32184,19 +32184,24 @@ answers as for an unknown handle (below).
 **A report link.** What a stranger can see, they can report from where
 they see it (§16.8; card tsk-7ze5w6ymf7bw). The page of a project and each
 of its public views, a card's page, an agent's page and a person's page
-carry, right under their title, a link **Report** to `/login?next=`
-followed by the page's own path with `?report`, percent-encoded as one
-value (`/login?next=%2Facme%2Fwidget%3Freport` for `/acme/widget`); like
-every link of these pages to the sign-in, it also says the page's language
-(§16.7.4). A reader signs in there and comes back to the same address in
-the dashboard, which shows them that page (§16.11) with its report form
-open, the target named as "The id a stranger sends" (§16.8) says. The link
-is the same for every reader, carries no id, token or name the page does
-not already show, and has `rel="nofollow"`. It is no part of the page's
-description (below), so a search snippet shows
-the page and not its controls. An organisation's page carries none: an
-organisation is not a target yet (§16.8, "Follow-up"). The word is
-English, as the pages' other fixed text.
+carry in their hero, after the page's text (a project's about text and
+calls to action, a person's bio and links, an agent's facts), a report
+row: a link **Sign in to report**, styled as a button, whose title names
+what it reports ("Report this project to the instance's admins"), to
+`/login?next=` followed by the page's own path with `?report`,
+percent-encoded as one value (`/login?next=%2Facme%2Fwidget%3Freport` for
+`/acme/widget`); like every link of these pages to the sign-in, it also
+says the page's language (§16.7.4). A reader signs in there and comes
+back to the same address in the dashboard, which shows them that page
+(§16.11) with its report form open, the target named as "The id a
+stranger sends" (§16.8) says. A reader already signed in sees, in the
+dashboard's view of the page, a report button that opens the form in
+place instead. The link is the same for every reader, carries no id,
+token or name the page does not already show, and has `rel="nofollow"`.
+It is no part of the page's description (below), so a search snippet
+shows the page and not its controls. An organisation's page carries
+none: an organisation is not a target yet (§16.8, "Follow-up"). The
+words are English, as the pages' other fixed text.
 
 **What is never served.** A page answers the app shell (§16.11), the
 one answer of every path that names nothing, before any ETag of the

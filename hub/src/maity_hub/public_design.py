@@ -331,8 +331,10 @@ def short_label(url: str, repo: str | None) -> str:
 
 
 def report_row(path: str, what: str) -> str:
-    """The report control where the dashboard has it: a link to the sign-in that comes back to
-    the page with `?report` (render.report_link's semantics), and the form's empty slot."""
+    """The report control where the dashboard has it (docs/api.md §16.9, "A report link"): a
+    link styled as a button to the sign-in, whose title names what is reported and whose way back
+    is the page with `?report`, where the dashboard opens its report form; then the form's empty
+    slot. The same for every reader; it names nothing the page does not."""
     back = quote(f"{path}?report", safe="")
     label = t(f"report.label.{what}")
     return (
