@@ -15,7 +15,7 @@ from zoneinfo import ZoneInfo
 
 from sqlalchemy import Connection, insert, or_, select, update
 
-from maity_hub import chat_gate, clock, inbox, namespace, preferences, ticker
+from maity_hub import agent_owners, chat_gate, clock, inbox, namespace, preferences, ticker
 from maity_hub import tables as t
 from maity_hub.board import history
 from maity_hub.errors import invalid
@@ -65,8 +65,8 @@ def may_decide(conn: Connection, round_row: Any, mine: Any) -> bool:
         return in_admin_team(mine.trust, mine.role)
     if mine.kind == "human":
         return bool(mine.principal_id == owner)
-    return in_admin_team(mine.trust, mine.role) and mine.principal_id in circle.owner_agents(
-        conn, round_row.project_id, owner
+    return in_admin_team(mine.trust, mine.role) and agent_owners.owns(
+        conn, owner, mine.principal_id
     )
 
 

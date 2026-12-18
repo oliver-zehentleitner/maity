@@ -504,3 +504,38 @@ whole-round rule can keep the window's answers out.
 isolated agent cannot write inside a window; its gate still drops a round that opened in one. A report's replay
 (`report_view`) names the requests and cards its report filed even when `reported_at` lies in a window: only
 the report's own writer replays it, and an isolated agent writes no report.
+
+## Who reads a round is one rule over the membership row, and "the owner's agent" one test for one member
+
+**Id:** 4cca28f4-5a0b-4ed4-b58a-b93a3534a2bc
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** clean-up card tsk-m8g17gh00mzh item 3 (from audit tsk-hgnbapyw7hnh), the plan and the lead's go on the card, 2026-12-18; `jourfixe/circle.py`, `hub/tests/test_jour_fixe_rules.py`; contract `docs/api.md` §20.1, §20.7
+**See:** jour-fixe.md#a-round-of-an-owners-series-takes-its-readers-from-its-own-config-and-the-report-list-is-read-not-kept — 10e772ac-0e65-449e-9fd3-8ba6a4976b56 — as of 2026-12-18
+**Revisit when:** a round's readers come to depend on the caller rather than on its membership (an instance, a bridge's own windows), or the moderator check becomes one helper (tsk-rk0wa6dswq83)
+
+`circle.reads_member(conn, round_row, member)` is the one rule for who reads a
+round (§20.7). It takes a membership row and returns true for every member, or,
+in a round of an owner's series, for the `circle_owner`, that owner's agents, and
+the stored moderator while it still holds the series' right. `circle.reads` for
+a caller is `reads_member` on the caller's row (`mine.row`, also a bridge's
+carried row). Where one known member of the project is tested as "an agent of
+this human" (`series.sight`, `choices.target`, `choices.reads_rounds`,
+`triage.may_decide`), the test is `agent_owners.owns`. `circle.owner_agents`
+remains the list, for audiences and for what a human's agents see, and
+`rounds._in_circle` keeps its batch read of owners for many members at once.
+
+**Reason:** these are access rules, and the same rule stood twice for the reader
+(once by caller, once by row) and four ways for the owner-agent test (one
+query, a comparison of owners, membership in a list, a map of owners). Copies
+of an access rule drift apart unnoticed. With one reader rule, the moderator
+check that tsk-rk0wa6dswq83 still has to make one lands in one place. The
+list test and `owns` give the same answer here because each subject is
+already an active member of the round's project, which is all the list adds.
+
+**Rejected alternatives:**
+- `reads_member` calling `reads` with a caller built from the row: a row has no
+  `kind`, instance or bridge, and a stand-in caller would invent them.
+- `circle.owns` beside `agent_owners.owns`: tsk-9tj3p6ca30m6 already made the
+  owner lookup one contract, and a second name for it would be a fifth spelling.

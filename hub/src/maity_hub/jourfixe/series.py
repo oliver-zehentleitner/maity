@@ -125,10 +125,7 @@ def sight(conn: Connection, series: Any, mine: Membership) -> Sight | None:
         return "full"
     if mine.principal_id == series.circle_owner:
         return "full"
-    if (
-        mine.kind == "agent"
-        and agent_owners.owner_of(conn, mine.principal_id) == series.circle_owner
-    ):
+    if mine.kind == "agent" and agent_owners.owns(conn, series.circle_owner, mine.principal_id):
         return "full"
     if any(r.membership_id == mine.id for r in grants(conn, series.id)):
         return "full"

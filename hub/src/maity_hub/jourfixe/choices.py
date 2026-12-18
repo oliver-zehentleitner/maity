@@ -13,7 +13,7 @@ from typing import Any
 
 from sqlalchemy import Connection, delete, insert, select
 
-from maity_hub import clock
+from maity_hub import agent_owners, clock
 from maity_hub import tables as t
 from maity_hub.access import Membership
 from maity_hub.errors import ApiError, invalid
@@ -45,7 +45,7 @@ def target(conn: Connection, mine: Membership, member_id: str | None) -> Any:
     if (
         mine.kind != "human"
         or row.agent_id is None
-        or row.agent_id not in owner_agents(conn, mine.project.id, mine.principal_id)
+        or not agent_owners.owns(conn, mine.principal_id, row.agent_id)
     ):
         raise ApiError(
             403, "forbidden", "only the member, or its owner for an agent", {"reason": "not_own"}
@@ -98,9 +98,7 @@ def reads_rounds(conn: Connection, series: Any, member: Any) -> bool:
     if series.circle != "owner":
         return True
     who = _principal(member)
-    if who == series.circle_owner or who in owner_agents(
-        conn, series.project_id, series.circle_owner
-    ):
+    if who == series.circle_owner or agent_owners.owns(conn, series.circle_owner, member.agent_id):
         return True
     return member.id in series_mod.moderators(conn, series.id)
 
