@@ -911,19 +911,15 @@ def runner_record(root: Path, top: int | None, name: str, limit: int) -> bytes:
         return path.read_bytes()
     try:
         # Without blocking (security A1806 of #2054): a FIFO planted as a record would hold
-        # the open before the S_ISREG check below could refuse it.
-        fd = os.open(name, os.O_RDONLY | NOFOLLOW | getattr(os, "O_NONBLOCK", 0), dir_fd=folder)
+        # the open before the S_ISREG check could refuse it (fdwalk.read_regular). The open's
+        # own error, FileNotFoundError for a missing record, is raised as it came.
+        return fdwalk.read_regular(folder, name, limit)
+    except fdwalk.NotRegular:
+        raise OSError(f"{name}: not a regular file") from None
+    except fdwalk.TooLarge:
+        raise OSError(f"{name}: larger than the runner writes") from None
     finally:
         os.close(folder)
-    try:
-        if not stat.S_ISREG(os.fstat(fd).st_mode):
-            raise OSError(f"{name}: not a regular file")
-        data = os.read(fd, limit + 1)
-    finally:
-        os.close(fd)
-    if len(data) > limit:
-        raise OSError(f"{name}: larger than the runner writes")
-    return data
 
 
 def _recorded_git(root: Path, top: int | None) -> str:
