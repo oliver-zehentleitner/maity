@@ -7,6 +7,10 @@
 - cli: `maity join --pointer` reads at most 1 MiB of AGENTS.md and CLAUDE.md; a larger file is
   refused like a link or a FIFO there: "not written", the block printed to add by hand, the
   file left as it is and the other file written as before (tsk-zzjc91gq8ar1).
+- cli: the descriptor walk the CLI and the runner share takes names one directory level at a
+  time: each name must be a single component (not empty, not `.` or `..`, no `/` and no
+  NUL), and any other is refused before anything is made or opened; every caller already
+  passes such names (tsk-zzjc91gq8ar1).
 
 ### Fixed
 

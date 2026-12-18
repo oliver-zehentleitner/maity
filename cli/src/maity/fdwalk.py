@@ -67,6 +67,18 @@ class TooLarge(OSError):
     """The file read holds more than the limit."""
 
 
+def _one(name: str) -> None:
+    """ValueError unless `name` is a single component of a path: not empty, not `.` or `..`,
+    with no separator (`/`, or the system's other one) and no NUL, so not absolute either.
+    O_NOFOLLOW covers only a path's last name, and a name opened in a directory's descriptor
+    is only below that directory when it is one name. A ValueError, as `os.open` raises for a
+    NUL: no caller passes such a name, so it is a mistake in the code, not a state of the file
+    system that a caller would handle."""
+    separators = {os.sep, os.altsep or os.sep, "/"}
+    if name in ("", os.curdir, os.pardir) or "\0" in name or any(s in name for s in separators):
+        raise ValueError(f"{name!r} is not a single name in a directory")
+
+
 def _kind(dir_fd: int, name: str, exc: OSError) -> str:
     """How the open of `name` failed. A link is told apart by looking at the name itself in
     the directory, which is still open, since a link opened as a directory without following
@@ -87,7 +99,8 @@ def _kind(dir_fd: int, name: str, exc: OSError) -> str:
 
 def open_at(dir_fd: int, name: str, flags: int = DIRECTORY) -> int:
     """`name` opened in the open directory `dir_fd` without following a link (NOFOLLOW is
-    added to `flags`); StepError when it cannot be."""
+    added to `flags`); StepError when it cannot be. `name` must be one component (`_one`)."""
+    _one(name)
     try:
         return os.open(name, flags | NOFOLLOW, dir_fd=dir_fd)
     except OSError as exc:
@@ -111,7 +124,11 @@ def descend(
     is. A name already there (a link too) is not made again and is then opened as it is. An
     error from making a directory is raised as it came. `check`, given each level's new
     descriptor and name, may raise to refuse that level. A level above is let go with
-    `release` once the one below it is held, so no descriptor is closed twice or left open."""
+    `release` once the one below it is held, so no descriptor is closed twice or left open.
+    Every name must be one component (`_one`); all are checked before anything is made or
+    opened."""
+    for name in names:
+        _one(name)
     current = fd
     try:
         for index, name in enumerate(names):
@@ -146,7 +163,9 @@ def release(fd: int) -> None:
 def read_fd(fd: int, name: str, limit: int) -> bytes:
     """What the open file `fd` holds, when it is a regular file of at most `limit` bytes:
     NotRegular or TooLarge (both OSError) otherwise, naming the file `name`. At most `limit`
-    plus one bytes are read, never more. `fd` stays the caller's."""
+    plus one bytes are read, never more. `fd` stays the caller's. `name` must be one
+    component (`_one`), as it is everywhere here."""
+    _one(name)
     if not stat.S_ISREG(os.fstat(fd).st_mode):
         raise NotRegular(f"{name} is not a regular file")
     chunks: list[bytes] = []
@@ -166,7 +185,8 @@ def read_regular(dir_fd: int, name: str, limit: int) -> bytes:
     """The regular file `name` in the open directory `dir_fd`, at most `limit` bytes, opened
     without following a link and without blocking on a FIFO (FILE), checked on its own
     descriptor (`read_fd`). The open's own OSError (FileNotFoundError for a missing name, an
-    ELOOP for a link) is raised as it came."""
+    ELOOP for a link) is raised as it came. `name` must be one component (`_one`)."""
+    _one(name)
     fd = os.open(name, FILE, dir_fd=dir_fd)
     try:
         return read_fd(fd, name, limit)

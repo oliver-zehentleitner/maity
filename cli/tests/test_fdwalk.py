@@ -242,11 +242,38 @@ def test_each_caller_hands_descriptors_over_without_a_leak_or_a_second_close(
     assert len(_open_fds()) == before
 
 
+NOT_ONE_NAME = ["", ".", "..", "a/f.txt", "a/", "/etc", "a\0b"]
+
+
+@pytest.mark.parametrize("name", NOT_ONE_NAME)
+def test_each_name_must_be_a_single_component(tmp_path: Path, top: int, name: str) -> None:
+    """open_at, descend, read_regular and read_fd take only a name of one component: not
+    empty, not `.` or `..`, no `/` (or the system's other separator), no NUL, not absolute.
+    Anything else is refused before anything is made or opened."""
+    before = _open_fds()
+    there = (sorted(os.listdir(tmp_path)), sorted(os.listdir(tmp_path / "a")))
+    with pytest.raises(ValueError, match="not a single name"):
+        fdwalk.open_at(top, name)
+    for names in ([name], ["a", name], [name, "b"]):
+        with pytest.raises(ValueError, match="not a single name"):
+            fdwalk.descend(top, names, make=0o700)
+    with pytest.raises(ValueError, match="not a single name"):
+        fdwalk.read_regular(top, name, 100)
+    with pytest.raises(ValueError, match="not a single name"):
+        fdwalk.read_fd(top, name, 100)
+    assert _open_fds() == before
+    assert (sorted(os.listdir(tmp_path)), sorted(os.listdir(tmp_path / "a"))) == there
+
+
 def test_read_regular_reads_up_to_its_limit_and_only_a_regular_file(top: int) -> None:
     before = _open_fds()
-    assert fdwalk.read_regular(top, "a/f.txt", 10) == b"0123456789"
-    with pytest.raises(fdwalk.TooLarge, match="^a/f.txt is larger than 9 bytes$"):
-        fdwalk.read_regular(top, "a/f.txt", 9)
+    a = fdwalk.descend(top, ["a"])  # down to the file's directory first: one name per open
+    try:
+        assert fdwalk.read_regular(a, "f.txt", 10) == b"0123456789"
+        with pytest.raises(fdwalk.TooLarge, match="^f.txt is larger than 9 bytes$"):
+            fdwalk.read_regular(a, "f.txt", 9)
+    finally:
+        os.close(a)
     for name in ("a", "pipe"):  # the FIFO returns at once
         with pytest.raises(fdwalk.NotRegular, match=f"^{name} is not a regular file$"):
             fdwalk.read_regular(top, name, 100)
