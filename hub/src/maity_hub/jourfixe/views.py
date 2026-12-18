@@ -11,6 +11,10 @@ from sqlalchemy import Connection
 from maity_hub import events
 from maity_hub.clock import rfc3339_or_none as ts
 
+# A stored post's keys no view shows: `step_n`, the hub's own bookkeeping, and `kind`, the
+# copy of `step` that posts stored before it was dropped still carry.
+HIDDEN_POST_KEYS = frozenset({"step_n", "kind"})
+
 
 @dataclass(frozen=True)
 class Hidden:
@@ -118,10 +122,9 @@ def _posts(round_row: Any, reader: Any, readers: set[str]) -> list[dict[str, Any
 def post(
     found: dict[str, Any], reader: Any = None, readers: frozenset[str] | set[str] = frozenset()
 ) -> dict[str, Any]:
-    """A post as §20.7 shows it to `reader`: `step_n` is the hub's own bookkeeping, and a
-    redaction's reason only for whom §8.5 shows it (none without a reader, as on a
-    replay)."""
-    shown = {k: v for k, v in found.items() if k != "step_n"}
+    """A post as §20.7 shows it to `reader`: without `HIDDEN_POST_KEYS`, and a redaction's
+    reason only for whom §8.5 shows it (none without a reader, as on a replay)."""
+    shown = {k: v for k, v in found.items() if k not in HIDDEN_POST_KEYS}
     shown["redaction"] = _redaction(found.get("redaction"), reader, set(readers))
     return shown
 

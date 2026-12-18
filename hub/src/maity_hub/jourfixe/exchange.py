@@ -348,7 +348,6 @@ def submit_post(
         "id": post_id,
         "step": step["kind"],
         "step_n": step["n"],
-        "kind": step["kind"],
         "topic_id": topic_id,
         "by": me,
         "to": to,

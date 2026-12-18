@@ -382,7 +382,6 @@ def test_the_request_summary_and_the_card_body_are_one_text(reporting: Round) ->
 POST_KEYS = {
     "id",
     "step",
-    "kind",
     "topic_id",
     "by",
     "to",
@@ -400,3 +399,19 @@ def test_a_post_shows_these_fields(round_: Round) -> None:
     assert set(made.json()) == POST_KEYS
     [shown] = round_.get()["posts"]
     assert set(shown) == POST_KEYS and shown["step"] == "response"
+
+
+def test_a_post_stored_with_kind_reads_as_one_without(round_: Round) -> None:
+    """Posts stored before `kind` was dropped still carry it; no view shows it."""
+    assert round_.statement().status_code == 201
+    assert round_.post(round_.lead, "response").status_code == 201
+    with round_.engine.begin() as conn:
+        [stored] = _round_row(conn, round_.id).posts
+        assert "kind" not in stored
+        conn.execute(
+            update(t.jour_fixe_round)
+            .where(t.jour_fixe_round.c.id == round_.id)
+            .values(posts=[{**stored, "kind": stored["step"]}])
+        )
+    [shown] = round_.get()["posts"]
+    assert set(shown) == POST_KEYS
