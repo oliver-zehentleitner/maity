@@ -117,7 +117,10 @@ the runner's owner (`human:<id>`), answered only by that human directly
 under `/requests/{id}/answer`; `policy.spawn_consent_by` is kept and no
 longer read for placements. Creating, changing the spec of, moving onto,
 starting, restarting and nudging a placement is refused off the runner's
-side with `forbidden`, `details.reason: runner_owner_only`.
+side with `forbidden`, `details.reason: runner_owner_only`. Who is on the
+runner's side is the caller's relation to the runner
+(`placement_access.Relation.on_side`, see the entry on the relation and its
+table below); the routes no longer carry predicates of their own for it.
 
 **Reason:** the project-wide rule that only a runner's owner places agents
 on it (see the root entry); a project request answered by
@@ -1780,3 +1783,69 @@ of the list is gone.
 - Reading every row's projects in one statement: the lists still grow per
   row through their visibility and credential reads (`tests/list_rows.py`
   GROWING), which this change does not take on.
+
+## Who may act on a placement is the caller's relation to its runner and one table; an agent's side is read only where it is asked
+
+**Id:** TODO
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-htyveqverjak, its survey and the lead's go on the plan; `hub/tests/test_placement_relation_matrix.py` (PR 1, the answers and statements pinned before), `hub/tests/test_placement_access.py`
+**See:** placements.md#only-the-runners-owner-answers-a-placements-consent-request — a35d39cd-b7ca-4cd8-941d-a420ba73336e — as of 2026-12-18
+**Revisit when:** a placement route gains an action (`nudge`, `replace`), the profile's owner or a scope starts to depend on the runner, or the non-member owner's calls get a membership-like caller of their own
+
+No behaviour changed. `placement_access.relation(mine, runner)` gives
+the caller's relation to the placement's runner, one of four values:
+`ADMIN_OWNER` (the runner's owner with `members:admin`, the right),
+`OWNER` (its owner without it, any trust, a guest and an owner from
+outside included), `OWNERS_AGENT` (an agent whose own human owns it) and
+`NONE`. `BY_RELATION` says what each value lets through as its own
+consent; `BY_PROFILE_OWNER`, `BY_PROPOSER` and `BY_ADMIN` say what the
+other inputs let through, and `RUNNER_SIDE_ONLY` what then needs the
+runner's side. `Relation.refusal` answers the scope first (`scope`, the
+route's `forbidden` with `details.scope`), then the side (`side`,
+`runner_owner_only`). `create_placement`, `patch_placement`,
+`restart_placement` and `delete_placement` ask it in place of
+`_has_right`, `_runner_side`, `_runner_owner` and the six booleans the
+`PATCH` combined; a `PATCH` is one action by its fields
+(`patch_action`: a change of spec, then a start, then a stop alone, else
+the retention).
+
+- **An agent's side is lazy.** A human's relation costs no statement:
+  `members:admin` is pure for a human, whose call never carries a proxy's
+  go. Whether an agent's human owns the runner is one read of its
+  profile's owner (`agent_owners.require_owner`), made in `on_side` only,
+  and so only where the routes asked `_runner_side` before: a creation, a
+  change of spec, a start and a restart, after the scope passed. An agent
+  holds nothing by `OWNERS_AGENT` alone (`BY_RELATION` is empty for it),
+  so the scope never needs the read.
+- **The other inputs stay where they were read.** The profile's owner
+  (`pl.profile_owner`, up to 2 statements) is read by each route where it
+  was, before the gate; `agents:propose` is asked once, by the route's
+  `_proposer`, after `_placement`, so an agent proxy's go is spent once
+  there as before; `members:admin` is asked of humans only.
+- **The non-member paths stay apart.** A human who is no member is
+  decided on the `Caller` before any membership or runner row exists:
+  `_owns_its_runner` (a joined read sent for every non-member caller, the
+  replay check of `placement_owner_line` too), `_runner_owner_line` and
+  `_outside_owner`, which takes the project lock. They keep their
+  queries, their place and the lock order. An `access.OutsideOwner` that
+  reaches the membership path is a human for the relation (`OWNER` on
+  its own runner).
+
+**Reason:** the gates of four routes were five predicates with three
+query shapes and a `PATCH` of six booleans; one value and one table
+make what each caller may do readable in one place, while the statements
+each route sends, the order of its refusals and the error each sends
+stay as `tests/test_placement_relation_matrix.py` pinned them.
+
+**Rejected alternatives:**
+- Computing the whole relation up front, an agent's side included: one
+  more statement for every agent's stop, retention and removal, and before
+  an agent's refused restart (the matrix's statement counts catch it).
+- Folding the non-member owner's line into the relation: it would read
+  the placement's runner before the project lock and change the
+  statements and the lock order of that path.
+- Folding the profile's owner into the relation: it is a property of the
+  agent, not the runner, and reading it lazily would save statements for
+  an admin owner's removal, a change of its own.
