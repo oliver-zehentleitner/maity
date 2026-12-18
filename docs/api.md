@@ -30185,8 +30185,7 @@ way and has no `unlimited` (`invalid`, `out_of_range`); `names_at_alias_limit` i
 read-only. `max_starred_per_human` and `max_projects_per_instance` take
 `null` the same way and have no `unlimited` (`invalid`, `out_of_range`). A value outside its range is
 `invalid` with `details.fields.<field>: "out_of_range"`, the reason of
-§16.5.1. An older hub answered the reason `invalid` here; the dashboard
-reads both for one release. `max_attachment_storage_per_project` takes `null` and
+§16.5.1. `max_attachment_storage_per_project` takes `null` and
 `unlimited` the same way and has no count beside it: what one project
 holds is that project's `attachments` (§6.1). `attachment_storage_used` is
 read-only too; it is the bytes §8.7 counts for `max_attachment_storage`,
