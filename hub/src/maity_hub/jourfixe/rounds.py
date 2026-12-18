@@ -237,6 +237,11 @@ def _refuse(code: str, message: str, details: dict[str, Any] | None = None) -> R
     return Refused(409, code, message, details)
 
 
+def load(conn: Connection, round_id: str) -> Any:
+    """The round by its id, one that exists (`NoResultFound` otherwise)."""
+    return conn.execute(select(t.jour_fixe_round).where(t.jour_fixe_round.c.id == round_id)).one()
+
+
 def current(conn: Connection, series_id: str) -> Any | None:
     """The series' round that is not yet final; rounds of different series run side by
     side (§20.1)."""
@@ -464,7 +469,7 @@ def open_round(
         actor=actor,
         subject=("jour_fixe", round_id),
     )
-    return conn.execute(select(t.jour_fixe_round).where(t.jour_fixe_round.c.id == round_id)).one()
+    return load(conn, round_id)
 
 
 def record_skip(

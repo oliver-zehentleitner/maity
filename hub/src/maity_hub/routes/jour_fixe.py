@@ -193,7 +193,7 @@ def _round(conn: Connection, mine: Any, round_id: str) -> Any:
 def round_view(conn: Connection, round_id: str, caller: Any) -> dict[str, Any]:
     """The round as a write answers it and its replay repeats it: no reader, no reason, but
     without the thread's text for an agent `caller` that waits in the thread (§9.6)."""
-    row = conn.execute(select(t.jour_fixe_round).where(t.jour_fixe_round.c.id == round_id)).one()
+    row = rounds.load(conn, round_id)
     slug = namespace.name_of(conn, row.project_id)
     return _views(conn, [row], slug, None, caller)[0]
 
@@ -773,7 +773,7 @@ def statement(
 def _replay_post(conn: Connection, ref: str, request: Request) -> dict[str, Any]:
     """A post's replay (`<round id>/<post id>`), for a member only, as it shows now."""
     round_id, post_id = ref.split("/", 1)
-    row = conn.execute(select(t.jour_fixe_round).where(t.jour_fixe_round.c.id == round_id)).one()
+    row = rounds.load(conn, round_id)
     mine = _member_now(conn, row.project_id, request)
     found: dict[str, Any] = next(p for p in row.posts if p["id"] == post_id)
     return views.post(found, mine, _readers(conn, [row])[row.id])
@@ -823,7 +823,7 @@ def further_step(
 
 def report_view(conn: Connection, round_id: str, caller: Any) -> dict[str, Any]:
     """The round, and what its report filed: the requests and the cards opened."""
-    row = conn.execute(select(t.jour_fixe_round).where(t.jour_fixe_round.c.id == round_id)).one()
+    row = rounds.load(conn, round_id)
     proposals = (row.report or {}).get("proposals", [])
     return {
         "round": round_view(conn, round_id, caller),

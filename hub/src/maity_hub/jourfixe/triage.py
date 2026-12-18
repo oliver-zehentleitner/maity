@@ -22,7 +22,7 @@ from maity_hub.errors import ApiError, invalid
 from maity_hub.events import Actor, emit, lock_project
 from maity_hub.forge import Forge
 from maity_hub.ids import new_id
-from maity_hub.jourfixe import choices, circle, views
+from maity_hub.jourfixe import choices, circle, rounds, views
 from maity_hub.jourfixe.answers import refused
 from maity_hub.policy import CLOSED_STATES, REASON_STATES
 from maity_hub.scopes import in_admin_team
@@ -32,10 +32,6 @@ FINDINGS_MAX, PROPOSALS_MAX = 50, 20  # §1.7
 FINDING_BYTES, SUMMARY_BYTES, REASON_BYTES = 1024, 8192, 2048
 CARD_REASON = "jour fixe proposal"  # the reason §6.1 asks for in plan and review
 OPTIONS = [{"id": "adopt", "label": "Adopt"}, {"id": "reject", "label": "Reject"}]
-
-
-def _reload(conn: Connection, round_id: str) -> Any:
-    return conn.execute(select(t.jour_fixe_round).where(t.jour_fixe_round.c.id == round_id)).one()
 
 
 def _state(round_row: Any, message: str) -> ApiError:
@@ -109,7 +105,7 @@ def submit_report(
 ) -> None:
     """The moderator's report, made final with what it files and opens."""
     lock_project(conn, round_row.project_id)
-    round_row = _reload(conn, round_row.id)
+    round_row = rounds.load(conn, round_row.id)
     if not circle.moderates(conn, round_row, mine):
         raise refused("not_moderator", "only the round's moderator writes the report")
     if chat_gate.moderator_held(conn, round_row.conversation_id, mine.id):
@@ -495,7 +491,7 @@ def settle(
     marker = request.jour_fixe
     if marker is None or reply_id != "adopt":
         return
-    round_row = _reload(conn, marker["round_id"])
+    round_row = rounds.load(conn, marker["round_id"])
     proposal = next(p for p in round_row.report["proposals"] if p["id"] == marker["proposal_id"])
     project = conn.execute(select(t.project).where(t.project.c.id == request.project_id)).one()
     if proposal["redaction"] is not None:
