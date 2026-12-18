@@ -38,18 +38,14 @@ discards any uncommitted work in it.
 from __future__ import annotations
 
 import os
-import stat
 from pathlib import Path
 
 from .. import clonecheck, fdwalk
 from . import scratchop
 
-_DIRECTORY = getattr(os, "O_DIRECTORY", 0)
-_NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
-_NONBLOCK = getattr(os, "O_NONBLOCK", 0)
-_CLOEXEC = getattr(os, "O_CLOEXEC", 0)
-_OPEN_DIR = os.O_RDONLY | _DIRECTORY | _CLOEXEC
-_OPEN_DIR_NOFOLLOW = _OPEN_DIR | _NOFOLLOW
+# The clone's root, as the runner located it: opened as it stands; every level below it is
+# opened without following a link (fdwalk.descend).
+_OPEN_DIR = fdwalk.DIRECTORY
 
 
 def supported() -> bool:
@@ -154,27 +150,19 @@ def _removable(root: Path, state: str, scope: int | None, working: Path | None) 
 def _admin_working_tree(admin_fd: int, name: str) -> Path | None:
     """The working tree `.git/worktrees/<name>` registers, read with every component opened
     without following a link: `<name>` from the already no-follow admin fd, then its `gitdir`
-    file (O_NOFOLLOW|O_NONBLOCK, a regular file at most `GITDIR_MAX` bytes). The bytes are
-    parsed by the same rule as the clone check (clonecheck.parse_gitdir); a link, FIFO,
-    oversized or malformed file is refused."""
+    file (fdwalk.read_regular: O_NOFOLLOW|O_NONBLOCK, a regular file at most `GITDIR_MAX`
+    bytes). The bytes are parsed by the same rule as the clone check (clonecheck.parse_gitdir);
+    a link, FIFO, oversized or malformed file is refused."""
     try:
-        name_fd = os.open(name, _OPEN_DIR_NOFOLLOW, dir_fd=admin_fd)
+        name_fd = fdwalk.descend(admin_fd, [name])
     except OSError:
         return None
     try:
-        fd = os.open("gitdir", os.O_RDONLY | _NOFOLLOW | _NONBLOCK, dir_fd=name_fd)
+        raw = fdwalk.read_regular(name_fd, "gitdir", clonecheck.GITDIR_MAX)
     except OSError:
         return None
     finally:
         os.close(name_fd)
-    try:
-        if not stat.S_ISREG(os.fstat(fd).st_mode):
-            return None
-        raw = os.read(fd, clonecheck.GITDIR_MAX + 1)
-    except OSError:
-        return None
-    finally:
-        os.close(fd)
     return clonecheck.parse_gitdir(raw)
 
 
@@ -184,12 +172,11 @@ def _child_prunable(parent_fd: int, name: str) -> bool:
     no working tree to lose), False when it is a link, a non-directory, or otherwise cannot be
     opened (left for a person, never followed)."""
     try:
-        fd = os.open(name, _OPEN_DIR_NOFOLLOW, dir_fd=parent_fd)
-    except FileNotFoundError:
-        return True
-    except OSError:  # ELOOP (a link), ENOTDIR (a non-directory), or any other: never followed
+        os.close(fdwalk.descend(parent_fd, [name]))
+    except fdwalk.StepError as exc:  # a link, a non-directory, or any other: never followed
+        return exc.kind == "missing"
+    except OSError:
         return False
-    os.close(fd)
     return True
 
 
@@ -215,46 +202,40 @@ def _worktrees_scope(root: Path) -> tuple[str, int | None]:
     level is missing (the worktree is gone, so a dangling admin entry may be cleared);
     `("blocked", None)` when a level is a link or not a directory — then nothing is pruned."""
     try:
-        fd = os.open(root, _OPEN_DIR)
+        fd = os.open(root, _OPEN_DIR)  # the clone's root as the runner located it
     except OSError:
         return ("blocked", None)
-    for name in clonecheck.CLAUDE_WORKTREES:
-        try:
-            nxt = os.open(name, _OPEN_DIR_NOFOLLOW, dir_fd=fd)
-        except FileNotFoundError:
-            os.close(fd)
-            return ("absent", None)
-        except OSError:  # a link (ELOOP) or a non-directory (ENOTDIR)
-            os.close(fd)
-            return ("blocked", None)
+    try:
+        return ("open", fdwalk.descend(fd, clonecheck.CLAUDE_WORKTREES))
+    except fdwalk.StepError as exc:  # a link or a non-directory (or any other) blocks
+        return ("absent" if exc.kind == "missing" else "blocked", None)
+    except OSError:
+        return ("blocked", None)
+    finally:
         os.close(fd)
-        fd = nxt
-    return ("open", fd)
 
 
 def _descend(root: Path, parts: tuple[str, ...]) -> int | None:
+    """`parts` opened from the clone's root, each level without following a link (the root
+    as the runner located it); None when any level cannot be."""
     try:
         fd = os.open(root, _OPEN_DIR)
     except OSError:
         return None
-    for name in parts:
-        try:
-            nxt = os.open(name, _OPEN_DIR_NOFOLLOW, dir_fd=fd)
-        except OSError:
-            os.close(fd)
-            return None
+    try:
+        return fdwalk.descend(fd, parts)
+    except OSError:
+        return None
+    finally:
         os.close(fd)
-        fd = nxt
-    return fd
 
 
 def _is_real_dir(parent_fd: int, name: str) -> bool:
     """Whether `name` in `parent_fd` is a directory, opened without following a link."""
     try:
-        fd = os.open(name, _OPEN_DIR_NOFOLLOW, dir_fd=parent_fd)
+        os.close(fdwalk.descend(parent_fd, [name]))
     except OSError:
         return False
-    os.close(fd)
     return True
 
 

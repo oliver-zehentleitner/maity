@@ -145,34 +145,39 @@ def holder(under: str, path: str) -> dict[str, object]:
     return {"result": "made"}
 
 
+def _down(fd: int, names: Sequence[str], make: fdwalk.Make = None) -> int:
+    """The directory `names` lead to from the open `fd`, each opened from the one before
+    without following a link (fdwalk.descend, `make` as it takes it): OnTheWay for a link or
+    a non-directory; any other failure, a missing name (FileNotFoundError) included, is raised
+    as the open raised it."""
+    try:
+        return fdwalk.descend(fd, names, make)
+    except fdwalk.StepError as exc:
+        if exc.kind in ("link", "not_dir"):
+            raise OnTheWay(f"{exc.name} is a link or not a directory; nothing done") from None
+        raise exc.original from None
+
+
 def _step(fd: int, name: str, make: int | None) -> int:
     """The directory `name` in `fd`, opened without following a link; created with mode
     `make` first when missing."""
-    if make is not None:
-        with contextlib.suppress(FileExistsError):
-            os.mkdir(name, make, dir_fd=fd)
-    try:
-        return os.open(name, _FOLDER | os.O_NOFOLLOW, dir_fd=fd)
-    except OSError as exc:
-        if exc.errno in (errno.ELOOP, errno.ENOTDIR, errno.EMLINK):
-            raise OnTheWay(f"{name} is a link or not a directory; nothing done") from None
-        raise
+    return _down(fd, [name], make)
 
 
 @contextlib.contextmanager
 def _opened(under: str, names: Sequence[str], make: bool) -> Iterator[int]:
     """The descriptor of the directory `names` lead to from `under`, each opened from the one
     before (`make`: created when missing, the innermost one 0700)."""
-    fd = os.open(under, _FOLDER)  # the root the runner was configured with
+    last = len(names) - 1
+    fd = os.open(under, _FOLDER)  # the root the runner was configured with, as it stands
     try:
-        for index, name in enumerate(names):
-            mode = (0o700 if index == len(names) - 1 else 0o777) if make else None
-            inner = _step(fd, name, mode)
-            os.close(fd)
-            fd = inner
-        yield fd
+        inner = _down(fd, names, (lambda i, _: 0o700 if i == last else 0o777) if make else None)
     finally:
         os.close(fd)
+    try:
+        yield inner
+    finally:
+        os.close(inner)
 
 
 def _size(fd: int) -> int:
@@ -195,16 +200,9 @@ def make(under: str, path: str) -> dict[str, object]:
     names = _below(path, under)
     with _opened(under, [], make=False) as root:
         holder_fd = _holder(root, make=True)  # checked at every make: this user's, no link
-        fd = holder_fd
-        try:
-            for name in [*names[1:], "tmp"]:
-                inner = _step(fd, name, 0o700)
-                if fd != holder_fd:
-                    os.close(fd)
-                fd = inner
-        finally:  # the one opened last too, when a step on the way fails (A2045)
-            if fd != holder_fd:
-                os.close(fd)
+        try:  # every descriptor of the walk closed, when a step on the way fails too (A2045)
+            os.close(_down(holder_fd, [*names[1:], "tmp"], 0o700))
+        finally:
             os.close(holder_fd)
     with _opened(under, names, make=False) as scratch:
         # The scratch itself private too, not only its `tmp`: mkdir left it to the umask.

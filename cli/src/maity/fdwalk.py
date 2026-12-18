@@ -30,6 +30,9 @@ FILE = os.O_RDONLY | NOFOLLOW | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_CL
 # What a failed open was: the name is a link, it is missing, it is no directory, or anything
 # else (a permission, a full table of descriptors).
 KINDS = ("link", "missing", "not_dir", "other")
+# What `descend` makes when a level is missing: one mode for every level, a callable given the
+# level's index and name that answers its mode or None, or None to make nothing.
+Make = int | Callable[[int, str], int | None] | None
 
 
 def supported(extra: Iterable[Callable[..., object]] = ()) -> bool:
@@ -94,7 +97,7 @@ def open_at(dir_fd: int, name: str, flags: int = DIRECTORY) -> int:
 def descend(
     fd: int,
     names: Sequence[str],
-    make: int | Callable[[int, str], int | None] | None = None,
+    make: Make = None,
     check: Callable[[int, str], None] | None = None,
 ) -> int:
     """The directory `names` lead to from the open directory `fd`, each opened from the one
