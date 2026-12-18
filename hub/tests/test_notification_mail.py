@@ -1014,8 +1014,9 @@ def test_the_security_mails_read_exactly_as_composed(
     reset = mails["[Maity] Your password was reset"]
     assert reset.body == (
         f"The password of your Maity account was reset at {stamps['password_reset']} from a "
-        "browser on an unknown system, ?. Every session has ended.\n\nIf this was not you, reset "
-        "it again, set up an authenticator app, and end your agents' access under Agents: "
+        "browser on an unknown system, an unknown address. Every session has ended.\n\n"
+        "If this was not you, reset it again, set up an authenticator app, and end your agents' "
+        "access under Agents: "
         f"{PUBLIC}/agents\n" + settings + only
     )
     assert "List-Unsubscribe" not in reset.headers
@@ -1072,11 +1073,11 @@ def test_where_from_reads_as_composed_when_it_is_not_known(
     answer = owner.get("/me/notifications")
     assert answer.status_code == 200, answer.text
     titles = {i["title"] for i in answer.json()["items"] if i["kind"] == "security"}
-    assert "Password changed: Firefox on Linux, ?" in titles
+    assert "Password changed: Firefox on Linux, an unknown address" in titles
     at(minutes=1)
     run(migrated)
     # The setup's own sign-in has an address; this record has none.
     [sign_in] = [
         r for r in outbox_rows(migrated) if "Method: password" in r.body and "203." not in r.body
     ]
-    assert "\nBrowser: ?\nSystem: ?\nAddress: ?\n" in sign_in.body
+    assert "\nBrowser: unknown\nSystem: unknown\nAddress: unknown\n" in sign_in.body

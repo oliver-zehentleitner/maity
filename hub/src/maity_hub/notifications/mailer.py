@@ -45,6 +45,7 @@ from maity_hub.notifications import (
 )
 from maity_hub.notifications.address import is_verified
 from maity_hub.notifications.items import Item
+from maity_hub.notifications.seen import labelled, seen_of
 from maity_hub.plain_text import plain_line
 from maity_hub.text_language import text_language
 
@@ -543,9 +544,7 @@ def _sign_in_mail(
         url=public_url,
         time=time,
         method=data.get("method"),
-        browser=data.get("browser") or "?",
-        os=data.get("os") or "?",
-        ip=data.get("ip") or "?",
+        **labelled(prefs["language"], data),
         sessions=f"{public_url}/account/security/sessions",
     )
     body += _footer(words, public_url, {"security": stop}, settings=False)
@@ -622,13 +621,10 @@ def _password_mail(
     no unsubscribe link."""
     words = catalog.section("mail", prefs["language"])
     time, data = _record(conn, item, local)
-    unknown = catalog.section("notify", prefs["language"])
     kind = str(item.record_type)  # `password_reset` or `password_changed`
     body = words[f"{kind}_body"].format(
         time=time,
-        browser=data.get("browser") or unknown["a_browser"],
-        os=data.get("os") or unknown["unknown_os"],
-        ip=data.get("ip") or "?",
+        **seen_of(prefs["language"], data),
         agents=f"{public_url}/agents",
     )
     body += _footer(words, public_url)

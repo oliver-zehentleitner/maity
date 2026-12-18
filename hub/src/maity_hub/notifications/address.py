@@ -31,6 +31,7 @@ from maity_hub.errors import ApiError, invalid, rate_limited
 from maity_hub.mail import address as addresses
 from maity_hub.mail import outbox
 from maity_hub.notifications import records, tokens
+from maity_hub.notifications.seen import seen
 from maity_hub.ratelimit import Attempt, Limiter
 from maity_hub.text_language import text_language
 
@@ -546,13 +547,11 @@ def _tell_old_address(
         conn, human_id, "email_address_changed", {"masked": masked, "removed": new is None}
     )
     language = text_language(conn, human_id)
-    words, unknown = catalog.section("mail", language), catalog.section("notify", language)
+    words = catalog.section("mail", language)
     where = ""
     if session is not None:
         where = "\n" + words["address_from"].format(
-            browser=session.browser or unknown["a_browser"],
-            os=session.os or unknown["unknown_os"],
-            ip=session.ip or words["unknown_ip"],
+            **seen(language, session.browser, session.os, session.ip)
         )
     body = words["address_changed_body" if masked else "address_removed_body"].format(
         url=public_url,
