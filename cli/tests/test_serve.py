@@ -3,7 +3,8 @@ from __future__ import annotations
 import json
 import os
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -588,6 +589,34 @@ def test_a_second_service_on_the_same_state_directory_is_refused(tmp_path: Path)
     finally:
         first.close()
     serve.hold_lock(tmp_path / "st").close()
+
+
+@contextmanager
+def held_elsewhere(path: Path) -> Iterator[None]:
+    """`path` locked as another process holds it: its own open file, so flock contends."""
+    import fcntl
+
+    fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        yield
+    finally:
+        os.close(fd)
+
+
+def test_serve_while_another_holds_the_lock_ends_with_78_and_says_why(
+    tmp_path: Path, home: Path, fake: fakehub.FakeHub, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = paired(tmp_path, fake)
+    capsys.readouterr()
+    with held_elsewhere(tmp_path / "st" / serve.LOCK_FILE):
+        assert runner_cli.main(["serve", "--config", str(path)]) == serve.EXIT_CONFIG
+    err_text = capsys.readouterr().err
+    assert (
+        f"cannot start: another `maity-runner serve` already runs on {tmp_path / 'st'}\n"
+        in err_text
+    )
+    assert not any(s.path.startswith("/api/v1/runner/") for s in fake.signed())
 
 
 def test_status_cleans_what_the_hub_wrote_and_ignores_a_reused_pid(

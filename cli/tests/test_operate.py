@@ -1,8 +1,11 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -101,6 +104,45 @@ def test_stop_all_is_refused_while_the_service_runs(tmp_path: Path) -> None:
         assert runner_cli.main(["stop-all", "--config", str(path)]) == session_module.EXIT_USAGE
     finally:
         lock.close()
+
+
+@contextmanager
+def held_elsewhere(path: Path) -> Iterator[None]:
+    """`path` locked as another process holds it: its own open file, so flock contends."""
+    import fcntl
+
+    fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        yield
+    finally:
+        os.close(fd)
+
+
+def test_stop_all_and_gc_yes_say_why_while_the_service_runs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = setup(tmp_path)
+    reached: list[str] = []
+
+    def targets_reached(cfg: config.Config) -> list[Any]:
+        reached.append("targets")
+        return []
+
+    monkeypatch.setattr(operate, "_targets", targets_reached)
+    with held_elsewhere(tmp_path / "st" / serve.LOCK_FILE):
+        assert runner_cli.main(["stop-all", "--config", str(path)]) == session_module.EXIT_USAGE
+        assert capsys.readouterr().err == (
+            "maity-runner: the runner service is running and would start the agents again; "
+            "stop it first (systemctl stop maity-runner, or end `maity-runner serve`)\n"
+        )
+        code = runner_cli.main(["gc", "--revoked", "--yes", "--config", str(path)])
+        assert code == session_module.EXIT_USAGE
+        assert capsys.readouterr().err == (
+            "maity-runner: the runner service is running; stop it before removing workspaces, "
+            "or run gc without --yes to list them\n"
+        )
+    assert reached == []  # no target was reached before the refusal
 
 
 def test_stop_all_ends_every_agent_session(
