@@ -249,12 +249,13 @@ NOT_ONE_NAME = ["", ".", "..", "a/f.txt", "a/", "/etc", "a\0b"]
 def test_each_name_must_be_a_single_component(tmp_path: Path, top: int, name: str) -> None:
     """open_at, descend, read_regular and read_fd take only a name of one component: not
     empty, not `.` or `..`, no `/` (or the system's other separator), no NUL, not absolute.
-    Anything else is refused before anything is made or opened."""
+    Anything else is refused before anything is made or opened: a missing earlier level
+    (`new`, with `make` set) is not made either."""
     before = _open_fds()
     there = (sorted(os.listdir(tmp_path)), sorted(os.listdir(tmp_path / "a")))
     with pytest.raises(ValueError, match="not a single name"):
         fdwalk.open_at(top, name)
-    for names in ([name], ["a", name], [name, "b"]):
+    for names in ([name], ["a", name], [name, "b"], ["new", name], ["new", "b", name]):
         with pytest.raises(ValueError, match="not a single name"):
             fdwalk.descend(top, names, make=0o700)
     with pytest.raises(ValueError, match="not a single name"):
