@@ -688,17 +688,15 @@ def _passed_on(entries: list[tuple[str, str | None]], missing: Path) -> dict[str
 
 
 def _read_regular(name: str, dir_fd: int, limit: int) -> bytes:
-    """A regular file in the directory `dir_fd`, never a link, at most `limit` bytes."""
-    fd = os.open(name, os.O_RDONLY | NOFOLLOW, dir_fd=dir_fd)
+    """A regular file in the directory `dir_fd`, never a link, at most `limit` bytes
+    (fdwalk.read_regular: whatever else is at the name is refused on its descriptor before
+    anything is read). The open's own OSError (a link, a missing name) is raised as it came."""
     try:
-        if not stat.S_ISREG(os.fstat(fd).st_mode):
-            raise Refused(f".git/{textsafe.inline(name)} is not a regular file")
-        data = os.read(fd, limit + 1)
-    finally:
-        os.close(fd)
-    if len(data) > limit:
-        raise Refused(f".git/{textsafe.inline(name)} is larger than maity copies")
-    return data
+        return fdwalk.read_regular(dir_fd, name, limit)
+    except fdwalk.NotRegular:
+        raise Refused(f".git/{textsafe.inline(name)} is not a regular file") from None
+    except fdwalk.TooLarge:
+        raise Refused(f".git/{textsafe.inline(name)} is larger than maity copies") from None
 
 
 def _copy_refs(dot_git: Path, private: Path, top: int | None) -> None:

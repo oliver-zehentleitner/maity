@@ -1407,6 +1407,30 @@ def test_a_ref_is_read_up_to_its_limit_and_only_as_a_regular_file(tmp_path: Path
         os.close(top)
 
 
+@walks
+def test_a_fifo_where_a_ref_is_read_is_refused_instead_of_read(tmp_path: Path) -> None:
+    """A FIFO in `.git` where a ref is copied (HEAD, packed-refs, a loose ref) is refused as not
+    a regular file, before anything is read from it, as a directory there is."""
+    os.mkfifo(tmp_path / "HEAD")
+    top = os.open(tmp_path, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        with pytest.raises(clonecheck.Refused, match=r"^\.git/HEAD is not a regular file$"):
+            clonecheck._read_regular("HEAD", top, clonecheck.REF_MAX)
+    finally:
+        os.close(top)
+    dot_git = _git_dir(tmp_path / "clone")
+    (dot_git / "refs" / "heads" / "work").unlink()
+    os.mkfifo(dot_git / "refs" / "heads" / "work")
+    private = tmp_path / "private"
+    private.mkdir()
+    top = os.open(dot_git, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        with pytest.raises(clonecheck.Refused, match=r"^\.git/work is not a regular file$"):
+            clonecheck._copy_refs(dot_git, private, top)
+    finally:
+        os.close(top)
+
+
 def _git_dir(tmp_path: Path) -> Path:
     dot_git = tmp_path / ".git"
     (dot_git / "refs" / "heads").mkdir(parents=True)
