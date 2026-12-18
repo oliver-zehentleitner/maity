@@ -359,6 +359,109 @@ def test_pointer_refuses_a_fifo_without_waiting(tmp_path: Path) -> None:
     assert changed == [] and refused == [f"{tmp_path / 'AGENTS.md'} is not a regular file"]
 
 
+@posix
+def test_pointer_writes_the_block_as_it_did(tmp_path: Path) -> None:
+    """The files as `join --pointer` leaves them: the block after a blank line, line ends read
+    as text (a CRLF file comes back with LF), a block already there refreshed in place, a
+    CLAUDE.md that imports AGENTS.md left alone, and a second run that changes nothing."""
+    agents, claude = tmp_path / "AGENTS.md", tmp_path / "CLAUDE.md"
+    agents.write_bytes(b"# Rules\r\nline\r\n")
+    claude.write_text("# own\n")
+    assert pointer.write(tmp_path) == ([agents, claude], [])
+    assert agents.read_bytes() == b"# Rules\nline\n\n" + pointer.BLOCK.encode()
+    assert claude.read_text() == "# own\n\n" + pointer.BLOCK
+    assert pointer.write(tmp_path) == ([], [])
+    agents.write_text(f"head\n{pointer.BEGIN}\nold\n{pointer.END}\n\ntail\n")
+    claude.write_text("@AGENTS.md\n")
+    assert pointer.write(tmp_path) == ([agents], [])
+    assert agents.read_text() == "head\n" + pointer.BLOCK + "tail\n"
+    assert claude.read_text() == "@AGENTS.md\n"
+    agents.unlink()
+    claude.unlink()
+    assert pointer.write(tmp_path) == ([agents], [])  # a missing AGENTS.md is made
+    assert agents.read_text() == pointer.BLOCK
+
+
+@posix
+@pytest.mark.parametrize("name", ["AGENTS.md", "CLAUDE.md"])
+@pytest.mark.parametrize("content", ["oversize", "not utf-8"])
+def test_pointer_refuses_a_file_too_large_or_not_utf8_and_leaves_it(
+    tmp_path: Path, name: str, content: str
+) -> None:
+    """Read up to POINTER_MAX bytes of UTF-8: a larger file, or one that is not UTF-8, is
+    refused like any other file the block is not written into, and left as it is; the other
+    file still gets the block."""
+    raw = b"x" * pointer.POINTER_MAX + b"\n" if content == "oversize" else b"caf\xe9 rules\n"
+    (tmp_path / name).write_bytes(raw)
+    other = "CLAUDE.md" if name == "AGENTS.md" else "AGENTS.md"
+    (tmp_path / other).write_text("# own\n")
+    changed, refused = pointer.write(tmp_path)
+    said = {
+        "oversize": "is over 1048576 bytes, more than a file of instructions holds",
+        "not utf-8": "is not UTF-8 text",
+    }[content]
+    assert refused == [f"{tmp_path / name} {said}; it is left as it is"]
+    assert changed == [tmp_path / other]
+    assert (tmp_path / name).read_bytes() == raw
+    assert (tmp_path / other).read_text() == "# own\n\n" + pointer.BLOCK
+
+
+@posix
+def test_pointer_reads_a_file_of_exactly_its_limit(tmp_path: Path) -> None:
+    raw = b"x" * (pointer.POINTER_MAX - 1) + b"\n"
+    (tmp_path / "AGENTS.md").write_bytes(raw)
+    assert pointer.write(tmp_path) == ([tmp_path / "AGENTS.md"], [])
+    assert (tmp_path / "AGENTS.md").read_bytes() == raw + b"\n" + pointer.BLOCK.encode()
+
+
+@posix
+def test_join_pointer_names_a_file_that_is_not_utf8_and_prints_the_block(
+    clone: Path, fake: fakehub.FakeHub, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (clone / "AGENTS.md").write_bytes(b"caf\xe9 rules\n")
+    url = f"{fake.url}/join/{fakehub.TOKEN}"
+    code = cli.main(["join", url, "--code", fakehub.CODE, "--no-resume", "--pointer"])
+    err = capsys.readouterr().err
+    assert code == session_module.EXIT_OK, err
+    assert "not written: " in err and "AGENTS.md is not UTF-8 text; it is left as it is" in err
+    assert "Add the block by hand where it belongs:\n" + pointer.BLOCK in err
+    assert (clone / "AGENTS.md").read_bytes() == b"caf\xe9 rules\n"
+
+
+@posix
+@pytest.mark.skipif(not pointer._DIR_FD, reason="opens relative to a directory only on POSIX")
+def test_pointer_refuses_a_repository_root_that_is_a_link(tmp_path: Path) -> None:
+    real = tmp_path / "real"
+    real.mkdir()
+    (real / "AGENTS.md").write_text("rules\n")
+    root = tmp_path / "repo"
+    root.symlink_to(real, target_is_directory=True)
+    changed, refused = pointer.write(root)
+    assert changed == [] and len(refused) == 1
+    assert refused[0].startswith(f"{root} cannot be opened as a directory (")
+    assert (real / "AGENTS.md").read_text() == "rules\n"
+
+
+@posix
+def test_pointer_without_dir_fd_writes_by_path_and_still_refuses_a_link(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Where `open` takes no directory descriptor (Windows), the files are opened by path
+    after the check: the block is written the same way, and a link is still refused."""
+    monkeypatch.setattr(pointer, "_DIR_FD", False)
+    root = tmp_path / "repo"
+    root.mkdir()
+    (root / "AGENTS.md").write_text("rules\n")
+    outside = tmp_path / "outside.txt"
+    outside.write_text("keep me\n")
+    (root / "CLAUDE.md").symlink_to(outside)
+    changed, refused = pointer.write(root)
+    assert changed == [root / "AGENTS.md"]
+    assert (root / "AGENTS.md").read_text() == "rules\n\n" + pointer.BLOCK
+    assert len(refused) == 1 and "symbolic link" in refused[0]
+    assert outside.read_text() == "keep me\n"
+
+
 # --- status lines: the release summary, `_done` and `_err` -------------------------------------
 
 EVIL_RELEASE: dict[str, Any] = {

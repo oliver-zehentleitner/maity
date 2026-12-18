@@ -934,3 +934,93 @@ def test_the_tmp_parent_op_creates_or_adopts_the_per_user_parent(
     with pytest.raises(OSError):  # a non-canonical (other-uid) parent is refused
         scratchop.tmp_parent_make(str(tmp_path / f"maity-scratch-{uid + 1}"))
     assert scratchop.main(["tmpparent"]) == 2  # no path
+
+
+def test_where_no_descriptor_walk_runs_no_operation_does_anything(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """`supported()` False (Windows): every operation refuses before it opens anything, with
+    the one reason, and the module says so on stderr with exit 1."""
+    root = tmp_path / "ws"
+    root.mkdir()
+    monkeypatch.setattr(scratchop, "supported", lambda: False)
+    said = "this system cannot open a directory without following links"
+    for op in scratchop.OPS:
+        with pytest.raises(OSError, match=said):
+            scratchop.run(op, str(root), str(_room(root)))
+    with pytest.raises(OSError, match=said):
+        scratchop.codex(str(root), str(_home(root)), "CONFIG", None)
+    leaf = tmp_path / f"maity-scratch-{os.getuid()}" / ("a" * 32)
+    with pytest.raises(OSError, match=said):
+        scratchop.tmp_parent_make(str(leaf.parent))
+    for tmp_op in (scratchop.tmp_make, scratchop.tmp_size, scratchop.tmp_remove):
+        with pytest.raises(OSError, match=said):
+            tmp_op(str(leaf))
+    holder = str(root / scratchop.PG_HOLDER)
+    assert scratchop.main(["pgmake", "--under", str(root), holder]) == 1
+    assert said in capsys.readouterr().err
+    assert scratchop.main(["make", "--under", str(root), str(_room(root))]) == 1
+    assert said in capsys.readouterr().err
+    assert list(root.iterdir()) == [] and not leaf.parent.exists()
+
+
+def test_the_workspaces_root_is_opened_as_it_stands_a_link_included(tmp_path: Path) -> None:
+    """The root is the runner's configured path, opened as it stands: a link there is
+    followed, while every name below it is opened without following one."""
+    real = tmp_path / "real-ws"
+    real.mkdir()
+    root = tmp_path / "ws"
+    root.symlink_to(real, target_is_directory=True)
+    room = _room(root)
+    assert scratchop.holder(str(root), str(root / scratchop.SCRATCH)) == {"result": "made"}
+    assert scratchop.make(str(root), str(room)) == {"result": "made"}
+    assert (real / ".scratch" / "maity" / "plc-0003" / "tmp").is_dir()
+    assert scratchop.size(str(root), str(room))["result"] == "size"
+    assert scratchop.codex(str(root), str(_home(root)), "CONFIG", None) == {"result": "written"}
+    assert (real / ".scratch" / "maity" / "plc-0003" / "codex-home" / "config.toml").is_file()
+    assert scratchop.remove(str(root), str(room))["result"] == "removed"
+    assert not (real / ".scratch" / "maity" / "plc-0003").exists()
+    leaf = root / scratchop.PG_HOLDER / "plc-0003"
+    assert scratchop.pg_make(str(root), str(leaf)) == {"result": "made", "pg_pass": True}
+    assert scratchop.pg_read(str(root), str(leaf)) is not None
+
+
+@pytest.mark.skipif(hasattr(os, "geteuid") and os.geteuid() == 0, reason="root opens any mode")
+def test_a_level_that_is_missing_or_shut_fails_with_the_opens_own_error(tmp_path: Path) -> None:
+    """A link or a non-directory on the way is OnTheWay; a missing level raises exactly
+    FileNotFoundError (size and remove read it as `missing`) and a level that may not be opened
+    exactly PermissionError, as the open raised them, nothing wrapped."""
+    root = tmp_path / "ws"
+    (root / "shut" / "inner").mkdir(parents=True)
+    (root / "file").write_text("x")
+    for names, error in ((["none", "x"], FileNotFoundError), (["file", "x"], scratchop.OnTheWay)):
+        with pytest.raises(OSError) as failed:
+            with scratchop._opened(str(root), names, make=False):
+                pass
+        assert type(failed.value) is error, names
+    (root / "shut").chmod(0)
+    try:
+        with pytest.raises(OSError) as failed:
+            with scratchop._opened(str(root), ["shut", "inner"], make=False):
+                pass
+    finally:
+        (root / "shut").chmod(0o700)
+    assert type(failed.value) is PermissionError
+
+
+def test_directories_are_made_with_the_modes_each_caller_asks_for(tmp_path: Path) -> None:
+    """`make` makes every level 0700; `_opened` with `make` makes the levels on the way 0777
+    (the umask narrows them) and the last one 0700."""
+    root = tmp_path / "ws"
+    root.mkdir()
+    old = os.umask(0)
+    try:
+        assert scratchop.make(str(root), str(_room(root))) == {"result": "made"}
+        with scratchop._opened(str(root), ["a", "b", "c"], make=True) as fd:
+            assert os.path.samestat(os.fstat(fd), (root / "a" / "b" / "c").stat())
+    finally:
+        os.umask(old)
+    made = [root / ".scratch", root / ".scratch" / "maity", _room(root), _room(root) / "tmp"]
+    assert [stat.S_IMODE(p.stat().st_mode) for p in made] == [0o700] * 4
+    levels = [root / "a", root / "a" / "b", root / "a" / "b" / "c"]
+    assert [stat.S_IMODE(p.stat().st_mode) for p in levels] == [0o777, 0o777, 0o700]

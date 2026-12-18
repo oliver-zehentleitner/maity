@@ -7535,7 +7535,8 @@ the runner knows (`under`: the clone, the agents' file directory, the
 agents' home, the managed settings' own directory): that directory is
 opened, each directory below it is opened from the one before with
 `O_NOFOLLOW | O_DIRECTORY` (`dir_fd`), and the file from the last of
-them, so no link anywhere below the anchor is followed. In the runner's own process that is `limitread.take`;
+them, so no link anywhere below the anchor is followed (the walk is
+`fdwalk.descend`, shared with maity's other walks, d0f92e8e). In the runner's own process that is `limitread.take`;
 through sudo or on an ssh host it is the runner's own module there
 (`--under`, `--bytes`, `--offset`), within `READ_TIMEOUT`, a timeout
 turned into an `OSError` every caller handles. The supervisor's tick,
@@ -7576,6 +7577,59 @@ as the clone's. Walking down from the anchor refuses that swap.
   runner's: it would keep the unsafe read alive. Such a host reads
   nothing, as for the limit file, and an existing clone there is refused
   as `origin_mismatch` until the host's `maity` is updated.
+
+## One no-follow descriptor walk, one bounded read and one capability check (`fdwalk`); each caller keeps its root and its wording
+
+**Id:** d0f92e8e-6191-427e-b6d7-f37eb64c427b
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-zzjc91gq8ar1 and the lead's decisions on it (the root policy kept and pinned on both sides; the ref copy and the pointer read moved onto the shared read as commits of their own), 2026-12-18; `cli/src/maity/fdwalk.py`
+**Revisit when:** a caller needs a walk `descend` cannot give (another open flag on the way, such as the scratch's `O_PATH` route), or the root policy of one caller changes
+**See:** runner.md#files-on-the-agents-side-are-read-bounded-and-a-clone-only-in-the-start-task — 096be6c1-a4b4-400e-9e1d-f876c8000edd — as of 2026-12-18
+
+`maity.fdwalk` holds the three steps the walks below a directory someone
+else can write shared as copies: `supported()` (a name opens in a
+directory's descriptor without following a link), `descend()` (down from
+an open directory one name at a time, no link followed, every descriptor
+of its own closed on every way out) and `read_regular()` (a regular file
+of at most a limit, opened with `O_NOFOLLOW | O_NONBLOCK`, its type
+checked on the descriptor). scratchop, the worktree prune, limitread,
+inclone, clonecheck's ref copy and runner record, and the pointer block
+use them. What differs between them stays with each caller: whether its
+root is opened as it stands (the runner's own anchors: the workspaces
+root, a clone it located, limitread's `under`) or refused when it is a
+link (the clone's root in inclone, pointer and `opened_clone`), since
+`descend` never opens a root; how a missing name reads (absent, missing,
+"no such file", an error); the refusal wording, from the failure's kind
+(`StepError`); what to do where the check is False; and inclone's `.git`
+device and inode check at each step, a hook. `descend` and the callers let
+a descriptor go only once the one that takes its place is held, and drop
+an error that close reports there (`release`), so a failing close leaves
+nothing open and closes no number twice. `read_regular` always opens
+with `O_NONBLOCK`: its type check runs on the open descriptor, so every
+kind of file has to open at once for a non-regular one to be refused
+there; the ref copy opened without it before, and now refuses a
+non-regular file at that point instead of reading it.
+
+**Reason:** six copies of the same walk drifted apart in small ways (one
+took `EMLINK` as a link, one looked at the name after a failure, one read
+without `O_NONBLOCK`). One walk and one read leave the policy differences visible as each caller's
+own few lines, pinned by tests on both sides.
+
+**Rejected alternatives:**
+- One root policy for every caller (always refuse a linked root, or
+  always follow it): refusing breaks configured roots that run through a
+  link (a symlinked temp directory, `/home` on some systems); following
+  it would let an agent's link at a clone's root lead maity out of it.
+- `descend` opening the root itself, with a flag for the policy: the
+  callers open their roots in four different ways (as it stands, no
+  follow, a checked clone's descriptor, the scratch's `O_PATH` route from
+  `/`), so the flag would be the whole difference again.
+- Moving inclone's scratch route, scratchop's `O_PATH` widening and uid
+  checks, and the reads that truncate (`limitread.take`) or check hard
+  links (`inclone.read`) into fdwalk too: each is one caller's own, and
+  a shared form would carry options for a single user.
 
 ## A placement's log is held to `log_keep_bytes` by its own writer, keeping the newest half
 
