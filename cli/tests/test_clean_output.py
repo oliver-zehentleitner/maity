@@ -383,6 +383,52 @@ def test_pointer_writes_the_block_as_it_did(tmp_path: Path) -> None:
 
 
 @posix
+@pytest.mark.parametrize("name", ["AGENTS.md", "CLAUDE.md"])
+@pytest.mark.parametrize("content", ["oversize", "not utf-8"])
+def test_pointer_refuses_a_file_too_large_or_not_utf8_and_leaves_it(
+    tmp_path: Path, name: str, content: str
+) -> None:
+    """Read up to POINTER_MAX bytes of UTF-8: a larger file, or one that is not UTF-8, is
+    refused like any other file the block is not written into, and left as it is; the other
+    file still gets the block."""
+    raw = b"x" * pointer.POINTER_MAX + b"\n" if content == "oversize" else b"caf\xe9 rules\n"
+    (tmp_path / name).write_bytes(raw)
+    other = "CLAUDE.md" if name == "AGENTS.md" else "AGENTS.md"
+    (tmp_path / other).write_text("# own\n")
+    changed, refused = pointer.write(tmp_path)
+    said = {
+        "oversize": "is over 1048576 bytes, more than a file of instructions holds",
+        "not utf-8": "is not UTF-8 text",
+    }[content]
+    assert refused == [f"{tmp_path / name} {said}; it is left as it is"]
+    assert changed == [tmp_path / other]
+    assert (tmp_path / name).read_bytes() == raw
+    assert (tmp_path / other).read_text() == "# own\n\n" + pointer.BLOCK
+
+
+@posix
+def test_pointer_reads_a_file_of_exactly_its_limit(tmp_path: Path) -> None:
+    raw = b"x" * (pointer.POINTER_MAX - 1) + b"\n"
+    (tmp_path / "AGENTS.md").write_bytes(raw)
+    assert pointer.write(tmp_path) == ([tmp_path / "AGENTS.md"], [])
+    assert (tmp_path / "AGENTS.md").read_bytes() == raw + b"\n" + pointer.BLOCK.encode()
+
+
+@posix
+def test_join_pointer_names_a_file_that_is_not_utf8_and_prints_the_block(
+    clone: Path, fake: fakehub.FakeHub, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (clone / "AGENTS.md").write_bytes(b"caf\xe9 rules\n")
+    url = f"{fake.url}/join/{fakehub.TOKEN}"
+    code = cli.main(["join", url, "--code", fakehub.CODE, "--no-resume", "--pointer"])
+    err = capsys.readouterr().err
+    assert code == session_module.EXIT_OK, err
+    assert "not written: " in err and "AGENTS.md is not UTF-8 text; it is left as it is" in err
+    assert "Add the block by hand where it belongs:\n" + pointer.BLOCK in err
+    assert (clone / "AGENTS.md").read_bytes() == b"caf\xe9 rules\n"
+
+
+@posix
 @pytest.mark.skipif(not pointer._DIR_FD, reason="opens relative to a directory only on POSIX")
 def test_pointer_refuses_a_repository_root_that_is_a_link(tmp_path: Path) -> None:
     real = tmp_path / "real"
