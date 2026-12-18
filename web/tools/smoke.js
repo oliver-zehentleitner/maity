@@ -4414,6 +4414,62 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       && olLines[2].startsWith("agent-b in maintainer/maity · no instance yet"),
       "runners: the owner's list names each instance as handle#id, two of one agent apart, none yet before the first pickup " + JSON.stringify(olLines));
   }
+  // Stop and Remove on the owner's line (M.placements.controls, tsk-tty3c3yrs62v), as before the
+  // shared part: this page's words, small buttons, no Start or Restart; Stop is one PATCH of desired
+  // on the placement's project route, Remove asks first and is one DELETE, declined it sends nothing.
+  // A refusal is the hub's message alone and reads nothing again; a cancelled call says nothing.
+  // The calls are answered here, so the fixtures' placements stay as the cases below want them.
+  {
+    const ctAll = win.Maity.api.getAll, ctPatch = win.Maity.api.patch, ctDel = win.Maity.api.del, ctConfirm = win.confirm;
+    const ctSent = [], ctAsked = [];
+    let ctAnswer = false, ctReads = 0, ctRefuse = null;
+    const ctLine = { id: "plc-0001", project: "maintainer/maity", agent: { handle: "agent-b" }, instance: "wqe2", desired: "running", state: "running", foreign: false, created_at: "2026-11-20T10:00:00Z" };
+    win.Maity.api.getAll = (p, ...rest) => {
+      if (p !== "/runners/rnr-0002/placements") return ctAll(p, ...rest);
+      ctReads += 1;
+      return Promise.resolve({ items: [ctLine], next_cursor: null });
+    };
+    win.Maity.api.patch = (p, b) => { ctSent.push(["PATCH", p, b]); return ctRefuse ? Promise.reject(ctRefuse) : Promise.resolve({}); };
+    win.Maity.api.del = (p) => { ctSent.push(["DELETE", p]); return Promise.resolve({}); };
+    win.confirm = (q) => { ctAsked.push(q); return ctAnswer; };
+    await go("#/all"); await go("#/runners"); for (let k = 0; k < 6; k++) await tick();
+    const ctLi = () => { const s = card("home-laptop").querySelector("section.runner-placements"); return s ? s.querySelector("li") : null; };
+    const ctStop = ctLi() ? btn(ctLi(), "Stop agent") : null, ctRemove = ctLi() ? btn(ctLi(), "Remove agent") : null;
+    expect(ctStop && ctRemove && ctStop.className === "small" && ctRemove.className === "small danger"
+      && ctStop.getAttribute("aria-label") === "Stop agent-b in maintainer/maity" && ctRemove.getAttribute("aria-label") === "Remove agent-b in maintainer/maity"
+      && ctLi().querySelectorAll("button").length === 2,
+      "runners: the owner's line offers Stop agent and Remove agent, small, labelled with agent and project, nothing else");
+    if (ctStop) ctStop.click();
+    for (let k = 0; k < 6; k++) await tick();
+    expect(JSON.stringify(ctSent) === JSON.stringify([["PATCH", "/projects/maintainer/maity/placements/plc-0001", { desired: "stopped" }]]) && !ctAsked.length,
+      "runners: Stop agent is one PATCH of desired stopped on the placement's project route, unasked " + JSON.stringify(ctSent));
+    ctSent.length = 0;
+    if (ctLi() && btn(ctLi(), "Remove agent")) btn(ctLi(), "Remove agent").click();
+    for (let k = 0; k < 6; k++) await tick();
+    const ctQuestion = "Remove agent-b in maintainer/maity from your runner? Your runner is asked to stop the agent, and the placement closes once it reports that the agent ended, or at once when it cannot report.";
+    expect(ctAsked.length === 1 && ctAsked[0] === ctQuestion && !ctSent.length,
+      "runners: Remove agent asks first; cancelled, it sends nothing " + JSON.stringify([ctAsked, ctSent]));
+    ctAnswer = true;
+    if (ctLi() && btn(ctLi(), "Remove agent")) btn(ctLi(), "Remove agent").click();
+    for (let k = 0; k < 6; k++) await tick();
+    expect(ctAsked.length === 2 && ctAsked[1] === ctQuestion && JSON.stringify(ctSent) === JSON.stringify([["DELETE", "/projects/maintainer/maity/placements/plc-0001"]]),
+      "runners: Remove agent, confirmed, is one DELETE of the placement " + JSON.stringify(ctSent));
+    // Refused: the hub's message after this page's words, without its code; the list is not read again.
+    ctRefuse = new win.Maity.api.ApiError("the project is closed", 409, "/projects/maintainer/maity/placements/plc-0001", "project_closed");
+    const ctBefore = ctReads;
+    if (ctLi() && btn(ctLi(), "Stop agent")) btn(ctLi(), "Stop agent").click();
+    for (let k = 0; k < 6; k++) await tick();
+    expect(text(main).includes("Stopping failed: the project is closed") && !text(main).includes("project_closed") && ctReads === ctBefore,
+      "runners: a refused Stop says the hub's message alone and reads nothing again " + JSON.stringify([ctReads, ctBefore]));
+    // A call cancelled (a second factor not given, say) is no failure: nothing is said, nothing read again.
+    ctRefuse = new win.Maity.api.ApiError("cancelled", 0, "/projects/maintainer/maity/placements/plc-0001", "cancelled");
+    if (ctLi() && btn(ctLi(), "Stop agent")) btn(ctLi(), "Stop agent").click();
+    for (let k = 0; k < 6; k++) await tick();
+    expect(!text(main).includes("Stopping failed") && !text(main).includes("Stopping the agent") && ctReads === ctBefore,
+      "runners: a cancelled Stop says nothing and reads nothing again");
+    win.Maity.api.getAll = ctAll; win.Maity.api.patch = ctPatch; win.Maity.api.del = ctDel; win.confirm = ctConfirm;
+    await go("#/all"); await go("#/runners"); await tick();
+  }
   // Pair a runner is one button at the head, like Join an agent (tsk-raghxwjf3e0e): with runners
   // listed the form is closed; the button says so and opens it, the focus in its name field;
   // Cancel and a second press close it, the focus back on the button.
@@ -5169,6 +5225,52 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       expect(peAsked.length === 1 && !peAsked[0].includes("could not be read"), "runners: with the runner's own list read, the question counts from it " + JSON.stringify(peAsked));
       peCountFail = false;
       btn(peBody("home-laptop"), "Cancel").click(); await tick();
+    });
+    // A periodic read of a runner's agents answering after an action's reload (review A3247,
+    // tsk-tty3c3yrs62v): the first periodic read of home-laptop's agents is held with two lines,
+    // a Stop's reload reads one and draws it, then the old read answers. The card keeps the one
+    // line, and the detach question, its count read failing, counts that one agent, not the two.
+    await peStep("runners: an older read of a runner's agents answering late", async () => {
+      peReset(); peAnswer = false;
+      const spAll = win.Maity.api.getAll, spPatch = win.Maity.api.patch;
+      const spLine = (id) => ({ id, project: "maintainer/maity", agent: { handle: "agent-b" }, instance: null, desired: "running", state: "running", foreign: false, created_at: "2026-11-20T10:00:00Z" });
+      let spHold = null, spHeld = false;
+      win.Maity.api.getAll = (p, ...rest) => {
+        if (p !== "/runners/rnr-0002/placements") return spAll(p, ...rest);
+        if (spHold) {
+          const gate = spHold.gate;
+          spHold = null; spHeld = true;
+          return gate.then(() => ({ items: [spLine("plc-0001"), spLine("plc-0091")], next_cursor: null }));
+        }
+        return Promise.resolve({ items: [spLine("plc-0001")], next_cursor: null });
+      };
+      win.Maity.api.patch = (p, b) => { peSent.push(["PATCH", p, b]); return Promise.resolve({}); };
+      const spLines = () => { const s = card("home-laptop").querySelector("section.runner-placements"); return s ? s.querySelectorAll("li").length : -1; };
+      try {
+        await peRedraw();
+        const drawnFirst = spLines();
+        const hold = peHold(); spHold = hold;
+        const periodic = fireIntervals(); for (let k = 0; k < 4; k++) await tick();
+        const held = spHeld;
+        const stop = btn(card("home-laptop").querySelector("section.runner-placements"), "Stop agent");
+        stop.click(); await settle();
+        const drawnAfter = spLines();
+        hold.open(); await periodic; await settle();
+        expect(drawnFirst === 1 && held && drawnAfter === 1 && spLines() === 1
+          && JSON.stringify(peSent) === JSON.stringify([["PATCH", "/projects/maintainer/maity/placements/plc-0001", { desired: "stopped" }]]),
+          "runners: an older periodic read of a runner's agents answering after a Stop's reload leaves the card on the newer list " + JSON.stringify([drawnFirst, held, drawnAfter, spLines(), peSent]));
+        peReset(); peCountFail = true;
+        await peOpen("home-laptop");
+        peTick("home-laptop", "maintainer/maity", false);
+        peBody("home-laptop").dispatch("submit"); await settle();
+        expect(peAsked.length === 1 && peAsked[0] === "Detach home-laptop from 1 project?\n"
+          + "maintainer/maity: the hub closes the placement of the 1 agent it runs there, and the runner stops it." && !peSent.length,
+          "runners: with the count read failing, the detach question counts the newer list's one agent, not the older read's two " + JSON.stringify(peAsked));
+      } finally {
+        peCountFail = false; win.Maity.api.getAll = spAll; win.Maity.api.patch = spPatch;
+        if (peToggle("home-laptop") && peToggle("home-laptop").getAttribute("aria-expanded") === "true") { btn(peBody("home-laptop"), "Cancel").click(); await tick(); }
+        await peRedraw();
+      }
     });
     // Left while the agents are read: no question on the next page, nothing sent.
     await peStep("runners: leaving during a save", async () => {

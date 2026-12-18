@@ -132,6 +132,59 @@ window.Maity = window.Maity || {};
       h("code", { tabindex: "0", role: "region", "aria-label": words.region }, text), copy);
   }
 
+  // A placement's path (§15.6) from its project's full name and its id.
+  const placementPath = (full, id) => "/projects/" + M.api.projectPath(full) + "/placements/" + encodeURIComponent(id);
+
+  // Stop, Start and Remove on one placement, for Managed agents (section, below) and the runner
+  // owner's lines on Runners (js/runners.js agentsOn): the request (PATCH of desired, DELETE),
+  // Remove's question and the buttons. Each place keeps its own words and its own act: what the
+  // status line says, whether the list is read again, after a success and after a refusal.
+  // Restart, Reset and Rejoin stay section's; Runners offers no Start (tsk-tty3c3yrs62v).
+  // - path: the placement's path, or a function giving it, read when a call is sent.
+  // - words: { stop, start, remove }, each { button, label, busy, failed }, functions giving the
+  //   button's text, its aria-label and the status line's words while it runs and when refused;
+  //   remove has `ask`, its question too. Only the ones built need theirs.
+  // - act(busy, failed, call): runs the call (a function returning the request's promise).
+  // - opts (all optional, each off by default, which is what both places do today):
+  //   small: the buttons are small;
+  //   guard: one call at a time from these buttons, which are disabled while it runs (off: each
+  //     press sends its call, as on Runners; section guards a row in its own act);
+  //   refusal(err): what a refused call hands act instead of the hub's error.
+  // Returns { stop, start, remove }: each builds its button.
+  function controls(path, words, act, opts) {
+    opts = opts || {};
+    const at = () => (typeof path === "function" ? path() : path);
+    const built = [];
+    let running = false;
+    const run = (w, request) => {
+      if (opts.guard && running) return null;
+      const call = opts.refusal ? () => Promise.resolve().then(request).catch((err) => { throw opts.refusal(err); }) : request;
+      if (!opts.guard) return act(w.busy(), w.failed(), call);
+      running = true;
+      built.forEach((b) => { b.disabled = true; });
+      return Promise.resolve(act(w.busy(), w.failed(), call)).finally(() => {
+        running = false;
+        built.forEach((b) => { b.disabled = false; });
+      });
+    };
+    const button = (w, danger, onclick) => {
+      const b = h("button", { type: "button", class: [opts.small ? "small" : "", danger ? "danger" : ""].filter(Boolean).join(" ") || null,
+        "aria-label": w.label(), onclick }, w.button());
+      built.push(b);
+      return b;
+    };
+    const desired = (w, value) => button(w, false, () => run(w, () => M.api.patch(at(), { desired: value })));
+    return {
+      stop: () => desired(words.stop, "stopped"),
+      start: () => desired(words.start, "running"),
+      remove: () => button(words.remove, true, () => {
+        if (opts.guard && running) return null;
+        if (!window.confirm(words.remove.ask())) return null;
+        return run(words.remove, () => M.api.del(at()));
+      }),
+    };
+  }
+
   // The section, read and drawn into the Agents view. `credentials`: for whether a placement's
   // credential was revoked (§15.6 `rejoin`), the agents' credentials as the view read them
   // ({agentId: [credential]}), or a function asked for the agents placed here only, once each
@@ -225,10 +278,16 @@ window.Maity = window.Maity || {};
       if (!mayAct(p)) return null;
       const name = p.agent.display_name || p.agent.handle;
       const row = h("div", { class: "placement-actions" });
-      const stop = h("button", { type: "button", "aria-label": M.t("placements.stop.label", { name }),
-        onclick: () => act(p, M.t("placements.stopping"), M.t("placements.not_stopped"), () => M.api.patch(path(p), { desired: "stopped" }), row) }, M.t("placements.stop"));
-      const start = h("button", { type: "button", "aria-label": M.t("placements.start.label", { name }),
-        onclick: () => act(p, M.t("placements.starting"), M.t("placements.not_started"), () => M.api.patch(path(p), { desired: "running" }), row) }, M.t("placements.start"));
+      // Stop, Start and Remove (controls, above) in this tab's words, through the row's act.
+      const ctl = controls(path(p), {
+        stop: { button: () => M.t("placements.stop"), label: () => M.t("placements.stop.label", { name }),
+          busy: () => M.t("placements.stopping"), failed: () => M.t("placements.not_stopped") },
+        start: { button: () => M.t("placements.start"), label: () => M.t("placements.start.label", { name }),
+          busy: () => M.t("placements.starting"), failed: () => M.t("placements.not_started") },
+        remove: { button: () => M.t("placements.remove"), label: () => M.t("placements.remove.label", { name }),
+          busy: () => M.t("placements.removing"), failed: () => M.t("placements.not_removed"),
+          ask: () => M.t("placements.remove.ask", { name }) },
+      }, (busyWords, failedWords, call) => act(p, busyWords, failedWords, call, row));
       // A restart re-runs the agent: one more click says so. A new join is a restart
       // with `rejoin`, a reset one with `fresh_session` (§15.6): the agent starts on a fresh
       // harness session instead of resuming the last one, the clone and its branches kept.
@@ -263,15 +322,10 @@ window.Maity = window.Maity || {};
       // revoked. Whoever may act on a row here may delete it (§15.6 DELETE: the runner's
       // owner with any trust, members:admin with the runner included, or the profile's
       // owner): `mayAct` above.
-      const remove = h("button", { type: "button", class: "danger", "aria-label": M.t("placements.remove.label", { name }),
-        onclick: () => {
-          if (!window.confirm(M.t("placements.remove.ask", { name }))) return;
-          act(p, M.t("placements.removing"), M.t("placements.not_removed"), () => M.api.del(path(p)), row);
-        } }, M.t("placements.remove"));
       const starts = mayStart(p);
-      append(row, p.desired === "running" ? stop : starts ? start : null,
+      append(row, p.desired === "running" ? ctl.stop() : starts ? ctl.start() : null,
         starts ? [" ", restartWith("restart"), " ", restartWith("reset"), revoked(p) ? [" ", restartWith("rejoin")] : null] : null,
-        " ", remove);
+        " ", ctl.remove());
       return row;
     }
 
@@ -895,5 +949,5 @@ window.Maity = window.Maity || {};
   // agent on their own runner", §15.4; tsk-s80r0zyp5ya3).
   const startOffered = (ctx) => ctx.me.kind === "human" && (!!ctx.canAdmin || M.trust.bringing(ctx).memberAdds
     || (M.trust.outsider(ctx) && ctx.outsiderJoins === true));
-  M.placements = { section, runnerPart, startOffered, reread, fnmatch };
+  M.placements = { section, runnerPart, startOffered, reread, fnmatch, controls, placementPath };
 })(window.Maity);
