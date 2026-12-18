@@ -7606,9 +7606,9 @@ link (the clone's root in inclone, pointer and `opened_clone`), since
 device and inode check at each step, a hook. `descend` and the callers let
 a descriptor go only once the one that takes its place is held, and drop
 an error that close reports there (`release`), so a failing close leaves
-nothing open and closes no number twice. When `read_regular` refuses a
-file (`NotRegular`, `TooLarge`) it lets the file's descriptor go with
-`release` too, so the refusal is what its caller sees and not a close
+nothing open and closes no number twice. When `read_regular` (or the
+pointer block's read around `read_fd`) refuses a file (`NotRegular`,
+`TooLarge`) it lets the file's descriptor go with `release` too, so the refusal is what its caller sees and not a close
 error after it, while a read that succeeded still raises its close's
 error (tsk-q4rxzwv94vbs). `read_regular` always opens
 with `O_NONBLOCK`: its type check runs on the open descriptor, so every
