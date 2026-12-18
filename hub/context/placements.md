@@ -1730,3 +1730,53 @@ kind of reader and not the other.
 - Having `_isolation` call `without_user({"isolation": found})`, as the
   card proposed: it would pass a non-dict isolation through to the
   request's readers instead of failing, a behaviour change.
+
+## A runner view reads the viewer's projects of the runner once, for `projects` and for the viewer's part of `capabilities`
+
+**Id:** 21f23ca3-82c6-4799-b6e8-203bf3a13501
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-3jhg5wn9r1xx (item 3) and its survey; `hub/tests/test_runner_view_reads.py`
+**Revisit when:** `projects` and the viewer's part of `capabilities` need different filters, or a runner list reads its rows' projects in one statement for all of them
+
+`runners.runner_view` reads the viewer's projects of the runner once
+(`_project_names`: the active attachments of the runner joined to the
+viewer's active memberships, human or agent, archived projects included,
+then their full names) and hands the result to both the view's `projects`
+and `_capabilities_for`, which filters `capabilities.projects` and
+`repositories` for a viewer who is not the runner's owner. Before, the
+view read the ids and the names twice. The filters, the shape and the
+order of the fields are as they were; the owner and the runner itself read
+`capabilities` whole and their `projects` once, as before.
+
+**Reason:** two statements a runner fewer for a viewer who is not its
+owner, for a runner that has reported its capabilities: measured with one
+shared project, `GET /runners` costs 3 + 7n statements on SQLite instead
+of 3 + 9n, 2 + 7n instead of 2 + 9n on MariaDB (no `BEGIN` sent), and
+2 + 8n instead of 2 + 10n on PostgreSQL; a project's runner list costs 8
+a runner instead of 10 on SQLite and MariaDB, 9 instead of 11 on
+PostgreSQL; the owner's own runners cost 3 a runner, 4 on PostgreSQL, as
+before. PostgreSQL's extra statement a runner is the view's
+`listening.is_listening`: the app shares the long-poll registry through
+the database there (`listening.start`, a no-op on the other engines), so
+a runner with no wait open in this process is looked up in `long_poll`.
+The saving of 2 a runner is the same on all three. A runner before its
+first hello costs the same as before: with no
+capabilities, `_capabilities_for` returned early and never made the
+second read. The server engines run at READ COMMITTED, where each
+statement sees what committed before it, so an attachment, a detach, a
+membership change or a rename that committed between the two reads could
+make `projects` and `capabilities.projects` disagree in one answer. Both
+now come from one list, so they agree. The view's other reads (the
+membership selection, the names, the repositories) are still separate
+statements and can each see a later commit; only the second computation
+of the list is gone.
+
+**Rejected alternatives:**
+- Skipping the repository read when the viewer has no project of the
+  runner, or `_capabilities_for` when the attachment view drops
+  `capabilities` anyway: further savings, each a change of its own.
+- Reading every row's projects in one statement: the lists still grow per
+  row through their visibility and credential reads (`tests/list_rows.py`
+  GROWING), which this change does not take on.

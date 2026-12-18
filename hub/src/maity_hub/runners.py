@@ -285,11 +285,11 @@ def live_credential_id(conn: Connection, runner_id: str) -> str | None:
     return found
 
 
-def _project_slugs(conn: Connection, runner_id: str, viewer_id: str | None) -> list[str]:
-    """The runner's projects by full name (§6.25); for a viewer only those they are a
-    member of (§15.3)."""
-    ids = _project_ids(conn, runner_id, viewer_id)
-    return sorted(namespace.full_names(conn, ids).values())
+def _project_names(conn: Connection, runner_id: str, viewer_id: str | None) -> dict[str, str]:
+    """The runner's projects, id → full name (§6.25); for a viewer only those they are a
+    member of (§15.3). Read once per view: the view's `projects` and a viewer's part of
+    `capabilities` both take them, so the two never disagree."""
+    return namespace.full_names(conn, _project_ids(conn, runner_id, viewer_id))
 
 
 def _project_ids(conn: Connection, runner_id: str, viewer_id: str | None) -> list[str]:
@@ -313,17 +313,20 @@ def _project_ids(conn: Connection, runner_id: str, viewer_id: str | None) -> lis
     return list(conn.execute(query).scalars())
 
 
-def _capabilities_for(conn: Connection, row: Any, viewer_id: str | None) -> Any:
+def _capabilities_for(
+    conn: Connection, row: Any, viewer_id: str | None, projects: dict[str, str]
+) -> Any:
     """`capabilities` as a viewer who is not the runner's owner reads it (§15.3): what the
     runner's configuration says about its other projects stays its owner's. `projects` keeps
     the viewer's own projects of the runner, `repositories` the patterns that match one of
     their repositories, and a target's `isolation` loses the OS `user`. The runner itself
-    (`viewer_id` None) and its owner read it whole."""
+    (`viewer_id` None) and its owner read it whole. `projects` is the viewer's projects of
+    the runner as the view read them (`_project_names`)."""
     capabilities = row.capabilities
     if viewer_id is None or viewer_id == row.owner_id or not isinstance(capabilities, dict):
         return capabilities
-    ids = _project_ids(conn, row.id, viewer_id)
-    names = set(namespace.full_names(conn, ids).values())
+    ids = list(projects)
+    names = set(projects.values())
     # A project without a repository (or an empty URL) offers no pattern here; the
     # placement check refuses the first and matches the second (`check_repository`).
     # Each URL is named once per view, not once per pattern.
@@ -397,6 +400,7 @@ def runner_view(
     else:
         state = "revoked"
     is_listening = listening.is_listening(listening_key(row.id), conn)
+    projects = _project_names(conn, row.id, viewer_id)
     view: dict[str, Any] = {
         "id": row.id,
         "name": row.name,
@@ -406,8 +410,8 @@ def runner_view(
         "last_seen_at": ts(row.last_seen_at),
         "credential_state": state,
         "version": row.version,
-        "capabilities": _capabilities_for(conn, row, viewer_id),
-        "projects": _project_slugs(conn, row.id, viewer_id),
+        "capabilities": _capabilities_for(conn, row, viewer_id, projects),
+        "projects": sorted(projects.values()),
         "created_at": ts(row.created_at),
         "updated_at": ts(row.updated_at),
         "removed_at": ts(row.removed_at),
