@@ -305,10 +305,7 @@ def _replay_grant(conn: Connection, series_id: str, request: Request) -> dict[st
         if member_id not in (grant_row.agent_id, grant_row.human_id):
             continue
         for request_id in (grant_row.owner_request_id, grant_row.keeper_request_id):
-            status = conn.execute(
-                select(t.request.c.status).where(t.request.c.id == request_id)
-            ).scalar()
-            if status == "open":
+            if moderators.is_open(conn, request_id):
                 ids.append(request_id)
     return {"series": series.view(conn, row), "requests": ids}
 
