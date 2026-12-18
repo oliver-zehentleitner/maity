@@ -328,7 +328,7 @@ window.Maity = window.Maity || {};
     linkedin: (n) => "https://www.linkedin.com/in/" + encodeURIComponent(n),
   };
   // The networks in the order the dashboard names them, each by its own word, and a person's links'
-  // rel (§16.9 "A person's links"): the one copy, js/person.js reads both (M.profileParts, below).
+  // rel (§16.9 "A person's links"): the one copy, js/person.js reads both (M.visitorParts, below).
   const NETWORKS = [["github", () => M.t("person.network.github")], ["gitlab", () => M.t("person.network.gitlab")],
     ["x", () => M.t("person.network.x")], ["mastodon", () => M.t("person.network.mastodon")],
     ["bluesky", () => M.t("person.network.bluesky")], ["linkedin", () => M.t("person.network.linkedin")],
@@ -726,7 +726,8 @@ window.Maity = window.Maity || {};
   }
 
   M.visitor = { page };
-  // For the signed-in person view (js/person.js, loaded after this file): the networks, the links'
-  // rel and the picture's mechanics, so that each is written once.
-  M.profileParts = { NETWORKS, REL_ME, imageOr };
+  // For the signed-in person view (js/person.js, which reads it when it draws): the networks, the
+  // links' rel and the picture's mechanics, so that each is written once. Not M.profileParts: that
+  // is js/account.js's profile card part.
+  M.visitorParts = { NETWORKS, REL_ME, imageOr };
 })(window.Maity);

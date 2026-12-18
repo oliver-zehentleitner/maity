@@ -16,17 +16,17 @@ window.Maity = window.Maity || {};
 (function (M) {
   const { h, append } = M.dom;
   // The networks, the links' rel and the picture's mechanics, as the public page has them
-  // (js/visitor.js, loaded before this file).
-  const { NETWORKS, REL_ME, imageOr } = M.profileParts;
+  // (js/visitor.js, M.visitorParts): read when the view draws, so the order the scripts load in
+  // does not matter.
+  const parts = () => M.visitorParts;
 
   // §16.9 "A person's links": the hub sends each network's link already
   // built from the name (#764), so a link goes where its label says, and
   // Discord, which has no public profile address, as the name. Only a
   // plain https address is a link; anything else is text. A link opens in
   // a tab of its own, so its rel adds noopener to the public page's.
-  const REL_TAB = [REL_ME, "noopener"].join(" ");
   const shown = (url) => url.replace(/^https:\/\//, "").replace(/\/$/, "");
-  const linkTo = (url) => h("a", { href: url, rel: REL_TAB, target: "_blank" }, shown(url));
+  const linkTo = (url) => h("a", { href: url, rel: [parts().REL_ME, "noopener"].join(" "), target: "_blank" }, shown(url));
 
   // The website and the networks the hub sent for this reader, as a list;
   // null when it sent none. rel="me nofollow" as on the public page.
@@ -35,7 +35,7 @@ window.Maity = window.Maity || {};
     // Through safeUrl first: a refused address is text, never a link and never a throw from h()
     // (tsk-t232a5ttpeer); no website, no item.
     if (typeof website === "string" && website) items.push(h("li", null, M.dom.safeUrl(website) ? linkTo(website) : website));
-    NETWORKS.forEach(([key, label]) => {
+    parts().NETWORKS.forEach(([key, label]) => {
       const value = social && social[key];
       if (typeof value !== "string" || !value) return;
       items.push(h("li", null, label() + ": ", M.dom.safeUrl(value) ? linkTo(value) : value));
@@ -49,7 +49,7 @@ window.Maity = window.Maity || {};
   function picture(x, px) {
     const none = () => h("span", { class: "person-picture-none size-" + px, "aria-hidden": "true" });
     if (!x.avatar_url) return none();
-    return imageOr({ class: "avatar-img", src: x.avatar_url, alt: "", width: String(px), height: String(px) }, none);
+    return parts().imageOr({ class: "avatar-img", src: x.avatar_url, alt: "", width: String(px), height: String(px) }, none);
   }
 
   // The projects the hub lists: one's own (shared) to its overview, any other to its address
