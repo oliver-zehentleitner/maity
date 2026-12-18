@@ -270,8 +270,6 @@ def _file_request(
     elif personal:
         to = {"to_kind": "human", "to_human": keeper, "personal": True}
     request_id = new_id("request")
-    round_line = f"From the jour fixe of {_day(round_row).isoformat()} (round {round_row.id})."
-    summary = f"{proposal['reason']}\n\n{round_line}" if proposal.get("reason") else round_line
     conn.execute(
         insert(t.request).values(
             {
@@ -279,7 +277,7 @@ def _file_request(
                 "project_id": round_row.project_id,
                 "class": "decision",
                 "title": proposal["title"],
-                "summary": summary,
+                "summary": card_body(round_row, proposal),
                 "mentions": [],
                 "options": OPTIONS,
                 "priority": "normal",
@@ -376,6 +374,9 @@ def open_card(
 
 
 def card_body(round_row: Any, proposal: dict[str, Any]) -> str:
+    """A proposal's text with the round it comes from: the card's body and its decision
+    request's summary. `redaction.redact_proposal` compares a card's body with it to tell
+    whether a person edited the card."""
     line = f"From the jour fixe of {_day(round_row).isoformat()} (round {round_row.id})."
     return f"{proposal['reason']}\n\n{line}" if proposal.get("reason") else line
 
