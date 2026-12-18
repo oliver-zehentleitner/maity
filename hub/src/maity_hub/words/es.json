@@ -61,6 +61,7 @@
   "mail.two_factor_body": "{title}.\n\nHora: {time}\n\nSi no fuiste tú, inicia sesión y revisa tu cuenta aquí: {security}\n",
   "mail.two_factor_codes_expiring": "{title}.\n\nEl operador de este hub está cambiando su clave. Los códigos de recuperación creados antes del cambio dejan de funcionar cuando termine: el hub no puede conservarlos. Tu cuenta está bien. Crea nuevos códigos de recuperación aquí: {security}\n\nHora: {time}\n",
   "mail.two_factor_unlock": "Tu segundo factor se rechaza hasta el final del día (UTC). Si los códigos incorrectos eran tuyos, este enlace te permite volver a intentarlo hoy: {link}\nSi no lo eran, no abras el enlace y cambia tu contraseña.\n",
+  "mail.unknown": "desconocido",
   "mail.unknown_ip": "una dirección desconocida",
   "mail.updates": "{n} novedades",
   "mail.verify_body": "Alguien solicitó que Maity envíe correos desde {url} a {address}.\n\nConfirma la dirección: {link}\n\nEl enlace es válido durante 24 horas. Si no lo solicitaste, ignora este correo.\n",

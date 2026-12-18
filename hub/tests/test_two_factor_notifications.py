@@ -157,7 +157,7 @@ def test_wrong_codes_read_in_the_humans_language_and_the_mail_follows(
     title = "Falsche Zwei-Faktor-Codes nach einer Anmeldung: Firefox auf Linux, 203.0.113.9"
     unknown = (
         "Falsche Zwei-Faktor-Codes nach einer Anmeldung: "
-        "ein Browser auf einem unbekannten System, ?"
+        "ein Browser auf einem unbekannten System, eine unbekannte Adresse"
     )
     assert {i["title"] for i in bell(owner)} >= {title, unknown}
     at(minutes=1)

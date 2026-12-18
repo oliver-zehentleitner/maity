@@ -30,6 +30,7 @@ from maity_hub.access import Membership
 from maity_hub.chunks import chunks
 from maity_hub.mentions import reaches as mention_reaches
 from maity_hub.notifications import quotes, records
+from maity_hub.notifications.seen import seen_of
 from maity_hub.plain_text import plain_line
 from maity_hub.text_language import text_language
 from maity_hub.views import deleted, deleted_person
@@ -900,12 +901,7 @@ def _record_items(conn: Connection, where: Scope, now: datetime, rows: Sequence[
                     at=row.at,
                     record=row.n,
                     title=_cut(
-                        where.say(
-                            "sign_in",
-                            browser=data.get("browser") or where.say("a_browser"),
-                            os=data.get("os") or where.say("unknown_os"),
-                            method=method,
-                        )
+                        where.say("sign_in", **seen_of(where.language, data), method=method)
                     ),
                     target={"type": "session", "id": str(data.get("session_id"))},
                     url=_url(where, "/account/security/sessions"),
@@ -942,9 +938,7 @@ def _record_items(conn: Connection, where: Scope, now: datetime, rows: Sequence[
                                 "password_reset": "tf_failed_reset",
                                 "daily_limit": "tf_failed_daily",
                             }.get(str(data.get("method")), "tf_failed"),
-                            browser=data.get("browser") or where.say("a_browser"),
-                            os=data.get("os") or where.say("unknown_os"),
-                            ip=data.get("ip") or "?",
+                            **seen_of(where.language, data),
                         )
                     ),
                     target={"type": "settings", "id": "security"},
@@ -959,14 +953,7 @@ def _record_items(conn: Connection, where: Scope, now: datetime, rows: Sequence[
                     kind="security",
                     at=row.at,
                     record=row.n,
-                    title=_cut(
-                        where.say(
-                            row.type,
-                            browser=data.get("browser") or where.say("a_browser"),
-                            os=data.get("os") or where.say("unknown_os"),
-                            ip=data.get("ip") or "?",
-                        )
-                    ),
+                    title=_cut(where.say(row.type, **seen_of(where.language, data))),
                     target={"type": "settings", "id": "security"},
                     url=_url(where, "/account/security"),
                     read=row.read_at is not None,
@@ -997,9 +984,7 @@ def _record_items(conn: Connection, where: Scope, now: datetime, rows: Sequence[
                     title=_cut(
                         where.say(
                             "mail_path_password_reset" if reset else "mail_path_sign_in_link",
-                            browser=data.get("browser") or where.say("a_browser"),
-                            os=data.get("os") or where.say("unknown_os"),
-                            ip=data.get("ip") or "?",
+                            **seen_of(where.language, data),
                         )
                     ),
                     target={"type": "settings", "id": "notifications"},

@@ -61,6 +61,7 @@
   "mail.two_factor_body": "{title}.\n\nTijd: {time}\n\nAls jij dit niet was, log in en controleer hier je account: {security}\n",
   "mail.two_factor_codes_expiring": "{title}.\n\nDe beheerder van deze hub wisselt de sleutel van de hub. Herstelcodes van vóór de wissel werken niet meer zodra die klaar is: de hub kan ze niet overnemen. Er is niets mis met je account. Maak hier nieuwe herstelcodes aan: {security}\n\nTijd: {time}\n",
   "mail.two_factor_unlock": "Je tweede factor wordt tot het einde van de dag (UTC) geweigerd. Als de onjuiste codes van jou waren, kun je het met deze link vandaag opnieuw proberen: {link}\nAls ze niet van jou waren, open de link dan niet en wijzig je wachtwoord.\n",
+  "mail.unknown": "onbekend",
   "mail.unknown_ip": "een onbekend adres",
   "mail.updates": "{n} updates",
   "mail.verify_body": "Iemand heeft gevraagd om Maity-mail van {url} naar {address} te sturen.\n\nBevestig het adres: {link}\n\nDe link is 24 uur geldig. Als jij hier niet om hebt gevraagd, negeer dan deze e-mail.\n",
