@@ -72,6 +72,17 @@ def test_descend_opens_each_level_and_leaves_the_callers_descriptor(
     assert _open_fds() == before
 
 
+def test_descend_reads_its_names_once(tmp_path: Path, top: int) -> None:
+    """A one-shot iterable, passed against the annotation, still gets the whole walk: the
+    names are read once, for the check and the walk alike, not a duplicate of `top`."""
+    names = (name for name in ["a", "b", "c"])
+    fd = fdwalk.descend(top, names)  # type: ignore[arg-type]
+    try:
+        assert os.path.samestat(os.fstat(fd), (tmp_path / "a" / "b" / "c").stat())
+    finally:
+        os.close(fd)
+
+
 @pytest.mark.parametrize(
     "names, kind, name",
     [
@@ -249,12 +260,13 @@ NOT_ONE_NAME = ["", ".", "..", "a/f.txt", "a/", "/etc", "a\0b"]
 def test_each_name_must_be_a_single_component(tmp_path: Path, top: int, name: str) -> None:
     """open_at, descend, read_regular and read_fd take only a name of one component: not
     empty, not `.` or `..`, no `/` (or the system's other separator), no NUL, not absolute.
-    Anything else is refused before anything is made or opened."""
+    Anything else is refused before anything is made or opened: a missing earlier level
+    (`new`, with `make` set) is not made either."""
     before = _open_fds()
     there = (sorted(os.listdir(tmp_path)), sorted(os.listdir(tmp_path / "a")))
     with pytest.raises(ValueError, match="not a single name"):
         fdwalk.open_at(top, name)
-    for names in ([name], ["a", name], [name, "b"]):
+    for names in ([name], ["a", name], [name, "b"], ["new", name], ["new", "b", name]):
         with pytest.raises(ValueError, match="not a single name"):
             fdwalk.descend(top, names, make=0o700)
     with pytest.raises(ValueError, match="not a single name"):
@@ -283,6 +295,40 @@ def test_read_regular_reads_up_to_its_limit_and_only_a_regular_file(top: int) ->
         fdwalk.read_regular(top, "link", 100)
     assert not isinstance(linked.value, (fdwalk.NotRegular, fdwalk.TooLarge))
     assert _open_fds() == before
+
+
+@needs_proc
+@pytest.mark.parametrize(
+    "name, limit, raised",
+    [("f.txt", 9, fdwalk.TooLarge), ("b", 100, fdwalk.NotRegular), ("f.txt", 10, None)],
+)
+def test_a_close_that_fails_after_a_refusal_leaves_the_refusal(
+    top: int,
+    monkeypatch: pytest.MonkeyPatch,
+    name: str,
+    limit: int,
+    raised: type[OSError] | None,
+) -> None:
+    """When read_regular refuses the file (TooLarge, NotRegular) and the close of its
+    descriptor then reports an error after releasing it, the caller still sees the refusal.
+    A read that succeeded and whose close fails raises the close's error, as before. Either
+    way the descriptor is closed once and nothing stays open."""
+    a = fdwalk.descend(top, ["a"])
+    try:
+        before = len(_open_fds())
+        closes = _FailingClose(monkeypatch, fail_on=1)
+        with pytest.raises(OSError) as failed:
+            fdwalk.read_regular(a, name, limit)
+        monkeypatch.undo()
+        if raised is None:
+            assert type(failed.value) is OSError and failed.value.errno == errno.EIO
+        else:
+            assert type(failed.value) is raised
+        assert closes.calls == 1 and closes.again == []
+        assert len(_open_fds()) == before
+    finally:
+        monkeypatch.undo()
+        os.close(a)
 
 
 def test_read_fd_reads_past_one_chunk(tmp_path: Path) -> None:

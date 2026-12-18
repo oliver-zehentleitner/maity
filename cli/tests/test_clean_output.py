@@ -8,6 +8,7 @@ none of those characters may reach stdout or stderr, and the visible rest of the
 from __future__ import annotations
 
 import dataclasses
+import errno
 import io
 import json
 import os
@@ -21,7 +22,7 @@ import fakehub
 import pytest
 from conftest import posix
 
-from maity import cli, ghpr, hub, pointer
+from maity import cli, fdwalk, ghpr, hub, pointer
 from maity import session as session_module
 from maity.commands import common as common_module
 
@@ -404,6 +405,45 @@ def test_pointer_refuses_a_file_too_large_or_not_utf8_and_leaves_it(
     assert changed == [tmp_path / other]
     assert (tmp_path / name).read_bytes() == raw
     assert (tmp_path / other).read_text() == "# own\n\n" + pointer.BLOCK
+
+
+@posix
+def test_pointer_keeps_the_refusal_when_closing_the_refused_file_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """When the read refuses AGENTS.md as too large and closing its descriptor then reports
+    an error (after really closing it), the refusal is what `write` collects: "too large",
+    not the close's error. The file is left as it is and CLAUDE.md still gets the block."""
+    raw = b"x" * pointer.POINTER_MAX + b"\n"
+    (tmp_path / "AGENTS.md").write_bytes(raw)
+    (tmp_path / "CLAUDE.md").write_text("# own\n")
+    refused_fds: set[int] = set()
+    real_read_fd, real_close = fdwalk.read_fd, os.close
+
+    def read_fd(fd: int, name: str, limit: int) -> bytes:
+        try:
+            return real_read_fd(fd, name, limit)
+        except (fdwalk.NotRegular, fdwalk.TooLarge):
+            refused_fds.add(fd)
+            raise
+
+    def close(fd: int) -> None:
+        real_close(fd)
+        if fd in refused_fds:
+            refused_fds.discard(fd)
+            raise OSError(errno.EIO, "Input/output error")
+
+    monkeypatch.setattr(fdwalk, "read_fd", read_fd)  # the module pointer reads it from
+    monkeypatch.setattr(os, "close", close)
+    changed, refused = pointer.write(tmp_path)
+    monkeypatch.undo()
+    assert refused == [
+        f"{tmp_path / 'AGENTS.md'} is over 1048576 bytes, more than a file of instructions"
+        " holds; it is left as it is"
+    ]
+    assert changed == [tmp_path / "CLAUDE.md"]
+    assert (tmp_path / "AGENTS.md").read_bytes() == raw
+    assert (tmp_path / "CLAUDE.md").read_text() == "# own\n\n" + pointer.BLOCK
 
 
 @posix
