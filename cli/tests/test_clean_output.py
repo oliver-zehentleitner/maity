@@ -22,7 +22,7 @@ import fakehub
 import pytest
 from conftest import posix
 
-from maity import cli, ghpr, hub, pointer
+from maity import cli, fdwalk, ghpr, hub, pointer
 from maity import session as session_module
 from maity.commands import common as common_module
 
@@ -418,12 +418,12 @@ def test_pointer_keeps_the_refusal_when_closing_the_refused_file_fails(
     (tmp_path / "AGENTS.md").write_bytes(raw)
     (tmp_path / "CLAUDE.md").write_text("# own\n")
     refused_fds: set[int] = set()
-    real_read_fd, real_close = pointer.fdwalk.read_fd, os.close
+    real_read_fd, real_close = fdwalk.read_fd, os.close
 
     def read_fd(fd: int, name: str, limit: int) -> bytes:
         try:
             return real_read_fd(fd, name, limit)
-        except (pointer.fdwalk.NotRegular, pointer.fdwalk.TooLarge):
+        except (fdwalk.NotRegular, fdwalk.TooLarge):
             refused_fds.add(fd)
             raise
 
@@ -433,7 +433,7 @@ def test_pointer_keeps_the_refusal_when_closing_the_refused_file_fails(
             refused_fds.discard(fd)
             raise OSError(errno.EIO, "Input/output error")
 
-    monkeypatch.setattr(pointer.fdwalk, "read_fd", read_fd)
+    monkeypatch.setattr(fdwalk, "read_fd", read_fd)  # the module pointer reads it from
     monkeypatch.setattr(os, "close", close)
     changed, refused = pointer.write(tmp_path)
     monkeypatch.undo()
