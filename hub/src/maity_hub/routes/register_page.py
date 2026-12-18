@@ -27,6 +27,7 @@ from maity_hub import (
     clock,
     landing,
     link_frame,
+    models,
     registration,
     registration_accounts,
     registration_mail,
@@ -58,7 +59,9 @@ AGAIN_PATH = "/register"
 AGAIN_FOR = 600  # seconds: long enough to follow the link, gone soon after
 # The handle's syntax (`models.HANDLE_PATTERN`) as an HTML `pattern`: the page has no script
 # (§16.7.5), so the browser's own check and the door's stylesheet show the rule while it is typed.
-HANDLE_PATTERN = "[a-z0-9][a-z0-9\\-]{1,30}"
+# The browser anchors a `pattern` itself and compiles it with the `v` flag, where a bare `-` in a
+# class is a syntax error that drops the check: hence no `^…$`, and `\-`.
+HANDLE_PATTERN = models.HANDLE_PATTERN.removeprefix("^").removesuffix("$").replace("-]", "\\-]")
 
 
 def _frame_read(request: Request) -> FrameInputs:

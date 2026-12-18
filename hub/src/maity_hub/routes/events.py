@@ -43,7 +43,13 @@ from maity_hub import (
     wakeups,
 )
 from maity_hub import tables as t
-from maity_hub.access import Membership, member_row, membership, reads_from_outside
+from maity_hub.access import (
+    Membership,
+    member_row,
+    membership,
+    membership_or_none,
+    reads_from_outside,
+)
 from maity_hub.auth.caller import Caller, still_holds
 from maity_hub.config import Settings
 from maity_hub.deps import AnyCaller, EventsCaller, engine_of, settings_of, wait_of
@@ -114,10 +120,7 @@ def _load_for_caller(conn: Connection, seq: str, request: Request) -> dict[str, 
     membership in the event's project is the reader (§8.5)."""
     row = conn.execute(select(t.event).where(t.event.c.seq == int(seq))).one()
     slug = namespace.name_of(conn, row.project_id)
-    try:
-        reader = membership(conn, request.state.caller, slug) if slug else None
-    except ApiError:
-        reader = None
+    reader = membership_or_none(conn, request.state.caller, slug) if slug else None
     views = event_views(conn, [row], reader)
     if not views:
         raise not_found()
