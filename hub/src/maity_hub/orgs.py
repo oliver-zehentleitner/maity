@@ -12,7 +12,9 @@ owner's organisations) before an organisation's.
 
 from __future__ import annotations
 
-from typing import Any
+from collections.abc import Callable
+from dataclasses import replace
+from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import Connection, delete, func, insert, or_, select, update
 
@@ -22,6 +24,9 @@ from maity_hub.errors import ApiError, invalid, not_found
 from maity_hub.ids import new_id
 from maity_hub.plain_text import display_name_ok
 from maity_hub.views import ts
+
+if TYPE_CHECKING:
+    from maity_hub.access import Membership
 
 ROLES = ("owner", "admin", "member")
 PUBLIC_PAGE = ("off", "on")
@@ -66,6 +71,42 @@ def lock(conn: Connection, org_id: str) -> Any:
     return conn.execute(
         select(t.org).where(t.org.c.id == org_id, t.org.c.deleted_at.is_(None)).with_for_update()
     ).first()
+
+
+def lock_for(
+    conn: Connection,
+    mine: Membership,
+    *,
+    also: str | None = None,
+    orgs_first: bool = True,
+    relock: Callable[[Connection, str], Any] | None = None,
+) -> Membership:
+    """`mine` with its project as read under the project's lock, the organisations' rows locked
+    before it (§6.26): the organisation that owned the project when `mine` was read and `also`
+    (another organisation the call writes, as a transfer's receiver), each once, in the order
+    of their ids. A project that went to another owner between that read and its lock is
+    `project_moved` (409): the organisation that owns it now was not locked first, and the call
+    is to be made again.
+
+    `orgs_first=False` locks the project alone and asks nothing of its owner: a PATCH that
+    renames nothing does not read the namespace (only a rename locks the organisation).
+    `relock(conn, project_id)` takes the project's lock, `events.lock_project` unless the route
+    passes the one it imported, so that the route's own name stays the one a test replaces.
+    The membership row itself is not read again here: a route that needs it read again under
+    the locks does so after this (the forge token's removal, `routes.requests._locked`)."""
+    if relock is None:
+        # Where it is used, as `write_guard.still_carried` imports both: no cycle through them.
+        from maity_hub import events
+
+        relock = events.lock_project
+    found = mine.project.owner_org_id
+    if orgs_first:
+        for org_id in sorted(i for i in {found, also} if i is not None):
+            lock(conn, org_id)
+    locked = replace(mine, project=relock(conn, mine.project.id))
+    if orgs_first and locked.project.owner_org_id != found:
+        raise project_moved()
+    return locked
 
 
 def find(conn: Connection, human_id: str, handle: str) -> tuple[Any, str]:
