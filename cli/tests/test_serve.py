@@ -582,13 +582,23 @@ def test_an_unreadable_runner_file_ends_with_78(
 
 def test_a_second_service_on_the_same_state_directory_is_refused(tmp_path: Path) -> None:
     (tmp_path / "st").mkdir(mode=0o700)
-    first = serve.hold_lock(tmp_path / "st")
-    try:
+    with serve.one_service(tmp_path / "st"):
         with pytest.raises(serve.Fatal, match="already runs"):
-            serve.hold_lock(tmp_path / "st")
-    finally:
-        first.close()
-    serve.hold_lock(tmp_path / "st").close()
+            with serve.one_service(tmp_path / "st"):
+                pass
+    with serve.one_service(tmp_path / "st"):  # released on exit
+        pass
+
+
+def test_an_error_inside_the_service_lock_is_not_read_as_a_second_service(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "st").mkdir(mode=0o700)
+    with pytest.raises(serve.Fatal, match="from the body"):
+        with serve.one_service(tmp_path / "st"):
+            raise serve.Fatal("from the body")
+    with serve.one_service(tmp_path / "st"):  # and the lock is let go
+        pass
 
 
 @contextmanager
@@ -617,6 +627,46 @@ def test_serve_while_another_holds_the_lock_ends_with_78_and_says_why(
         in err_text
     )
     assert not any(s.path.startswith("/api/v1/runner/") for s in fake.signed())
+
+
+def test_a_refused_serve_probes_no_harness_and_builds_no_service(
+    tmp_path: Path,
+    home: Path,
+    fake: fakehub.FakeHub,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """The lock comes before the work: a second `serve` never probes, connects or builds."""
+    path = paired(tmp_path, fake)
+    built: list[str] = []
+    real_open, real_probe = serve.open_service, capabilities.probe
+
+    def open_service(*args: Any, **kwargs: Any) -> Any:
+        built.append("open_service")
+        return real_open(*args, **kwargs)
+
+    def probe(*args: Any, **kwargs: Any) -> Any:
+        built.append("probe")
+        return real_probe(*args, **kwargs)
+
+    monkeypatch.setattr(serve, "open_service", open_service)
+    monkeypatch.setattr(capabilities, "probe", probe)
+    capsys.readouterr()
+    with held_elsewhere(tmp_path / "st" / serve.LOCK_FILE):
+        assert runner_cli.main(["serve", "--config", str(path)]) == serve.EXIT_CONFIG
+    assert built == []
+    assert "cannot start: another `maity-runner serve` already runs on" in capsys.readouterr().err
+
+
+def test_an_unpaired_runner_still_hears_to_pair_before_any_lock(
+    tmp_path: Path, home: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """No state directory at all: the pairing check speaks, and no lock file is made."""
+    path = tmp_path / "runner.toml"
+    path.write_text(CONFIG.format(url="https://hub.example", state_dir=tmp_path / "st"))
+    assert runner_cli.main(["serve", "--config", str(path)]) == serve.EXIT_CONFIG
+    assert "run `maity-runner pair` first" in capsys.readouterr().err
+    assert not (tmp_path / "st" / serve.LOCK_FILE).exists()
 
 
 def test_status_cleans_what_the_hub_wrote_and_ignores_a_reused_pid(

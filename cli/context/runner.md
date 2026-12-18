@@ -293,7 +293,7 @@ history and the process list.
 **Type:** decision
 **Status:** active
 **Evidence:** confirmed
-**Source:** runner design v2 §5.2, §8 and §10.1; implementation of runner slice R2, 2026-10-22 (which answers count as fatal, the superseded stream, `KillMode`); card tsk-vyp87d3hnbem (the lead's security review of 2026-11-13: a full disk must not stop the runner service for good), 2026-11-14
+**Source:** runner design v2 §5.2, §8 and §10.1; implementation of runner slice R2, 2026-10-22 (which answers count as fatal, the superseded stream, `KillMode`); card tsk-vyp87d3hnbem (the lead's security review of 2026-11-13: a full disk must not stop the runner service for good), 2026-11-14; card tsk-zn4bnfwgpst3 (the lock before the probes, on the plan the lead approved), 2026-12-18
 **Revisit when:** the hub gains a reason to answer a runner 4xx that a later retry could clear, or the runner runs more than one service per credential by design, or the service gets a way to tell a state directory that is gone from one that is full
 
 `maity-runner serve` backs off and says `hello` again only on no answer,
@@ -311,7 +311,11 @@ directory refuses the second service at its start, so the running one
 keeps the stream. A state directory the service cannot write ends it with
 78 too, so a unit pointed at the wrong path does not restart every ten
 seconds; that is decided at the start (the lock file in the state
-directory). Once serving, a status that cannot be written (a full disk)
+directory). The lock is taken after the pairing checks and before any
+harness probe, ssh connection, supervisor or keeper: a refused second
+service, or one a unit restarts while `stop-all` holds the lock, does none
+of that work, and an unpaired runner without a state directory still hears
+to pair rather than of a lock file it could not make. Once serving, a status that cannot be written (a full disk)
 backs off and says `hello` again like a hub outage: an exit with 78 there
 would leave the agents running unsupervised until someone started the
 service by hand, and the disk may have room again a minute later. The agents run in a tmux server

@@ -99,11 +99,8 @@ def test_a_held_placement_starts_after_approve(tmp_path: Path) -> None:
 
 def test_stop_all_is_refused_while_the_service_runs(tmp_path: Path) -> None:
     path = setup(tmp_path)
-    lock = serve.hold_lock(tmp_path / "st")
-    try:
+    with serve.one_service(tmp_path / "st"):
         assert runner_cli.main(["stop-all", "--config", str(path)]) == session_module.EXIT_USAGE
-    finally:
-        lock.close()
 
 
 @contextmanager
@@ -143,6 +140,32 @@ def test_stop_all_and_gc_yes_say_why_while_the_service_runs(
             "or run gc without --yes to list them\n"
         )
     assert reached == []  # no target was reached before the refusal
+
+
+def test_a_serve_started_under_stop_all_is_refused_before_it_builds_anything(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """stop-all holds the service's lock to its end: a `serve` started meanwhile (a unit's
+    restart) ends with 78 before it probes a harness or builds the service."""
+    path = setup(tmp_path)
+    built: list[str] = []
+    answered: list[int] = []
+
+    def open_service(*args: Any, **kwargs: Any) -> Any:
+        built.append("open_service")
+
+    # Paired as far as serve's own checks go: what is under test is what comes after them.
+    monkeypatch.setattr(serve, "paired_key", lambda cfg, runner_state: None)
+    monkeypatch.setattr(serve, "open_service", open_service)
+
+    def stop_all(cfg: config.Config, args: Any) -> int:
+        answered.append(runner_cli.main(["serve", "--config", str(path)]))
+        return 0
+
+    monkeypatch.setattr(operate, "_stop_all", stop_all)
+    assert runner_cli.main(["stop-all", "--config", str(path)]) == 0
+    assert answered == [serve.EXIT_CONFIG] and built == []
+    assert "cannot start: another `maity-runner serve` already runs on" in capsys.readouterr().err
 
 
 def test_stop_all_ends_every_agent_session(
@@ -407,11 +430,8 @@ def test_gc_yes_is_refused_while_the_service_runs(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     path, place = revoked_clone(tmp_path, monkeypatch)
-    lock = serve.hold_lock(tmp_path / "st")
-    try:
+    with serve.one_service(tmp_path / "st"):
         code = runner_cli.main(["gc", "--revoked", "--yes", "--config", str(path)])
-    finally:
-        lock.close()
     assert code == session_module.EXIT_USAGE and place.path.exists()
 
 

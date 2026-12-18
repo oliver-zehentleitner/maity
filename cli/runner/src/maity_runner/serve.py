@@ -23,7 +23,7 @@ import sys
 import threading
 import time
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -32,7 +32,7 @@ from maity import clonecheck, hub, sign, state, textsafe
 from maity.redact import safe_url
 from maity.stamp import stamp as utc_stamp
 
-from . import capabilities, config, keeper, supervisor, targets
+from . import capabilities, config, filelock, keeper, supervisor, targets
 
 EXIT_CONFIG = 78  # EX_CONFIG; RestartPreventExitStatus in the unit
 POLL_WAIT = 55
@@ -237,7 +237,7 @@ class Service:
             except Fatal as exc:
                 return self._fatal(str(exc))
             except OSError as exc:  # local files, never the network (that is HubError)
-                # The state directory worked at the start (hold_lock): a full disk or a
+                # The state directory worked at the start (one_service): a full disk or a
                 # passing error, which a later try can get past. Ending with EXIT_CONFIG would
                 # leave the agents unsupervised until someone starts the service by hand.
                 attempt += 1
@@ -331,19 +331,19 @@ def stop_on_signals() -> Iterator[None]:
             signal.signal(signum, old)
 
 
-def hold_lock(state_dir: Path) -> Any:
-    """An exclusive lock on the state directory for as long as this service runs: a second
-    `serve` on the same host is refused at start, instead of taking the event stream from
-    the first and leaving both stopped on `superseded`."""
-    import fcntl
-
-    handle = os.fdopen(os.open(state_dir / LOCK_FILE, os.O_RDWR | os.O_CREAT, 0o600), "r+")
-    try:
-        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError:
-        handle.close()
-        raise Fatal(f"another `maity-runner serve` already runs on {state_dir}") from None
-    return handle
+@contextmanager
+def one_service(state_dir: Path) -> Iterator[None]:
+    """An exclusive lock on the state directory for the `with` (filelock.exclusive, never
+    waiting): a second `serve` on the same host is refused at start, before it probes a
+    harness or reaches a host, instead of taking the event stream from the first and leaving
+    both stopped on `superseded`. `stop-all` and `gc --yes` hold it too, so no service starts
+    under them. Fatal when another holds it."""
+    with ExitStack() as stack:  # only the taking is refused, never the body's errors
+        try:
+            stack.enter_context(filelock.exclusive(state_dir / LOCK_FILE, wait=False))
+        except filelock.Held:
+            raise Fatal(f"another `maity-runner serve` already runs on {state_dir}") from None
+        yield
 
 
 def connect_hosts(
@@ -365,8 +365,10 @@ def connect_hosts(
                     f"unavailable ({found.reason})")  # fmt: skip
 
 
-def open_service(cfg: config.Config, runner_state: dict[str, Any]) -> Service:
-    """The service for `cfg`; Fatal when the state directory cannot be used."""
+def paired_key(cfg: config.Config, runner_state: dict[str, Any]) -> sign.SigningKey:
+    """The runner's signing key, after the checks that need no harness, host or hub: paired
+    with this hub, a credential there, the state directory and the credential private. Fatal
+    otherwise. `serve` runs them before its lock, so an unpaired runner hears to pair first."""
     base = hub.hub_base(cfg.hub_url)
     paired = runner_state.get("hub")
     if paired and paired != base:
@@ -379,9 +381,16 @@ def open_service(cfg: config.Config, runner_state: dict[str, Any]) -> Service:
             raise Fatal(f"no runner credential in {cfg.state_dir}; run `maity-runner pair` first")
         state.check_private(cfg.state_dir, REVOKE)
         state.check_private(state.credential_path(cfg.state_dir), REVOKE)
-        key = sign.signing_key(state.read_credential(cfg.state_dir))
+        return sign.signing_key(state.read_credential(cfg.state_dir))
     except (state.StateError, sign.CredentialFormatError) as exc:
         raise Fatal(str(exc)) from None
+
+
+def open_service(cfg: config.Config, runner_state: dict[str, Any]) -> Service:
+    """The service for `cfg`: every harness probed or every ssh host reached, the
+    supervisor and the keeper built. Fatal when the state directory cannot be used."""
+    key = paired_key(cfg, runner_state)
+    base = hub.hub_base(cfg.hub_url)
     probes: dict[str, capabilities.Probe] = {}
     found_targets = None
     if cfg.backend == "ssh":
@@ -441,13 +450,25 @@ def serve(config_path: Path) -> int:
         for problem in missing:
             log(problem)
         return EXIT_CONFIG
+    # Held from before the first probe to the end: a second `serve`, or one started under
+    # `stop-all`, is refused before it probes a harness, reaches a host or builds a thread.
+    lock = ExitStack()
     try:
         runner_state = state.load_state(cfg.state_dir, name=RUNNER_FILE)
+        paired_key(cfg, runner_state)  # an unpaired runner hears to pair, not of a lock file
+        lock.enter_context(one_service(cfg.state_dir))
         service = open_service(cfg, runner_state)
-        lock = hold_lock(cfg.state_dir)
     except (Fatal, state.StateError, hub.HubError, OSError) as exc:
+        lock.close()
         log(f"cannot start: {exc}")
         return EXIT_CONFIG
+    with lock:
+        return _serve(service, config_path)
+
+
+def _serve(service: Service, config_path: Path) -> int:
+    """The started service until a fatal answer or a signal; the caller holds the lock."""
+    cfg = service.cfg
     log(f"serving {safe_url(cfg.hub_url)} from {config_path}")
     stopping = threading.Event()
     if service.supervisor is not None:
@@ -471,4 +492,3 @@ def serve(config_path: Path) -> int:
             return 0
         finally:
             stopping.set()
-            lock.close()

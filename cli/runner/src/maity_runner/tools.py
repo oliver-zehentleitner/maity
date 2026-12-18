@@ -18,12 +18,13 @@ import json
 import os
 import re
 import shutil
-import sys
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Protocol
+
+from . import filelock
 
 STATES = ("current", "rolled_back", "missing", "installing", "updating", "login_needed", "failed")
 REASONS = ("installer_failed", "version_failed", "network", "no_space")
@@ -141,24 +142,15 @@ def save(tools_dir: Path, tool_id: str, state: ToolState) -> None:
 def locked(tools_dir: Path, tool_id: str, *, wait: bool = True) -> Iterator[None]:
     """The tool's lock across processes: `serve`'s install or update and a `rollback` from
     the command line never write `state.json` or remove a version at the same time. Without
-    `wait`, Busy when another process holds it. The runner does not run on Windows
-    (context/credentials.md), where nothing is locked."""
-    if sys.platform == "win32":
-        yield
-        return
-    import fcntl
-
+    `wait`, Busy when another process holds it (filelock.exclusive)."""
     folder = root(tools_dir, tool_id)
     folder.mkdir(parents=True, exist_ok=True, mode=0o700)
-    fd = os.open(folder / LOCK_FILE, os.O_RDWR | os.O_CREAT, 0o600)
-    try:
+    with ExitStack() as stack:  # only the taking is refused as Busy, never the body's errors
         try:
-            fcntl.flock(fd, fcntl.LOCK_EX | (0 if wait else fcntl.LOCK_NB))
-        except BlockingIOError:
+            stack.enter_context(filelock.exclusive(folder / LOCK_FILE, wait=wait))
+        except filelock.Held:
             raise Busy(f"{tool_id}: an install or update is running") from None
         yield
-    finally:
-        os.close(fd)  # closing it releases the lock
 
 
 def version_dir(tools_dir: Path, tool_id: str, version: str) -> Path:
