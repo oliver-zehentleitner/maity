@@ -35,8 +35,10 @@ human row `FOR UPDATE`, the order `write_guard` and the account deletion keep. I
 and inserts one row per field. `PATCH /admin/settings/limits` answers a value outside its
 range with the reason `out_of_range`, as the per-project and per-account routes do. The
 dashboard reads only `out_of_range`: the reason is a live answer between a hub and the
-dashboard it ships with, not stored data; a dashboard in front of a hub from before 0.1.0a10
-needs a hand-set web directory, and then shows the raw reason. An account override of `max_agents_per_human`
+dashboard it ships with, not stored data. A hub from before 0.1.0a10 sits behind a newer
+dashboard only briefly: during a rolling update of several replicas, in a tab left open
+across a rollback, or behind a hand-set web directory; the field then shows the raw reason.
+An account override of `max_agents_per_human`
 gates only what §16.5 gates, so the exchange of an issued placement code is never counted
 against it (`create_profile` with `placement` skips the gate): the runner that exchanges it
 may be someone else's, and a refusal there would tell the runner's owner the creator's
