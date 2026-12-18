@@ -113,7 +113,13 @@ window.Maity = window.Maity || {};
         mine.known = true;
         mine.answer = r;
         return r;
-      }, (err) => { if (rolesReads.get(ctx) === mine) rolesReads.delete(ctx); throw err; });
+      }, (err) => {
+        // Still the view's read when it failed, or dropped by forgetRoles before: projectRoles
+        // tells no one of a dropped read's failure.
+        mine.current = rolesReads.get(ctx) === mine;
+        if (mine.current) rolesReads.delete(ctx);
+        throw err;
+      });
       rolesReads.set(ctx, read);
     }
     return read;
@@ -127,6 +133,7 @@ window.Maity = window.Maity || {};
   // a picker drawn before; a choice made meanwhile stays (fillRoles' `wanted`). Where the read
   // fails, the pickers drawn meanwhile keep the built-in roles, and `failed(err)` is called, for
   // a view that keeps its pickers and so draws them again. Each answer is a list of its own.
+  // A read that forgetRoles dropped before it answered calls neither: its list is the old one.
   // A project role that kept a built-in role's name (keptCustom) is no choice of its own: the
   // name means the built-in role (§2.3 "Marketing"), so the pickers offer that one.
   const ownOf = (r) => ((r && r.custom) || []).filter((x) => x && x.name && x.base && !Object.hasOwn(ROLE_WORDS, x.name));
@@ -135,9 +142,10 @@ window.Maity = window.Maity || {};
     const read = rolesHeld(ctx);
     if (read.known) return ownOf(rolesCopy(read.answer));
     read.promise.then((r) => {
+      if (rolesReads.get(ctx) !== read) return;
       const list = ownOf(rolesCopy(r));
       if (arrived && list.length) arrived(list);
-    }, (err) => { if (failed) failed(err); });
+    }, (err) => { if (read.current && failed) failed(err); });
     return [];
   }
 

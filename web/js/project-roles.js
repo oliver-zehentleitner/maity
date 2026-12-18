@@ -56,12 +56,20 @@ window.Maity = window.Maity || {};
     append(section, body, status.el);
     // The view's one read of the roles (M.trust.rolesRead), shared with the roles offered to
     // outsiders' agents on this tab. Reload drops it first: the list changed since it was read.
+    // Only the latest load draws or says its error: Reload clicked twice starts two reads, and
+    // the older one answering last would otherwise put its list over the newer one (#2768).
+    let seq = 0;
     const load = () => {
+      const mine = ++seq;
       status.busy(M.t("roles.loading"));
       M.trust.rolesRead(ctx).then((answer) => {
+        if (mine !== seq) return;
         status.done();
         draw(ctx, body, answer || {}, saved, reload);
-      }).catch((err) => status.fail(M.t("roles.load_failed"), err));
+      }).catch((err) => {
+        if (mine !== seq) return;
+        status.fail(M.t("roles.load_failed"), err);
+      });
     };
     const reload = () => { M.trust.forgetRoles(ctx); load(); };
     load();

@@ -7506,6 +7506,44 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     await roPut("/projects/maintainer/maity/roles", { custom: [], base_version: 0 }).then(() => null, (e) => e.code + " " + JSON.stringify(e.details))];
   expect(JSON.stringify(roVersionRefused) === JSON.stringify([{ base_version: "required" }, "conflict " + JSON.stringify({ current_version: roNow.version, base_version: 0 })]),
     "roles: the fixture refuses a save without a version and one on a stale version, as the hub does " + JSON.stringify(roVersionRefused));
+  // Reload clicked twice starts two reads; when the older answers last, only the newer is shown
+  // (the review on #2768): its list stays, and an older read that fails last says nothing over it.
+  const roRolesPath = "/projects/maintainer/maity/roles";
+  const roTwoReloads = async (custom) => {
+    // Someone else saves, then this page's save on the old version is refused: Reload shows.
+    await roPutNow(custom);
+    roSection().querySelector("button.project-roles-add").click(); await tick();
+    const at = roSection().querySelectorAll("input.project-role-name").length - 1;
+    byId("project-role-name-" + at).value = "legal"; byId("project-role-name-" + at).dispatch("input");
+    await roSubmit();
+    const held = [];
+    win.Maity.api.get = (p, ...rest) => {
+      if (p !== roRolesPath) return roReloadGet(p, ...rest);
+      return new Promise((resolve, reject) => { held.push({ resolve, reject }); });
+    };
+    const button = roSection().querySelector("button.project-roles-reload");
+    if (button) { button.click(); await tick(); button.click(); await tick(); }
+    win.Maity.api.get = roReloadGet;
+    return held;
+  };
+  const roOlder = { builtin: [], custom: [{ name: "older", base: "coder", description: "" }], version: 0 };
+  const roNames = () => roSection().querySelectorAll("input.project-role-name").map((x) => x.value);
+  const roHeldA = await roTwoReloads([{ name: "triage", base: "coder", description: "" }, { name: "newer", base: "writer", description: "" }]);
+  if (roHeldA.length === 2) {
+    roHeldA[1].resolve(await roReloadGet(roRolesPath)); for (let k = 0; k < 8; k++) await tick();
+    roHeldA[0].resolve(JSON.parse(JSON.stringify(roOlder))); for (let k = 0; k < 8; k++) await tick();
+  }
+  expect(roHeldA.length === 2 && JSON.stringify(roNames()) === JSON.stringify(["triage", "newer"]) && !text(roSection()).includes("someone else"),
+    "roles: Reload twice, the older answer last: the newer list stays " + JSON.stringify([roHeldA.length, roNames()]));
+  const roHeldB = await roTwoReloads([{ name: "triage", base: "coder", description: "" }]);
+  if (roHeldB.length === 2) {
+    roHeldB[1].resolve(await roReloadGet(roRolesPath)); for (let k = 0; k < 8; k++) await tick();
+    roHeldB[0].reject(new win.Maity.api.ApiError("roles down", 503, roRolesPath, "unavailable")); for (let k = 0; k < 8; k++) await tick();
+  }
+  expect(roHeldB.length === 2 && JSON.stringify(roNames()) === JSON.stringify(["triage"])
+    && !roSection().querySelector(".send-status.failed") && !text(roSection()).includes("Could not read the roles"),
+    "roles: Reload twice, the older read failing last: no error is said over the newer list "
+      + JSON.stringify([roHeldB.length, roNames(), text(roSection().querySelector(".send-status.failed") || roSection())]));
   await roPutNow([]);
   win.Maity.api.put = roPut;
   await go("#/maintainer/maity/inbox");
@@ -7901,6 +7939,20 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     await trRead(trView);
     expect(trSame(trForgotten) && trAsked.length === 1,
       "trust: forgetRoles makes the view read the roles again, once " + JSON.stringify(trAsked));
+    // A read forgetRoles dropped before it answered tells projectRoles' callers nothing: its list
+    // is the old one, and so is its failure (the review on #2768).
+    const trCleared = trCtx();
+    const trClearedFailing = trCtx();
+    const trCalled = [];
+    trAsked.length = 0; trFail = 0;
+    win.Maity.trust.projectRoles(trCleared, (list) => trCalled.push(["arrived", list]), (err) => trCalled.push(["failed", err && err.message]));
+    trForget(trCleared);
+    trFail = 1;
+    win.Maity.trust.projectRoles(trClearedFailing, (list) => trCalled.push(["arrived", list]), (err) => trCalled.push(["failed", err && err.message]));
+    trForget(trClearedFailing);
+    for (let k = 0; k < 4; k++) await tick();
+    expect(trAsked.length === 2 && !trCalled.length,
+      "trust: a projectRoles read that forgetRoles dropped before it answered calls neither arrived nor failed " + JSON.stringify([trAsked.length, trCalled]));
     win.Maity.api.get = trGet;
   }
   // Approvals for outsiders' work (§6.1 own_approvals and own_agents, §2.3 "Own approvals").

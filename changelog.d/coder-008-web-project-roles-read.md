@@ -6,4 +6,5 @@
   them once for **Needs** in the new card form and every card opened in it,
   where each card read them again. A failed read is still said where it was,
   and **Try again** reads again. After a save, and on **Reload** when someone
-  else changed the roles, the list is read again.
+  else changed the roles, the list is read again; clicking **Reload** twice
+  shows the newest list, not an older answer that arrived late.
