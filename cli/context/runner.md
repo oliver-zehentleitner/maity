@@ -7604,9 +7604,10 @@ link (the clone's root in inclone, pointer and `opened_clone`), since
 "no such file", an error); the refusal wording, from the failure's kind
 (`StepError`); what to do where the check is False; and inclone's `.git`
 device and inode check at each step, a hook. `read_regular` always opens
-without blocking: before, a FIFO at a read name blocked the open where a
-caller had left `O_NONBLOCK` out (the ref copy), and refusing a
-non-regular file on its descriptor needs the open to return first.
+with `O_NONBLOCK`: its type check runs on the open descriptor, so every
+kind of file has to open at once for a non-regular one to be refused
+there; the ref copy opened without it before, and now refuses a
+non-regular file at that point instead of reading it.
 
 **Reason:** six copies of the same walk drifted apart in small ways (one
 took `EMLINK` as a link, one looked at the name after a failure, one read
