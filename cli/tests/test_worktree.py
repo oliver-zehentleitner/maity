@@ -347,6 +347,40 @@ def test_prune_orphans_leaves_a_registration_whose_child_is_not_a_plain_dir(
         assert (clone.parent / "victim" / "keep.txt").exists()  # the link was never followed
 
 
+def test_where_no_descriptor_walk_runs_the_prune_touches_nothing(
+    clone: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`supported()` False (Windows): the prune answers `unsupported` and removes nothing, and
+    the read-only count is None, so no restart hint is given."""
+    orphan = clone / ".claude" / "worktrees" / "orphan"
+    orphan.mkdir(parents=True)
+    admin = clone / ".git" / "worktrees" / "agent-x"
+    admin.mkdir(parents=True)
+    (admin / "gitdir").write_text(f"{clone / '.claude' / 'worktrees' / 'agent-x' / '.git'}\n")
+    monkeypatch.setattr(worktree, "supported", lambda: False)
+    nothing: dict[str, object] = {"result": "unsupported", "removed": [], "left": []}
+    assert worktree.prune_orphans(str(clone)) == nothing
+    assert worktree.registrations(str(clone)) is None
+    assert not worktree.clears_a_leftover(str(clone))
+    assert orphan.is_dir() and admin.is_dir()
+
+
+def test_a_clone_reached_through_a_link_is_pruned_as_it_stands(clone: Path) -> None:
+    """The clone's root is the runner's own path, opened as it stands, a link included; every
+    level below it is opened without following one."""
+    linked = clone.parent / "linked-clone"
+    linked.symlink_to(clone, target_is_directory=True)
+    orphan = clone / ".claude" / "worktrees" / "orphan"
+    orphan.mkdir(parents=True)
+    admin = clone / ".git" / "worktrees" / "agent-x"
+    admin.mkdir(parents=True)
+    (admin / "gitdir").write_text(f"{linked / '.claude' / 'worktrees' / 'agent-x' / '.git'}\n")
+    assert worktree.registrations(str(linked)) == (1, 0)
+    removed, left = _lists(worktree.prune_orphans(str(linked)))
+    assert sorted(removed) == [".claude/worktrees/orphan", ".git/worktrees/agent-x"]
+    assert left == [] and not orphan.exists() and not admin.exists()
+
+
 # --- the refusal hint: a restart clears a `.claude/worktrees/` leftover, named only for one ----
 
 

@@ -530,3 +530,69 @@ def test_a_staging_name_taken_by_another_file_is_left_alone(
         assert code == session_module.EXIT_ERROR and not target.exists()
     assert taken.names, "the download ran while maity's staging file had a name"
     others_stay(placed, taken.names, capsys.readouterr().err)
+
+
+# --- the walk's own wording, without a checked clone -----------------------------------------
+
+
+@posix
+@walks
+def test_each_way_a_step_fails_is_named(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A step that is missing, a file in place of a directory, or a link: each refusal says
+    which, with the path as given; a plain file on a plain way is read."""
+    root = tmp_path / "clone"
+    (root / "d").mkdir(parents=True)
+    (root / "d" / "f.txt").write_bytes(b"hello")
+    (root / "afile").write_text("x")
+    (root / "out").symlink_to(tmp_path, target_is_directory=True)
+    monkeypatch.chdir(root)
+    assert inclone.read(root, "d/f.txt", "--body-file", 100) == b"hello"
+    for given, said in (
+        ("nodir/f.txt", "no such file"),
+        ("none.txt", "no such file"),
+        ("afile/f.txt", "afile is not a directory"),
+        ("out/f.txt", "a link; name the file itself (out is one)"),
+    ):
+        with pytest.raises(inclone.Refused) as refused:
+            inclone.read(root, given, "--body-file", 100)
+        assert str(refused.value) == f"--body-file {given}: {said}"
+
+
+@posix
+@walks
+def test_without_a_checked_clone_a_root_that_is_a_link_is_refused(tmp_path: Path) -> None:
+    """The clone's root is the agent's to change: without `opened_clone`'s descriptors it is
+    opened here without following a link."""
+    real = tmp_path / "real"
+    real.mkdir()
+    (real / "f.txt").write_bytes(b"x")
+    root = tmp_path / "clone"
+    root.symlink_to(real, target_is_directory=True)
+    given = str(root / "f.txt")
+    with pytest.raises(inclone.Refused) as refused:
+        inclone.read(root, given, "--body-file", 100)
+    assert str(refused.value) == (
+        f"--body-file {given}: {root} is a link; maity takes no path through it"
+    )
+
+
+@posix
+@walks
+def test_only_a_missing_last_directory_named_make_is_made_0700(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "clone"
+    root.mkdir()
+    monkeypatch.chdir(root)
+    old = os.umask(0)
+    try:
+        inclone.create(root, "drop/x.txt", "-o", write_x, make="drop")
+        with pytest.raises(inclone.Refused, match="no such file"):  # not on the way
+            inclone.create(root, "a/drop/x.txt", "-o", write_x, make="drop")
+        with pytest.raises(inclone.Refused, match="no such file"):  # not another name
+            inclone.create(root, "other/x.txt", "-o", write_x, make="drop")
+    finally:
+        os.umask(old)
+    assert stat.S_IMODE((root / "drop").stat().st_mode) == 0o700
+    assert (root / "drop" / "x.txt").read_bytes() == b"x"
+    assert not (root / "a").exists() and not (root / "other").exists()

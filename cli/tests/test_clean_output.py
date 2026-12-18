@@ -359,6 +359,63 @@ def test_pointer_refuses_a_fifo_without_waiting(tmp_path: Path) -> None:
     assert changed == [] and refused == [f"{tmp_path / 'AGENTS.md'} is not a regular file"]
 
 
+@posix
+def test_pointer_writes_the_block_as_it_did(tmp_path: Path) -> None:
+    """The files as `join --pointer` leaves them: the block after a blank line, line ends read
+    as text (a CRLF file comes back with LF), a block already there refreshed in place, a
+    CLAUDE.md that imports AGENTS.md left alone, and a second run that changes nothing."""
+    agents, claude = tmp_path / "AGENTS.md", tmp_path / "CLAUDE.md"
+    agents.write_bytes(b"# Rules\r\nline\r\n")
+    claude.write_text("# own\n")
+    assert pointer.write(tmp_path) == ([agents, claude], [])
+    assert agents.read_bytes() == b"# Rules\nline\n\n" + pointer.BLOCK.encode()
+    assert claude.read_text() == "# own\n\n" + pointer.BLOCK
+    assert pointer.write(tmp_path) == ([], [])
+    agents.write_text(f"head\n{pointer.BEGIN}\nold\n{pointer.END}\n\ntail\n")
+    claude.write_text("@AGENTS.md\n")
+    assert pointer.write(tmp_path) == ([agents], [])
+    assert agents.read_text() == "head\n" + pointer.BLOCK + "tail\n"
+    assert claude.read_text() == "@AGENTS.md\n"
+    agents.unlink()
+    claude.unlink()
+    assert pointer.write(tmp_path) == ([agents], [])  # a missing AGENTS.md is made
+    assert agents.read_text() == pointer.BLOCK
+
+
+@posix
+@pytest.mark.skipif(not pointer._DIR_FD, reason="opens relative to a directory only on POSIX")
+def test_pointer_refuses_a_repository_root_that_is_a_link(tmp_path: Path) -> None:
+    real = tmp_path / "real"
+    real.mkdir()
+    (real / "AGENTS.md").write_text("rules\n")
+    root = tmp_path / "repo"
+    root.symlink_to(real, target_is_directory=True)
+    changed, refused = pointer.write(root)
+    assert changed == [] and len(refused) == 1
+    assert refused[0].startswith(f"{root} cannot be opened as a directory (")
+    assert (real / "AGENTS.md").read_text() == "rules\n"
+
+
+@posix
+def test_pointer_without_dir_fd_writes_by_path_and_still_refuses_a_link(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Where `open` takes no directory descriptor (Windows), the files are opened by path
+    after the check: the block is written the same way, and a link is still refused."""
+    monkeypatch.setattr(pointer, "_DIR_FD", False)
+    root = tmp_path / "repo"
+    root.mkdir()
+    (root / "AGENTS.md").write_text("rules\n")
+    outside = tmp_path / "outside.txt"
+    outside.write_text("keep me\n")
+    (root / "CLAUDE.md").symlink_to(outside)
+    changed, refused = pointer.write(root)
+    assert changed == [root / "AGENTS.md"]
+    assert (root / "AGENTS.md").read_text() == "rules\n\n" + pointer.BLOCK
+    assert len(refused) == 1 and "symbolic link" in refused[0]
+    assert outside.read_text() == "keep me\n"
+
+
 # --- status lines: the release summary, `_done` and `_err` -------------------------------------
 
 EVIL_RELEASE: dict[str, Any] = {
