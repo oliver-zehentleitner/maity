@@ -1944,3 +1944,35 @@ every choice changes what a reader sees somewhere.
 **Rejected alternative:** `M.fmt.bytes` with IEC units everywhere: "1.5 KB"
 would read "1.5 KiB", with catalog changes in ten languages, for no gain in
 the code beyond three short functions.
+
+## Every time-zone field takes its datalist from M.dom.zoneList; each field keeps its own options and their order
+
+**Id:** 00ebe74a-b984-4ba4-af7d-f8651eb14c05
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the clean-up audit's finding #58 (card tsk-eed6xxgbssxn, part 3 of 3); the lead's go for it, with the shared list keeping each field's options and order, 2026-12-14
+**Revisit when:** a third field asks for a time zone, or the two lists are meant to be the same
+
+The account's time zone (Settings) and a jour fixe series' time zone each built a datalist of the
+browser's zones by hand. `M.dom.zoneList(id, first)` is that list once: the browser's zones in the
+browser's order, and with `first` that zone at the head and left out of the rest. The account's field
+passes the browser's own zone and so still offers it first, exactly once, with a zone the browser
+lacks put in front; the series' field passes none and still offers the browser's order. A browser
+that has no list, or that refuses to give it, offers none: the account's field still offers its
+first zone. The one difference is the series' field in a browser whose list call throws, where it
+used to stop drawing the form and now draws it without options; the call is not known to throw.
+The lists are not made equal: the two fields differ in who is asked and the account's list puts the
+person's own zone first because that is the zone most people want.
+
+Settings is the tab that holds the zone, so the table of the account's tabs (`web/context/account.md`) and
+the route list (`web/README.md`) say it there now.
+
+**Reason:** two copies of a list that is read from the browser drift in the guard around it (one
+caught a throwing call, one did not). One helper has one guard.
+
+**Rejected alternatives:**
+- One list for both fields, the browser's zone first: that changes what the series' field offers.
+- The helper in `i18n.js` next to `browserZone`: that file draws no DOM and loads before the helpers
+  that do.
+- The helper drawing the whole field (input, buttons, hint): the two fields differ in all of those.

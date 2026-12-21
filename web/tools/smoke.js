@@ -15186,11 +15186,13 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   ctx.Blob = Blob;
   URL.createObjectURL = (blob) => { hpMade.push(blob); return "blob:hp-" + hpMade.length; };
   URL.revokeObjectURL = (url) => { hpRevoked.push(url); };
-  let hpClicks = 0;
+  // Per link, so one link clicked twice and the other not at all is no pass.
+  const hpClicks = [];
   body.appendChild = function (node) {
-    hpAppended.push(node);
+    const at = hpAppended.push(node) - 1;
+    hpClicks[at] = 0;
     const hpClick = node.click;
-    node.click = function () { if (this.parentNode) hpClicks++; return hpClick.call(this); };
+    node.click = function () { if (this.parentNode) hpClicks[at]++; return hpClick.call(this); };
     return hpAppend.call(this, node);
   };
   hpDom.saveFile("hp.json", "{\"a\":1}");
@@ -15199,10 +15201,30 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   expect(hpMade.length === 2 && hpMade[0].type === "application/json" && hpMade[1].type === "text/plain" && (await hpMade[0].text()) === "{\"a\":1}" && (await hpMade[1].text()) === "words",
     "save file: the text is a Blob of the given type, application/json when none is given");
   expect(hpAppended.length === 2 && hpAppended[0].getAttribute("download") === "hp.json" && hpAppended[0].getAttribute("href") === "blob:hp-1" && hpAppended[1].getAttribute("download") === "hp.txt"
-    && hpClicks === 2 && hpAppended.every((a) => !a.parentNode), "save file: a link with the name and the blob address is clicked while it is in the page, then taken out again " + hpClicks);
+    && hpClicks.length === 2 && hpClicks[0] === 1 && hpClicks[1] === 1 && hpAppended.every((a) => !a.parentNode),
+    "save file: a link with the name and the blob address is clicked once while it is in the page, then taken out again " + JSON.stringify(hpClicks));
   await new Promise((r) => setTimeout(r, 1100));
   expect(JSON.stringify(hpRevoked) === JSON.stringify(["blob:hp-1", "blob:hp-2"]), "save file: each blob address is let go a second later " + JSON.stringify(hpRevoked));
   URL.createObjectURL = hpUrl.create; URL.revokeObjectURL = hpUrl.revoke; delete ctx.Blob;
+  // The shared time-zone list (tsk-eed6xxgbssxn, PR C): the browser's zones in its order; with a first zone,
+  // that one at the head and not twice, a zone the browser lacks added in front; no list is an empty list.
+  const zlAll = Intl.supportedValuesOf("timeZone");
+  const zlValues = (list) => list.querySelectorAll("option").map((o) => o.getAttribute("value"));
+  const zlPlain = hpDom.zoneList("zl-plain"), zlTokyo = hpDom.zoneList("zl-tokyo", "Asia/Tokyo"), zlMars = hpDom.zoneList("zl-mars", "Mars/Olympus");
+  expect(zlPlain.tagName.toLowerCase() === "datalist" && zlPlain.getAttribute("id") === "zl-plain" && JSON.stringify(zlValues(zlPlain)) === JSON.stringify(zlAll) && zlAll.length > 100,
+    "time zone list: without a first zone, the browser's zones in the browser's order");
+  expect(zlValues(zlTokyo)[0] === "Asia/Tokyo" && zlValues(zlTokyo).filter((z) => z === "Asia/Tokyo").length === 1
+    && JSON.stringify(zlValues(zlTokyo).slice(1)) === JSON.stringify(zlAll.filter((z) => z !== "Asia/Tokyo"))
+    && JSON.stringify(zlValues(zlMars)) === JSON.stringify(["Mars/Olympus"].concat(zlAll)),
+    "time zone list: a first zone heads the list and is left out of the rest; one the browser lacks is put in front");
+  const zlIntl = vm.runInContext("Intl", ctx), zlSupported = zlIntl.supportedValuesOf;
+  zlIntl.supportedValuesOf = undefined;
+  const zlNone = [zlValues(hpDom.zoneList("zl-none")), zlValues(hpDom.zoneList("zl-none-first", "UTC"))];
+  zlIntl.supportedValuesOf = () => { throw new RangeError("no list"); };
+  const zlThrows = [zlValues(hpDom.zoneList("zl-throws")), zlValues(hpDom.zoneList("zl-throws-first", "UTC"))];
+  zlIntl.supportedValuesOf = zlSupported;
+  expect(JSON.stringify(zlNone) === "[[],[\"UTC\"]]" && JSON.stringify(zlThrows) === "[[],[\"UTC\"]]",
+    "time zone list: a browser with no list, or one that refuses to give it, offers none, and only the first zone where there is one " + JSON.stringify([zlNone, zlThrows]));
   const hpPost = win.Maity.api.post, hpPosts = [];
   let hpAnswer = { skipped: [{ id: "ntf-a", reason: "not_earlier" }] };
   win.Maity.api.post = (p, b) => (p === "/me/notifications/read" ? (hpPosts.push([p, b]), Promise.resolve(hpAnswer)) : hpPost(p, b));
@@ -15715,6 +15737,8 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     expect(JSON.stringify(jfZones) === JSON.stringify([jfBrowser, "Asia/Tokyo"]) && jfBrowser !== "Asia/Tokyo" && !jfForm(),
       "jour fixe: a new series proposes the account's time zone, the browser's while none is set " + JSON.stringify([jfZones, jfBrowser]));
     btn(main, "New series").click(); await tick();
+    expect(JSON.stringify(byId("jfs-zones").querySelectorAll("option").map((o) => o.getAttribute("value"))) === JSON.stringify(Intl.supportedValuesOf("timeZone")),
+      "jour fixe: the series' time zone offers the browser's zones in the browser's order, the account's list's browser-first rule not applied");
     expect(jfForm() && byId("jfs-circle").value === "all" && !byId("jfs-circle").disabled && !jfForm().querySelector(".jf-weekly").hidden
       && byId("jfs-enabled").parentNode.querySelector("label") && text(byId("jfs-enabled").parentNode.querySelector("label")) === " Activated"
       && byId("jfs-enabled").getAttribute("aria-describedby") === "jfs-enabled-hint" && text(byId("jfs-enabled-hint")).startsWith("While activated, rounds open on this schedule."),
