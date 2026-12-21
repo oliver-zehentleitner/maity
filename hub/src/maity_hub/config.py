@@ -8,7 +8,7 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import SplitResult, urlsplit
 
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import ArgumentError
@@ -255,7 +255,7 @@ class Settings:
         """The join URL's hostname, lower case and without a trailing dot, or None."""
         if self.join_url is None:
             return None
-        return (urlsplit(self.join_url).hostname or "").lower().rstrip(".")
+        return _host(urlsplit(self.join_url).hostname)
 
     @classmethod
     def from_env(cls, env: dict[str, str] | None = None) -> Settings:
@@ -302,27 +302,24 @@ class Settings:
             avatar_decode_seconds=parse_number(
                 env, "MAITY_AVATAR_DECODE_SECONDS", 5.0, minimum=0.5, maximum=120
             ),
-            avatar_decode_memory_mb=int(
-                parse_number(env, "MAITY_AVATAR_DECODE_MEMORY_MB", 512, minimum=128, maximum=8192)
+            # Whole numbers, refused with a fraction (`parse_whole`): `2.9` workers were 2.
+            avatar_decode_memory_mb=parse_whole(
+                env, "MAITY_AVATAR_DECODE_MEMORY_MB", 512, 128, 8192
             ),
-            avatar_decodes=int(parse_number(env, "MAITY_AVATAR_DECODES", 2, minimum=1, maximum=64)),
+            avatar_decodes=parse_whole(env, "MAITY_AVATAR_DECODES", 2, 1, 64),
             attachment_store=parse_attachment_store(env),
             attachment_dir=parse_attachment_dir(env),
             attachment_s3=parse_attachment_s3(env),
-            workers=int(parse_number(env, "MAITY_WORKERS", 1, minimum=1, maximum=64)),
-            replicas=int(parse_number(env, "MAITY_REPLICAS", 1, minimum=1, maximum=100)),
-            db_pool_size=int(parse_number(env, "MAITY_DB_POOL_SIZE", 16, minimum=1, maximum=500)),
-            db_max_overflow=int(
-                parse_number(env, "MAITY_DB_MAX_OVERFLOW", 16, minimum=0, maximum=500)
-            ),
+            workers=parse_whole(env, "MAITY_WORKERS", 1, 1, 64),
+            replicas=parse_whole(env, "MAITY_REPLICAS", 1, 1, 100),
+            db_pool_size=parse_whole(env, "MAITY_DB_POOL_SIZE", 16, 1, 500),
+            db_max_overflow=parse_whole(env, "MAITY_DB_MAX_OVERFLOW", 16, 0, 500),
             db_async_pool_size=(
-                int(parse_number(env, "MAITY_DB_ASYNC_POOL_SIZE", 1, minimum=1, maximum=500))
+                parse_whole(env, "MAITY_DB_ASYNC_POOL_SIZE", 1, 1, 500)
                 if env.get("MAITY_DB_ASYNC_POOL_SIZE", "").strip()
                 else None
             ),
-            db_pool_recycle=int(
-                parse_number(env, "MAITY_DB_POOL_RECYCLE", 1800, minimum=0, maximum=86400)
-            ),
+            db_pool_recycle=parse_whole(env, "MAITY_DB_POOL_RECYCLE", 1800, 0, 86400),
             db_statement_timeout=parse_number(
                 env, "MAITY_DB_STATEMENT_TIMEOUT", 30.0, minimum=0, maximum=3600
             ),
@@ -347,7 +344,10 @@ class Settings:
             on_runner_revoke=parse_choice(
                 env, "MAITY_ON_RUNNER_REVOKE", policy.INSTANCE_RULES, "keep"
             ),
-            ktw_skill_source=parse_skill_source(env.get("MAITY_KTW_SKILL_SOURCE", "")),
+            # Unset is the skill's published tree.
+            ktw_skill_source=parse_skill_url(
+                "MAITY_KTW_SKILL_SOURCE", env.get("MAITY_KTW_SKILL_SOURCE", ""), KTW_SKILL_SOURCE
+            ),
             ktw_skill_commit=parse_skill_commit(
                 env.get("MAITY_KTW_SKILL_SOURCE", ""), env.get("MAITY_KTW_SKILL_COMMIT", "")
             ),
@@ -403,9 +403,28 @@ class Settings:
         )
 
 
-def parse_skill_source(value: str) -> str:
-    """Unset is the skill's published tree; anything but an https URL stops the hub."""
-    return parse_skill_url("MAITY_KTW_SKILL_SOURCE", value, KTW_SKILL_SOURCE)
+def _host(name: str | None) -> str:
+    """A host name as two of them are compared: lower case, without the root's trailing dot;
+    empty for none."""
+    return (name or "").lower().rstrip(".")
+
+
+def _origin(value: str) -> SplitResult | None:
+    """`value` split, when it is a scheme, a host, an optional port and at most a closing `/`;
+    None with a user, a password, a path, a query or a fragment, or without a host. A malformed
+    address or port raises `ValueError`. The scheme is the caller's to judge."""
+    parts = urlsplit(value)
+    _ = parts.port  # a port that is not a number raises here
+    if (
+        not parts.hostname
+        or parts.username is not None
+        or parts.password is not None
+        or parts.path not in ("", "/")
+        or parts.query
+        or parts.fragment
+    ):
+        return None
+    return parts
 
 
 def parse_skill_commit(source: str, value: str) -> str:
@@ -497,19 +516,10 @@ def parse_s3_endpoint(value: str, allow_http: bool) -> str | None:
         return None
     name = "MAITY_ATTACHMENT_S3_ENDPOINT"
     try:
-        parts = urlsplit(value)
-        _ = parts.port  # a port that is not a number raises here
+        parts = _origin(value)
     except ValueError:
         raise ConfigError(f"{name} must be an https URL") from None
-    if (
-        not parts.hostname
-        or any(c.isspace() for c in value)
-        or parts.username is not None
-        or parts.password is not None
-        or parts.query
-        or parts.fragment
-        or parts.path not in ("", "/")
-    ):
+    if parts is None or parts.hostname is None or any(c.isspace() for c in value):
         raise ConfigError(f"{name} must be an https URL without a path, such as https://s3.example")
     if parts.scheme == "https":
         return value.rstrip("/")
@@ -541,7 +551,7 @@ def cluster_internal(host: str) -> bool:
     private address, `localhost`, a name of one label (a service in the same namespace
     or a compose network) or a Kubernetes service name. Anything that resolves through
     public DNS is not."""
-    host = host.lower().rstrip(".")
+    host = _host(host)
     try:
         address = ipaddress.ip_address(host)
     except ValueError:
@@ -640,14 +650,30 @@ def parse_number(
     return number
 
 
+def _whole(value: str, minimum: int, maximum: int) -> int | None:
+    """`value` as a whole number within its range, written in the digits `0` to `9` alone: no
+    sign, no fraction (`2.9`, `2.0`), no exponent, no digit of another script (`isdigit` alone
+    also takes `²`, which `int` refuses, and `٢`, which it reads as 2). None for anything else.
+    The one digit check of `parse_whole`, `parse_limit` and `parse_bounded`, each with its own
+    message (as `net.content_length` reads its header)."""
+    if not (value.isascii() and value.isdigit()):
+        return None
+    try:
+        number = int(value)
+    except ValueError:  # over Python's limit on the digits of a decimal string
+        return None
+    return number if minimum <= number <= maximum else None
+
+
 def parse_whole(env: dict[str, str], name: str, default: int, minimum: int, maximum: int) -> int:
     """A whole number within its range; unset is the default, anything else stops the hub."""
     value = env.get(name, "").strip()
     if not value:
         return default
-    if not value.isdigit() or not minimum <= int(value) <= maximum:
+    number = _whole(value, minimum, maximum)
+    if number is None:
         raise ConfigError(f"{name} must be a whole number from {minimum} to {maximum}")
-    return int(value)
+    return number
 
 
 # The range of each cap of the admin section Limits (§16.5), one table for the environment
@@ -680,9 +706,10 @@ def parse_limit(env: dict[str, str], name: str) -> int | str | None:
     if value == "unlimited":
         return value
     low, high = _cap_range(name)
-    if not value.isdigit() or not low <= int(value) <= high:
+    number = _whole(value, low, high)
+    if number is None:
         raise ConfigError(f"{name} must be a number from {low} to {high}, or unlimited")
-    return int(value)
+    return number
 
 
 def parse_bounded(env: dict[str, str], name: str) -> int | None:
@@ -693,9 +720,10 @@ def parse_bounded(env: dict[str, str], name: str) -> int | None:
     if not value:
         return None
     low, high = _cap_range(name)
-    if not value.isdigit() or not low <= int(value) <= high:
+    number = _whole(value, low, high)
+    if number is None:
         raise ConfigError(f"{name} must be a number from {low} to {high}")
-    return int(value)
+    return number
 
 
 @dataclass(frozen=True)
@@ -806,19 +834,10 @@ def parse_join_url(value: str, public_url: str) -> str | None:
     if not value:
         return None
     try:
-        parts = urlsplit(value)
-        parts.port  # noqa: B018  a malformed port raises here
+        parts = _origin(value)
     except ValueError:
         raise ConfigError(f"MAITY_JOIN_URL is not a URL: {value!r}") from None
-    if (
-        parts.scheme != "https"
-        or not parts.hostname
-        or parts.username is not None
-        or parts.password is not None
-        or parts.path not in ("", "/")
-        or parts.query
-        or parts.fragment
-    ):
+    if parts is None or parts.scheme != "https":
         raise ConfigError(f"MAITY_JOIN_URL must be https://<host> with no path, got {value!r}")
     # The value goes into a shell line unquoted (`join_line`), so the check is on the exact
     # string returned, not on what `urlsplit` makes of it: it drops tabs and line breaks
@@ -828,9 +847,7 @@ def parse_join_url(value: str, public_url: str) -> str | None:
             "MAITY_JOIN_URL's host must be a host name (letters, digits and hyphens per label)"
             f" or an IP address, got {value!r}"
         )
-    if parts.hostname.lower().rstrip(".") == (urlsplit(public_url).hostname or "").lower().rstrip(
-        "."
-    ):
+    if _host(parts.hostname) == _host(urlsplit(public_url).hostname):
         raise ConfigError("MAITY_JOIN_URL must name another host than MAITY_PUBLIC_URL")
     return value.rstrip("/")
 
