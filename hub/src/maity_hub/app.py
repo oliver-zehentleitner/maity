@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import inspect
 import logging
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from importlib.resources import files
 from string import Template
+from typing import Protocol
 
 from fastapi import APIRouter, FastAPI, Request, Response
 from fastapi.responses import JSONResponse
@@ -60,6 +62,7 @@ from maity_hub import (
     route_limits,
     rules,
     secretbox,
+    serving,
     shared_budget,
     shared_counts,
     takeovers,
@@ -176,12 +179,86 @@ class SchemaNotCurrentError(RuntimeError):
     """The database is not at the migration head; `maity-hub migrate` has not run."""
 
 
+# The order a lifespan stops its background objects in (`Background.stop`), one name per object
+# it may start. It is the hand-written order kept exactly, which is the reverse of the starts
+# except in three runs that stop in their start order (`pages` and `snapshot`; `reports` to
+# `handle_invitations`; `availability` to `digest`). A new object is started in the lifespan
+# and named here; a name missing here stops the start (`Background.started`).
+STOP_ORDER = (
+    "listening",
+    "listener",
+    "pages",
+    "snapshot",
+    "load_watch",
+    "stats",
+    "notify",
+    "sweeper",
+    "mail",
+    "takeovers",
+    "jour_fixe",
+    "reports",
+    "sources",
+    "keys",
+    "org_invitations",
+    "handle_invitations",
+    "registrations",
+    "commitment",
+    "availability",
+    "not_listening",
+    "digest",
+    "images",
+    "probe",
+)
+
+
+class _Runs(Protocol):
+    """A background object of the lifespan: a worker thread, the stats reporter, the listener."""
+
+    def start(self) -> object: ...
+
+    def stop(self) -> object: ...
+
+
+class Background:
+    """The background objects one lifespan has started, by their name in `STOP_ORDER`, so that
+    whatever ends the lifespan stops exactly those: the shutdown, or a start that raised
+    half-way, which used to leave the ones before it running."""
+
+    def __init__(self) -> None:
+        self._stops: dict[str, Callable[[], object]] = {}
+
+    def start(self, name: str, runs: _Runs) -> None:
+        """Start `runs` and note it; one whose start raises is not stopped."""
+        self._known(name)
+        runs.start()
+        self._stops[name] = runs.stop
+
+    def started(self, name: str, stop: Callable[[], object]) -> None:
+        """Note what the lifespan started itself, with how it is stopped (a coroutine function
+        is awaited)."""
+        self._known(name)
+        self._stops[name] = stop
+
+    def _known(self, name: str) -> None:
+        if name not in STOP_ORDER or name in self._stops:
+            raise ValueError(f"{name!r} is not in STOP_ORDER, or was started twice")
+
+    async def stop(self) -> None:
+        """Stop what was started, in `STOP_ORDER`. A stop that raises ends it there, as the
+        hand-written list did."""
+        for name in STOP_ORDER:
+            stop = self._stops.pop(name, None)
+            if stop is None:
+                continue
+            ended = stop()
+            if inspect.isawaitable(ended):
+                await ended
+
+
 def serving_engine(settings: Settings) -> Engine:
     """The engine of a serving hub: its share of the pool (`serving.pool_shares`, the async
     engine holds the rest) and the PostgreSQL timeouts of the settings. `maity-hub serve`
     builds it here too, so a setting reaches the engine the hub runs on."""
-    from maity_hub import serving
-
     return make_engine(
         settings.database_url,
         serving.pool_shares(settings)[0],
@@ -197,8 +274,6 @@ def serving_async_engine(engine: Engine, settings: Settings) -> AsyncEngine:
     """The async engine beside `engine`, on the same database: the part carved out of the pool
     share (`serving.pool_shares`) and no overflow on a server database, the sync engine keeping
     the rest; the same timeouts and names."""
-    from maity_hub import serving
-
     return make_async_engine(
         engine.url,
         serving.pool_shares(settings)[1],
@@ -409,8 +484,6 @@ def warn_on_connection_budget(engine: Engine, settings: Settings) -> None:
     ordinary roles (hub/context/replicas.md, "Several pods"). Not a refusal: behind a pooler the
     server's own limit is not the one that counts. `settings` are the hub's, before any split
     among workers."""
-    from maity_hub import serving
-
     if engine.dialect.name != "postgresql":
         return
     try:
@@ -481,115 +554,88 @@ def create_app(
             public_pages.configure(settings)
         else:
             start_once(engine, settings)
-        reader = forge.Forge(settings.forge_github_token, access=_app.state.forge_access)
-        # The owner's grants read too (§11.4): an App, or tokens sealed with the key.
-        sources = (settings.forge_github_token, settings.github_app, settings.secret_key)
-        worker = probe.Worker(engine, reader) if any(s is not None for s in sources) else None
-        _app.state.probe = worker
-        if worker is not None:
-            worker.start()
-        # Forge images are read without a token for a public repository, so this one
-        # runs whether or not the hub holds a token (docs/api.md §11.2).
-        image_worker = images.Worker(engine, reader)
-        image_worker.start()
-        # Limits end and sessions go away without a request to notice it (§6.12).
-        availability_worker = availability.Worker(engine)
-        availability_worker.start()
-        # A session that stopped reading is noticed without anybody asking (§5.3).
-        not_listening_worker = not_listening.Worker(engine)
-        not_listening_worker.start()
-        # The owners' digest of instances that are away, on the hour (§5.3).
-        digest_worker = not_listening_digest.Worker(engine)
-        digest_worker.start()
-        commitment_worker = commitment.Worker(engine)
-        commitment_worker.start()
-        registrations_worker = registration_accounts.Worker(engine, settings)
-        registrations_worker.start()
-        # An open report expires and a closed one's content goes on time (§16.8).
-        reports_worker = reports.Worker(engine)
-        reports_worker.start()
-        # A known source's fingerprint goes after 30 days, sign-ins or not (§2.1).
-        sources_worker = known_sources.Worker(engine)
-        sources_worker.start()
-        # An expired Idempotency-Key goes once an hour, not on every write (§1.5).
-        keys_worker = idempotency.Worker(engine)
-        keys_worker.start()
-        # An organisation's invitation expires without anybody calling (docs/api.md §6.26).
-        invitations_worker = org_invitations.Worker(engine)
-        invitations_worker.start()
-        # So does a project's invitation by handle, whose request is withdrawn (§3.4).
-        handle_invitations_worker = invitations.Worker(engine)
-        handle_invitations_worker.start()
-        from maity_hub.jourfixe import worker as jour_fixe_worker
+        # Each start is noted, so a start that fails half-way stops what runs already.
+        background = Background()
+        try:
+            reader = forge.Forge(settings.forge_github_token, access=_app.state.forge_access)
+            # The owner's grants read too (§11.4): an App, or tokens sealed with the key.
+            sources = (settings.forge_github_token, settings.github_app, settings.secret_key)
+            worker = probe.Worker(engine, reader) if any(s is not None for s in sources) else None
+            _app.state.probe = worker
+            if worker is not None:
+                background.start("probe", worker)
+            # Forge images are read without a token for a public repository, so this one
+            # runs whether or not the hub holds a token (docs/api.md §11.2).
+            background.start("images", images.Worker(engine, reader))
+            # Limits end and sessions go away without a request to notice it (§6.12).
+            background.start("availability", availability.Worker(engine))
+            # A session that stopped reading is noticed without anybody asking (§5.3).
+            background.start("not_listening", not_listening.Worker(engine))
+            # The owners' digest of instances that are away, on the hour (§5.3).
+            background.start("digest", not_listening_digest.Worker(engine))
+            background.start("commitment", commitment.Worker(engine))
+            background.start("registrations", registration_accounts.Worker(engine, settings))
+            # An open report expires and a closed one's content goes on time (§16.8).
+            background.start("reports", reports.Worker(engine))
+            # A known source's fingerprint goes after 30 days, sign-ins or not (§2.1).
+            background.start("sources", known_sources.Worker(engine))
+            # An expired Idempotency-Key goes once an hour, not on every write (§1.5).
+            background.start("keys", idempotency.Worker(engine))
+            # An organisation's invitation expires without anybody calling (docs/api.md §6.26).
+            background.start("org_invitations", org_invitations.Worker(engine))
+            # So does a project's invitation by handle, whose request is withdrawn (§3.4).
+            background.start("handle_invitations", invitations.Worker(engine))
+            from maity_hub.jourfixe import worker as jour_fixe_worker
 
-        jour_fixe_clock = jour_fixe_worker.Worker(engine)  # the schedule acts on its own
-        jour_fixe_clock.start()
-        # A takeover's window ends without anybody calling (docs/api.md §6.19).
-        takeover_worker = takeovers.Worker(engine)
-        takeover_worker.start()
-        # The outbox is sent in the background, with the settings in effect (§16.2, §18.7).
-        mail_worker = outbox.Worker(engine, settings.mail, settings.secret_key)
-        mail_worker.start()
-        # Pending uploads expire and stray blobs go without a request to notice it (§8.7).
-        file_store = attachment_store.optional_store(settings)
-        sweeper = attachments.Worker(engine, file_store) if file_store is not None else None
-        if sweeper is not None:
-            sweeper.start()
-        notify_worker = mailer.Worker(
-            engine, settings.mail, settings.secret_key, settings.public_url
-        )
-        notify_worker.start()
-        stats_reporter = request_stats.Reporter(engine, async_engine=async_engine.sync_engine)
-        stats_reporter.start()
-        load_watch = asyncio.create_task(request_stats.watch_load(request_stats.LOAD))
-        pages_worker = public_pages.Worker(engine, settings)
-        pages_worker.start()
-        snapshot_worker = public_snapshot.Worker(engine, settings)  # §16.9, no live connection
-        snapshot_worker.start()
-        # A long-poll wakes when another replica writes (hub/context/replicas.md 387c2409).
-        listener = None
-        if engine.dialect.name == "postgresql":
-            listener = wakeups.Listener(
-                settings.direct_database_url or engine.url.render_as_string(hide_password=False)
+            # The schedule acts on its own.
+            background.start("jour_fixe", jour_fixe_worker.Worker(engine))
+            # A takeover's window ends without anybody calling (docs/api.md §6.19).
+            background.start("takeovers", takeovers.Worker(engine))
+            # The outbox is sent in the background, with the settings in effect (§16.2, §18.7).
+            background.start("mail", outbox.Worker(engine, settings.mail, settings.secret_key))
+            # Pending uploads expire and stray blobs go without a request to notice it (§8.7).
+            file_store = attachment_store.optional_store(settings)
+            if file_store is not None:
+                background.start("sweeper", attachments.Worker(engine, file_store))
+            background.start(
+                "notify",
+                mailer.Worker(engine, settings.mail, settings.secret_key, settings.public_url),
             )
-            listener.start()
-        # Who listens counts across replicas (387c2409, point 4); a no-op off PostgreSQL.
-        listening.start(engine)
-        yield
-        listening.stop()
-        if listener is not None:
-            listener.stop()
-        pages_worker.stop()
-        snapshot_worker.stop()
-        load_watch.cancel()
-        with contextlib.suppress(asyncio.CancelledError):
-            await load_watch
-        stats_reporter.stop()
-        notify_worker.stop()
-        if sweeper is not None:
-            sweeper.stop()
-        mail_worker.stop()
-        takeover_worker.stop()
-        jour_fixe_clock.stop()
-        reports_worker.stop()
-        sources_worker.stop()
-        keys_worker.stop()
-        invitations_worker.stop()
-        handle_invitations_worker.stop()
-        registrations_worker.stop()
-        commitment_worker.stop()
-        availability_worker.stop()
-        not_listening_worker.stop()
-        digest_worker.stop()
-        image_worker.stop()
-        if worker is not None:
-            worker.stop()
-        if shared_engine is not None:
-            shared_engine.dispose()
-        await async_engine.dispose()
-        engine.dispose()
-        if health_engine is not None:
-            health_engine.dispose()
+            background.start(
+                "stats", request_stats.Reporter(engine, async_engine=async_engine.sync_engine)
+            )
+            load_watch = asyncio.create_task(request_stats.watch_load(request_stats.LOAD))
+
+            async def end_load_watch() -> None:
+                load_watch.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await load_watch
+
+            background.started("load_watch", end_load_watch)
+            background.start("pages", public_pages.Worker(engine, settings))
+            # §16.9, no live connection
+            background.start("snapshot", public_snapshot.Worker(engine, settings))
+            # A long-poll wakes when another replica writes (hub/context/replicas.md 387c2409).
+            if engine.dialect.name == "postgresql":
+                background.start(
+                    "listener",
+                    wakeups.Listener(
+                        settings.direct_database_url
+                        or engine.url.render_as_string(hide_password=False)
+                    ),
+                )
+            # Who listens counts across replicas (387c2409, point 4); a no-op off PostgreSQL.
+            listening.start(engine)
+            background.started("listening", listening.stop)
+            yield
+        finally:
+            await background.stop()
+            if shared_engine is not None:
+                shared_engine.dispose()
+            await async_engine.dispose()
+            engine.dispose()
+            if health_engine is not None:
+                health_engine.dispose()
 
     app = FastAPI(
         title="Maity hub",

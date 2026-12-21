@@ -1,0 +1,31 @@
+### Changed
+
+- hub: **upgrade note.** A whole-number setting given with a fraction no longer starts the
+  hub: `MAITY_WORKERS`, `MAITY_REPLICAS`, `MAITY_DB_POOL_SIZE`, `MAITY_DB_MAX_OVERFLOW`,
+  `MAITY_DB_ASYNC_POOL_SIZE`, `MAITY_DB_POOL_RECYCLE`, `MAITY_AVATAR_DECODE_MEMORY_MB` and
+  `MAITY_AVATAR_DECODES` were read as a decimal number and cut to its whole part, so
+  `MAITY_WORKERS=2.9` started 2 workers and said nothing. They are now whole numbers written
+  in digits alone, like the public-page settings: `2.9`, `2.0`, `2e0` and `+2` stop the hub
+  with `<NAME> must be a whole number from <min> to <max>` (the same message now also for a
+  value outside the range). Before upgrading, check that each of these that is set is
+  written as plain digits. `MAITY_AVATAR_DECODE_SECONDS`, `MAITY_DB_STATEMENT_TIMEOUT` and
+  `MAITY_DB_IDLE_IN_TRANSACTION_TIMEOUT` are seconds and still take a fraction.
+- hub: the app shell is composed once and kept while the dashboard's files stay as they are,
+  instead of reading `index.html` and rewriting and digesting it for every answer. Each
+  answer still looks at the change time and size of `index.html` and of every file under
+  `/assets/`, so a shell served just after a file changed names the new dashboard; a stored
+  public page is put into the same kept shell. The body, the `?v=` versions and the headers
+  are the same as before.
+
+### Fixed
+
+- hub: the app shell's route no longer looks at the dashboard's files on the event loop; it
+  does so in a worker thread, so a slow disk does not hold every other request.
+- hub: a background worker whose start fails while the hub starts no longer leaves the
+  workers started before it running: they are stopped, in the order a shutdown stops them,
+  and the database connections are closed. The start and stop order of a hub that starts
+  is unchanged.
+- hub: `maity-hub owner create`, `second-factor reset` and `account unsuspend` close their
+  database connections when they refuse a database that `maity-hub migrate` has not brought
+  up to date, and `loadtest seed`, `loadtest purge` and `attachments copy-to-s3` close them
+  when they end; they were left open until the process ended.

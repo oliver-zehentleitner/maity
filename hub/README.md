@@ -230,6 +230,8 @@ dashboard from `web/` when that directory exists at build time; dotfiles,
 
 All settings come from the environment.
 
+A setting that counts something (`MAITY_WORKERS`, `MAITY_REPLICAS`, `MAITY_DB_POOL_SIZE`, `MAITY_DB_MAX_OVERFLOW`, `MAITY_DB_ASYNC_POOL_SIZE`, `MAITY_DB_POOL_RECYCLE`, `MAITY_AVATAR_DECODE_MEMORY_MB`, `MAITY_AVATAR_DECODES`) is a whole number written in digits alone. A fraction or another spelling (`2.9`, `2.0`, `2e0`, `+2`) stops the hub, as a value outside the range does; it is not rounded. `MAITY_AVATAR_DECODE_SECONDS`, `MAITY_DB_STATEMENT_TIMEOUT` and `MAITY_DB_IDLE_IN_TRANSACTION_TIMEOUT` are seconds and take a fraction.
+
 | Variable | Default | Meaning |
 |---|---|---|
 | `MAITY_DATABASE_URL` | `sqlite:///maity-hub.db` (image: `sqlite:////app/data/maity-hub.db`) | SQLAlchemy URL. `postgresql://`, `mysql://` and `mariadb://` get the bundled drivers (psycopg, PyMySQL). Reserved characters in any part of the URL (user, password, database, query) must be percent-encoded, `@` as `%40`; a server URL with an unencoded `@` besides the one before the host is refused. |
