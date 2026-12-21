@@ -13,17 +13,9 @@ window.Maity = window.Maity || {};
 (function (M) {
   const { h, append, clear, safeUrl, formatAgo } = M.dom;
 
-  const COLUMNS = ["proposed", "open", "in_progress", "blocked", "review", "done", "cancelled"];
-  // Getters: a label is the catalog's when shown.
-  const COLUMN_LABELS = {
-    get proposed() { return M.t("cards.column.proposed"); },
-    get open() { return M.t("cards.column.open"); },
-    get in_progress() { return M.t("cards.column.in_progress"); },
-    get blocked() { return M.t("cards.column.blocked"); },
-    get review() { return M.t("cards.column.review"); },
-    get done() { return M.t("cards.column.done"); },
-    get cancelled() { return M.t("cards.column.cancelled"); },
-  };
+  // The board's columns in order and their names are js/board-edit.js's (M.boardEdit.COLUMNS,
+  // columnName), read when drawn.
+  const columns = () => M.boardEdit.COLUMNS.map(([s]) => s);
   // A column's count as a screen reader hears it in the bar's name.
   const COLUMN_COUNTS = {
     proposed: (n) => M.t("overview.bar.proposed", { count: n }),
@@ -191,6 +183,7 @@ window.Maity = window.Maity || {};
   // under it whose every item links to the board.
   function board(ctx, o) {
     const counts = (o.board && o.board.counts) || {};
+    const COLUMNS = columns();
     const total = COLUMNS.reduce((n, s) => n + (counts[s] || 0), 0);
     const bar = h("div", { class: "overview-bar", role: "img",
       "aria-label": M.fmt.list(COLUMNS.map((s) => COLUMN_COUNTS[s](counts[s] || 0))) });
@@ -207,7 +200,7 @@ window.Maity = window.Maity || {};
       total
         ? [bar, h("ul", { class: "overview-counts" }, COLUMNS.map((s) => h("li", { "data-status": s },
           h("a", { href: ctx.link("board"), "data-key": "count:" + s },
-            h("span", { class: "n" }, String(counts[s] || 0)), h("span", { class: "overview-swatch seg-" + s, "aria-hidden": "true" }), " " + COLUMN_LABELS[s]))))]
+            h("span", { class: "n" }, String(counts[s] || 0)), h("span", { class: "overview-swatch seg-" + s, "aria-hidden": "true" }), " " + M.boardEdit.columnName(s)))))]
         : h("p", { class: "muted" }, M.t("overview.board.none")),
       o.board && o.board.closed_after ? h("p", { class: "hint" }, M.t("overview.board.window", { count: M.boardWindowDays })) : null);
   }

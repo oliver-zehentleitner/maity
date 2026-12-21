@@ -20643,6 +20643,11 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   expect(ovCounts.length === 7 && ovCounts.every((li) => li.querySelector("a").getAttribute("href") === "#/maintainer/maity/board")
     && text(ovCounts.find((li) => li.attrs["data-status"] === "in_progress")).startsWith(String(ov.board.counts.in_progress)),
     "overview: every column's count, each linking to the board");
+  // The columns and their names are the board's own (M.boardEdit.COLUMNS, columnName; tsk-0w7k8adn6q4e), in its order.
+  expect(ovCounts.map((li) => li.attrs["data-status"]).join() === win.Maity.boardEdit.COLUMNS.map(([s]) => s).join()
+    && ovCounts.every((li) => text(li).endsWith(" " + win.Maity.boardEdit.columnName(li.attrs["data-status"])))
+    && text(ovCounts.find((li) => li.attrs["data-status"] === "in_progress")).endsWith(" In progress"),
+    "overview: the legend's columns and names are the board's " + ovCounts.map((li) => text(li)).join(" | "));
   // The fixtures' requests are answered by now: the count and its empty state.
   expect((!ov.requests.open || text(ovPart("overview-requests")).includes(String(ov.requests.open)))
     && (ov.requests.open ? text(ovPart("overview-requests")).includes(" for you") : text(ovPart("overview-requests")).includes("Nothing waits for an answer."))
