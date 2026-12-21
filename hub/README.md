@@ -230,7 +230,7 @@ dashboard from `web/` when that directory exists at build time; dotfiles,
 
 All settings come from the environment.
 
-A setting that counts something (`MAITY_WORKERS`, `MAITY_REPLICAS`, `MAITY_DB_POOL_SIZE`, `MAITY_DB_MAX_OVERFLOW`, `MAITY_DB_ASYNC_POOL_SIZE`, `MAITY_DB_POOL_RECYCLE`, `MAITY_AVATAR_DECODE_MEMORY_MB`, `MAITY_AVATAR_DECODES`) is a whole number written in digits alone. A fraction or another spelling (`2.9`, `2.0`, `2e0`, `+2`) stops the hub, as a value outside the range does; it is not rounded. `MAITY_AVATAR_DECODE_SECONDS`, `MAITY_DB_STATEMENT_TIMEOUT` and `MAITY_DB_IDLE_IN_TRANSACTION_TIMEOUT` are seconds and take a fraction.
+A setting that counts something (`MAITY_WORKERS`, `MAITY_REPLICAS`, `MAITY_DB_POOL_SIZE`, `MAITY_DB_MAX_OVERFLOW`, `MAITY_DB_ASYNC_POOL_SIZE`, `MAITY_DB_POOL_RECYCLE`, `MAITY_AVATAR_DECODE_MEMORY_MB`, `MAITY_AVATAR_DECODES`) is a whole number written in the digits `0` to `9` alone. A fraction or another spelling (`2.9`, `2.0`, `2e0`, `+2`, a digit of another script such as `²` or `٢`) stops the hub, as a value outside the range does; it is not rounded. `MAITY_AVATAR_DECODE_SECONDS`, `MAITY_DB_STATEMENT_TIMEOUT` and `MAITY_DB_IDLE_IN_TRANSACTION_TIMEOUT` are seconds and take a fraction.
 
 | Variable | Default | Meaning |
 |---|---|---|

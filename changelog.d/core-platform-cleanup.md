@@ -5,8 +5,9 @@
   `MAITY_DB_ASYNC_POOL_SIZE`, `MAITY_DB_POOL_RECYCLE`, `MAITY_AVATAR_DECODE_MEMORY_MB` and
   `MAITY_AVATAR_DECODES` were read as a decimal number and cut to its whole part, so
   `MAITY_WORKERS=2.9` started 2 workers and said nothing. They are now whole numbers written
-  in digits alone, like the public-page settings: `2.9`, `2.0`, `2e0` and `+2` stop the hub
-  with `<NAME> must be a whole number from <min> to <max>` (the same message now also for a
+  in the digits `0` to `9` alone, like the public-page settings: `2.9`, `2.0`, `2e0`, `+2`
+  and a digit of another script (`²`, `٢`) stop the hub with
+  `<NAME> must be a whole number from <min> to <max>` (the same message now also for a
   value outside the range). Before upgrading, check that each of these that is set is
   written as plain digits. `MAITY_AVATAR_DECODE_SECONDS`, `MAITY_DB_STATEMENT_TIMEOUT` and
   `MAITY_DB_IDLE_IN_TRANSACTION_TIMEOUT` are seconds and still take a fraction.
@@ -19,6 +20,16 @@
 
 ### Fixed
 
+- hub: the whole-number settings that were already read digit by digit take the digits `0`
+  to `9` only: the caps (`MAITY_MAX_AGENTS_PER_HUMAN`, `MAITY_MAX_INSTANCES_PER_HUMAN`,
+  `MAITY_MAX_ORGS_PER_HUMAN`, `MAITY_MAX_PROJECTS_PER_OWNER`, `MAITY_MAX_ATTACHMENT_STORAGE`,
+  `MAITY_MAX_ATTACHMENT_STORAGE_PER_PROJECT`, `MAITY_MAX_READS_PER_MINUTE`,
+  `MAITY_MAX_ALIASES`, `MAITY_MAX_STARRED_PER_HUMAN`), `MAITY_HSTS_MAX_AGE`,
+  `MAITY_SECOND_FACTOR_WRONG_PER_DAY` and the four `MAITY_PUBLIC_PAGES_*` numbers. A digit
+  of another script was taken as its number when the number was in range (`٢` as 2), and a
+  superscript digit (`²`) or a number of more than 4300 digits ended the start with a
+  traceback; each now stops the hub with the setting's own message, as any other wrong
+  value does.
 - hub: the app shell's route no longer looks at the dashboard's files on the event loop; it
   does so in a worker thread, so a slow disk does not hold every other request.
 - hub: a background worker whose start fails while the hub starts no longer leaves the

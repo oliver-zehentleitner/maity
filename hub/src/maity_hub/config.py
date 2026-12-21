@@ -651,12 +651,18 @@ def parse_number(
 
 
 def _whole(value: str, minimum: int, maximum: int) -> int | None:
-    """`value` as a whole number within its range, written in digits alone: no sign, no
-    fraction (`2.9`, `2.0`), no exponent. None for anything else. The one digit check of
-    `parse_whole`, `parse_limit` and `parse_bounded`, each with its own message."""
-    if not value.isdigit() or not minimum <= int(value) <= maximum:
+    """`value` as a whole number within its range, written in the digits `0` to `9` alone: no
+    sign, no fraction (`2.9`, `2.0`), no exponent, no digit of another script (`isdigit` alone
+    also takes `²`, which `int` refuses, and `٢`, which it reads as 2). None for anything else.
+    The one digit check of `parse_whole`, `parse_limit` and `parse_bounded`, each with its own
+    message (as `net.content_length` reads its header)."""
+    if not (value.isascii() and value.isdigit()):
         return None
-    return int(value)
+    try:
+        number = int(value)
+    except ValueError:  # over Python's limit on the digits of a decimal string
+        return None
+    return number if minimum <= number <= maximum else None
 
 
 def parse_whole(env: dict[str, str], name: str, default: int, minimum: int, maximum: int) -> int:

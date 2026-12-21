@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -100,6 +101,47 @@ def test_the_one_digit_check_keeps_each_setting_s_own_words(
     with pytest.raises(ConfigError) as refused:
         Settings.from_env({name: value})
     assert str(refused.value) == message
+
+
+# Digits `str.isdigit` takes and a whole-number setting does not, by what the setting's own
+# valid value `whole` becomes: a superscript two (`int` refuses it), `whole` in Arabic-Indic
+# digits (`int` reads it as `whole`) and a number longer than `int` reads from a string. The
+# first and the last were a traceback, the second was taken as the number.
+NOT_PLAIN_DIGITS: dict[str, Callable[[str], str]] = {
+    "superscript": lambda whole: "²",
+    "arabic": lambda whole: whole.translate({48 + digit: 0x660 + digit for digit in range(10)}),
+    "5000": lambda whole: "2" * 5000,
+}
+
+
+@pytest.mark.parametrize("spelling", list(NOT_PLAIN_DIGITS))
+@pytest.mark.parametrize(
+    ("name", "whole", "message"),
+    [
+        *(
+            (name, str(cut + 1), f"{name} must be a whole number from ")
+            for name, _, _, cut in WHOLE
+        ),
+        # Not among the eight, and read by the same check.
+        ("MAITY_HSTS_MAX_AGE", "2", "MAITY_HSTS_MAX_AGE must be a whole number from 0 to 63072000"),
+        # A cap with `unlimited` (`parse_limit`) and one without (`parse_bounded`).
+        (
+            "MAITY_MAX_AGENTS_PER_HUMAN",
+            "2",
+            "MAITY_MAX_AGENTS_PER_HUMAN must be a number from 1 to 10000, or unlimited",
+        ),
+        ("MAITY_MAX_ALIASES", "2", "MAITY_MAX_ALIASES must be a number from 1 to 8"),
+    ],
+)
+def test_a_whole_number_setting_takes_ascii_digits_only(
+    name: str, whole: str, message: str, spelling: str
+) -> None:
+    value = NOT_PLAIN_DIGITS[spelling](whole)
+    assert value.isdigit()  # what the bare check went by
+    Settings.from_env({name: whole})  # the same number in plain digits is taken
+    with pytest.raises(ConfigError) as refused:
+        Settings.from_env({name: value})
+    assert str(refused.value).startswith(message)
 
 
 def test_the_skill_source_is_an_https_url_or_the_published_tree() -> None:

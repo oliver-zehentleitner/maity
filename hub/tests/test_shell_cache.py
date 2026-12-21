@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import threading
+import time
 from pathlib import Path
 from typing import Any
 
@@ -14,7 +15,7 @@ import pytest
 
 from maity_hub import shell
 from tests.conftest import ClientFactory
-from tests.test_web_version import META
+from tests.test_web_version import META, version_of
 
 URL = "https://hub.example"
 
@@ -30,13 +31,13 @@ def dashboard(web_dir: Path) -> Path:
 def composed(monkeypatch: pytest.MonkeyPatch) -> list[int]:
     """One entry per composition of a shell: the thread it ran in."""
     calls: list[int] = []
-    real = shell.versioned
+    real = shell._versioned
 
-    def counting(page: bytes, web_dir: Path) -> bytes:
+    def counting(page: bytes, web_dir: Path) -> tuple[bytes, str | None]:
         calls.append(threading.get_ident())
         return real(page, web_dir)
 
-    monkeypatch.setattr(shell, "versioned", counting)
+    monkeypatch.setattr(shell, "_versioned", counting)
     return calls
 
 
@@ -126,6 +127,45 @@ def test_a_kept_shell_still_refreshes_the_api_s_kept_version(
     assert shell.kept_web_version(dashboard) is shell.STALE
     shell.shell_response(dashboard, URL)  # the kept document
     assert shell.kept_web_version(dashboard) == found[1]
+
+
+def test_an_older_reading_written_while_composing_is_not_what_the_kept_shell_carries(
+    make_client: ClientFactory, dashboard: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An API answer in another thread that read the files before a deploy and writes its
+    reading after the shell wrote the new one (review of #2777): the kept shell must carry the
+    version in its own body, or every later kept answer puts the old one back for the API."""
+    monkeypatch.setattr(shell, "WEB_VERSION_TTL", 60.0)
+    client = make_client()
+    found = META.search(client.get("/").text)
+    assert found is not None
+    old = found[1]
+    assert version_of(client) == old
+    (dashboard / "js" / "app.js").write_text("// deployed, longer\n", encoding="utf-8")
+    real = shell.web_version
+    late: list[str | None] = []
+
+    def then_the_older_reading(web_dir: Path | None, versions: Any = None) -> str | None:
+        version = real(web_dir, versions)
+        if versions is not None:  # the shell's own reading, right after it was written
+            shell._WEB_VERSIONS[str(web_dir)] = (time.monotonic(), old)
+            late.append(version)
+        return version
+
+    monkeypatch.setattr(shell, "web_version", then_the_older_reading)
+    composed_again = META.search(client.get("/").text)
+    monkeypatch.setattr(shell, "web_version", real)
+    assert composed_again is not None and late == [composed_again[1]] != [old]
+    assert shell.kept_web_version(dashboard) == old  # the late write did land
+    # Later kept answers: the header of an API answer is the version the shell's body names.
+    for _ in range(2):
+        again = META.search(client.get("/").text)
+        assert again is not None and again[1] == composed_again[1]
+        assert version_of(client) == again[1]
+        assert shell.kept_web_version(dashboard) == again[1]
+    assert late == [composed_again[1]]  # no composition since: those were kept answers
+    kept = [entry for key, entry in shell._SHELLS.items() if key[0] == str(dashboard)]
+    assert [entry.web_version for entry in kept] == [composed_again[1]]
 
 
 def test_the_shell_s_route_composes_it_in_a_worker_thread(

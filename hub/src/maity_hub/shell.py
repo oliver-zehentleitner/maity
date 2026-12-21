@@ -361,6 +361,12 @@ def versioned(page: bytes, web_dir: Path) -> bytes:
     of the files a script loads later in `<script type="application/json" id="maity-assets">`,
     a data block that is never run, so the CSP stays as it is (§16.11). A name without a file
     stays as written."""
+    return _versioned(page, web_dir)[0]
+
+
+def _versioned(page: bytes, web_dir: Path) -> tuple[bytes, str | None]:
+    """`versioned`, and the dashboard's version it wrote into the document (None when it wrote
+    none), for the caller that keeps both (`composed_shell`)."""
     versions = asset_versions(web_dir)
 
     def named(found: re.Match[bytes]) -> bytes:
@@ -380,8 +386,8 @@ def versioned(page: bytes, web_dir: Path) -> bytes:
         block += f'<meta name="{WEB_VERSION_NAME}" content="{version}">'.encode()
     closed = _HEAD_END.search(page)
     if closed is None:
-        return page
-    return page[: closed.start()] + block + page[closed.start() :]
+        return page, version
+    return page[: closed.start()] + block + page[closed.start() :], version
 
 
 @dataclass(frozen=True)
@@ -437,9 +443,11 @@ def composed_shell(web_dir: Path, public_url: str) -> bytes:
         # As composing it does (`versioned`): the shell's reading is the kept value of the API's.
         _WEB_VERSIONS[str(web_dir)] = (time.monotonic(), kept.web_version)
         return kept.document
-    document = versioned(shell_document((web_dir / "index.html").read_bytes(), public_url), web_dir)
-    # `versioned` has just kept the dashboard's version it wrote into the document.
-    version = _WEB_VERSIONS.get(str(web_dir), (0.0, None))[1]
+    page = shell_document((web_dir / "index.html").read_bytes(), public_url)
+    # The version as `_versioned` hands it over, never `_WEB_VERSIONS` read back: an API answer
+    # in another thread (`web_version`) may have written an older reading there meanwhile, and
+    # every kept answer would then write that one again, under a body that names the new one.
+    document, version = _versioned(page, web_dir)
     _SHELLS[key] = ComposedShell(signature, document, version)
     return document
 
