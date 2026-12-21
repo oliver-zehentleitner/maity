@@ -6657,8 +6657,11 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       win.Maity.trust.opensViews = auOpens;
     }
     await go("#/maintainer/maity/inbox"); await go("#/maintainer/maity/board"); for (let k = 0; k < 4; k++) await tick();
+    // Positioned, as .switcher a.outsider: a plain assignee's hidden words in a phone's later column widened the page.
+    expect(/\.card-assignee \{[^}]*position: relative;/.test(fs.readFileSync(path.join(WEB, "css/app.css"), "utf8")),
+      "board: .card-assignee is positioned, so a plain assignee's hidden words stay inside the card");
   }
-  const bClaim = (id) => bCard(id).querySelector("p.claim");
+  const bClaim =(id) => bCard(id).querySelector("p.claim");
   expect(bClaim("tsk-0001").classList.contains("live") && bClaim("tsk-0001").querySelector(".claim-dot.live") && text(bClaim("tsk-0001")).includes("Claimed by @agent-a")
     && bClaim("tsk-0007").classList.contains("expired") && text(bClaim("tsk-0007")).includes("lease expired")
     && bClaim("tsk-0006").querySelector(".claim-dot.none") && text(bClaim("tsk-0006")).includes("Assigned, not claimed"),
