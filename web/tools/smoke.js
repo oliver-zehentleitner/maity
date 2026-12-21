@@ -1947,6 +1947,12 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     && win.Maity.neverAPage(["maintainer", "maity", "team", "agt-a", "sessions", "abcd", "x"]) === true
     && win.Maity.neverAPage(["maintainer", "agents"]) === true && win.Maity.neverAPage(["maintainer", "maity", "members"]) === true,
     "never a page: the same shapes as the hub's (hub/tests/test_never_a_page.py), Why, observe, an agent's page and own words left out");
+  // A first word that is no handle by js/dom.js's one pattern, or a reserved first word, is never a page whatever
+  // follows; 31 characters still are a handle (tsk-j9cpht9kf9yn).
+  expect(win.Maity.neverAPage(["-x"]) === true && win.Maity.neverAPage(["Abc"]) === true
+    && win.Maity.neverAPage(["a".repeat(32)]) === true && win.Maity.neverAPage(["components"]) === true
+    && win.Maity.neverAPage(["a".repeat(31)]) === false,
+    "never a page: a leading dash, an upper-case letter, 32 characters and a reserved first word; 31 characters are a handle");
   await go("#/maintainer/maity/constructor");
   expect(text(main).includes("Page not found") && plainTitle() === "Page not found · Maity", "prototype key is no view, sane title");
   await go("#/maintainer/maity/nonsense");
@@ -2174,6 +2180,17 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       && ["online", "away", "offline", "paused", "revoked"].every((p) => ww("presence", p) === win.Maity.t("chat.presence." + p))
       && ww("presence", "dormant") === win.Maity.t("org.fleet.dormant") && ww("presence", "later") === "later" && ww("checks", "later") === "later"
       && !wwOwn.length, "words: one checks set and one presence set, no page with its own " + wwOwn.join(", "));
+  }
+  // A handle's syntax is one pattern, js/dom.js's NAME_RULES.handle (tsk-j9cpht9kf9yn): no other page writes its own.
+  // js/api.js is the fixture hub, left out: its copies are tsk-808exssdj9wt's. A pattern that holds a handle inside
+  // a larger one (an image or attachment address, an id link) is no copy; the literal matches the whole regex only.
+  {
+    const handleLiteral = "/^[a-z0-9][a-z0-9-]{1,30}$/";
+    const handleCopies = fs.readdirSync(path.join(WEB, "js")).filter((f) => f.endsWith(".js") && f !== "api.js")
+      .map((f) => [f, fs.readFileSync(path.join(WEB, "js", f), "utf8").split(handleLiteral).length - 1]).filter(([, n]) => n > 0);
+    expect(JSON.stringify(handleCopies) === JSON.stringify([["dom.js", 1]])
+      && win.Maity.dom.NAME_RULES.handle.test.source === "^[a-z0-9][a-z0-9-]{1,30}$",
+      "handles: the plain handle pattern is written once, in js/dom.js " + JSON.stringify(handleCopies));
   }
   // One way to say a success, the hub's field refusals and a form field (tsk-d2mm4pwvwzza). A case
   // reads false, never throws, where its helper is gone, so each fails on its own.
@@ -14896,6 +14913,11 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   hdInput().value = "bosses"; hdInput().dispatch("input");
   await hdRename("Bad_Handle");
   expect(!hdPatches.length && text(main.querySelector(".handle-form .field-error")).includes("Six to 31 characters: lower-case letters"), "handles: a handle with the wrong syntax is refused locally, with a person's rule of six to 31");
+  // A leading dash breaks the one pattern of js/dom.js too (tsk-j9cpht9kf9yn).
+  await hdRename("-abcdef");
+  expect(!hdPatches.length && hdInput().getAttribute("aria-invalid") === "true"
+    && text(main.querySelector(".handle-form .field-error")).includes("Six to 31 characters: lower-case letters"),
+    "handles: a handle with a leading dash is refused locally, no PATCH sent");
   await hdRename("boss");
   expect(hdPatches.length === 1 && hdPatches[0][0] === "/me" && JSON.stringify(hdPatches[0][1]) === JSON.stringify({ handle: "boss" }), "handles: a rename is PATCH /me {handle}");
   expect(text(main).includes("@boss") && text(main).includes("Aliases: @maintainer") && text(main).includes("the old handle stays as an alias"), "handles: the new handle shows and the old one is an alias");
