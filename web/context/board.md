@@ -372,13 +372,13 @@ repeated reads beside every opened card and in the chat.
 
 The board asked for every card of its window in one list (`status=all`
 with `closed_after`), page after page, each page waiting for the one
-before. It now asks five groups at once: `proposed`, `open`,
-`in_progress`, `blocked,review`, and `done,cancelled` with the closed
-window. Each group follows its own pages. The board orders every column
-itself, so the groups may answer in any order. Five reads are not one
+before. It now asks six groups at once: `proposed`, `open`,
+`in_progress`, `blocked,review`, and `done` and `cancelled` each with the
+closed window. Each group follows its own pages. The board orders every column
+itself, so the groups may answer in any order. Six reads are not one
 snapshot: a card moved from a group not yet answered into one already
 answered would be in neither, and one moved the other way in both. So once
-all five have answered, the board reads the cards changed since a minute
+all six have answered, the board reads the cards changed since a minute
 before the reads began (the start taken on the hub's clock, the minute a
 margin for its skew): `status=all` with the window and `order=updated`,
 newest first, pages of 50, until the first card older than that. Each card
@@ -390,7 +390,7 @@ before saw. The comparison includes that time itself: a card changed in
 the same second as the newest one is recovered too. A pass of one page has
 no gap and ends the reading.
 Since tsk-d4anfsk1e94j the closed group is two reads, `done` and
-`cancelled`, one page of 50 each (b7b0a38f): six reads, not five.
+`cancelled`, one page of 50 each (b7b0a38f).
 After three passes that each followed a cursor, the board falls back
 (since tsk-t104rfvhnsft). It keeps the cards it has read and reads, one
 after the other: every open card in one list of the open statuses
@@ -425,7 +425,9 @@ The cost: one request per group, each following its own pages, then the
 changed-cards read, whose passes each read pages until a card older than
 their start or the end of the window, and where all three passes followed
 a cursor, the open list with all its pages and then the two closed first
-pages side by side. At most five requests are in flight at once. The wait is
+pages side by side. At most six card requests are in flight at once (four
+open groups, two closed first pages); the reconcile fallback reads only
+after them, at most two at once. The wait is
 the longest group plus the changed-cards read's pages, one after the other,
 not the sum of every page.
 
@@ -441,8 +443,8 @@ not the sum.
   the reader. Taken up on 2026-11-10, after prod measured the closed
   window as the board's longest wait: [the board draws once the open
   groups have answered](#the-board-draws-once-the-open-groups-have-answered-the-closed-columns-follow).
-- One request per status: seven instead of five, for groups (`blocked`,
-  `review`; `done`, `cancelled`) that are small next to the rest.
+- One request per status: seven instead of six, for a group (`blocked`,
+  `review`) that is small next to the rest.
 - Reconciling from the project's event feed (the cards a task event names
   during the reads): a reader who is neither owner nor admin is in few
   events' audiences (§6.11), so a move could stay unseen. The changed-cards
@@ -623,15 +625,15 @@ is listed, so the wording says exactly that.
 **Status:** needs-review
 **Evidence:** confirmed
 **Source:** card tsk-a5pxwgkgr73e: the owner's feedback on deploy 6 (2026-11-10, the board one of two pages still over 1 s); the operators' per-call measurement of the board on rev 30 (2026-11-10: the five group reads start together and take 83–203 ms each; the closed group then pages serially, 4 pages of 200, about 0.9 s and 550 kB); the coordinator's go for this change the same day
-**See:** board.md#the-board-reads-its-column-groups-side-by-side — 145f0bf3-3024-414a-8026-19dad1960ff7 — as of 2026-11-10
+**See:** board.md#the-board-reads-its-column-groups-side-by-side — 145f0bf3-3024-414a-8026-19dad1960ff7 — as of 2026-12-21
 **Revisit when:** the hub serves the closed window in one page or a smaller shape, the closed window changes, or the board's first draw is measured over 1 s again
 
-The board still asks its five groups at once and reconciles as before
+The board still asks its six groups at once and reconciles as before
 (the entry above). What changed is when it first draws: once the four open
 groups (`proposed`, `open`, `in_progress`, `blocked,review`) have
-answered, with their cards, while the closed group (`done,cancelled` with
-the 14-day window) is still paging. Until the whole read is in, the Done
-and Cancelled columns hold no count and say that the closed cards are
+answered, with their cards, while the closed first pages (`done` and
+`cancelled`, one page each with the 14-day window) may still be read.
+Until the whole read is in, the Done and Cancelled columns hold no count and say that the closed cards are
 being read; if that read fails, those columns say so and the open ones
 stay as drawn. A failure of the read again of the cards changed meanwhile,
 after the groups have answered, is named as that, not as a failed read of
