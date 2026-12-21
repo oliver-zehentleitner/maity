@@ -1290,9 +1290,10 @@ The personal default `not_listening {mode, minutes}` is one more key of the huma
 stored notification preferences (`notification_settings.preferences`, filled from
 `DEFAULTS` on read like the others), so it needed no migration. The override for one
 project is a JSON column `own_settings` on that membership (migration 0091), each
-setting `null` for "use the personal default". `member_settings.not_listening_minutes`
-gives the effective threshold, the override or else the personal `minutes`; the
-owner's digest (§5.3) is to read it when it comes (card tsk-32g2cjbm52ft). The export
+setting `null` for "use the personal default". `own_settings` reads the stored
+override (`own_minutes`) and gives the effective threshold, the override or else the
+personal `minutes`: `minutes` for one membership (the route), `thresholds` for a set of
+projects (the owner's digest, §5.3); the export reads the override there too. The export
 (§2) carries the personal `not_listening` with the notification settings and each
 membership's `own_settings` with the membership, since both are the person's.
 

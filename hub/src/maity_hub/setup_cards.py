@@ -110,13 +110,6 @@ def stored(options: dict[str, Any]) -> dict[str, Any]:
     return {**options, "cards": None}
 
 
-def view(project: Any) -> dict[str, Any]:
-    """`setup` of the project view (§6.1). A project from before the CI, dashboard and path
-    options has them as `false`, `false` and `null`, written by the migration that added them."""
-    value: dict[str, Any] = project.setup
-    return value
-
-
 def _body(key: str, project: Any, hub_url: str, full_name: str) -> str:
     repository = project.repository_url
     path = project.setup.get(DASHBOARD_PATH)
