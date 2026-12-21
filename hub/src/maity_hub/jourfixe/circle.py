@@ -82,17 +82,14 @@ def owner_agents(conn: Connection, project_id: str, human_id: str) -> list[str]:
 
 
 def reads(conn: Connection, round_row: Any, mine: Any) -> bool:
-    """Whether the member reads the round (§20.7)."""
-    owner = owner_of(round_row)
-    if owner is None:
-        return True
-    if mine.principal_id == owner or moderates(conn, round_row, mine):
-        return True
-    return mine.kind == "agent" and agent_owners.owns(conn, owner, mine.principal_id)
+    """Whether the member reads the round (§20.7): `reads_member` for the caller's row."""
+    return reads_member(conn, round_row, mine.row)
 
 
 def reads_member(conn: Connection, round_row: Any, member: Any) -> bool:
-    """`reads` for a membership row rather than a caller."""
+    """Whether the membership row reads the round (§20.7): every member, or for a round of an
+    owner's series its `circle_owner`, that owner's agents and the moderator while it holds
+    the right. A human row has no agent, so only the first two can match it."""
     who = member_id(member)
     owner = owner_of(round_row)
     if owner is None:

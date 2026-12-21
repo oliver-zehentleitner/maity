@@ -33,6 +33,12 @@ def refused(reason: str, message: str) -> ApiError:
     return ApiError(403, "forbidden", message, {"reason": reason})
 
 
+def state_error(round_row: Any, message: str, **details: Any) -> ApiError:
+    """`jour_fixe_state` (409) with the round's `status` and what the call adds: the exchange
+    and the report name the `step`, the answer window nothing more (§20.9)."""
+    return ApiError(409, "jour_fixe_state", message, {"status": round_row.status, **details})
+
+
 def tag(key: str, round_id: str, member_id: str) -> str:
     return hmac.new(
         bytes.fromhex(key), f"{round_id}\n{member_id}".encode(), hashlib.sha256
@@ -71,9 +77,7 @@ def submit(
     if not is_participant(round_row, mine):
         raise refused("not_participant", "only the round's participants answer")
     if not window_open(round_row):
-        raise ApiError(
-            409, "jour_fixe_state", "the answer window is closed", {"status": round_row.status}
-        )
+        raise state_error(round_row, "the answer window is closed")
     check_texts(texts)
     mark = tag(round_row.tag_key, round_row.id, mine.principal_id)
     try:
@@ -169,9 +173,7 @@ def withdraw(conn: Connection, round_row: Any, mine: Any) -> dict[str, Any]:
     """While the window is open: an anonymous answer is deleted outright, found by its tag;
     a named one keeps a record with its author. The tag stays, so no second answer."""
     if not window_open(round_row):
-        raise ApiError(
-            409, "jour_fixe_state", "the answer window is closed", {"status": round_row.status}
-        )
+        raise state_error(round_row, "the answer window is closed")
     rows = conn.execute(
         select(t.jour_fixe_answer).where(
             t.jour_fixe_answer.c.round_id == round_row.id,

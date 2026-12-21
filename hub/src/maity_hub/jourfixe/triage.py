@@ -15,15 +15,15 @@ from zoneinfo import ZoneInfo
 
 from sqlalchemy import Connection, insert, or_, select, update
 
-from maity_hub import chat_gate, clock, inbox, namespace, preferences, ticker
+from maity_hub import agent_owners, chat_gate, clock, inbox, namespace, preferences, ticker
 from maity_hub import tables as t
 from maity_hub.board import history
-from maity_hub.errors import ApiError, invalid
+from maity_hub.errors import invalid
 from maity_hub.events import Actor, emit, lock_project
 from maity_hub.forge import Forge
 from maity_hub.ids import new_id
-from maity_hub.jourfixe import choices, circle, views
-from maity_hub.jourfixe.answers import refused
+from maity_hub.jourfixe import choices, circle, rounds, views
+from maity_hub.jourfixe.answers import refused, state_error
 from maity_hub.policy import CLOSED_STATES, REASON_STATES
 from maity_hub.scopes import in_admin_team
 
@@ -32,14 +32,6 @@ FINDINGS_MAX, PROPOSALS_MAX = 50, 20  # §1.7
 FINDING_BYTES, SUMMARY_BYTES, REASON_BYTES = 1024, 8192, 2048
 CARD_REASON = "jour fixe proposal"  # the reason §6.1 asks for in plan and review
 OPTIONS = [{"id": "adopt", "label": "Adopt"}, {"id": "reject", "label": "Reject"}]
-
-
-def _reload(conn: Connection, round_id: str) -> Any:
-    return conn.execute(select(t.jour_fixe_round).where(t.jour_fixe_round.c.id == round_id)).one()
-
-
-def _state(round_row: Any, message: str) -> ApiError:
-    return ApiError(409, "jour_fixe_state", message, {"status": round_row.status, "step": None})
 
 
 def _day(round_row: Any) -> date:
@@ -73,8 +65,8 @@ def may_decide(conn: Connection, round_row: Any, mine: Any) -> bool:
         return in_admin_team(mine.trust, mine.role)
     if mine.kind == "human":
         return bool(mine.principal_id == owner)
-    return in_admin_team(mine.trust, mine.role) and mine.principal_id in circle.owner_agents(
-        conn, round_row.project_id, owner
+    return in_admin_team(mine.trust, mine.role) and agent_owners.owns(
+        conn, owner, mine.principal_id
     )
 
 
@@ -109,13 +101,15 @@ def submit_report(
 ) -> None:
     """The moderator's report, made final with what it files and opens."""
     lock_project(conn, round_row.project_id)
-    round_row = _reload(conn, round_row.id)
+    round_row = rounds.load(conn, round_row.id)
     if not circle.moderates(conn, round_row, mine):
         raise refused("not_moderator", "only the round's moderator writes the report")
     if chat_gate.moderator_held(conn, round_row.conversation_id, mine.id):
         raise refused("waiting", "the moderator waits for its owner's yes (§9.6)")
     if round_row.status != "reporting":
-        raise _state(round_row, "the report is due once the exchange has closed, and only once")
+        raise state_error(
+            round_row, "the report is due once the exchange has closed, and only once", step=None
+        )
     from maity_hub.jourfixe.exchange import too_long
 
     too_long(
@@ -276,8 +270,6 @@ def _file_request(
     elif personal:
         to = {"to_kind": "human", "to_human": keeper, "personal": True}
     request_id = new_id("request")
-    round_line = f"From the jour fixe of {_day(round_row).isoformat()} (round {round_row.id})."
-    summary = f"{proposal['reason']}\n\n{round_line}" if proposal.get("reason") else round_line
     conn.execute(
         insert(t.request).values(
             {
@@ -285,7 +277,7 @@ def _file_request(
                 "project_id": round_row.project_id,
                 "class": "decision",
                 "title": proposal["title"],
-                "summary": summary,
+                "summary": card_body(round_row, proposal),
                 "mentions": [],
                 "options": OPTIONS,
                 "priority": "normal",
@@ -382,6 +374,9 @@ def open_card(
 
 
 def card_body(round_row: Any, proposal: dict[str, Any]) -> str:
+    """A proposal's text with the round it comes from: the card's body and its decision
+    request's summary. `redaction.redact_proposal` compares a card's body with it to tell
+    whether a person edited the card."""
     line = f"From the jour fixe of {_day(round_row).isoformat()} (round {round_row.id})."
     return f"{proposal['reason']}\n\n{line}" if proposal.get("reason") else line
 
@@ -495,7 +490,7 @@ def settle(
     marker = request.jour_fixe
     if marker is None or reply_id != "adopt":
         return
-    round_row = _reload(conn, marker["round_id"])
+    round_row = rounds.load(conn, marker["round_id"])
     proposal = next(p for p in round_row.report["proposals"] if p["id"] == marker["proposal_id"])
     project = conn.execute(select(t.project).where(t.project.c.id == request.project_id)).one()
     if proposal["redaction"] is not None:
