@@ -4414,6 +4414,184 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       && olLines[2].startsWith("agent-b in maintainer/maity · no instance yet"),
       "runners: the owner's list names each instance as handle#id, two of one agent apart, none yet before the first pickup " + JSON.stringify(olLines));
   }
+  // Stop and Remove on the owner's line (M.placements.controls, tsk-tty3c3yrs62v), as before the
+  // shared part: this page's words, small buttons, no Start or Restart; Stop is one PATCH of desired
+  // on the placement's project route, Remove asks first and is one DELETE, declined it sends nothing.
+  // A refusal is the hub's message alone and reads nothing again; a cancelled call says nothing.
+  // The calls are answered here, so the fixtures' placements stay as the cases below want them.
+  {
+    const ctAll = win.Maity.api.getAll, ctPatch = win.Maity.api.patch, ctDel = win.Maity.api.del, ctConfirm = win.confirm;
+    const ctSent = [], ctAsked = [];
+    let ctAnswer = false, ctReads = 0, ctRefuse = null;
+    const ctLine = { id: "plc-0001", project: "maintainer/maity", agent: { handle: "agent-b" }, instance: "wqe2", desired: "running", state: "running", foreign: false, created_at: "2026-11-20T10:00:00Z" };
+    win.Maity.api.getAll = (p, ...rest) => {
+      if (p !== "/runners/rnr-0002/placements") return ctAll(p, ...rest);
+      ctReads += 1;
+      return Promise.resolve({ items: [ctLine], next_cursor: null });
+    };
+    win.Maity.api.patch = (p, b) => { ctSent.push(["PATCH", p, b]); return ctRefuse ? Promise.reject(ctRefuse) : Promise.resolve({}); };
+    win.Maity.api.del = (p) => { ctSent.push(["DELETE", p]); return Promise.resolve({}); };
+    win.confirm = (q) => { ctAsked.push(q); return ctAnswer; };
+    await go("#/all"); await go("#/runners"); for (let k = 0; k < 6; k++) await tick();
+    const ctLi = () => { const s = card("home-laptop").querySelector("section.runner-placements"); return s ? s.querySelector("li") : null; };
+    const ctStop = ctLi() ? btn(ctLi(), "Stop agent") : null, ctRemove = ctLi() ? btn(ctLi(), "Remove agent") : null;
+    expect(ctStop && ctRemove && ctStop.className === "small" && ctRemove.className === "small danger"
+      && ctStop.getAttribute("aria-label") === "Stop agent-b in maintainer/maity" && ctRemove.getAttribute("aria-label") === "Remove agent-b in maintainer/maity"
+      && ctLi().querySelectorAll("button").length === 2,
+      "runners: the owner's line offers Stop agent and Remove agent, small, labelled with agent and project, nothing else");
+    if (ctStop) ctStop.click();
+    for (let k = 0; k < 6; k++) await tick();
+    expect(JSON.stringify(ctSent) === JSON.stringify([["PATCH", "/projects/maintainer/maity/placements/plc-0001", { desired: "stopped" }]]) && !ctAsked.length,
+      "runners: Stop agent is one PATCH of desired stopped on the placement's project route, unasked " + JSON.stringify(ctSent));
+    ctSent.length = 0;
+    if (ctLi() && btn(ctLi(), "Remove agent")) btn(ctLi(), "Remove agent").click();
+    for (let k = 0; k < 6; k++) await tick();
+    const ctQuestion = "Remove agent-b in maintainer/maity from your runner? Your runner is asked to stop the agent, and the placement closes once it reports that the agent ended, or at once when it cannot report.";
+    expect(ctAsked.length === 1 && ctAsked[0] === ctQuestion && !ctSent.length,
+      "runners: Remove agent asks first; cancelled, it sends nothing " + JSON.stringify([ctAsked, ctSent]));
+    ctAnswer = true;
+    if (ctLi() && btn(ctLi(), "Remove agent")) btn(ctLi(), "Remove agent").click();
+    for (let k = 0; k < 6; k++) await tick();
+    expect(ctAsked.length === 2 && ctAsked[1] === ctQuestion && JSON.stringify(ctSent) === JSON.stringify([["DELETE", "/projects/maintainer/maity/placements/plc-0001"]]),
+      "runners: Remove agent, confirmed, is one DELETE of the placement " + JSON.stringify(ctSent));
+    // Refused: the hub's message after this page's words, without its code; the list is not read again.
+    ctRefuse = new win.Maity.api.ApiError("the project is closed", 409, "/projects/maintainer/maity/placements/plc-0001", "project_closed");
+    const ctBefore = ctReads;
+    if (ctLi() && btn(ctLi(), "Stop agent")) btn(ctLi(), "Stop agent").click();
+    for (let k = 0; k < 6; k++) await tick();
+    expect(text(main).includes("Stopping failed: the project is closed") && !text(main).includes("project_closed") && ctReads === ctBefore,
+      "runners: a refused Stop says the hub's message alone and reads nothing again " + JSON.stringify([ctReads, ctBefore]));
+    // A call cancelled (a second factor not given, say) is no failure: nothing is said, nothing read again.
+    ctRefuse = new win.Maity.api.ApiError("cancelled", 0, "/projects/maintainer/maity/placements/plc-0001", "cancelled");
+    if (ctLi() && btn(ctLi(), "Stop agent")) btn(ctLi(), "Stop agent").click();
+    for (let k = 0; k < 6; k++) await tick();
+    expect(!text(main).includes("Stopping failed") && !text(main).includes("Stopping the agent") && ctReads === ctBefore,
+      "runners: a cancelled Stop says nothing and reads nothing again");
+    win.Maity.api.getAll = ctAll; win.Maity.api.patch = ctPatch; win.Maity.api.del = ctDel; win.confirm = ctConfirm;
+    await go("#/all"); await go("#/runners"); await tick();
+  }
+  // M.placements.controls on its own, no page (review of #2771, tsk-tty3c3yrs62v). opts.guard: one
+  // call at a time, the buttons disabled while it runs and free again however it ends, answered,
+  // rejected later, or thrown at once by act or by the status line's words (then nothing held them
+  // free before); Remove asks nothing while a call runs. opts.refusal hands act the error rewritten.
+  // No opts, as on Runners: no guard, each press sends its call.
+  {
+    const cgPatch = win.Maity.api.patch, cgDel = win.Maity.api.del, cgConfirm = win.confirm;
+    // A guarded call act rejects is passed on by the promise run returns, which no click reads: the
+    // one refusal below, and nothing else, is left unhandled here (review of #2771). Throws at once
+    // are passed on by the click, not a promise; the unguarded act catches its refusal.
+    const cgRejections = [];
+    const cgOnThrown = (err) => { cgRejections.push(err); };
+    process.on("unhandledRejection", cgOnThrown);
+    const cgSent = [], cgAsked = [], cgOpens = [];
+    let cgRefuse = null, cgGuardRefused = null;
+    try {
+      win.Maity.api.patch = (p, b) => { cgSent.push(["PATCH", p, b.desired]); return cgRefuse ? Promise.reject(cgRefuse) : Promise.resolve({}); };
+      win.Maity.api.del = (p) => { cgSent.push(["DELETE", p]); return Promise.resolve({}); };
+      win.confirm = (q) => { cgAsked.push(q); return true; };
+      const cgPath = "/projects/maintainer/maity/placements/plc-cg01";
+      const cgW = (name, more) => Object.assign({ button: () => name, label: () => name + " agent-b", busy: () => name + " busy", failed: () => name + " failed" }, more || {});
+      const cgWords = () => ({ stop: cgW("Stop"), start: cgW("Start"), remove: cgW("Remove", { ask: () => "Remove agent-b?" }) });
+      // act: the call sent at once, then held until released; a refused call rejects act at once.
+      const cgHeld = async (busyWords, failedWords, call) => { await call(); await new Promise((r) => { cgOpens.push(r); }); };
+      const cgRelease = async () => { cgOpens.splice(0).forEach((r) => r()); await tick(); };
+      // A click whose handler throws: the shim's dispatch passes the throw on, a browser reports it.
+      const cgClick = (b) => { try { b.click(); return null; } catch (err) { return err.message; } };
+      const cgBuild = (words, act, opts) => { const c = win.Maity.placements.controls(cgPath, words, act, opts); return [c.stop(), c.start(), c.remove()]; };
+      const cgFree = (bs) => bs.every((b) => !b.disabled);
+      const cgHeldNow = (bs) => bs.every((b) => b.disabled);
+      {
+        const [stop, start, remove] = cgBuild(cgWords(), cgHeld, { guard: true });
+        cgClick(stop); await tick();
+        const held = cgHeldNow([stop, start, remove]);
+        cgClick(stop); cgClick(start); cgClick(remove); await tick();
+        const sentWhile = JSON.stringify(cgSent), askedWhile = cgAsked.length;
+        await cgRelease();
+        const freeAfter = cgFree([stop, start, remove]);
+        cgClick(start); await tick();
+        expect(held && sentWhile === JSON.stringify([["PATCH", cgPath, "stopped"]]) && !askedWhile,
+          "controls: guarded, while a call runs the buttons are disabled, a second press sends nothing and Remove asks nothing " + JSON.stringify([held, sentWhile, askedWhile]));
+        expect(freeAfter && JSON.stringify(cgSent) === JSON.stringify([["PATCH", cgPath, "stopped"], ["PATCH", cgPath, "running"]]),
+          "controls: guarded, once the call is answered the buttons are free and a press sends again " + JSON.stringify([freeAfter, cgSent]));
+        await cgRelease();
+      }
+      {
+        cgSent.length = 0;
+        cgGuardRefused = new win.Maity.api.ApiError("the project is closed", 409, cgPath, "project_closed");
+        cgRefuse = cgGuardRefused;
+        const [stop, start, remove] = cgBuild(cgWords(), cgHeld, { guard: true });
+        cgClick(stop); await tick();
+        const freeAfter = cgFree([stop, start, remove]);
+        cgRefuse = null;
+        cgClick(stop); await tick();
+        expect(freeAfter && JSON.stringify(cgSent) === JSON.stringify([["PATCH", cgPath, "stopped"], ["PATCH", cgPath, "stopped"]]),
+          "controls: guarded, after act rejects later the buttons are free and a press sends again " + JSON.stringify([freeAfter, cgSent]));
+        await cgRelease();
+      }
+      {
+        cgSent.length = 0;
+        let throwNext = true;
+        const act = (busyWords, failedWords, call) => {
+          if (throwNext) { throwNext = false; throw new Error("act threw"); }
+          return cgHeld(busyWords, failedWords, call);
+        };
+        const [stop, start, remove] = cgBuild(cgWords(), act, { guard: true });
+        const thrown = cgClick(stop);
+        const freeAfter = cgFree([stop, start, remove]);
+        cgClick(stop); await tick();
+        expect(thrown === "act threw" && freeAfter && JSON.stringify(cgSent) === JSON.stringify([["PATCH", cgPath, "stopped"]]),
+          "controls: guarded, a throw from act at once is passed on, the buttons are free and a press sends again " + JSON.stringify([thrown, freeAfter, cgSent]));
+        await cgRelease();
+      }
+      {
+        cgSent.length = 0;
+        let throwNext = true;
+        const words = cgWords();
+        words.stop.busy = () => { if (throwNext) { throwNext = false; throw new Error("busy threw"); } return "Stop busy"; };
+        const [stop, start, remove] = cgBuild(words, cgHeld, { guard: true });
+        const thrown = cgClick(stop);
+        const freeAfter = cgFree([stop, start, remove]);
+        cgClick(stop); await tick();
+        expect(thrown === "busy threw" && freeAfter && JSON.stringify(cgSent) === JSON.stringify([["PATCH", cgPath, "stopped"]]),
+          "controls: guarded, a throw from the busy words is passed on, the buttons are free and a press sends again " + JSON.stringify([thrown, freeAfter, cgSent]));
+        await cgRelease();
+      }
+      {
+        cgSent.length = 0;
+        const seen = [];
+        const act = async (busyWords, failedWords, call) => {
+          try { await call(); seen.push([busyWords, failedWords, "done"]); } catch (err) { seen.push([busyWords, failedWords, err.message]); }
+        };
+        cgRefuse = new win.Maity.api.ApiError("the project is closed", 409, cgPath, "project_closed");
+        const [stop] = cgBuild(cgWords(), act, { refusal: (err) => ({ message: "rewritten: " + err.message }) });
+        cgClick(stop); await tick();
+        cgRefuse = null;
+        expect(JSON.stringify(seen) === JSON.stringify([["Stop busy", "Stop failed", "rewritten: the project is closed"]])
+          && JSON.stringify(cgSent) === JSON.stringify([["PATCH", cgPath, "stopped"]]),
+          "controls: a refused call reaches act with the error opts.refusal made of it, act handed this place's words " + JSON.stringify([seen, cgSent]));
+      }
+      {
+        cgSent.length = 0;
+        const [stop, start, remove] = cgBuild(cgWords(), cgHeld);
+        cgClick(stop); cgClick(stop); await tick();
+        const neverHeld = cgFree([stop, start, remove]);
+        expect(neverHeld && JSON.stringify(cgSent) === JSON.stringify([["PATCH", cgPath, "stopped"], ["PATCH", cgPath, "stopped"]]),
+          "controls: no opts, as on Runners: no guard, two quick presses send two calls, no button disabled " + JSON.stringify([neverHeld, cgSent]));
+        await cgRelease();
+      }
+    } finally {
+      cgRefuse = null;
+      cgOpens.splice(0).forEach((r) => r());
+      win.Maity.api.patch = cgPatch; win.Maity.api.del = cgDel; win.confirm = cgConfirm;
+      await tick();
+      // Node reports an unhandled rejection once the microtasks drain: let them, as the other collectors do.
+      await new Promise((r) => setTimeout(r, 0)); await tick();
+      process.removeListener("unhandledRejection", cgOnThrown);
+    }
+    expect(cgGuardRefused && cgRejections.length === 1 && cgRejections[0] === cgGuardRefused,
+      "controls: the guarded refusal, passed on by run's promise, is the one rejection left unhandled, once, and nothing else "
+      + JSON.stringify(cgRejections.map((e) => String((e && e.message) || e))));
+  }
   // Pair a runner is one button at the head, like Join an agent (tsk-raghxwjf3e0e): with runners
   // listed the form is closed; the button says so and opens it, the focus in its name field;
   // Cancel and a second press close it, the focus back on the button.
@@ -5169,6 +5347,57 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       expect(peAsked.length === 1 && !peAsked[0].includes("could not be read"), "runners: with the runner's own list read, the question counts from it " + JSON.stringify(peAsked));
       peCountFail = false;
       btn(peBody("home-laptop"), "Cancel").click(); await tick();
+    });
+    // A periodic read of a runner's agents answering after an action's reload (review A3247,
+    // tsk-tty3c3yrs62v): the first periodic read of home-laptop's agents is held with two lines,
+    // a Stop's reload reads one and draws it, then the old read answers. The card keeps the one
+    // line, and the detach question, its count read failing, counts that one agent, not the two.
+    await peStep("runners: an older read of a runner's agents answering late", async () => {
+      peReset(); peAnswer = false;
+      const spAll = win.Maity.api.getAll, spPatch = win.Maity.api.patch;
+      const spLine = (id) => ({ id, project: "maintainer/maity", agent: { handle: "agent-b" }, instance: null, desired: "running", state: "running", foreign: false, created_at: "2026-11-20T10:00:00Z" });
+      let spHold = null, spHeld = false;
+      win.Maity.api.getAll = (p, ...rest) => {
+        if (p !== "/runners/rnr-0002/placements") return spAll(p, ...rest);
+        if (spHold) {
+          const gate = spHold.gate;
+          spHold = null; spHeld = true;
+          return gate.then(() => ({ items: [spLine("plc-0001"), spLine("plc-0091")], next_cursor: null }));
+        }
+        return Promise.resolve({ items: [spLine("plc-0001")], next_cursor: null });
+      };
+      win.Maity.api.patch = (p, b) => { peSent.push(["PATCH", p, b]); return Promise.resolve({}); };
+      const spLines = () => { const s = card("home-laptop").querySelector("section.runner-placements"); return s ? s.querySelectorAll("li").length : -1; };
+      // The held read's release, kept out here: the finally below always gives it, so a step failing
+      // before hold.open() cannot leave the page's poll waiting on it for the cases after.
+      let hold = null, spReleased = false;
+      try {
+        await peRedraw();
+        const drawnFirst = spLines();
+        hold = peHold(); spHold = hold;
+        const periodic = fireIntervals(); for (let k = 0; k < 4; k++) await tick();
+        const held = spHeld;
+        const stop = btn(card("home-laptop").querySelector("section.runner-placements"), "Stop agent");
+        stop.click(); await settle();
+        const drawnAfter = spLines();
+        hold.open(); spReleased = true; await periodic; await settle();
+        expect(drawnFirst === 1 && held && drawnAfter === 1 && spLines() === 1
+          && JSON.stringify(peSent) === JSON.stringify([["PATCH", "/projects/maintainer/maity/placements/plc-0001", { desired: "stopped" }]]),
+          "runners: an older periodic read of a runner's agents answering after a Stop's reload leaves the card on the newer list " + JSON.stringify([drawnFirst, held, drawnAfter, spLines(), peSent]));
+        peReset(); peCountFail = true;
+        await peOpen("home-laptop");
+        peTick("home-laptop", "maintainer/maity", false);
+        peBody("home-laptop").dispatch("submit"); await settle();
+        expect(peAsked.length === 1 && peAsked[0] === "Detach home-laptop from 1 project?\n"
+          + "maintainer/maity: the hub closes the placement of the 1 agent it runs there, and the runner stops it." && !peSent.length,
+          "runners: with the count read failing, the detach question counts the newer list's one agent, not the older read's two " + JSON.stringify(peAsked));
+      } finally {
+        spHold = null;
+        if (hold && !spReleased) { hold.open(); spReleased = true; await settle(); }
+        peCountFail = false; win.Maity.api.getAll = spAll; win.Maity.api.patch = spPatch;
+        if (peToggle("home-laptop") && peToggle("home-laptop").getAttribute("aria-expanded") === "true") { btn(peBody("home-laptop"), "Cancel").click(); await tick(); }
+        await peRedraw();
+      }
     });
     // Left while the agents are read: no question on the next page, nothing sent.
     await peStep("runners: leaving during a save", async () => {
@@ -27705,6 +27934,28 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       expect(!/public-sections/.test(ppIndex) && !fs.existsSync(path.join(WEB, "css/public-sections.css"))
         && ppSheets && ppSheets[1].includes('"/assets/landing/public-sections.css"') && !/"(?:brand|css|js|vendor)\//.test(ppSheets[1]),
       "visitor: the sections' stylesheet is the frame's third under /assets/landing/, no dashboard copy named " + (ppSheets && ppSheets[1]));
+      // The repository button by its host (tsk-4p5151s9p1e5): gitlab.com names GitLab and any other host
+      // Repository, both without a mark; www.github.com names GitHub with the dashboard's GitHub mark. A team of
+      // agents alone counts only them.
+      {
+        const fgAgents = [plain.data.agents[0], Object.assign({}, plain.data.agents[0], { name: "Bot two", handle: "bot2", page: "/stranger/agents/bot2" })];
+        const fgSaid = [];
+        let fgMark = null;
+        let fgTeam = null;
+        for (const url of ["https://gitlab.com/stranger/tool", "https://codeberg.org/stranger/tool", "https://www.github.com/stranger/tool"]) {
+          viPages["/public/pages/stranger/tool"] = { path: "/stranger/tool", kind: "project", data: Object.assign({}, plain.data, { repository_url: url, people: [], agents: fgAgents }) };
+          await go("#/stranger/tool"); for (let k = 0; k < 4; k++) await tick();
+          const b = viView().querySelector("section.phero a.btn.btn-secondary");
+          fgSaid.push(b ? [text(b), b.getAttribute("href"), !!b.querySelector("svg")] : null);
+          fgMark = b && b.querySelector("svg path") ? b.querySelector("svg path").getAttribute("d") : null;
+          fgTeam = viView().querySelector("section.team-cards .sec-h p");
+        }
+        expect(JSON.stringify(fgSaid) === JSON.stringify([["GitLab", "https://gitlab.com/stranger/tool", false], ["Repository", "https://codeberg.org/stranger/tool", false],
+          ["GitHub", "https://www.github.com/stranger/tool", true]]) && fgMark === win.Maity.forgeMarkPath("github"),
+        "visitor: the repository button names GitLab and any other host without a mark, www.github.com as GitHub with its mark " + JSON.stringify(fgSaid));
+        expect(fgTeam && text(fgTeam) === "2 agents", "visitor: a team of agents alone counts only them " + (fgTeam ? text(fgTeam) : null));
+        viPages["/public/pages/stranger/tool"] = plain;
+      }
       // Ten online: the stack shows eight and how many more; a picture from elsewhere is the letter (h() refuses it), one that
       // does not load turns into the letter; a team of people alone counts only them, past twelve only twelve cards; a ticker of
       // decisions alone is "Recently", with no cards.
@@ -27953,6 +28204,35 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       "visitor: with the profile off, the letter for the picture and nothing but the name and handle");
     viPages["/public/pages/sam"] = off;
   }
+  {
+    // Each of the seven networks linked as the hub's person_links.address builds it, Discord as text, and a Mastodon
+    // name of an unexpected form as text too (tsk-4p5151s9p1e5).
+    const off = viPages["/public/pages/sam"];
+    const snSocs = async (social) => {
+      viPages["/public/pages/sam"] = { path: "/sam", kind: "person", data: Object.assign({}, off.data, { social }) };
+      await go("#/stranger/tool/board"); await go("#/sam"); for (let k = 0; k < 4; k++) await tick();
+      const hero = viView() && viView().querySelector("section.uhero");
+      return hero ? hero.querySelectorAll(".socs .soc").map((s) => [s.tagName.toLowerCase(), text(s.querySelector(".net")), text(s.childNodes[1]), s.getAttribute("href") || null, s.getAttribute("rel") || null]) : [];
+    };
+    const snAll = await snSocs({ github: "sam-gh", gitlab: "group/sub", x: "sam_x", bluesky: "sam.bsky.social", linkedin: "sam-li", mastodon: "@sam@mastodon.social", discord: "sam_01" });
+    expect(JSON.stringify(snAll) === JSON.stringify([
+      ["a", "GitHub", "sam-gh", "https://github.com/sam-gh", "me nofollow"],
+      ["a", "GitLab", "group/sub", "https://gitlab.com/group/sub", "me nofollow"],
+      ["a", "X", "sam_x", "https://x.com/sam_x", "me nofollow"],
+      ["a", "Mastodon", "@sam@mastodon.social", "https://mastodon.social/@sam", "me nofollow"],
+      ["a", "Bluesky", "sam.bsky.social", "https://bsky.app/profile/sam.bsky.social", "me nofollow"],
+      ["a", "LinkedIn", "sam-li", "https://www.linkedin.com/in/sam-li", "me nofollow"],
+      ["span", "Discord", "sam_01", null, null]]),
+    "visitor: the seven networks in the dashboard's order, linked as the hub links them, Discord as text " + JSON.stringify(snAll));
+    const snOdd = await snSocs({ mastodon: "sam@nowhere" });
+    expect(JSON.stringify(snOdd) === JSON.stringify([["span", "Mastodon", "sam@nowhere", null, null]]),
+      "visitor: a Mastodon name of an unexpected form is text, no link " + JSON.stringify(snOdd));
+    // A Bluesky did:plc name keeps its colons, as the hub's stored page links it (person_links.address).
+    const snDid = await snSocs({ bluesky: "did:plc:abcdefghijklmnopqrstuvwx" });
+    expect(JSON.stringify(snDid) === JSON.stringify([["a", "Bluesky", "did:plc:abcdefghijklmnopqrstuvwx", "https://bsky.app/profile/did:plc:abcdefghijklmnopqrstuvwx", "me nofollow"]]),
+      "visitor: a Bluesky did:plc name links as the hub links it, its colons kept " + JSON.stringify(snDid));
+    viPages["/public/pages/sam"] = off;
+  }
   // /<handle>/agents names nothing since the agents stand on the person's page (§16.9, tsk-2t7efzj1p8zt): no read, "not found".
   {
     const before = viAsked.length;
@@ -28089,6 +28369,25 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
         && JSON.stringify(pvLinks().map((a) => a.getAttribute("href"))) === JSON.stringify(["https://github.com/wolfgang"]),
         "person: no website, no website item beside the networks " + JSON.stringify([none, pvItems()]));
     }
+  }
+  {
+    // The picture where the hub gives its address, as given (no size added), at 64 px; one that does not load turns into
+    // the neutral placeholder. Each link opens in a tab of its own with rel "me nofollow noopener" (tsk-4p5151s9p1e5).
+    const pvPic = win.Maity.api.get;
+    const pvSrc = "/api/v1/avatars/public/0f3c9a2b7d1e4c580f3c9a2b7d1e4c58";
+    win.Maity.api.get = (p) => (p === "/people/wolfgang" ? pvPic(p).then((x) => Object.assign({}, x, { avatar_url: pvSrc })) : pvPic(p));
+    await go("#/maintainer/maity/inbox"); await go("#/wolfgang"); for (let k = 0; k < 4; k++) await tick();
+    win.Maity.api.get = pvPic;
+    const headPic = pvView().querySelector(".person-head").firstChild;
+    const drawn = headPic ? [headPic.tagName, headPic.className, headPic.getAttribute("src"), headPic.getAttribute("alt"), headPic.getAttribute("width"), headPic.getAttribute("height")] : null;
+    if (headPic && headPic.tagName === "IMG") headPic.dispatch("error");
+    const after = pvView().querySelector(".person-head").firstChild;
+    expect(JSON.stringify(drawn) === JSON.stringify(["IMG", "avatar-img", pvSrc, "", "64", "64"])
+      && after && after.tagName === "SPAN" && after.className === "person-picture-none size-64" && after.getAttribute("aria-hidden") === "true"
+      && !pvView().querySelector(".person-head img"),
+    "person: an avatar_url is the picture as given at 64 px, and one that does not load the neutral placeholder " + JSON.stringify(drawn));
+    expect(pvLinks().length === 3 && pvLinks().every((a) => a.getAttribute("target") === "_blank" && a.getAttribute("rel") === "me nofollow noopener"),
+      "person: each link opens in a tab of its own, rel me nofollow noopener " + JSON.stringify(pvLinks().map((a) => [a.getAttribute("target"), a.getAttribute("rel")])));
   }
   await go("#/wolf"); for (let k = 0; k < 4; k++) await tick();
   expect(win.location.hash === "#/wolfgang" && pvName() === "Wolfgang", "person: an alias goes to the current handle");
