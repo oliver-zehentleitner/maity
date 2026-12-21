@@ -110,12 +110,11 @@ window.Maity = window.Maity || {};
   // A forge the repository button names by its own name; any other reads "Repository".
   const FORGE_HOSTS = { "github.com": "GitHub", "gitlab.com": "GitLab" };
   const HOST = /^https:\/\/(?:www\.)?([^/?#:]+)(?::\d+)?([^?#]*)/i;
-  // GitHub's mark (Octicons, MIT), as app.js draws it beside a repository; drawn as nodes, the
-  // dashboard's policy refuses an inline style.
-  const GITHUB_MARK = "M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0016 8c0-4.42-3.58-8-8-8z";
+  // GitHub's mark (Octicons, MIT), the one app.js draws beside a repository (M.forgeMarkPath, read
+  // when the hero is drawn); drawn as nodes, the dashboard's policy refuses an inline style.
   function githubMark() {
     return M.dom.svg("svg", { viewBox: "0 0 16 16", "aria-hidden": "true", focusable: "false", class: "ico" },
-      M.dom.svg("path", { d: GITHUB_MARK, fill: "currentColor" }));
+      M.dom.svg("path", { d: M.forgeMarkPath("github"), fill: "currentColor" }));
   }
 
   // A project link's short word for the link row: a page of the repository by the dashboard's own
@@ -145,16 +144,20 @@ window.Maity = window.Maity || {};
     const letter = () => h("span", { class: `${cls} ini`, "aria-hidden": "true" }, monogram(p.name, p.handle));
     const pic = typeof p.picture === "string" && p.picture ? `${p.picture}${p.picture.includes("?") ? "&" : "?"}s=${px > 32 ? 128 : 64}` : null;
     if (!pic) return letter();
+    return imageOr({ class: cls, src: pic, alt: "", width: String(px), height: String(px), decoding: "async" }, letter);
+  }
+  // An <img> of `attrs`, which turns into `fallback()` when it does not load, or that from the
+  // start where h() refuses its address (h() allows only the hub's own images). The caller keeps
+  // its own attributes, size and fallback; js/person.js draws its pictures with it too.
+  function imageOr(attrs, fallback) {
     try {
-      const img = h("img", { class: cls, src: pic, alt: "", width: String(px), height: String(px), decoding: "async" });
-      img.addEventListener("error", () => { if (img.parentNode) img.parentNode.replaceChild(letter(), img); });
+      const img = h("img", attrs);
+      img.addEventListener("error", () => { if (img.parentNode) img.parentNode.replaceChild(fallback(), img); });
       return img;
     } catch (refused) {
-      return letter(); // not an address the page may load (h() allows only the hub's own images)
+      return fallback();
     }
   }
-  // Whether a member of the project's lists is an agent: by its page, which the hub builds.
-  const agentPages = (d) => new Set((d.agents || []).map((a) => a.page));
 
   // Who is online, as the hub counts them (`online`), and who of them it names: their pictures as
   // a stack, the first STACK of them, and how many more.
@@ -167,13 +170,12 @@ window.Maity = window.Maity || {};
     const said = online.humans > 0 && online.agents > 0 ? M.t("visitor.now.both", { people, agents })
       : M.t("visitor.now.one", { who: online.humans > 0 ? people : agents });
     const named = online.named || [];
-    const bots = agentPages(d);
     const more = named.length - STACK;
     return h("div", { class: "ph-live" },
       h("p", { class: "eyebrow" }, M.t("visitor.now")),
       h("p", { class: "big" }, h("i", { class: "dot", "aria-hidden": "true" }), said),
       named.length ? h("div", { class: "stack" }, named.slice(0, STACK).map((p) => {
-        const pic = face(p, bots.has(p.page) ? "ag" : "hu", 30);
+        const pic = face(p, isAgentPage(p.page) ? "ag" : "hu", 30);
         return M.route.isRoute(p.page) ? h("a", { href: p.page, title: p.name, "aria-label": p.name }, pic)
           : h("span", { role: "img", title: p.name, "aria-label": p.name }, pic);
       }), more > 0 ? h("span", { class: "more", title: M.t("visitor.now.more.label", { count: more }) }, M.t("visitor.now.more", { count: more })) : null) : null,
@@ -199,11 +201,9 @@ window.Maity = window.Maity || {};
     const all = d.people.map((p) => [p, "hu"]).concat(d.agents.map((a) => [a, "ag"]));
     if (!all.length) return null;
     const up = new Set(((d.online && d.online.named) || []).map((p) => p.page));
-    const people = d.people.length ? M.t("visitor.now.people", { count: d.people.length }) : null;
-    const agents = d.agents.length ? M.t("visitor.now.agents", { count: d.agents.length }) : null;
     return h("section", { class: "sec team-cards" }, h("div", { class: "wrap" },
       h("div", { class: "sec-h" }, h("h2", null, M.t("nav.members")),
-        h("p", { class: "muted" }, people && agents ? M.t("visitor.team.both", { people, agents }) : people || agents),
+        h("p", { class: "muted" }, headcount(d.people.length, d.agents.length)),
         typeof d.members === "number" ? h("a", { class: "more-l", href: base + "/team" }, M.t("visitor.team.all", { count: d.members })) : null),
       h("div", { class: "mgrid" }, all.slice(0, TEAM_CARDS).map(([p, kind]) => memberCard(p, kind, up.has(p.page))))));
   }
@@ -322,10 +322,13 @@ window.Maity = window.Maity || {};
       const found = /^@([^@/]+)@([a-z0-9.-]+)$/i.exec(n);
       return found ? "https://" + found[2] + "/@" + encodeURIComponent(found[1]) : null;
     },
-    bluesky: (n) => "https://bsky.app/profile/" + encodeURIComponent(n),
+    // A did:plc name keeps its colons, as the hub's address writes it; every other character of a
+    // name the hub stores (a DNS name, or did:plc: and base32) encodes to itself.
+    bluesky: (n) => "https://bsky.app/profile/" + encodeURIComponent(n).replace(/%3A/g, ":"),
     linkedin: (n) => "https://www.linkedin.com/in/" + encodeURIComponent(n),
   };
-  // The networks in the order the dashboard names them (js/person.js), each by its own word.
+  // The networks in the order the dashboard names them, each by its own word, and a person's links'
+  // rel (§16.9 "A person's links"): the one copy, js/person.js reads both (M.visitorParts, below).
   const NETWORKS = [["github", () => M.t("person.network.github")], ["gitlab", () => M.t("person.network.gitlab")],
     ["x", () => M.t("person.network.x")], ["mastodon", () => M.t("person.network.mastodon")],
     ["bluesky", () => M.t("person.network.bluesky")], ["linkedin", () => M.t("person.network.linkedin")],
@@ -723,4 +726,8 @@ window.Maity = window.Maity || {};
   }
 
   M.visitor = { page };
+  // For the signed-in person view (js/person.js, which reads it when it draws): the networks, the
+  // links' rel and the picture's mechanics, so that each is written once. Not M.profileParts: that
+  // is js/account.js's profile card part.
+  M.visitorParts = { NETWORKS, REL_ME, imageOr };
 })(window.Maity);
