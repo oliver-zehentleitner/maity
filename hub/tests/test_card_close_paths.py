@@ -12,7 +12,7 @@ from typing import Any
 import pytest
 from sqlalchemy import Connection, Engine, func, select, update
 
-from maity_hub import clock, releases, takeovers, views
+from maity_hub import clock, releases, takeovers
 from maity_hub import tables as t
 from maity_hub.events import Actor, transaction
 from maity_hub.routes.tasks import audience, cancel_by_moderation
@@ -279,7 +279,8 @@ def test_a_removed_release_ends_it_in_flight(
     migrated: Engine, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # The release's view, its frozen data and the recheck read the forge; the columns do not.
-    monkeypatch.setattr(views, "_release", lambda *_: None)
+    # `views._task_views` imports `release_view` when it runs, so it gets this one.
+    monkeypatch.setattr(releases, "release_view", lambda *_: None)
     monkeypatch.setattr(releases, "close", lambda *_: None)
     monkeypatch.setattr(releases, "recheck", lambda *_: None)
     project_id = factory.project(migrated)

@@ -23,7 +23,7 @@ from maity_hub.board import history
 from maity_hub.chunks import chunks
 from maity_hub.errors import ApiError, invalid, not_found
 from maity_hub.events import Actor, emit, lock_project, transaction
-from maity_hub.jourfixe import answers, circle
+from maity_hub.jourfixe import answers, circle, rounds
 from maity_hub.jourfixe.answers import refused
 from maity_hub.views import member_id
 from maity_hub.worker_runs import Stopping
@@ -37,10 +37,6 @@ REDACTED_TEXT = "[redacted]"
 def mark(reason: str, by: str) -> dict[str, Any]:
     """A round copy's `redaction`."""
     return {"at": clock.rfc3339(clock.now()), "by": by, "reason": reason}
-
-
-def _reload(conn: Connection, round_id: str) -> Any:
-    return conn.execute(select(t.jour_fixe_round).where(t.jour_fixe_round.c.id == round_id)).one()
 
 
 # --- events -----------------------------------------------------------------------------------
@@ -468,7 +464,7 @@ def statement_redacted(
 ) -> None:
     """After the statement's message was redacted: the hub-built findings derived from its
     topics, and the report proposals drawn from its proposals, with all they reach."""
-    round_row = _reload(conn, round_id)
+    round_row = rounds.load(conn, round_id)
     if round_row.report is None:
         return
     derived = {f"topic:{topic_id}" for topic_id in topic_ids}
@@ -481,9 +477,9 @@ def statement_redacted(
         .where(t.jour_fixe_round.c.id == round_id)
         .values(report={**round_row.report, "findings": findings})
     )
-    for proposal in _reload(conn, round_id).report["proposals"]:
+    for proposal in rounds.load(conn, round_id).report["proposals"]:
         if proposal.get("statement_proposal_id") in proposal_ids:
-            redact_proposal(conn, _reload(conn, round_id), proposal["id"], redaction, actor)
+            redact_proposal(conn, rounds.load(conn, round_id), proposal["id"], redaction, actor)
 
 
 # --- POST …/rounds/{id}/redact ------------------------------------------------------------------
@@ -561,7 +557,7 @@ def redact(
     conn: Connection, round_row: Any, mine: Any, target: str, reason: str, actor: Actor
 ) -> None:
     lock_project(conn, round_row.project_id)
-    round_row = _reload(conn, round_row.id)
+    round_row = rounds.load(conn, round_row.id)
     kind, _, ident = target.partition(":")
     if kind in ("statement", "post"):
         raise invalid(

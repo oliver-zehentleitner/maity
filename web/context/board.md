@@ -367,7 +367,7 @@ repeated reads beside every opened card and in the chat.
 **Type:** decision
 **Status:** active
 **Evidence:** confirmed
-**Source:** the performance measurement on tsk-a5pxwgkgr73e (step 1, 2026-11-08: six serial pages of 200 for 1,135 cards, 1.37 s, 2.8 s with gaps); the plan on tsk-d61rvjm6gteh (PR B), approved by the coordinator the same day
+**Source:** the performance measurement on tsk-a5pxwgkgr73e (step 1, 2026-11-08: six serial pages of 200 for 1,135 cards, 1.37 s, 2.8 s with gaps); the plan on tsk-d61rvjm6gteh (PR B), approved by the coordinator the same day; the fallback: the plan on tsk-t104rfvhnsft, approved by the lead in place of the card's own proposal
 **Revisit when:** the contract gains a card status, the hub serves a larger page or the whole board in one answer, or the board reads only the open columns at first
 
 The board asked for every card of its window in one list (`status=all`
@@ -388,30 +388,46 @@ the cursor. So a pass that followed a cursor is followed by another from
 the first page, taking every card at least as new as the newest the pass
 before saw. The comparison includes that time itself: a card changed in
 the same second as the newest one is recovered too. A pass of one page has
-no gap and ends the reading. After three passes that each followed a
-cursor, one list of every status in the window (`status=all` with the
-window, all its pages) is read instead and replaces the cards.
+no gap and ends the reading.
 Since tsk-d4anfsk1e94j the closed group is two reads, `done` and
-`cancelled`, one page of 50 each (b7b0a38f): six reads, not five. The one
-list of that fallback still holds every closed card of the window, so after
-it no closed page is left to read.
+`cancelled`, one page of 50 each (b7b0a38f): six reads, not five.
+After three passes that each followed a cursor, the board falls back
+(since tsk-t104rfvhnsft). It keeps the cards it has read and reads, one
+after the other: every open card in one list of the open statuses
+(`status=proposed,open,in_progress,blocked,review`, all its pages), then
+each closed column's first page again, with the limit the load used (a
+reload after Show more: the cards the column held, at most 200), whose
+cursor Show more follows. Each card these reads return replaces its copy
+when its `updated_at` is at least as late: the later change wins, and of
+two copies of the same time the one read later. The order matters: a card
+closed while they read is in the open list as it was, or not in it, and in
+its closed column's first page as it is now, so its newer copy wins. Before
+tsk-t104rfvhnsft the fallback was one list of every status in the window
+(`status=all` with the window, all its pages) that replaced the cards: it
+read every closed card of the window and dropped Show more, which #1980
+kept knowingly (b7b0a38f).
 What is guaranteed: every card that did not change during the reads is
-shown as its group read it, and every card that did is shown once, as the
-last pass, or the one list, has it. The one list has the gaps between its
-own pages that the board always had. A change after the last read is the
-board's usual news, offered as a reload. The reload after a write reads the
-same way; the hub search still asks one list over every status
-(`status=all&q=`).
-When the board falls back to the one list: when all three passes followed
-a cursor, that is, when cards keep changing while the passes read, or when
-the cards at or after a pass's start fill its first page and more cards
-follow in the window (for example many cards changed in the same second).
+shown as its read had it, and every card that did is shown once, the
+newest copy read winning: the last pass's, or the fallback's. A card
+reopened while the fallback reads can be missing, or shown as an earlier
+read had it, until the next reload: the open list read it before the
+change, and its closed page after it. That is the same class as the gaps
+the one list had between its own pages. A card closed during the fallback
+is in its column's first page as long as fewer than a page of cards closed
+after it. A change after the last read is the board's usual news, offered
+as a reload. The reload after a write reads the same way; the hub search
+still asks one list over every status (`status=all&q=`).
+When the board falls back: when all three passes followed a cursor, that
+is, when cards keep changing while the passes read, or when the cards at or
+after a pass's start fill its first page and more cards follow in the window
+(for example many cards changed in the same second).
 The cost: one request per group, each following its own pages, then the
 changed-cards read, whose passes each read pages until a card older than
 their start or the end of the window, and where all three passes followed
-a cursor, the one list with all its pages. At most five requests are in
-flight at once. The wait is the longest group plus the changed-cards
-read's pages, one after the other, not the sum of every page.
+a cursor, the open list with all its pages and then the two closed first
+pages side by side. At most five requests are in flight at once. The wait is
+the longest group plus the changed-cards read's pages, one after the other,
+not the sum of every page.
 
 **Reason:** the pages were the board's longest wait, and nothing in one
 page depends on another. Side by side, the wait is the longest group,
@@ -437,6 +453,15 @@ not the sum.
   than 50 cards changed during the reads is rare, and when it happens the
   first page read again finds what moved ahead of the cursor for one more
   request instead of a whole list.
+- As the fallback, the open groups read again whole, side by side, with the
+  closed first pages, and the cards replaced by them (the card's own
+  proposal on tsk-t104rfvhnsft): those are the six group reads again, six
+  snapshots, so a card moved between two of them is in neither (the race of
+  #1536), and the reconcile they would need again can hit the three passes
+  again; with a page of cards tied at the newest time it always does.
+- Keeping the one list of the window as the fallback (until
+  tsk-t104rfvhnsft): it reads every closed card of the window, the read
+  b7b0a38f took away, and drops Show more on the boards that change most.
 
 The group lists name the contract's seven statuses (§6.4). A status the
 contract adds would not be read until the board names it; the board's
@@ -831,6 +856,14 @@ closed card the board is opened on that is not loaded opens in its panel,
 read by itself, as a card outside the window does. A hub search, whose
 results come whole, still draws the 50 closed last of each closed column
 and a button the rest ("Show 11 more closed cards").
+
+One path kept the full read knowingly in #1980: the fallback after three
+changed-cards passes that all followed a cursor (145f0bf3) read one list of
+every status in the window, every closed card of it, and replaced the
+cards, so Show more was gone after it. Since tsk-t104rfvhnsft that fallback
+reads every open card in one list and then each closed column's first page
+again, with the limit the load used, and keeps its cursor: Show more stays,
+and a reload after Show more keeps what it loaded there too.
 
 The `Revisit when` above about a full redraw over 200 ms has come about. Ops'
 trace of 2026-11-20 on the maintainer's machine (prod fccd88f, before tsk-qw08c8ds214g)

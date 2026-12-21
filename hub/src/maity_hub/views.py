@@ -669,7 +669,7 @@ def member_views(
     counted = _credential_counts(conn, {r.id for r in detailed})
     sharing = _sharing(conn, detailed)
     covered_by, covering = _covers(conn, rows)
-    names = namespace.full_names(conn, project_ids)
+    project_names = namespace.full_names(conn, project_ids)
     org_owners = _org_owners(conn, projects.values())
     from maity_hub import briefings  # briefings formats with this module's helpers
 
@@ -680,7 +680,6 @@ def member_views(
         {r.briefing_by for r in briefed.values() if r.briefing_by}
         | {r.subagents_by for r in rows if r.agent_id is not None and r.subagents_by},
     )
-    subagent_writers = writers
     languages = human_languages(conn, human_ids)
     from maity_hub import moderation  # moderation reads views; imported here, not at the top
 
@@ -730,9 +729,7 @@ def member_views(
         }
         if row.agent_id is None:  # a human's, §6.26: an owner of the organisation that owns it
             view["org_owner"] = row.human_id in org_owners.get(row.project_id, ())
-            if row.human_id in seen_links:
-                from maity_hub import person_links
-
+            if row.human_id in seen_links:  # only with `links`, which imported person_links
                 view.update(person_links.shown(humans[row.human_id]))
         session = None
         if row.agent_id is not None:
@@ -783,7 +780,7 @@ def member_views(
                     shown_presence,
                     humans.get(row.human_id),
                     projects[row.project_id],
-                    project_name=names[row.project_id],
+                    project_name=project_names[row.project_id],
                     # Every active instance dormant: only an instance address reaches it (§6.17).
                     dormant=bool(team_of.get(row.id))
                     and all(i["dormant"] for i in team_of[row.id]),
@@ -834,9 +831,7 @@ def member_views(
             view["subagents"] = bool(row.subagents)
             view["subagents_language"] = row.subagents_language if row.subagents else None
             view["subagents_by"] = (
-                subagent_writers.get(row.subagents_by)
-                if row.subagents and row.subagents_by
-                else None
+                writers.get(row.subagents_by) if row.subagents and row.subagents_by else None
             )
         held = profile_holds.get(member_id(row) or "")
         if held is not None:  # only while a hold stands on the profile (§16.8)
@@ -966,7 +961,8 @@ def _credential_counts(conn: Connection, membership_ids: set[int]) -> dict[int, 
     """Counts and times of a membership's agent credentials, never an id or a secret."""
     if not membership_ids:
         return {}
-    recent = clock.now() - REVOKED_LISTED
+    now = clock.now()
+    recent = now - REVOKED_LISTED
     counted: dict[int, dict[str, Any]] = {}
     # instances reads the tables views also reads; runner_revoke reads views through runners
     from maity_hub import instances, runner_revoke
@@ -979,9 +975,8 @@ def _credential_counts(conn: Connection, membership_ids: set[int]) -> dict[int, 
         )
     ):
         found = counted.setdefault(c.membership_id, dict(NO_CREDENTIALS))
-        revoked = c.revoked_at
-        if runner_revoke.due(c):
-            revoked = c.revoke_due_at  # due after a runner's stop (§15.3)
+        # Written, or due after a runner's stop (§15.3).
+        revoked = runner_revoke.effective_revoked_at(c, now)
         if revoked is not None:
             if revoked >= recent:
                 found["revoked_recent"] += 1
@@ -1074,9 +1069,10 @@ def _revocation(row: Any) -> dict[str, Any]:
     has passed, before its first use writes it (§15.3, `runner_revoke`)."""
     from maity_hub import runner_revoke  # it reads views through runners
 
-    if runner_revoke.due(row):
+    revoked = runner_revoke.effective_revoked_at(row, clock.now())
+    if row.revoked_at is None and revoked is not None:  # due, not yet written
         return {
-            "revoked_at": ts(row.revoke_due_at),
+            "revoked_at": ts(revoked),
             "revoked_by": row.revoke_due_by,
             "revoked_reason": runner_revoke.REASON,
         }
@@ -1109,16 +1105,6 @@ def join_view(conn: Connection, row: Any) -> dict[str, Any]:
         "subagents": bool(row.subagents),
         "subagents_language": row.subagents_language,
     }
-
-
-def _release(
-    conn: Connection, row: Any, fg: forge.Forge, tags: dict[str, Any]
-) -> dict[str, Any] | None:
-    if row.kind != "release":
-        return None
-    from maity_hub.releases import release_view
-
-    return release_view(conn, row, fg, tags.get(row.id))
 
 
 def task_view(conn: Connection, row: Any, fg: forge.Forge, viewer: Any = None) -> dict[str, Any]:
@@ -1157,7 +1143,10 @@ def task_views(
         if view["id"] in held:  # only while a hold stands (§16.8)
             view["moderation"] = held[view["id"]]
     if viewer is not None:
-        watched = watching(conn, [r.id for r in rows], viewer)
+        from maity_hub import card_watches
+
+        # The reader's own watch or the one a dependency brings (§6.4).
+        watched = card_watches.watching(conn, [r.id for r in rows], viewer.id)
         for view in views:
             view["watching"] = view["id"] in watched
         _can_confirm(conn, views, viewer, outside)
@@ -1191,13 +1180,6 @@ def _can_confirm(
         )
     for item in items:  # fails closed: a request whose row is gone meanwhile reads false
         item["can_confirm"] = item["id"] in owners and check(owners[item["id"]])
-
-
-def watching(conn: Connection, card_ids: Sequence[str], viewer: Any) -> set[str]:
-    """The cards among `card_ids` the viewer watches, by its own watch or a dependency (§6.4)."""
-    from maity_hub import card_watches
-
-    return card_watches.watching(conn, card_ids, viewer.id)
 
 
 def _approvals(row: Any, signing: set[str]) -> dict[str, Any] | None:
@@ -1267,7 +1249,9 @@ def _task_views(conn: Connection, rows: Sequence[Any], fg: forge.Forge) -> list[
     )
     from maity_hub.board import links, notes  # board reads views for member ids
     from maity_hub.instances import address
-    from maity_hub.releases import tags  # releases reads views; imported here, not at the top
+
+    # releases reads views; imported here, not at the top
+    from maity_hub.releases import release_view, tags
 
     release_tags = tags(conn, [r for r in rows if r.kind == "release"])
     linked = links.views_of(conn, (r.id for r in rows))
@@ -1321,7 +1305,11 @@ def _task_views(conn: Connection, rows: Sequence[Any], fg: forge.Forge) -> list[
                 "jour_fixe": row.jour_fixe,
                 "report": row.report,
                 "approvals": _approvals(row, signing),
-                "release": _release(conn, row, fg, release_tags),
+                "release": (
+                    release_view(conn, row, fg, release_tags.get(row.id))
+                    if row.kind == "release"
+                    else None
+                ),
                 "contract": row.contract,
                 "imported_from": row.imported_from,
                 "cover": cover_view(row.cover),
@@ -1334,11 +1322,6 @@ def _task_views(conn: Connection, rows: Sequence[Any], fg: forge.Forge) -> list[
         )
     # A deleted account among the stored mentions is shown as one (§2.9).
     return [dict(v) for v in shape_deleted(conn, views)]
-
-
-def event_view(conn: Connection, row: Any) -> dict[str, Any]:
-    """An event as §8.1 shows it."""
-    return event_views(conn, [row])[0]
 
 
 def sees_reasons(reader: Any) -> bool:
@@ -1463,7 +1446,7 @@ def _standing_of(conn: Connection, events: Sequence[Any], reader: Any) -> dict[i
 
 
 def event_views(conn: Connection, rows: Sequence[Any], reader: Any = None) -> list[dict[str, Any]]:
-    """`event_view` for several events, with one query for the actors. `reader` (a
+    """Events as §8.1 shows them, with one query for the actors. `reader` (a
     `Membership`) is the member the views are for; without one a redaction's reason is
     hidden, so a caller that forgets to pass it shows less, never more."""
     actors = principal_ids(conn, (r.actor_membership for r in rows))

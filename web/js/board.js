@@ -741,12 +741,15 @@ window.Maity = window.Maity || {};
     // ahead of the cursor, and no later page returns it (review of #1536, delta 1). A pass that
     // followed a cursor is therefore followed by another from the first page, taking every card at
     // least as new as the newest the pass before saw; a pass of one page has no gap and ends it.
-    // After RECONCILE_PASSES passes that all paged (the board changing faster than it can be read),
-    // one list of every status in the window is read instead and replaces the cards.
+    // After RECONCILE_PASSES passes that all paged (the board changing faster than it can be read, or
+    // a page of cards tied at the newest time), the cards are kept, and every open card is read again
+    // in one list, then each closed column's first page (tsk-t104rfvhnsft, below).
     // The closed columns are read apart, done and cancelled each with its own first page: the hub
     // orders a closed list by column first (hub/context/persistence.md, 7bad4e04), so one page of
     // both would hold no cancelled card until every done card in the window had been read.
     const listPaths = LIST_GROUPS.map((g) => ctx.base + "/tasks?status=" + g);
+    // Every open status in one list, as the fallback reads it.
+    const openPath = ctx.base + "/tasks?status=" + LIST_GROUPS.join(",");
     const closedPath = (s, limit) => ctx.base + "/tasks?status=" + s + "&closed_after=" + encodeURIComponent(since) + "&limit=" + limit;
     // Each closed column's cursor to its next page, as the hub handed it out; null: none to read.
     let closedNext = {};
@@ -778,6 +781,12 @@ window.Maity = window.Maity || {};
       const cards = new Map();
       lists.forEach((r) => r.items.forEach((t) => { if (!cards.has(t.id)) cards.set(t.id, t); }));
       return cards;
+    };
+    // A card read again into cards (the fallback): the copy changed last stays; of two changed at the
+    // same time, the one read later.
+    const keepNewer = (cards, t) => {
+      const had = cards.get(t.id);
+      if (!had || (Date.parse(t.updated_at) || 0) >= (Date.parse(had.updated_at) || 0)) cards.set(t.id, t);
     };
     const asError = (err) => (err instanceof Error ? err : new Error(String(err)));
     // The open groups' reads (groupReads, in LIST_GROUPS' order) once the first draw is made from their
@@ -861,9 +870,19 @@ window.Maity = window.Maity || {};
           if (!paged) return { cards: [...cards.values()], next, openFailed: openReads.failed() };
           from = newest;
         }
-        // The one list of the whole window holds every closed card in it: no page is left to read,
-        // nor an open page that failed before.
-        return { cards: (await M.api.getAll(windowPath)).items, next: {}, openFailed: null };
+        // The fallback (tsk-t104rfvhnsft): the cards read so far stay. Every open card is read again
+        // in one list of the open statuses, all its pages, and after it each closed column's first
+        // page with the limit the load used, its cursor kept for Show more. Each card read replaces
+        // its copy when it is at least as new (keepNewer). In this order a card closed meanwhile is
+        // in the open list as it was or not at all, and in its closed page as it is now, the newer
+        // copy; a card reopened meanwhile can be missed by both until the next read. The open list
+        // holds every open card, so an open group's page that failed before is read now
+        // (openFailed: null); a failure here is the recheck's, as for a pass.
+        const openNow = await M.api.getAll(openPath);
+        const closedNow = await Promise.all(CLOSED_GROUPS.map((s) => M.api.get(closedPath(s, (limits && limits[s]) || CLOSED_PAGE))));
+        [openNow].concat(closedNow).forEach((r) => r.items.forEach((t) => keepNewer(cards, t)));
+        CLOSED_GROUPS.forEach((s, i) => { next[s] = closedNow[i].next_cursor || null; });
+        return { cards: [...cards.values()], next, openFailed: null };
       } catch (err) {
         throw await withOpen(err, { recheck: true });
       }
