@@ -281,8 +281,21 @@ def load_member_as_read(conn: Connection, membership_id: str, request: Request) 
     return _answer_as_read(conn, request.state.caller, slug, row.id)
 
 
+def load_member_write(conn: Connection, membership_id: str, request: Request) -> dict[str, Any]:
+    """A replayed member write stored as `member`. A member `PATCH` stored its keys so before
+    it answered `member_read`, and those keys live for a day (§1.5): they replay as
+    `member_read` does. The other writes that store `member` (`DELETE …/members/{id}`, the
+    isolation, `PATCH /me`, `POST /me/limit`) keep their answer, `load_member`."""
+    if getattr(request.scope.get("route"), "endpoint", None) is patch_member:
+        return load_member_as_read(conn, membership_id, request)
+    return load_member(conn, membership_id)
+
+
 _IN_MEMBERS_PROJECT = idempotency.in_project(idempotency.column_of(t.membership, key=int))
 idempotency.register("member_read", load_member_as_read, _IN_MEMBERS_PROJECT)
+# Keys a member `PATCH` stored before it answered `member_read` replay as one (§1.5): those
+# of its rulebook, owner and dormant paths as `member_team`, the rest as `member` (below).
+idempotency.register("member_team", load_member_as_read, _IN_MEMBERS_PROJECT)
 
 
 def credential_key(credential_id: str, membership_id: int) -> str:
@@ -376,7 +389,7 @@ def _sees_credential_replay(conn: Connection, key: str, caller: Caller) -> bool:
     return target is not None and _owner_from_outside(conn, target, caller)
 
 
-idempotency.register("member", idempotency.plain(load_member), _sees_member)
+idempotency.register("member", load_member_write, _sees_member)
 
 
 def members_outcome(

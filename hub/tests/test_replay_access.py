@@ -516,6 +516,7 @@ EXPECTED = {
     # credential's live, not isolated attachments, so a project it has lost is left out, and
     # with none left it refuses as the request would (attached.free_held).
     "member_set",
+    "member_team",
     "memory",
     "message",
     "note",
