@@ -301,7 +301,7 @@ window.Maity = window.Maity || {};
 
   // The project's settings in sub-tabs, each at an address of its own (tsk-chtvqs62cd10,
   // web/context/settings.md): General at settings itself, the others at settings/<tab>. Mine is
-  // one's own (js/notify-settings.js) and takes the owner's absence here.
+  // one's own (js/project-mine.js) and takes the owner's absence here.
   const SETTINGS_TABS = [
     ["general", () => M.t("settings.tab.general")],
     ["members", () => M.t("settings.tab.members")],
