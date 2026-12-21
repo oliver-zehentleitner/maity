@@ -4477,11 +4477,14 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   // No opts, as on Runners: no guard, each press sends its call.
   {
     const cgPatch = win.Maity.api.patch, cgDel = win.Maity.api.del, cgConfirm = win.confirm;
-    // A guarded call act rejects is passed on by the promise run returns, which no click reads.
-    const cgOnThrown = () => {};
+    // A guarded call act rejects is passed on by the promise run returns, which no click reads: the
+    // one refusal below, and nothing else, is left unhandled here (review of #2771). Throws at once
+    // are passed on by the click, not a promise; the unguarded act catches its refusal.
+    const cgRejections = [];
+    const cgOnThrown = (err) => { cgRejections.push(err); };
     process.on("unhandledRejection", cgOnThrown);
     const cgSent = [], cgAsked = [], cgOpens = [];
-    let cgRefuse = null;
+    let cgRefuse = null, cgGuardRefused = null;
     try {
       win.Maity.api.patch = (p, b) => { cgSent.push(["PATCH", p, b.desired]); return cgRefuse ? Promise.reject(cgRefuse) : Promise.resolve({}); };
       win.Maity.api.del = (p) => { cgSent.push(["DELETE", p]); return Promise.resolve({}); };
@@ -4514,7 +4517,8 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       }
       {
         cgSent.length = 0;
-        cgRefuse = new win.Maity.api.ApiError("the project is closed", 409, cgPath, "project_closed");
+        cgGuardRefused = new win.Maity.api.ApiError("the project is closed", 409, cgPath, "project_closed");
+        cgRefuse = cgGuardRefused;
         const [stop, start, remove] = cgBuild(cgWords(), cgHeld, { guard: true });
         cgClick(stop); await tick();
         const freeAfter = cgFree([stop, start, remove]);
@@ -4580,8 +4584,13 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       cgOpens.splice(0).forEach((r) => r());
       win.Maity.api.patch = cgPatch; win.Maity.api.del = cgDel; win.confirm = cgConfirm;
       await tick();
+      // Node reports an unhandled rejection once the microtasks drain: let them, as the other collectors do.
+      await new Promise((r) => setTimeout(r, 0)); await tick();
       process.removeListener("unhandledRejection", cgOnThrown);
     }
+    expect(cgGuardRefused && cgRejections.length === 1 && cgRejections[0] === cgGuardRefused,
+      "controls: the guarded refusal, passed on by run's promise, is the one rejection left unhandled, once, and nothing else "
+      + JSON.stringify(cgRejections.map((e) => String((e && e.message) || e))));
   }
   // Pair a runner is one button at the head, like Join an agent (tsk-raghxwjf3e0e): with runners
   // listed the form is closed; the button says so and opens it, the focus in its name field;
