@@ -28,12 +28,12 @@ from maity_hub import (
 from maity_hub import tables as t
 from maity_hub.access import Membership
 from maity_hub.chunks import chunks
+from maity_hub.deleted_accounts import deleted, deleted_person
 from maity_hub.mentions import reaches as mention_reaches
 from maity_hub.notifications import quotes, records
 from maity_hub.notifications.seen import seen_of
 from maity_hub.plain_text import plain_line
 from maity_hub.text_language import text_language
-from maity_hub.views import deleted, deleted_person
 
 WINDOW = timedelta(days=30)
 REQUEST_EVENTS = quotes.REQUEST_EVENTS

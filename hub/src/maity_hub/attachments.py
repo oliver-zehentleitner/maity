@@ -24,10 +24,11 @@ from maity_hub import attachment_store, clock, events, image_tools, worker_runs
 from maity_hub import tables as t
 from maity_hub.access import Membership
 from maity_hub.chunks import chunks
+from maity_hub.clock import ts
 from maity_hub.config import Settings
 from maity_hub.errors import ApiError, invalid, rate_limited, require_open
+from maity_hub.principals import principal_ids
 from maity_hub.ratelimit import Limiter, Mark
-from maity_hub.views import principal_ids, ts
 
 PENDING_COUNT = 20  # pending uploads per membership ...
 PENDING_BYTES = 100 * 1024 * 1024  # ... and their bytes

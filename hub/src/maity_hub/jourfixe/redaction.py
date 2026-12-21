@@ -25,7 +25,7 @@ from maity_hub.errors import ApiError, invalid, not_found
 from maity_hub.events import Actor, emit, lock_project, transaction
 from maity_hub.jourfixe import answers, circle, rounds
 from maity_hub.jourfixe.answers import refused
-from maity_hub.views import member_id
+from maity_hub.principals import member_id
 from maity_hub.worker_runs import Stopping
 
 log = logging.getLogger(__name__)

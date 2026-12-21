@@ -31,12 +31,13 @@ from maity_hub import (
 )
 from maity_hub import tables as t
 from maity_hub.board import history
+from maity_hub.clock import ts
 from maity_hub.errors import ApiError, invalid, require_open
 from maity_hub.events import Actor, emit, lock_project, newest_seq
 from maity_hub.ids import new_id
 from maity_hub.mentions import global_name
+from maity_hub.principals import member_id, principal_ids
 from maity_hub.scopes import OUTSIDE
-from maity_hub.views import member_id, principal_ids, ts
 
 PREFIX = "cnv-"
 MIN_PARTICIPANTS, MAX_PARTICIPANTS = 2, 12  # the creator included (§1.7)

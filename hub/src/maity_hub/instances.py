@@ -289,7 +289,8 @@ def active_count(conn: Connection, membership_id: int) -> int:
 def max_instances_limit(conn: Connection, member: Any, project: Any | None = None) -> Any:
     """`max_instances` in effect for the agent membership `member` (§6.31): its stored value,
     or its ceiling when that is lower, the agent profile owner's account override counting."""
-    from maity_hub import agent_owners, ceilings  # agent_owners: views -> instances -> views
+    # agent_owners: member_views -> instances -> member_views
+    from maity_hub import agent_owners, ceilings
 
     if project is None:
         project = conn.execute(select(t.project).where(t.project.c.id == member.project_id)).one()
@@ -921,7 +922,8 @@ def owned_target(
 def owns_agent(conn: Connection, caller: Caller, target: Any) -> bool:
     if caller.kind != "human" or target.agent_id is None:
         return False
-    from maity_hub import agent_owners  # views -> instances -> agent_owners -> views
+    # member_views -> instances -> agent_owners -> member_views
+    from maity_hub import agent_owners
 
     return agent_owners.owns(conn, caller.human_id, target.agent_id)
 
@@ -940,7 +942,7 @@ def _require_profile_owner(conn: Connection, caller: Caller, target: Any) -> Non
 def _set_team(conn: Connection, target: Any, team: TeamIn, caller: Caller) -> None:
     """Apply a subset of the rulebook and emit `member_updated` with `changed: ["team"]`.
     Lowering `max_instances` below the count revokes nothing (§6.18)."""
-    from maity_hub import views  # views builds the instance views from this module
+    from maity_hub import member_views  # it builds the instance views from this module
 
     given = team.model_fields_set
     values: dict[str, Any] = {}
@@ -993,7 +995,7 @@ def _set_team(conn: Connection, target: Any, team: TeamIn, caller: Caller) -> No
         row.project_id,
         "member_updated",
         ["all"],
-        {**views.member_view(conn, row), "changed": ["team"]},
+        {**member_views.member_view(conn, row), "changed": ["team"]},
         actor=_human_actor(conn, caller, row.project_id),
         subject=("member", row.agent_id),
     )
@@ -1013,7 +1015,7 @@ def set_dormant(
     cannot rest (`dormant: lead`). `member_updated` with `changed: ["dormant"]` and the
     instance; when anyone but the instance itself made the change the event also carries
     the instance's own token, which wakes it, resting or waking alike."""
-    from maity_hub import availability, views
+    from maity_hub import availability, member_views
 
     if (credential.dormant_since is not None) == value:
         return False
@@ -1036,7 +1038,11 @@ def set_dormant(
         row.project_id,
         "member_updated",
         audience,
-        {**views.member_view(conn, row), "changed": ["dormant"], "instance": credential.instance},
+        {
+            **member_views.member_view(conn, row),
+            "changed": ["dormant"],
+            "instance": credential.instance,
+        },
         actor=actor,
         subject=("member", row.agent_id),
     )

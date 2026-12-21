@@ -20,9 +20,10 @@ from sqlalchemy import Connection, insert, or_, select, update
 
 from maity_hub import cards, clock, events
 from maity_hub import tables as t
+from maity_hub.event_views import event_views
+from maity_hub.principals import member_id
 from maity_hub.scopes import OUTSIDE, tokens_of
 from maity_hub.ticker_read import RequestReader, reason_of
-from maity_hub.views import event_views, member_id
 
 log = logging.getLogger(__name__)
 

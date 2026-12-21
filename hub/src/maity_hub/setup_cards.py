@@ -20,6 +20,7 @@ from maity_hub.events import Actor, emit
 from maity_hub.forge import Forge
 from maity_hub.ids import new_id
 from maity_hub.policy import REASON_STATES
+from maity_hub.principals import principal_id
 
 # The options in the order of the §6.21 table, which is also the order of the cards.
 OPTIONS = (
@@ -172,7 +173,7 @@ def create(
     The caller checks that the project may have them: it has a repository, its `setup`
     holds no cards yet, it is not archived."""
     from maity_hub.routes.tasks import CREATED, audience
-    from maity_hub.views import task_view
+    from maity_hub.task_views import task_view
 
     options: dict[str, Any] = project.setup
     full_name = namespace.full_name(conn, project)
@@ -233,8 +234,6 @@ def create(
 def waiting(conn: Connection, project_id: str) -> list[dict[str, Any]]:
     """The packet's `setup` (§5.2): the setup cards that are not `done` or `cancelled`, in
     card order, each `{id, title, status, holder}`; empty when none waits."""
-    from maity_hub.views import principal_id
-
     rows = conn.execute(
         select(t.card)
         .where(

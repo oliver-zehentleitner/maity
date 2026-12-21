@@ -35,10 +35,12 @@ from maity_hub import (
 )
 from maity_hub import tables as t
 from maity_hub.chunks import chunks
+from maity_hub.clock import ts
 from maity_hub.errors import ApiError, invalid
 from maity_hub.errors import require_open as require_project_open
 from maity_hub.events import Actor
 from maity_hub.ids import new_id
+from maity_hub.principals import principal_id
 from maity_hub.runners import (
     attached_project_ids,
     human_actor,
@@ -48,7 +50,6 @@ from maity_hub.runners import (
     repository_offered,
 )
 from maity_hub.runners import audience as runner_audience
-from maity_hub.views import principal_id, ts
 
 HARNESSES = (
     "claude-code", "codex", "opencode", "antigravity", "pi", "hermes", "kimi", "cline", "omp",

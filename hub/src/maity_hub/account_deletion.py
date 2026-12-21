@@ -50,6 +50,7 @@ from maity_hub.admin import is_instance_admin
 from maity_hub.auth import second_factor, sessions
 from maity_hub.auth.caller import Caller
 from maity_hub.config import Settings
+from maity_hub.deleted_accounts import DELETED_NAME  # stored in the row, as a view shows one
 from maity_hub.errors import ApiError, invalid, rate_limited
 from maity_hub.events import Actor, lock_project
 from maity_hub.mail import address as addresses
@@ -58,7 +59,6 @@ from maity_hub.mail import settings as mail_settings
 from maity_hub.notifications import tokens
 from maity_hub.notifications.address import verified_row
 from maity_hub.ratelimit import Limiter
-from maity_hub.views import DELETED_NAME  # stored in the row, as views shows a deleted person
 
 PURPOSE = "account_deletion"
 VALID_FOR = timedelta(hours=24)
@@ -795,8 +795,8 @@ def _remove_person(conn: Connection, human_id: str, secret_key: bytes | None) ->
     the account's own records and its declared limit; the row stays with `deleted_at`,
     its handle taken for good (§2.9). The row is written last: ordinary work locks it
     after project locks (account records), and so does the deletion; what the removals
-    wrote into events before it is shaped when read (`views.shape_deleted`). The public profile
-    goes with the row's other personal text and its page with `touch` after it (§16.9). Its
+    wrote into events before it is shaped when read (`deleted_accounts.shape_deleted`). The public
+    profile goes with the row's other personal text and its page with `touch` after it (§16.9). Its
     aliases (§6.24) stay with the row, as its handle does: both stay taken."""
     known = _addresses(conn, human_id)
     _forget_mail(conn, human_id, known)  # its pending registrations go here too

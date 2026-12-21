@@ -28,7 +28,7 @@ from sqlalchemy import Connection, Engine, func, insert, select, update
 from maity_hub import access, avatars, clock, forge, images, ktw, ktw_reads, probe, public_pages
 from maity_hub import routes as route_package
 from maity_hub import tables as t
-from maity_hub import views as card_views
+from maity_hub import task_views as card_views
 from maity_hub.config import Settings
 from maity_hub.ids import new_id
 from maity_hub.routes import board as board_routes

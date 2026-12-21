@@ -24,6 +24,7 @@ from maity_hub.events import Actor, emit, lock_project
 from maity_hub.ids import new_id
 from maity_hub.jourfixe import circle, schedule
 from maity_hub.policy import CLOSED_STATES
+from maity_hub.principals import handles_of, member_id
 from maity_hub.scopes import OUTSIDE
 
 OPEN = ("answering", "statement", "exchange", "reporting")  # not yet final
@@ -299,15 +300,11 @@ def _members(conn: Connection, project_id: str) -> list[Any]:
 
 
 def _principal(row: Any) -> str:
-    from maity_hub.views import member_id
-
     return str(member_id(row))
 
 
 def _who(conn: Connection, rows: list[Any]) -> dict[int, dict[str, Any]]:
     """`{member_id, kind, handle}` per membership row."""
-    from maity_hub.views import handles_of
-
     handles = handles_of(conn, (_principal(r) for r in rows))
     return {
         r.id: {

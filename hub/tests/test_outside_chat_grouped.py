@@ -16,7 +16,7 @@ from sqlalchemy import Engine, insert, select, update
 
 from maity_hub import clock, outside_chat
 from maity_hub import tables as t
-from maity_hub.views import ts
+from maity_hub.clock import ts
 from tests import factory, flow
 from tests.conftest import ClientFactory
 

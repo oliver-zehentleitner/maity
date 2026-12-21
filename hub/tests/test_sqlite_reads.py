@@ -13,7 +13,7 @@ from sqlalchemy import Engine, select, update
 from sqlalchemy.exc import OperationalError
 
 from maity_hub import tables as t
-from maity_hub import views
+from maity_hub import task_views
 from maity_hub.db import read_transaction
 from maity_hub.routes import tasks as task_routes
 from tests import flow
@@ -88,7 +88,7 @@ def test_a_slow_card_list_does_not_hold_up_a_write(
     same project commits at once instead of waiting for the read to end."""
     card = task(owner)
     inside, release = threading.Event(), threading.Event()
-    shown = views.task_views
+    shown = task_views.task_views
 
     def slow_views(*args: Any, **kwargs: Any) -> Any:
         inside.set()

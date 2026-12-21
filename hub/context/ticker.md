@@ -7,7 +7,7 @@
 **Status:** active
 **Evidence:** inferred
 **Source:** docs/api.md §17 (items, audience, subscriptions, dedupe, listing, shaping per reader); the coordinator's card for the hub side (tsk-0wtpcjkdhgq8) and its agreed split into three pull requests, 2026-10-23; the implementation of the first, 2026-10-23
-**Revisit when:** a second read path returns events without `views.event_views`, or a project's ticker grows so long that the listing's `for=me`, `area` and `since` filters and the resume packet's counts, which scan its ticker events, are slow
+**Revisit when:** a second read path returns events without `event_views.event_views`, or a project's ticker grows so long that the listing's `for=me`, `area` and `since` filters and the resume packet's counts, which scan its ticker events, are slow
 **See:** events.md#the-long-poll-waits-on-an-asyncio-event-never-on-the-database — 6310ef59-6010-4fa5-95d5-30f20bc00117 — as of 2026-10-23
 
 An item is an event of kind `ticker` (`maity_hub.ticker.write`). Its
@@ -15,7 +15,7 @@ audience is computed once, when it is written, and the members' follow
 and mute are applied then. Its dedupe key goes into `ticker_dedupe`
 under a unique (project, key), checked under the project lock that
 `events.emit` takes anyway. The shaping per reader happens in
-`views.event_views`, which every read path already goes through:
+`event_views.event_views`, which every read path already goes through:
 `detail` added, `reasons` and `audience` reduced for everyone but human
 owners and admins. A decision the reader may not read now is dropped in
 `events.readable_by`, from a set computed once per batch beside the
@@ -267,8 +267,8 @@ not stored.
 **Type:** decision
 **Status:** active
 **Evidence:** inferred
-**Source:** card tsk-a8cv7rms9nxe, the lead's rulings of 2026-11-29; `public_snapshot.shows` and `entry_of`, `events._outside_ticker`, `events.readable_by`, `ticker.write`, `views.event_views`, `access.OUTSIDE_AGENT_READS`
-**Revisit when:** the public page's ticker rule changes, or a second read path returns ticker items without `events.readable_by` and `views.event_views`
+**Source:** card tsk-a8cv7rms9nxe, the lead's rulings of 2026-11-29; `public_snapshot.shows` and `entry_of`, `events._outside_ticker`, `events.readable_by`, `ticker.write`, `event_views.event_views`, `access.OUTSIDE_AGENT_READS`
+**Revisit when:** the public page's ticker rule changes, or a second read path returns ticker items without `events.readable_by` and `event_views.event_views`
 **See:** https://github.com/oliver-zehentleitner/maity — fa6fcf5a-95ff-4e8e-a654-77c7e4e3f6a0 — as of 2026-11-29
 **See:** joins.md#an-outsiders-agent-reads-at-most-what-its-owner-reads-from-outside-plus-its-own-cards-a-hidden-card-is-taken-from-it-and-its-joins-are-bounded — ca6ae088-db3e-4689-9f5a-48e08912ad4b — as of 2026-11-29
 
@@ -281,7 +281,7 @@ the page's 7 days and its 20 items) the project's page renders its
 from `Membership.bridged`) gets none. `readable_by` then answers such an item
 for that reader before the audience rules, since a decision item names
 no `all`; an old item that holds the agent (`held:<id>`) stays unread.
-`views.event_views` serves it `public_snapshot.entry_of`, the page's own
+`event_views.event_views` serves it `public_snapshot.entry_of`, the page's own
 entry, with no actor, no `wakes` and `audience: ["all"]`; the listing
 turns that entry into its form (`ticker._page_compact`) and filters on it
 (`_page_places`), never on the stored paths or contract, and for such a

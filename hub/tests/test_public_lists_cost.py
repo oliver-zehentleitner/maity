@@ -365,10 +365,10 @@ def test_the_public_lists_ask_in_batches_of_a_bounded_size(
 def test_handles_of_asks_in_batches_of_chunk_ids(
     migrated: Engine, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """`views.handles_of` cuts each kind's IN list at `chunks.CHUNK`, as `namespace.full_names`
-    does, so a long list of principals stays under the bound-parameter limit (review A2178 of
-    #2128): 5 agents and 3 humans in batches of 2 are 3 and 2 statements."""
-    from maity_hub import views
+    """`principals.handles_of` cuts each kind's IN list at `chunks.CHUNK`, as
+    `namespace.full_names` does, so a long list of principals stays under the bound-parameter
+    limit (review A2178 of #2128): 5 agents and 3 humans in batches of 2 are 3 and 2 statements."""
+    from maity_hub import principals
 
     monkeypatch.setattr(chunks, "CHUNK", 2)
     ids = [f"agt-{i}" for i in range(5)] + [f"hum-{i}" for i in range(3)]
@@ -379,7 +379,7 @@ def test_handles_of_asks_in_batches_of_chunk_ids(
         sent.append(statement)
 
     with migrated.connect() as conn, listening(migrated, heard, async_engines=False):
-        assert views.handles_of(conn, ids) == {}  # none of them exists
+        assert principals.handles_of(conn, ids) == {}  # none of them exists
     reads = [s for s in sent if s.lstrip().startswith("SELECT")]
     assert [s.count("FROM agent_profile") for s in reads] == [1, 1, 1, 0, 0], reads
     assert len(reads) == 3 + 2, reads

@@ -240,7 +240,7 @@ cannot outlive it readable.
 **Source:** implementation session, 2026-10-27 (`docs/api.md` §8.7, Quota: `attachments: {used, quota}` for callers with `project:admin`, else `null`)
 **Revisit when:** project views are built with their reader known
 
-`views.project_view` knows no caller, so it takes the pair as an argument and
+`project_views.project_view` knows no caller, so it takes the pair as an argument and
 the project routes compute it: the caller's membership in the project, then
 `project:admin`, then the sum of the bytes of every attachment not deleted.
 A list of projects does that per project.

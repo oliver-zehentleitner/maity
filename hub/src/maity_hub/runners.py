@@ -18,11 +18,11 @@ from sqlalchemy import Connection, insert, or_, select, update
 
 from maity_hub import clock, events, listening, namespace
 from maity_hub import tables as t
+from maity_hub.clock import ts
 from maity_hub.events import Actor
 from maity_hub.ids import new_id
 from maity_hub.scopes import has_scope
 from maity_hub.seen import presence_by_age
-from maity_hub.views import ts
 
 
 def listening_key(runner_id: str) -> str:

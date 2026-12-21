@@ -27,6 +27,7 @@ from sqlalchemy import Connection, and_, func, or_, select
 
 from maity_hub import tables as t
 from maity_hub import wakeups
+from maity_hub.clock import ts
 from maity_hub.scopes import OUTSIDE
 
 RECORD = "outside_chat"  # the account record of a message from the agent (§18.1)
@@ -297,7 +298,6 @@ def entries(
     they are no member of; `project_ids` narrows them to those. Each carries `_activity` and
     `_project` for the caller to sort and label by, as `conversation_list.direct_entries`."""
     from maity_hub import chat_meat_proxy, conversation_list, group_chats
-    from maity_hub.views import ts
 
     found_chats = chats(conn, human_id, project_ids, last=True)
     if not found_chats:
