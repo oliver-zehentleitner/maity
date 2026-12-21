@@ -20,7 +20,7 @@ from maity_hub.deps import AnyCaller, engine_of
 from maity_hub.errors import invalid
 from maity_hub.namespace import ProjectRoute
 from maity_hub.routes.events import MESSAGE_TYPES, PAGE_DEFAULT, PAGE_MAX
-from maity_hub.views import _without_reason, principal_ids, shape_deleted, ts
+from maity_hub.views import principal_ids, shape_deleted, ts, without_reason
 
 router = APIRouter(route_class=ProjectRoute)
 
@@ -121,7 +121,7 @@ def _items(conn: Connection, rows: list[Any], mine: Membership) -> list[dict[str
     )
     items = []
     for row, payload in zip(rows, payloads, strict=True):
-        tomb = _without_reason(row, mine) if row.redacted else None
+        tomb = without_reason(row, mine) if row.redacted else None
         items.append(
             {
                 "id": f"evt-{row.seq}",

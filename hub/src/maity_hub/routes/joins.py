@@ -1997,11 +1997,10 @@ def _recheck_instance(conn: Connection, row: Any, member: Any) -> None:
         instances.refuse_over_instances(conn, member, instances.active_count(conn, member.id))
     elif row.replaces is not None:
         instances.require_active(conn, member, row.replaces, "replaces")
-    elif row.new_instance:
-        instances.refuse_over_instances(conn, member, instances.active_count(conn, member.id))
     else:
-        # A join made before instances existed, for a member: it adds one. So does the
-        # pickup of a profile placed while not a member that is one by now (§15.9).
+        # It adds an instance: a `new_instance` join, or a first join whose profile became a
+        # member by another exchange since, such as the pickup of a profile placed while not
+        # a member (§15.9).
         instances.refuse_over_instances(conn, member, instances.active_count(conn, member.id))
 
 

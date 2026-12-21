@@ -420,7 +420,7 @@ def test_only_a_tombstone_with_who_and_when_is_shaped_per_reader() -> None:
     `redacted: true`, `by` and `at`; another dict value keeps its keys as they are."""
     from types import SimpleNamespace
 
-    from maity_hub.views import _without_reason
+    from maity_hub.views import without_reason
 
     mark = {"redacted": True, "reason": "a password", "by": "hum-x", "at": "2026-11-14T00:00:00Z"}
     lookalike = {"redacted": True, "reason": "kept"}  # a dict-valued field, not a tombstone
@@ -429,7 +429,7 @@ def test_only_a_tombstone_with_who_and_when_is_shaped_per_reader() -> None:
         ("note_added", {"note": {"body": "n"}, "task": {"title": mark, "extra": lookalike}}),
     ):
         row = SimpleNamespace(kind=kind, payload=payload, redacted=False, conversation_id=None)
-        shown = _without_reason(row, None)
+        shown = without_reason(row, None)
         values = shown if kind == "task_updated" else shown["task"]
         assert values["title"] == {**mark, "reason": None}, kind
         assert values["extra"] == lookalike, kind

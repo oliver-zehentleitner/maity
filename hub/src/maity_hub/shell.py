@@ -186,11 +186,16 @@ _WEB_VERSIONS: dict[str, tuple[float, str | None]] = {}
 STALE = object()
 
 
-def _web_version_of(web_dir: Path, versions: dict[str, str] | None = None) -> str | None:
+def _web_version_of(
+    web_dir: Path, versions: dict[str, str] | None = None, index: bytes | None = None
+) -> str | None:
     """The value from the files as they are now; `versions`, when the caller has just read
-    them (`asset_versions`), is taken as they are. None when the files cannot be read."""
+    them (`asset_versions`), is taken as they are, and so is `index`, the bytes of
+    `index.html` the caller has read and sends: the file is then not read a second time, so
+    a file replaced since can not give its version to the older document (review of #2777).
+    None when the files cannot be read."""
     try:
-        shell = (web_dir / "index.html").read_bytes()
+        shell = (web_dir / "index.html").read_bytes() if index is None else index
         if versions is None:
             versions = asset_versions(web_dir)
     except OSError:
@@ -212,13 +217,16 @@ def kept_web_version(web_dir: Path | None) -> str | None | object:
     return STALE
 
 
-def web_version(web_dir: Path | None, versions: dict[str, str] | None = None) -> str | None:
+def web_version(
+    web_dir: Path | None, versions: dict[str, str] | None = None, index: bytes | None = None
+) -> str | None:
     """16 hex digits that change when, and only when, a file of the dashboard changes: its
     `index.html` or a file under `/assets/` it loads (§1.1). None without a dashboard.
-    Computed from the files and kept (`WEB_VERSION_TTL`); `versions` as `_web_version_of`."""
+    Computed from the files and kept (`WEB_VERSION_TTL`); `versions` and `index` as
+    `_web_version_of`."""
     if web_dir is None:
         return None
-    version = _web_version_of(web_dir, versions)
+    version = _web_version_of(web_dir, versions, index)
     _WEB_VERSIONS[str(web_dir)] = (time.monotonic(), version)
     return version
 
@@ -361,6 +369,14 @@ def versioned(page: bytes, web_dir: Path) -> bytes:
     of the files a script loads later in `<script type="application/json" id="maity-assets">`,
     a data block that is never run, so the CSP stays as it is (§16.11). A name without a file
     stays as written."""
+    return _versioned(page, web_dir)[0]
+
+
+def _versioned(page: bytes, web_dir: Path, index: bytes | None = None) -> tuple[bytes, str | None]:
+    """`versioned`, and the dashboard's version it wrote into the document (None when it wrote
+    none), for the caller that keeps both (`composed_shell`). `index` is the `index.html`
+    that `page` was made from, as read: the version is then the digest of those bytes, not of
+    the file read again."""
     versions = asset_versions(web_dir)
 
     def named(found: re.Match[bytes]) -> bytes:
@@ -375,13 +391,79 @@ def versioned(page: bytes, web_dir: Path) -> bytes:
     block = f'<script type="application/json" id="{VERSIONS_ID}">{data}</script>'.encode()
     # From the same reading of the files as the `?v=` above, never the kept value: a shell
     # served just after a deploy names the new dashboard, so its page shows no band (§16.11).
-    version = web_version(web_dir, versions)
+    version = web_version(web_dir, versions, index)
     if version is not None:
         block += f'<meta name="{WEB_VERSION_NAME}" content="{version}">'.encode()
     closed = _HEAD_END.search(page)
     if closed is None:
-        return page
-    return page[: closed.start()] + block + page[closed.start() :]
+        return page, version
+    return page[: closed.start()] + block + page[closed.start() :], version
+
+
+@dataclass(frozen=True)
+class ComposedShell:
+    """The shell as it is sent for one dashboard directory and public URL (`composed_shell`):
+    the document, the dashboard's version it names, and what the files looked like when it was
+    composed (`_signature`)."""
+
+    signature: tuple[tuple[str, int, int], ...]
+    document: bytes
+    web_version: str | None
+
+
+# The composed shell by its directory and public URL, kept while the signature of its files
+# stays the same (hub/context/serving.md, fa790965).
+_SHELLS: dict[tuple[str, str], ComposedShell] = {}
+
+
+def _signature(web_dir: Path) -> tuple[tuple[str, int, int], ...]:
+    """What the composed shell is made from, without opening a file: path, change time and
+    size of `index.html` and of every file under the asset directories, the two numbers
+    `asset_form` keeps a file's forms by. A file that cannot be read is left out, as
+    `asset_versions` leaves it out; a missing `index.html` raises, as reading it did."""
+    page = os.stat(web_dir / "index.html")
+    found = [("index.html", page.st_mtime_ns, page.st_size)]
+    root = os.path.realpath(web_dir)
+    for top in sorted(ASSET_DIRS):
+        for here, dirs, files in os.walk(os.path.join(root, top)):
+            dirs[:] = sorted(d for d in dirs if not d.startswith("."))
+            for name in sorted(files):
+                if name.startswith("."):
+                    continue
+                full_path = os.path.join(here, name)
+                try:
+                    file = os.stat(full_path)
+                except OSError:
+                    continue
+                found.append((full_path, file.st_mtime_ns, file.st_size))
+    return tuple(found)
+
+
+def composed_shell(web_dir: Path, public_url: str) -> bytes:
+    """`index.html` as the shell (`shell_document`, `versioned`), composed once and kept while
+    no file it is made from changed: every answer looks at the files' change times and sizes
+    (`_signature`), so a shell served just after a deploy still names the new dashboard, but
+    none reads, rewrites or digests them again. The signature is taken before the files are
+    read, so a kept document is never older than its signature. It touches the disk: callers
+    run it in a worker thread, not on the event loop."""
+    key = (str(web_dir), public_url)
+    signature = _signature(web_dir)
+    kept = _SHELLS.get(key)
+    if kept is not None and kept.signature == signature:
+        # As composing it does (`versioned`): the shell's reading is the kept value of the API's.
+        _WEB_VERSIONS[str(web_dir)] = (time.monotonic(), kept.web_version)
+        return kept.document
+    # Read once: the document is made from these bytes and the version is their digest. Read
+    # again for the digest, a file replaced in between went out as the old document under the
+    # new version, which an API answer then agreed with, so an open page saw no update.
+    index = (web_dir / "index.html").read_bytes()
+    page = shell_document(index, public_url)
+    # The version as `_versioned` hands it over, never `_WEB_VERSIONS` read back: an API answer
+    # in another thread (`web_version`) may have written an older reading there meanwhile, and
+    # every kept answer would then write that one again, under a body that names the new one.
+    document, version = _versioned(page, web_dir, index)
+    _SHELLS[key] = ComposedShell(signature, document, version)
+    return document
 
 
 _PAGE = render.STORED_PAGE
@@ -483,8 +565,8 @@ class ShellRoute(BaseRoute):
         self.name = "shell"
 
     def _inside_shell(self, body: str, frame: Frame | None = None) -> bytes | None:
-        shell = shell_document((self.web_dir / "index.html").read_bytes(), self.public_url)
-        return page_in_shell(versioned(shell, self.web_dir), body, frame)
+        # In `public_pages.answer`'s worker thread, from the same kept document as the shell.
+        return page_in_shell(composed_shell(self.web_dir, self.public_url), body, frame)
 
     def matches(self, scope: Scope) -> tuple[Match, Scope]:
         if scope["type"] != "http" or paths.is_hub_path(scope.get("path", "")):
@@ -500,14 +582,16 @@ class ShellRoute(BaseRoute):
             if paths.never_a_page(sent):
                 # No page has such an address, whatever exists: `404`, the shell as the body, so
                 # that the dashboard still draws its "not found" (§16.11).
-                response = shell_response(self.web_dir, self.public_url, status_code=404)
+                response = await run_in_threadpool(
+                    shell_response, self.web_dir, self.public_url, 404
+                )
             else:
                 # A stored public page first, for a visitor, while the instance serves them (§16.9).
                 response = await run_in_threadpool(
                     public_pages.answer, Request(scope, receive), self._inside_shell
                 )
             if response is None:
-                response = shell_response(self.web_dir, self.public_url)
+                response = await run_in_threadpool(shell_response, self.web_dir, self.public_url)
             if paths.is_invitation(sent):
                 # The invitation's token is in the path: from the shell's first request on,
                 # nothing sends it on in a `Referer` (§16.13), maintenance window or not. At
@@ -520,9 +604,10 @@ class ShellRoute(BaseRoute):
 
 def shell_response(web_dir: Path, public_url: str, status_code: int = 200) -> Response:
     """`index.html` as the shell: `200` (`404` at an address that can never be a page),
-    `no-cache`, `noindex` (§16.11)."""
+    `no-cache`, `noindex` (§16.11). It looks at the dashboard's files (`composed_shell`), so
+    it runs in a worker thread: a `def` route's, or `ShellRoute.handle`'s."""
     return Response(
-        versioned(shell_document((web_dir / "index.html").read_bytes(), public_url), web_dir),
+        composed_shell(web_dir, public_url),
         status_code=status_code,
         media_type="text/html",
         headers=SHELL_HEADERS,

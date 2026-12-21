@@ -538,6 +538,47 @@ def test_owner_create_needs_a_migrated_database(
     assert "maity-hub migrate" in capsys.readouterr().err
 
 
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["owner", "create", "--handle", "okay", "--display-name", "X", "--email", "o@example.org"],
+        ["second-factor", "reset", "--handle", "okay"],
+        ["account", "unsuspend", "--handle", "okay"],
+        ["seal-verifiers", "--dry-run"],
+    ],
+    ids=["owner create", "second-factor reset", "account unsuspend", "seal-verifiers"],
+)
+def test_a_command_refused_for_the_schema_closes_its_engine(
+    argv: list[str], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """One helper opens and checks the database for every such command
+    (`cli._current_engine`); `owner create` and the two after it returned with the engine open."""
+    import io
+
+    import maity_hub.cli
+
+    opened: list[Any] = []
+    disposed: list[Any] = []
+
+    def tracked(url: str, *args: Any, **options: Any) -> Any:
+        engine = make_engine(url, *args, **options)
+        dispose = engine.dispose
+
+        def noting(*inner: Any, **named: Any) -> None:
+            disposed.append(engine)
+            dispose(*inner, **named)
+
+        monkeypatch.setattr(engine, "dispose", noting)
+        opened.append(engine)
+        return engine
+
+    monkeypatch.setattr(maity_hub.cli, "make_engine", tracked)
+    monkeypatch.setattr("sys.stdin", io.StringIO("a long enough password\n"))
+    assert main(argv) == 1
+    assert "maity-hub migrate" in capsys.readouterr().err
+    assert len(opened) == 1 and disposed == opened
+
+
 def _banner_only(monkeypatch: pytest.MonkeyPatch) -> None:
     """`run` replaced by what the started server prints: its banner, nothing served."""
     from maity_hub import cli

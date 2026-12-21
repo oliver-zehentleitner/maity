@@ -252,6 +252,111 @@ def test_a_running_window_refuses_only_the_project_parts(
     assert parts["maintenance"] == singles(admin.client)["maintenance"]
 
 
+def test_both_maintenance_bodies_are_the_one_function_and_what_they_were(
+    admin: flow.Human, now: Clock, monkeypatch: Any  # noqa: F811
+) -> None:
+    """The middleware's `503 maintenance` and a refused project part carry
+    `maintenance.refusal_body` of the window (§16.12, §5.4): the body they each built before,
+    key for key, and whatever that function returns."""
+    from maity_hub import maintenance
+
+    flow.project(admin)
+    assert put(admin).status_code == 200
+    running(now)
+    window = admin.get("/maintenance").json()["window"]
+    assert window["state"] == "running"
+    was = {
+        "error": {
+            "code": "maintenance",
+            "message": "the hub is in a maintenance window",
+            "details": {k: window[k] for k in ("from", "until", "text")},
+        }
+    }
+    assert maintenance.refusal_body(window) == was
+    single = admin.client.get(f"/api/v1/projects/{PROJECT}")
+    parts = bootstrap(admin.client).json()
+    assert (single.status_code, single.json()) == (503, was)
+    assert single.headers["Maity-Error"] == "maintenance" and "Retry-After" in single.headers
+    assert [parts[p] for p in ("head", "project", "members")] == [{"status": 503, "body": was}] * 3
+
+    other = {"error": {"code": "elsewhere", "message": "from the one function", "details": {}}}
+    monkeypatch.setattr(maintenance, "refusal_body", lambda found: other)
+    single = admin.client.get(f"/api/v1/projects/{PROJECT}")
+    parts = bootstrap(admin.client).json()
+    assert (single.status_code, single.json()) == (503, other)
+    assert single.headers["Maity-Error"] == "elsewhere"
+    assert [parts[p] for p in ("head", "project", "members")] == [
+        {"status": 503, "body": other}
+    ] * 3
+
+
+def test_each_part_asks_for_the_refusals_its_single_route_asks_for(
+    admin: flow.Human, make_client: ClientFactory, now: Clock, monkeypatch: Any  # noqa: F811
+) -> None:
+    """A caller part and its single route ask `deps.refusals_for` the same thing: the method,
+    the path, the project and, for a project route, the route's template. The single route
+    comes with the request it was authenticated on and settles its effects there; a part
+    comes with none (§5.4)."""
+    from maity_hub import deps
+    from maity_hub.routes import bootstrap as route
+
+    flow.project(admin)
+    agent = flow.agent(make_client, admin)
+    asked: list[tuple[Any, ...]] = []
+    real = deps.refusals_for
+
+    def recording(
+        conn: Any,
+        settings: Any,
+        caller: Any,
+        method: str,
+        path: str,
+        project: str | None,
+        template: str = "-",
+        arrival: Any = None,
+    ) -> Any:
+        # Outside a project the template decides nothing, and a part names none.
+        named = template if project is not None else None
+        asked.append((method, path, project, named, arrival is None))
+        return real(conn, settings, caller, method, path, project, template, arrival)
+
+    monkeypatch.setattr(deps, "refusals_for", recording)
+    monkeypatch.setattr(route, "refusals_for", recording)
+    for who, headers in ((agent.client, agent.auth), (admin.client, None)):
+        asked.clear()
+        assert bootstrap(who, headers).status_code == 200
+        parts = sorted(asked)
+        asked.clear()
+        singles(who, headers)
+        single = sorted(asked)
+        assert [question[:4] for question in parts] == [question[:4] for question in single]
+        assert [question[:3] for question in parts] == [
+            ("GET", "/api/v1/auth/session", None),
+            ("GET", "/api/v1/me", None),
+            ("GET", f"/api/v1/projects/{PROJECT}", PROJECT),
+            ("GET", f"/api/v1/projects/{PROJECT}/events", PROJECT),
+            ("GET", f"/api/v1/projects/{PROJECT}/members", PROJECT),
+        ]
+        assert {question[4] for question in parts} == {True}
+        assert {question[4] for question in single} == {False}
+
+
+def test_a_bridge_header_is_refused_before_a_pending_account_on_a_single_route(
+    admin: flow.Human, make_client: ClientFactory, migrated: Engine, now: Clock  # noqa: F811
+) -> None:
+    """The order of `deps.refusals_for` where two of its refusals meet in one call: a pending
+    account's call with `Maity-For` is refused as no bridge's (§2.3) before it is refused as
+    pending (§2.7.5), as it was while `deps._resolve` held the order itself."""
+    flow.project(admin)
+    _, person = pending_account(make_client, migrated)
+    path = f"/api/v1/projects/{PROJECT}"
+    plain = person.client.get(path)
+    carried = person.client.get(path, headers={"Maity-For": "agt-anything"})
+    reasons = [answer.json()["error"]["details"]["reason"] for answer in (plain, carried)]
+    assert [plain.status_code, carried.status_code] == [403, 403]
+    assert reasons == ["account_pending", "not_your_bridge"]
+
+
 def test_a_cross_site_cookie_is_refused_whole(admin: flow.Human, now: Clock) -> None:  # noqa: F811
     answer = admin.client.get("/api/v1/bootstrap", headers={"Sec-Fetch-Site": "cross-site"})
     assert (answer.status_code, answer.json()["error"]["code"]) == (403, "csrf_mismatch")

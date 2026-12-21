@@ -1339,7 +1339,7 @@ def sees_chat_reasons(reader: Any, group_readers: set[str] | None = None) -> boo
     return group_readers is None or reader.principal_id in group_readers
 
 
-def _without_reason(row: Any, reader: Any, group_readers: set[str] | None = None) -> Any:
+def without_reason(row: Any, reader: Any, group_readers: set[str] | None = None) -> Any:
     """`row.payload` as `reader` sees it: the reason of a redaction (the `event_redacted`
     notice and the tombstone it leaves) is null for everyone it is not for (§8.5).
     Every other event's `reason` is untouched."""
@@ -1558,7 +1558,7 @@ def event_views(conn: Connection, rows: Sequence[Any], reader: Any = None) -> li
                 "session_id": row.actor_session_id,
                 "via": row.actor_via,
             }
-        payload = _without_reason(row, reader, reason_readers.get(row.conversation_id or ""))
+        payload = without_reason(row, reader, reason_readers.get(row.conversation_id or ""))
         if row.kind == "project_updated":
             payload = shaped_restricted(row, payload, restricted_reads)
         audience = row.audience

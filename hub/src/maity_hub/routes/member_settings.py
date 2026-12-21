@@ -3,7 +3,7 @@
 Each setting is `null` (use the human's personal default from their notification
 settings, §18.4) or a value for this project only. The first is `not_listening.minutes`,
 how long an episode of one of the human's agent instances here lasts before it counts as
-away (§5.3).
+away (§5.3). The stored value and the effective one are read in `own_settings`.
 """
 
 from __future__ import annotations
@@ -14,6 +14,7 @@ from fastapi import APIRouter, Body, Request
 from fastapi.responses import JSONResponse
 from sqlalchemy import Connection, select, update
 
+from maity_hub import own_settings
 from maity_hub import tables as t
 from maity_hub.access import membership
 from maity_hub.deps import AnyCaller, engine_of
@@ -26,25 +27,11 @@ router = APIRouter(route_class=ProjectRoute)
 SETTINGS = ("not_listening",)
 
 
-def own(row: Any) -> dict[str, Any]:
-    """The member's overrides as stored, every setting present, `null` where none is set."""
-    stored = row.own_settings or {}
-    return {"not_listening": {"minutes": (stored.get("not_listening") or {}).get("minutes")}}
-
-
-def not_listening_minutes(conn: Connection, row: Any, human_id: str) -> int:
-    """The threshold the hub uses for this member's agents here: the override, or else the
-    human's personal `not_listening.minutes` (§5.3, §6.2)."""
-    override = own(row)["not_listening"]["minutes"]
-    if override is not None:
-        return int(override)
-    return int(preferences.preferences(conn, human_id)["not_listening"]["minutes"])
-
-
 def _view(conn: Connection, row: Any, human_id: str) -> dict[str, Any]:
+    minutes = own_settings.minutes(conn, row.own_settings, human_id)
     return {
-        **own(row),
-        "effective": {"not_listening": {"minutes": not_listening_minutes(conn, row, human_id)}},
+        **own_settings.own(row.own_settings),
+        "effective": {"not_listening": {"minutes": minutes}},
     }
 
 

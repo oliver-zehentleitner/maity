@@ -5,8 +5,10 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
-from sqlalchemy import Engine
+from sqlalchemy import Engine, select, update
 
+from maity_hub import own_settings
+from maity_hub import tables as t
 from tests import flow
 from tests.conftest import ClientFactory
 
@@ -84,6 +86,47 @@ def test_the_override_is_this_projects_only(owner: flow.Human) -> None:
     other = owner.get("/projects/maintainer/other/me/settings").json()
     assert other["not_listening"]["minutes"] is None
     assert other["effective"]["not_listening"]["minutes"] == 60
+
+
+@pytest.mark.parametrize(
+    ("stored", "minutes"),
+    [
+        (None, None),
+        ({}, None),
+        ({"not_listening": None}, None),
+        ({"not_listening": {}}, None),
+        ({"not_listening": {"minutes": 25}}, 25),
+    ],
+)
+def test_the_stored_override_reads_null_where_none_is_set(stored: Any, minutes: Any) -> None:
+    assert own_settings.own_minutes(stored) == minutes
+    assert own_settings.own(stored) == {"not_listening": {"minutes": minutes}}
+
+
+def test_the_digests_thresholds_follow_the_routes_rule(owner: flow.Human, migrated: Engine) -> None:
+    """Per project the override of an active membership, else the personal default: for a
+    project without an override, one the human left, and one they were never a member of."""
+    owner.patch("/me/notification-settings", {"not_listening": {"minutes": 45}})
+    flow.project(owner, "other")
+    flow.project(owner, "left")
+    _own(owner, not_listening={"minutes": 20})
+    owner.patch("/projects/maintainer/left/me/settings", {"not_listening": {"minutes": 30}})
+    with migrated.begin() as conn:
+        ids = {
+            slug: conn.execute(select(t.project.c.id).where(t.project.c.slug == slug)).scalar_one()
+            for slug in ("maity", "other", "left")
+        }
+        conn.execute(
+            update(t.membership)
+            .where(t.membership.c.project_id == ids["left"], t.membership.c.human_id == owner.id)
+            .values(active=None)
+        )
+    with migrated.connect() as conn:
+        found = own_settings.thresholds(conn, owner.id, {*ids.values(), "prj-none"})
+        assert own_settings.thresholds(conn, owner.id, set()) == {}
+    assert found == {ids["maity"]: 20, ids["other"]: 45, ids["left"]: 45, "prj-none": 45}
+    read = owner.get(f"{BASE}/me/settings").json()["effective"]["not_listening"]["minutes"]
+    assert read == found[ids["maity"]]
 
 
 @pytest.mark.parametrize(
