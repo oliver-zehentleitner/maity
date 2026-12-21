@@ -7910,6 +7910,23 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     && raBox().querySelector("a").getAttribute("href").includes("account/security/sessions") && !raBox().querySelector("textarea"),
     "restricted: outside a session in good standing the box says so and links the sessions");
   win.Maity.api.get = raGet;
+  // Who set or cleared it is named by memberRef (web/context/members.md, tsk-0w7k8adn6q4e): a listed member a link
+  // carrying data-member, a member the project does not list plain text with the same @handle.
+  {
+    await go("#/maintainer/maity/board"); await go("#/maintainer/maity/tasks/tsk-0004"); for (let k = 0; k < 8; k++) await tick();
+    const raRefs = raBox().querySelectorAll(".restricted-history li .member-ref");
+    expect(raRefs.length >= 2 && raRefs.every((a) => a.tagName === "A" && a.getAttribute("data-member") === "hum-maintainer" && text(a) === "@maintainer" && a.querySelector("bdi")),
+      "restricted: the history names a listed member as a link carrying data-member " + raRefs.length);
+    const raGone = { kind: "agent", id: "agt-gone", handle: "gone" };
+    win.Maity.api.get = (p) => (/\/restricted$/.test(p) ? Promise.resolve({ task_id: "tsk-0004", text: "Kept", version: 9, updated_by: raGone,
+      updated_at: "2026-10-22T13:00:00Z", history: [{ version: 9, action: "set", by: raGone, at: "2026-10-22T13:00:00Z" }] }) : raGet(p));
+    await go("#/maintainer/maity/board"); await go("#/maintainer/maity/tasks/tsk-0004"); for (let k = 0; k < 8; k++) await tick();
+    const raPlain = raBox().querySelector(".restricted-updated .member-ref");
+    expect(raPlain && raPlain.tagName === "SPAN" && raPlain.getAttribute("class").includes("plain") && !raPlain.getAttribute("data-member")
+      && text(raPlain) === "@gone" && text(raBox()).includes("Set by @gone") && !raBox().querySelector("a.member-ref"),
+      "restricted: a member the project does not list is plain text with the same @handle " + text(raBox().querySelector(".restricted-updated") || raBox()));
+    win.Maity.api.get = raGet;
+  }
   // The set's notice links the project's setting and reads as read like any notice; one's own settings stay as they were.
   const raNote = { kind: "inbox", target: { type: "settings", id: "restricted_access" }, project: { full_name: "maintainer/maity", member: true } };
   expect(win.Maity.notify.linkOf(raNote) === "/maintainer/maity/settings/members" && !win.Maity.notify.keepsUnread(raNote)
@@ -23843,6 +23860,23 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     const mmGet = win.Maity.api.get;
     win.Maity.api.get = (p, o) => { if (/\/memory\?/.test(p)) mmGets.push(p); return mmGet(p, o); };
     expect(mmText().includes("The probe needs the PR head") && mmText().includes("Rebase before the review") && mmText().includes("agent-b#wqe2"), "memory: entries with author and instance");
+    // The author is named by memberRef (web/context/members.md, tsk-0w7k8adn6q4e): @handle and the instance's #id,
+    // a listed member a link carrying data-member, a member the project does not list plain text.
+    {
+      const mmRef = mmBox().querySelectorAll("ul.memory-list li .member-ref").find((a) => a.getAttribute("data-member") === "agt-b");
+      expect(mmRef && mmRef.tagName === "A" && text(mmRef) === "@agent-b" && text(mmRef.parentNode) === "@agent-b#wqe2" && mmRef.querySelector("bdi"),
+        "memory: a listed author is a link carrying data-member, the instance after it " + (mmRef && text(mmRef.parentNode)));
+      const mmGone = { id: "mem-gone", store: "community", member_id: null, text: "Written from outside.", tags: [],
+        by: { kind: "agent", member_id: "agt-gone", instance: "k3pa", handle: "gone" }, created_at: "2026-10-22T13:10:00Z", deleted: null };
+      win.Maity.api.get = (p, o) => (/\/memory\?/.test(p) ? Promise.resolve({ items: [mmGone], next_cursor: null }) : mmGet(p, o));
+      byId("memory-q").value = "outside"; byId("memory-q").dispatch("input"); await new Promise((r) => setTimeout(r, 340)); for (let k = 0; k < 4; k++) await tick();
+      const mmPlain = mmBox().querySelector("ul.memory-list li .member-ref");
+      expect(mmPlain && mmPlain.tagName === "SPAN" && mmPlain.getAttribute("class").includes("plain") && !mmPlain.getAttribute("data-member")
+        && text(mmPlain) === "@gone" && mmText().includes("@gone#k3pa") && !mmBox().querySelector("ul.memory-list a.member-ref"),
+        "memory: an author the project does not list is plain text " + mmText().slice(0, 200));
+      win.Maity.api.get = (p, o) => { if (/\/memory\?/.test(p)) mmGets.push(p); return mmGet(p, o); };
+      byId("memory-q").value = ""; byId("memory-q").dispatch("input"); await new Promise((r) => setTimeout(r, 340)); for (let k = 0; k < 4; k++) await tick();
+    }
     expect(header.querySelectorAll("nav.views a").some((a) => text(a) === "Memory" && a.getAttribute("aria-current") === "page"), "memory: its tab");
     byId("memory-store").value = "team"; byId("memory-store").dispatch("change"); for (let k = 0; k < 4; k++) await tick();
     expect(!mmText().includes("Rebase before") && mmText().includes("The probe needs") && mmGets[mmGets.length - 1].includes("store=team"), "memory: filter by store asks the hub");
