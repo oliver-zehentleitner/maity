@@ -1740,6 +1740,14 @@ names onto `M.dom`, so the same function answers under both names. About
 they are. `js/dom.js` keeps the element builders and the URL guards, and
 also the times, the typed-name rules, an image's type and Ctrl+Enter.
 A new view takes the helpers from `M.memberRefs` and `M.words`.
+`M.words.word` holds the sets `label`, `status`, `contract`, `project`,
+`pr`, `checks` (a pull request's or commit's checks, a required check's
+status) and `presence` (a member's presence and an instance's revoked or
+dormant state). A page keeps no table of these words of its own
+(`js/board.js` still holds its copies of the checks and presence until it
+is switched too). A page that says something of its own where no value
+came (the board's "unknown" presence) keeps that around `word`
+(tsk-0w7k8adn6q4e).
 
 **Reason:** the split gives the domain logic its own files without
 touching the views that use it. A rename would change about 145 lines

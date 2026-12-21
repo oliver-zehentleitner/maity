@@ -2164,6 +2164,17 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   expect(refNames.length > 0 && refNames.every((k) => typeof win.Maity.memberRefs[k] === "function" && win.Maity.dom[k] === win.Maity.memberRefs[k])
     && win.Maity.dom.word === win.Maity.words.word && typeof win.Maity.trust.bringing === "function" && win.Maity.bringing === undefined,
     "dom.js split: every moved helper is the same function under both names; M.trust.bringing replaces M.bringing");
+  // A pull request's checks and a member's presence in words are one set each in js/words.js (tsk-0w7k8adn6q4e):
+  // the pages that say them hold no table of their own, a value the hub adds later reads as it comes.
+  {
+    const ww = win.Maity.words.word;
+    const wwOwn = ["js/card-panel.js", "js/chat-list.js", "js/member-ref.js", "js/org.js"]
+      .filter((f) => /"(chat\.presence\.(online|away|offline|paused|revoked)|board\.checks\.[a-z]+|org\.fleet\.dormant)"/.test(fs.readFileSync(path.join(WEB, f), "utf8")));
+    expect(ww("checks", "failure") === win.Maity.t("board.checks.failure") && ww("checks", "missing") === win.Maity.t("board.checks.missing")
+      && ["online", "away", "offline", "paused", "revoked"].every((p) => ww("presence", p) === win.Maity.t("chat.presence." + p))
+      && ww("presence", "dormant") === win.Maity.t("org.fleet.dormant") && ww("presence", "later") === "later" && ww("checks", "later") === "later"
+      && !wwOwn.length, "words: one checks set and one presence set, no page with its own " + wwOwn.join(", "));
+  }
   // One way to say a success, the hub's field refusals and a form field (tsk-d2mm4pwvwzza). A case
   // reads false, never throws, where its helper is gone, so each fails on its own.
   const formTry = (fn) => { try { return fn(); } catch (e) { return false; } };

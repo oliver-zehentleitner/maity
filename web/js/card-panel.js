@@ -110,13 +110,8 @@ window.Maity = window.Maity || {};
       before: h("span", { class: "history-before" }, fieldValue(e.field, e.before)), after: h("span", { class: "history-after" }, fieldValue(e.field, e.after)) }), when, tail);
   }
 
-  // A commit's checks and its required check's status (§6.13, §6.6), in words.
-  const CHECK_WORDS = {
-    success: () => M.t("board.checks.success"), failure: () => M.t("board.checks.failure"), pending: () => M.t("board.checks.pending"),
-    none: () => M.t("board.checks.none"), unknown: () => M.t("board.checks.unknown"),
-    cancelled: () => M.t("board.checks.cancelled"), missing: () => M.t("board.checks.missing"),
-  };
-  const checkWord = (value) => (Object.hasOwn(CHECK_WORDS, value) ? CHECK_WORDS[value]() : String(value));
+  // A commit's checks and its required check's status (§6.13, §6.6), in words (js/words.js).
+  const checkWord = (value) => String(M.words.word("checks", value));
 
   // A commit (§6.13): its short sha, the checks and required check the hub observed on it,
   // and whether the default branch has moved past it.

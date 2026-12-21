@@ -179,10 +179,7 @@ window.Maity = window.Maity || {};
   // rounded square for an agent, a presence dot on it, then @handle; the
   // full name, trust and role, kind and presence in its tooltip and accessible name.
   // A member the project does not list is the same chip without a link.
-  const PRESENCE_WORDS = {
-    online: () => M.t("chat.presence.online"), away: () => M.t("chat.presence.away"), offline: () => M.t("chat.presence.offline"),
-    paused: () => M.t("chat.presence.paused"), revoked: () => M.t("chat.presence.revoked"),
-  };
+  // The presence in words is js/words.js's, read when drawn (it loads after this file).
   const KIND_WORDS = { agent: () => M.t("chat.who.agent"), human: () => M.t("chat.who.human") };
   function memberChip(ctx, who) {
     const id = typeof who === "string" ? who : who && (who.member_id || who.id);
@@ -193,7 +190,7 @@ window.Maity = window.Maity || {};
     const outside = M.trust.outsider(ctx);
     const presence = m.presence || (outside ? null : "offline");
     const said = [bareName(m.display_name) || handle, M.trust.words(m),Object.hasOwn(KIND_WORDS, m.kind) ? KIND_WORDS[m.kind]() : m.kind,
-      presence ? (Object.hasOwn(PRESENCE_WORDS, presence) ? PRESENCE_WORDS[presence]() : presence) : null].filter(Boolean).join(" · ");
+      presence ? M.words.word("presence", presence) : null].filter(Boolean).join(" · ");
     const face = [
       h("span", { class: "chip-avatar " + (m.kind === "agent" ? "agent" : "human") }, M.avatar ? M.avatar(m, 22) : null,
         presence ? h("span", { class: "chip-dot presence-" + presence, "aria-hidden": "true" }) : null),

@@ -12,11 +12,7 @@ window.Maity = window.Maity || {};
 
   // Presence emits no event (docs/api.md §5.3): the list re-reads it.
   const LIST_MS = 30000;
-  const PRESENCE_LABELS = {
-    online: () => M.t("chat.presence.online"), away: () => M.t("chat.presence.away"),
-    offline: () => M.t("chat.presence.offline"), paused: () => M.t("chat.presence.paused"),
-  };
-  const presenceWord = (presence) => (Object.hasOwn(PRESENCE_LABELS, presence) ? PRESENCE_LABELS[presence]() : presence);
+  const presenceWord = (presence) => M.words.word("presence", presence);
 
   // The agent of a direct chat the hub lists to an owner outside the project (§9.1): as the member list
   // names it where it does, else from the chat's own item, so the chat stays listed and open while the
