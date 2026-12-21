@@ -9840,6 +9840,43 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     && text(main.querySelector(".contract-page")) === "docs/api.md is not shown: the file is not in the repository's default branch (not_found_on_forge). Refresh",
     "contract view: an error shows the path and the hub's reason, never the older text");
   win.Maity.api.get = wcGet;
+  // One line of what was read, one table of reasons and one paragraph of why nothing is, for the view and a card's
+  // section (M.contractView.meta, unresolved; tsk-0w7k8adn6q4e): the same answer reads the same in both, the card's
+  // line adding only its link into the whole contract; the panel takes the default file and who may edit from the
+  // view and the board (M.contractView.DEFAULT_PATH, M.boardEdit.editable).
+  {
+    const sameSrc = fs.readFileSync(path.join(WEB, "js/contract-panel.js"), "utf8");
+    expect(typeof win.Maity.contractView.meta === "function" && typeof win.Maity.contractView.unresolved === "function"
+      && !/contract\.why\.|contract\.meta\.at|"docs\/api\.md"|governs/.test(sameSrc),
+      "contract: the card's section holds no reason table, meta line, default path or edit rule of its own");
+    const same = { path: "docs/api.md", ref: "abcdef0123456789abcdef0123456789abcdef01", fetched_at: new Date(Date.now() - 120000).toISOString(),
+      url: "https://github.com/oliver-zehentleitner/maity/blob/abcdef0/docs/api.md", text: "Same text.", toc: [], truncated: false };
+    win.Maity.api.get = (p) => (p.endsWith("/contract") ? Promise.resolve(same) : wcGet(p));
+    await go("#/maintainer/maity/contract"); for (let k = 0; k < 4; k++) await tick();
+    const sameView = text(main.querySelector(".contract-meta"));
+    await go("#/maintainer/maity/inbox"); await go("#/maintainer/maity/board"); for (let k = 0; k < 4; k++) await tick();
+    await ctSave("docs/api.md", "8.2"); await ctOpen();
+    const samePanel = text(ctBody().querySelector(".contract-meta"));
+    expect(sameView.startsWith("docs/api.md at abcdef0 · read ") && sameView.endsWith(" · the file on the forge · Refresh")
+      && samePanel === sameView.replace(" · Refresh", " · in the whole contract · Refresh"),
+      "contract: the card's meta line is the view's, with its link into the whole contract " + JSON.stringify([sameView, samePanel]));
+    win.Maity.api.get = (p) => (p.endsWith("/contract") ? Promise.reject(new win.Maity.api.ApiError("the forge did not answer", 503, p, "probe_unavailable")) : wcGet(p));
+    btn(ctBox(), "Refresh").click(); for (let k = 0; k < 4; k++) await tick();
+    const samePanelWhy = text(ctBody());
+    await go("#/maintainer/maity/contract"); for (let k = 0; k < 4; k++) await tick();
+    const sameViewWhy = text(main.querySelector(".contract-page"));
+    expect(sameViewWhy === "docs/api.md is not shown: the forge did not answer (probe_unavailable). Refresh"
+      && samePanelWhy === sameViewWhy.replace("docs/api.md", "docs/api.md § 8.2"),
+      "contract: the card's unresolved paragraph is the view's, its place with the section " + JSON.stringify([sameViewWhy, samePanelWhy]));
+    // The one table knows every reason either read gives: the view's not_markdown now reads in words on a card too.
+    win.Maity.api.get = (p) => (p.endsWith("/contract") ? Promise.reject(new win.Maity.api.ApiError("raw", 422, p, "invalid", { fields: { "contract.path": "not_markdown" } })) : wcGet(p));
+    await go("#/maintainer/maity/inbox"); await go("#/maintainer/maity/board"); for (let k = 0; k < 4; k++) await tick();
+    await ctOpen();
+    expect(text(ctBody()).startsWith("docs/api.md § 8.2 is not shown: the name is no Markdown file in the repository") && text(ctBody()).endsWith("(not_markdown). Refresh"),
+      "contract: a card's not_markdown said in words " + text(ctBody()));
+    win.Maity.api.get = wcGet;
+    await ctSave("docs/api.md", "");
+  }
   // Where the agents run (js/placements.js, docs/api.md §15.5–§15.7): one row per placement in Agents,
   // with Stop, Start and Restart for whoever may; a refusal as the hub words it; placement events read again.
   const plPosts = [], plPatches = [];

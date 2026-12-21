@@ -4259,21 +4259,9 @@
     "en": "978507cc93df4d03",
     "text": "2a2f0430ad057c65"
   },
-  "contract.whole.why.not_found_on_forge": {
-    "en": "c6c784efe43c072b",
-    "text": "a2b0aab9b38297e9"
-  },
   "contract.whole.why.not_markdown": {
     "en": "815d6f4b97ff85d4",
     "text": "8613a6cd41a84ba0"
-  },
-  "contract.whole.why.not_text": {
-    "en": "e7937b1a925b74a6",
-    "text": "93119ff312b173eb"
-  },
-  "contract.whole.why.too_large": {
-    "en": "fe9d8e7479c1d23b",
-    "text": "665e0e7868307867"
   },
   "contract.why.ambiguous_in_file": {
     "en": "19ca6c7b6493f149",

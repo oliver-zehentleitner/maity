@@ -623,6 +623,15 @@ every line separator Python's `str.splitlines` knows into a line break,
 so the hub's `line` and the renderer's count are the same. An error
 replaces the page with the path and the hub's reason.
 
+The line that says what was read (`meta`) and the paragraph that says
+why nothing is shown (`unresolved`, over one table of the hub's reasons)
+are this view's, on `M.contractView`, and a contract card's section
+(`js/contract-panel.js`) draws them too: the card's line adds only its
+link into the whole contract, its paragraph names the section after the
+path. The card takes the default file from `M.contractView.DEFAULT_PATH`
+and who may change its source from `M.boardEdit.editable`
+(tsk-0w7k8adn6q4e).
+
 An anchored line's title is cut as the hub cuts it (`contract_text._atx`):
 up to three spaces, the marks, the title without a closing `#` run after
 a space or a tab. `atxTitle` does it in string steps, one pass over the
