@@ -2164,6 +2164,17 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   expect(refNames.length > 0 && refNames.every((k) => typeof win.Maity.memberRefs[k] === "function" && win.Maity.dom[k] === win.Maity.memberRefs[k])
     && win.Maity.dom.word === win.Maity.words.word && typeof win.Maity.trust.bringing === "function" && win.Maity.bringing === undefined,
     "dom.js split: every moved helper is the same function under both names; M.trust.bringing replaces M.bringing");
+  // A pull request's checks and a member's presence in words are one set each in js/words.js (tsk-0w7k8adn6q4e):
+  // the pages that say them hold no table of their own, a value the hub adds later reads as it comes.
+  {
+    const ww = win.Maity.words.word;
+    const wwOwn = ["js/board.js", "js/card-panel.js", "js/chat-list.js", "js/member-ref.js", "js/org.js"]
+      .filter((f) => /"(chat\.presence\.(online|away|offline|paused|revoked)|board\.checks\.[a-z]+|org\.fleet\.dormant)"/.test(fs.readFileSync(path.join(WEB, f), "utf8")));
+    expect(ww("checks", "failure") === win.Maity.t("board.checks.failure") && ww("checks", "missing") === win.Maity.t("board.checks.missing")
+      && ["online", "away", "offline", "paused", "revoked"].every((p) => ww("presence", p) === win.Maity.t("chat.presence." + p))
+      && ww("presence", "dormant") === win.Maity.t("org.fleet.dormant") && ww("presence", "later") === "later" && ww("checks", "later") === "later"
+      && !wwOwn.length, "words: one checks set and one presence set, no page with its own " + wwOwn.join(", "));
+  }
   // One way to say a success, the hub's field refusals and a form field (tsk-d2mm4pwvwzza). A case
   // reads false, never throws, where its helper is gone, so each fails on its own.
   const formTry = (fn) => { try { return fn(); } catch (e) { return false; } };
@@ -6613,10 +6624,44 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     "board: no card carries a select-and-button form any more");
   // The header names whose card it is; the claim line leads with its state as a dot; a checkpoint is two lines.
   const bWho = bCard("tsk-0006").querySelector("header .card-assignee");
-  expect(bWho && text(bWho).includes("@agent-c") && bWho.getAttribute("href") === "#/maintainer/maity/team/agt-c" && bWho.getAttribute("title") === "Agent C" && bWho.getAttribute("aria-label") === "Assigned to Agent C"
-    && bWho.classList.contains("kind-agent") && !bCard("tsk-0008").querySelector(".card-assignee"),
-    "board: the assignee sits in the card's header as @handle, the full name as tooltip and name; none when unassigned");
-  const bClaim = (id) => bCard(id).querySelector("p.claim");
+  expect(bWho && bWho.tagName === "A" && text(bWho).includes("@agent-c") && bWho.getAttribute("href") === "#/maintainer/maity/team/agt-c" && bWho.getAttribute("title") === "Agent C" && bWho.getAttribute("aria-label") === "Assigned to Agent C"
+    && bWho.classList.contains("kind-agent") && bWho.classList.contains("member-ref") && bWho.getAttribute("data-member") === "agt-c"
+    && (bWho.querySelector("svg") || bWho.querySelector("img")) && !bCard("tsk-0008").querySelector(".card-assignee"),
+    "board: the assignee sits in the card's header as @handle, a member link with a small picture, the full name as tooltip and name; none when unassigned");
+  // An assignee the project does not list, and a reader the project's views do not open for, read the
+  // assignee as plain text (M.dom.memberRef, tsk-0w7k8adn6q4e).
+  {
+    const auTasks = win.Maity.api.fixturesLive()["maity/tasks.json"].items;
+    const auCard = auTasks.find((t) => t.id === "tsk-0006");
+    const auWas = auCard.assigned_to;
+    auCard.assigned_to = "agt-unlisted";
+    await go("#/maintainer/maity/inbox"); await go("#/maintainer/maity/board"); for (let k = 0; k < 4; k++) await tick();
+    const auWho = bCard("tsk-0006").querySelector("header .card-assignee");
+    auCard.assigned_to = auWas;
+    const auSaid = auWho && auWho.querySelector(".visually-hidden");
+    expect(auWho && auWho.tagName === "SPAN" && auWho.classList.contains("plain") && !auWho.getAttribute("href") && !auWho.querySelector("a")
+      && !auWho.getAttribute("data-member") && auWho.getAttribute("aria-label") == null && auWho.getAttribute("title")
+      && auSaid && text(auSaid).trim() === "Assigned to " + auWho.getAttribute("title"),
+      "board: an assignee the project does not list is plain text, its assignment said in hidden words, no aria-label on the span");
+    const auOpens = win.Maity.trust.opensViews;
+    win.Maity.trust.opensViews = () => false;
+    try {
+      await go("#/maintainer/maity/inbox"); await go("#/maintainer/maity/board"); for (let k = 0; k < 4; k++) await tick();
+      const auOut = bCard("tsk-0006").querySelector("header .card-assignee");
+      const auOutSaid = auOut && auOut.querySelector(".visually-hidden");
+      expect(auOut && auOut.tagName === "SPAN" && auOut.classList.contains("plain") && !auOut.getAttribute("href") && text(auOut).includes("@agent-c")
+        && auOut.getAttribute("title") === "Agent C" && auOut.classList.contains("kind-agent") && auOut.getAttribute("aria-label") == null
+        && auOutSaid && text(auOutSaid).trim() === "Assigned to Agent C",
+        "board: a reader the project's views do not open for (an outsider read along) reads a listed assignee as plain text, its assignment in hidden words");
+    } finally {
+      win.Maity.trust.opensViews = auOpens;
+    }
+    await go("#/maintainer/maity/inbox"); await go("#/maintainer/maity/board"); for (let k = 0; k < 4; k++) await tick();
+    // Positioned, as .switcher a.outsider: a plain assignee's hidden words in a phone's later column widened the page.
+    expect(/\.card-assignee \{[^}]*position: relative;/.test(fs.readFileSync(path.join(WEB, "css/app.css"), "utf8")),
+      "board: .card-assignee is positioned, so a plain assignee's hidden words stay inside the card");
+  }
+  const bClaim =(id) => bCard(id).querySelector("p.claim");
   expect(bClaim("tsk-0001").classList.contains("live") && bClaim("tsk-0001").querySelector(".claim-dot.live") && text(bClaim("tsk-0001")).includes("Claimed by @agent-a")
     && bClaim("tsk-0007").classList.contains("expired") && text(bClaim("tsk-0007")).includes("lease expired")
     && bClaim("tsk-0006").querySelector(".claim-dot.none") && text(bClaim("tsk-0006")).includes("Assigned, not claimed"),
@@ -7910,6 +7955,23 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     && raBox().querySelector("a").getAttribute("href").includes("account/security/sessions") && !raBox().querySelector("textarea"),
     "restricted: outside a session in good standing the box says so and links the sessions");
   win.Maity.api.get = raGet;
+  // Who set or cleared it is named by memberRef (web/context/members.md, tsk-0w7k8adn6q4e): a listed member a link
+  // carrying data-member, a member the project does not list plain text with the same @handle.
+  {
+    await go("#/maintainer/maity/board"); await go("#/maintainer/maity/tasks/tsk-0004"); for (let k = 0; k < 8; k++) await tick();
+    const raRefs = raBox().querySelectorAll(".restricted-history li .member-ref");
+    expect(raRefs.length >= 2 && raRefs.every((a) => a.tagName === "A" && a.getAttribute("data-member") === "hum-maintainer" && text(a) === "@maintainer" && a.querySelector("bdi")),
+      "restricted: the history names a listed member as a link carrying data-member " + raRefs.length);
+    const raGone = { kind: "agent", id: "agt-gone", handle: "gone" };
+    win.Maity.api.get = (p) => (/\/restricted$/.test(p) ? Promise.resolve({ task_id: "tsk-0004", text: "Kept", version: 9, updated_by: raGone,
+      updated_at: "2026-10-22T13:00:00Z", history: [{ version: 9, action: "set", by: raGone, at: "2026-10-22T13:00:00Z" }] }) : raGet(p));
+    await go("#/maintainer/maity/board"); await go("#/maintainer/maity/tasks/tsk-0004"); for (let k = 0; k < 8; k++) await tick();
+    const raPlain = raBox().querySelector(".restricted-updated .member-ref");
+    expect(raPlain && raPlain.tagName === "SPAN" && raPlain.getAttribute("class").includes("plain") && !raPlain.getAttribute("data-member")
+      && text(raPlain) === "@gone" && text(raBox()).includes("Set by @gone") && !raBox().querySelector("a.member-ref"),
+      "restricted: a member the project does not list is plain text with the same @handle " + text(raBox().querySelector(".restricted-updated") || raBox()));
+    win.Maity.api.get = raGet;
+  }
   // The set's notice links the project's setting and reads as read like any notice; one's own settings stay as they were.
   const raNote = { kind: "inbox", target: { type: "settings", id: "restricted_access" }, project: { full_name: "maintainer/maity", member: true } };
   expect(win.Maity.notify.linkOf(raNote) === "/maintainer/maity/settings/members" && !win.Maity.notify.keepsUnread(raNote)
@@ -9812,6 +9874,43 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     && text(main.querySelector(".contract-page")) === "docs/api.md is not shown: the file is not in the repository's default branch (not_found_on_forge). Refresh",
     "contract view: an error shows the path and the hub's reason, never the older text");
   win.Maity.api.get = wcGet;
+  // One line of what was read, one table of reasons and one paragraph of why nothing is, for the view and a card's
+  // section (M.contractView.meta, unresolved; tsk-0w7k8adn6q4e): the same answer reads the same in both, the card's
+  // line adding only its link into the whole contract; the panel takes the default file and who may edit from the
+  // view and the board (M.contractView.DEFAULT_PATH, M.boardEdit.editable).
+  {
+    const sameSrc = fs.readFileSync(path.join(WEB, "js/contract-panel.js"), "utf8");
+    expect(typeof win.Maity.contractView.meta === "function" && typeof win.Maity.contractView.unresolved === "function"
+      && !/contract\.why\.|contract\.meta\.at|"docs\/api\.md"|governs/.test(sameSrc),
+      "contract: the card's section holds no reason table, meta line, default path or edit rule of its own");
+    const same = { path: "docs/api.md", ref: "abcdef0123456789abcdef0123456789abcdef01", fetched_at: new Date(Date.now() - 120000).toISOString(),
+      url: "https://github.com/oliver-zehentleitner/maity/blob/abcdef0/docs/api.md", text: "Same text.", toc: [], truncated: false };
+    win.Maity.api.get = (p) => (p.endsWith("/contract") ? Promise.resolve(same) : wcGet(p));
+    await go("#/maintainer/maity/contract"); for (let k = 0; k < 4; k++) await tick();
+    const sameView = text(main.querySelector(".contract-meta"));
+    await go("#/maintainer/maity/inbox"); await go("#/maintainer/maity/board"); for (let k = 0; k < 4; k++) await tick();
+    await ctSave("docs/api.md", "8.2"); await ctOpen();
+    const samePanel = text(ctBody().querySelector(".contract-meta"));
+    expect(sameView.startsWith("docs/api.md at abcdef0 · read ") && sameView.endsWith(" · the file on the forge · Refresh")
+      && samePanel === sameView.replace(" · Refresh", " · in the whole contract · Refresh"),
+      "contract: the card's meta line is the view's, with its link into the whole contract " + JSON.stringify([sameView, samePanel]));
+    win.Maity.api.get = (p) => (p.endsWith("/contract") ? Promise.reject(new win.Maity.api.ApiError("the forge did not answer", 503, p, "probe_unavailable")) : wcGet(p));
+    btn(ctBox(), "Refresh").click(); for (let k = 0; k < 4; k++) await tick();
+    const samePanelWhy = text(ctBody());
+    await go("#/maintainer/maity/contract"); for (let k = 0; k < 4; k++) await tick();
+    const sameViewWhy = text(main.querySelector(".contract-page"));
+    expect(sameViewWhy === "docs/api.md is not shown: the forge did not answer (probe_unavailable). Refresh"
+      && samePanelWhy === sameViewWhy.replace("docs/api.md", "docs/api.md § 8.2"),
+      "contract: the card's unresolved paragraph is the view's, its place with the section " + JSON.stringify([sameViewWhy, samePanelWhy]));
+    // The one table knows every reason either read gives: the view's not_markdown now reads in words on a card too.
+    win.Maity.api.get = (p) => (p.endsWith("/contract") ? Promise.reject(new win.Maity.api.ApiError("raw", 422, p, "invalid", { fields: { "contract.path": "not_markdown" } })) : wcGet(p));
+    await go("#/maintainer/maity/inbox"); await go("#/maintainer/maity/board"); for (let k = 0; k < 4; k++) await tick();
+    await ctOpen();
+    expect(text(ctBody()).startsWith("docs/api.md § 8.2 is not shown: the name is no Markdown file in the repository") && text(ctBody()).endsWith("(not_markdown). Refresh"),
+      "contract: a card's not_markdown said in words " + text(ctBody()));
+    win.Maity.api.get = wcGet;
+    await ctSave("docs/api.md", "");
+  }
   // Where the agents run (js/placements.js, docs/api.md §15.5–§15.7): one row per placement in Agents,
   // with Stop, Start and Restart for whoever may; a refusal as the hub words it; placement events read again.
   const plPosts = [], plPatches = [];
@@ -20763,6 +20862,11 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   expect(ovCounts.length === 7 && ovCounts.every((li) => li.querySelector("a").getAttribute("href") === "#/maintainer/maity/board")
     && text(ovCounts.find((li) => li.attrs["data-status"] === "in_progress")).startsWith(String(ov.board.counts.in_progress)),
     "overview: every column's count, each linking to the board");
+  // The columns and their names are the board's own (M.boardEdit.COLUMNS, columnName; tsk-0w7k8adn6q4e), in its order.
+  expect(ovCounts.map((li) => li.attrs["data-status"]).join() === win.Maity.boardEdit.COLUMNS.map(([s]) => s).join()
+    && ovCounts.every((li) => text(li).endsWith(" " + win.Maity.boardEdit.columnName(li.attrs["data-status"])))
+    && text(ovCounts.find((li) => li.attrs["data-status"] === "in_progress")).endsWith(" In progress"),
+    "overview: the legend's columns and names are the board's " + ovCounts.map((li) => text(li)).join(" | "));
   // The fixtures' requests are answered by now: the count and its empty state.
   expect((!ov.requests.open || text(ovPart("overview-requests")).includes(String(ov.requests.open)))
     && (ov.requests.open ? text(ovPart("overview-requests")).includes(" for you") : text(ovPart("overview-requests")).includes("Nothing waits for an answer."))
@@ -20773,6 +20877,10 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   expect(ovReport && text(ovReport).includes("@agent-b") && text(ovReport).includes("tsk-0005")
     && ovReport.querySelectorAll("a").some((a) => a.getAttribute("href") === "https://github.com/oliver-zehentleitner/maity/pull/3") && text(ovReport).includes("PR #3 open"),
     "overview: the latest report with its card, its author and its pull request as the probe saw it");
+  // A report links to its card (tasks/<id>, which opens it on the board), as the swarm's cards do (tsk-0w7k8adn6q4e).
+  const ovCardLink = ovReport.querySelectorAll("a").find((a) => a.getAttribute("data-key") === "report:tsk-0005");
+  expect(ovCardLink && ovCardLink.getAttribute("href") === "#/maintainer/maity/tasks/tsk-0005" && text(ovCardLink).startsWith("tsk-0005 "),
+    "overview: a report links to its card " + (ovCardLink && ovCardLink.getAttribute("href")));
   // The layout: the designer's order, with Project and README badge under Team, beside and before Latest reports
   // (tsk-b67chbx96n29: below the long list they were out of sight); the board as a stacked bar with an accessible name.
   const ovRows = main.querySelectorAll(".overview-row").map((row) => row.querySelectorAll(".overview-part").map((x) => x.getAttribute("aria-labelledby")).join("+"));
@@ -21351,6 +21459,16 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     const outside = await patch("/projects/maintainer/maity/tasks/tsk-0006", { title: "x", approve: "review" }).catch((e) => e);
     expect(sign.status === "review" && sign.approvals.review && twice.details.fields.approve === "same_member" && outside.details.fields.approve === "not_applicable",
       "two signatures: the fixture keeps the card in review, refuses a second place and refuses approve elsewhere");
+    // Who signed is named as every view names a member (M.dom.memberRef, tsk-0w7k8adn6q4e): a link carrying data-member.
+    await go("#/maintainer/maity/inbox"); await go("#/maintainer/maity/board"); for (let k = 0; k < 6; k++) await tick();
+    {
+      const apCard = main.querySelectorAll("article.card").find((a) => a.attrs["data-card"] === "tsk-0005");
+      const apSigned = apCard && apCard.querySelectorAll(".card-approvals li")[0];
+      const apRef = apSigned && apSigned.querySelector("a.member-ref");
+      expect(apRef && apRef.getAttribute("data-member") === sign.approvals.review.by && text(apSigned).startsWith("Review: signed by ")
+        && text(apSigned).includes(", on report revision "),
+        "two signatures: the card names who signed as a member link carrying data-member " + (apSigned ? text(apSigned) : "(no approvals)"));
+    }
     await patch("/projects/maintainer/maity/tasks/tsk-0005", { status: "in_progress" });
     await patch("/projects/maintainer/maity", { policy: { done_authority: was }, reason: "back" });
     win.Maity.api.patch = patch;
@@ -23991,6 +24109,23 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     const mmGet = win.Maity.api.get;
     win.Maity.api.get = (p, o) => { if (/\/memory\?/.test(p)) mmGets.push(p); return mmGet(p, o); };
     expect(mmText().includes("The probe needs the PR head") && mmText().includes("Rebase before the review") && mmText().includes("agent-b#wqe2"), "memory: entries with author and instance");
+    // The author is named by memberRef (web/context/members.md, tsk-0w7k8adn6q4e): @handle and the instance's #id,
+    // a listed member a link carrying data-member, a member the project does not list plain text.
+    {
+      const mmRef = mmBox().querySelectorAll("ul.memory-list li .member-ref").find((a) => a.getAttribute("data-member") === "agt-b");
+      expect(mmRef && mmRef.tagName === "A" && text(mmRef) === "@agent-b" && text(mmRef.parentNode) === "@agent-b#wqe2" && mmRef.querySelector("bdi"),
+        "memory: a listed author is a link carrying data-member, the instance after it " + (mmRef && text(mmRef.parentNode)));
+      const mmGone = { id: "mem-gone", store: "community", member_id: null, text: "Written from outside.", tags: [],
+        by: { kind: "agent", member_id: "agt-gone", instance: "k3pa", handle: "gone" }, created_at: "2026-10-22T13:10:00Z", deleted: null };
+      win.Maity.api.get = (p, o) => (/\/memory\?/.test(p) ? Promise.resolve({ items: [mmGone], next_cursor: null }) : mmGet(p, o));
+      byId("memory-q").value = "outside"; byId("memory-q").dispatch("input"); await new Promise((r) => setTimeout(r, 340)); for (let k = 0; k < 4; k++) await tick();
+      const mmPlain = mmBox().querySelector("ul.memory-list li .member-ref");
+      expect(mmPlain && mmPlain.tagName === "SPAN" && mmPlain.getAttribute("class").includes("plain") && !mmPlain.getAttribute("data-member")
+        && text(mmPlain) === "@gone" && mmText().includes("@gone#k3pa") && !mmBox().querySelector("ul.memory-list a.member-ref"),
+        "memory: an author the project does not list is plain text " + mmText().slice(0, 200));
+      win.Maity.api.get = (p, o) => { if (/\/memory\?/.test(p)) mmGets.push(p); return mmGet(p, o); };
+      byId("memory-q").value = ""; byId("memory-q").dispatch("input"); await new Promise((r) => setTimeout(r, 340)); for (let k = 0; k < 4; k++) await tick();
+    }
     expect(header.querySelectorAll("nav.views a").some((a) => text(a) === "Memory" && a.getAttribute("aria-current") === "page"), "memory: its tab");
     byId("memory-store").value = "team"; byId("memory-store").dispatch("change"); for (let k = 0; k < 4; k++) await tick();
     expect(!mmText().includes("Rebase before") && mmText().includes("The probe needs") && mmGets[mmGets.length - 1].includes("store=team"), "memory: filter by store asks the hub");

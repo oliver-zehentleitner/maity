@@ -623,6 +623,15 @@ every line separator Python's `str.splitlines` knows into a line break,
 so the hub's `line` and the renderer's count are the same. An error
 replaces the page with the path and the hub's reason.
 
+The line that says what was read (`meta`) and the paragraph that says
+why nothing is shown (`unresolved`, over one table of the hub's reasons)
+are this view's, on `M.contractView`, and a contract card's section
+(`js/contract-panel.js`) draws them too: the card's line adds only its
+link into the whole contract, its paragraph names the section after the
+path. The card takes the default file from `M.contractView.DEFAULT_PATH`
+and who may change its source from `M.boardEdit.editable`
+(tsk-0w7k8adn6q4e).
+
 An anchored line's title is cut as the hub cuts it (`contract_text._atx`):
 up to three spaces, the marks, the title without a closing `#` run after
 a space or a tab. `atxTitle` does it in string steps, one pass over the
@@ -1740,6 +1749,13 @@ names onto `M.dom`, so the same function answers under both names. About
 they are. `js/dom.js` keeps the element builders and the URL guards, and
 also the times, the typed-name rules, an image's type and Ctrl+Enter.
 A new view takes the helpers from `M.memberRefs` and `M.words`.
+`M.words.word` holds the sets `label`, `status`, `contract`, `project`,
+`pr`, `checks` (a pull request's or commit's checks, a required check's
+status) and `presence` (a member's presence and an instance's revoked or
+dormant state). A page keeps no table of these words of its own; the
+board reads its checks and presence there too. A page that says something
+of its own where no value came (the board's "unknown" presence) keeps that
+around `word` (tsk-0w7k8adn6q4e).
 
 **Reason:** the split gives the domain logic its own files without
 touching the views that use it. A rename would change about 145 lines
