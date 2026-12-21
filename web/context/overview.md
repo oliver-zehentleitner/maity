@@ -11,7 +11,9 @@
 
 `/<owner>/<slug>/overview` gets the tab right after **Inbox**, while the inbox
 stays the landing page. The view is five parts: links, members, board
-counts, open requests and the latest reports. Links and members come
+counts, open requests and the latest reports. Each report links to its
+card (`/<owner>/<slug>/tasks/<id>`, the card opened on the board), as
+the swarm's cards do (tsk-0w7k8adn6q4e). Links and members come
 from what the header already holds. The counts come from one
 `GET …/overview` with the board's window, read again on `task_*`,
 `request_*` and `probe_observed` and redrawn in place, with no Reload

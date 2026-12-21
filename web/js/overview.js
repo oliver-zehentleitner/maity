@@ -241,8 +241,8 @@ window.Maity = window.Maity || {};
         ? h("ol", { class: "overview-reports" }, list.map((r) => h("li", null,
           h("span", { class: "overview-report-avatar" }, M.avatar({ id: r.reported_by.member_id, avatar_url: r.reported_by.avatar_url }, 22)),
           h("div", { class: "overview-report-body" },
-            // The board has no card route yet: a report links to the board.
-            h("a", { href: ctx.link("board"), "data-key": "report:" + r.task.id }, h("span", { class: "card-id" }, r.task.id), " " + r.task.title),
+            // A report links to its card, which opens on the board (tasks/<id>), as the swarm's do.
+            h("a", { href: ctx.link("tasks", r.task.id), "data-key": "report:" + r.task.id }, h("span", { class: "card-id" }, r.task.id), " " + r.task.title),
             h("div", { class: "overview-report-meta muted" },
               M.dom.memberRef(ctx, r.reported_by, { text: "handle", instance: r.reported_by.instance }),
               " · " + formatAgo(r.reported_at),

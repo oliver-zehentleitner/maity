@@ -20695,6 +20695,10 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   expect(ovReport && text(ovReport).includes("@agent-b") && text(ovReport).includes("tsk-0005")
     && ovReport.querySelectorAll("a").some((a) => a.getAttribute("href") === "https://github.com/oliver-zehentleitner/maity/pull/3") && text(ovReport).includes("PR #3 open"),
     "overview: the latest report with its card, its author and its pull request as the probe saw it");
+  // A report links to its card (tasks/<id>, which opens it on the board), as the swarm's cards do (tsk-0w7k8adn6q4e).
+  const ovCardLink = ovReport.querySelectorAll("a").find((a) => a.getAttribute("data-key") === "report:tsk-0005");
+  expect(ovCardLink && ovCardLink.getAttribute("href") === "#/maintainer/maity/tasks/tsk-0005" && text(ovCardLink).startsWith("tsk-0005 "),
+    "overview: a report links to its card " + (ovCardLink && ovCardLink.getAttribute("href")));
   // The layout: the designer's order, with Project and README badge under Team, beside and before Latest reports
   // (tsk-b67chbx96n29: below the long list they were out of sight); the board as a stacked bar with an accessible name.
   const ovRows = main.querySelectorAll(".overview-row").map((row) => row.querySelectorAll(".overview-part").map((x) => x.getAttribute("aria-labelledby")).join("+"));
