@@ -374,7 +374,8 @@ The board asked for every card of its window in one list (`status=all`
 with `closed_after`), page after page, each page waiting for the one
 before. It now asks six groups at once: `proposed`, `open`,
 `in_progress`, `blocked,review`, and `done` and `cancelled` each with the
-closed window. Each group follows its own pages. The board orders every column
+closed window. The four open groups each follow their own pages; `done`
+and `cancelled` each read one first page. The board orders every column
 itself, so the groups may answer in any order. Six reads are not one
 snapshot: a card moved from a group not yet answered into one already
 answered would be in neither, and one moved the other way in both. So once
@@ -389,7 +390,7 @@ the first page, taking every card at least as new as the newest the pass
 before saw. The comparison includes that time itself: a card changed in
 the same second as the newest one is recovered too. A pass of one page has
 no gap and ends the reading.
-Since tsk-d4anfsk1e94j the closed group is two reads, `done` and
+Since tsk-d4anfsk1e94j the closed columns are two reads, `done` and
 `cancelled`, one page of 50 each (b7b0a38f).
 After three passes that each followed a cursor, the board falls back
 (since tsk-t104rfvhnsft). It keeps the cards it has read and reads, one
@@ -421,8 +422,9 @@ When the board falls back: when all three passes followed a cursor, that
 is, when cards keep changing while the passes read, or when the cards at or
 after a pass's start fill its first page and more cards follow in the window
 (for example many cards changed in the same second).
-The cost: one request per group, each following its own pages, then the
-changed-cards read, whose passes each read pages until a card older than
+The cost: the four open groups each following their own pages and one
+first page each for `done` and `cancelled`, then the changed-cards read,
+whose passes each read pages until a card older than
 their start or the end of the window, and where all three passes followed
 a cursor, the open list with all its pages and then the two closed first
 pages side by side. At most six card requests are in flight at once (four
