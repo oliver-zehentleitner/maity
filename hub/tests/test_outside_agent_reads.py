@@ -176,6 +176,22 @@ def test_the_agent_reads_its_own_row_in_full_and_every_other_as_from_outside(tea
     assert "presence" in team.member.get(f"{P}/members/{team.owner.id}").json()
 
 
+def test_the_bootstrap_parts_are_the_agents_single_routes_answers(team: Team) -> None:
+    """`GET /bootstrap` asks for each project part what its single route asks (§5.4,
+    `deps.refusals_for`): the three are reads on the agent's list, so each part is the single
+    route's answer, the project and the other members as from outside."""
+    parts = team.agent.get(f"/bootstrap?project={P.removeprefix('/projects/')}").json()
+    for part, path in (
+        ("head", f"{P}/events?after=latest&wait=0"),
+        ("project", P),
+        ("members", f"{P}/members"),
+    ):
+        single = team.agent.get(path)
+        assert single.status_code == 200, (part, single.text)
+        assert parts[part] == {"status": 200, "body": single.json()}, part
+    assert set(parts["project"]["body"]) <= set(OUTSIDE_PROJECT_KEYS)
+
+
 @pytest.mark.parametrize(
     "path",
     [

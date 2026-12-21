@@ -153,7 +153,7 @@ def membership(conn: Connection, caller: Caller, slug: str) -> Membership:
     if project is None or caller.kind == "runner":  # a runner is no member (§15.1)
         raise not_found()
     # An agent acts in the membership its call resolved (§2.2, §6.17): on a project route the
-    # live attachment of its credential in the route's project (`deps._refuse_other_project`),
+    # live attachment of its credential in the route's project (`deps.refusals_for`),
     # through a bridge the served agent's. A project its instance is not attached to, though
     # the profile has a membership there, is not reachable through it. A route outside any
     # project resolves nothing: the project `slug` names is the one asked for, so it is the
