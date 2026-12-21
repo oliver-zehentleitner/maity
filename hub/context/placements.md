@@ -280,11 +280,12 @@ every call, and the credential is the row each call already writes first.
 **Revisit when:** a runner credential gets its own check of a due revocation, or `revoke_due_at` moves to a table both kinds share
 
 `runner_revoke.due(row)` is called with agent credential rows (`auth/caller.py`, `revoke_due`,
-`not_listening.py`, `bridges.py`, `review_wake.py`, `merged.py`, and `views.py` for the credential
-list and counts) and with a runner credential's row (`auth/caller.py`, on every call a runner
-makes); `revoke_agent` itself never calls it. Only the first has the
-column `revoke_due_at`, so `getattr(row, "revoke_due_at", None)` is not a fallback for an old schema
-and is not dead defensive code; it is the one way the two callers share the check.
+`not_listening.py`, `bridges.py`, `review_wake.py`, `merged.py`) and with a runner credential's row
+(`auth/caller.py`, on every call a runner makes); `revoke_agent` itself never calls it. Only the
+first has the column `revoke_due_at`, so `getattr(row, "revoke_due_at", None)` is not a fallback for
+an old schema and is not dead defensive code; it is the one way the two callers share the check.
+Since the card tsk-mdjps8xhj7qv the `getattr` is written in `runner_revoke.effective_revoked_at`,
+which `due` asks and which `views.py` reads for the credential list and counts.
 
 **Reason:** a survey for leftovers of older schemas found the `getattr`, and a first attempt to read the
 attribute directly broke the runner's hello with a 500, which `test_runner_revoke.py` caught.
