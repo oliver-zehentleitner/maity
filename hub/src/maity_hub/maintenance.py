@@ -23,6 +23,7 @@ from sqlalchemy import Connection, Engine, and_, select, update
 
 from maity_hub import clock, events
 from maity_hub import tables as t
+from maity_hub.errors import envelope
 from maity_hub.ids import new_id
 
 if TYPE_CHECKING:
@@ -258,6 +259,13 @@ def refusal_page(
         product=product_line.html("en"),
     )
     return HTMLResponse(page, status_code=503, headers={**headers, **product_line.HEADERS})
+
+
+def refusal_body(found: dict[str, Any]) -> dict[str, Any]:
+    """The `503 maintenance` error body of an API call while the window `found` runs (§16.12,
+    §1.3): the middleware's answer and each refused part of `GET /bootstrap` (§5.4)."""
+    details = {k: found[k] for k in ("from", "until", "text")}
+    return envelope("maintenance", "the hub is in a maintenance window", details)
 
 
 def retry_after(found: dict[str, Any]) -> int:
