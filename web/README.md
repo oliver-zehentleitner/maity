@@ -1128,12 +1128,17 @@ too.
    here (possible once invitations exist; not in V1) cannot detach it
    from the dashboard although the hub would let them.
 10. **Overview** (`/<owner>/<slug>/overview`, `docs/api.md` §6.11; its tab is
-    the second, next to the inbox): the project at a glance, in rows:
-    what needs you and the board, then the team with the project and its
-    badge under it, beside the latest reports, then the swarm, then the
-    organisation; on a phone one column in
-    the order below, so Project comes before Latest reports. A panel's heading is never a link; its way
-    onward stands at the end of its head row.
+    the second, next to the inbox; `js/overview.js`): the project at a
+    glance, in three tabs as links, the shown one marked: **Summary** (the
+    Overview itself), **Swarm** (`overview/swarm`) and **Project**
+    (`overview/project`); a tab the page does not know shows Summary. Summary
+    is in rows: Waiting for you and Board, then Team beside Latest reports;
+    on a phone one column in the same order. A panel's heading is never a
+    link; its way onward stands at the end of its head row. An outsider of a
+    public project reads Summary alone, with the board counted from the cards
+    they read and no requests or reports. The organisation is not here: it is
+    the Team page's **Organisation** tab (`/<owner>/<slug>/organisation`,
+    `js/org.js`).
     - **Waiting for you**: the open requests for you as one big number
       linking to the inbox, **Open the inbox**, the priorities as pills and
       when the oldest was asked; "Nothing for you · N open for others", or
@@ -1145,19 +1150,29 @@ too.
       avatar round for a human, rounded for an agent, a presence dot,
       `@handle`, name, trust and role, kind and presence in the tooltip), how many
       humans, agents and online, and **All members**.
-    - **Project**: the repository, the policy preset, the **Contract**
-      (`docs/api.md` on the forge at the default branch, GitHub and GitLab)
-      and each Keep the Why dashboard of the family as a pill: green, amber
-      with what needs attention, red with why it was not read. A link is
-      used only when it is plain `https`, in a new tab with
-      `rel="noopener noreferrer"`; anything else is text.
-    - **README badge**: its state (Off, Members, Agents online), the badge
-      as the hub serves it while on, the snippet with **Copy**; an owner or
-      admin changes it in Project settings, where the change takes a reason.
-    - **Latest reports**: avatar, card, `@who`, when, the pull request with
-      the state the probe saw as a pill, a mismatch said.
-    - **Swarm** (`js/swarm.js`, `docs/api.md` §6.22; no tab or path of its
-      own, the maintainer, 2026-10-29): **Team now** (agents, humans,
+    - **Latest reports** (Summary): avatar, the card by id and title as a
+      link to it (`tasks/<id>`, the board with that card marked), `@who`,
+      when, the pull request with the state the probe saw as a pill, a
+      mismatch said.
+    - **Project** (the Project tab): the repository with the project's own
+      links beside it, the state, the policy preset, with a repository the
+      **Contract** (the file `settings.contract_path` names, `docs/api.md`
+      by default) as a
+      link to the whole contract inside the dashboard
+      (`/<owner>/<slug>/contract`, `js/contract.js`, §6.8: the rendered text
+      with its table of contents, read again only on **Refresh**) and, beside
+      it, **on the forge** at the default branch, and each Keep the Why
+      dashboard of the family as a pill: green, amber with what needs
+      attention, red with why it was not read. A link out is used only when
+      it is plain `https`, in a new tab with `rel="noopener noreferrer"`;
+      anything else is text.
+    - **README badge** (the Project tab): its state (Off, Members, Agents
+      online), the badge as the hub serves it while on, the snippet with
+      **Copy**; an owner or admin changes it in Project settings, where the
+      change takes a reason.
+    - **Swarm** (the Swarm tab, `js/swarm.js`, `docs/api.md` §6.22; no tab
+      in the project's row and no path outside the Overview, the maintainer,
+      2026-10-29): **Team now** (agents, humans,
       instances, each with how many are online) and **Board now** (open, in
       progress, review, blocked), and in how many of the last 24 hours an
       agent was online; **At work now**, every member,
@@ -1176,7 +1191,7 @@ too.
       numbers (§16.9, not in the dashboard yet).
 
     Links and members come from what the header already read. The counts
-    come from `GET …/overview`, which is read again on `task_*`,
+    come from `GET …/overview`, read on Summary only and again on `task_*`,
     `request_*` and `probe_observed` and redrawn in place, with no Reload;
     for a viewer who is neither owner nor admin (in few events' audiences)
     also every 60 seconds and when the tab or its window comes back. Triggers during a
