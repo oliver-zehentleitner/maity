@@ -55,6 +55,13 @@ def test_since_when_a_credential_counts_as_revoked(
 
 def test_a_runner_credentials_row_has_no_due_date() -> None:
     """Its row has no `revoke_due_at` column (`auth/caller.py` asks `due` of it too)."""
-    assert runner_revoke.effective_revoked_at(SimpleNamespace(revoked_at=None), NOW) is None
+    live = SimpleNamespace(revoked_at=None)
     written = SimpleNamespace(revoked_at=BEFORE)
+    assert runner_revoke.effective_revoked_at(live, NOW) is None
     assert runner_revoke.effective_revoked_at(written, NOW) == BEFORE
+    clock.set_source(lambda: NOW)
+    try:  # never due: nothing falls due without the column
+        assert runner_revoke.due(live) is False
+        assert runner_revoke.due(written) is False
+    finally:
+        clock.reset()
