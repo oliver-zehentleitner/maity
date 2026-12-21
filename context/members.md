@@ -1642,13 +1642,12 @@ member read again after the write. So `owner`, `credentials`, `manages`,
 caller's `GET` has them, and the briefing only where its `GET` has it (the
 member itself and `members:admin`). A replay of the same `Idempotency-Key`
 answers the view as `GET` gives it then, with the caller's rights at the
-replay. That holds for the keys a member `PATCH` stored before this change
-too (a day's worth, §1.5): those stored as `member_team` and those stored
-as `member`. The `member` loader tells a member `PATCH` apart from the other
-writes that store `member` (`DELETE …/members/{id}`, the isolation,
-`PATCH /me`, `POST /me/limit`) by the replaying request's route. The key's
-stored fingerprint binds method and route, so a replay is always the
-stored call's route. Those other writes keep their answer. A `202` (a
+replay. A member `PATCH` stores its key as `member_read`; the other writes
+that store `member` (`DELETE …/members/{id}`, the isolation, `PATCH /me`,
+`POST /me/limit`) keep their answer. The keys a member `PATCH` stored
+before this change (as `member_team` or `member`) replayed as `member_read`
+for the day they live (§1.5); that compatibility loader was removed once
+no such key could be left (card tsk-8wh9mb26enpe). A `202` (a
 consent filed) and the `204` of an owner outside the project stay as they
 were.
 
