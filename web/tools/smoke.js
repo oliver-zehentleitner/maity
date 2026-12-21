@@ -11344,7 +11344,8 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
 
   // Tied updated_at (review of #1536, delta 2): 51 cards sharing the newest time in the window, nothing written
   // during the reads. Every pass takes the ties again (the inclusive comparison recovers a card changed in that
-  // same second), so all three page and the board reads the one list instead; with 49 the second pass fits one page.
+  // same second), so all three page and the board falls back: one list of the open statuses (tsk-t104rfvhnsft;
+  // before it, the one list of every status in the window, never read now); with 49 the second pass fits one page.
   // (Ties that fill a page fall back when older cards follow in the window, as the fixture's do: a full page then
   // has a next cursor. Exactly 50 cards in the whole window would fit one page and end it.)
   for (const [tbCount, tbFallback] of [[51, 1], [50, 1], [49, 0]]) {
@@ -11355,9 +11356,10 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     const tbTied = Array.from({ length: tbCount }, (_, i) => Object.assign({}, tbBase, { id: "tsk-t" + String(100 + i), title: "Tied " + i,
       status: "done", parent: null, depends_on: [], related: [], updated_at: tbAt }));
     const tbPages = [];
-    let tbLists = 0;
+    let tbLists = 0, tbWindow = 0;
     win.Maity.api.getAll = (p) => {
-      if (/^\/projects\/maintainer\/maity\/tasks\?status=all&closed_after=[^&]*$/.test(p)) tbLists += 1;
+      if (p === "/projects/maintainer/maity/tasks?status=proposed,open,in_progress,blocked,review") tbLists += 1;
+      if (/^\/projects\/maintainer\/maity\/tasks\?status=all&closed_after=[^&]*$/.test(p)) tbWindow += 1;
       return tbAll(p);
     };
     win.Maity.api.get = async (p) => {
@@ -11380,9 +11382,9 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     await go("#/maintainer/maity/inbox"); await go("#/maintainer/maity/board"); for (let k = 0; k < 12; k++) await tick();
     win.Maity.api.getAll = tbAll; win.Maity.api.get = tbGet;
     const tbPasses = tbPages.filter((n, i) => i % 2 === 0).length;
-    expect(tbLists === tbFallback && (tbFallback ? tbPages.length === 6 && [0, 2, 4].every((i) => tbPages[i] === 50) : tbPages.length === 3),
-      "board: " + tbCount + " cards tied at the newest time in the window " + (tbFallback ? "make three passes page, then the one list is read" : "end the reading on the second pass, no list")
-      + " " + JSON.stringify([tbPages, tbLists, tbPasses]));
+    expect(tbLists === tbFallback && tbWindow === 0 && (tbFallback ? tbPages.length === 6 && [0, 2, 4].every((i) => tbPages[i] === 50) : tbPages.length === 3),
+      "board: " + tbCount + " cards tied at the newest time in the window " + (tbFallback ? "make three passes page, then the open list is read" : "end the reading on the second pass, no list")
+      + " " + JSON.stringify([tbPages, tbLists, tbWindow, tbPasses]));
   }
   await go("#/maintainer/maity/inbox");
 
@@ -11401,7 +11403,11 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     const rows = pbRows(pbBase, pbIso).sort((a, b) => (Date.parse(b.updated_at) || 0) - (Date.parse(a.updated_at) || 0) || (a.id < b.id ? 1 : -1));
     const pbPages = [];
     let pbLists = 0;
-    win.Maity.api.getAll = (p) => { if (/^\/projects\/maintainer\/maity\/tasks\?status=all&closed_after=[^&]*$/.test(p)) pbLists += 1; return pbAll(p); };
+    // A fallback list, the open one or the one list of the window it replaced (tsk-t104rfvhnsft).
+    win.Maity.api.getAll = (p) => {
+      if (/^\/projects\/maintainer\/maity\/tasks\?status=(all&closed_after=[^&]*|proposed,open,in_progress,blocked,review)$/.test(p)) pbLists += 1;
+      return pbAll(p);
+    };
     win.Maity.api.get = async (p) => {
       if (!/^\/projects\/maintainer\/maity\/tasks\?.*order=updated/.test(p)) return pbGet(p);
       const q = new URLSearchParams(p.split("?")[1]);
@@ -11420,6 +11426,124 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     await go("#/maintainer/maity/inbox"); await go("#/maintainer/maity/board"); for (let k = 0; k < 12; k++) await tick();
     win.Maity.api.getAll = pbAll; win.Maity.api.get = pbGet;
     expect(pbWant(pbPages, pbLists), "board: " + pbName + " " + JSON.stringify([pbPages, pbLists]));
+  }
+  await go("#/maintainer/maity/inbox");
+
+  // The fallback after three changed-cards passes that all paged (tsk-t104rfvhnsft). The hub is served here
+  // as one state: the fixture's cards without its done ones, 51 open cards tied at the newest time in the
+  // window (so every pass pages, as in the ties loop above), and a done column of 120 cards changed long
+  // before the reads, paged by closed_at as in the Show more case above. Every read of it is logged: the
+  // one list of the window, an open list of every open status, each closed page with its cursor and limit.
+  {
+    const fbAll = win.Maity.api.getAll, fbGet = win.Maity.api.get;
+    const fbIso = (ms) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
+    const fbNow = Date.now();
+    const fbBase = { ...(await fbGet("/projects/maintainer/maity/tasks/tsk-0003")), parent: null, depends_on: [], related: [] };
+    const fbTied = Array.from({ length: 51 }, (_, i) => ({ ...fbBase, id: "tsk-fbt" + String(100 + i), title: "Tied open " + i, status: "open",
+      closed_at: null, updated_at: fbIso(fbNow + 5000) }));
+    const fbDone = Array.from({ length: 120 }, (_, i) => ({ ...fbBase, id: "tsk-fbd" + String(100 + i), title: "Done " + i, status: "done",
+      closed_at: fbIso(fbNow - (i + 1) * 60000), updated_at: fbIso(fbNow - 7200000) }));
+    // The race (fbRace): tsk-fbx100, open and changed long before the reads, is moved to done during the
+    // fallback's first read, and fbMoved names that read.
+    let fbX = null, fbRace = false, fbMoved = null;
+    const fbOpenOf = () => fbTied.concat(fbX && fbX.status === "open" ? [fbX] : []);
+    const fbDoneOf = () => (fbX && fbX.status === "done" ? [fbX] : []).concat(fbDone);
+    const fbMove = (read) => {
+      if (!fbRace || !fbX || fbX.status !== "open") return;
+      const at = fbIso(Date.now());
+      fbX = { ...fbX, status: "done", closed_at: at, updated_at: at };
+      fbMoved = read;
+    };
+    const FB_OPEN = "proposed,open,in_progress,blocked,review";
+    const fbReads = { lists: 0, open: 0, closed: [], log: [] };
+    const fbReset = () => { fbReads.lists = 0; fbReads.open = 0; fbReads.closed = []; fbReads.log = []; };
+    win.Maity.api.getAll = async (p, first) => {
+      // The one list of the window has a single answer: the move lands before it.
+      if (/^\/projects\/maintainer\/maity\/tasks\?status=all&closed_after=[^&]*$/.test(p)) {
+        fbReads.lists += 1; fbReads.log.push("list");
+        fbMove("list");
+        const real = (await fbAll(p)).items.filter((t) => t.status !== "done");
+        return { items: real.concat(fbOpenOf(), fbDoneOf()), next_cursor: null };
+      }
+      const m = /^\/projects\/maintainer\/maity\/tasks\?status=([a-z_,]+)$/.exec(p);
+      if (!m || m[1].split(",").some((s) => s === "all" || s === "done" || s === "cancelled")) return fbAll(p, first);
+      const wanted = m[1].split(",");
+      if (m[1] === FB_OPEN) { fbReads.open += 1; fbReads.log.push("open"); }
+      const items = (await fbAll(p)).items.concat(fbOpenOf().filter((t) => wanted.includes(t.status)));
+      // An open list of every open status is answered as it stood before the move: the move's worst case.
+      if (m[1] === FB_OPEN) fbMove("open");
+      return { items, next_cursor: null };
+    };
+    win.Maity.api.get = async (p) => {
+      const q = new URLSearchParams(p.split("?")[1] || "");
+      if (/^\/projects\/maintainer\/maity\/tasks\?.*order=updated/.test(p)) {
+        const cursor = q.get("cursor");
+        const rows = (await fbGet("/projects/maintainer/maity/tasks?status=all")).items.filter((t) => t.status !== "done").concat(fbOpenOf(), fbDoneOf())
+          .sort((a, b) => (Date.parse(b.updated_at) || 0) - (Date.parse(a.updated_at) || 0) || (a.id < b.id ? 1 : -1));
+        let from = rows;
+        if (cursor) {
+          const [at, id] = cursor.split("|");
+          from = rows.filter((t) => (Date.parse(t.updated_at) || 0) < Number(at) || ((Date.parse(t.updated_at) || 0) === Number(at) && t.id < id));
+        }
+        const limit = Number(q.get("limit")) || 50;
+        const items = from.slice(0, limit);
+        const last = items[items.length - 1];
+        return { items, next_cursor: from.length > limit ? (Date.parse(last.updated_at) || 0) + "|" + last.id : null };
+      }
+      const c = /^\/projects\/maintainer\/maity\/tasks\?status=(done|cancelled)&closed_after=/.exec(p);
+      if (!c) return fbGet(p);
+      fbReads.closed.push(c[1] + ":" + q.get("cursor") + "/" + q.get("limit")); fbReads.log.push(c[1]);
+      if (c[1] === "cancelled") return fbGet(p);
+      const rows = fbDoneOf();
+      const at = /^pos-(\d+)$/.exec(q.get("cursor") || "");
+      const from = at ? Number(at[1]) + 1 : 0;
+      const limit = Number(q.get("limit"));
+      return { items: rows.slice(from, from + limit), next_cursor: from + limit < rows.length ? "pos-" + (from + limit - 1) : null };
+    };
+    const fbColumn = (s) => main.querySelectorAll("section.column").find((col) => col.getAttribute("data-status") === s);
+    const fbCards = (s) => (fbColumn(s) ? fbColumn(s).querySelectorAll("article.card").map((a) => a.attrs["data-card"]) : []);
+    const fbMore = () => fbColumn("done") && fbColumn("done").querySelectorAll("button").find((b) => b.className.includes("show-more"));
+    // The board read with nothing written meanwhile.
+    await go("#/maintainer/maity/inbox"); fbReset(); await go("#/maintainer/maity/board"); for (let k = 0; k < 20; k++) await tick();
+    const fbLoad = { lists: fbReads.lists, open: fbReads.open, closed: fbReads.closed, log: fbReads.log, done: fbCards("done").length,
+      more: fbMore() ? text(fbMore()) : null, tied: fbCards("open").filter((id) => id.startsWith("tsk-fbt")).length };
+    // No list of the whole window: one open list, then each closed column's first page at the load's limit, so
+    // the done column keeps its first page and Show more.
+    expect(fbLoad.lists === 0 && fbLoad.open === 1
+      && JSON.stringify(fbLoad.closed) === JSON.stringify(["done:null/50", "cancelled:null/50", "done:null/50", "cancelled:null/50"])
+      && JSON.stringify(fbLoad.log) === JSON.stringify(["done", "cancelled", "open", "done", "cancelled"])
+      && fbLoad.done === 50 && fbLoad.more === "Show more (50 loaded)" && fbLoad.tied === 51,
+      "board: after three passes that all paged, the open list is read, then each closed column's first page, and Show more stays " + JSON.stringify(fbLoad));
+    // Show more, then a write's reload that falls back again: the done column is read again with the 100 it held.
+    const fbPost = win.Maity.api.post;
+    const fbProto = Object.getPrototypeOf(main), fbFocus = fbProto.focus;
+    fbProto.focus = function () { document.activeElement = this; };
+    fbMore().dispatch("click"); for (let k = 0; k < 6; k++) await tick();
+    const fbShown = [fbCards("done").length, fbMore() ? text(fbMore()) : null, fbReads.closed.slice(4)];
+    fbReset();
+    win.Maity.api.post = (p, b) => (/\/tasks\/[^/]+\/move$/.test(p) ? Promise.resolve({}) : fbPost(p, b));
+    const fbArrow = main.querySelectorAll("button").find((b) => /^order:/.test(b.getAttribute("data-focus") || "") && b.attrs.disabled === undefined);
+    fbArrow.click(); for (let k = 0; k < 20; k++) await tick();
+    win.Maity.api.post = fbPost;
+    fbProto.focus = fbFocus; document.activeElement = undefined;
+    const fbReload = { shown: fbShown, lists: fbReads.lists, open: fbReads.open, done: fbReads.closed.filter((x) => x.startsWith("done:")),
+      cancelled: fbReads.closed.filter((x) => x.startsWith("cancelled:")).map((x) => x.split("/")[0]), drawn: fbCards("done").length, more: fbMore() ? text(fbMore()) : null };
+    expect(JSON.stringify(fbShown) === JSON.stringify([100, "Show more (100 loaded)", ["done:pos-49/50"]]) && fbReload.lists === 0 && fbReload.open === 1
+      && JSON.stringify(fbReload.done) === JSON.stringify(["done:null/100", "done:null/100"])
+      && JSON.stringify(fbReload.cancelled) === JSON.stringify(["cancelled:null", "cancelled:null"])
+      && fbReload.drawn === 100 && fbReload.more === "Show more (100 loaded)",
+      "board: a reload after Show more that falls back reads the done column's first page with limit=100 again " + JSON.stringify(fbReload));
+    // The race: a card moved from open to done while the fallback reads is on the board once, as done.
+    fbX = { ...fbBase, id: "tsk-fbx100", title: "Moved during the fallback", status: "open", closed_at: null, updated_at: fbIso(fbNow - 10800000) };
+    fbRace = true;
+    await go("#/maintainer/maity/inbox"); fbReset(); await go("#/maintainer/maity/board"); for (let k = 0; k < 20; k++) await tick();
+    const fbWhere = main.querySelectorAll("section.column").filter((col) => col.querySelectorAll("article.card").some((a) => a.attrs["data-card"] === "tsk-fbx100"))
+      .map((col) => col.getAttribute("data-status"));
+    const fbCopies = main.querySelectorAll("article.card").filter((a) => a.attrs["data-card"] === "tsk-fbx100").length;
+    expect(fbMoved !== null && fbCopies === 1 && JSON.stringify(fbWhere) === JSON.stringify(["done"]),
+      "board: a card moved from open to done during the fallback's reads is on the board once, as done " + JSON.stringify([fbMoved, fbCopies, fbWhere, fbReads.log]));
+    fbX = null; fbRace = false;
+    win.Maity.api.getAll = fbAll; win.Maity.api.get = fbGet;
   }
   await go("#/maintainer/maity/inbox");
 
