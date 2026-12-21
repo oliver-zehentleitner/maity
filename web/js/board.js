@@ -43,23 +43,16 @@ window.Maity = window.Maity || {};
     get setup() { return M.t("board.kind.setup"); },
   };
 
-  // A pull request's checks as the forge reports them (§6.11), in words.
-  const CHECK_WORDS = {
-    success: () => M.t("board.checks.success"), failure: () => M.t("board.checks.failure"), pending: () => M.t("board.checks.pending"),
-    none: () => M.t("board.checks.none"), unknown: () => M.t("board.checks.unknown"),
-    // A required check's status (§6.6) has two words of its own.
-    cancelled: () => M.t("board.checks.cancelled"), missing: () => M.t("board.checks.missing"),
-  };
+  // A pull request's checks (§6.11) and a required check's status (§6.6) in words are
+  // js/words.js's set "checks" (web/context/rendering.md).
+  const checksWord = (value) => M.words.word("checks", value);
   const VERIFICATION_WORDS = { signed: () => M.t("board.verification.signed"), bearer: () => M.t("board.verification.bearer") };
   const word = (words, value) => (Object.hasOwn(words, value) ? words[value]() : value);
   // A card's status inside a sentence, lowercase; a status the hub adds later reads as its own word.
   const statusWord = (s) => M.dom.word("status", s).replace("_", " ");
 
-  const PRESENCE_WORDS = {
-    online: () => M.t("chat.presence.online"), away: () => M.t("chat.presence.away"),
-    offline: () => M.t("chat.presence.offline"), paused: () => M.t("chat.presence.paused"),
-  };
-  const presenceWord = (p) => (!p ? M.t("chat.presence.unknown") : Object.hasOwn(PRESENCE_WORDS, p) ? PRESENCE_WORDS[p]() : p);
+  // A member's presence in words is js/words.js's set "presence"; the board's own word where none came.
+  const presenceWord = (p) => (!p ? M.t("chat.presence.unknown") : M.words.word("presence", p));
 
   // The hub's reasons (docs/api.md §6.7), in words; any other reason is
   // shown as it comes, with its details.
@@ -80,12 +73,6 @@ window.Maity = window.Maity || {};
       }
     }
   }
-
-  // A member as the board names them: @handle, the full name as tooltip.
-  const handleOf = (ctx, id) => {
-    const m = (ctx.memberById || {})[id];
-    return m && m.handle ? "@" + M.dom.handleOf(ctx, m) : ctx.nameOf(id);
-  };
 
   // Who works on it, led by a dot: claimed (live), the lease run out, or
   // nobody yet. The dot is decoration; the words say it.
@@ -122,14 +109,17 @@ window.Maity = window.Maity || {};
   }
 
   // Whose card it is, in its header: a small picture and the handle, the
-  // full name as tooltip and as what a screen reader says.
+  // full name as tooltip and as what a screen reader says. Named as every
+  // view names a member (M.dom.memberRef): a link to their page for a member
+  // the project lists, plain text for one it does not list or for a reader
+  // the project's views do not open for.
   function assignee(ctx, c) {
     if (!c.assigned_to) return null;
     const m = (ctx.memberById || {})[c.assigned_to];
-    const name = ctx.nameOf(c.assigned_to);
-    return h("a", { class: "card-assignee kind-" + (m && m.kind === "human" ? "human" : "agent"), href: ctx.link("team", c.assigned_to),
-      title: name, "aria-label": M.t("board.assigned_to", { name }) },
-      m ? M.avatar(m, 16) : null, h("span", { "aria-hidden": "true" }, handleOf(ctx, c.assigned_to)));
+    const ref = M.dom.memberRef(ctx, c.assigned_to, { text: "handle", avatar: 16 });
+    ref.className += " card-assignee kind-" + (m && m.kind === "human" ? "human" : "agent");
+    ref.setAttribute("aria-label", M.t("board.assigned_to", { name: ref.getAttribute("title") }));
+    return ref;
   }
 
   function edges(label, ids, byId, frozen) {
@@ -298,10 +288,11 @@ window.Maity = window.Maity || {};
   function approvals(ctx, c) {
     if (c.status !== "review" || (ctx.project.policy || {}).done_authority !== "reviewer_and_tester") return null;
     const a = c.approvals || {};
-    const signed = (m) => ({ name: ctx.nameOf(m.by), ago: formatAgo(m.at), revision: m.revision });
+    // Who signed, named as every view names a member: a link only for a member the project lists.
+    const signed = (m) => ({ name: M.dom.memberRef(ctx, m.by), ago: formatAgo(m.at), revision: m.revision });
     return h("ul", { class: "card-approvals" },
-      h("li", null, a.review ? M.t("board.approvals.review.signed", signed(a.review)) : M.t("board.approvals.review.none")),
-      h("li", null, a.test ? M.t("board.approvals.test.signed", signed(a.test)) : M.t("board.approvals.test.none")));
+      h("li", null, a.review ? M.tn("board.approvals.review.signed", signed(a.review)) : M.t("board.approvals.review.none")),
+      h("li", null, a.test ? M.tn("board.approvals.test.signed", signed(a.test)) : M.t("board.approvals.test.none")));
   }
 
   function report(ctx, c) {
@@ -309,11 +300,11 @@ window.Maity = window.Maity || {};
     if (!r) return null;
     const pr = r.pr ? M.t("board.report.pr", { number: "#" + r.pr.number }) : (r.pr_status === "none" ? M.t("board.report.no_pr") : M.t("board.report.pr_unknown", { reason: r.pr_unknown_reason || "—" }));
     let observed = r.observed
-      ? M.t("board.report.observed", { state: M.dom.word("pr", r.observed.pr_state), checks: word(CHECK_WORDS, r.observed.checks), ago: formatAgo(r.observed.observed_at) })
+      ? M.t("board.report.observed", { state: M.dom.word("pr", r.observed.pr_state), checks: checksWord(r.observed.checks), ago: formatAgo(r.observed.observed_at) })
       : M.t("board.report.not_observed");
     // The project's required check on the head (§6.6), when the project names one.
     const rc = r.observed && r.observed.required_check;
-    if (rc) observed = M.t("board.report.required_check", { text: observed, name: rc.name, status: word(CHECK_WORDS, rc.status) });
+    if (rc) observed = M.t("board.report.required_check", { text: observed, name: rc.name, status: checksWord(rc.status) });
     return h("div", { class: "report" + (r.mismatch ? " mismatch" : "") },
       h("span", { class: "label" }, M.t("board.report.label", { ago: formatAgo(r.reported_at), verification: word(VERIFICATION_WORDS, r.verification) })),
       h("div", { class: "md report-summary" }, M.markdown(r.summary, M.ids.where(ctx), { mentions: r.mentions, field: "summary", hrefOf: (id) => ctx.link("team", id), ctx })),
@@ -369,7 +360,7 @@ window.Maity = window.Maity || {};
         h("td", null, safeUrl(pr.url) ? h("a", { href: safeUrl(pr.url), rel: "noopener noreferrer" }, "#" + pr.number) : "#" + pr.number,
           " " + (pr.title || ""), h("span", { class: "muted" }, " · " + (pr.task_id ? M.t("board.prs.source_by", { source: pr.source, card: pr.task_id }) : pr.source))),
         prState(pr),
-        h("td", { class: "checks-" + pr.checks }, pr.observed_at && pr.checks ? word(CHECK_WORDS, pr.checks) : "—"),
+        h("td", { class: "checks-" + pr.checks }, pr.observed_at && pr.checks ? checksWord(pr.checks) : "—"),
         h("td", null, pr.observed_at ? formatAgo(pr.observed_at) + (pr.head_sha ? " @ " + pr.head_sha : "") : M.t("board.pr.never"))))));
   }
 
@@ -927,8 +918,10 @@ window.Maity = window.Maity || {};
     // The column filter (the maintainer's request): one column, or the
     // closed ones together; remembered per viewer and project in this
     // browser. A card asked for by the URL is shown whatever it says.
-    const COLUMN_GROUPS = [["", M.t("board.filter.every_column")], ["proposed", M.t("cards.column.proposed")], ["open", M.t("cards.column.open")], ["in_progress", M.t("cards.column.in_progress")],
-      ["blocked", M.t("cards.column.blocked")], ["review", M.t("cards.column.review")], ["closed", M.t("board.filter.closed")]];
+    // The columns' names are js/board-edit.js's (M.boardEdit.columnName); "every column" and "closed" are the filter's own.
+    const COLUMN_GROUPS = [["", M.t("board.filter.every_column")]]
+      .concat(["proposed", "open", "in_progress", "blocked", "review"].map((s) => [s, M.boardEdit.columnName(s)]))
+      .concat([["closed", M.t("board.filter.closed")]]);
     const inGroup = (group, status) => !group || (group === "closed" ? status === "done" || status === "cancelled" : status === group);
     const columnKey = "maity.board.column." + ctx.slug;
     let rememberedColumn = "";

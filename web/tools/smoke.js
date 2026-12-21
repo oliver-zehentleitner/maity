@@ -6624,9 +6624,36 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     "board: no card carries a select-and-button form any more");
   // The header names whose card it is; the claim line leads with its state as a dot; a checkpoint is two lines.
   const bWho = bCard("tsk-0006").querySelector("header .card-assignee");
-  expect(bWho && text(bWho).includes("@agent-c") && bWho.getAttribute("href") === "#/maintainer/maity/team/agt-c" && bWho.getAttribute("title") === "Agent C" && bWho.getAttribute("aria-label") === "Assigned to Agent C"
-    && bWho.classList.contains("kind-agent") && !bCard("tsk-0008").querySelector(".card-assignee"),
-    "board: the assignee sits in the card's header as @handle, the full name as tooltip and name; none when unassigned");
+  expect(bWho && bWho.tagName === "A" && text(bWho).includes("@agent-c") && bWho.getAttribute("href") === "#/maintainer/maity/team/agt-c" && bWho.getAttribute("title") === "Agent C" && bWho.getAttribute("aria-label") === "Assigned to Agent C"
+    && bWho.classList.contains("kind-agent") && bWho.classList.contains("member-ref") && bWho.getAttribute("data-member") === "agt-c"
+    && (bWho.querySelector("svg") || bWho.querySelector("img")) && !bCard("tsk-0008").querySelector(".card-assignee"),
+    "board: the assignee sits in the card's header as @handle, a member link with a small picture, the full name as tooltip and name; none when unassigned");
+  // An assignee the project does not list, and a reader the project's views do not open for, read the
+  // assignee as plain text (M.dom.memberRef, tsk-0w7k8adn6q4e).
+  {
+    const auTasks = win.Maity.api.fixturesLive()["maity/tasks.json"].items;
+    const auCard = auTasks.find((t) => t.id === "tsk-0006");
+    const auWas = auCard.assigned_to;
+    auCard.assigned_to = "agt-unlisted";
+    await go("#/maintainer/maity/inbox"); await go("#/maintainer/maity/board"); for (let k = 0; k < 4; k++) await tick();
+    const auWho = bCard("tsk-0006").querySelector("header .card-assignee");
+    auCard.assigned_to = auWas;
+    expect(auWho && auWho.tagName === "SPAN" && auWho.classList.contains("plain") && !auWho.getAttribute("href") && !auWho.querySelector("a")
+      && !auWho.getAttribute("data-member") && auWho.getAttribute("aria-label") === "Assigned to " + auWho.getAttribute("title"),
+      "board: an assignee the project does not list is plain text, still named for a screen reader");
+    const auOpens = win.Maity.trust.opensViews;
+    win.Maity.trust.opensViews = () => false;
+    try {
+      await go("#/maintainer/maity/inbox"); await go("#/maintainer/maity/board"); for (let k = 0; k < 4; k++) await tick();
+      const auOut = bCard("tsk-0006").querySelector("header .card-assignee");
+      expect(auOut && auOut.tagName === "SPAN" && auOut.classList.contains("plain") && !auOut.getAttribute("href") && text(auOut).includes("@agent-c")
+        && auOut.getAttribute("title") === "Agent C" && auOut.classList.contains("kind-agent"),
+        "board: a reader the project's views do not open for (an outsider read along) reads the assignee as plain text");
+    } finally {
+      win.Maity.trust.opensViews = auOpens;
+    }
+    await go("#/maintainer/maity/inbox"); await go("#/maintainer/maity/board"); for (let k = 0; k < 4; k++) await tick();
+  }
   const bClaim = (id) => bCard(id).querySelector("p.claim");
   expect(bClaim("tsk-0001").classList.contains("live") && bClaim("tsk-0001").querySelector(".claim-dot.live") && text(bClaim("tsk-0001")).includes("Claimed by @agent-a")
     && bClaim("tsk-0007").classList.contains("expired") && text(bClaim("tsk-0007")).includes("lease expired")
@@ -21401,6 +21428,16 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     const outside = await patch("/projects/maintainer/maity/tasks/tsk-0006", { title: "x", approve: "review" }).catch((e) => e);
     expect(sign.status === "review" && sign.approvals.review && twice.details.fields.approve === "same_member" && outside.details.fields.approve === "not_applicable",
       "two signatures: the fixture keeps the card in review, refuses a second place and refuses approve elsewhere");
+    // Who signed is named as every view names a member (M.dom.memberRef, tsk-0w7k8adn6q4e): a link carrying data-member.
+    await go("#/maintainer/maity/inbox"); await go("#/maintainer/maity/board"); for (let k = 0; k < 6; k++) await tick();
+    {
+      const apCard = main.querySelectorAll("article.card").find((a) => a.attrs["data-card"] === "tsk-0005");
+      const apSigned = apCard && apCard.querySelectorAll(".card-approvals li")[0];
+      const apRef = apSigned && apSigned.querySelector("a.member-ref");
+      expect(apRef && apRef.getAttribute("data-member") === sign.approvals.review.by && text(apSigned).startsWith("Review: signed by ")
+        && text(apSigned).includes(", on report revision "),
+        "two signatures: the card names who signed as a member link carrying data-member " + (apSigned ? text(apSigned) : "(no approvals)"));
+    }
     await patch("/projects/maintainer/maity/tasks/tsk-0005", { status: "in_progress" });
     await patch("/projects/maintainer/maity", { policy: { done_authority: was }, reason: "back" });
     win.Maity.api.patch = patch;

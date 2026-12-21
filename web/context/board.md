@@ -82,7 +82,11 @@ moves the hub allows), Assign as a menu of members by @handle, and Place as
 four arrow buttons in a group ("Place in column"), disabled where the
 card's place allows no such move. The assignee moved into the header as a
 picture and @handle (the full name as tooltip and accessible name, a link
-to the member). Picking a menu item acts at once; after a move or place
+to the member). It is drawn by the one member helper (`M.dom.memberRef`,
+tsk-0w7k8adn6q4e): an assignee the project does not list, or a reader the
+project's views do not open for, reads it as plain text, as every other
+view names a member; who signed a card under two signatures is named the
+same way. Picking a menu item acts at once; after a move or place
 the focus returns to the same control, or to an arrow of the card that
 still works. As before, dragging a card over another of its column places
 it above or below that card, and the order changes only once the hub
