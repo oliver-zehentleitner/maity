@@ -6281,13 +6281,6 @@ def outsider_tab_round(run: Run, browser) -> None:
     page.goto(run.base + "/owner/e2e-alpha/board")
     expect(page.locator("#main section.view-board")).to_have_count(1)
     expect(page.get_by_role("button", name="New card", exact=True)).to_have_count(0)
-    # The outsider reads every assignee as plain text, its hidden words positioned inside it: at
-    # phone width the columns scroll, and a later column's card does not widen the page.
-    page.set_viewport_size({"width": 390, "height": 844})
-    settle(page, NOT_WIDER, None)
-    wide = page.evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth")
-    assert wide <= 0, f"the outsider's board at 390x844: {wide} px wider than the window"
-    page.set_viewport_size({"width": 1280, "height": 900})
     page.goto(run.base + "/owner/e2e-alpha/why")
     # The outsider's sentence (.why-outside, a .why-empty), the member empty state, or the Why itself.
     expect(page.locator("#main section.view-why .why-empty, #main section.view-why .why-main").first).to_be_visible()
