@@ -33,9 +33,9 @@ def composed(monkeypatch: pytest.MonkeyPatch) -> list[int]:
     calls: list[int] = []
     real = shell._versioned
 
-    def counting(page: bytes, web_dir: Path) -> tuple[bytes, str | None]:
+    def counting(*given: Any) -> tuple[bytes, str | None]:
         calls.append(threading.get_ident())
-        return real(page, web_dir)
+        return real(*given)
 
     monkeypatch.setattr(shell, "_versioned", counting)
     return calls
@@ -145,8 +145,10 @@ def test_an_older_reading_written_while_composing_is_not_what_the_kept_shell_car
     real = shell.web_version
     late: list[str | None] = []
 
-    def then_the_older_reading(web_dir: Path | None, versions: Any = None) -> str | None:
-        version = real(web_dir, versions)
+    def then_the_older_reading(
+        web_dir: Path | None, versions: Any = None, *index: Any
+    ) -> str | None:
+        version = real(web_dir, versions, *index)
         if versions is not None:  # the shell's own reading, right after it was written
             shell._WEB_VERSIONS[str(web_dir)] = (time.monotonic(), old)
             late.append(version)
@@ -166,6 +168,84 @@ def test_an_older_reading_written_while_composing_is_not_what_the_kept_shell_car
     assert late == [composed_again[1]]  # no composition since: those were kept answers
     kept = [entry for key, entry in shell._SHELLS.items() if key[0] == str(dashboard)]
     assert [entry.web_version for entry in kept] == [composed_again[1]]
+
+
+DEPLOYED = "<!-- deployed -->"
+
+
+@pytest.fixture
+def replaced_while_composing(dashboard: Path, monkeypatch: pytest.MonkeyPatch) -> list[bytes]:
+    """A deploy that replaces `index.html`, and nothing else, right after `composed_shell`
+    read it for the document and before the dashboard's version is taken: once, in the next
+    composition. The list gets the bytes that composition had read."""
+    seen: list[bytes] = []
+    real = shell.shell_document
+
+    def then_the_deploy(page: bytes, public_url: str) -> bytes:
+        if not seen:
+            seen.append(page)
+            index = dashboard / "index.html"
+            index.write_text(index.read_text(encoding="utf-8") + DEPLOYED, encoding="utf-8")
+        return real(page, public_url)
+
+    monkeypatch.setattr(shell, "shell_document", then_the_deploy)
+    return seen
+
+
+def test_an_index_replaced_while_composing_does_not_give_its_version_to_the_older_document(
+    make_client: ClientFactory,
+    dashboard: Path,
+    replaced_while_composing: list[bytes],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Review of #2777, round 2: the document was made from one reading of `index.html` and
+    the version from a second one, so the old document went out as the new dashboard, and the
+    API's header agreed with it: an open page was never told of the update."""
+    monkeypatch.setattr(shell, "WEB_VERSION_TTL", 60.0)
+    client = make_client()
+    old = version_of(client)  # from the files before the deploy
+    answer = client.get("/")
+    assert len(replaced_while_composing) == 1  # this answer composed, and the deploy landed
+    assert DEPLOYED.encode() not in replaced_while_composing[0]
+    assert DEPLOYED in (dashboard / "index.html").read_text(encoding="utf-8")
+    new = shell._web_version_of(dashboard)  # from the files after it, nothing kept
+    assert new is not None and new != old
+    found = META.search(answer.text)
+    assert found is not None and found[1] in (old, new)
+    # The document and its label belong together: the old one under the old version.
+    assert (DEPLOYED in answer.text) == (found[1] == new)
+    assert DEPLOYED not in answer.text and found[1] == old
+    # And the API says what the body says, by its header and by the kept value.
+    assert shell.kept_web_version(dashboard) == found[1]
+    assert version_of(client) == found[1]
+
+
+def test_a_shell_composed_across_a_deploy_is_not_kept_for_the_next_answer(
+    make_client: ClientFactory,
+    dashboard: Path,
+    replaced_while_composing: list[bytes],
+    composed: list[int],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The entry is stored under the signature taken before the files were read, so the answer
+    after a deploy that landed while composing finds another signature and composes again:
+    the new document under the new version, and that one is kept."""
+    monkeypatch.setattr(shell, "WEB_VERSION_TTL", 60.0)
+    client = make_client()
+    across = client.get("/")
+    assert len(replaced_while_composing) == 1 and len(composed) == 1
+    assert DEPLOYED not in across.text
+    new = shell._web_version_of(dashboard)
+    for _ in range(2):
+        answer = client.get("/")
+        found = META.search(answer.text)
+        assert DEPLOYED in answer.text
+        assert found is not None and found[1] == new
+        assert version_of(client) == new and shell.kept_web_version(dashboard) == new
+    assert len(composed) == 2  # once more for the deploy, then kept
+    kept = [entry for key, entry in shell._SHELLS.items() if key[0] == str(dashboard)]
+    assert [entry.web_version for entry in kept] == [new]
+    assert [DEPLOYED.encode() in entry.document for entry in kept] == [True]
 
 
 def test_the_shell_s_route_composes_it_in_a_worker_thread(

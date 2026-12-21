@@ -186,11 +186,16 @@ _WEB_VERSIONS: dict[str, tuple[float, str | None]] = {}
 STALE = object()
 
 
-def _web_version_of(web_dir: Path, versions: dict[str, str] | None = None) -> str | None:
+def _web_version_of(
+    web_dir: Path, versions: dict[str, str] | None = None, index: bytes | None = None
+) -> str | None:
     """The value from the files as they are now; `versions`, when the caller has just read
-    them (`asset_versions`), is taken as they are. None when the files cannot be read."""
+    them (`asset_versions`), is taken as they are, and so is `index`, the bytes of
+    `index.html` the caller has read and sends: the file is then not read a second time, so
+    a file replaced since can not give its version to the older document (review of #2777).
+    None when the files cannot be read."""
     try:
-        shell = (web_dir / "index.html").read_bytes()
+        shell = (web_dir / "index.html").read_bytes() if index is None else index
         if versions is None:
             versions = asset_versions(web_dir)
     except OSError:
@@ -212,13 +217,16 @@ def kept_web_version(web_dir: Path | None) -> str | None | object:
     return STALE
 
 
-def web_version(web_dir: Path | None, versions: dict[str, str] | None = None) -> str | None:
+def web_version(
+    web_dir: Path | None, versions: dict[str, str] | None = None, index: bytes | None = None
+) -> str | None:
     """16 hex digits that change when, and only when, a file of the dashboard changes: its
     `index.html` or a file under `/assets/` it loads (§1.1). None without a dashboard.
-    Computed from the files and kept (`WEB_VERSION_TTL`); `versions` as `_web_version_of`."""
+    Computed from the files and kept (`WEB_VERSION_TTL`); `versions` and `index` as
+    `_web_version_of`."""
     if web_dir is None:
         return None
-    version = _web_version_of(web_dir, versions)
+    version = _web_version_of(web_dir, versions, index)
     _WEB_VERSIONS[str(web_dir)] = (time.monotonic(), version)
     return version
 
@@ -364,9 +372,11 @@ def versioned(page: bytes, web_dir: Path) -> bytes:
     return _versioned(page, web_dir)[0]
 
 
-def _versioned(page: bytes, web_dir: Path) -> tuple[bytes, str | None]:
+def _versioned(page: bytes, web_dir: Path, index: bytes | None = None) -> tuple[bytes, str | None]:
     """`versioned`, and the dashboard's version it wrote into the document (None when it wrote
-    none), for the caller that keeps both (`composed_shell`)."""
+    none), for the caller that keeps both (`composed_shell`). `index` is the `index.html`
+    that `page` was made from, as read: the version is then the digest of those bytes, not of
+    the file read again."""
     versions = asset_versions(web_dir)
 
     def named(found: re.Match[bytes]) -> bytes:
@@ -381,7 +391,7 @@ def _versioned(page: bytes, web_dir: Path) -> tuple[bytes, str | None]:
     block = f'<script type="application/json" id="{VERSIONS_ID}">{data}</script>'.encode()
     # From the same reading of the files as the `?v=` above, never the kept value: a shell
     # served just after a deploy names the new dashboard, so its page shows no band (§16.11).
-    version = web_version(web_dir, versions)
+    version = web_version(web_dir, versions, index)
     if version is not None:
         block += f'<meta name="{WEB_VERSION_NAME}" content="{version}">'.encode()
     closed = _HEAD_END.search(page)
@@ -443,11 +453,15 @@ def composed_shell(web_dir: Path, public_url: str) -> bytes:
         # As composing it does (`versioned`): the shell's reading is the kept value of the API's.
         _WEB_VERSIONS[str(web_dir)] = (time.monotonic(), kept.web_version)
         return kept.document
-    page = shell_document((web_dir / "index.html").read_bytes(), public_url)
+    # Read once: the document is made from these bytes and the version is their digest. Read
+    # again for the digest, a file replaced in between went out as the old document under the
+    # new version, which an API answer then agreed with, so an open page saw no update.
+    index = (web_dir / "index.html").read_bytes()
+    page = shell_document(index, public_url)
     # The version as `_versioned` hands it over, never `_WEB_VERSIONS` read back: an API answer
     # in another thread (`web_version`) may have written an older reading there meanwhile, and
     # every kept answer would then write that one again, under a body that names the new one.
-    document, version = _versioned(page, web_dir)
+    document, version = _versioned(page, web_dir, index)
     _SHELLS[key] = ComposedShell(signature, document, version)
     return document
 

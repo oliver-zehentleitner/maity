@@ -32,6 +32,11 @@
   value does.
 - hub: the app shell's route no longer looks at the dashboard's files on the event loop; it
   does so in a worker thread, so a slow disk does not hold every other request.
+- hub: the app shell's `maity-web-version` is the digest of the `index.html` it was made
+  from. The file was read once for the document and once more for the version, so an
+  `index.html` replaced in between went out as the old document named as the new dashboard;
+  `Maity-Web-Version` on the API's answers then agreed with it, and a dashboard that was
+  open did not show that an update was there.
 - hub: a background worker whose start fails while the hub starts no longer leaves the
   workers started before it running: they are stopped, in the order a shutdown stops them,
   and the database connections are closed. The start and stop order of a hub that starts
