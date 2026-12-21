@@ -112,13 +112,17 @@ window.Maity = window.Maity || {};
   // full name as tooltip and as what a screen reader says. Named as every
   // view names a member (M.dom.memberRef): a link to their page for a member
   // the project lists, plain text for one it does not list or for a reader
-  // the project's views do not open for.
+  // the project's views do not open for. A link is named by aria-label; a
+  // plain span may not carry one (WAI-ARIA 1.2: a generic element), so it
+  // says the assignment in visually hidden words after the handle.
   function assignee(ctx, c) {
     if (!c.assigned_to) return null;
     const m = (ctx.memberById || {})[c.assigned_to];
     const ref = M.dom.memberRef(ctx, c.assigned_to, { text: "handle", avatar: 16 });
     ref.className += " card-assignee kind-" + (m && m.kind === "human" ? "human" : "agent");
-    ref.setAttribute("aria-label", M.t("board.assigned_to", { name: ref.getAttribute("title") }));
+    const said = M.t("board.assigned_to", { name: ref.getAttribute("title") });
+    if (ref.tagName === "A") ref.setAttribute("aria-label", said);
+    else append(ref, h("span", { class: "visually-hidden" }, " ", said));
     return ref;
   }
 

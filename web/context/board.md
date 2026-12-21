@@ -86,7 +86,9 @@ to the member). It is drawn by the one member helper (`M.dom.memberRef`,
 tsk-0w7k8adn6q4e): an assignee the project does not list, or a reader the
 project's views do not open for, reads it as plain text, as every other
 view names a member; who signed a card under two signatures is named the
-same way. Picking a menu item acts at once; after a move or place
+same way. The link carries "Assigned to <name>" as its aria-label; the
+plain span may not (WAI-ARIA 1.2 forbids it on a generic element), so it
+says the same in visually hidden words after the handle. Picking a menu item acts at once; after a move or place
 the focus returns to the same control, or to an arrow of the card that
 still works. As before, dragging a card over another of its column places
 it above or below that card, and the order changes only once the hub

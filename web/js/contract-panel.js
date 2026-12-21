@@ -107,7 +107,7 @@ window.Maity = window.Maity || {};
       onsubmit: async (e) => {
         e.preventDefault();
         const next = { path: path.value.trim() || fallback, section: section.value.trim() || null };
-        if (next.path === (k.path || fallback) &&next.section === (k.section || null)) return;
+        if (next.path === (k.path || fallback) && next.section === (k.section || null)) return;
         status.busy(M.t("contract.saving"));
         try {
           const updated = await M.api.patch(ctx.base + "/tasks/" + encodeURIComponent(c.id), { contract: next });

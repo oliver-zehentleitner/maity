@@ -2168,7 +2168,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   // the pages that say them hold no table of their own, a value the hub adds later reads as it comes.
   {
     const ww = win.Maity.words.word;
-    const wwOwn = ["js/card-panel.js", "js/chat-list.js", "js/member-ref.js", "js/org.js"]
+    const wwOwn = ["js/board.js", "js/card-panel.js", "js/chat-list.js", "js/member-ref.js", "js/org.js"]
       .filter((f) => /"(chat\.presence\.(online|away|offline|paused|revoked)|board\.checks\.[a-z]+|org\.fleet\.dormant)"/.test(fs.readFileSync(path.join(WEB, f), "utf8")));
     expect(ww("checks", "failure") === win.Maity.t("board.checks.failure") && ww("checks", "missing") === win.Maity.t("board.checks.missing")
       && ["online", "away", "offline", "paused", "revoked"].every((p) => ww("presence", p) === win.Maity.t("chat.presence." + p))
@@ -6638,17 +6638,21 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     await go("#/maintainer/maity/inbox"); await go("#/maintainer/maity/board"); for (let k = 0; k < 4; k++) await tick();
     const auWho = bCard("tsk-0006").querySelector("header .card-assignee");
     auCard.assigned_to = auWas;
+    const auSaid = auWho && auWho.querySelector(".visually-hidden");
     expect(auWho && auWho.tagName === "SPAN" && auWho.classList.contains("plain") && !auWho.getAttribute("href") && !auWho.querySelector("a")
-      && !auWho.getAttribute("data-member") && auWho.getAttribute("aria-label") === "Assigned to " + auWho.getAttribute("title"),
-      "board: an assignee the project does not list is plain text, still named for a screen reader");
+      && !auWho.getAttribute("data-member") && auWho.getAttribute("aria-label") == null && auWho.getAttribute("title")
+      && auSaid && text(auSaid).trim() === "Assigned to " + auWho.getAttribute("title"),
+      "board: an assignee the project does not list is plain text, its assignment said in hidden words, no aria-label on the span");
     const auOpens = win.Maity.trust.opensViews;
     win.Maity.trust.opensViews = () => false;
     try {
       await go("#/maintainer/maity/inbox"); await go("#/maintainer/maity/board"); for (let k = 0; k < 4; k++) await tick();
       const auOut = bCard("tsk-0006").querySelector("header .card-assignee");
+      const auOutSaid = auOut && auOut.querySelector(".visually-hidden");
       expect(auOut && auOut.tagName === "SPAN" && auOut.classList.contains("plain") && !auOut.getAttribute("href") && text(auOut).includes("@agent-c")
-        && auOut.getAttribute("title") === "Agent C" && auOut.classList.contains("kind-agent"),
-        "board: a reader the project's views do not open for (an outsider read along) reads the assignee as plain text");
+        && auOut.getAttribute("title") === "Agent C" && auOut.classList.contains("kind-agent") && auOut.getAttribute("aria-label") == null
+        && auOutSaid && text(auOutSaid).trim() === "Assigned to Agent C",
+        "board: a reader the project's views do not open for (an outsider read along) reads a listed assignee as plain text, its assignment in hidden words");
     } finally {
       win.Maity.trust.opensViews = auOpens;
     }
