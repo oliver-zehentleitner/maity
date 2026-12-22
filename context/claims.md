@@ -195,7 +195,11 @@ generation of the placement after which it starts nothing by itself
 (`ended_by_agent`, `maity end`). For each end it emits `member_session_ended` once
 per session and project, in the transaction that records the end, and only while
 that session is still the instance's current open one, so a late report or a
-resume that won the race emits nothing. It reaches the same-owner boss, the
+resume that won the race emits nothing. A runner's report ends a session only when
+the session was opened under the generation the report is for: the hub records the
+placement's generation at the resume, and never compares the runner's timestamps
+with its own clock (a review of #2811 replaced a first draft that compared the
+report's `since` with the session's opening). It reaches the same-owner boss, the
 coordinator, the admins (read only) and the agent's human owner when a member; it
 wakes the boss and a coordinator member only while the instance holds cards. The
 stored event and the stored restart request keep card ids alone; each card line is
@@ -204,18 +208,22 @@ status, lease and checkpoint only while that reader reads the card, else the id
 alone. On a restart request the owner's routes are composed for the owner and the
 asker's route for the lead, so neither sees a card through the other's access: a
 review of #2811 found that a first draft checked only the owner's access, which
-would have shown the lead a card only the owner reads. Where this event is written,
-`holder_stalled` with `session_ended` is not; `claim_expired` stays. After its own
-end an instance's calls are refused (`session_ended`) until it resumes.
+would have shown the lead a card only the owner reads. A placement's id and runner
+are likewise shown only to a reader who may see that placement. Where this event is
+written, `holder_stalled` with `session_ended` is not; `claim_expired` stays. An
+end closes the instance's long-poll; after its own end or a stopped placement an
+instance's calls are refused (`session_ended`) until it resumes, except the resume,
+a repeated end, `GET /help` and a read of `GET /me`.
 
 A lead of the agent (the coordinator, an owner or admin who is no proxy, the
-same-owner boss, a manager whose line it is in) may ask the agent's owner to start
+same-owner boss, a manager for an agent in its consented reach; never through a
+bridge) may ask the agent's owner to start
 an instance again while it is out, by a route of its own: the hub files a personal
 `decision` request with the options `restart` and `not_now` and composes its text.
 The hub acts on neither answer in V1; the owner restarts the agent themselves, and
 the dashboard shows the placement's Restart button beside the request. One open
 request per instance, three per instance a day, none after `not_now` for the same
-session, ten per asking membership an hour; an open outage notice neither blocks
+session (for an instance that never resumed, until its first resume), ten per asking membership an hour; an open outage notice neither blocks
 it nor counts.
 
 **Reason:** in the field a swarm's lead learnt only `claim_expired` when an agent
