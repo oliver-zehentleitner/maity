@@ -848,13 +848,21 @@ class _Timed:
 def test_the_permits_share_one_deadline(
     monkeypatch: pytest.MonkeyPatch, refused: str | None
 ) -> None:
-    """The project's permit gets ktw.LOCK_WAIT, the hub's only what its wait left, not a new
-    full wait; either one not freed in time is `NoPermit`, and what was got is given back."""
+    """One deadline of ktw.LOCK_WAIT: the project's permit gets what is left once its entry is
+    made (here 0.4 s of a 1 s deadline go on making it), the hub's only what the project's wait
+    left, never a new full wait; either one not freed in time is `NoPermit`, and what was got
+    is given back."""
+    monkeypatch.setattr(ktw, "LOCK_WAIT", 1.0)
     now = [100.0]
     monkeypatch.setattr(ktw_reads, "time", SimpleNamespace(monotonic=lambda: now[0]))
     project_permits = _Timed(now, refused != "project", takes=0.4)
     hub_permits = _Timed(now, refused != "hub")
-    monkeypatch.setattr(ktw_reads, "_slots", KeyedLocks(lambda: project_permits))
+
+    def slow_to_make() -> _Timed:
+        now[0] += 0.4
+        return project_permits
+
+    monkeypatch.setattr(ktw_reads, "_slots", KeyedLocks(slow_to_make))
     monkeypatch.setattr(ktw_reads, "_all", hub_permits)
     if refused is None:
         with ktw_reads._permits("p1"):
@@ -862,8 +870,8 @@ def test_the_permits_share_one_deadline(
     else:
         with pytest.raises(ktw_reads.NoPermit), ktw_reads._permits("p1"):
             raise AssertionError("read without a permit")
-    assert project_permits.waits == [pytest.approx(ktw.LOCK_WAIT)]
-    expected = [] if refused == "project" else [pytest.approx(ktw.LOCK_WAIT - 0.4)]
+    assert project_permits.waits == [pytest.approx(0.6)], "what is left after the entry is made"
+    expected = [] if refused == "project" else [pytest.approx(0.2)]
     assert hub_permits.waits == expected, "the rest of the deadline, not a fresh wait"
     assert project_permits.released == (0 if refused == "project" else 1)
     assert hub_permits.released == (1 if refused is None else 0)
@@ -874,10 +882,16 @@ def test_a_files_one_read_waits_only_what_is_left(monkeypatch: pytest.MonkeyPatc
     now = [100.0]
     monkeypatch.setattr(ktw_reads, "time", SimpleNamespace(monotonic=lambda: now[0]))
     flight = _Timed(now, False)
-    monkeypatch.setattr(ktw_reads, "_flights", KeyedLocks(lambda: flight))
+
+    def slow_to_make() -> _Timed:
+        now[0] += 0.1
+        return flight
+
+    monkeypatch.setattr(ktw_reads, "_flights", KeyedLocks(slow_to_make))
     with ktw_reads._one_read(("bodies", "u"), 100.3) as mine:
         assert not mine, "a read under way past the deadline: False, no raise"
-    assert flight.waits == [pytest.approx(0.3)] and flight.released == 0
+    assert flight.waits == [pytest.approx(0.2)], "what is left after the entry is made"
+    assert flight.released == 0
     assert len(ktw_reads._flights) == 0
 
 
@@ -1300,12 +1314,6 @@ def test_two_calls_for_one_file_make_one_read(monkeypatch: pytest.MonkeyPatch) -
         return ktw.RAW.put(kind, at, {"a": {"text": "t"}})
 
     monkeypatch.setattr(ktw_reads, "_read", read)
-    permits = contextlib.ExitStack()
-    held = [
-        permits.enter_context(ktw_reads._slots.hold("p1", blocking=False))
-        for _ in range(ktw.IN_FLIGHT)
-    ]  # both calls queue
-    assert all(held)
     answers: list[Any] = []
 
     def call() -> None:
@@ -1313,10 +1321,15 @@ def test_two_calls_for_one_file_make_one_read(monkeypatch: pytest.MonkeyPatch) -
         answers.append(ktw_reads._file("p1", "bodies", url, 1024, 600, start))
 
     threads = [threading.Thread(target=call) for _ in range(2)]
-    for thread in threads:
-        thread.start()
-    time.sleep(0.1)  # both wait, inside ktw.LOCK_WAIT
-    permits.close()
+    with contextlib.ExitStack() as permits:
+        held = [
+            permits.enter_context(ktw_reads._slots.hold("p1", blocking=False))
+            for _ in range(ktw.IN_FLIGHT)
+        ]  # both calls queue
+        assert all(held)
+        for thread in threads:
+            thread.start()
+        time.sleep(0.1)  # both wait, inside ktw.LOCK_WAIT
     for thread in threads:
         thread.join(timeout=10)
     assert len(answers) == 2 and reads == [url]

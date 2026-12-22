@@ -395,7 +395,7 @@ def _permits(project_id: str, until: float | None = None) -> Iterator[None]:
     ktw.FAMILY_DEADLINE, and a call's own time stays bounded."""
     if until is None:
         until = time.monotonic() + ktw.LOCK_WAIT
-    with _slots.hold(project_id, timeout=_left(until)) as mine:
+    with _slots.hold(project_id, left=lambda: _left(until)) as mine:
         if not mine:
             raise NoPermit
         if not _all.acquire(timeout=_left(until)):
@@ -409,7 +409,7 @@ def _permits(project_id: str, until: float | None = None) -> Iterator[None]:
 def _one_read(key: tuple[str, str], until: float) -> AbstractContextManager[bool]:
     """The file's one read: yields True once this call holds it, False when another read
     of it is still under way at `until` (the caller answers without waiting longer)."""
-    return _flights.hold(key, timeout=_left(until))
+    return _flights.hold(key, left=lambda: _left(until))
 
 
 # --- the reads -------------------------------------------------------------------------------

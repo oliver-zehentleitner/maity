@@ -3,6 +3,7 @@ of one key share one lock, and the last one out drops it, whichever way it leave
 
 from __future__ import annotations
 
+import math
 import threading
 import time
 from collections.abc import Callable
@@ -10,7 +11,7 @@ from contextlib import AbstractContextManager
 
 import pytest
 
-from maity_hub.keyed_locks import KeyedLocks
+from maity_hub.keyed_locks import KeyedLocks, Lock
 
 
 class _Signalled:
@@ -139,6 +140,66 @@ def test_an_acquire_that_raises_counts_back_down() -> None:
         with pytest.raises(RuntimeError, match="acquire"), way():
             raise AssertionError("entered without the lock")
         assert "k" not in keyed and len(keyed) == 0
+
+
+class _Waits:
+    """A lock that records the wait it is given, and never frees."""
+
+    def __init__(self) -> None:
+        self.waits: list[float | None] = []
+
+    def acquire(self, blocking: bool = True, timeout: float | None = None) -> bool:
+        self.waits.append(timeout)
+        return False
+
+    def release(self) -> None:
+        raise AssertionError("released what was never got")
+
+
+def test_left_is_asked_after_the_entry_is_made() -> None:
+    """A deadline 1 s ahead and 0.4 s spent making the key's lock: the wait gets the 0.6 s
+    left, not the 1 s there was before the count and the making."""
+    now = [100.0]
+    made = _Waits()
+
+    def slow_to_make() -> _Waits:
+        now[0] += 0.4
+        return made
+
+    keyed: KeyedLocks[str, _Waits] = KeyedLocks(slow_to_make)
+    with keyed.hold("k", left=lambda: 101.0 - now[0]) as mine:
+        assert not mine
+    assert made.waits == [pytest.approx(0.6)]
+    assert "k" not in keyed
+
+
+@pytest.mark.parametrize("factory", [threading.Lock, lambda: threading.BoundedSemaphore(2)])
+def test_a_wait_neither_lock_reads_alike_is_refused_before_anything_is_counted(
+    factory: Callable[[], Lock],
+) -> None:
+    """-1 is forever for a Lock and nothing for a semaphore; -0.1 raises for one and not the
+    other: such a wait is `ValueError` for both, and no key is left behind."""
+    keyed: KeyedLocks[str, Lock] = KeyedLocks(factory)
+    made: list[str] = []
+    refused: list[Callable[[], AbstractContextManager[bool]]] = [
+        lambda: keyed.hold("k", -1),
+        lambda: keyed.hold("k", -0.1),
+        lambda: keyed.hold("k", math.nan),
+        lambda: keyed.hold("k", math.inf),
+        lambda: keyed.hold("k", 0.1, blocking=False),
+        lambda: keyed.hold("k", left=lambda: 1.0, blocking=False),
+        lambda: keyed.hold("k", 0.1, left=lambda: 1.0),
+        lambda: keyed.hold("k", left=lambda: math.inf),
+        lambda: keyed.hold("k", left=lambda: math.nan),
+    ]
+    for way in refused:
+        with pytest.raises(ValueError), way():
+            made.append("entered")
+        assert len(keyed) == 0
+    assert made == []
+    with keyed.hold("k", 0) as now, keyed.hold("j", left=lambda: -5.0) as past:
+        assert now and past, "no wait and a deadline past: free locks are still got"
+    assert len(keyed) == 0
 
 
 def test_a_stale_exit_after_clear_leaves_the_new_entry() -> None:

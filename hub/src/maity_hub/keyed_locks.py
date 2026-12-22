@@ -11,6 +11,7 @@ images' flights (`images._flight`) keep their own: hub/context/keep-the-why.md.
 
 from __future__ import annotations
 
+import math
 import threading
 from collections.abc import Callable, Hashable, Iterator
 from contextlib import contextmanager
@@ -59,17 +60,41 @@ class KeyedLocks[K: Hashable, L: Lock]:
 
     @contextmanager
     def hold(
-        self, key: K, timeout: float | None = None, *, blocking: bool = True
+        self,
+        key: K,
+        timeout: float | None = None,
+        *,
+        blocking: bool = True,
+        left: Callable[[], float] | None = None,
     ) -> Iterator[bool]:
         """Yields True once this call holds the key's lock, released on leaving; False when
         it did not get it (`timeout` seconds passed, or `blocking=False` found it taken),
-        and then nothing is released. No `timeout`: waits until it gets it."""
+        and then nothing is released. No `timeout`: waits until it gets it.
+
+        `left`, in place of `timeout`, is a deadline's seconds still to go, asked right
+        before the wait, after the count and a new lock's making: a call waits only what
+        its deadline leaves it then, nothing once it is past.
+
+        `ValueError`, before anything is counted or made, for a negative or non-finite
+        `timeout`, a non-finite `left()`, both of them, or either with `blocking=False`:
+        `threading.Lock` and `threading.BoundedSemaphore` read those differently (-1 is
+        forever for one and nothing for the other), so neither is passed on."""
+        if (timeout is not None or left is not None) and not blocking:
+            raise ValueError("a timeout with blocking=False")
+        if timeout is not None and left is not None:
+            raise ValueError("both timeout and left")
+        if timeout is not None and not (math.isfinite(timeout) and timeout >= 0):
+            raise ValueError(f"timeout {timeout!r}: neither negative nor infinite")
+        if left is not None and not math.isfinite(left()):
+            raise ValueError("left: a deadline that is not finite")
         with self._guard:
             slot = self._held.get(key)
             if slot is None:
                 slot = self._held[key] = _Held(self._factory())
             slot.users += 1
         try:
+            if left is not None:
+                timeout = max(0.0, left())  # past the deadline: no wait
             if not blocking:
                 got = slot.lock.acquire(blocking=False)
             elif timeout is None:
