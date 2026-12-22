@@ -853,6 +853,7 @@ def test_each_tick_a_placement_without_a_live_session_has_no_agent(
     tick_end(sup, *live, starting=starting, reached=reached)
     assert (procs(tools) == {}) is ended and tools["where"].exists() is not ended
     assert (sup.push_held == set()) is ended
+    assert tools["record"].read_text() == ("" if ended else written(tools))
 
 
 def test_a_start_thread_that_runs_now_keeps_its_agent(
@@ -886,9 +887,11 @@ def test_the_agents_of_an_earlier_run_are_read_once_and_ended_like_this_runs_own
         assert logged == ["plc-0007: push key: the agent on local is ended"]
         assert again.push_held == {HELD} and not (other / "push").exists()
         assert again.push_read == {"local"} and list(procs(tools)) == ["4242"]
+        assert tools["record"].read_text() == written(tools)
         (other / "push").mkdir()
     tick_end(again)  # read once: what appeared since is none of this run's
     assert procs(tools) == {} and not tools["where"].exists() and again.push_held == set()
+    assert tools["record"].read_text() == ""
     assert logged[1:] == ["plc-0003: push key: the agent on local is ended"]
     assert (other / "git").is_dir() and (other / "push").is_dir()
 
@@ -1224,6 +1227,7 @@ def test_an_agent_that_stays_is_said_with_its_pid_and_blocks_the_next_start(
     tick_end(sup)
     assert "was not ended: the ssh-agent 4242 of" in logged[1]
     assert "could not be seen to end" in logged[1] and sup.push_held == {HELD}
+    assert tools["record"].read_text() == ""  # emptied first, whatever the agent does
     started(sup, target, tools)  # the next start: no second agent, and the reason said
     assert "push key: none (the ssh-agent 4242 of" in logged[2]
     assert list(procs(tools)) == ["4242"] and (tools["where"] / "pid").read_text() == "4242\n"
@@ -1319,6 +1323,7 @@ def begun(living: dict[str, Any]) -> Path:
     assert SESSION in living["backend"].live and list(procs(living)) == ["4242"]
     assert (where / "pid").read_text() == "4242\n"
     assert f"plc-0003: push key: offered ({FINGERPRINT})" in living["logs"]
+    assert record_of(living).read_text() == RECORDED
     return where
 
 
@@ -1341,10 +1346,12 @@ def test_a_session_that_exits_has_its_agent_ended_in_the_tick_that_sees_it(
 ) -> None:
     where = begun(living)
     living["sup"].tick()
-    assert list(procs(living)) == ["4242"]  # a live session keeps its agent
+    assert list(procs(living)) == ["4242"]  # a live session keeps its agent and its record
+    assert record_of(living).read_text() == RECORDED
     living["backend"].exit(SESSION, 1)
     living["sup"].tick()
     assert procs(living) == {} and not where.exists() and signals(living) == ["-TERM"]
+    assert record_of(living).read_text() == ""
 
 
 def test_a_stop_from_the_hub_ends_the_agent_once_the_session_is_gone(
@@ -1357,6 +1364,7 @@ def test_a_stop_from_the_hub_ends_the_agent_once_the_session_is_gone(
     later(living)
     assert SESSION not in living["backend"].live and living["backend"].killed == [SESSION]
     assert procs(living) == {} and not where.exists() and agents_begun(living) == 1
+    assert record_of(living).read_text() == ""
 
 
 def test_a_session_killed_under_a_stopped_placement_ends_the_agent(living: dict[str, Any]) -> None:
@@ -1367,6 +1375,7 @@ def test_a_session_killed_under_a_stopped_placement_ends_the_agent(living: dict[
     living["backend"].kill(SESSION)
     living["sup"].tick()
     assert procs(living) == {} and not where.exists()
+    assert record_of(living).read_text() == ""
 
 
 def test_a_placement_that_is_gone_has_its_orphaned_session_and_then_its_agent_ended(
@@ -1378,6 +1387,7 @@ def test_a_placement_that_is_gone_has_its_orphaned_session_and_then_its_agent_en
     assert list(procs(living)) == ["4242"]  # the orphan still runs
     later(living)
     assert living["backend"].live == {} and procs(living) == {} and not where.exists()
+    assert record_of(living).read_text() == ""
 
 
 def test_a_session_that_is_started_again_gets_a_new_agent_and_the_former_one_is_ended(
@@ -1408,6 +1418,7 @@ def test_a_start_whose_session_does_not_begin_leaves_no_agent(living: dict[str, 
     # Ended by the start itself, before any tick looks.
     assert agents_begun(living) == 1 and signals(living) == ["-TERM"]
     assert procs(living) == {} and not where_of(living).exists()
+    assert record_of(living).read_text() == ""
     assert any("start failed: RuntimeError" in line for line in living["logs"])
 
 

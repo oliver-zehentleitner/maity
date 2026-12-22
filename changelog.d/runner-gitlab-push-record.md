@@ -4,8 +4,10 @@
   GitLab repository whose grant has a `push_key` now pushes with `maity git push`. At its start
   the runner starts one `ssh-agent` for the placement as the agents' user, hands it the key on
   standard input and then writes the `push_ssh` record that names the agent's socket; the
-  record is read back with maity's own reader before, and emptied before the agent is ended
-  when the session ends, at the next start and at the placement's close. The runner's log
+  record is read back with maity's own reader before. A placement without a live session has
+  neither: in the tick that sees the session gone, whatever ended it, at the next start and
+  when a start fails after the offer, the record is emptied before the agent is ended. The
+  runner's log
   says `push key: offered (SHA256:…)` with the key's public fingerprint, or
   `push key: none (…)` with the reason.
 - runner: `maity-runner check` says, for a configuration with a `push_key`, who gets a push
