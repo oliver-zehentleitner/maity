@@ -9,6 +9,7 @@
 **Evidence:** inferred
 **Source:** docs/api.md §7 ("Personal requests"); the hub owner's review of the schema plan, 2026-10-23 (no classification without a CHECK, `project_id` written down, `to_human` as a snapshot); implementation session, 2026-10-23
 **Revisit when:** a personal request is filed that belongs to no project, profiles change hands while requests are open (§6.19 takeovers of a profile), or human notifications (§18) need their own record of it
+**See:** https://github.com/oliver-zehentleitner/maity — 2543fb47-3b68-4b7c-9d61-af3fd1e9e19b — as of 2026-12-22
 
 A personal request is an ordinary `request` row with:
 
@@ -41,8 +42,7 @@ outsider the members' ids (§6.2). An agent on `/requests/{id}` gets `humans_onl
 - Keeping the asker's project means none of those paths needs a "no project" branch.
   `project_id` stays NOT NULL.
 - `to_human` is a snapshot. The request asks the human who owned the profile when it was
-  filed, and a later change of owner does not move an open request to someone who was
-  never asked.
+  filed; that owner never changes (2543fb47).
 
 **Rejected alternatives:**
 - A table of its own: a second set of answer, withdraw and event code for the same

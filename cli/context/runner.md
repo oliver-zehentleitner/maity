@@ -6141,27 +6141,55 @@ together.
 **Type:** decision
 **Status:** active
 **Evidence:** inferred
-**Source:** the pull request of card tsk-hbe2rrx3h2ja, 2026-12-14 and 2026-12-15, where neither the card nor the design settled these
-**Revisit when:** another kind than `gitlab` is needed in `[forges]`, or `maity glab mr` lands (the design's card 5) and the prompt names it
+**Source:** the pull request of card tsk-hbe2rrx3h2ja, 2026-12-14 and 2026-12-15, where neither the card nor the design settled these (inferred: the one kind, the prompt naming no `maity` command); for what the prompt says about the push, the lead's decisions of 2026-12-22 (confirmed): on #2601, a GitLab placement keeps the plain `git push`, and on card tsk-3wn3zrafw4ss, the text follows that behaviour and promises no login; `adapters.py` (GITLAB_PROMPT, `_sandbox_prompt`), `commands.py` (`_check_repositories`); tests in `cli/tests/test_adapters.py` and `cli/tests/test_runner.py`
+**Revisit when:** another kind than `gitlab` is needed in `[forges]`, or `maity glab mr` lands (the design's card 5) and the prompt names it, or `maity git push` takes a GitLab record (the design's cards 3 and 4) and the prompt names that push
 **See:** runner.md#which-forge-a-repository-is-on-is-the-runners-own-forges-list-only-gitlabs-records-carry-a-first-line — ad67c871-730e-4cb8-bdfb-ab4af39b9d3f — as of 2026-12-15
 
 A host `[forges]` does not name is GitHub's, so `gitlab` is the only
 kind an entry takes; `github.com` cannot be listed, and `gitlab.com`
 cannot be given another kind. A placement with `pull_requests = true` on
 a GitLab repository gets `GITLAB_PROMPT` in place of the `maity gh`
-prompt: it names no command, says that `maity gh` and `maity git push`
-refuse there and that neither gh nor glab runs, and that merge requests
-and pushes go through the lead.
+prompt: it names no `maity` command, says that `maity gh` and
+`maity git push` refuse there and that neither gh nor glab runs, and
+that merge requests go through the lead. The push is the agent's own:
+the prompt names `git push origin <branch>`, says that `maity` sets up
+no GitLab login, and tells the agent to tell its lead when the push is
+refused for lack of one. `maity-runner check`'s remedy for a gh or glab
+rule in a GitLab grant says the same: merge requests through the lead,
+the push the session's own. The prompt names the push itself because it
+stands beside the sandbox's git notice, which names it too, only under
+Claude Code's sandbox; Claude Code without its sandbox, opencode and agy
+get the GitLab prompt alone, and Codex never gets it.
+
+The part about the push is confirmed, by the lead's two decisions in the
+source; the one kind and the prompt naming no command stay inferred, so
+the entry's grade stays `inferred`.
 
 **Reason:** an unlisted host stays what `maity gh` always took it for
 (GitHub Enterprise included), and the `maity gh` prompt on a GitLab
-repository would name commands that only refuse.
+repository would name commands that only refuse. `git push` stays
+allowed on a GitLab repository, since `maity git push` refuses its
+record (b791cf1a-2c28-484e-9553-ddf042a1c7be), and a prompt that sent
+pushes to the lead said something else than the rules did. The runner
+sets up no GitLab login and hides `~/.ssh`, `~/.git-credentials`,
+`~/.netrc` and glab's directory from every sandbox, so the text cannot
+say that the push works.
 
 **Rejected alternatives:**
 - A `github` kind in `[forges]`: it would say what every unlisted host
   already is.
 - Leaving the `maity gh` prompt on GitLab placements until card 5: it
   tells the agent to run commands that refuse.
+- "Merge requests and pushes go through the lead", this entry's first
+  wording, 2026-12-15 to 2026-12-22: `git push` was allowed all along,
+  and under Claude Code's sandbox the same start prompt named
+  `git push origin <branch>`.
+- Denying `git push` on GitLab so that the first wording holds: the
+  lead kept the plain push there until `maity git push` has a GitLab
+  credential.
+- Naming a login that works (an ssh key, a stored token): none is set
+  up by the runner, and the usual places are among the paths every
+  sandbox hides.
 
 ## `serve` warns when the hub's forge kind differs from `[forges]`, and only warns
 
@@ -10925,8 +10953,10 @@ harnesses: unchanged.
 This holds for GitHub repositories only. A GitLab repository's
 placement is unchanged, public or not: `maity git push` refuses its
 record, so its start does not ask, gh's login directory stays readable
-in its sandbox, and `git push` stays allowed and uses the machine's
-login as before. Closing that is left to a later card.
+in its sandbox, and `git push` stays allowed in its session, with
+whatever git login for that host the session can use: the runner sets
+up none (74e08d8a-b4ad-4d09-a34c-aed0c052fbb4). Closing that is left to
+a later card.
 
 **Reason:** the owner wants a push pinned to the project repository now,
 with no new credential and no new hub rights; `maity` already runs
