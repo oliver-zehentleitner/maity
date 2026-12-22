@@ -203,7 +203,8 @@ def _projects_to_lock(conn: Connection, human_id: str) -> list[str]:
     namespace's, those the removal of the human's runners locks (`runner_revoke.projects_to_lock`),
     those of the placements and invitations the human made, of the decisions their memberships
     hold, of their agents' memberships, of the transfers they started, of their own memberships,
-    of the repositories they confirmed, of the invitations by handle to them and of the personal
+    of the repositories they confirmed, of the forge project tokens they set
+    (`forge_project_tokens.set_by_human`), of the invitations by handle to them and of the personal
     requests to them. Each part matches the query of the step that locks it."""
     found = set(_ids(conn, select(t.project.c.id).where(t.project.c.owner_id == human_id)))
     for runner_id in _ids(
