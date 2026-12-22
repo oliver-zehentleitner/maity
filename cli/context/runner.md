@@ -11033,9 +11033,9 @@ where the grant's `network` lets it reach GitHub, no longer gets it.
 **Type:** decision
 **Status:** active
 **Evidence:** inferred
-**Source:** the owner's decision of 2026-12-22 on card tsk-qdcg3ecg11kw (an SSH key or deploy key per repository grant, held by the runner's stock ssh-agent, the key fed on standard input; every runner and harness in the end; the key's source later the hub) and the lead's answers of 2026-12-22 on the part-2 plan (one agent per placement; a path the record does not take is refused and said, not moved; 2a in two pull requests, sandboxed Claude Code on a local target first; Codex and ssh hosts with the owner) (confirmed); the module's shape, the file checks, the host key selection, the order of record and agent, the configurations that get a key and the cleanup are the two pull requests' own (inferred; cards tsk-4vsyqe7r28bq and tsk-8y6f60znbr6c, the second on the lead's go of 2026-12-22 for slice 2a-B), read against ssh-agent(1), ssh-add(1) and sshd(8) on the build machine; `cli/runner/src/maity_runner/pushkey.py`, `config.py` (`push_key`, `[forge_ssh]`), `supervisor.py` (`_push_key`, `_end_push_agents`, `_stop_push_agent`, `_private`), `adapters.py` (`Context.push_key`, `pushes_through_maity`), `commands.py` (`_check_push_keys`); tests in `cli/tests/test_pushkey.py` and `cli/tests/test_pushkey_push.py`
+**Source:** the owner's decision of 2026-12-22 on card tsk-qdcg3ecg11kw (an SSH key or deploy key per repository grant, held by the runner's stock ssh-agent, the key fed on standard input; every runner and harness in the end; the key's source later the hub) and the lead's answers of 2026-12-22 on the part-2 plan (one agent per placement; a path the record does not take is refused and said, not moved; 2a in two pull requests, sandboxed Claude Code on a local target first; Codex and ssh hosts with the owner) (confirmed); the module's shape, the file checks, the host key selection, the order of record and agent, the configurations that get a key and the cleanup are the two pull requests' own (inferred; cards tsk-4vsyqe7r28bq and tsk-8y6f60znbr6c, the second on the lead's go of 2026-12-22 for slice 2a-B), read against ssh-agent(1), ssh-add(1), sshd(8), ssh_config(5) and sudoers(5) on the build machine; the review round 1 of the first pull request, #2819 (the host key rule, the tick's end of agents, the end's waits, the loader's own session; the review ran the start and the stop against OpenSSH 10.0p2, where `ssh-add -` took the key on standard input: reported by the review, not run here); `cli/runner/src/maity_runner/pushkey.py`, `config.py` (`push_key`, `[forge_ssh]`), `supervisor.py` (`_push_key`, `_end_push_agents`, `_read_push_agents`, `_stop_push_agent`, `_private`), `adapters.py` (`Context.push_key`, `pushes_through_maity`), `commands.py` (`_check_push_keys`); tests in `cli/tests/test_pushkey.py` and `cli/tests/test_pushkey_push.py`
 **See:** runner.md#maity-git-push-pushes-to-a-gitlab-repository-over-ssh-with-what-the-runners-push_ssh-record-names-the-key-stays-behind-an-ssh-agent — 5ce144b1-b282-471c-8bda-8e7d492d3ce4 — as of 2026-12-22
-**Revisit when:** the hub hands out the keys (`push_key_for` gets a second source); the owner decides Codex or ssh hosts (their lines in `pushkey.excluded`); other harnesses get a key; `ssh-add` turns out not to take a private key on standard input (`load_key` is the one function to replace, and how is the owner's to say); agents are to be shared by a repository's placements; a placement that stopped while the runner was down is to have its agent ended before its next start or close
+**Revisit when:** the hub hands out the keys (`push_key_for` gets a second source); the owner decides Codex or ssh hosts (their lines in `pushkey.excluded`); other harnesses get a key; an `ssh-add` older than the one the review ran turns out not to take a private key on standard input (`load_key` is the one function to replace, and how is the owner's to say); agents are to be shared by a repository's placements; ssh turns out to match a host name otherwise than `pushkey._matches` (the case of letters is this code's reading, not the manuals'); a record or an agent is to be gone sooner than the tick after its session; a start loses its agent's pid before the pid file is written (then nothing finds that agent)
 
 Decided by the owner and the lead (confirmed): the key is one per
 repository grant, held by a stock ssh-agent the runner starts, fed on
@@ -11060,20 +11060,64 @@ Built in two pull requests, in shapes of their own (inferred):
   of a start for it.
 - **File checks.** The key file: opened once without following a link,
   a regular file, the runner user's own, nothing for group or others, at
-  most 16 KiB, a private key's text. `known_hosts`: the runner's or
-  root's, not writable by group or others; the plain lines that name
-  exactly the host, their comments dropped, at most 16; a marker or a
-  pattern that covers the host is an error, a hashed name is not read.
+  most 16 KiB, a private key's text; both files are read to their end,
+  whatever one read returns. `known_hosts`: the runner's or root's, not
+  writable by group or others.
+- **One rule for every `known_hosts` line** (review round 1). The name
+  looked for is the host, or `[host]:port` off port 22. A line "speaks
+  about" the name when any entry of its host field matches it, negated
+  or not, by sshd(8)'s rule ("'*' and '?' act as wildcards"; "A hostname
+  or address may optionally be enclosed within '[' and ']' brackets then
+  followed by ':' and a non-standard port number", so brackets stand for
+  themselves), letters compared without their case. Such a line counts
+  as a key only with no marker and with every matching entry being the
+  name itself, no `*`, `?` or `!` in it; any other line that speaks
+  about the name is an error, never skipped: `@revoked` ("must not ever
+  be accepted"), `@cert-authority`, a marker this code does not know, a
+  pattern, a negation ("it is not accepted (by that line) even if it
+  matched another pattern on the line"). A marker on a hashed name is an
+  error too: whether it speaks about the name cannot be read. A line
+  that does not speak about the name is passed over, a hashed name
+  without a marker among them: it could only add a key for some name.
+  The first version matched with Python's `fnmatch`, which reads `[…]`
+  as a set of characters and compares case, so it did not match a name
+  as the manual says ssh does.
 - **One agent per placement**, as the agents' user, in
   `agents/<placement>/push/` (0700): `ssh-agent -s -a <socket>`, its pid
   written beside the socket, then the load, then `ssh-add -l` for the
-  fingerprint the log shows. A former agent is ended first, by its
-  recorded pid only while that process's command line is an ssh-agent on
-  that socket. A failed step ends what it began and removes the
-  directory. An agent is ended when its session ends (marked in the
-  tick, done outside the supervisor's lock), at the placement's next
-  start and at its close; a runner restart touches no running
-  placement's agent.
+  fingerprint the log shows. The loader leads a session of its own, so
+  it has no terminal to ask for a passphrase on, and
+  `SSH_ASKPASS_REQUIRE=never` starts no asking program: a key with a
+  passphrase is a load that fails. Through `sudo -n -u`, sudoers(5) says
+  of `use_pty` that "If the sudo process is not attached to a terminal,
+  use_pty has no effect": read in the manual, not run. Nothing looks for
+  a passphrase before the load: the manuals name no mark of an encrypted
+  key.
+- **The agent is begun after every refusal of a start.** In the first
+  pull request that was the last step before the session's own start;
+  since the second, whose settings and prompt follow from the offer, it
+  is the first step after the refusals. Either way a start that fails
+  after it ends the agent again itself.
+- **Each tick, a placement without a live session has neither record nor
+  agent** (`_end_push_agents`). The supervisor keeps which placements may hold
+  one (`push_held`: every start of this run, and once per target and run
+  every `agents/*/push` directory an earlier run left, whether or not
+  the configuration still names a `push_key`). Each tick ends those with
+  no live session on a target whose sessions were read, outside the
+  supervisor's lock, whatever ended the session: its exit, a stop, a
+  kill by the watch or the own check, a new generation, an orphan's end,
+  a close, a failed start, a runner restarted meanwhile. A start under
+  way keeps its agent; a target that did not answer keeps all of its.
+  The first version marked the end where a session's exit was read
+  (`_exited`) and at a close; the kills that read no exit were missed.
+- **An end is seen, not assumed.** A TERM to the recorded pid only while
+  its command line is an ssh-agent on that socket; looks every 0.1 s for
+  2 s; if it is still that agent, a KILL and 2 s more. Only then does
+  the directory go. An agent that cannot be seen to end, or whose
+  command line cannot be read, keeps its directory and pid file, no new
+  agent is started beside it, the reason is logged, and it is tried
+  again after 60 s at the earliest, so it costs one tick about 4 s and
+  not every tick.
 - **Who gets one** is `pushkey.excluded`, one line per case with its
   reason: no `push_key`, not GitLab, Codex, any other harness, Claude
   Code without its sandbox, an ssh host, a repository the push record
@@ -11086,8 +11130,11 @@ Built in two pull requests, in shapes of their own (inferred):
   maity's own reader (`gitpush.ssh_record_fields`) before any agent
   starts, empties a former record, starts the agent, and writes the
   record last, when the agent has listed the key. `pushkey.withdraw`
-  empties the record first and then ends the agent: at a session's end,
-  at the next start, at the close, and on every failed step. So the
+  empties the record first and then ends the agent: in the tick that
+  sees no live session of the placement, at the next start, at the
+  close, and on every failed step of a start after the offer. The offer
+  comes after every refusal of a start and before the settings and the
+  prompt are built, which follow from it. So the
   record never names a socket nobody listens on because of the runner's
   own order. The ssh the record names is the one on the runner's PATH,
   as the git it records.
@@ -11101,19 +11148,19 @@ Built in two pull requests, in shapes of their own (inferred):
   `maity git push` (74e08d8a-b4ad-4d09-a34c-aed0c052fbb4); the key file
   is among the paths the sandbox denies (`_private`), which is what
   keeps it from a sandboxed command in the `single` layout.
-- **No sweep at the runner's start.** An agent of a placement whose
-  session ended while the runner was down stays until that placement's
-  next start or its close. No session runs for it meanwhile, and maity
-  runs only in a session. A record whose agent is gone (a machine
-  restart, an agent that ended by itself) is met by maity's own look at
-  the socket, which refuses in words.
-- A configuration without a `push_key` is asked nothing and logs
-  nothing.
+- **A record whose agent is gone** otherwise (a machine restart, an
+  agent that ended by itself) is met by maity's own look at the socket,
+  which refuses in words, until the tick or the next start empties it.
+- A configuration without a `push_key` logs nothing and is asked nothing
+  at a start; what it keeps is the one look per target and run for an
+  earlier configuration's agents.
 
 **Reason:** an agent of the agents' user is what stock ssh offers: its
 socket is "accessible only to the current user" (ssh-agent(1)), and
 `maity git push` runs as that user. Per placement, the agent's life is
-the session's and its cleanup needs no counting. Refusing a path keeps
+the session's and its cleanup needs no counting. Tying the end to "no
+live session" and not to the places that end one means a new way to end
+a session needs no line here to be covered. Refusing a path keeps
 the socket in the placement's own directory, which every sandbox that
 hides the agents' files hides; a short directory elsewhere would be a
 second place to keep private. Writing the record last and emptying it
@@ -11127,9 +11174,6 @@ writing what maity refuses, whichever of the two changes.
 - Writing the record before the agent starts, or ending the agent before
   the record is emptied: a session could be sent to a socket nobody
   serves.
-- A sweep at the runner's start for agents of placements that stopped
-  meanwhile: not asked for; the next start or the close ends them, and
-  nothing can use them in between.
 - A port in the repository entry for a host whose ssh is not on 22: the
   push record and the clone's origin are compared without one; the port
   is the host's, in `[forge_ssh]`.
@@ -11148,6 +11192,19 @@ writing what maity refuses, whichever of the two changes.
   operator's file means.
 - The loader's output in a refusal: nothing a call that was given the
   key prints is kept.
+- A call to end the agent at each place that stops or kills a session
+  (review round 1 listed them): the next such place would be missed as
+  the first ones were; one rule in the tick covers them all, and the
+  failed start keeps its own call only to be quicker than the tick.
+- Removing the directory right after the TERM: the pid file is the only
+  way back to an agent that did not go.
+- Looking in the key file for a passphrase before the load: no manual
+  names the mark to look for; the load without a terminal says it.
+- No look for an earlier run's agents where the configuration names no
+  `push_key`: a `push_key` taken out of the configuration would leave
+  its agents for good. (The second pull request first decided against
+  any look at the runner's start; the review's rule for the tick
+  replaced that.)
 
 ## `maity git push` pushes to a GitLab repository over ssh, with what the runner's `push_ssh` record names; the key stays behind an ssh agent
 
