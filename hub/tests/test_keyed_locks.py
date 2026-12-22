@@ -7,7 +7,7 @@ import math
 import threading
 import time
 from collections.abc import Callable
-from contextlib import AbstractContextManager
+from contextlib import AbstractContextManager, ExitStack
 
 import pytest
 
@@ -145,10 +145,12 @@ def test_an_acquire_that_raises_counts_back_down() -> None:
 class _Waits:
     """A lock that records the wait it is given, and never frees."""
 
-    def __init__(self) -> None:
+    def __init__(self, trace: list[str]) -> None:
+        self.trace = trace
         self.waits: list[float | None] = []
 
     def acquire(self, blocking: bool = True, timeout: float | None = None) -> bool:
+        self.trace.append("acquire")
         self.waits.append(timeout)
         return False
 
@@ -156,49 +158,126 @@ class _Waits:
         raise AssertionError("released what was never got")
 
 
-def test_left_is_asked_after_the_entry_is_made() -> None:
-    """A deadline 1 s ahead and 0.4 s spent making the key's lock: the wait gets the 0.6 s
-    left, not the 1 s there was before the count and the making."""
+def test_left_is_asked_once_after_the_entry_is_made() -> None:
+    """A deadline 1 s ahead and 0.4 s spent making the key's lock: `left` is asked once, after
+    the making and right before the wait, which gets the 0.6 s left, not the 1 s there was
+    before the count and the making."""
     now = [100.0]
-    made = _Waits()
+    trace: list[str] = []
+    made = _Waits(trace)
 
     def slow_to_make() -> _Waits:
+        trace.append("factory")
         now[0] += 0.4
         return made
 
+    def left() -> float:
+        trace.append("left")
+        return 101.0 - now[0]
+
     keyed: KeyedLocks[str, _Waits] = KeyedLocks(slow_to_make)
-    with keyed.hold("k", left=lambda: 101.0 - now[0]) as mine:
+    with keyed.hold("k", left=left) as mine:
         assert not mine
+    assert trace == ["factory", "left", "acquire"]
     assert made.waits == [pytest.approx(0.6)]
     assert "k" not in keyed
 
 
-@pytest.mark.parametrize("factory", [threading.Lock, lambda: threading.BoundedSemaphore(2)])
+_PRIMITIVES = [threading.Lock, lambda: threading.BoundedSemaphore(2)]
+
+
+@pytest.mark.parametrize("factory", _PRIMITIVES)
 def test_a_wait_neither_lock_reads_alike_is_refused_before_anything_is_counted(
     factory: Callable[[], Lock],
 ) -> None:
     """-1 is forever for a Lock and nothing for a semaphore; -0.1 raises for one and not the
-    other: such a wait is `ValueError` for both, and no key is left behind."""
-    keyed: KeyedLocks[str, Lock] = KeyedLocks(factory)
-    made: list[str] = []
+    other: such a wait is `ValueError` for both, before the count, and no key is left."""
+    made: list[Lock] = []
+
+    def make() -> Lock:
+        made.append(factory())
+        return made[-1]
+
+    keyed: KeyedLocks[str, Lock] = KeyedLocks(make)
+    entered: list[str] = []
     refused: list[Callable[[], AbstractContextManager[bool]]] = [
         lambda: keyed.hold("k", -1),
         lambda: keyed.hold("k", -0.1),
         lambda: keyed.hold("k", math.nan),
         lambda: keyed.hold("k", math.inf),
+        lambda: keyed.hold("k", -math.inf),
         lambda: keyed.hold("k", 0.1, blocking=False),
         lambda: keyed.hold("k", left=lambda: 1.0, blocking=False),
         lambda: keyed.hold("k", 0.1, left=lambda: 1.0),
-        lambda: keyed.hold("k", left=lambda: math.inf),
-        lambda: keyed.hold("k", left=lambda: math.nan),
     ]
     for way in refused:
         with pytest.raises(ValueError), way():
-            made.append("entered")
+            entered.append("entered")
         assert len(keyed) == 0
-    assert made == []
+    assert entered == [] and made == [], "refused before anything is counted or made"
     with keyed.hold("k", 0) as now, keyed.hold("j", left=lambda: -5.0) as past:
         assert now and past, "no wait and a deadline past: free locks are still got"
+    assert len(keyed) == 0
+
+
+@pytest.mark.parametrize("factory", _PRIMITIVES)
+@pytest.mark.parametrize("seconds", [math.nan, math.inf, -math.inf])
+def test_a_non_finite_left_is_refused_and_leaves_nothing(
+    factory: Callable[[], Lock], seconds: float
+) -> None:
+    """`left()` is asked after the count: a non-finite answer is `ValueError` there, nothing is
+    acquired or released, and the count goes back down."""
+    made: list[Lock] = []
+
+    def make() -> Lock:
+        made.append(factory())
+        return made[-1]
+
+    keyed: KeyedLocks[str, Lock] = KeyedLocks(make)
+    with pytest.raises(ValueError), keyed.hold("k", left=lambda: seconds):
+        raise AssertionError("entered")
+    assert len(keyed) == 0 and len(made) == 1
+    with keyed.hold("again", blocking=False) as free:  # not taken: its acquire still works
+        assert free
+    assert made[0].acquire(blocking=False), "the refused call took nothing"
+
+
+@pytest.mark.parametrize("factory", _PRIMITIVES)
+@pytest.mark.parametrize("answers", [[1.0, math.nan], [math.nan, 1.0]])
+def test_left_is_asked_once_and_its_one_answer_is_the_one_checked(
+    factory: Callable[[], Lock], answers: list[float]
+) -> None:
+    """A `left` whose answer changes from call to call: asked once, so the answer checked is
+    the answer waited with: 1.0 then NaN gets the lock, NaN then 1.0 is refused."""
+    asked: list[float] = []
+
+    def left() -> float:
+        asked.append(answers[len(asked)])
+        return asked[-1]
+
+    keyed: KeyedLocks[str, Lock] = KeyedLocks(factory)
+    if math.isnan(answers[0]):
+        with pytest.raises(ValueError), keyed.hold("k", left=left):
+            raise AssertionError("entered")
+    else:
+        with keyed.hold("k", left=left) as mine:
+            assert mine
+    assert len(asked) == 1
+    assert len(keyed) == 0
+
+
+@pytest.mark.parametrize("factory", _PRIMITIVES)
+def test_no_wait_or_a_past_deadline_on_a_taken_lock_yields_false_at_once(
+    factory: Callable[[], Lock],
+) -> None:
+    keyed: KeyedLocks[str, Lock] = KeyedLocks(factory)
+    with ExitStack() as holders:
+        while holders.enter_context(keyed.hold("k", blocking=False)):
+            pass  # every permit taken (one more call counted, refused)
+        began = time.monotonic()
+        with keyed.hold("k", 0) as none, keyed.hold("k", left=lambda: -5.0) as past:
+            assert not none and not past
+        assert time.monotonic() - began < 0.5
     assert len(keyed) == 0
 
 

@@ -71,22 +71,22 @@ class KeyedLocks[K: Hashable, L: Lock]:
         it did not get it (`timeout` seconds passed, or `blocking=False` found it taken),
         and then nothing is released. No `timeout`: waits until it gets it.
 
-        `left`, in place of `timeout`, is a deadline's seconds still to go, asked right
+        `left`, in place of `timeout`, is a deadline's seconds still to go, asked once, right
         before the wait, after the count and a new lock's making: a call waits only what
         its deadline leaves it then, nothing once it is past.
 
         `ValueError`, before anything is counted or made, for a negative or non-finite
-        `timeout`, a non-finite `left()`, both of them, or either with `blocking=False`:
+        `timeout`, both `timeout` and `left`, or either with `blocking=False`:
         `threading.Lock` and `threading.BoundedSemaphore` read those differently (-1 is
-        forever for one and nothing for the other), so neither is passed on."""
+        forever for one and nothing for the other), so neither is passed on. A non-finite
+        `left()` is `ValueError` too, raised after the count, which then goes back down
+        like any other way out: nothing is acquired or released, and no key is left."""
         if (timeout is not None or left is not None) and not blocking:
             raise ValueError("a timeout with blocking=False")
         if timeout is not None and left is not None:
             raise ValueError("both timeout and left")
         if timeout is not None and not (math.isfinite(timeout) and timeout >= 0):
             raise ValueError(f"timeout {timeout!r}: neither negative nor infinite")
-        if left is not None and not math.isfinite(left()):
-            raise ValueError("left: a deadline that is not finite")
         with self._guard:
             slot = self._held.get(key)
             if slot is None:
@@ -94,7 +94,10 @@ class KeyedLocks[K: Hashable, L: Lock]:
             slot.users += 1
         try:
             if left is not None:
-                timeout = max(0.0, left())  # past the deadline: no wait
+                seconds = left()
+                if not math.isfinite(seconds):
+                    raise ValueError(f"left() {seconds!r}: a deadline that is not finite")
+                timeout = max(0.0, seconds)  # past the deadline: no wait
             if not blocking:
                 got = slot.lock.acquire(blocking=False)
             elif timeout is None:
