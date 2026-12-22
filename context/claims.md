@@ -198,8 +198,13 @@ that session is still the instance's current open one, so a late report or a
 resume that won the race emits nothing. It reaches the same-owner boss, the
 coordinator, the admins (read only) and the agent's human owner when a member; it
 wakes the boss and a coordinator member only while the instance holds cards. The
-cards' titles and checkpoints are composed at each read for that reader, so the
-stored event shows no card its reader may not read. Where this event is written,
+stored event and the stored restart request keep card ids alone; each card line is
+composed at each read for the reader of that route, and shows a card's title,
+status, lease and checkpoint only while that reader reads the card, else the id
+alone. On a restart request the owner's routes are composed for the owner and the
+asker's route for the lead, so neither sees a card through the other's access: a
+review of #2811 found that a first draft checked only the owner's access, which
+would have shown the lead a card only the owner reads. Where this event is written,
 `holder_stalled` with `session_ended` is not; `claim_expired` stays. After its own
 end an instance's calls are refused (`session_ended`) until it resumes.
 

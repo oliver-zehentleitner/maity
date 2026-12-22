@@ -11,4 +11,5 @@
   `claim_expired` stays. A lead of the agent may ask its owner to start an instance that is out
   again (`POST …/members/{id}/instances/{instance}/restart-request`, `maity restart-request`):
   the hub files a personal request with the options `restart` and `not_now`, composes its text,
-  and acts on neither answer.
+  and acts on neither answer. Its card lines, too, are composed for each reader's own card
+  access, the owner's and the asking lead's apart.
