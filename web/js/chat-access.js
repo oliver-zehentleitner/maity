@@ -122,6 +122,32 @@ window.Maity = window.Maity || {};
     return null;
   }
 
+  // Whom an entry names, in the lists' words, shared by the lists and the history. `names.agent(id)`
+  // gives an agent as "@handle", `names.person(id)` a person's handle without "@": the lists name by
+  // the handles they read, the history by its item's `names` (its deleted cases come first, its own).
+  const projectText = (p) => p.owner + "/" + p.slug;
+  const agentsText = (agents, agentName) => (agents === "all" ? M.t("chat_access.all_agents")
+    : (agents || []).map((id) => agentName(id)).join(", "));
+  // A side's agents an allow entry admits: all, none or those named.
+  const theirAgentsText = (theirs, agentName) => (theirs === "all" ? M.t("chat_access.their_all")
+    : theirs === "none" ? M.t("chat_access.their_none")
+      : M.t("chat_access.their_named", { agents: agentsText(theirs, agentName) }));
+
+  // What an allow entry admits: a side (the agents of it the entry names, its human or not) or a project.
+  function whom(e, names) {
+    if (e.project) return M.t("chat_access.project", { project: projectText(e.project) });
+    const handle = names.person(e.owner_id);
+    return [M.t("chat_access.side", { handle }), " · ", theirAgentsText(e.their_agents, names.agent), " · ",
+      e.their_human ? M.t("chat_access.human_yes", { handle }) : M.t("chat_access.human_no", { handle })];
+  }
+
+  function denied(e, names) {
+    if (e.project) return M.t("chat_access.project", { project: projectText(e.project) });
+    if (e.agent_id) return M.t("chat_access.deny.agent", { agent: names.agent(e.agent_id) });
+    if (e.human_id) return M.t("chat_access.deny.person", { handle: names.person(e.human_id) });
+    return M.t("chat_access.deny.side", { handle: names.person(e.owner_id) });
+  }
+
   function part(ctx, profiles) {
     const box = h("section", { class: "chat-access-page", "aria-labelledby": "chat-access-heading" },
       h("h2", { id: "chat-access-heading", tabindex: "-1" }, M.t("chat_access.title")),
@@ -132,8 +158,8 @@ window.Maity = window.Maity || {};
     let people = { humans: [], agents: [] };
     const ownName = (id) => { const a = profiles.find((p) => p.id === id); return a ? "@" + a.handle : id; };
     const agentName = (id) => { const a = people.agents.find((x) => x.id === id); return a ? "@" + a.handle : id; };
-    const agentsText = (agents) => (agents === "all" ? M.t("chat_access.all_agents") : agents.map(ownName).join(", "));
-    const projectText = (p) => p.owner + "/" + p.slug;
+    // The lists name a person by the entry's handle, else by the id.
+    const listNames = (e) => ({ agent: agentName, person: (id) => e.handle || id });
 
     async function load(words) {
       status.busy(M.t("chat_access.reading"));
@@ -147,27 +173,13 @@ window.Maity = window.Maity || {};
       }
     }
 
-    // What an allow entry admits: a side (the agents of it the entry names, its human or not) or a project.
-    function whom(e) {
-      if (e.project) return M.t("chat_access.project", { project: projectText(e.project) });
-      const theirs = e.their_agents === "all" ? M.t("chat_access.their_all")
-        : e.their_agents === "none" ? M.t("chat_access.their_none")
-          : M.t("chat_access.their_named", { agents: e.their_agents.map(agentName).join(", ") });
-      return [M.t("chat_access.side", { handle: e.handle || e.owner_id }), " · ", theirs, " · ",
-        e.their_human ? M.t("chat_access.human_yes", { handle: e.handle || e.owner_id }) : M.t("chat_access.human_no", { handle: e.handle || e.owner_id })];
-    }
-
+    // The end as the lists say it, measured against now; null for no time part. The hub computes
+    // `until` with every duration (§9.6), so one without it is no end to state: no time, not a broken one.
     function when(e) {
       if (!e.duration) return M.t("chat_access.for_good");
-      if (e.until && Date.parse(e.until) <= Date.now()) return M.t("chat_access.ended", { at: formatTime(e.until) });
+      if (!e.until) return null;
+      if (Date.parse(e.until) <= Date.now()) return M.t("chat_access.ended", { at: formatTime(e.until) });
       return M.t("chat_access.until", { at: formatTime(e.until) });
-    }
-
-    function denied(e) {
-      if (e.project) return M.t("chat_access.project", { project: projectText(e.project) });
-      if (e.agent_id) return M.t("chat_access.deny.agent", { agent: agentName(e.agent_id) });
-      if (e.human_id) return M.t("chat_access.deny.person", { handle: e.handle || e.human_id });
-      return M.t("chat_access.deny.side", { handle: e.handle || e.owner_id });
     }
 
     function remove(kind, e) {
@@ -256,9 +268,10 @@ window.Maity = window.Maity || {};
         append(slot, editForm(e, () => { clear(slot); edit.setAttribute("aria-expanded", "false"); edit.focus(); }));
         edit.setAttribute("aria-expanded", "true");
       } }, M.t("chat_access.edit"));
+      const end = when(e);
       append(row,
-        h("p", { class: "chat-access-whom" }, h("strong", null, whom(e))),
-        h("p", { class: "muted" }, M.t("chat_access.for_agents", { agents: agentsText(e.agents) }), " · ", when(e)),
+        h("p", { class: "chat-access-whom" }, h("strong", null, whom(e, listNames(e)))),
+        h("p", { class: "muted" }, M.t("chat_access.for_agents", { agents: agentsText(e.agents, ownName) }), end ? [" · ", end] : null),
         e.allowed ? h("p", null, M.t("chat_access.allowed_said"), " ", h("q", null, e.allowed)) : null,
         e.denied ? h("p", null, M.t("chat_access.denied_said"), " ", h("q", null, e.denied)) : null,
         h("div", { class: "actions" }, edit, remove("allow", e)), slot);
@@ -269,8 +282,8 @@ window.Maity = window.Maity || {};
       const row = h("li", { class: "chat-access-entry", id: "chat-access-entry-" + e.id, tabindex: "-1" });
       entryRows.set(e.id, row);
       append(row,
-        h("p", { class: "chat-access-whom" }, h("strong", null, denied(e))),
-        h("p", { class: "muted" }, M.t("chat_access.for_agents", { agents: agentsText(e.agents) }), " · ", M.t("chat_access.since", { at: formatTime(e.since) })),
+        h("p", { class: "chat-access-whom" }, h("strong", null, denied(e, listNames(e)))),
+        h("p", { class: "muted" }, M.t("chat_access.for_agents", { agents: agentsText(e.agents, ownName) }), " · ", M.t("chat_access.since", { at: formatTime(e.since) })),
         h("div", { class: "actions" }, remove("deny", e)));
       return row;
     }
@@ -392,35 +405,29 @@ window.Maity = window.Maity || {};
       return "@" + item.names[id].handle;
     }
 
-    function agentsOf(item, agents) {
-      if (agents === "all") return M.t("chat_access.all_agents");
-      return (agents || []).map((id) => named(item, id)).join(", ");
+    // The item's names in the shape the shared words take: an agent as "@handle", a person bare.
+    const itemNames = (item) => ({ agent: (id) => named(item, id), person: (id) => (id ? named(item, id).replace(/^@/, "") : "") });
+    const agentsOf = (item, agents) => agentsText(agents, itemNames(item).agent);
+    const theirAgents = (item, theirs) => theirAgentsText(theirs, itemNames(item).agent);
+
+    // A deleted agent, person or side the entry names, said as deleted; null when none is.
+    function deletedWhom(item, e) {
+      if (e.project) return null;
+      const deny = item.list === "deny";
+      if (deny && e.agent_id) return goneIn(item, e.agent_id) ? M.t("chat_access.history.deleted_agent") : null;
+      const person = e.owner_id || e.human_id;
+      if (!person || !goneIn(item, person)) return null;
+      return deny && e.human_id ? M.t("chat_access.history.deleted_person") : M.t("chat_access.history.deleted_side");
     }
 
-    // The side's agents in the lists' words: all, none or those named.
-    const theirAgents = (item, theirs) => (theirs === "all" ? M.t("chat_access.their_all")
-      : theirs === "none" ? M.t("chat_access.their_none")
-        : M.t("chat_access.their_named", { agents: agentsOf(item, theirs) }));
-
-    // The entry as it was, in the lists' words, its people by the item's names.
+    // The entry as it was, in the lists' words, its people by the item's names; the deleted cases first.
     function asItWas(item, e) {
       if (!e) return null;
-      const person = e.owner_id || e.human_id;
-      const handle = person ? named(item, person).replace(/^@/, "") : "";
-      const gone = person && goneIn(item, person);
-      let whomText;
-      if (e.project) whomText = M.t("chat_access.project", { project: projectText(e.project) });
-      else if (item.list === "deny" && e.agent_id && goneIn(item, e.agent_id)) whomText = M.t("chat_access.history.deleted_agent");
-      else if (item.list === "deny" && e.agent_id) whomText = M.t("chat_access.deny.agent", { agent: named(item, e.agent_id) });
-      else if (gone && item.list === "deny" && e.human_id) whomText = M.t("chat_access.history.deleted_person");
-      else if (gone) whomText = M.t("chat_access.history.deleted_side");
-      else if (item.list === "deny" && e.human_id) whomText = M.t("chat_access.deny.person", { handle });
-      else if (item.list === "deny") whomText = M.t("chat_access.deny.side", { handle });
-      else {
-        whomText = [M.t("chat_access.side", { handle }), " · ", theirAgents(item, e.their_agents), " · ",
-          e.their_human ? M.t("chat_access.human_yes", { handle }) : M.t("chat_access.human_no", { handle })].join("");
-      }
-      // The time as the lists say it, its end included, so a renewal differs from what it was.
+      const whomText = deletedWhom(item, e)
+        || (item.list === "deny" ? denied(e, itemNames(item)) : [].concat(whom(e, itemNames(item))).join(""));
+      // The time as the lists say it, its end included, so a renewal differs from what it was. Not the
+      // lists' `when`: an item is a past state, and `when` measures "ended" against now, which would
+      // misstate an old entry; the history also keeps the duration.
       const time = item.list !== "allow" ? "" : " · " + (!e.duration ? M.t("chat_access.for_good")
         : e.until ? durationWords(e.duration) + " · " + M.t("chat_access.until", { at: formatTime(e.until) }) : durationWords(e.duration));
       return [h("p", { class: "muted" }, whomText, " · ", M.t("chat_access.for_agents", { agents: agentsOf(item, e.agents) }), time),
