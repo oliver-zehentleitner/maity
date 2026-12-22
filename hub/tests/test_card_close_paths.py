@@ -282,7 +282,7 @@ def test_a_removed_release_ends_it_in_flight(
     # `task_views._task_views` imports `release_view` when it runs, so it gets this one.
     monkeypatch.setattr(releases, "release_view", lambda *_: None)
     monkeypatch.setattr(releases, "close", lambda *_: None)
-    monkeypatch.setattr(releases, "recheck", lambda *_: None)
+    monkeypatch.setattr(releases, "recheck", lambda *_, **__: None)
     project_id = factory.project(migrated)
     member = factory.membership(migrated, project_id, "member", human_id=factory.human(migrated))
     data = {"version": "1.0.0", "pull_requests_typed": [], "checklist": [], "next_item": 1}

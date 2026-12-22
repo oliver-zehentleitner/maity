@@ -941,12 +941,15 @@ window.Maity = window.Maity || {};
       const memberPath = ctx.base + "/members/" + encodeURIComponent(m.id);
       const self = m.id === ctx.me.id;
       // Without members:admin, one's own agent's row holds what its owner
-      // sets (§2.3, §6.18, §19.4): whom it reports to, its rulebook, its
-      // preferences switch.
+      // sets (§2.3, §6.18, §19.4): whom it reports to, its preferences
+      // switch, its rulebook, its credentials (as on its Agents card, for a
+      // live membership of one's own), its bridges and its rest, in the
+      // order the admin's row and the Agents card use (tsk-3y3p7k819gs9).
       if (!ctx.canAdmin) {
         return h("tr", { class: "member-manage", id: rowId, role: "row" }, h("td", { colspan: "99", role: "cell", class: "form-column" },
           P.ownerSets(m, memberPath), P.preferencesPart(m),
-          P.teamForm(m, memberPath), P.dormantPart(m, memberPath), P.bridgesPart(m, memberPath)));
+          P.teamForm(m, memberPath), ownAgent(m) && !m.removed_at ? P.credentialsPart(m) : null,
+          P.bridgesPart(m, memberPath), P.dormantPart(m, memberPath)));
       }
       const parts = [editForm(m, memberPath, self)];
       if (m.kind === "agent" && M.agentParts) {
