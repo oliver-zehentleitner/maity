@@ -2265,12 +2265,15 @@ as a human with the step-up, offers the profile to another human
 request with no project (proposal kind `agent_transfer`) and must say
 `go`, and the offer expires after 14 days. At the `go`, in one
 transaction, the agent starts clean under its new owner: every
-credential revoked and every placement closed (`owner_changed`), its
-claims released, the personal requests filed to the old owner for it
+credential revoked, every placement closed (`owner_changed`) and every
+open join naming it revoked, its claims released, the personal requests filed to the old owner for it
 withdrawn, cross-owner consents, edges and bridges ended, the owner and
 the handle's scope written, and in each project the existing pass for
-agents of owners who are no member decides whether it stays at work,
-with a notice to that project's owners. The reaction code the hub once
+agents of owners who are no member decides whether it stays at work
+(where the new owner is a blocked outsider it is removed, as the block
+removes such agents), with a notice to that project's owners. Which
+earlier messages of the agent's direct conversation the new owner reads
+is open, waiting on a decision. The reaction code the hub once
 had for an owner change (`restricted.owner_changed`,
 `cross_chats.owner_changed`) comes back with the move. Nothing of it is
 built: the contract text carries "contracted, not built yet" with the

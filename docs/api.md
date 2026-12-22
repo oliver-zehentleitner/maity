@@ -10750,6 +10750,9 @@ in decides again whether it keeps it.
   - `account_ended`: either human's account is deleted (§2.9) or
     suspended (§16.8), and the hub withdraws it; the value does not say
     whose account or which of the two;
+  - `renamed`: the giver renames the profile (§6.24) while the offer is
+    open, and the hub withdraws it in the rename's transaction, since the
+    offer names the handle it was filed with;
   - `stale`: a `go` finds it stale (below), and the hub withdraws it.
 
   Every end writes the giver one account record `agent_transferred`
@@ -10763,13 +10766,16 @@ in decides again whether it keeps it.
   other it is `forbidden` (`details.reason: not_in_good_standing`),
   checked before the transfer is looked at, and the request stays open;
   a `no` needs neither. In one transaction with the move the hub checks
-  again that the profile is not deleted and still the giver's, and that
-  neither human's account is deleted or suspended — otherwise `409
-  invalid_transition` with `details.reason: "transfer_stale"`, the
-  request is withdrawn and nothing changes; that the receiver holds fewer
-  than `max_agents_per_human` profiles (§16.5) — otherwise `agent_limit`
-  (409, `details.limit`, `details.count`); and that no live profile or
-  alias of the receiver holds the handle (§6.24) — otherwise `invalid`
+  again that the profile is not deleted, still the giver's and still
+  under the handle the offer was filed with, and that neither human's
+  account is deleted or suspended — otherwise `409 invalid_transition`
+  with `details.reason: "transfer_stale"`, the request is withdrawn and
+  nothing changes; that the receiver holds fewer than
+  `max_agents_per_human` profiles (§16.5) — otherwise `agent_limit`
+  (409, `details.limit`, `details.count`); and that the handle is free in
+  the receiver's scope by the rule of §6.24 — no live profile or alias of
+  the receiver holds it, and no active placement will create a profile
+  of the receiver with it — otherwise `invalid`
   (`details.fields.handle: "taken"`). These last two leave the request
   open, so the receiver can make room or rename their own agent and
   answer again. A second answer is `request_not_open`.
@@ -10782,6 +10788,11 @@ in decides again whether it keeps it.
     are revoked, since it runs on the old owner's runner; the new owner
     places the agent again. An open outage (§15.7) or flapping notice
     (§15.14) ends with its placement;
+  - every open join that names the profile, in every project, is revoked
+    (`join_revoked`, §3.1), whoever created it and in whichever form
+    (`new_instance`, `replaces`, `attach`), so no credential is minted
+    for the profile from a join made before the move; the new owner
+    creates new joins;
   - every claim the agent holds is released as an isolation releases it
     (§6.2, "Isolation"; §6.5), a `blocked` card going back to its status
     before the block;
@@ -10799,8 +10810,9 @@ in decides again whether it keeps it.
     `reports_to` pair, a change of another owner's agent, a bridge's
     consent; §6.2, §2.3), every `reports_to` of or to the agent that
     crosses owners after the move is cleared as a removal clears it,
-    every bridge serving the agent ends with the reason `owner_changed`
-    (§2.3, "The bridge"), and a waiting claim request of the agent as an
+    every bridge connection the agent is either side of — one that serves
+    it and one it serves as the bridge — ends with the reason
+    `owner_changed` (§2.3, "The bridge"), and a waiting claim request of the agent as an
     outsider's agent (§6.5) is declined with the reason `owner_changed`.
     Requests the agent asked in a project, and those addressed to it,
     stay: they are the project's, and its memberships stay;
@@ -10823,7 +10835,10 @@ in decides again whether it keeps it.
     member"): under `policy.agent_owners: members` the agent is isolated
     where the new owner is no member, under `anyone` where its role is
     beyond `policy.outside_roles`; where the new owner is a member it
-    stays at work. The hub also files each human with trust `owner` in
+    stays at work. Where the project's admins have blocked the new owner
+    as an outsider (§3.1, "The outsiders of a project"), the agent's
+    membership there is removed, as the block removes a blocked
+    outsider's agents, not isolated. The hub also files each human with trust `owner` in
     that project a notice of class `info` (reply `seen`) that names the
     agent's old and new global name and whether it was isolated, so that
     they confirm the new owner, isolate the agent or remove it;
@@ -10834,12 +10849,23 @@ in decides again whether it keeps it.
     `cause: owner_changed`, §6.4);
   - the profile leaves every cross-project group chat of the old owner
     with `reason: owner_changed` and joins none of the new owner's
-    (§9.5). In project group chats and direct conversations the agent's
-    side has changed, so the chat gate (§9.6) is settled again for both
-    owners, and a chat its new side is not admitted to waits as §9.6
-    says. Past messages stay where they are; the old owner reads only
-    what their own membership reads, and nothing more is kept for them,
-    the agent's direct conversations included;
+    (§9.5);
+  - project group chats (§9.2): the agent's side has changed, so in
+    every open group chat the agent is a participant of, every
+    participant is judged again by the gate of §9.6 as after a change of
+    an allow list, the agent and the other owners' agents alike; one its
+    side is no longer admitted for waits as §9.6 says. The agent is also
+    taken out of every entry of the chat access lists (§9.6) that names
+    it, and a deny of it goes, as when the profile is deleted; the
+    owners' firewall history (§9.6) records it with the cause the hub's
+    own changes carry (`by: null`). Past messages stay where they are;
+  - direct conversations (§9.1) are not under the gate of §9.6: each is
+    the agent's conversation with its owner. The old owner reads only
+    what their own membership reads, and nothing more is kept for them.
+    Open point, waiting on a decision: which of the earlier messages of
+    the agent's direct conversation the new owner reads (today the hub
+    finds a direct conversation's human party by the profile's current
+    owner);
   - the soul and its versions (§19.1) move with the profile: they are the
     agent's. The old owner's export (§2.9) no longer includes them, so
     the dashboard asks the giver to export first. Project memory stays
@@ -10852,22 +10878,38 @@ in decides again whether it keeps it.
   move writes them: `project_updated` where the agent came off a
   `nobody_except` list, and `restricted_changed` as above, both with the
   hub as actor; `credential_revoked` with `reason: owner_changed`;
-  `placement_updated` for each closed placement; `task_updated` for each
-  released claim; `request_withdrawn` with the reason `owner_changed`;
+  `placement_updated` for each closed placement; `join_revoked` for each
+  revoked join; `task_updated` for each released claim;
+  `request_withdrawn` with the reason `owner_changed`;
   `member_updated` with the member view and `changed: ["owner",
-  "name"]`, besides the `member_updated` an isolation or a cleared
-  `reports_to` writes on its own path; and a ticker item of type `rename`
+  "name"]`, besides the events an isolation, a removal for a blocked
+  outsider, a cleared `reports_to` or a re-judged group chat writes on
+  its own path; and a ticker item of type `rename`
   (§17.1), `<old owner>/<handle> is now <new owner>/<handle>`, written as
   for a handle rename (§6.24). The actor of `member_updated` and of the
   ticker item is the receiver's member where they are one, else `null`.
   The move also writes the giver the account record `agent_transferred`
   with `outcome: moved` (above, "How an offer ends"; §18.1).
-- **Locks.** The `go` holds the giver's account lock beside the
-  receiver's (§2.9), locks the profile row, then the organisations and
-  the projects of every membership of the agent, each in the order of
-  their ids, before its first write, so that a concurrent deletion of
-  the giver's account either waits for it or wins and withdraws the
-  transfer. A placement that reads the profile's owner before it locks
+- **Locks.** The `go` is the receiver's call, so the receiver's
+  account lock is taken shared first, as before every human
+  transaction's first lock (§2.9); the giver's is taken shared next.
+  Both are shared, which never waits on another shared holder; only an
+  account's deletion or suspension takes one exclusively, and only its
+  own, so this order cannot wait in a cycle with another `go`. Then,
+  before its first write, the `go` locks the profile row, as the
+  profile's deletion and a join's exchange take it first (above,
+  "Deleting a profile"), and then, each set in the order of its ids,
+  the organisations and the projects of everything the move writes in:
+  every membership of the agent, every active placement of the profile
+  (those that admit it to a project where it has no membership yet
+  included), every open join that names it, and every request the move
+  withdraws that belongs to a project. A concurrent deletion of the
+  giver's account either waits for the `go` or wins and withdraws the
+  transfer. The one path that takes this profile row after a project's
+  lock today, a soul proposal's `go` (§19.1, which locks its project
+  and then writes the soul under the profile row), takes the profile row
+  before its project's lock from the move on, so the two cannot wait on
+  each other. A placement that reads the profile's owner before it locks
   the row reads it again after the lock.
 - **The dashboard.** "Give this agent to…" on the agent's page, with the
   step-up, a preview of what the move ends (credentials, placements,
@@ -16243,7 +16285,9 @@ the record, and frees both for a new profile of the same owner at once
 never free theirs.
 
 **A profile handed to another owner** (§6.3, "Handing an agent to
-another owner"; contracted, not built yet, tsk-mzeertnfjd2j). Its handle
+another owner"; contracted, not built yet, tsk-mzeertnfjd2j). A rename
+of the profile while an offer to another owner is open withdraws that
+offer (`outcome: renamed`). Its handle
 moves into the new owner's scope, where the `go` checks it is free. The
 old handle and every alias stay reserved in the old owner's scope, held
 by the profile's id and resolving to nothing there, as a deleted
@@ -34653,7 +34697,7 @@ conversation (§9.1), never with its body; and `agents_not_listening` `{instance
 to, outcome}`, written once for the owner who offered an agent profile
 to another human whenever that offer ends, `outcome` one of `moved`,
 `declined`, `withdrawn`, `replaced`, `expired`, `profile_deleted`,
-`account_ended` and `stale` as §6.3 ("Handing an agent to another
+`account_ended`, `renamed` and `stale` as §6.3 ("Handing an agent to another
 owner", "How an offer ends") defines them, and not written when the
 giver's own account was deleted (contracted, not built yet,
 tsk-mzeertnfjd2j); and the alerts of "Security events of a
