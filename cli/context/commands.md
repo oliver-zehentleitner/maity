@@ -2533,7 +2533,7 @@ and names, never a value of unknown shape) stays one rule.
 **Type:** decision
 **Status:** active
 **Evidence:** confirmed
-**Source:** card tsk-7xmh5117ntb5, which records the owner's decision of 2026-12-22 (req-9hgs8k7esd55, option A) and the field reports behind it; docs/api.md §8.3 (one open long-poll per session); the build of that card for the marker's details
+**Source:** card tsk-7xmh5117ntb5, which records the owner's decision of 2026-12-22 (req-9hgs8k7esd55, option A) and the field reports behind it; docs/api.md §8.3 (one open long-poll per session); the build of that card for the marker's details; for the marker never being removed, a finding of the review of the card's pull request and the lead's decision on it, 2026-12-22
 **Revisit when:** tsk-npgk1z1pcghj (one wait across all of an agent's memberships) is built, or a wrong warning is reported (a PID given to another process), or a missed one on a system that names no start time of a process
 **See:** commands.md#wait-retries-a-dropped-connection-silently-for-a-minute-counted-across-waits-then-names-the-outage-in-utc — 403fe74d-33d8-41d4-aea5-83578db941e1 — as of 2026-12-22
 
@@ -2551,26 +2551,40 @@ wait still runs until the hub ends it.
 
 The owner's decision is: a warning and no lock, detection local to the
 machine, a stale PID warns nothing. The rest below was chosen in the
-build of the card.
+build of the card, except that the marker is never removed: that is the
+lead's decision on a finding of the review.
 
-A running wait keeps `wait.json` beside its credential, in the state
+A wait writes `wait.json` beside its credential when it starts, in the state
 directory whichever of its places that is (a clone's Git directory, a
 directory joined outside a clone, `MAITY_STATE_DIR`, a placement's
 clone), written as `state.json` is (0600, a temporary file renamed into
 place). It holds the PID, the process's start as the system names it,
 the wall-clock second by which the wait must have ended (its timeout
-plus a minute), the credential's fingerprint and a random word of that
-one wait. The next wait takes the marker for a running wait only when
+plus a minute) and the credential's fingerprint. The next wait takes the
+marker for a running wait only when
 the fingerprint is its own credential's, the PID is not its own, the
 process runs, and it is that process: the same start where the system
 names one (Linux: field 22 of `/proc/<pid>/stat`; Windows: the
 process's creation time, since `os.kill(pid, 0)` ends a process there),
 else (macOS, no `/proc`) only until the recorded end, which bounds how
-long a PID given to another process can be taken for the wait. A wait
-that starts overwrites the marker; a wait that ends removes it only
-while it still holds its own word, so a wait ended by a takeover leaves
-the marker of the wait that took over. A killed wait leaves a stale
-marker, which the checks above read as such.
+long a PID given to another process can be taken for the wait.
+
+A wait that starts overwrites the marker, and that is the only thing a
+wait ever does to it: no wait removes or rewrites the marker when it
+ends, whichever way it ends. The marker of a wait that has ended, or
+was killed, stays until the next wait overwrites it, and the checks
+above read it as stale because its process is gone. One file per state
+directory, so nothing accumulates.
+
+The limit of that: where the system names no start time (macOS, no
+`/proc`), a dead wait's marker is told from a running one by the PID
+alone until its recorded end. A PID given to another process of the
+same user before that end is taken for the wait and warned about
+wrongly, after a normal end as well as after a kill. The recorded end
+is set when the wait starts (its whole timeout plus a minute), so a
+wait that ended early leaves that window open for the rest of its
+timeout; closing it at the end would be the write at the end that is
+not made. On Linux and Windows the start time rules a reused PID out.
 
 When it cannot be told, nothing is printed: an unreadable or malformed
 marker, a link in its place, a process of another user, a system call
@@ -2602,6 +2616,18 @@ replace a hung one.
   on every system and free of PID reuse, but it is a lock on the path of
   `wait`, which the card excludes, and its failure modes differ per
   system (`flock` over network file systems, `msvcrt.locking`).
+- Removing the marker at the wait's end while it is still one's own
+  (told by a random word of that wait in the marker): built first, and
+  found in review. Looking at the marker and removing it are two steps,
+  and a wait that starts between them has its fresh marker removed by
+  the ending one; every wait after that starts without a warning while
+  that successor runs. It happens at a normal end too, so it is not the
+  accepted case of two waits starting in the same instant. Any write at
+  the end (shortening the recorded end, say) is the same two steps.
+- A lock around replacing and removing the marker, which would close
+  that gap: a lock on the path of `wait`, ruled out by the card as the
+  first alternative above is. Decided by the lead on the review's
+  finding: leave the marker and let a dead process read as stale.
 - The PID alone: a PID is given to another process after a while, and a
   wait killed by its harness is the common case, so the line would name
   processes that are no wait.
@@ -2611,4 +2637,6 @@ replace a hung one.
   line names).
 - Reading the start time on macOS through `ps` or `libproc`: a child
   process at every start of a wait, or a hand-declared C structure that
-  no test here can run; the recorded end bounds the error instead.
+  no test here can run; the recorded end bounds the error instead. With
+  the marker left in place this is the only way to close the limit
+  named above without a write at the end; it was not taken up again.

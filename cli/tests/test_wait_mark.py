@@ -1,8 +1,10 @@
 """A second `maity wait` on the same credential warns before it starts, and starts anyway
 (tsk-7xmh5117ntb5): the hub lets one long-poll per credential run, so the second ends the first
-with exit 6. The running wait leaves `wait.json` beside its credential (`maity.waitmark`); a
-warning only, no lock. "Another process" here is a child the test starts and ends itself, or
-one that has already ended; no real `maity wait` and no hub but the fake one."""
+with exit 6. A wait writes `wait.json` beside its credential when it starts (`maity.waitmark`)
+and never touches it again: a wait that ended is told by its process being gone, and a wait
+that removed "its own" marker at its end could remove the marker of one that started in
+between. A warning only, no lock. "Another process" here is a child the test starts and ends
+itself, or one that has already ended; no real `maity wait` and no hub but the fake one."""
 
 from __future__ import annotations
 
@@ -13,7 +15,7 @@ import subprocess
 import sys
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -86,7 +88,6 @@ def _mark(joined: Path, pid: int, **changed: Any) -> dict[str, Any]:
         "start": waitmark.process(pid)[1],
         "until": int(time.time()) + 600,
         "credential": state.credential_fingerprint(joined),
-        "token": "another-wait",
         **changed,
     }
     state.save_state(joined, data, waitmark.WAIT_FILE)
@@ -95,6 +96,63 @@ def _mark(joined: Path, pid: int, **changed: Any) -> dict[str, Any]:
 
 def _read(joined: Path) -> dict[str, Any]:
     return state.load_state(joined, waitmark.WAIT_FILE)
+
+
+def _bytes(joined: Path) -> bytes:
+    return (joined / waitmark.WAIT_FILE).read_bytes()
+
+
+ENDS = ["events", "timeout", "error", "taken-over", "interrupted"]
+EXIT = {
+    "events": session_module.EXIT_OK,
+    "timeout": session_module.EXIT_TIMEOUT,
+    "error": session_module.EXIT_ERROR,
+    "taken-over": session_module.EXIT_SUPERSEDED,
+    "interrupted": session_module.EXIT_INTERRUPTED,
+}
+
+
+def _end_as(fake: fakehub.FakeHub, clock: Clock, end: str, asked: Callable[[], None]) -> int:
+    """Make a `wait --timeout 4` end as `end` names, `asked` called at each of its polls (so
+    after it has written its marker); the exit code that end has."""
+
+    def events(seen: fakehub.Seen) -> tuple[int, Any]:
+        asked()
+        if end == "events":
+            return 200, {"items": [EVENT], "cursor": 5}
+        if end == "error":
+            return 403, {"error": {"code": "denied", "message": "denied"}}
+        return 200, {"items": [], "cursor": 0, "superseded": end == "taken-over"}
+
+    fake.routes[("GET", EVENTS)] = events
+    if end == "interrupted":
+
+        def interrupt(seconds: float) -> None:
+            raise KeyboardInterrupt
+
+        clock.sleep = interrupt  # type: ignore[method-assign]
+    return EXIT[end]
+
+
+class Successor:
+    """A wait of the same credential that starts after the one under test, as another process
+    (the child): its marker, published once at the moment a test chooses."""
+
+    def __init__(self, joined: Path, pid: int) -> None:
+        self.joined = joined
+        self.pid = pid
+        self.publishing = False
+        self.published: bytes | None = None
+
+    def publish(self) -> None:
+        if self.published is not None or self.publishing:
+            return
+        self.publishing = True
+        try:
+            _mark(self.joined, self.pid)
+        finally:
+            self.publishing = False
+        self.published = _bytes(self.joined)
 
 
 def test_the_warning_names_the_pid_and_what_starting_does() -> None:
@@ -121,8 +179,17 @@ def test_a_running_wait_is_warned_about_and_this_one_starts_anyway(
     assert [e["seq"] for e in json.loads(out)] == [5]  # and it started all the same
     # While it polls the marker names this wait, no longer the one it warned about.
     assert len(during) == 1 and during[0]["pid"] == os.getpid()
-    assert during[0]["token"] != "another-wait"
-    assert not (joined / waitmark.WAIT_FILE).exists()
+    assert _read(joined) == during[0]  # and it stays as written when the wait has ended
+
+
+def test_a_marker_with_a_key_this_build_does_not_write_is_read_as_any_other(
+    joined: Path, fake: fakehub.FakeHub, capsys: pytest.CaptureFixture[str], child: Child
+) -> None:
+    """The first build of the marker wrote a `token` beside the rest; a key more changes nothing."""
+    _mark(joined, child.pid, token="a-word-of-that-wait")
+    fake.events = [EVENT]
+    assert cli.main(["wait", "--timeout", "5"]) == session_module.EXIT_OK
+    assert capsys.readouterr().err.splitlines()[0] == _warning(child.pid)
 
 
 def test_stdout_is_the_same_bytes_with_and_without_a_marker(
@@ -170,9 +237,8 @@ def test_the_first_wait_runs_on_until_the_hub_takes_it_over_and_leaves_the_secon
     thread = threading.Thread(target=first, daemon=True)
     thread.start()
     assert first_polling.wait(20)
-    own = _read(joined)
-    assert own["pid"] == os.getpid()
-    _mark(joined, child.pid, token=own["token"])  # the first wait, as another process
+    assert _read(joined)["pid"] == os.getpid()
+    _mark(joined, child.pid)  # the first wait, as another process
     assert not first_ended.is_set()  # it runs on: nothing but the hub ends it
     assert cli.main(["wait", "--timeout", "30"]) == session_module.EXIT_OK
     thread.join(20)
@@ -183,72 +249,196 @@ def test_the_first_wait_runs_on_until_the_hub_takes_it_over_and_leaves_the_secon
     assert [e["seq"] for e in json.loads(out)] == [5]
     # The first wait ended with exit 6 and left the marker alone: it named the second by then.
     assert len(seen_by_second) == 1 and seen_by_second[0]["pid"] == os.getpid()
-    assert seen_by_second[0]["token"] != own["token"]
-    assert not (joined / waitmark.WAIT_FILE).exists()  # the second removed its own at its end
+    assert _read(joined) == seen_by_second[0]  # and the second left its own as it wrote it
 
 
 def test_a_wait_taken_over_does_not_remove_the_marker_of_the_wait_that_took_over(
     joined: Path, fake: fakehub.FakeHub, capsys: pytest.CaptureFixture[str], child: Child
 ) -> None:
+    published: list[bytes] = []
+
     def events(seen: fakehub.Seen) -> tuple[int, Any]:
         _mark(joined, child.pid)  # a second wait starts while this one polls
+        published.append(_bytes(joined))
         return 200, {"items": [], "cursor": 0, "superseded": True}
 
     fake.routes[("GET", EVENTS)] = events
     assert cli.main(["wait", "--timeout", "5"]) == session_module.EXIT_SUPERSEDED
     assert "already running" not in capsys.readouterr().err
-    assert _read(joined)["pid"] == child.pid and _read(joined)["token"] == "another-wait"
+    assert _read(joined)["pid"] == child.pid and [_bytes(joined)] == published
 
 
-@pytest.mark.parametrize("end", ["events", "timeout", "error", "taken-over", "interrupted"])
-def test_without_a_marker_nothing_is_warned_and_the_wait_leaves_one_only_while_it_runs(
+@pytest.mark.parametrize("end", ENDS)
+def test_a_wait_that_ends_leaves_the_marker_of_a_wait_that_started_as_it_looked_at_its_own(
+    joined: Path,
+    fake: fakehub.FakeHub,
+    clock: Clock,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    child: Child,
+    end: str,
+) -> None:
+    """The ordering a check followed by a removal loses in: the next wait publishes its marker
+    after the ending wait has read the marker (and found its own) and before it removes or
+    rewrites the file. Whatever the ending wait does to the marker once it polls is given that
+    ordering here: a read is followed by the publication, a removal or a replacement preceded
+    by it. A wait that does nothing to the marker leaves no such moment, and the next one
+    publishes as it returns. Either way the next wait's marker is there afterwards, byte for
+    byte."""
+    successor = Successor(joined, child.pid)
+    path = joined / waitmark.WAIT_FILE
+    polling: list[bool] = []
+    real_load, real_unlink, real_replace = state.load_state, Path.unlink, os.replace
+
+    def read(state_dir: Path, name: str = state.STATE_FILE) -> dict[str, Any]:
+        data = real_load(state_dir, name)
+        if polling and name == waitmark.WAIT_FILE:
+            successor.publish()  # right after the ending wait's look at the marker
+        return data
+
+    def unlink(self: Path, missing_ok: bool = False) -> None:
+        if polling and self == path:
+            successor.publish()  # right before the ending wait's removal
+        real_unlink(self, missing_ok=missing_ok)
+
+    def replace(src: Any, dst: Any, **kwargs: Any) -> None:
+        if polling and Path(os.fsdecode(dst)) == path:
+            successor.publish()  # right before the ending wait's rewrite
+        real_replace(src, dst, **kwargs)
+
+    monkeypatch.setattr(state, "load_state", read)
+    monkeypatch.setattr(Path, "unlink", unlink)
+    monkeypatch.setattr(os, "replace", replace)
+    expected = _end_as(fake, clock, end, lambda: polling.append(True))
+    assert cli.main(["wait", "--timeout", "4"]) == expected
+    assert polling, "the hub was not asked"
+    polling.clear()
+    successor.publish()  # the wait made no move on the marker: the next one starts as it ends
+    assert successor.published is not None
+    assert path.exists(), "the ending wait removed the marker of the wait that started after it"
+    assert _bytes(joined) == successor.published
+    assert "already running" not in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("end", ENDS)
+def test_after_its_last_poll_a_wait_does_nothing_to_the_marker(
+    joined: Path,
+    fake: fakehub.FakeHub,
+    clock: Clock,
+    monkeypatch: pytest.MonkeyPatch,
+    child: Child,
+    end: str,
+) -> None:
+    """The latest moment another wait can start before this one returns is when its loop has
+    ended, whichever way. The marker published then is the same file afterwards (its bytes, its
+    inode, its time of writing), and the ending wait neither read, wrote nor removed it."""
+    successor = Successor(joined, child.pid)
+    path = joined / waitmark.WAIT_FILE
+    ended: list[os.stat_result] = []
+    touched: list[str] = []
+    real_poll = wait_module._poll
+    real_load, real_save = state.load_state, state.save_state
+    real_unlink, real_replace = Path.unlink, os.replace
+
+    def poll(*args: Any, **kwargs: Any) -> int:
+        try:
+            return real_poll(*args, **kwargs)
+        finally:
+            successor.publish()
+            ended.append(path.stat())
+
+    def read(state_dir: Path, name: str = state.STATE_FILE) -> dict[str, Any]:
+        if ended and name == waitmark.WAIT_FILE:
+            touched.append("read")
+        return real_load(state_dir, name)
+
+    def save(state_dir: Path, data: dict[str, Any], name: str = state.STATE_FILE) -> Path:
+        if ended and name == waitmark.WAIT_FILE:
+            touched.append("written")
+        return real_save(state_dir, data, name)
+
+    def unlink(self: Path, missing_ok: bool = False) -> None:
+        if ended and self == path:
+            touched.append("removed")
+        real_unlink(self, missing_ok=missing_ok)
+
+    def replace(src: Any, dst: Any, **kwargs: Any) -> None:
+        if ended and Path(os.fsdecode(dst)) == path:
+            touched.append("replaced")
+        real_replace(src, dst, **kwargs)
+
+    monkeypatch.setattr(wait_module, "_poll", poll)
+    monkeypatch.setattr(state, "load_state", read)
+    monkeypatch.setattr(state, "save_state", save)
+    monkeypatch.setattr(Path, "unlink", unlink)
+    monkeypatch.setattr(os, "replace", replace)
+    expected = _end_as(fake, clock, end, lambda: None)
+    assert cli.main(["wait", "--timeout", "4"]) == expected
+    assert len(ended) == 1 and successor.published is not None
+    assert touched == [], f"the ending wait's moves on the marker after its last poll: {touched}"
+    after = path.stat()
+    assert (after.st_ino, after.st_mtime_ns, after.st_size) == (
+        ended[0].st_ino,
+        ended[0].st_mtime_ns,
+        ended[0].st_size,
+    )
+    assert _bytes(joined) == successor.published
+
+
+@pytest.mark.parametrize("end", ENDS)
+def test_without_a_marker_nothing_is_warned_and_the_wait_leaves_its_own_as_it_wrote_it(
     joined: Path,
     fake: fakehub.FakeHub,
     clock: Clock,
     capsys: pytest.CaptureFixture[str],
     end: str,
 ) -> None:
-    during: list[tuple[dict[str, Any], int, list[str]]] = []
+    during: list[tuple[dict[str, Any], int, list[str], bytes]] = []
 
-    def events(seen: fakehub.Seen) -> tuple[int, Any]:
+    def asked() -> None:
         path = joined / waitmark.WAIT_FILE
         if not during:
             names = sorted(p.name for p in joined.iterdir())
             mode = stat.S_IMODE(path.stat().st_mode) if path.is_file() else 0
-            during.append((_read(joined), mode, names))
-        if end == "events":
-            return 200, {"items": [EVENT], "cursor": 5}
-        if end == "error":
-            return 403, {"error": {"code": "denied", "message": "denied"}}
-        return 200, {"items": [], "cursor": 0, "superseded": end == "taken-over"}
+            during.append((_read(joined), mode, names, _bytes(joined)))
 
-    fake.routes[("GET", EVENTS)] = events
-    if end == "interrupted":
-
-        def interrupt(seconds: float) -> None:
-            raise KeyboardInterrupt
-
-        clock.sleep = interrupt  # type: ignore[method-assign]
-    expected = {
-        "events": session_module.EXIT_OK,
-        "timeout": session_module.EXIT_TIMEOUT,
-        "error": session_module.EXIT_ERROR,
-        "taken-over": session_module.EXIT_SUPERSEDED,
-        "interrupted": session_module.EXIT_INTERRUPTED,
-    }[end]
+    expected = _end_as(fake, clock, end, asked)
     assert cli.main(["wait", "--timeout", "4"]) == expected
     assert "already running" not in capsys.readouterr().err
     assert during, "the hub was not asked"
-    marker, mode, names = during[0]
+    marker, mode, names, written = during[0]
     assert marker.get("pid") == os.getpid()  # there while the wait polls
     assert marker["start"] == waitmark.process(os.getpid())[1]
     assert marker["credential"] == state.credential_fingerprint(joined)
     assert isinstance(marker["until"], int) and marker["until"] >= int(time.time()) + 4
-    assert sorted(marker) == ["credential", "pid", "start", "token", "until"]
+    assert sorted(marker) == ["credential", "pid", "start", "until"]
     if sys.platform != "win32":
         assert mode == 0o600  # as state.json
     assert not [n for n in names if n.endswith(".tmp")]  # written whole, nothing left beside it
-    assert not (joined / waitmark.WAIT_FILE).exists()  # removed at its end, whichever end
+    assert _bytes(joined) == written  # never removed or rewritten, whichever end
+
+
+@pytest.mark.parametrize("end", ["events", "timeout"])
+def test_the_marker_a_wait_left_at_its_end_warns_the_next_wait_of_nothing(
+    joined: Path,
+    fake: fakehub.FakeHub,
+    clock: Clock,
+    capsys: pytest.CaptureFixture[str],
+    end: str,
+) -> None:
+    """A wait that ended leaves its marker, and its process is gone: stale to the next one."""
+    expected = _end_as(fake, clock, end, lambda: None)
+    assert cli.main(["wait", "--timeout", "4"]) == expected
+    left = _read(joined)
+    assert left["pid"] == os.getpid()
+    assert "already running" not in capsys.readouterr().err
+    # The next wait of this very process: the marker names it, not another one.
+    assert cli.main(["wait", "--timeout", "4"]) == expected
+    assert "already running" not in capsys.readouterr().err
+    # As in use, the next wait is another process and the one that left the marker is gone.
+    _mark(joined, _ended(), start=left["start"], until=left["until"])
+    assert cli.main(["wait", "--timeout", "4"]) == expected
+    assert "already running" not in capsys.readouterr().err
 
 
 def test_a_wait_refused_for_its_arguments_neither_warns_nor_takes_the_marker(

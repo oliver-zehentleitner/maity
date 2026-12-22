@@ -215,17 +215,20 @@ stderr, and starts anyway:
 `maity: a wait is already running for this credential, PID 4711: the hub lets only one wait per credential run, so starting this one ends that one with exit 6`.
 It is a warning, not a lock: nothing is refused or delayed, stdout and
 the exit codes are as before, and the wait it names ends with exit 6 as
-it always did. A running wait leaves `wait.json` beside the state (its
-PID, its process's start time, the time by which it must have ended and
-the credential's fingerprint; mode 0600) and removes it when it ends,
-unless a later wait has taken the marker over. A marker whose process is
+it always did. A wait writes `wait.json` beside the state when it starts
+(its PID, its process's start time, the time by which it must have ended
+and the credential's fingerprint; mode 0600), over the marker of the
+wait before it, and never removes it: the file of a wait that has ended
+stays until the next wait overwrites it. A marker whose process is
 gone, is another process by its start time, or belongs to another
 credential warns nothing, and neither does one that cannot be read; a
 state directory that cannot be written gets no marker, and the wait runs
 as before. Where the system names no start time of a process (macOS), a
 running PID counts only until the time the marker's wait must have ended
-by. Two waits started in the same instant, or on different machines or
-in different containers, are not seen.
+by, so there the warning can be wrong: a PID given to another process
+before that time is taken for a wait that has already ended. Two waits
+started in the same instant, or on different machines or in different
+containers, are not seen.
 
 `--related` keeps a message or request, a project state, policy or rules
 change, an event that mentions you or is about you (its `subject` or

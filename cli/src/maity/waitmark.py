@@ -1,16 +1,23 @@
 """The marker of a running `wait`, so a second one can warn before it starts (tsk-7xmh5117ntb5).
 
 The hub lets one long-poll per credential run: a second `maity wait` ends the first with exit 6
-(docs/api.md §8.3). A wait therefore leaves `wait.json` beside its credential while it runs, and
-the next one reads it first. A warning only (cli/context/commands.md): nothing here is a lock,
-nothing waits, and a second wait starts as before and becomes the marker's owner.
+(docs/api.md §8.3). A wait therefore writes `wait.json` beside its credential when it starts,
+and the next one reads it first. A warning only (cli/context/commands.md): nothing here is a
+lock, nothing waits, and a second wait starts as before and writes its own marker over it.
 
     <state directory>/wait.json      mode 0600, written as `state.json` is
         pid          the waiting process
         start        when that process started, as the system names it; null where it cannot
         until        the wall-clock second by which that wait has ended, its timeout included
         credential   the fingerprint of the credential it waits with (as `state.json` keeps it)
-        token        a random word of that one wait, by which it knows the marker as its own
+
+The marker is written once per wait and never removed, by any end of a wait: a wait that ended
+is told by its process being gone. Removing "one's own" marker takes a look at it and then the
+removal, and a wait that starts between the two would lose the marker it has just written; a
+lock around both is what this is not. So the file of a wait that ended stays until the next
+wait overwrites it, and `running` reads it as stale. Where the system names no start of a
+process (macOS), that reading rests on the PID alone until `until`: a PID given to another
+process before then is taken for the wait, after a normal end as after a kill.
 
 Best effort throughout: a marker that cannot be read or written (a read-only directory, a
 malformed file, a link) costs the wait nothing and says nothing. When this cannot tell whether
@@ -22,7 +29,6 @@ from __future__ import annotations
 
 import contextlib
 import os
-import secrets
 import sys
 import time
 from pathlib import Path
@@ -113,27 +119,29 @@ else:
 
 class Mark:
     """One wait's side of the marker in `state_dir`: `running` before it starts, `claim` when
-    it starts, `release` when it ends. `credential` is the fingerprint of the credential the
-    wait reads (`Session.fingerprint`); without one no marker is read or written. No method
-    raises for anything the marker or the system does; only an interruption passes through."""
+    it starts, and nothing when it ends (the module's text says why). `credential` is the
+    fingerprint of the credential the wait reads (`Session.fingerprint`); without one no
+    marker is read or written. No method raises for anything the marker or the system does;
+    only an interruption passes through."""
 
     def __init__(self, state_dir: Path, credential: str | None) -> None:
         self.dir = state_dir
         self.credential = credential
         self.pid = os.getpid()
-        self.token = secrets.token_hex(8)
-        self.held = False
 
     def running(self) -> int | None:
         """The PID of another wait of this credential that is running now, as far as the
         marker and the system say; None for no marker, one of another credential or of this
-        process, a process that is gone, and whenever it cannot be told.
+        process, a process that is gone (every wait that ended leaves such a marker), and
+        whenever it cannot be told.
 
         The process must run, and be the one the marker names: the same start where the
         system names one now and the marker recorded one (Linux, Windows), so a PID given to
         another process since is not taken for the wait. Where either start is missing
         (macOS), the marker counts only until its `until`: a wait cannot outlive its timeout,
-        so a PID reused after that is not taken for it either."""
+        so a PID reused after that is not taken for it. One reused before that is: `until`
+        is set when the wait starts, and a wait that ends early cannot move it without
+        writing the file again at its end."""
         if self.credential is None:
             return None
         try:
@@ -156,7 +164,8 @@ class Mark:
 
     def claim(self, timeout: int) -> None:
         """Name this wait in the marker, over whatever it held: the hub ends the wait it
-        named, if one ran, and this one is the credential's wait from now on."""
+        named, if one ran, and this one is the credential's wait from now on. The one write
+        of a wait to the marker: it stays as written here until the next wait's `claim`."""
         if self.credential is None:
             return
         with contextlib.suppress(Exception):  # e.g. a read-only directory: the wait runs as before
@@ -165,18 +174,5 @@ class Mark:
                 "start": process(self.pid)[1],
                 "until": int(time.time()) + timeout + UNTIL_SLACK,
                 "credential": self.credential,
-                "token": self.token,
             }
             state.save_state(self.dir, data, WAIT_FILE)
-            self.held = True
-
-    def release(self) -> None:
-        """Remove the marker when this wait ends, only while it still names this wait: a wait
-        that took over has written its own, which stays. A killed wait removes nothing; its
-        marker is stale, and `running` reads it as such."""
-        if not self.held:
-            return
-        self.held = False
-        with contextlib.suppress(Exception):  # left behind: stale, read as such
-            if state.load_state(self.dir, WAIT_FILE).get("token") == self.token:
-                (self.dir / WAIT_FILE).unlink(missing_ok=True)

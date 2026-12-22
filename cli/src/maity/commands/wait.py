@@ -676,17 +676,15 @@ def cmd_wait(args: argparse.Namespace) -> int:
                 f"{flag} reads past other events, which acknowledges them at the hub; "
                 "it does not go with --keep-cursor"
             )
-    # A warning, never a lock (tsk-7xmh5117ntb5): the wait starts whatever the marker says,
-    # takes it over, and leaves it to a wait that took over from this one.
+    # A warning, never a lock (tsk-7xmh5117ntb5): the wait starts whatever the marker says and
+    # writes its own over it. Nothing is done to the marker when the wait ends: a removal
+    # there could take the marker of a wait that started meanwhile (`waitmark`).
     mark = waitmark.Mark(session.dir, session.fingerprint)
     other = mark.running()
     if other is not None:
         _err(ALREADY_WAITING.format(pid=other))
     mark.claim(timeout)
-    try:
-        return _poll(args, session, timeout)
-    finally:
-        mark.release()
+    return _poll(args, session, timeout)
 
 
 def _poll(args: argparse.Namespace, session: Session, timeout: int) -> int:

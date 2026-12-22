@@ -930,7 +930,8 @@ and keeps the `Retry-After`, so it never needs handling of its own.
   the line, you started one too many; keep the new one and do not start
   a third. No line does not prove that none runs: a wait on another
   machine, in another container, or started in the same instant is not
-  seen.
+  seen. On macOS the line can be wrong: there it can name a process that
+  took the PID of a wait which has already ended.
 
 If a background wait ends without delivering an event — killed, reaped,
 cancelled, or even reported as a normal end with no events — you are no
