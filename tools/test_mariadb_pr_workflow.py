@@ -27,7 +27,11 @@ this workflow is a file of its own and leaves that one untouched. The rules for 
 - locks: every .py file under hub/src/maity_hub/ (the migrations aside, listed as a whole) that
   calls `.with_for_update(`, `xact_lock(` or `ensure_row(` (the insert-then-lock helper, which
   takes the row lock for its callers), also as `db.ensure_row(` and not as a name that ends in
-  `_ensure_row` (`second_factor._ensure_row`, which does not lock);
+  `_ensure_row` (`second_factor._ensure_row`, which does not lock), or that calls
+  `principal_locks.lock_principal(`, `.lock_human(` or `.lock_row(` (the human, agent profile and
+  organisation row lock, which those modules wrote inline with `.with_for_update(` before; the
+  call is counted by its module's name, so a module that locks only through it stays in the run,
+  and a caller of a module's own wrapper, as `records.lock_human(`, is not counted, as before);
 - race tests: hub/tests/concurrency.py, every hub/tests/test_*.py that imports it, and every one
   whose name holds race, concurren, lock or deadlock;
 - FIXED below, one reason each.
@@ -72,7 +76,10 @@ FIXED = {
 }
 
 SRC = "hub/src/maity_hub"
-LOCK_CALL = re.compile(r"\.with_for_update\(|\bxact_lock\(|(?<!\w)(?:db\.)?ensure_row\(")
+LOCK_CALL = re.compile(
+    r"\.with_for_update\(|\bxact_lock\(|(?<!\w)(?:db\.)?ensure_row\("
+    r"|\bprincipal_locks\.lock_(?:principal|human|row)\("
+)
 RACE_IMPORT = re.compile(
     r"^[ \t]*(?:from[ \t]+tests\.concurrency[ \t]+import\b|from[ \t]+tests[ \t]+import[ \t][^\n]*\bconcurrency\b|import[ \t]+tests\.concurrency\b)",
     re.M,
@@ -336,6 +343,9 @@ class MariadbOnPullRequests(unittest.TestCase):
         # one file each way, so a rule that stopped matching is seen
         self.assertIn("hub/src/maity_hub/events.py", lock_files(ROOT))  # lock_project
         self.assertIn("hub/src/maity_hub/db.py", lock_files(ROOT))  # xact_lock
+        self.assertIn("hub/src/maity_hub/principal_locks.py", lock_files(ROOT))  # the statement itself
+        self.assertIn("hub/src/maity_hub/preferences.py", lock_files(ROOT))  # locks only through principal_locks
+        self.assertIn("hub/src/maity_hub/moderation.py", lock_files(ROOT))  # the same, for a profile's hold
         races = race_files(ROOT)
         self.assertIn("hub/tests/test_placement_races.py", races)  # imports the helper at the top
         self.assertIn("hub/tests/test_runner_revoke.py", races)  # imports it inside a test
@@ -350,6 +360,11 @@ class MariadbOnPullRequests(unittest.TestCase):
             ("def xact_lock(conn, name):\n", True),
             ("from maity_hub.db import ensure_row\n\nrow = ensure_row(conn, table, key)\n", True),
             ("second_factor._ensure_row(conn, human_id)\n", False),
+            ("principal_locks.lock_principal(conn, owner_id)\n", True),
+            ("    principal_locks.lock_human(conn, human_id, must_exist=True)\n", True),
+            ("principal_locks.lock_row(conn, t.agent_profile, agent.id)\n", True),
+            ("records.lock_human(conn, human_id)\n", False),  # a module's own wrapper: its module is listed
+            ("from maity_hub import principal_locks\n", False),
             ("# with_for_update is not used here\n", False),
         ):
             with self.subTest(source=source):

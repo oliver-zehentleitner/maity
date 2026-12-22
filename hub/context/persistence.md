@@ -2154,3 +2154,64 @@ after the UPDATE: it no longer does.
   `holder_stalled`).
 - Leaving revoked credentials out of `live_attachments`, as `attached_now()`
   does: the lead's end of a credential revoked already would find nothing.
+
+## One statement for the human, agent profile and organisation row lock; the table stays each caller's choice
+
+**Id:** 06bcc103-ca0e-48f9-a24c-9921a3829fb0
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-ca78d2xnvqkr (from the audit tsk-hgnbapyw7hnh, round 3b); the lead's go on its plan and the review lead's conditions on that go, 2026-12-22; the twelve sites read on `main` at `d95e52df1`; `tests/test_principal_locks.py`
+**Revisit when:** a caller needs another lock mode on one of these rows, or `limits.lock_owner` and `namespace.taken` are given one mapping from id to table
+**See:** orgs.md#an-organisations-picture-locks-the-organisations-row — 7bb0ac1e-8d8e-400c-b408-ac0bbcaba9df — as of 2026-12-22
+**See:** reports.md#a-profile-writer-takes-the-owners-row-before-it-reads-the-hold — d4ba888f-22ba-4a5c-b262-13dab0dedff8 — as of 2026-12-22
+**See:** persistence.md#dbensure_row-refuses-an-empty-key-the-mariadb-path-rule-counts-a-bare-ensure_row-but-not-_ensure_row — c7129728-8b78-4028-a13e-8b2b86f33520 — as of 2026-12-22
+**See:** https://github.com/oliver-zehentleitner/maity — 273d7464-1bcc-42f3-ae9d-435ffa21d002 — as of 2026-12-22
+
+`SELECT id FROM human|agent_profile|org WHERE id = :id FOR UPDATE`, with the result unused, was
+written inline in twelve places. It is now one statement in `principal_locks.py`, a module that
+imports only SQLAlchemy and the tables, with three entry points:
+
+- `lock_principal(conn, id)`: the table by the id's prefix, `org-` an organisation, `agt-` an agent
+  profile, anything else a human. Only the callers of the former `avatars.lock_owner`, which had
+  exactly this mapping, use it: a picture's change, a motif, the public profile switch, and
+  moderation's hide and reset of a profile.
+- `lock_human(conn, id)`: always `human`, for the callers that locked `human` whatever the id.
+- `lock_row(conn, table, id)`: the table given, for a caller with a mapping of its own.
+  `limits.lock_owner` keeps `hum-` a human and everything else an organisation; `namespace.taken`
+  keeps `org-` an organisation and everything else a human; the soul write (`memory.write_soul`)
+  locks `agent_profile` whatever its id looks like.
+
+`must_exist=True` ends the statement in `.one()`, as the two callers that raised on a missing human
+did (a single-use link, a cross-project chat's creation); every other caller ignores a missing row.
+Each call stands where the inline statement stood, so no lock order moved. `avatars.lock_owner` and
+`cross_chats.lock_owner` are gone; `limits.lock_owner`, `records.lock_human` and `lock_humans`,
+`single_use.lock_human` and `briefing_firewall.lock_humans` stay as callers of the module, since
+tests patch them and other entries name them.
+
+`chat_access._lock` is not one of them and keeps its own statement: it locks the human row
+`FOR NO KEY UPDATE` (`key_share=True`), so that two humans naming each other do not deadlock on
+PostgreSQL. Nor are the statements that read the locked row or add a condition to the id.
+
+The MariaDB-on-PR path rule (`LOCK_CALL` in `tools/test_mariadb_pr_workflow.py`) counts a call to
+`principal_locks.lock_principal(`, `.lock_human(` or `.lock_row(` as a lock, so the nine modules
+whose only `.with_for_update(` moved into the module stay in the run; the module itself, the three
+callers of the former `avatars.lock_owner` and the new test file joined the workflow's list.
+
+**Reason:** a lock moderation depends on lived in the picture module, and the copies ended three
+ways (`.one()`, `.first()`, no fetch), which read as differences in behaviour where only two sites
+differ. The table is not folded into one mapping because the copies did not agree on it: a single
+prefix dispatch would lock another table than today at `limits.lock_owner` and `namespace.taken`
+for an id outside their expected kinds, and "no such id arrives there" was not accepted as proof
+that nothing changes.
+
+**Rejected alternatives:**
+- **One `lock_principal` at every site, as the card proposed:** at the human-only sites and at the
+  two with their own mapping it would change which table is locked for an id of another kind.
+- **The statement in `write_guard.py`, next to the account lock:** that module is the
+  `account_lock`'s, and says why that lock is deliberately not the human row.
+- **Leaving the MariaDB path rule as it was:** the nine modules that now lock only through the
+  module would have dropped out of the MariaDB run on a pull request while still taking the lock.
+- **Counting every `lock_human(` or `lock_owner(` call, whichever module's:** callers of
+  `records.lock_human` were not in the list before either; the rule counts the module that takes
+  the lock, as it does for `ensure_row`.
