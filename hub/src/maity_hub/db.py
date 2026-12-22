@@ -80,11 +80,13 @@ RESOLVE_PAUSE_SECONDS = 0.25
 # `pool_pre_ping`, which tests every connection as it is taken.
 POOL_RECYCLE_SECONDS = 1800
 # What a PostgreSQL connection says it is in `pg_stat_activity.application_name`: the serving
-# hub, its readiness probe, and every other command (`migrate`, `owner create`, ...).
+# hub, its readiness probe, every other command (`migrate`, `owner create`, ...), the wake-up
+# listener and the shared-counter pool. All start `maity-hub`, so `LIKE 'maity-hub%'` finds them.
 APPLICATION_SERVING = "maity-hub"
 APPLICATION_HEALTH = "maity-hub-health"
 APPLICATION_COMMAND = "maity-hub-cli"
 APPLICATION_LISTENER = "maity-hub-listener"
+APPLICATION_SHARED = "maity-hub-shared"
 # TCP keepalives of the listener's connection: a connection a NAT or the pod network drops
 # silently is noticed after about a minute (30 s idle, then 3 probes 10 s apart), so the
 # listener connects again instead of waiting for notices that never come.
@@ -338,7 +340,7 @@ def make_shared_engine(
                 pool_recycle=pool_recycle,
                 statement_timeout=statement_timeout,
                 idle_in_transaction_timeout=idle_in_transaction_timeout,
-                application_name="maity-shared",
+                application_name=APPLICATION_SHARED,
             )
     return shared
 
