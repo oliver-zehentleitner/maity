@@ -475,7 +475,7 @@ rule.
 **Type:** decision
 **Status:** active
 **Evidence:** confirmed
-**Source:** the maintainer's decision as cards tsk-8q92j44e5chw and tsk-pr6nnta8jaf5 record it (2026-12-22, req-gqfm92620qmf Q5); the maintainer's decisions of 2026-12-22 on the override (the plan's question 7, option A) and that the rule be an opt-in setting, relayed by the lead; the lead's decisions on the plan's questions 1 to 6 and 8 to 10, 2026-12-22; docs/api.md §2.3 "Approved head", §6.1 `head_approvals`, §6.4, §6.6, §11.7, §13. Contract only: nothing of it is built
+**Source:** the maintainer's decision as cards tsk-8q92j44e5chw and tsk-pr6nnta8jaf5 record it (2026-12-22, req-gqfm92620qmf Q5); the maintainer's decisions of 2026-12-22 on the override (the plan's question 7, option A) and that the rule be an opt-in setting, relayed by the lead; the lead's decisions on the plan's questions 1 to 6 and 8 to 10, 2026-12-22; for how the merge command tells an older hub, a finding of the review of the contract pull request, 2026-12-22, and the decision taken on it the same day; docs/api.md §2.3 "Approved head", §6.1 `head_approvals`, §6.4, §6.6, §11.7, §13. Contract only: nothing of it is built
 **See:** trust.md#own-approvals-are-counted-at-each-move-to-done-in-one-module-from-the-review-results-and-signatures-on-the-card — 3ebd6d4a-8923-4899-becc-84476a1c6b7a — as of 2026-12-22
 **Revisit when:** the hub or the CLI part is built (the entries next to that code take over the details); the done-before-merge case gets its card; review results get a table of their own
 
@@ -528,13 +528,38 @@ What was decided with it, and what lost:
   approved head, and becomes optional (b).** Rejected for now: (a) no
   sha argument at all, the head from the hub alone; it is the intended
   end state, but it breaks every caller on the day the CLI ships and
-  leaves nothing for a hub without the read or a project at 0, where
+  leaves nothing for a hub that predates the rule or a project at 0, where
   the lead's sha is still the only guard. Rejected: (c) a short-lived
   permit the hub issues for one merge; it adds state for no guarantee,
   since neither forge can verify a permit. The enforcement is in the
   client and the contract says so: a lead with another route to the
   forge passes it by, an older CLI does not ask; the hub's backstop is
   the refusal of `done`, the forge's is branch protection.
+- **The merge command tells an older hub by the policy key, not by a
+  refused read.** Before the merge it reads the project and looks for
+  the key `head_approvals` in the served policy. No key: the hub
+  predates the rule, and the command behaves as before, the sha
+  required; this is the only legacy path. The key at 0: the rule is
+  off, as before, and the read of the approved head is not called.
+  The key above 0: the command needs an approved head from the read,
+  and every other answer refuses the merge, `not_found` and `forbidden`
+  included; only the read's own `200` with `off` is honoured, since it
+  means a human admin set the policy to 0 in between. For this the
+  contract requires a hub that knows the rule to serve the key always,
+  0 included; the hub already serves every policy field with its
+  default filled in (`policy.of`). Rejected: reading `not_found` for
+  the approved-head path as "a hub that predates the read", the first
+  wording of this contract. A current hub answers `not_found` there on
+  purpose, to a caller from outside, so the answer that was to mean
+  "older hub" was one a current hub also gives, and it decided whether
+  an approved head was required at all (the review finding). Rejected:
+  a version number or a capability list in the hub's own answers (the
+  help, the resume packet, `GET /health`). It is new surface for one
+  command, and a version says less than the field the rule is switched
+  by: the key says both that the hub knows the rule and whether the
+  project uses it. The presence of a key as the sign is what the
+  runner already goes by (a code is sent only to a hub whose
+  placements carry `session.limit_until`, `null` included).
 - **Cards without a pull request, and no-code cards, are unaffected**:
   the done authority is their gate.
 - **Done before the merge is not covered.** A card closed before its
