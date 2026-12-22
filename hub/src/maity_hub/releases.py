@@ -291,6 +291,10 @@ def close(conn: Connection, card_id: str, fg: forge.Forge) -> None:
     conn.execute(update(t.card).where(t.card.c.id == card.id).values(release_data=data))
 
 
+# `release_data` key: `probe_configured` as the release's last recheck saw it (`recheck`).
+PROBE_SEEN = "probe_seen"
+
+
 def _reads(conn: Connection, release_id: str, card_id: str) -> bool:
     """Whether the release's readiness reads the card: the release itself or one it ships."""
     if card_id == release_id:
@@ -342,20 +346,36 @@ def recheck(
     only when it can change what `_live` reads: it wrote the release card (its data and
     `depends_on`), a card the release ships (its status and report), or `ships_with`
     edges, whose groups reach past the release. Every other caller passes no card and
-    always rechecks: the probe's observations, a checklist tick, a repository change.
+    always rechecks: the probe's observations, a checklist tick, a repository change, a
+    GitLab project token set or removed.
+
+    The project's probe source can also change where no caller rechecks: a source choice
+    on a forge read, a transfer, a deletion of the account that set a GitLab token, a
+    token GitLab rejects. So the release keeps `probe_configured` as its last recheck saw
+    it (`probe_seen`), and a card write that reads nothing else of the release still
+    rechecks when that has changed since.
     """
     card = open_release(conn, project_id)
     if card is None:
         return
-    if written is not None and not edges and not _reads(conn, card.id, written):
+    data = dict(card.release_data or {})
+    configured = probe_configured(conn, project_id, fg)
+    if (
+        written is not None
+        and not edges
+        and data.get(PROBE_SEEN) is configured
+        and not _reads(conn, card.id, written)
+    ):
         return
     view = release_view(conn, card, fg)
-    data = dict(card.release_data or {})
     announced = bool(data.get("ready_announced"))
     ready = bool(view["readiness"]["ready"])
-    if ready == announced:
+    if ready == announced and data.get(PROBE_SEEN) is configured:
         return
     data["ready_announced"] = ready
+    data[PROBE_SEEN] = configured
     conn.execute(update(t.card).where(t.card.c.id == card.id).values(release_data=data))
+    if ready == announced:
+        return
     if ready:
         _announce(conn, card, view["version"])
