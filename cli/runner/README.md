@@ -282,7 +282,11 @@ gets no terminal and no asking program, so a key with a passphrase fails
 to load and nothing waits for one. Each tick, a placement without a live
 session has no agent: whatever ended the session, and also after a
 runner restart or with the `push_key` taken out of the configuration,
-the agent is ended in the tick that sees the session gone. An end is a
+the agent is ended in the tick that sees the session gone. A tick judges
+an agent only by a reading of the sessions it took after that agent's
+start had finished, so a start that is done while a tick runs keeps its
+agent. Agents exist on the local backend only: on an ssh host the runner
+starts none and asks for none. An end is a
 SIGTERM, up to 2 s of looking, then a SIGKILL and 2 s more; the agent's
 directory goes only once the agent is seen gone. One that cannot be seen
 to end keeps its directory, gets no second agent beside it, is named in

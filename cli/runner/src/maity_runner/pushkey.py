@@ -406,22 +406,67 @@ def stop(as_user: AsUser, where: Path, under: Path) -> bool:
     while its command line is that agent's (`_end`), and the directory goes only once it is
     gone for certain: else Unavailable, and the directory stays with its pid file, so a later
     stop finds the agent again and no start puts a second one beside it. `under`: the agents'
-    files, which the pid's file is read below without following a link."""
-    if not as_user.exists(where, "-d"):
+    files, which the pid's file is read below without following a link.
+
+    Only a directory that was listed and holds no pid file means "no agent recorded". A
+    directory that cannot be listed, a pid file that cannot be read, and one that holds no
+    pid are all "not known": Unavailable, and everything stays as it is."""
+    if not _directory_there(as_user, where, under):
         return False
-    try:
-        recorded = as_user.read_whole(where / PID, 32, under=under).decode("ascii").strip()
-    except (OSError, UnicodeDecodeError):
-        recorded = ""
-    if recorded.isascii() and recorded.isdigit() and 1 < int(recorded) < 2**31:
-        pid = int(recorded)
-        if not _end(as_user, pid, where / SOCKET):
-            raise Unavailable(
-                f"the ssh-agent {pid} of {where} could not be seen to end (a TERM, then a "
-                "KILL); its directory stays until it is gone"
-            )
+    pid = _recorded_pid(as_user, where, under)
+    if pid is not None and not _end(as_user, pid, where / SOCKET):
+        raise Unavailable(
+            f"the ssh-agent {pid} of {where} could not be seen to end (a TERM, then a "
+            "KILL); its directory stays until it is gone"
+        )
     as_user.remove_tree(where)
     return True
+
+
+def _directory_there(as_user: AsUser, where: Path, under: Path) -> bool:
+    """Whether the agent's directory `where` is there. On the agents' side a "no" and a call
+    that failed look alike (`test -d` through sudo), so a "no" counts only when the same call
+    says "yes" for `under`, the agents' files, right after; else OSError: not known."""
+    if as_user.exists(where, "-d"):
+        return True
+    if not as_user.direct and not as_user.exists(under, "-d"):
+        raise OSError(f"the agents' side gave no answer about {where}")
+    return False
+
+
+def _recorded_pid(as_user: AsUser, where: Path, under: Path) -> int | None:
+    """The pid in the pid file of the agent's directory `where`; None when the directory,
+    listed, holds no such file: no agent is recorded. Unavailable when that is not known: the
+    directory cannot be listed, the file is no plain file, cannot be read (an error, a call on
+    the agents' side that failed or did not end, more than 32 bytes) or holds no pid. The
+    last cannot mend itself: its text says what an operator does."""
+    try:
+        names = dict(as_user.entries(where, 1))
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise Unavailable(
+            f"the agent's directory {where} could not be listed ({type(exc).__name__}); it "
+            "stays as it is"
+        ) from None
+    if PID not in names:
+        return None
+    try:
+        if names[PID] != "f":
+            raise OSError("no plain file")
+        data = as_user.read_whole(where / PID, 32, under=under)
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise Unavailable(
+            f"the pid file of the agent's directory {where} could not be read "
+            f"({type(exc).__name__}); the directory stays as it is"
+        ) from None
+    recorded = data.decode("ascii", "replace").strip()
+    if not (recorded.isascii() and recorded.isdigit() and 1 < int(recorded) < 2**31):
+        raise Unavailable(
+            f"the pid file of the agent's directory {where} holds no pid ({len(data)} bytes), "
+            "so the agent it stood for cannot be found: the directory stays. End an "
+            f"`ssh-agent -a {where / SOCKET}` of the agents' user by hand if one runs, then "
+            "remove the directory"
+        )
+    return int(recorded)
 
 
 def start(
