@@ -307,8 +307,9 @@ def _check_repositories(report: Report, cfg: config.Config) -> None:
             # maity has no GitLab commands yet, so a GitLab grant is pointed at none.
             if config.forge_of(cfg.forges, name) == ghpr.GITLAB:
                 remedy = (
-                    "remove it; merge requests and pushes on this GitLab repository go through "
-                    "the lead (maity has no GitLab commands yet)"
+                    "remove it; merge requests on this GitLab repository go through the lead, "
+                    "and a session pushes with its own `git push` (maity has no GitLab commands "
+                    "yet)"
                 )
             else:
                 remedy = (

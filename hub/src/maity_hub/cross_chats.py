@@ -1084,7 +1084,7 @@ def redact(conn: Any, chat: Any, row: Any, reason: str, by: str) -> dict[str, An
     return message_view(updated, show_reason=True)
 
 
-def _current_chats(conn: Any, member_id: str, *, owner_id: str | None = None) -> list[Any]:
+def _current_chats(conn: Any, member_id: str) -> list[Any]:
     query = (
         select(t.cross_chat)
         .join(
@@ -1097,16 +1097,12 @@ def _current_chats(conn: Any, member_id: str, *, owner_id: str | None = None) ->
         )
         .order_by(t.cross_chat.c.id)
     )
-    if owner_id is not None:
-        query = query.where(t.cross_chat.c.owner_id == owner_id)
     return list(conn.execute(query).all())
 
 
-def profile_left(
-    conn: Any, agent_id: str, by: str | None, reason: str, *, owner_id: str | None = None
-) -> None:
-    """End the profile's current stays. `owner_id` limits it to one owner's chats."""
-    for chat in _current_chats(conn, agent_id, owner_id=owner_id):
+def profile_left(conn: Any, agent_id: str, by: str | None, reason: str) -> None:
+    """End the profile's current stays."""
+    for chat in _current_chats(conn, agent_id):
         end_stay(conn, chat, agent_id, by, reason)
 
 
