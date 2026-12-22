@@ -15,7 +15,7 @@ from typing import Any
 
 from sqlalchemy import Connection, func, insert, select
 
-from maity_hub import clock, wakeups
+from maity_hub import clock, principal_locks, wakeups
 from maity_hub import tables as t
 
 KEPT = timedelta(days=90)
@@ -132,7 +132,7 @@ def _newest(conn: Connection, kind: str, human_ids: set[str]) -> dict[str, int]:
 def lock_human(conn: Connection, human_id: str) -> None:
     """The human's row, locked for the rest of the caller's transaction: the records are
     appended under it."""
-    conn.execute(select(t.human.c.id).where(t.human.c.id == human_id).with_for_update())
+    principal_locks.lock_human(conn, human_id)
 
 
 def lock_humans(conn: Connection, human_ids: Iterable[str]) -> None:

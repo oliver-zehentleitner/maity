@@ -357,6 +357,9 @@ class Context:
     # <key>`), on the runner's machine whatever the target: the bytes a Codex placement's own
     # skills directory gets (codex_skill). None with `skill`.
     skill_source: Path | None = None
+    # The runner's state directory, which holds its record of that copy (skills.ANCHORS): what
+    # the copy is checked against before those bytes are sent (codex_skill). None with `skill`.
+    skill_state: Path | None = None
     # The dev venvs the runner built for this clone (`clone_venvs`, venvs.py), each under the
     # runner's venvs directory: read and run by the session, never written (claude_settings).
     venvs: tuple[Path, ...] = ()
@@ -1468,7 +1471,8 @@ def codex_config(ctx: Context) -> str:
 def codex_skill(ctx: Context, home: Path) -> bool:
     """The delivered Keep the Why skill as `<CODEX_HOME>/skills/keep-the-why/`, which Codex
     loads as its own skill `keep-the-why` with no setting (ops, nte-nqs227hnpqzz, Codex 0.171.0),
-    written from the runner's checked copy by skillop on the agents' side at every launch. The
+    written from the runner's checked copy by skillop on the agents' side at every launch, the
+    copy checked against the runner's record as a start checks it (skills.recorded_payload). The
     home is read-only to the session (codex_config), so the skill is too; Codex's own `.system/`
     beside it is left alone. Only with a scratch: without one the home lies in the runner's own
     directory, which the sandbox hides. Whether it was written: a failure leaves the session
@@ -1486,7 +1490,10 @@ def codex_skill(ctx: Context, home: Path) -> bool:
     )  # fmt: skip
     if ctx.skill_source is not None:
         try:
-            payload = skills.payload(ctx.skill_source)
+            wanted = skills.named(ctx.placement)
+            if wanted is None or ctx.skill_state is None:
+                raise skills.Unavailable("no record to check the skill's copy against")
+            payload = skills.recorded_payload(ctx.skill_source, ctx.skill_state, *wanted)
             scratch.write_codex_skill(home, payload, ctx.as_user)
             return True
         except errors:

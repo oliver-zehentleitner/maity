@@ -1158,3 +1158,67 @@ def test_a_delete_whose_name_names_another_project_under_the_lock_is_refused(
     monkeypatch.undo()
     assert project_row(migrated, "shop").id != other  # undone with the call
     assert len(stored(migrated)) == 1
+
+
+# --- the token is the probe source a release's readiness reads (§6.7) ------------------------
+
+
+def _open_release(owner: flow.Human, engine: Engine) -> dict[str, Any]:
+    """An open release on a confirmed repository, with nothing to wait for but a probe source
+    and no observation."""
+    _confirm(engine, owner.id)
+    empty = owner.patch(PROJECT, {"settings": {"release_checklist": []}})
+    assert empty.status_code == 200, empty.text
+    card = owner.post(
+        f"{PROJECT}/tasks", {"title": "0.1.0", "kind": "release", "release": {"version": "0.1.0"}}
+    )
+    assert card.status_code == 201, card.text
+    result: dict[str, Any] = card.json()
+    assert result["release"]["readiness"]["blocking"] == [{"reason": "probe_not_configured"}]
+    return result
+
+
+def _ready_events(engine: Engine) -> int:
+    with engine.connect() as conn:
+        return len(conn.execute(select(t.event).where(t.event.c.kind == "release_ready")).all())
+
+
+def _announced(engine: Engine, card: dict[str, Any]) -> bool:
+    with engine.connect() as conn:
+        data = conn.execute(select(t.card.c.release_data).where(t.card.c.id == card["id"])).scalar()
+    return bool((data or {}).get("ready_announced"))
+
+
+def test_setting_and_removing_the_token_rechecks_the_open_release(
+    owner: flow.Human, gitlab: GitLab, migrated: Engine
+) -> None:
+    card = _open_release(owner, migrated)
+    assert put(owner).status_code == 200
+    assert _announced(migrated, card) and _ready_events(migrated) == 1
+    assert owner.delete(TOKEN_PATH).status_code == 200
+    assert not _announced(migrated, card)
+    assert put(owner).status_code == 200
+    assert _ready_events(migrated) == 2
+
+
+def test_a_source_changed_without_a_recheck_is_caught_by_the_next_card_write(
+    owner: flow.Human, gitlab: GitLab, migrated: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A probe source can change where nothing rechecks (a choice on a read, a transfer, a
+    rejected token): the next card write, even one the release does not read, catches up."""
+    from maity_hub import releases
+
+    card = _open_release(owner, migrated)
+    with monkeypatch.context() as patched:
+        patched.setattr(releases, "recheck", lambda *_, **__: None)
+        assert put(owner).status_code == 200
+    assert _ready_events(migrated) == 0
+    unrelated = owner.post(f"{PROJECT}/tasks", {"title": "Unrelated"})
+    assert unrelated.status_code == 201, unrelated.text
+    assert _announced(migrated, card) and _ready_events(migrated) == 1
+    with monkeypatch.context() as patched:
+        patched.setattr(releases, "recheck", lambda *_, **__: None)
+        assert owner.delete(TOKEN_PATH).status_code == 200
+    path = f"{PROJECT}/tasks/{unrelated.json()['id']}"
+    assert owner.patch(path, {"title": "Still unrelated"}).status_code == 200
+    assert not _announced(migrated, card)
