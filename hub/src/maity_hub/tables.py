@@ -157,6 +157,9 @@ human = Table(
     # The public projects the human keeps as tabs without a membership, in the order starred,
     # as project ids (§5.1 "Stars"); a project not public now stays in it, hidden. NULL is none.
     Column("starred", JSON_VALUE),
+    # Where the dashboard's first steps stand (§5.1 "First steps"): `{project, step, skipped,
+    # dismissed_at, completed_at, updated_at}`, times as RFC 3339. NULL until started or dismissed.
+    Column("first_steps", JSON_VALUE),
     # `active`, or `pending` while a registration waits for the operator (§2.7.5).
     Column("account_status", String(16), nullable=False, server_default="active"),
     Column("registered_at", UtcDateTime),  # set only for an account made by registration
