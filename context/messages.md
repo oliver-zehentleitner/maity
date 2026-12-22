@@ -1148,6 +1148,7 @@ subject is the next place in the order, as it was before.
 **See:** attachments.md#files-on-messages-stored-by-the-hub-images-re-encoded-and-shown-inline-everything-else-an-inert-download — 2ff6d336-5d04-41f9-b6b9-f2979233b915 — as of 2026-11-22
 **See:** messages.md#only-a-watch-the-watcher-set-itself-lets-an-update-pass-the-owners-gate — 3239fcab-1dfe-4aee-a6c8-dec85ac53228 — as of 2026-11-22
 **See:** messages.md#a-review-results-lead-whose-owner-cannot-be-resolved-is-left-out — 61ec0486-2465-4269-87c1-78dbeb6610da — as of 2026-11-22
+**See:** members.md#an-agent-profiles-owner-never-changes-there-is-no-hand-over-of-agents — 2543fb47-3b68-4b7c-9d61-af3fd1e9e19b — as of 2026-12-22
 
 A message's `to` may be a list of up to 10 member ids and instance
 addresses, stored as one message; and `POST …/events/{seq}/forward`
@@ -1188,8 +1189,7 @@ what lost:
    author's owner counts as not current, and no request is filed for
    such an author's side. Rejected: judging the author by the side
    recorded when the original was written (it lets the text of a removed
-   or suspended member through on a yes that member can no longer give,
-   and an owner change would leave the gate asking the wrong human);
+   or suspended member through on a yes that member can no longer give);
    letting the lead exemption cover it (a lead could then relay a
    removed member's text past the gate); filing a consent request that
    names the author's side as recorded on the original, the security
