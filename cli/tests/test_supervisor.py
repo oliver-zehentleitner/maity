@@ -5679,10 +5679,12 @@ def test_the_start_asks_about_the_login_for_github_and_never_for_gitlab(
     world: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The start's own decision (`_context`), on one sandboxed Claude Code placement of one
-    public repository, which only the runner's `[forges]` makes GitLab's or leaves GitHub's. The
-    anonymous check is the real one, counted at the `git ls-remote` it runs, which answers.
-    GitLab: not asked at all, nothing logged, gh's login directory in no deny list. GitHub:
-    asked once, the state logged, the directory denied for reading and writing."""
+    repository, which only the runner's `[forges]` makes GitLab's or leaves GitHub's. The
+    anonymous check is the real one, counted at the `git ls-remote` it runs, which answers
+    as told. GitLab: not asked at all, whatever the answer would be, its own state logged, gh's
+    login directory denied for reading and writing; without the sandbox, nothing asked, logged
+    or denied. GitHub: asked once; public, the state logged and the directory denied; private,
+    the state logged and the directory in no deny list."""
     if shutil.which("git") is None:
         pytest.skip("no git")
     sup, _, _, _, logs = world
@@ -5697,38 +5699,66 @@ def test_the_start_asks_about_the_login_for_github_and_never_for_gitlab(
     login = Path.home() / ".config" / "gh"
     real_run = subprocess.run
     probes: list[list[str]] = []
+    answer = {"code": 0}  # 0: it answers, public; 128: it does not, private
 
     def run(command: Any, *args: Any, **kwargs: Any) -> Any:
         if isinstance(command, list) and "ls-remote" in command:
             probes.append(command)
-            return subprocess.CompletedProcess(command, 0, b"", b"")  # it answers: public
+            return subprocess.CompletedProcess(command, answer["code"], b"", b"")
         return real_run(command, *args, **kwargs)
 
     monkeypatch.setattr(adapters, "answers_anonymously", REAL_ANSWERS_ANONYMOUSLY)
     monkeypatch.setattr(subprocess, "run", run)
+    gitlab = (("git.example.org", "gitlab"),)
 
-    def start(forges: tuple[tuple[str, str], ...]) -> tuple[adapters.Context, dict[str, Any]]:
+    def start(
+        forges: tuple[tuple[str, str], ...], code: int = 0, shown: supervisor.GateView = view
+    ) -> tuple[adapters.Context, dict[str, Any]]:
         del probes[:], logs[:]
+        answer["code"] = code
         sup.cfg = replace(sup.cfg, forges=forges)
-        ctx = sup._context(p, claude, place, target, view=view, scratch=own)
-        assert ctx.sandbox and adapters.pushed_repository("claude-code", ctx.placement)
-        return ctx, adapters.claude_settings(ctx)["sandbox"]["filesystem"]
+        ctx = sup._context(p, claude, place, target, view=shown, scratch=own)
+        assert adapters.pushed_repository("claude-code", ctx.placement)
+        return ctx, adapters.claude_settings(ctx)
 
-    ctx, filesystem = start((("git.example.org", "gitlab"),))
-    assert ctx.forge == "gitlab"
-    assert probes == []
-    assert not any("forge login" in line for line in logs)
-    assert login not in ctx.private
-    for denied in (filesystem["denyRead"], filesystem["denyWrite"]):
-        assert not any(login.is_relative_to(path) for path in denied)
+    def denied(settings: dict[str, Any]) -> bool:
+        filesystem = settings["sandbox"]["filesystem"]
+        found = [str(login) in filesystem[name] for name in ("denyRead", "denyWrite")]
+        assert found[0] is found[1]
+        if not found[0]:  # nor through a directory above it
+            for name in ("denyRead", "denyWrite"):
+                assert not any(login.is_relative_to(path) for path in filesystem[name])
+        return found[0]
 
-    ctx, filesystem = start(())
-    assert ctx.forge == "github"
+    def said() -> list[str]:
+        return [line for line in logs if "forge login" in line]
+
+    for code in (0, 128):  # GitLab: hidden whether the repository would answer or not
+        ctx, settings = start(gitlab, code)
+        assert ctx.sandbox and ctx.forge == "gitlab"
+        assert probes == []
+        assert said() == [f"plc-0003: forge login: {adapters.LOGIN_GITLAB}"]
+        assert login in ctx.private and denied(settings)
+        assert not adapters.pushes_through_maity(ctx)
+        assert "Bash(git push *)" in settings["permissions"]["allow"]
+
+    open_view = supervisor.GateView(view.found, False, False)  # GitLab without the sandbox
+    ctx, settings = start(gitlab, shown=open_view)
+    assert not ctx.sandbox and ctx.forge == "gitlab"
+    assert probes == [] and said() == []
+    assert login not in ctx.private and "sandbox" not in settings
+
+    ctx, settings = start(())
+    assert ctx.sandbox and ctx.forge == "github"
     assert len(probes) == 1
     assert probes[0][-2:] == ["https://git.example.org/acme/widget.git", "HEAD"]
-    assert logs.count(f"plc-0003: forge login: {adapters.LOGIN_PUBLIC}") == 1
-    assert login in ctx.private
-    assert str(login) in filesystem["denyRead"] and str(login) in filesystem["denyWrite"]
+    assert said() == [f"plc-0003: forge login: {adapters.LOGIN_PUBLIC}"]
+    assert login in ctx.private and denied(settings)
+
+    ctx, settings = start((), 128)  # a private GitHub repository: asked, unchanged
+    assert ctx.forge == "github" and len(probes) == 1
+    assert said() == [f"plc-0003: forge login: {adapters.LOGIN_PRIVATE}"]
+    assert login not in ctx.private and not denied(settings)
 
 
 def test_a_start_where_the_root_cannot_be_hidden_fails_closed(

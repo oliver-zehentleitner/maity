@@ -225,6 +225,11 @@ because the contract has no cross-project read (context/routing.md).
 
 Renamed 2026-11-12: the tab is **Managed agents** on both pages (79438329), at the same paths.
 
+Narrowed 2026-12-22 (be88f089): the tabs, their paths and the missing start form on `/agents`
+still hold; what `/agents/placements` lists changed, from one section per project with one's
+own agents' rows to the one list of running agents, one's own agents and every agent on one's
+own runners, grouped by project or by runner.
+
 **Rejected alternatives:**
 - A tab in the project's top row after Agents. That row has no
   Organisation for it to stand before, and a second agents tab there
@@ -1185,3 +1190,42 @@ the project's Runners settings stay an admin's.
   comes from the join form, as on Team, and a second head would drift from Team's.
 - A Runners tab or an attach button of its own in the dashed tab: an outsider has no Runners view
   of the project, and an attachment serves only a start on it.
+
+## One list of running agents for /runners and both Managed agents views
+
+**Id:** be88f089-8fdd-4633-9a98-6d6bc56fa8fd
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the owner's decision of 2026-12-22 (request req-kat6251eefr4, "Yes, one view with a filter"), a follow-up to #2771; card tsk-aftskyej45ma and its approved plan, with the owner's answers on what the global list holds, how it groups and what stays on the runner's card
+**See:** agents.md#where-they-run-is-the-agents-pages-second-tab-on-agents-it-is-a-tab-of-ones-own-agents-per-project-beside-maintenance-notices — 8426bc5b-c714-4cb1-82c0-eeda3c0215e9 — as of 2026-12-22
+**See:** agents.md#a-placement-row-says-why-the-runner-acted-a-few-signals-in-words-its-log-closed-under-runner-log — 92a657fe-6b2e-48fc-8bf3-80d812943ecd — as of 2026-12-22
+**Revisit when:** the hub gives the runner owner's list more than its short row, or a list of one's placements across projects (`GET /me/placements`)
+
+The running agents (placements) are one list, `M.placements.list` in `web/js/placements.js`,
+drawn in three places that differ only in what they list: a project's **Managed agents** (the
+project's placements, read again on its events), **/agents/placements** (one's own agents in the
+projects one reads, and every agent on one's own runners, grouped by project or by runner, a
+choice kept per viewer in the browser, read again every 30 s) and each card of one's own runner
+on **Runners** (that runner's agents, read on their own every 30 s). Every row has the same
+buttons, words, refusal (the hub's words with its code, the list read again after a success and
+a refusal alike) and one lock per placement id. A placement in both a project's list and a
+runner's short list (`GET /runners/{id}/placements`) is drawn once, from the project's full row;
+a short row is drawn with what it carries and offers what §15.6 gives the runner's owner on any
+placement, Stop and Remove. The runner's own controls (rename, re-pair, revoke, remove, its
+projects) stay on its card, outside the list.
+
+This narrows 8426bc5b and does not replace it: its tabs, their paths and the missing start form
+on `/agents` still hold; what changed is what `/agents/placements` lists, no longer one section
+of one's own agents per project.
+
+**Reason:** three codes had drifted apart: the #2771 review found the Runners lines without the
+error code, without a read after a refusal and without a double-click guard that Managed
+agents had. One list keeps them from drifting again, and the owner chose one view with a filter.
+
+**Rejected alternatives:**
+- Keeping three lists, sharing only the buttons (`controls`, #2771): the reads, the refusal
+  and the lock stay per place and drift again.
+- A hub endpoint `GET /me/placements`, or richer short rows on `GET /runners/{id}/placements`:
+  no contract change for now; the global list is made of the reads there are, and a short row
+  is drawn with what it carries.

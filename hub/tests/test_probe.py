@@ -2051,3 +2051,199 @@ def test_a_merge_scans_recheck_ends_only_its_own_projects_turn(
             select(t.ticker_source.c.scanned_until).where(t.ticker_source.c.project_id == first)
         ).scalar()
     assert cursor is None, "the first project's scan did not move its cursor"
+
+
+# --- pins for the G2 clean-up (tsk-j4000xbasxty): behaviour that the helpers below keep -----
+
+
+def test_the_release_round_reads_reported_and_typed_pull_requests_in_number_order(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine, github: FakeGitHub
+) -> None:
+    """`observe_release` reads the shipped cards' reported pull requests and the typed ones,
+    each once and by number, then the tag; a pull request the release does not name is
+    announced on no release."""
+    _, shipped = _reported_card(owner, make_client)  # reports pull request 7
+    release = owner.post(
+        "/projects/maintainer/maity/tasks",
+        {
+            "title": "0.1.0",
+            "kind": "release",
+            "release": {"version": "0.1.0"},
+            "depends_on": [shipped],
+        },
+    ).json()
+    path = f"/projects/maintainer/maity/tasks/{release['id']}"
+    typed = [{"number": 9}, {"number": 3}, {"number": 7}]
+    assert owner.patch(path, {"release": {"pull_requests_typed": typed}}).status_code == 200
+    for number in (3, 7, 9, 12):
+        github.pull(number)
+    github.tag("v0.1.0")
+    github.calls.clear()
+    assert probe.observe_release(migrated, READER, _project(migrated).id) is True
+    reads = [c for c in github.calls if "/pulls/" in c or "/git/ref/" in c]
+    assert reads == [
+        "/repos/acme/maity/pulls/3",
+        "/repos/acme/maity/pulls/7",
+        "/repos/acme/maity/pulls/9",
+        "/repos/acme/maity/git/ref/tags/v0.1.0",
+    ]
+    told = [set(e.payload["observations"]) for e in _events(migrated, "probe_observed")]
+    assert {"pr:3"} in told and {"pr:7"} in told and {"pr:9"} in told
+    before = len(_events(migrated, "probe_observed"))
+    project = _project(migrated)
+    probe.observe(migrated, READER, project, "pr", "12", max_age=0)  # not the release's
+    assert all(
+        "observations" not in e.payload for e in _events(migrated, "probe_observed")[before:]
+    )
+
+
+def test_a_release_tag_is_shown_with_its_stored_data_and_observed_at(
+    owner: flow.Human, migrated: Engine, github: FakeGitHub
+) -> None:
+    """`release.tag` is the stored row's data as it is plus `observed_at`; the probe's own
+    `stamped` shape leaves out the keys the hub keeps for itself (`_…`). Both as today."""
+    release = owner.post(
+        "/projects/maintainer/maity/tasks",
+        {"title": "0.1.0", "kind": "release", "release": {"version": "0.1.0"}},
+    ).json()
+    at, project_id = clock.now(), _project(migrated).id
+    with migrated.begin() as conn:
+        conn.execute(
+            insert(t.forge_observation).values(
+                project_id=project_id,
+                kind="tag",
+                ref="v0.1.0",
+                observed_at=at,
+                data={"found": True, "sha": SHA, "_kept": 1},
+            )
+        )
+    stamped = {"found": True, "sha": SHA, "_kept": 1, "observed_at": clock.rfc3339(at)}
+    one = owner.get(f"/projects/maintainer/maity/tasks/{release['id']}").json()
+    assert one["release"]["tag"] == stamped
+    listed = owner.get("/projects/maintainer/maity/tasks?kind=release").json()["items"]
+    assert [item["release"]["tag"] for item in listed] == [stamped]
+    shown = probe.Observation({"found": True, "sha": SHA, "_kept": 1}, at, fresh=False)
+    assert shown.stamped() == {"found": True, "sha": SHA, "observed_at": clock.rfc3339(at)}
+
+
+def test_guarded_and_covered_keep_their_outcomes_and_log_lines(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    def raising(error: BaseException) -> Any:
+        def work() -> None:
+            raise error
+
+        return work
+
+    def done() -> None:
+        return None
+
+    caplog.set_level("WARNING", logger=probe.log.name)
+    cases = [
+        (forge.NotCoveredError("no_grant"), False, None, None),
+        (forge.ForgeUnavailableError("down"), False, False, None),
+        (RuntimeError("boom"), True, True, "probe: work failed"),
+    ]
+    for error, guarded, covered, given in cases:
+        line = given or f"probe: {error}"
+        caplog.clear()
+        assert probe._guarded(raising(error)) is guarded
+        assert [r.getMessage() for r in caplog.records] == [line]
+        not_covered: set[str] = set()
+        failed: list[forge.ForgeUnavailableError] = []
+        caplog.clear()
+        assert probe._covered(not_covered, "prj-1", raising(error), failed=failed) is covered
+        if covered is None:
+            assert not_covered == {"prj-1"} and failed == []
+            assert [r.getMessage() for r in caplog.records] == [f"probe: project prj-1: {error}"]
+        else:
+            assert not_covered == set() and failed == ([error] if covered is False else [])
+            assert [r.getMessage() for r in caplog.records] == [line]
+    assert probe._guarded(done) is True
+    assert probe._covered(set(), "prj-1", done) is True
+
+
+def test_the_release_round_names_its_pull_requests_without_computing_the_release(
+    owner: flow.Human, migrated: Engine, github: FakeGitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The round and the announcement need the release's pull request numbers only: no
+    groups, readiness or probe check (`releases.pr_numbers`). The recheck after a changed
+    observation still computes the release, once per change."""
+    from maity_hub import releases
+
+    project_id = _release_with_pull(owner, migrated, github)
+    computed: list[str] = []
+    live = releases._live
+
+    def counted(conn: Any, card: Any, *rest: Any) -> dict[str, Any]:
+        computed.append(card.id)
+        return live(conn, card, *rest)
+
+    monkeypatch.setattr(releases, "_live", counted)
+    assert probe.observe_release(migrated, READER, project_id, max_age=0) is False  # unchanged
+    assert computed == []
+    github.pull(1, merged=True)
+    assert probe.observe_release(migrated, READER, project_id, max_age=0) is True
+    assert len(computed) == 1  # the recheck of the one changed ref
+
+
+def test_a_report_observation_reads_the_cards_recent_events_once(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine, github: FakeGitHub
+) -> None:
+    """What the card's last observation told its readers and what it showed are scanned from
+    one read of its latest `probe_observed` events (`_recent_observed`)."""
+    from sqlalchemy import event as sa_event
+
+    github.pull(7)
+    github.branch("agent-b/probe")
+    _, card_id = _reported_card(owner, make_client)
+    assert probe.observe_report(migrated, READER, card_id) is True
+    github.pull(7, head=OTHER)  # a mismatch: the holder and the admins are told
+    sent: list[str] = []
+
+    def note(_c: Any, _cur: Any, statement: str, *_: Any) -> None:
+        text = " ".join(statement.split())
+        if text.upper().startswith("SELECT") and "event.payload" in text and "FROM event" in text:
+            sent.append(text)
+
+    sa_event.listen(migrated, "before_cursor_execute", note)
+    try:
+        assert probe.observe_report(migrated, READER, card_id) is True
+    finally:
+        sa_event.remove(migrated, "before_cursor_execute", note)
+    assert len(sent) == 1, sent
+
+
+def test_a_release_reads_its_version_from_the_column(
+    owner: flow.Human, migrated: Engine, github: FakeGitHub
+) -> None:
+    """`release_view` and `tags` take the version from `release_version`, the column with
+    the uniqueness constraint, not from the copy in `release_data` (written together, never
+    apart; set apart here so the two reads tell)."""
+    release = owner.post(
+        "/projects/maintainer/maity/tasks",
+        {"title": "0.1.0", "kind": "release", "release": {"version": "0.1.0"}},
+    ).json()
+    project_id = _project(migrated).id
+    with migrated.begin() as conn:
+        data = conn.execute(select(t.card.c.release_data).where(t.card.c.id == release["id"]))
+        stored: dict[str, Any] = dict(data.scalar() or {})
+        conn.execute(
+            update(t.card)
+            .where(t.card.c.id == release["id"])
+            .values(release_data={**stored, "version": "9.9.9"})
+        )
+        for version, sha in (("0.1.0", SHA), ("9.9.9", OTHER)):
+            conn.execute(
+                insert(t.forge_observation).values(
+                    project_id=project_id,
+                    kind="tag",
+                    ref=f"v{version}",
+                    observed_at=clock.now(),
+                    data={"found": True, "sha": sha},
+                )
+            )
+    one = owner.get(f"/projects/maintainer/maity/tasks/{release['id']}").json()["release"]
+    assert (one["version"], one["tag"]["sha"]) == ("0.1.0", SHA)
+    listed = owner.get("/projects/maintainer/maity/tasks?kind=release").json()["items"]
+    assert [item["release"]["tag"]["sha"] for item in listed] == [SHA]
