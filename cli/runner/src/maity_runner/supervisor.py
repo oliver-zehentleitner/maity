@@ -2943,6 +2943,7 @@ class Supervisor:
             pg_pass=pg_pass,
             skill=skill,
             skill_source=self._skill_source(p) if skill is not None else None,
+            skill_state=self.cfg.state_dir if skill is not None else None,
             venvs=venvs,
             forge=config.forge_of(self.cfg.forges, p["workspace"].get("repository") or ""),
         )

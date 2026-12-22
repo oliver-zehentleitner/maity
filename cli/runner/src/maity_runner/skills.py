@@ -393,9 +393,29 @@ def verify(copy: Path, source: str, commit: str) -> str:
 
 def payload(copy: Path) -> str:
     """skillop.payload of the runner's copy at `copy`, reached as `verify` reaches it: what
-    `deliver` and a Codex launch send to the agents' side."""
+    `deliver` sends to the agents' side."""
     with _opened(copy.parent) as parent:
         return skillop.payload(copy, copy.name, parent)
+
+
+def recorded_payload(copy: Path, state_dir: Path, source: str, commit: str) -> str:
+    """`payload` of the runner's copy at `copy`, handed out as `ensure` hands out a recorded
+    copy (`_kept`): only when its manifest's SHA-256 is the one the runner recorded, checked
+    in the opened directory the document is then read from. What a Codex launch sends to the
+    agents' side (adapters.codex_skill). Unavailable otherwise, and without a record."""
+    recorded = _recorded(state_dir, copy.name)
+    with _opened(copy.parent) as parent:
+        _kept(parent, copy.name, copy, source, commit, recorded)
+        return skillop.payload(copy, copy.name, parent)
+
+
+def _recorded(state_dir: Path, name: str) -> str:
+    """The manifest's SHA-256 the runner recorded for its copy `name` (ANCHORS); Unavailable
+    without one."""
+    recorded = _anchors(state_dir).get(name)
+    if recorded is None:  # ensure records every copy it hands out
+        raise Unavailable(f"the runner holds no record of the skill's copy {name}")
+    return recorded
 
 
 def deliver(
@@ -420,9 +440,7 @@ def deliver(
     (skillop.Mismatch while packaging). `in_use` as for `ensure`, for the runner's own copy."""
     root = ensure(skills_dir, state_dir, source, commit, in_use)
     name = key(source, commit)
-    recorded = _anchors(state_dir).get(name)
-    if recorded is None:  # ensure records every copy it hands out
-        raise Unavailable(f"the runner holds no record of the skill's copy {name}")
+    recorded = _recorded(state_dir, name)
     try:
         return _deliver(as_user, home, root, name, source, commit, recorded)
     except (OSError, ValueError, subprocess.SubprocessError, skillop.Mismatch) as exc:
