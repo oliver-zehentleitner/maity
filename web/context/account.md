@@ -590,7 +590,7 @@ the same list as the tabs, followed by Sign out.
 | Tab | Address | What it holds |
 |---|---|---|
 | Profile | `/account` | name, handle, picture, meat proxy, public profile |
-| Settings | `/account/settings` | preferences, the site's and the personal language, theme |
+| Settings | `/account/settings` | preferences, the site's and the personal language, the time zone, theme |
 | Notifications | `/account/notifications` | mail, when mail goes out, agents that stop listening, browser notifications; a line leads to the language under Settings |
 | Security | `/account/security` | its own tabs: Sign-in (second factor, then password), Sessions (`/sessions`), Another device (`/device`), Forge access (`/forge`), Your data (`/data`) |
 | Organisations | `/account/orgs` | `js/orgs.js`, as before |
@@ -881,3 +881,45 @@ judged by the same session.
 - One shared sentence for a skipped id: it would change a text in ten languages.
 - A new endpoint or a field for the current session: the list already has it,
   and the hub is not part of a clean-up of the page.
+
+## The Notifications file is split by what it holds: the account's forms stay, a project's Mine tab and the languages have files of their own
+
+**Id:** 3a5f32ce-c63c-45f1-8efc-1c2af6ab7336
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the clean-up audit's finding #50 (card tsk-eed6xxgbssxn, part 3 of 3); the lead's go for it as a clean-up, with the fallback for the leave key kept, 2026-12-14
+**Revisit when:** one of the three files grows past what it holds today, or the leave dialog gains a second place that opens it
+
+`js/notify-settings.js` held four things under the name of one: the account's forms (mail address,
+when mail goes out, time zone, personal language, agents that stop listening, browser notifications),
+a project's Settings → Mine (own minutes, start tab, leaving the project, with the confirmation and
+the rule it states), and the language helpers that every page uses. It was 981 lines. The Mine tab
+and the leave dialog are now `js/project-mine.js`, the language helpers `js/languages.js`; both load
+right after `notify-settings.js` in `index.html`, and `shell-budget.json` counts two files more. Every
+cross-file call happens when a view is drawn, not when a script loads, so the order among the three
+does not matter at load time; the Mine tab reads the minutes' limits and their words through
+`M.notListening`, which now carries `range` beside `MINUTES` and `minutesOk`, so the sentence "10 to
+1440" is still written in one place. Nothing the page draws is different: ids, classes, words and
+order are the same, and `M.mySettings`, `M.languages`, `M.interfacePicker`, `M.languageName`,
+`M.writeLanguageName` and `M.languagePicker` keep their names, so no caller changed.
+
+The key of an attempt to leave (`freshKey`) keeps its fallback. It uses `Math.random` only where
+`crypto.randomUUID` is missing, which is outside a secure context. The key is for the hub's retry
+rule and is not a secret, but dropping the fallback would make the leave button fail there, a change
+a clean-up does not make.
+
+**Reason:** a file named for one tab that also held a project's settings and the helpers of every page
+was found by nobody who looked for them; a change to the account's forms meant reading the leave
+dialog first. The split follows what each part belongs to, and the pieces that move together stay together.
+
+**Rejected alternatives:**
+- Splitting the account's forms further (mail, zone, language, not listening) as well: they share the
+  limits, the status line and the same read of the settings, so each file would need most of the
+  others; nothing asked for it.
+- Putting the language helpers into `i18n.js`: that file loads before the DOM helpers and the hub's
+  call, and the pickers need both.
+- Dropping the `Math.random` fallback of the leave key with the split: it changes what happens in a
+  browser outside a secure context, and the audit asked for a split.
+- Leaving the leave dialog in `notify-settings.js` and moving only the languages: the dialog is the
+  larger part of what does not belong there.

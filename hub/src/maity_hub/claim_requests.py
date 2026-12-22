@@ -43,6 +43,7 @@ from maity_hub import tables as t
 from maity_hub.errors import ApiError, not_found
 from maity_hub.events import Actor, emit, lock_project, transaction
 from maity_hub.ids import new_id
+from maity_hub.principals import handles_of, member_id, principal_id
 from maity_hub.scopes import OUTSIDE, has_scope
 
 if TYPE_CHECKING:
@@ -79,8 +80,9 @@ def pending(conn: Connection, card_id: str) -> Any | None:
 
 def item(row: Any, member_id: str | None) -> dict[str, Any]:
     """`{id, member_id, instance, requested_at}` in this order, the one shape of a request's
-    item: its own view (`view`) and the card's `claim_requests` (`views._claim_requests`). The
-    caller resolves `member_id`, one request or a batch at a time."""
+    item: its own view (`view`) and the card's `claim_requests`
+    (`task_views._claim_requests`). The caller resolves `member_id`, one request or a batch at a
+    time."""
     return {
         "id": row.id,
         "member_id": member_id,
@@ -91,8 +93,6 @@ def item(row: Any, member_id: str | None) -> dict[str, Any]:
 
 def view(conn: Connection, row: Any) -> dict[str, Any]:
     """`item`, the item of the card's `claim_requests`, for one request row."""
-    from maity_hub.views import principal_id
-
     return item(row, principal_id(conn, row.member_id))
 
 
@@ -236,8 +236,6 @@ def confirmers(conn: Connection, project: Any, owner_id: str | None) -> list[Any
 
 
 def tokens(rows: Iterable[Any]) -> list[str]:
-    from maity_hub.views import member_id
-
     return [f"member:{member_id(r)}" for r in rows]
 
 
@@ -767,7 +765,6 @@ def confirm(
     it now (§6.5): `task_claimed` with `confirmed_by`, then the status's `task_updated`
     naming `claim_requests`. `by` is the confirming membership row. Returns the card."""
     from maity_hub.routes import tasks as task_routes  # the routes import this module
-    from maity_hub.views import member_id, principal_id
 
     reason = recheck(conn, project, card, req)
     if reason is not None:
@@ -872,8 +869,6 @@ def decline(
     confirmers of this moment (unless the caller's own `task_updated` names it, `False`:
     then it gets those confirmers' tokens back), the owner's notice, and the lapse request
     withdrawn. None when it was settled already."""
-    from maity_hub.views import member_id, principal_id
-
     project = conn.execute(select(t.project).where(t.project.c.id == req.project_id)).one()
     extra = tokens(confirmers(conn, project, req.owner_id))
     if not _settle(conn, req, "declined", reason, decided_by):
@@ -949,8 +944,6 @@ def _lead(reason: str | None) -> str:
 
 
 def _handle_of(conn: Connection, membership_id: int) -> str | None:
-    from maity_hub.views import handles_of
-
     decider = _member(conn, membership_id)
     principal = decider.agent_id if decider.agent_id is not None else decider.human_id
     return None if principal is None else handles_of(conn, [principal]).get(principal)

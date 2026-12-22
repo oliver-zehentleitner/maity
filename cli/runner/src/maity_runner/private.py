@@ -11,10 +11,11 @@ from . import workspace
 from .asuser import REALPATHS, AsUser, present
 
 # In the agents' home: logins and keys a sandboxed command never needs. A list, so not every
-# secret a home can hold; the README says so. The forge login (gh) is not among them:
-# pushing needs it, and the agents share the operator's in the single layout. glab's is: no
-# push in the sandbox needs it, and on GitLab the API is on the host git reaches, so a glab
-# login is an API credential to repository code (cli/context/runner.md).
+# secret a home can hold; the README says so. The forge login (gh) is not among them: it is
+# hidden where push goes through the runner and the GitHub repository answers without a login
+# (FORGE_LOGIN). glab's is: no push in the sandbox needs it, and on GitLab the API is on the
+# host git reaches, so a glab login is an API credential to repository code
+# (cli/context/runner.md).
 HOME_SECRETS = (
     ".ssh", ".gnupg", ".codex", ".claude", ".claude.json", ".git-credentials", ".netrc",
     ".config/maity-runner", ".local/state/maity-runner", ".aws", ".azure", ".config/gcloud",
@@ -28,18 +29,27 @@ HOME_SECRETS = (
 # (maity's environment.py), and agy keeps the test slots' default under it (tools/run_slot.sh).
 MAITY_HOME_STATE = (".local/state/maity",)
 MAITY_OUTSIDE_HARNESSES = ("claude-code",)
+# In the agents' home too: gh's login directory, which `maity gh` and `maity git push` use
+# outside the sandbox. Hidden from a sandboxed Claude Code placement whose push goes through
+# the runner and whose GitHub repository answers without a login (`Supervisor._forge_login`);
+# a private repository's placement is unchanged until `maity git fetch` or a per-repository
+# token, and a GitLab repository's, public or not, as well: its start does not ask.
+# A directory only: a gh login kept in the macOS Keychain is not covered.
+FORGE_LOGIN = (".config/gh",)
 
 
 def private_paths(
     state_dir: Path | None, home: Path, clone: Path, others: Sequence[Path] = (),
     extra: Sequence[Path] = (), here: bool = True, maity_outside: bool = False,
+    forge_login: bool = False,
 ) -> tuple[Path, ...]:  # fmt: skip
     """What no sandboxed command may read: the runner's state (on the runner's machine), the
     secrets in the agents' home, other clones' credentials (`others`) and `extra` (the
     runner's configuration, the agents' own files). A path that contains the clone is left
     out: it would hide the clone itself. Paths on an ssh host (`here` false) are never
     resolved against this machine's file system. With `maity_outside` (a harness whose `maity`
-    runs outside its sandbox), MAITY_HOME_STATE in the agents' home as well."""
+    runs outside its sandbox), MAITY_HOME_STATE in the agents' home as well; with
+    `forge_login`, FORGE_LOGIN there too."""
 
     def norm(path: Path) -> Path:
         return path.resolve() if here else path
@@ -50,7 +60,8 @@ def private_paths(
     # (adapters.outermost).
     found = [*((norm(state_dir),) if state_dir else ()),
              *(norm(home) / n for n in HOME_SECRETS),
-             *(norm(home) / n for n in (MAITY_HOME_STATE if maity_outside else ()))]  # fmt: skip
+             *(norm(home) / n for n in (MAITY_HOME_STATE if maity_outside else ())),
+             *(norm(home) / n for n in (FORGE_LOGIN if forge_login else ()))]  # fmt: skip
     found += [*others, *(norm(path) for path in extra)]
     return tuple(dict.fromkeys(p for p in found if p != clone and p not in clone.parents))
 

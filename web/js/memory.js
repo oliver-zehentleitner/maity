@@ -25,7 +25,9 @@ window.Maity = window.Maity || {};
     return err;
   }
   const tagsOf = (value) => value.trim().toLowerCase().split(/[\s,]+/).filter(Boolean);
-  const authorOf = (by) => (by ? (by.handle || by.member_id || by.id || "") + (by.instance ? "#" + by.instance : "") : "");
+  // Who wrote or deleted it, named as every view names a member (web/context/members.md):
+  // @handle, the instance's #id after it, a link only for a member the project lists.
+  const authorOf = (ctx, by) => (by ? M.dom.memberRef(ctx, by, { text: "handle", instance: by.instance }) : "");
 
   // What may be deleted, as the hub rules it (§19.2).
   function mayDelete(ctx, e) {
@@ -104,10 +106,10 @@ window.Maity = window.Maity || {};
       offer();
       append(li,
         e.deleted
-          ? h("p", null, e.deleted.reason ? M.t("memory.deleted.because", { who: authorOf(e.deleted.by), when: formatTime(e.deleted.at), reason: e.deleted.reason })
-            : M.t("memory.deleted", { who: authorOf(e.deleted.by), when: formatTime(e.deleted.at) }))
+          ? h("p", null, e.deleted.reason ? M.tn("memory.deleted.because", { who: authorOf(ctx, e.deleted.by), when: formatTime(e.deleted.at), reason: e.deleted.reason })
+            : M.tn("memory.deleted", { who: authorOf(ctx, e.deleted.by), when: formatTime(e.deleted.at) }))
           : h("p", { class: "memory-text" }, e.text),
-        h("p", { class: "hint" }, M.t("memory.by", { where: whereOf(e), who: authorOf(e.by), when: formatTime(e.created_at) }),
+        h("p", { class: "hint" }, M.tn("memory.by", { where: whereOf(e), who: authorOf(ctx, e.by), when: formatTime(e.created_at) }),
           (e.tags || []).map((t) => [" ", h("button", { type: "button", class: "small memory-tag", "aria-label": M.t("memory.tag.label", { tag: t }),
             onclick: () => { q.value = t; load(null); } }, t)])),
         actions);
@@ -201,7 +203,7 @@ window.Maity = window.Maity || {};
   }
 
   // A soul belongs to the agent's owner (§19.1): read and written here, one agent at a time.
-  function soulRow(member) {
+  function soulRow(ctx, member) {
     const id = "soul-" + member.id;
     const path = "/agents/" + encodeURIComponent(member.id) + "/soul";
     const status = M.statusLine();
@@ -211,7 +213,7 @@ window.Maity = window.Maity || {};
     const show = (soul) => {
       text.value = soul.markdown;
       append(clear(facts), soul.version
-        ? M.t("memory.soul.version", { version: soul.version, who: authorOf(soul.by), when: formatTime(soul.updated_at) })
+        ? M.tn("memory.soul.version", { version: soul.version, who: authorOf(ctx, soul.by), when: formatTime(soul.updated_at) })
         : M.t("memory.soul.none"));
     };
     const save = h("button", { type: "submit", class: "primary" }, M.t("memory.soul.save"));
@@ -236,7 +238,7 @@ window.Maity = window.Maity || {};
       try {
         const page = await M.api.get(path + "/versions");
         append(clear(versions), page.items.map((v) => h("li", null,
-          h("p", { class: "hint" }, M.t("memory.soul.version", { version: v.version, who: authorOf(v.by), when: formatTime(v.at) })),
+          h("p", { class: "hint" }, M.tn("memory.soul.version", { version: v.version, who: authorOf(ctx, v.by), when: formatTime(v.at) })),
           h("pre", { class: "memory-text" }, v.markdown))));
       } catch (err) {
         append(clear(versions), h("li", { class: "send-status failed" }, M.t("memory.not_read", { reason: err.message })));
@@ -267,7 +269,7 @@ window.Maity = window.Maity || {};
       own.length ? h("section", { class: "memory-souls", "aria-labelledby": "memory-souls-title" },
         h("h3", { id: "memory-souls-title" }, M.t("memory.souls")),
         h("p", { class: "muted" }, M.t("memory.souls.hint")),
-        own.map(soulRow)) : null);
+        own.map((m) => soulRow(ctx, m))) : null);
     await entries.load(null);
   };
 })(window.Maity);

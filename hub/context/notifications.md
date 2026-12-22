@@ -1258,12 +1258,12 @@ in one file (`items.WORDS`) and a missing key falls back to English, not to an e
 **Type:** constraint
 **Status:** active
 **Evidence:** inferred
-**Source:** docs/api.md §6.2 ("Language"), §18.4; `routes/members.py` (`MemberPatch._language_read_only`), `views.human_languages`; the review of #329, 2026-10-29
+**Source:** docs/api.md §6.2 ("Language"), §18.4; `routes/members.py` (`MemberPatch._language_read_only`), `member_views.human_languages`; the review of #329, 2026-10-29
 **Revisit when:** a second place may legitimately set a human's language, or agents get a language of their own (8cfe80ae says they do not)
 **See:** https://github.com/oliver-zehentleitner/maity — 8cfe80ae-02dd-4aef-818a-843126e23397 — as of 2026-10-29
 
 The member view of a human carries `language`, read from their notification settings on every
-read (`views.human_languages`); a human who never set it reads as `en`. Agents and removed
+read (`member_views.human_languages`); a human who never set it reads as `en`. Agents and removed
 members have none. A `PATCH` of a member that names `language` is refused as `read_only`
 (a field validator, so the answer is the same `422` shape as the other refusals): only the
 human sets it, in their own settings.
@@ -1290,9 +1290,10 @@ The personal default `not_listening {mode, minutes}` is one more key of the huma
 stored notification preferences (`notification_settings.preferences`, filled from
 `DEFAULTS` on read like the others), so it needed no migration. The override for one
 project is a JSON column `own_settings` on that membership (migration 0091), each
-setting `null` for "use the personal default". `member_settings.not_listening_minutes`
-gives the effective threshold, the override or else the personal `minutes`; the
-owner's digest (§5.3) is to read it when it comes (card tsk-32g2cjbm52ft). The export
+setting `null` for "use the personal default". `own_settings` reads the stored
+override (`own_minutes`) and gives the effective threshold, the override or else the
+personal `minutes`: `minutes` for one membership (the route), `thresholds` for a set of
+projects (the owner's digest, §5.3); the export reads the override there too. The export
 (§2) carries the personal `not_listening` with the notification settings and each
 membership's `own_settings` with the membership, since both are the person's.
 
@@ -1962,9 +1963,9 @@ marks are gone or its record items are security types mailed on their own.
 **Type:** decision
 **Status:** active
 **Evidence:** confirmed
-**Source:** card tsk-3ar6h2s0kff5, from the clean-up audit tsk-hgnbapyw7hnh (area 12, seq 125423); docs/api.md §2.6.5 and §18.1 ("kept 90 days"), §18.2 (open inbox items "stay listed while their matter is open, however old"; a stored position "kept at least 30 days after its last use"); `notifications/retention.py`, `mail/outbox.py` `Worker._prune`; tests in `tests/test_notification_retention.py`
+**Source:** card tsk-3ar6h2s0kff5, from the clean-up audit tsk-hgnbapyw7hnh (area 12, seq 125423); card tsk-n4k3tkacestm (one open-record rule for bell and sweep, `mail_disabled` past `records.KEPT`); docs/api.md §2.6.5 and §18.1 ("kept 90 days"), §18.2 (open inbox items "stay listed while their matter is open, however old"; a stored position "kept at least 30 days after its last use"), §18.7; `notifications/retention.py`, `notifications/records.py` `open_records`, `notifications/items.py` `_record_rows`, `mail/outbox.py` `Worker._prune`; tests in `tests/test_notification_retention.py` and `tests/test_bell_open_records.py`
 **See:** https://github.com/oliver-zehentleitner/maity — b735056d-fb73-458b-8a85-d656dc7e218b — as of 2026-11-14
-**Revisit when:** an index is built for the sweep (`mail_item_sent.mailed_at`, `notification_position.last_used_at`; card tsk-3ar6h2s0kff5 leaves it as a follow-up), the bell lists an open record past `records.KEPT` (TODO #280 for `mail_disabled`), or a new inbox record type is added to `records.INBOX`
+**Revisit when:** an index is built for the sweep (`mail_item_sent.mailed_at`, `notification_position.last_used_at`; card tsk-3ar6h2s0kff5 leaves it as a follow-up), the bell lists another open record type past `records.KEPT`, an open inbox record is mailed, or a new inbox record type is added to `records.INBOX`
 
 Nothing deleted `account_record`, `mail_item_sent`, `mail_delivery` or `notification_position`
 but an account's deletion, though the contract keeps records 90 days and stored positions 30 days
@@ -1981,9 +1982,24 @@ name `mail-retention`; the first sweep an hour after the process starts). It del
 - stored positions unused for 30 days.
 
 An inbox record whose matter is still open is kept past 90 days and goes on the first sweep
-after the matter closed, judged as the bell judges it: `registration_pending` while the
-registration it names is `pending`; `mail_disabled` while the human's `address_status` is
-`disabled`; `agents_not_listening` when it is the owner's newest of the type and its count is not 0.
+after the matter closed. The bell and the sweep judge it by one function, `records.open_records`
+(tsk-n4k3tkacestm; before, each had its own copy, and the bell judged `mail_disabled` by a 30-day
+window instead of the address): `registration_pending` while the registration it names is
+`pending`; `mail_disabled` when it is the human's newest of the type and their `address_status`
+is `disabled`, so an address disabled twice is one item, as §18.2 counts "a `mail_disabled`
+item while the address is disabled"; `agents_not_listening` when it is the owner's newest of the
+type and its count is not 0. The bell lists that one only while an instance is away under the
+`bell` mode, read live; the sweep keeps it without that look.
+
+The bell reads records of the last `records.KEPT` (`items._record_rows`), except `mail_disabled`,
+which it reads at any age: nothing writes it anew while the address stays disabled, so the bound
+would drop an open matter that §18.2 lists "however old". The other two keep the bound. A pending
+registration expires long before it. An `agents_not_listening` item is mailed, and the mailer
+remembers what it mailed for `SENT_KEPT` (`records.KEPT` plus a day); read past that, an item
+whose `mail_item_sent` row the sweep deleted would be mailed again. The digest writes a new
+record once the open one left `KEPT`, which keeps it listed
+(`test_an_open_record_older_than_the_bell_reads_is_written_anew`). `mail_disabled` is never
+mailed (`mailer.NEVER_MAILED`).
 
 Each table goes in batches of 500 rows chosen by key and deleted by key in a short transaction of
 their own; the DELETE checks the condition again, so a position used in between stays. Account
@@ -2055,6 +2071,42 @@ confirmed by its link.
 - Keeping the columns until the next request instead of clearing them at expiry: an IP address
   would stay for as long as nobody touches the address.
 
+## Where a security event came from is one value helper, in the human's words when a part is missing
+
+**Id:** 1577c149-ed97-4090-843d-dbab62c02261
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-3c064cna68pe, the lead's decisions, 2026-12-18; `notifications/seen.py`, its callers in `notifications/mailer.py` (`_sign_in_mail`, `_password_mail`), `notifications/address.py` (`_tell_old_address`) and `notifications/items.py` (the sign-in, wrong-codes, password and mail-path titles); the catalog key `mail.unknown`; tests in `tests/test_notification_mail.py`, `tests/test_two_factor_notifications.py`, `tests/test_mail_module_boundaries.py`
+**Revisit when:** a security mail or title names a fourth part of where it came from, or a request mail can be sent without the asker's address
+**See:** notifications.md#the-notice-to-the-old-address-names-where-a-change-was-asked-from-kept-with-the-pending-address-until-it-is-verified-or-expires — 569a1661-3a51-45bb-b7e3-47a3f4368354 — as of 2026-12-18
+
+The browser, system and address a security mail or bell title names come from one helper,
+`notifications/seen.py`, which imports only the catalog. `seen` and `seen_of` fill a missing
+part (empty or None, the test every caller used) with `notify.a_browser`, `notify.unknown_os` and
+`mail.unknown_ip`, the words that read inside a sentence ("a browser on an unknown system, an
+unknown address"). The sign-in mail's labelled lines ("Browser: …") take `labelled`, with a word
+of their own, `mail.unknown` ("unknown"), since a sentence's words read wrong after a label. Before,
+the sign-in mail printed "?" for all three, and the password mails and four titles "?" for the
+address. Titles render on read, so existing bell items change at once.
+
+The request mails stay out: the sign-in link, the password reset, the registration confirmation
+and the mail factor (`auth/email_links.py`, `routes/password_reset.py`, `registration_mail.py`,
+`auth/mail_factor.py`) are sent while the asker's request is served, so its address is always
+there. The old-address notice keeps leaving its From line out when it has no session (a change
+pending from before the upgrade): the helper is called only inside that branch.
+
+This is a value helper, not the generic security-mail builder rejected in 3e9a6f12: each mail and
+title keeps its own sentence and builder.
+
+**Reason:** the same three fallbacks were written out at eight sites, and they had drifted: "?"
+in some, the catalog's words in others, for the same missing address. One helper keeps them the
+same in every language.
+
+**Rejected alternatives:**
+- The sentence words in the labelled lines too: "Browser: a browser" and "System: an unknown
+  system" read as nonsense.
+- "?" kept for the labelled lines: it is no word in any of the ten languages and reads as a fault.
 ## A request's item reads as read once the request is closed, from its status at read time; no mark is written
 
 **Id:** f6d03972-26c1-4981-a4a7-a7b385c59c87

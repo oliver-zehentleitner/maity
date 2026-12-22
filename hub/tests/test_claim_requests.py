@@ -17,7 +17,7 @@ from typing import Any
 import pytest
 from sqlalchemy import Engine, select, update
 
-from maity_hub import claim_requests, clock, events, outsiders, probe, public_pages, views
+from maity_hub import claim_requests, clock, events, outsiders, probe, public_pages, task_views
 from maity_hub import tables as t
 from tests import factory, flow
 from tests.conftest import ClientFactory
@@ -172,8 +172,8 @@ def test_the_request_and_the_cards_item_are_the_same_bytes(
 ) -> None:
     """The item `{id, member_id, instance, requested_at}` (§6.4, §6.5) as the request's own view
     (`claim_requests.view`: the claim's answer, the events) and the card's list
-    (`views._claim_requests`) build it: the same keys in the same order and the same text, the
-    time to the second with a `Z`. The column `instance` is NOT NULL; a request filed without
+    (`task_views._claim_requests`) build it: the same keys in the same order and the same text,
+    the time to the second with a `Z`. The column `instance` is NOT NULL; a request filed without
     an instance stores `""` (`file`), served as it is."""
     card = _card(owner)
     filed = _requested(agent, card)
@@ -198,7 +198,7 @@ def test_the_request_and_the_cards_item_are_the_same_bytes(
         with migrated.connect() as conn:
             row = conn.execute(select(t.claim_request).where(c.id == filed["id"])).one()
             own = claim_requests.view(conn, row)
-            [listed] = views._claim_requests(conn, [card])[card]
+            [listed] = task_views._claim_requests(conn, [card])[card]
         for item in (own, listed):
             assert list(item) == ITEM_KEYS
             assert json.dumps(item) == expected

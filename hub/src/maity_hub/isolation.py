@@ -28,7 +28,8 @@ from maity_hub import (
 from maity_hub import tables as t
 from maity_hub.errors import ApiError
 from maity_hub.events import Actor, emit, lock_project, newest_seq, on_commit
-from maity_hub.views import isolated, member_id, member_view
+from maity_hub.member_views import isolated, member_view
+from maity_hub.principals import member_id
 
 REASON = "membership_isolated"
 BY_HUB = "hub"  # `isolated.by` of an isolation the hub made itself (§6.2)

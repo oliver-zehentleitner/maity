@@ -65,11 +65,12 @@ from maity_hub.deps import AnyCaller, HumanCaller, engine_of, reader_of, setting
 from maity_hub.errors import ApiError, forbidden, humans_only, invalid
 from maity_hub.events import Actor, emit, lock_project, newest_seq
 from maity_hub.ids import new_id
+from maity_hub.member_views import member_view
 from maity_hub.models import OUT_OF_RANGE, SLUG_PATTERN, Name, Strict, in_utc, markdown, title
 from maity_hub.namespace import ProjectRoute
 from maity_hub.onboarding import OnboardingIn
+from maity_hub.project_views import confirmed_by_of, project_view
 from maity_hub.scopes import OUTSIDE, in_admin_team
-from maity_hub.views import confirmed_by_of, member_view, project_view
 
 router = APIRouter(route_class=ProjectRoute)
 

@@ -95,32 +95,57 @@ window.Maity = window.Maity || {};
     return x ? x.description || M.t("role.project.help", { base: roleLabel(x.base) }) : "";
   }
 
-  // The project's own roles (§2.3 "Project roles"), read once per view (its ctx) for every
-  // role picker drawn in it. Answers those known now: none before the read answers, and none
-  // where it fails (the pickers keep the built-in roles). `arrived(list)` is called once they
-  // arrive, for a picker drawn before; a choice made meanwhile stays (fillRoles' `wanted`).
-  // A read that fails is not kept: the pickers drawn meanwhile keep the built-in roles, the next
-  // ask reads again (a ctx kept for a page, as /invite keeps each project's, would otherwise
-  // offer no project role for the whole visit). `failed()` is called then, for a view that keeps
-  // its pickers and so draws them again.
-  const ownRead = new WeakMap();
+  // The project's roles as `GET …/roles` answers them ({custom, builtin, version}), read once per
+  // view (its ctx) for everything drawn in it: the role pickers, Needs on the board, and the
+  // Roles section and the roles offered to outsiders' agents in Settings → Members and agents.
+  // `rolesRead(ctx)` answers a promise of the answer and rejects with the read's error. A read
+  // that fails is not kept: the next ask reads again (a ctx kept for a page, as /invite keeps
+  // each project's, would otherwise offer no project role for the whole visit). Each caller gets
+  // a copy of its own, so that one filtering or changing its answer never changes another's.
+  // `forgetRoles(ctx)` drops the read, for a view that saved the roles or reads them afresh.
+  const rolesReads = new WeakMap();
+  const rolesCopy = (r) => (r === undefined || r === null ? r : JSON.parse(JSON.stringify(r)));
+  function rolesHeld(ctx) {
+    let read = rolesReads.get(ctx);
+    if (!read) {
+      const mine = read = { known: false, answer: null };
+      read.promise = M.api.get(ctx.base + "/roles").then((r) => {
+        mine.known = true;
+        mine.answer = r;
+        return r;
+      }, (err) => {
+        // Still the view's read when it failed, or dropped by forgetRoles before: projectRoles
+        // tells no one of a dropped read's failure.
+        mine.current = rolesReads.get(ctx) === mine;
+        if (mine.current) rolesReads.delete(ctx);
+        throw err;
+      });
+      rolesReads.set(ctx, read);
+    }
+    return read;
+  }
+  const rolesRead = (ctx) => rolesHeld(ctx).promise.then(rolesCopy);
+  const forgetRoles = (ctx) => { if (ctx) rolesReads.delete(ctx); };
+
+  // The project's own roles (§2.3 "Project roles") for the role pickers, from the view's one
+  // read (rolesRead). Answers those known now: none before the read answers, and none where it
+  // fails (the pickers keep the built-in roles). `arrived(list)` is called once they arrive, for
+  // a picker drawn before; a choice made meanwhile stays (fillRoles' `wanted`). Where the read
+  // fails, the pickers drawn meanwhile keep the built-in roles, and `failed(err)` is called, for
+  // a view that keeps its pickers and so draws them again. Each answer is a list of its own.
+  // A read that forgetRoles dropped before it answered calls neither: its list is the old one.
+  // A project role that kept a built-in role's name (keptCustom) is no choice of its own: the
+  // name means the built-in role (§2.3 "Marketing"), so the pickers offer that one.
+  const ownOf = (r) => ((r && r.custom) || []).filter((x) => x && x.name && x.base && !Object.hasOwn(ROLE_WORDS, x.name));
   function projectRoles(ctx, arrived, failed) {
     if (!ctx || !ctx.base) return [];
-    let read = ownRead.get(ctx);
-    if (!read) {
-      const mine = read = { list: null };
-      // A project role that kept a built-in role's name (keptCustom) is no choice of its own:
-      // the name means the built-in role (§2.3 "Marketing"), so the pickers offer that one.
-      read.answer = M.api.get(ctx.base + "/roles").then((r) => {
-        mine.list = ((r && r.custom) || []).filter((x) => x && x.name && x.base && !Object.hasOwn(ROLE_WORDS, x.name));
-        return mine.list;
-      }, () => { if (ownRead.get(ctx) === mine) ownRead.delete(ctx); return null; });
-      ownRead.set(ctx, read);
-    }
-    if (read.list) return read.list;
-    read.answer.then((list) => {
-      if (list === null) { if (failed) failed(); } else if (arrived && list.length) arrived(list);
-    });
+    const read = rolesHeld(ctx);
+    if (read.known) return ownOf(rolesCopy(read.answer));
+    read.promise.then((r) => {
+      if (rolesReads.get(ctx) !== read) return;
+      const list = ownOf(rolesCopy(r));
+      if (arrived && list.length) arrived(list);
+    }, (err) => { if (read.current && failed) failed(err); });
     return [];
   }
 
@@ -331,7 +356,7 @@ window.Maity = window.Maity || {};
     return offered(ctx, ROLES.filter((r) => r !== "proxy" || proxyOk));
   }
 
-  M.trust = { trustWord, roleWord, keptCustom, customWord, memberRoleWord, keptValue, isKeptValue, currentValue, TRUSTS, ROLES, NEEDS_ROLES, MEMBER_TRUSTS, MEMBER_ROLES, EXPERT_FIELD_ROLES, STEWARD_EXPERT_FOR, STEWARD_SOURCES, offered, roleLabel, roleHelp, projectRoles, fillRoles, roleHint, governs, owner, guest, roleIs, reviews, tests, releases, outsider, writes, opensViews, ownAgent, managesOwn, closesCircle, ownBoss, bossLabel, isConsent, words, tokenWords, tokenWordsAny, bringing };
+  M.trust = { trustWord, roleWord, keptCustom, customWord, memberRoleWord, keptValue, isKeptValue, currentValue, TRUSTS, ROLES, NEEDS_ROLES, MEMBER_TRUSTS, MEMBER_ROLES, EXPERT_FIELD_ROLES, STEWARD_EXPERT_FOR, STEWARD_SOURCES, offered, roleLabel, roleHelp, rolesRead, forgetRoles, projectRoles, fillRoles, roleHint, governs, owner, guest, roleIs, reviews, tests, releases, outsider, writes, opensViews, ownAgent, managesOwn, closesCircle, ownBoss, bossLabel, isConsent, words, tokenWords, tokenWordsAny, bringing };
   // What the trust and role pickers of the join, the invitation and Manage offer.
   M.trust.offeredTrusts = offeredTrusts;
   M.trust.offeredRoles = offeredRoles;

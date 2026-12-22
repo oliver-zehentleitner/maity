@@ -407,6 +407,17 @@ window.Maity = window.Maity || {};
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
+  // The time zones this browser knows, as a <datalist> to choose from for a field of its own
+  // (the account's zone, a jour fixe series' zone): one option each, in the browser's order; none
+  // where the browser has no list. `first` is put at the head of the options, and left out of the
+  // rest, for a field that offers the browser's own zone first; without it the list is as the browser gives it.
+  function zoneList(id, first) {
+    let zones = [];
+    try { zones = Intl.supportedValuesOf("timeZone"); } catch { zones = []; }
+    const names = first === undefined ? zones : [first].concat(zones.filter((z) => z !== first));
+    return h("datalist", { id }, names.map((z) => h("option", { value: z })));
+  }
+
   // A destructive call asked by typing the handle (an agent profile, the account, an organisation): a form
   // with the field, the button that stays off until the field says the handle (with or without its @), one
   // call at a time, the field locked while it runs. Each place keeps its own words and its own ways through opts:
@@ -451,5 +462,5 @@ window.Maity = window.Maity || {};
 
   // The member helpers (memberRef, handleOf, mentionSpans, …) are js/member-ref.js's and the
   // contract's words js/words.js's; each adds its names to M.dom as it loads (web/context/rendering.md).
-  M.dom = { isOwnImage, h, svg, append, clear, sameTree, keepImages, safeUrl, formatTime, formatAgo, NAME_RULES, PASSWORD_MIN, sniffImage, IMAGE_MAX, get SEND_KEYS() { return sendKeys(); }, sendKeysFor, showSendKeys, sendOnCtrlEnter, invalidFields, field, copy, copyButton, saveFile, typedConfirm };
+  M.dom = { isOwnImage, h, svg, append, clear, sameTree, keepImages, safeUrl, formatTime, formatAgo, NAME_RULES, PASSWORD_MIN, sniffImage, IMAGE_MAX, get SEND_KEYS() { return sendKeys(); }, sendKeysFor, showSendKeys, sendOnCtrlEnter, invalidFields, field, copy, copyButton, saveFile, zoneList, typedConfirm };
 })(window.Maity);

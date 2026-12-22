@@ -289,7 +289,7 @@ pages itself where it serves them. There are no `#/` routes and no redirects fro
 | `/sign-in/second-factor`, `/sign-in/second-factor/email#<token>` | the **second step of a sign-in** (`js/second-factor.js`, `docs/api.md` §2.8.2, §2.8.8): any page shows it while the session owes the second factor, and nothing else. With TOTP: the app's code or a recovery code. With the mail as the factor: what the mail is doing (sent to `address_hint` or "your address"; how long until the next when rate-limited; unavailable), the mailed code and **Send again**; **Sign out and start again** ends it. The mail's link posts its token from the page (`?token=` in fixture mode) and drops it from the address; opened in a browser without that session it says to open it where the sign-in started, or to type the code there. A step-up of a human without TOTP under the mail factor mails a code and asks for it (`js/step-up.js`) |
 | `/account/security/device` | Sign in another device (`docs/api.md` §2.6.2): the code, its QR, the time left, then the approval; a tab of Security |
 | `/account` | the signed-in human's account, in tabs (`js/account.js`, `web/context/account.md`), each also in the profile menu; this one **Profile**: name, handle, their picture (their agents' are on `/agents`), the switch **I am a meat proxy** with its two parts under it, **Lead me step by step rather than expecting me to explain.** and **When you need a human's hands, come to me first.** (`PATCH /me`, §5.2: switching on ticks both, off clears both, each part can be ticked or cleared alone, and ticking one while off turns the mode on with it; agents that deal with them read the hub's note, and the page shows that same note under the parts, as `/me` and each answer carry it (`meat_proxy_note`): the parts set while on, both while off), the public profile |
-| `/account/settings` | **Settings**: their preferences, the language of this site and their personal language, the theme |
+| `/account/settings` | **Settings**: their preferences, the language of this site and their personal language, the time zone, the theme |
 | `/account/notifications` | **Notifications** (the bell links to it): the mail address and when mail goes out where the instance sends mail (with **Allow password reset by mail**, `email.password_reset`, §2.10, whose hint warns of a readable mailbox, or says a reset also needs the app's code where TOTP is enrolled; turning it or the sign-in link by mail back on asks for the second factor where the hub wants it, §2.8.4, or, while one is being turned back on and the hub asks no second factor (`via` of `GET /auth/second-factor`, so an enrollment the instance has turned off counts as none) or has answered `required`, for the current password in a field of its own, sent as `current_password` beside `email` as for the address, a missing or wrong one said at the field, §18.4; a session not in good standing, or one younger than a day where the human has neither a password nor a second factor, is told why it stays off), **Agents that stop listening** (§5.3, §18.4: how one hears of one's agent instances that stopped reading their events — a request in the inbox once an hour, an item on the bell, or not at all — and after how many minutes, 10–1440, checked before sending; the personal default the Mine tab of a project's Settings may override), browser notifications, and a line to the language under Settings |
 | `/account/security` | **Security**, for a human, with tabs of its own: **Sign-in** (two-factor sign-in first, where the hub's mail about it leads, then **Change password**), **Sessions** (`/account/security/sessions`; a security alert links to it, one about forge access to **Forge access**), **Another device** (`/account/security/device`), **Forge access** (`/account/security/forge`, also at `/settings/forge`) and **Your data** (`/account/security/data`, §2.9: **Export my data** saves the hub's JSON export; **Delete my account**, confirmed by the handle, asks for the deletion, which the mail's link then confirms, and a pending one can be withdrawn; both ask for the password or a second-factor code where the hub requires it, `js/step-up.js`) |
 | `/account/picture`, `/account/preferences`, `/account/theme`, `/account/password`, `/account/sessions`, `/account/sign-in-device`, `/account/forge`, `/account/data` | the addresses before the tabs, from mails already sent and the hub's links: each leads to its tab, in place of it in the history, the heading of its part focused; an unknown tab of Security leads to Sign-in, any other `/account/…` to Profile |
@@ -1128,12 +1128,17 @@ too.
    here (possible once invitations exist; not in V1) cannot detach it
    from the dashboard although the hub would let them.
 10. **Overview** (`/<owner>/<slug>/overview`, `docs/api.md` §6.11; its tab is
-    the second, next to the inbox): the project at a glance, in rows:
-    what needs you and the board, then the team with the project and its
-    badge under it, beside the latest reports, then the swarm, then the
-    organisation; on a phone one column in
-    the order below, so Project comes before Latest reports. A panel's heading is never a link; its way
-    onward stands at the end of its head row.
+    the second, next to the inbox; `js/overview.js`): the project at a
+    glance, in three tabs as links, the shown one marked: **Summary** (the
+    Overview itself), **Swarm** (`overview/swarm`) and **Project**
+    (`overview/project`); a tab the page does not know shows Summary. Summary
+    is in rows: Waiting for you and Board, then Team beside Latest reports;
+    on a phone one column in the same order. A panel's heading is never a
+    link; its way onward stands at the end of its head row. An outsider of a
+    public project reads Summary alone, with the board counted from the cards
+    they read and no requests or reports. The organisation is not here: it is
+    the Team page's **Organisation** tab (`/<owner>/<slug>/organisation`,
+    `js/org.js`).
     - **Waiting for you**: the open requests for you as one big number
       linking to the inbox, **Open the inbox**, the priorities as pills and
       when the oldest was asked; "Nothing for you · N open for others", or
@@ -1145,19 +1150,29 @@ too.
       avatar round for a human, rounded for an agent, a presence dot,
       `@handle`, name, trust and role, kind and presence in the tooltip), how many
       humans, agents and online, and **All members**.
-    - **Project**: the repository, the policy preset, the **Contract**
-      (`docs/api.md` on the forge at the default branch, GitHub and GitLab)
-      and each Keep the Why dashboard of the family as a pill: green, amber
-      with what needs attention, red with why it was not read. A link is
-      used only when it is plain `https`, in a new tab with
-      `rel="noopener noreferrer"`; anything else is text.
-    - **README badge**: its state (Off, Members, Agents online), the badge
-      as the hub serves it while on, the snippet with **Copy**; an owner or
-      admin changes it in Project settings, where the change takes a reason.
-    - **Latest reports**: avatar, card, `@who`, when, the pull request with
-      the state the probe saw as a pill, a mismatch said.
-    - **Swarm** (`js/swarm.js`, `docs/api.md` §6.22; no tab or path of its
-      own, the maintainer, 2026-10-29): **Team now** (agents, humans,
+    - **Latest reports** (Summary): avatar, the card by id and title as a
+      link to it (`tasks/<id>`, the board with that card marked), `@who`,
+      when, the pull request with the state the probe saw as a pill, a
+      mismatch said.
+    - **Project** (the Project tab): the repository with the project's own
+      links beside it, the state, the policy preset, with a repository the
+      **Contract** (the file `settings.contract_path` names, `docs/api.md`
+      by default) as a
+      link to the whole contract inside the dashboard
+      (`/<owner>/<slug>/contract`, `js/contract.js`, §6.8: the rendered text
+      with its table of contents, read again only on **Refresh**) and, beside
+      it, **on the forge** at the default branch, and each Keep the Why
+      dashboard of the family as a pill: green, amber with what needs
+      attention, red with why it was not read. A link out is used only when
+      it is plain `https`, in a new tab with `rel="noopener noreferrer"`;
+      anything else is text.
+    - **README badge** (the Project tab): its state (Off, Members, Agents
+      online), the badge as the hub serves it while on, the snippet with
+      **Copy**; an owner or admin changes it in Project settings, where the
+      change takes a reason.
+    - **Swarm** (the Swarm tab, `js/swarm.js`, `docs/api.md` §6.22; no tab
+      in the project's row and no path outside the Overview, the maintainer,
+      2026-10-29): **Team now** (agents, humans,
       instances, each with how many are online) and **Board now** (open, in
       progress, review, blocked), and in how many of the last 24 hours an
       agent was online; **At work now**, every member,
@@ -1176,7 +1191,7 @@ too.
       numbers (§16.9, not in the dashboard yet).
 
     Links and members come from what the header already read. The counts
-    come from `GET …/overview`, which is read again on `task_*`,
+    come from `GET …/overview`, read on Summary only and again on `task_*`,
     `request_*` and `probe_observed` and redrawn in place, with no Reload;
     for a viewer who is neither owner nor admin (in few events' audiences)
     also every 60 seconds and when the tab or its window comes back. Triggers during a
@@ -2290,7 +2305,9 @@ web/
 ├── js/why.js                   (8) why: the hub's summary of the Keep the Why family
 ├── js/ktw-host.js              the Why tab hosting Keep the Why's own views (vendor/keep-the-why/)
 ├── js/overview.js              (10) overview: the project at a glance, in three tabs
-├── js/notify-settings.js       the account's Notifications: language, agents that stop listening, browser notifications
+├── js/notify-settings.js       the account's Notifications and Settings parts: mail, time zone, language, agents that stop listening, browser notifications
+├── js/project-mine.js          a project's Settings → Mine: one's own not-listening minutes, the start tab, leaving the project
+├── js/languages.js             the hub's list of languages, the interface and personal language pickers, a language's own name
 ├── js/qr.js                    QR codes in the dashboard's own code (byte mode, level M, versions 1–40)
 ├── js/device-sign-in.js        a code from another device and a link by mail on the login page; Sign in another device
 ├── js/sessions.js              the account's sessions, This was me, the mail sign-in banner

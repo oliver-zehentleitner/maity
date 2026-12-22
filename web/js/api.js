@@ -3211,11 +3211,11 @@ window.Maity = window.Maity || {};
   const PRESETS = {
     hierarchical: {
       claim_policy: "self-claim", done_authority: "reviewer", contract_arbiter: "trust:admin",
-      tag_authority: "human", steward_writes: "cards_only", lease_seconds: 7200,
+      tag_authority: "human", steward_writes: "cards_only", lease_seconds: 7200, max_placements: 8,
     },
     solo: {
       claim_policy: "self-claim", done_authority: "holder", contract_arbiter: null,
-      tag_authority: "human", steward_writes: "cards_only", lease_seconds: 7200,
+      tag_authority: "human", steward_writes: "cards_only", lease_seconds: 7200, max_placements: 8,
     },
   };
 
@@ -4279,7 +4279,7 @@ window.Maity = window.Maity || {};
         if (["humans_at_limit", "humans_at_instance_limit", "humans_at_org_limit", "owners_at_project_limit", "names_at_alias_limit", "attachment_storage_used"].includes(k)) fields[k] = "read_only";
         else if (!(k in defaults)) fields[k] = "extra_forbidden";
         else if (limitsSetting[k].source === "env") fields[k] = "set_by_environment";
-        else if (!(v === null || (v === "unlimited" && k !== "max_aliases") || (Number.isInteger(v) && v >= low && v <= high))) fields[k] = "invalid";
+        else if (!(v === null || (v === "unlimited" && k !== "max_aliases") || (Number.isInteger(v) && v >= low && v <= high))) fields[k] = "out_of_range";
       });
       if (Object.keys(fields).length) fail(400, "invalid", "the request does not validate", path, { fields });
       Object.entries(body).forEach(([k, v]) => {

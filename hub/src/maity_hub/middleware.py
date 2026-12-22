@@ -431,9 +431,10 @@ class HubMiddleware:
             return False
         headers = {"Retry-After": str(maintenance.retry_after(found))}
         if api:
-            details = {k: found[k] for k in ("from", "until", "text")}
+            # The one body (`maintenance.refusal_body`), with the error's headers around it.
+            error = maintenance.refusal_body(found)["error"]
             response: Any = error_response(
-                503, "maintenance", "the hub is in a maintenance window", details, headers
+                503, error["code"], error["message"], error["details"], headers
             )
         elif badge:
             from starlette.responses import Response

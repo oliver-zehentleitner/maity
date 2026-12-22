@@ -534,7 +534,7 @@ instead of one problem per attempt.
 `events.emit` adds `watchers:<card>` to a `task_updated` with `status` among its fields and to an
 `update` message, whether anyone watches or not, and writes the memberships watching then into
 `event_watcher`. A read turns the rows of its batch into `watching:<seq>` beside the batch's other
-hidden facts, and `wakes` takes the set as an argument. `_wakes` in `views.py` serves only the
+hidden facts, and `wakes` takes the set as an argument. `_wakes` in `event_views.py` serves only the
 reader's own entries of such an event, and nothing to a view without a reader. A claim, a release, a
 report, a request that blocks or unblocks the card, and a holder's isolation or removal write a `task_updated` when they move the
 status, after their own event, which never carries the token: a reader takes one event at a time
@@ -649,7 +649,7 @@ appears only on the return, which carries the cover that ran (a return within th
 **See:** events.md#member_updated-is-read-by-everyone-and-wakes-the-member-and-the-coordinators — 67c594b0-ca9e-4ef6-a3d7-e684c38a1085 — as of 2026-12-10
 **See:** https://github.com/oliver-zehentleitner/maity — 3b9d5cda-fd2f-4ff2-aca5-fe3b73b3bc0a — as of 2026-12-10
 
-`views.member_views` puts `last_delivered` in every agent's member view and in each entry of its
+`member_views.member_views` puts `last_delivered` in every agent's member view and in each entry of its
 `instances`. For `member_joined` and `member_updated`, `events.emit` removes the key from a copy of
 the payload, at both levels, before the row is written. The caller's view keeps it, so a member
 `PATCH` still answers as `GET` does (76f27814).
@@ -1074,14 +1074,21 @@ A revocation (`revocation.revoke`, so a replacement and a suspension too) and th
 dashboard session (`sessions.end_where`) end the open waits of that credential or session
 through `longpoll.registry.end_keys_after`, once the transaction commits: through
 `events.on_commit`, and on a plain `engine.begin()` (the sign-out, password and session
-routes) through the connection's `commit` event. Every pass also reads the row: the read re-reads the
-credential and the session (`gone`), and the look of a skipped pass takes the same as one
-scalar (`live_column`) in its one statement. A human's wait also ends with the membership's
-`active`; an agent's does not, as before: removing an agent revokes its credentials.
+routes) through the connection's `commit` event; `end_keys_after` picks the branch by
+`events.in_transaction`, as the other hooks of both kinds do. Every pass also reads the row,
+by one rule, `auth.caller.still_holds`: the caller's credential (an agent's, a bridge's own)
+is there with `revoked_at` null and its dashboard session is there with `ended_at` null. The
+read asks it as one statement of its own (`gone`); the look of a skipped pass takes it as one
+column of its one statement. A missing row holds nothing (tsk-1mqmn02ggdet: the read once
+took a missing credential row as not gone; no code deletes one). A human's wait also ends
+with the membership's `active`; an agent's does not, as before: removing an agent revokes its
+credentials.
 
 **Reason:** a registry holds only its own process's waits (hub/context/replicas.md), so the
 end at commit is fast only where the change was made; the row read makes every replica end
 the wait within one pass, and reading it inside the look keeps the cost the look's test pins.
+One rule for both places, so the look and the read cannot drift apart; no expiry in it, so a
+held wait ends with a revoke or a sign-out and never at the session's expiry.
 
 **Rejected alternatives:**
 - The registry end alone: a wait on another replica would keep delivering until its deadline.
@@ -1092,6 +1099,13 @@ the wait within one pass, and reading it inside the look keeps the cost the look
   of every held wait, against the one look a pass the earlier entry above settled.
 - Ending an agent's own wait on `active` off: changes a behaviour a test pins on purpose,
   and the removal that sets it revokes the credential, which ends the wait anyway.
+- Reusing `live_session_clause` for the session (tsk-1mqmn02ggdet): it also checks the
+  session's expiry and idle time, so a held wait would start ending at the session's expiry,
+  a change of behaviour; `still_holds` leaves expiry, `revoke_due_at` and
+  `agent_session.live` out.
+- Folding the check into the read's membership re-read, one statement less per full read:
+  a missing membership row would take the check with it, where the read today falls back to
+  the call's row and still checks; not behaviour-neutral.
 
 ## A held wait skips the wakes of in-process events that cannot concern it, judged from its immutable identity, and reads once at the end
 

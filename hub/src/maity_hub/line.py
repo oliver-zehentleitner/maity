@@ -23,8 +23,8 @@ from maity_hub.access import Membership, member_row
 from maity_hub.auth.caller import Caller
 from maity_hub.errors import ApiError, forbidden, invalid, not_found
 from maity_hub.events import Actor, lock_project
+from maity_hub.principals import principal_id
 from maity_hub.scopes import SENSITIVE_ROLES, has_scope
-from maity_hub.views import principal_id
 
 MAX_DEPTH = 8
 # The members of a reach: agents below governance, never a proxy (§2.3).
@@ -378,7 +378,7 @@ def manager_lost(conn: Connection, change: Any, boss: Any) -> None:
     """`boss` lost the role `manager`: every consent naming a manager's rights to it is
     cleared for good, and the pauses it set over those edges are lifted (§6.2)."""
     from maity_hub.events import emit
-    from maity_hub.views import member_view
+    from maity_hub.member_views import member_view
 
     boss_id = principal_id(conn, boss.id)
     assert boss_id is not None

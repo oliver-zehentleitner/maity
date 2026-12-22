@@ -69,12 +69,7 @@ window.Maity = window.Maity || {};
 
   const live = (m) => (m.instances || []).filter((i) => !i.revoked_at);
 
-  const STATE_WORDS = {
-    online: () => M.t("chat.presence.online"), away: () => M.t("chat.presence.away"),
-    offline: () => M.t("chat.presence.offline"), dormant: () => M.t("org.fleet.dormant"),
-    paused: () => M.t("chat.presence.paused"), revoked: () => M.t("chat.presence.revoked"),
-  };
-  const stateWord = (state) => (Object.hasOwn(STATE_WORDS, state) ? STATE_WORDS[state]() : state);
+  const stateWord = (state) => M.words.word("presence", state);
   // The tree's lists keep their list semantics, which list-style: none drops in Safari (A2290).
   const list = (attrs, kids) => h("ul", Object.assign({ role: "list" }, attrs), kids);
 

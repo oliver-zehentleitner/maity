@@ -24,7 +24,7 @@ from sqlalchemy import Engine, MetaData, func, select
 
 from maity_hub import forge, ktw, outbound
 from tests import flow
-from tests.conftest import ClientFactory
+from tests.conftest import ClientFactory, patch_method_of
 
 REPO = "https://github.com/acme/widget"
 HOST = "ktw.example"
@@ -808,7 +808,7 @@ def test_waiters_on_a_slow_family_do_not_starve_the_request_threadpool(
             entered[0] += 1
         return lock_of(project_id)
 
-    monkeypatch.setattr(ktw.CACHE, "_lock", counting_lock)
+    patch_method_of(monkeypatch, ktw.CACHE, "_lock", counting_lock)
     threads = [threading.Thread(target=lambda: get(owner)) for _ in range(45)]
     for t in threads:
         t.start()

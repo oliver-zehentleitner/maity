@@ -1301,12 +1301,14 @@ bound is the driver's `read_timeout`; without it a hung statement on `alembic_ve
 the probe's thread for good.
 
 Every PostgreSQL connection sets `application_name` (`maity-hub` for the serving hub,
-`maity-hub-health` for the probe, `maity-hub-cli` for `migrate` and the other commands), so
-`pg_stat_activity` says who holds a connection. In the incident of 2026-10-26 the diagnosis was
-blocked and cost about 30 minutes (card tsk-ftnk7d1p5117); the name is the cheap half of that
-fix, the read access to the view is the operator's. MariaDB and SQLite set none. **Rejected
-alternative:** the pod name in the name now: the hub runs one pod until after the launch, and the
-name is one constant to extend when a second pod exists.
+`maity-hub-health` for the probe, `maity-hub-cli` for `migrate` and the other commands,
+`maity-hub-listener` for the wake-up listener, `maity-hub-shared` for the shared-counter pool), so
+`pg_stat_activity` says who holds a connection, and one `maity-hub%` filter covers all five pools.
+In the incident of 2026-10-26 the diagnosis was blocked and cost about 30 minutes (card
+tsk-ftnk7d1p5117); the name is the cheap half of that fix, the read access to the view is the
+operator's. MariaDB and SQLite set none. **Rejected alternative:** the pod name in the name: the
+name says the role, which pool a connection belongs to, and nothing more; there is no promise that
+it tells two replicas apart.
 
 An `application_name` the operator puts in `MAITY_DATABASE_URL` (`?application_name=...`) does not
 survive: SQLAlchemy lays `connect_args` over the URL's query, so the hub's own name wins on every

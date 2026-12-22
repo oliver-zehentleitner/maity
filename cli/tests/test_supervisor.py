@@ -17,6 +17,7 @@ from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
+from conftest import REAL_ANSWERS_ANONYMOUSLY
 from maity_runner import (
     adapters,
     capabilities,
@@ -5672,6 +5673,62 @@ def test_a_claude_code_start_hides_the_workspaces_root_and_opens_its_own_directo
         assert any(path.is_relative_to(p) for p in deny), path
         opened = [*filesystem["allowRead"], *filesystem["allowWrite"]]
         assert not any(path.is_relative_to(p) for p in opened), path
+
+
+def test_the_start_asks_about_the_login_for_github_and_never_for_gitlab(
+    world: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The start's own decision (`_context`), on one sandboxed Claude Code placement of one
+    public repository, which only the runner's `[forges]` makes GitLab's or leaves GitHub's. The
+    anonymous check is the real one, counted at the `git ls-remote` it runs, which answers.
+    GitLab: not asked at all, nothing logged, gh's login directory in no deny list. GitHub:
+    asked once, the state logged, the directory denied for reading and writing."""
+    if shutil.which("git") is None:
+        pytest.skip("no git")
+    sup, _, _, _, logs = world
+    recorded(sup.cfg)
+    target = sup.targets["local"]
+    claude = config.Harness("claude-code", ("supervised",), "supervised")
+    view = supervisor.GateView(capabilities.Probe("/usr/bin/claude", "2.1.325", None), True, False)
+    place = workspace.locate(sup.cfg.local.workspaces, "maity", "agent-3")
+    p = placement(harness="claude-code")
+    p["workspace"] = {**p["workspace"], "repository": "https://git.example.org/acme/widget"}
+    own = sup._scratch(p, claude, target)
+    login = Path.home() / ".config" / "gh"
+    real_run = subprocess.run
+    probes: list[list[str]] = []
+
+    def run(command: Any, *args: Any, **kwargs: Any) -> Any:
+        if isinstance(command, list) and "ls-remote" in command:
+            probes.append(command)
+            return subprocess.CompletedProcess(command, 0, b"", b"")  # it answers: public
+        return real_run(command, *args, **kwargs)
+
+    monkeypatch.setattr(adapters, "answers_anonymously", REAL_ANSWERS_ANONYMOUSLY)
+    monkeypatch.setattr(subprocess, "run", run)
+
+    def start(forges: tuple[tuple[str, str], ...]) -> tuple[adapters.Context, dict[str, Any]]:
+        del probes[:], logs[:]
+        sup.cfg = replace(sup.cfg, forges=forges)
+        ctx = sup._context(p, claude, place, target, view=view, scratch=own)
+        assert ctx.sandbox and adapters.pushed_repository("claude-code", ctx.placement)
+        return ctx, adapters.claude_settings(ctx)["sandbox"]["filesystem"]
+
+    ctx, filesystem = start((("git.example.org", "gitlab"),))
+    assert ctx.forge == "gitlab"
+    assert probes == []
+    assert not any("forge login" in line for line in logs)
+    assert login not in ctx.private
+    for denied in (filesystem["denyRead"], filesystem["denyWrite"]):
+        assert not any(login.is_relative_to(path) for path in denied)
+
+    ctx, filesystem = start(())
+    assert ctx.forge == "github"
+    assert len(probes) == 1
+    assert probes[0][-2:] == ["https://git.example.org/acme/widget.git", "HEAD"]
+    assert logs.count(f"plc-0003: forge login: {adapters.LOGIN_PUBLIC}") == 1
+    assert login in ctx.private
+    assert str(login) in filesystem["denyRead"] and str(login) in filesystem["denyWrite"]
 
 
 def test_a_start_where_the_root_cannot_be_hidden_fails_closed(

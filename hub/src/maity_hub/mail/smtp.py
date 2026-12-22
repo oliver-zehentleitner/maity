@@ -26,9 +26,9 @@ from email.message import EmailMessage
 from typing import Any, cast
 
 from maity_hub import clock
+from maity_hub.clock import ts
 from maity_hub.mail import headers
 from maity_hub.mail.settings import Resolved, tls_refusal
-from maity_hub.views import ts
 
 log = logging.getLogger(__name__)
 

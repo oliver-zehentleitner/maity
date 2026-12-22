@@ -20,10 +20,10 @@ from sqlalchemy import Connection, delete, func, insert, or_, select, update
 
 from maity_hub import avatars, clock, handle_register, handles, limits, namespace, paths
 from maity_hub import tables as t
+from maity_hub.clock import ts
 from maity_hub.errors import ApiError, invalid, not_found
 from maity_hub.ids import new_id
 from maity_hub.plain_text import display_name_ok
-from maity_hub.views import ts
 
 if TYPE_CHECKING:
     from maity_hub.access import Membership
@@ -305,18 +305,6 @@ def owned_alone(conn: Connection, human_id: str) -> list[str]:
             .order_by(t.org.c.handle)
         ).scalars()
     )
-
-
-def lock_all_of(conn: Connection, human_id: str) -> None:
-    """The rows of every organisation the human belongs to, in the order of their ids: the
-    deletion of an account locks them all (§6.26, "One organisation, one lock")."""
-    ids = conn.execute(
-        select(t.org_member.c.org_id)
-        .where(t.org_member.c.human_id == human_id)
-        .order_by(t.org_member.c.org_id)
-    ).scalars()
-    for org_id in list(ids):
-        lock(conn, org_id)
 
 
 # --- creating and changing -----------------------------------------------------------------

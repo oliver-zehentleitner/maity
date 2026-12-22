@@ -9,7 +9,7 @@ sweep (`retention`), except an inbox record whose matter is still open.
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from datetime import timedelta
 from typing import Any
 
@@ -58,6 +58,75 @@ NOTICES = ("moderation_applied", "restricted_changed")
 # A message of an agent with trust `outside` to its owner who is no member: their `chat` item
 # (§9.1, §18.1), read by its read mark or by the owner's mark in that chat.
 OUTSIDE_CHAT = "outside_chat"
+
+
+def open_records(conn: Connection, rows: Sequence[Any]) -> set[int]:
+    """The numbers of the inbox records among `rows` whose matter is still open (§18.1, §18.7):
+    the one rule the bell (`items._record_items`) and the sweep (`retention`) read, in one
+    statement per type per call, two for `mail_disabled` when a human in `rows` has a disabled
+    address (the settings, then the newest record), whoever's records `rows` holds. A paged
+    listing calls it once per chunk, so this bounds the statements per call, not per request:
+
+    - `registration_pending`: while the registration it names waits for a decision;
+    - `mail_disabled`: the human's newest record of the type, while the address stays
+      disabled: one item per human, however often it was disabled;
+    - `agents_not_listening`: the human's newest record of the type, while its count is not 0.
+      The bell lists it only while an instance is away under the `bell` mode, read live.
+    """
+    by_type: dict[str, list[Any]] = {}
+    for row in rows:
+        if row.type in INBOX:
+            by_type.setdefault(row.type, []).append(row)
+    kept: set[int] = set()
+    pending = by_type.get("registration_pending", [])
+    if pending:
+        waiting = set(
+            conn.execute(
+                select(t.account_registration.c.human_id).where(
+                    t.account_registration.c.human_id.in_(
+                        {str((row.data or {}).get("human")) for row in pending}
+                    ),
+                    t.account_registration.c.status == "pending",
+                )
+            ).scalars()
+        )
+        kept |= {row.n for row in pending if str((row.data or {}).get("human")) in waiting}
+    disabled_rows = by_type.get("mail_disabled", [])
+    if disabled_rows:
+        disabled = set(
+            conn.execute(
+                select(t.notification_settings.c.human_id).where(
+                    t.notification_settings.c.human_id.in_({row.human_id for row in disabled_rows}),
+                    t.notification_settings.c.address_status == "disabled",
+                )
+            ).scalars()
+        )
+        newest = _newest(conn, "mail_disabled", {row.human_id for row in disabled_rows} & disabled)
+        kept |= {row.n for row in disabled_rows if newest.get(row.human_id) == row.n}
+    away = by_type.get("agents_not_listening", [])
+    if away:
+        newest = _newest(conn, "agents_not_listening", {row.human_id for row in away})
+        kept |= {
+            row.n
+            for row in away
+            if newest.get(row.human_id) == row.n and int((row.data or {}).get("instances", 0)) > 0
+        }
+    return kept
+
+
+def _newest(conn: Connection, kind: str, human_ids: set[str]) -> dict[str, int]:
+    """human id → the number of the human's newest record of `kind`."""
+    if not human_ids:
+        return {}
+    c = t.account_record.c
+    return {
+        human_id: int(n)
+        for human_id, n in conn.execute(
+            select(c.human_id, func.max(c.n))
+            .where(c.human_id.in_(human_ids), c.type == kind)
+            .group_by(c.human_id)
+        ).all()
+    }
 
 
 def lock_human(conn: Connection, human_id: str) -> None:

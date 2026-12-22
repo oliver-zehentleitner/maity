@@ -4259,21 +4259,9 @@
     "en": "978507cc93df4d03",
     "text": "7763482f7e6608e5"
   },
-  "contract.whole.why.not_found_on_forge": {
-    "en": "c6c784efe43c072b",
-    "text": "65dc96666298264f"
-  },
   "contract.whole.why.not_markdown": {
     "en": "815d6f4b97ff85d4",
     "text": "69684fb599aa9f6a"
-  },
-  "contract.whole.why.not_text": {
-    "en": "e7937b1a925b74a6",
-    "text": "6a61801b273e95e3"
-  },
-  "contract.whole.why.too_large": {
-    "en": "fe9d8e7479c1d23b",
-    "text": "efec281a1a1d8849"
   },
   "contract.why.ambiguous_in_file": {
     "en": "19ca6c7b6493f149",
@@ -14891,6 +14879,10 @@
     "en": "6ab76ee09ea92814",
     "text": "a3117b5e9252804b"
   },
+  "placements.new.quota_unknown": {
+    "en": "ba5a5671ab5deb20",
+    "text": "acf876b66fc8a3f1"
+  },
   "placements.new.reading": {
     "en": "2070173fea584607",
     "text": "89142e373f3844be"
@@ -19422,6 +19414,10 @@
   "settings.looking_for_coders.per_card": {
     "en": "3ba366910225690d",
     "text": "eaf11306a54d22b0"
+  },
+  "settings.max_placements.above_ceiling": {
+    "en": "8aaee80a0305f794",
+    "text": "c990740ca24e81c4"
   },
   "settings.max_placements.bad_max": {
     "en": "4b79f03c71f0b64d",

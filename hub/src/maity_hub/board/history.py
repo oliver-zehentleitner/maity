@@ -21,7 +21,7 @@ from maity_hub import tables as t
 from maity_hub.board import notes
 from maity_hub.events import Actor
 from maity_hub.ids import new_id
-from maity_hub.views import member_id
+from maity_hub.principals import member_id
 
 # The card columns a member's write changes that the history records.
 RECORDED = (

@@ -68,6 +68,7 @@ replaces the placeholder.
 **Evidence:** confirmed
 **Source:** `docs/api.md` §6.26 "One organisation, one lock"; the implementation of tsk-whe4wv1jpsae (PR 1)
 **Revisit when:** a project can be owned by an organisation (the project locks and the order organisation row, then project then come in), or a change of an organisation's members is made outside `orgs`
+**See:** auth.md#the-deletion-locks-every-project-and-organisation-it-locks-later-in-its-first-sorted-pass — 7835ed73-66eb-4f79-b235-c03b8c254cd0 — as of 2026-12-22
 
 Every change of who belongs to an organisation and in which role (`PATCH` and `DELETE` of a
 member, the organisation's own `PATCH` and `DELETE`) reads the caller's role again after
@@ -79,8 +80,9 @@ second call, running after the first, finds its caller no owner any more and get
 (`org_role`), not `org_last_owner`. A caller who is not a member gets `not_found` on every
 route, before and after the lock, and so does a handle that names nothing.
 The deletion of an account takes its place in that order: `account_deletion.confirm` locks
-the account first, then every organisation it belongs to in the order of their ids
-(`orgs.lock_all_of`), then the projects of its namespace, and only then checks `blocker`, which refuses
+the account first, then (`account_deletion.lock_first`) every organisation and then every project
+whose lock the deletion takes later, each set in the order of its ids (which ones: auth.md, the
+deletion's first sorted pass), and only then checks `blocker`, which refuses
 with `org_last_owner` (`details.orgs`, the handles) for an organisation of which it is the only
 owner, at `POST /me/deletion` as at the link's `POST`. Its memberships in organisations end with
 the deletion, and the invitations it sent that are still open are withdrawn; the organisations

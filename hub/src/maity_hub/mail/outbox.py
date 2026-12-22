@@ -27,25 +27,17 @@ from maity_hub import tables as t
 from maity_hub.chunks import chunks
 from maity_hub.mail import headers, settings, smtp
 from maity_hub.mail.environment import MailEnvironment
+from maity_hub.mail.kinds import KINDS
 from maity_hub.notifications import quotes, records, retention
 
 log = logging.getLogger(__name__)
 
 INTERVAL = 5.0  # seconds between looks at the outbox
 RETRY_FOR = timedelta(hours=24)
-BUDGETS = {
-    "notification": "max_per_hour",
-    "security": "security_max_per_hour",
-    "verification": "verification_max_per_hour",
-    "invitation": "invitation_max_per_hour",
-    "sign_in": "sign_in_max_per_hour",
-    "second_factor": "second_factor_max_per_hour",
-    "password_reset": "password_reset_max_per_hour",
-    "registration": "registration_max_per_hour",
-}
+BUDGETS = {k.kind: k.field for k in KINDS}
 # Answers to an anonymous request: over their budget they are dropped, never held; a late
 # link is useless (§16.2).
-DROPPED_OVER_BUDGET = ("sign_in", "second_factor", "password_reset", "registration")
+DROPPED_OVER_BUDGET = tuple(k.kind for k in KINDS if k.dropped)
 # A failure here is the instance's setting, not the recipient's address (§18.7).
 SETTING_STAGES = ("resolve", "connect", "tls", "auth", "timeout")
 

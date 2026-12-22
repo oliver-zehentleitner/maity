@@ -14,7 +14,7 @@ from sqlalchemy import Engine, select, update
 from maity_hub import clock, longpoll
 from maity_hub import tables as t
 from tests import factory, flow
-from tests.conftest import ClientFactory
+from tests.conftest import ClientFactory, patch_method_of
 
 PROJECT = "/projects/maintainer/maity"
 API = "/api/v1"
@@ -184,7 +184,7 @@ def test_a_wait_for_an_agent_reads_nothing_once_the_bridge_may_not(
                 )
         real(waiter)
 
-    monkeypatch.setattr(longpoll.registry, "enter", changed_meanwhile)
+    patch_method_of(monkeypatch, longpoll.registry, "enter", changed_meanwhile)
     waited = _get(make_client(), bridge, f"{PROJECT}/events?for={served.agent_id}&after=0&wait=1")
     assert waited.status_code == 200, waited.text
     assert waited.json()["items"] == []

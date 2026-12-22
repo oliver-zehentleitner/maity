@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable
-from dataclasses import replace
-from typing import Annotated, Any
+from dataclasses import dataclass, replace
+from typing import Annotated
 
 from fastapi import Depends, Request
 from sqlalchemy import Connection, Engine, select
@@ -20,7 +20,10 @@ from maity_hub.auth.caller import (
     attachment_in,
     authenticate,
     count_agent_read,
+    in_attachment,
     keep_nonces_spent,
+    refuse_if_isolated,
+    refuse_isolated,
     settle_in_project,
     settle_project_less,
 )
@@ -78,59 +81,121 @@ async def _resolve(
     slug = request.path_params.get("slug")
     path = request.url.path
     settings = settings_of(request)
+    arrival = Arrival(facts, renew_leases, request.path_params.get("conversation_id"))
 
     def confine(conn: Connection, caller: Caller) -> Caller:
-        # A session that owes the second factor or an enrolment reaches only its
-        # few calls (§2.8.2, §2.8.5), decided before any route runs.
-        second_factor.gate(conn, settings, caller, request.method, path)
-        if caller.kind == "runner":
-            _confine_runner(path)
-        if caller.kind == "agent":
-            if slug is None:
-                caller = settle_project_less(conn, caller, facts, renew_leases)
-            else:
-                # The route's project: its attachment (`not_found` without one, the read
-                # counted first, as a probe of another project always was), then its
-                # isolation (no count), then the read's count and this membership's presence
-                # and leases, in that order.
-                project = namespace.resolve(conn, slug)
-                attachment = None
-                if project is not None:  # with its claims: this read settles the call
-                    attachment = attachment_in(conn, caller, project.id, claims=True)
-                if project is None or attachment is None:
-                    count_agent_read(conn, caller, facts)
-                    raise not_found()
-                caller = settle_in_project(conn, caller, attachment, facts, renew_leases)
-                # The route is told which project this name resolved to, by its id alone
-                # (`Caller.project_id_named`): it reads the row itself, in its own
-                # transaction and with one statement instead of the name's two or more
-                # (`namespace.resolve_known`), so no setting it decides on is older than
-                # that transaction.
-                caller = replace(caller, route_project_id=(slug, project.id))
-        if "maity-for" in facts.headers:  # a bridge calling for an agent (§2.3)
-            from maity_hub import bridges
-
-            caller = bridges.carry(
-                conn, caller, facts.headers["maity-for"], path, slug, renew_leases
-            )
-        if caller.kind == "agent" and slug is not None:
-            # An agent with trust `outside` calls the project's routes `access.
-            # OUTSIDE_AGENT_READS` and `OUTSIDE_AGENT_WRITES` name and no other (§2.3
-            # "Outside"), refused as an outsider is, here where its membership is resolved,
-            # before the body is read; through a bridge, either side's trust.
-            bridge = caller.bridge.membership_id if caller.bridge is not None else None
-            access.refuse_outside_call(
-                conn,
-                request.method,
-                facts.route,
-                (caller.membership_id, bridge),
-                request.path_params.get("conversation_id"),
-            )
-        if caller.kind == "human":
-            _confine_pending(conn, caller, request.method, path)
-        return caller
+        return refusals_for(
+            conn, settings, caller, request.method, path, slug, facts.route, arrival
+        )
 
     return await authenticated(request, renew_leases, confine, seen=seen, counted=counted)
+
+
+@dataclass(frozen=True)
+class Arrival:
+    """The request a caller was just authenticated on, for `refusals_for`: its facts (the
+    read's count, a `Maity-For`), whether it renews leases, and the route's
+    `conversation_id`. With it the call's effects (§2.4) are settled where its refusals are
+    decided."""
+
+    facts: RequestFacts
+    renew_leases: bool
+    conversation_id: str | None = None
+
+
+def refusals_for(
+    conn: Connection,
+    settings: Settings,
+    caller: Caller,
+    method: str,
+    path: str,
+    project: str | None,
+    route: str = "-",
+    arrival: Arrival | None = None,
+) -> Caller:
+    """The refusals `caller` gets for `method` `path` before any route runs, in their one
+    order, raised; else the caller as the route gets it. `project` is the name in a project
+    route's path (None outside any project), `route` the template of the route that answers.
+
+    The order: the second factor, a runner's confinement, an agent's attachment in the
+    route's project (`not_found` without one, then its isolation) or, outside any project,
+    its isolation everywhere, then a bridge's `Maity-For`, an agent with trust `outside`, and
+    a pending account.
+
+    With `arrival`, the request the caller was authenticated on (`_resolve`), the agent's
+    effects are settled on the way, in the authentication's transaction: the read's count,
+    presence and leases (`settle_in_project`, `settle_project_less`). Without it the caller
+    was authenticated on another path and the refusals are read as of now, with no effect:
+    each caller part of `GET /bootstrap`, whose effects were the bundle's once (§5.4)."""
+    # A session that owes the second factor or an enrolment reaches only its
+    # few calls (§2.8.2, §2.8.5), decided before any route runs.
+    second_factor.gate(conn, settings, caller, method, path)
+    if caller.kind == "runner":
+        confine_runner(path)
+    if caller.kind == "agent":
+        caller = _agent_refusals(conn, caller, method, path, project, arrival)
+    if arrival is not None and "maity-for" in arrival.facts.headers:
+        from maity_hub import bridges  # a bridge calling for an agent (§2.3)
+
+        caller = bridges.carry(
+            conn, caller, arrival.facts.headers["maity-for"], path, project, arrival.renew_leases
+        )
+    if caller.kind == "agent" and project is not None:
+        # An agent with trust `outside` calls the project's routes `access.
+        # OUTSIDE_AGENT_READS` and `OUTSIDE_AGENT_WRITES` name and no other (§2.3
+        # "Outside"), refused as an outsider is, here where its membership is resolved,
+        # before the body is read; through a bridge, either side's trust.
+        bridge = caller.bridge.membership_id if caller.bridge is not None else None
+        access.refuse_outside_call(
+            conn,
+            method,
+            route,
+            (caller.membership_id, bridge),
+            arrival.conversation_id if arrival is not None else None,
+        )
+    if caller.kind == "human":
+        _confine_pending(conn, caller, method, path)
+    return caller
+
+
+def _agent_refusals(
+    conn: Connection,
+    caller: Caller,
+    method: str,
+    path: str,
+    slug: str | None,
+    arrival: Arrival | None,
+) -> Caller:
+    """An agent's part of `refusals_for`: the caller acting in the route's project, or as it
+    is outside any project."""
+    if slug is None:
+        if arrival is None:
+            refuse_isolated(conn, caller, method, path)
+            return caller
+        return settle_project_less(conn, caller, arrival.facts, arrival.renew_leases)
+    # The route's project (§2.2, §6.17): a credential reaches the projects its instance is
+    # attached to only, every other one is `not_found`, the read counted first, as a probe of
+    # another project always was; then its isolation (no count), so that an isolation is not
+    # told to a project's non-member; then the read's count and this membership's presence and
+    # leases, in that order. Never another attachment in its place: an error of the lookup
+    # refuses the call.
+    found = namespace.resolve(conn, slug)
+    attachment = None
+    if found is not None:  # with its claims where this read settles the call
+        attachment = attachment_in(conn, caller, found.id, claims=arrival is not None)
+    if found is None or attachment is None:
+        if arrival is not None:
+            count_agent_read(conn, caller, arrival.facts)
+        raise not_found()
+    if arrival is None:
+        return in_attachment(caller, refuse_if_isolated(attachment))
+    caller = settle_in_project(conn, caller, attachment, arrival.facts, arrival.renew_leases)
+    # The route is told which project this name resolved to, by its id alone
+    # (`Caller.project_id_named`): it reads the row itself, in its own
+    # transaction and with one statement instead of the name's two or more
+    # (`namespace.resolve_known`), so no setting it decides on is older than
+    # that transaction.
+    return replace(caller, route_project_id=(slug, found.id))
 
 
 async def authenticated(
@@ -177,7 +242,7 @@ async def authenticated(
         # The refusal rolled the authentication transaction back; the end has to
         # commit on its own (§2.8.5).
         async with engine.begin() as conn:
-            await conn.run_sync(_end_session, ended)
+            await conn.run_sync(end_session, ended)
         raise unauthenticated("the sign-in has to start again") from None
     except Exception:
         # A refusal after the nonce was spent in the database rolled the spend back with the
@@ -209,30 +274,10 @@ async def _keep_nonces_spent(engine: AsyncEngine, facts: RequestFacts) -> None:
         await conn.run_sync(keep_nonces_spent, facts)
 
 
-def _end_session(conn: Connection, ended: second_factor.SessionEnded) -> None:
+def end_session(conn: Connection, ended: second_factor.SessionEnded) -> None:
+    """End the session a `second_factor.SessionEnded` names, in a transaction of its own: the
+    refusal rolled back the one it was raised in (§2.8.5)."""
     sessions.end_where(conn, t.human_session.c.id_hash == ended.id_hash, ended.by)
-
-
-def _refuse_other_project(conn: Connection, caller: Caller, slug: str) -> Any:
-    """The live attachment of the agent's credential in the project `slug` names (§2.2,
-    §6.17): a credential reaches the projects its instance is attached to only, every other
-    one is `not_found`. Checked here, before any route runs and before the isolation and the
-    call's presence and leases, so that nothing (an idempotent replay included) answers for
-    another project, and an isolation is not told to a project's non-member. Never another
-    attachment in its place: an error of the lookup refuses the call."""
-    attachment = _route_attachment(conn, caller, slug)
-    if attachment is None:
-        raise not_found()
-    return attachment
-
-
-def _route_attachment(conn: Connection, caller: Caller, slug: str) -> Any | None:
-    """The live attachment of the agent's credential in the project `slug` names, or None
-    when the project does not exist or the instance is not attached to it."""
-    project = namespace.resolve(conn, slug)
-    if project is None:
-        return None
-    return attachment_in(conn, caller, project.id)
 
 
 # What an account that waits for approval may call (§2.7.5): its own account and
@@ -276,7 +321,7 @@ def _confine_pending(conn: Connection, caller: Caller, method: str, path: str) -
 RUNNER_PATH = "/api/v1/runner"
 
 
-def _confine_runner(path: str) -> None:
+def confine_runner(path: str) -> None:
     """A runner calls `/runner/*` and nothing else (§15.1). Decided here, once, so that
     no route ever sees a runner it was not written for: a project route answers as
     for a project the runner is not a member of, every other route `forbidden`."""

@@ -23,7 +23,7 @@ from collections.abc import Iterator, Mapping
 from pathlib import Path
 from typing import NamedTuple, Protocol
 
-from maity import proc, textsafe
+from maity import fdwalk, proc, textsafe
 from maity.redact import without_userinfo
 
 PLACEMENT_ENV = "MAITY_PLACEMENT"
@@ -688,17 +688,15 @@ def _passed_on(entries: list[tuple[str, str | None]], missing: Path) -> dict[str
 
 
 def _read_regular(name: str, dir_fd: int, limit: int) -> bytes:
-    """A regular file in the directory `dir_fd`, never a link, at most `limit` bytes."""
-    fd = os.open(name, os.O_RDONLY | NOFOLLOW, dir_fd=dir_fd)
+    """A regular file in the directory `dir_fd`, never a link, at most `limit` bytes
+    (fdwalk.read_regular: whatever else is at the name is refused on its descriptor before
+    anything is read). The open's own OSError (a link, a missing name) is raised as it came."""
     try:
-        if not stat.S_ISREG(os.fstat(fd).st_mode):
-            raise Refused(f".git/{textsafe.inline(name)} is not a regular file")
-        data = os.read(fd, limit + 1)
-    finally:
-        os.close(fd)
-    if len(data) > limit:
-        raise Refused(f".git/{textsafe.inline(name)} is larger than maity copies")
-    return data
+        return fdwalk.read_regular(dir_fd, name, limit)
+    except fdwalk.NotRegular:
+        raise Refused(f".git/{textsafe.inline(name)} is not a regular file") from None
+    except fdwalk.TooLarge:
+        raise Refused(f".git/{textsafe.inline(name)} is larger than maity copies") from None
 
 
 def _copy_refs(dot_git: Path, private: Path, top: int | None) -> None:
@@ -838,8 +836,9 @@ def opened_git(root: Path) -> Iterator[int | None]:
 
 
 def _walks() -> bool:
-    """Whether a name can be opened in a directory's descriptor without following a link."""
-    return not _windows() and os.open in os.supports_dir_fd and hasattr(os, "O_DIRECTORY")
+    """Whether a name can be opened in a directory's descriptor without following a link
+    (fdwalk.supported)."""
+    return not _windows() and fdwalk.supported()
 
 
 def runner_dir(root: Path) -> Path | None:
@@ -910,19 +909,15 @@ def runner_record(root: Path, top: int | None, name: str, limit: int) -> bytes:
         return path.read_bytes()
     try:
         # Without blocking (security A1806 of #2054): a FIFO planted as a record would hold
-        # the open before the S_ISREG check below could refuse it.
-        fd = os.open(name, os.O_RDONLY | NOFOLLOW | getattr(os, "O_NONBLOCK", 0), dir_fd=folder)
+        # the open before the S_ISREG check could refuse it (fdwalk.read_regular). The open's
+        # own error, FileNotFoundError for a missing record, is raised as it came.
+        return fdwalk.read_regular(folder, name, limit)
+    except fdwalk.NotRegular:
+        raise OSError(f"{name}: not a regular file") from None
+    except fdwalk.TooLarge:
+        raise OSError(f"{name}: larger than the runner writes") from None
     finally:
         os.close(folder)
-    try:
-        if not stat.S_ISREG(os.fstat(fd).st_mode):
-            raise OSError(f"{name}: not a regular file")
-        data = os.read(fd, limit + 1)
-    finally:
-        os.close(fd)
-    if len(data) > limit:
-        raise OSError(f"{name}: larger than the runner writes")
-    return data
 
 
 def _recorded_git(root: Path, top: int | None) -> str:

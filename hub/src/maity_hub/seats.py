@@ -17,9 +17,9 @@ from sqlalchemy import Connection, or_, select, update
 from maity_hub import availability, cards, clock, policy, rules
 from maity_hub import tables as t
 from maity_hub.events import Actor
+from maity_hub.principals import member_id
 from maity_hub.restricted import SEATED_TRUSTS
 from maity_hub.scopes import counts_as, in_admin_team
-from maity_hub.views import member_id
 
 REASON = "member_removed"
 DEMOTED = "member_demoted"

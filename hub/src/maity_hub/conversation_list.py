@@ -32,7 +32,8 @@ from maity_hub import (
 from maity_hub import tables as t
 from maity_hub.access import Membership
 from maity_hub.chunks import slices
-from maity_hub.views import principal_ids, ts
+from maity_hub.clock import ts
+from maity_hub.principals import principal_ids
 
 PREVIEW = 200  # code points (§9)
 CHUNK = 100  # chats per statement that names each one's window

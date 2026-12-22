@@ -138,7 +138,7 @@ def org_id_of(conn: Connection, handle: str) -> str | None:
 # profile's included, their rows stay (§2.9, §6.3). The plain form answers None for an id that
 # names no row and the caller picks what stands in for it; the `_required` form raises
 # `NoResultFound` there, for a caller whose id is known to exist. Several ids at once:
-# `views.handles_of`, one statement per table (human, agent profile) for each `chunks.CHUNK`
+# `principals.handles_of`, one statement per table (human, agent profile) for each `chunks.CHUNK`
 # (500) ids of that kind, so a batch above 500 ids of one kind sends more than one.
 
 
@@ -157,7 +157,7 @@ def of_agent(conn: Connection, agent_id: str) -> str | None:
 
 
 def of(conn: Connection, principal_id: str) -> str | None:
-    """An agent profile's (`agt-…`) or a human's handle, as `views.handles_of` tells them."""
+    """An agent profile's (`agt-…`) or a human's handle, as `principals.handles_of` tells them."""
     if principal_id.startswith("agt-"):
         return of_agent(conn, principal_id)
     return of_human(conn, principal_id)
@@ -413,7 +413,7 @@ def announce(
     none where they are not a member."""
     from maity_hub import public_pages, public_people, ticker
     from maity_hub.events import emit
-    from maity_hub.views import member_view
+    from maity_hub.member_views import member_view
 
     def memberships(column: Any, ids: Sequence[str]) -> list[Any]:
         return list(

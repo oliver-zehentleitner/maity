@@ -180,6 +180,24 @@ def test_a_closed_record_lists_nothing_until_the_next_hour_writes_a_new_one(
     assert len(_bell(owner)) == 1
 
 
+def test_an_open_record_older_than_thirty_days_is_listed_and_counted(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine
+) -> None:
+    """The item of an open matter is not bound to the 30 days of the other items (§18.2)."""
+    agent = _agent(make_client, owner)
+    _episode(migrated, agent, timedelta(hours=2))
+    not_listening_digest.run(migrated)
+    with migrated.begin() as conn:
+        conn.execute(
+            update(t.account_record)
+            .where(t.account_record.c.type == "agents_not_listening")
+            .values(at=clock.now() - timedelta(days=40))
+        )
+    [item] = _bell(owner)
+    assert item["read"] is False
+    assert owner.get("/me/notifications", params={"limit": 0}).json()["counts"]["inbox"] == 1
+
+
 def test_an_open_record_older_than_the_bell_reads_is_written_anew(
     owner: flow.Human, make_client: ClientFactory, migrated: Engine
 ) -> None:

@@ -14,7 +14,7 @@ runner whose clone may still be on the machine, closed or not, in any project.
 from __future__ import annotations
 
 from collections.abc import Collection, Iterator
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any
 
 from sqlalchemy import Connection, or_, select, update
@@ -40,9 +40,21 @@ class RevocationDue(Exception):
 def due(row: Any) -> bool:
     """Whether a credential row's revocation after a runner's stop has fallen due. The row is
     an agent credential's or a runner credential's (`auth/caller.py`); only the first has
-    `revoke_due_at`, so the `getattr` is no fallback for an old schema."""
-    when = getattr(row, "revoke_due_at", None)
-    return row.revoked_at is None and when is not None and when <= clock.now()
+    `revoke_due_at`, so the `getattr` (in `effective_revoked_at`) is no fallback for an old
+    schema."""
+    return row.revoked_at is None and effective_revoked_at(row, clock.now()) is not None
+
+
+def effective_revoked_at(row: Any, now: datetime) -> datetime | None:
+    """Since when a credential row counts as revoked at `now` (§15.3): its written
+    `revoked_at`, else its `revoke_due_at` once that is `now` or earlier, else None. A written
+    revocation wins over a due one. The `getattr` is `due`'s: a runner credential's row has
+    no `revoke_due_at`."""
+    written: datetime | None = row.revoked_at
+    if written is not None:
+        return written
+    when: datetime | None = getattr(row, "revoke_due_at", None)
+    return when if when is not None and when <= now else None
 
 
 def revoke_agent(

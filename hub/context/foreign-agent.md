@@ -213,7 +213,10 @@ card's second pull request `access`, `views`, `availability`, `avatars`, `commit
 `instances` and `maintenance` (each reached from `agent_owners`' own imports: `isolation` →
 `takeovers` → `access`, `group_chats` → … → `views`, which imports `availability`, `avatars`
 and `commitment`, `commitment` → `instances`, and `worker_runs` → `maintenance`). Each moved
-module is imported first in a fresh interpreter by `test_agent_owner_readers.py`.
+module is imported first in a fresh interpreter by `test_agent_owner_readers.py`. Since
+`views` was split (tsk-mdjps8xhj7qv) the module reached is `member_views` (`isolation` →
+`member_views`), and the reader `views` had is in `event_views`, which `agent_owners` does not
+reach and which imports it at module level.
 
 **The card is complete (its second pull request).** Every read of an agent's owner by its id,
 single or batch, goes through these forms, each site keeping its answer: a strict one
@@ -221,8 +224,8 @@ single or batch, goes through these forms, each site keeping its answer: a stric
 own `[x]`, `.get(x)` and None checks unchanged. A batch that could pass 500 ids is read in
 chunks of 500, one statement per chunk, under the engines' bind-parameter limits. These stay
 inline, by the lead's decision or because a form would change their answer or their statements:
-- the owner as one column of a wider read, or a join from a membership or a bridge: `views`
-  (`_owners_of`, `_standing_of`'s membership read), `takeovers._same_owner`'s parties,
+- the owner as one column of a wider read, or a join from a membership or a bridge:
+  `member_views._owners_of`, `event_views._standing_of`'s membership read, `takeovers._same_owner`'s parties,
   `bridges` (the served member's owner), `placements.profile_owner_of` (one inner join, strict
   for a human's membership);
 - a read with its own filter or lock: `avatars.is_public` and `chat_access` (`deleted_at IS

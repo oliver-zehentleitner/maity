@@ -827,7 +827,7 @@ minute is refused. A completed sign-in writes the human's `last_seen_at` as a ca
 
 The latest call then lies anywhere from the stored time to a minute after it, so no reading of the
 stored time is exact. Every reader that turns it into a state reads it from `seen.latest_call`, a
-minute after it: membership presence (`views`), the landing's people online, a session's idle
+minute after it: membership presence (`member_views`), the landing's people online, a session's idle
 end (`session_alive`, the cookie update, the address sweep) and the digest's stalled holder.
 `online`, `away`, the stalled holder's threshold and the idle end come up to a minute late after
 the last call, never early (§2.4, §5.3). The jour fixe's minutes online and its instance choice
@@ -1037,9 +1037,10 @@ rows of every organisation and then of every project whose lock the deletion tak
 those with a live invitation to or from the human, those a transfer the human started goes into.
 The projects: the namespace's, those the removal of the runners locks, those of the placements and
 invitations the human made, of the decisions their memberships hold, of their agents' and their own
-memberships, of the transfers they started, of the repositories they confirmed, of the invitations
-by handle to them and of the personal requests to them. Each part reads what the step that locks it
-reads. `test_the_deletion_takes_no_project_or_organisation_lock_after_its_first_pass` checks, from the
+memberships, of the transfers they started, of the repositories they confirmed, of the forge tokens
+they set, of the invitations by handle to them and of the personal requests to them. Each part
+reads what the step that locks it reads.
+`test_the_deletion_takes_no_project_or_organisation_lock_after_its_first_pass` checks, from the
 statements, that nothing is locked later that the pass did not lock.
 
 **Reason:** the deletion writes the human's record for each withdrawn request and each ended session,

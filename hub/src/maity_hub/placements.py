@@ -14,7 +14,6 @@ live credential to report with.
 
 from __future__ import annotations
 
-import fnmatch
 import re
 from collections.abc import Callable, Iterable
 from datetime import datetime, timedelta
@@ -36,18 +35,21 @@ from maity_hub import (
 )
 from maity_hub import tables as t
 from maity_hub.chunks import chunks
+from maity_hub.clock import ts
 from maity_hub.errors import ApiError, invalid
 from maity_hub.errors import require_open as require_project_open
 from maity_hub.events import Actor
 from maity_hub.ids import new_id
+from maity_hub.principals import principal_id
 from maity_hub.runners import (
     attached_project_ids,
     human_actor,
+    isolation_without_user,
     live_credential_id,
     repository_for,
+    repository_offered,
 )
 from maity_hub.runners import audience as runner_audience
-from maity_hub.views import principal_id, ts
 
 HARNESSES = (
     "claude-code", "codex", "opencode", "antigravity", "pi", "hermes", "kimi", "cline", "omp",
@@ -810,9 +812,11 @@ def request_summary(conn: Connection, placement_id: str | None) -> dict[str, Any
 def _isolation(capabilities: dict[str, Any] | None, target: str | None) -> dict[str, Any] | None:
     """The chosen target's `isolation` without the OS `user`: the request is read by the
     agent's owner and the project's admins, and the user is the runner owner's configuration
-    (§15.3, as `runners.without_user` keeps it from them in the runner view)."""
+    (§15.3, as `runners.without_user` keeps it from them in the runner view, by the same
+    `runners.isolation_without_user`). An isolation that is not a dict fails here, as before;
+    the view passes one through."""
     found = _target_isolation(capabilities, target)
-    return None if found is None else {k: v for k, v in found.items() if k != "user"}
+    return None if found is None else isolation_without_user(found)
 
 
 def _target_isolation(
@@ -874,12 +878,14 @@ def default_mode(runner: Any, harness: str) -> str | None:
 
 
 def check_repository(runner: Any, repository_url: str | None) -> None:
-    """The project's repository must match one of the runner's advertised patterns."""
+    """The project's repository must match one of the runner's advertised patterns
+    (`runners.repository_offered`). A project without a repository is refused here, where
+    the view skips it; an empty URL is matched as its name `""`, and a `repositories`
+    value that is not a list is iterated as it is, both as before."""
     if repository_url is None:
         raise Refusal(409, "repository_not_offered", "the project has no repository")
-    name = repository_url.removeprefix("https://").rstrip("/")
     patterns = (runner.capabilities or {}).get("repositories") or []
-    if not any(fnmatch.fnmatchcase(name, p) for p in patterns if isinstance(p, str)):
+    if not repository_offered(patterns, repository_url):
         raise Refusal(
             409, "repository_not_offered", "the runner does not offer the project's repository"
         )

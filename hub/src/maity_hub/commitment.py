@@ -103,7 +103,8 @@ def unconfirmed(project: Any, instances: list[dict[str, Any]]) -> bool | None:
 def audience(conn: Connection, project_id: str, agent_id: str) -> list[str]:
     """`keep_the_why_acknowledged` (§8.2): the agent's owner when a member of the project,
     and the admins (`trust:admin`, §2.3)."""
-    from maity_hub import agent_owners  # views -> commitment -> agent_owners -> views
+    # member_views -> commitment -> agent_owners -> member_views
+    from maity_hub import agent_owners
 
     owner = agent_owners.owner_of(conn, agent_id)
     is_member = (

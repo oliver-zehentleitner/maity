@@ -117,7 +117,10 @@ the runner's owner (`human:<id>`), answered only by that human directly
 under `/requests/{id}/answer`; `policy.spawn_consent_by` is kept and no
 longer read for placements. Creating, changing the spec of, moving onto,
 starting, restarting and nudging a placement is refused off the runner's
-side with `forbidden`, `details.reason: runner_owner_only`.
+side with `forbidden`, `details.reason: runner_owner_only`. Who is on the
+runner's side is the caller's relation to the runner
+(`placement_access.Relation.on_side`, see the entry on the relation and its
+table below); the routes no longer carry predicates of their own for it.
 
 **Reason:** the project-wide rule that only a runner's owner places agents
 on it (see the root entry); a project request answered by
@@ -277,11 +280,12 @@ every call, and the credential is the row each call already writes first.
 **Revisit when:** a runner credential gets its own check of a due revocation, or `revoke_due_at` moves to a table both kinds share
 
 `runner_revoke.due(row)` is called with agent credential rows (`auth/caller.py`, `revoke_due`,
-`not_listening.py`, `bridges.py`, `review_wake.py`, `merged.py`, and `views.py` for the credential
-list and counts) and with a runner credential's row (`auth/caller.py`, on every call a runner
-makes); `revoke_agent` itself never calls it. Only the first has the
-column `revoke_due_at`, so `getattr(row, "revoke_due_at", None)` is not a fallback for an old schema
-and is not dead defensive code; it is the one way the two callers share the check.
+`not_listening.py`, `bridges.py`, `review_wake.py`, `merged.py`) and with a runner credential's row
+(`auth/caller.py`, on every call a runner makes); `revoke_agent` itself never calls it. Only the
+first has the column `revoke_due_at`, so `getattr(row, "revoke_due_at", None)` is not a fallback for
+an old schema and is not dead defensive code; it is the one way the two callers share the check.
+Since the card tsk-mdjps8xhj7qv the `getattr` is written in `runner_revoke.effective_revoked_at`,
+which `due` asks and which `member_views.py` reads for the credential list and counts.
 
 **Reason:** a survey for leftovers of older schemas found the `getattr`, and a first attempt to read the
 attribute directly broke the runner's hello with a 500, which `test_runner_revoke.py` caught.
@@ -1631,3 +1635,228 @@ part of what ruling Q1 withholds.
   itself trusts for a read.
 - Leaving the key out where the kind is `null`: the runner could not tell
   an older hub from an unlisted host.
+
+## A runner's repository patterns match by one rule for the placement check and the viewer's part; each caller keeps its own edge cases
+
+**Id:** 29730dad-3687-4fd9-87af-0d19a21510a5
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-3jhg5wn9r1xx (item 1), its survey and the lead's go on the plan; `hub/tests/test_runner_repository_match.py`
+**See:** placements.md#one-rule-for-when-a-placement-may-start-one-close-for-what-ends-it-from-outside — 2b1fd437-a82e-48a2-a1a2-31ea6ad6c39e — as of 2026-12-17
+**Revisit when:** the lead settles one of the edge cases below, the stored repository URL stops being `https://` with a lower-case host and no trailing slash (`forge.stored_repository_url`), or hello's `Capabilities` stops requiring `repositories` to be a list of non-empty text
+
+No behaviour changed. `runners.repository_name(url)` names a stored
+repository URL as a runner's `repositories` patterns do: without
+`https://` and without trailing slashes, case kept.
+`runners.pattern_matches(pattern, name)` says whether one pattern names
+such a name, by `fnmatchcase` (never `fnmatch`, which folds the case
+where the platform does), a pattern that is not text naming nothing.
+`runners.repository_offered(patterns, url)` names the URL once and asks
+it of each pattern. `placements.check_repository` (a new placement, a
+spec change, the consent `go`) calls `repository_offered`;
+`runners._capabilities_for` (the part of the runner a viewer who is not
+its owner reads, §15.3) names each of the viewer's URLs once per view and
+keeps a pattern that `pattern_matches` one of them. Both match by the one
+rule.
+
+Each caller keeps its own handling of what the other does not see, as it
+was before; none of these cases is settled:
+
+- A project without a repository (`None`): the check refuses it, 409
+  `repository_not_offered` with "the project has no repository"; the view
+  skips it. A project without a repository is reachable through the API
+  (a project may be created or changed without one). A runner that does
+  not offer the URL gets "the runner does not offer the project's
+  repository".
+- An empty URL: the check matches it as the name `""`, so a pattern `*`
+  takes it; the view skips it (`if url`). The stored form refuses an empty
+  URL, so only a row written by hand reaches either.
+- A `repositories` value that is not a list: the check iterates whatever
+  it is (a string's characters, a dict's keys, so `*` among them matches
+  everything); the view shows it as it is. Hello's validation stores a
+  list of text only.
+
+The order of the checks stays: placing refuses for the scope, the
+runner's attachment to the project (`runner_not_attached`), the runner's
+owner, the project's state, the live credential and the placement count
+first, then
+`harness_not_offered` (`check_offered`), then `repository_not_offered`.
+A spec change checks the harness and then the repository. The consent
+`go` (`_still_allowed`) checks the repository last, after the live
+credential, the open project, the owner's allowance and the harness. A
+restart and a `desired: running` do not check the repository.
+
+**Reason:** the match was written twice; a change to the normalisation or
+the matching function in one copy would let the check that decides where
+an agent may run and what a viewer is shown of the runner drift apart.
+Unifying the edge cases would change behaviour, so they are named here
+and left to a decision.
+
+**Rejected alternatives:**
+- Moving the `None` and non-list guards into `repository_offered`: either
+  choice changes one caller's answer.
+- A helper over many URLs for the view (`offered_patterns`): the view
+  needs which patterns match, not whether one does; with `pattern_matches`
+  it names each URL once per view and asks each pattern of those names.
+- The view calling `repository_offered([p], url)` for each pattern and
+  URL (the first form of this change): it named every URL once per
+  pattern and built a list for each pair, where the code before named
+  each URL once per view.
+
+## The request summary and the runner view drop the isolation's OS user by one strip; each keeps its own type handling
+
+**Id:** 69fbe112-1280-4e10-bb8e-e70aa3d4114e
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-3jhg5wn9r1xx (item 2), its survey and the lead's go on the plan; `hub/tests/test_runner_repository_match.py`
+**See:** placements.md#a-runners-repository-patterns-match-by-one-rule-for-the-placement-check-and-the-viewers-part-each-caller-keeps-its-own-edge-cases — 29730dad-3687-4fd9-87af-0d19a21510a5 — as of 2026-12-17
+**Revisit when:** a non-dict isolation can be stored (hello's `Isolation` model changes), or the request summary or the view starts showing more of the owner's target configuration
+
+No behaviour changed. `runners.isolation_without_user(isolation)` drops
+the OS `user` from a target's isolation in a shallow copy, the stored
+capabilities untouched; a missing `user` and `user: null` come out alike,
+without the key. `runners.without_user` (each target of a viewer's part of
+the runner, §15.3) and `placements._isolation` (the `isolation` of a
+consent request's placement summary, §15.11) call it, each with its own
+type handling as before: `without_user` returns a target that is not a
+dict, or whose isolation is not a dict, as it is; `_isolation` returns
+`None` for no isolation and fails on one that is neither a dict nor
+`None`. Hello's `Isolation` is always a dict, so neither case is reached
+from the API; which one is right is not settled.
+
+**Reason:** the user an owner's agents run as is the owner's
+configuration; two copies of the strip could drift and show it to one
+kind of reader and not the other.
+
+**Rejected alternatives:**
+- Having `_isolation` call `without_user({"isolation": found})`, as the
+  card proposed: it would pass a non-dict isolation through to the
+  request's readers instead of failing, a behaviour change.
+
+## A runner view reads the viewer's projects of the runner once, for `projects` and for the viewer's part of `capabilities`
+
+**Id:** 21f23ca3-82c6-4799-b6e8-203bf3a13501
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-3jhg5wn9r1xx (item 3) and its survey; `hub/tests/test_runner_view_reads.py`
+**Revisit when:** `projects` and the viewer's part of `capabilities` need different filters, or a runner list reads its rows' projects in one statement for all of them
+
+`runners.runner_view` reads the viewer's projects of the runner once
+(`_project_names`: the active attachments of the runner joined to the
+viewer's active memberships, human or agent, archived projects included,
+then their full names) and hands the result to both the view's `projects`
+and `_capabilities_for`, which filters `capabilities.projects` and
+`repositories` for a viewer who is not the runner's owner. Before, the
+view read the ids and the names twice. The filters, the shape and the
+order of the fields are as they were; the owner and the runner itself read
+`capabilities` whole and their `projects` once, as before.
+
+**Reason:** two statements a runner fewer for a viewer who is not its
+owner, for a runner that has reported its capabilities: measured with one
+shared project, `GET /runners` costs 3 + 7n statements on SQLite instead
+of 3 + 9n, 2 + 7n instead of 2 + 9n on MariaDB (no `BEGIN` sent), and
+2 + 8n instead of 2 + 10n on PostgreSQL; a project's runner list costs 8
+a runner instead of 10 on SQLite and MariaDB, 9 instead of 11 on
+PostgreSQL; the owner's own runners cost 3 a runner, 4 on PostgreSQL, as
+before. PostgreSQL's extra statement a runner is the view's
+`listening.is_listening`: the app shares the long-poll registry through
+the database there (`listening.start`, a no-op on the other engines), so
+a runner with no wait open in this process is looked up in `long_poll`.
+The saving of 2 a runner is the same on all three. A runner before its
+first hello costs the same as before: with no
+capabilities, `_capabilities_for` returned early and never made the
+second read. The server engines run at READ COMMITTED, where each
+statement sees what committed before it, so an attachment, a detach, a
+membership change or a rename that committed between the two reads could
+make `projects` and `capabilities.projects` disagree in one answer. Both
+now come from one list, so they agree. The view's other reads (the
+membership selection, the names, the repositories) are still separate
+statements and can each see a later commit; only the second computation
+of the list is gone.
+
+**Rejected alternatives:**
+- Skipping the repository read when the viewer has no project of the
+  runner, or `_capabilities_for` when the attachment view drops
+  `capabilities` anyway: further savings, each a change of its own.
+- Reading every row's projects in one statement: the lists still grow per
+  row through their visibility and credential reads (`tests/list_rows.py`
+  GROWING), which this change does not take on.
+
+## Who may act on a placement is the caller's relation to its runner and one table; an agent's side is read only where it is asked
+
+**Id:** bb7cda8c-7011-4f59-803f-e34457eca9e2
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-htyveqverjak, its survey and the lead's go on the plan; `hub/tests/test_placement_relation_matrix.py` (PR 1, the answers and statements pinned before), `hub/tests/test_placement_access.py`
+**See:** placements.md#only-the-runners-owner-answers-a-placements-consent-request — a35d39cd-b7ca-4cd8-941d-a420ba73336e — as of 2026-12-18
+**Revisit when:** a placement route gains an action (`nudge`, `replace`), the profile's owner or a scope starts to depend on the runner, or the non-member owner's calls get a membership-like caller of their own
+
+No behaviour changed. `placement_access.relation(mine, runner)` gives
+the caller's relation to the placement's runner, one of four values:
+`ADMIN_OWNER` (the runner's owner with `members:admin`, the right),
+`OWNER` (its owner without it, any trust, a guest and an owner from
+outside included), `OWNERS_AGENT` (an agent whose own human owns it) and
+`NONE`. `BY_RELATION` says what each value lets through as its own
+consent; `BY_PROFILE_OWNER`, `BY_PROPOSER` and `BY_ADMIN` say what the
+other inputs let through, and `RUNNER_SIDE_ONLY` what then needs the
+runner's side. `Relation.refusal` answers the scope first (`scope`, the
+route's `forbidden` with `details.scope`), then the side (`side`,
+`runner_owner_only`). `create_placement`, `patch_placement`,
+`restart_placement` and `delete_placement` ask it in place of
+`_has_right`, `_runner_side`, `_runner_owner` and the six booleans the
+`PATCH` combined; a `PATCH` is one action by its fields
+(`patch_action`: a change of spec, then a start, then a stop alone, else
+the retention).
+
+- **An agent's relation is resolved lazily, and the resolved value
+  decides.** A human's relation costs no statement: `members:admin` is
+  pure for a human, whose call never carries a proxy's go. Whether an
+  agent's human owns the runner is one read of its profile's owner
+  (`agent_owners.require_owner`), made by `Relation.of` once (which caches the value), and
+  only when the resolved value is needed. The runner's side is the
+  resolved value's membership of `RUNNER_SIDE` (`on_side`), asked only
+  where the routes asked `_runner_side` before: a creation, a change of
+  spec, a start and a restart, after the scope passed. A grant is looked
+  up in the resolved value's row of `BY_RELATION` where the
+  `OWNERS_AGENT` row holds the action; it holds none, so the scope of an
+  agent's call, its stop, retention and removal included, never needs
+  the read. Changing that row or `RUNNER_SIDE` changes what the routes
+  answer, and the matrix's cells catch it.
+- **The other inputs stay where they were read.** The profile's owner
+  (`pl.profile_owner`, up to 2 statements) is read by each route where it
+  was, before the gate; `members:admin` is asked of humans only. On the
+  routes with an existing placement (a change, a restart, a removal),
+  `_placement`/`_visible` spends an agent proxy's go first, and the
+  route's `_proposer` re-checks the already-spent go without spending it
+  again (one read of its request). A creation has no `_placement`: its
+  `require("agents:propose")` comes before `_runner`, and spends the go
+  there, as before.
+- **The non-member paths stay apart.** A human who is no member is
+  decided on the `Caller` before any membership or runner row exists:
+  `_owns_its_runner` (a joined read sent for every non-member caller, the
+  replay check of `placement_owner_line` too), `_runner_owner_line` and
+  `_outside_owner`, which takes the project lock. They keep their
+  queries, their place and the lock order. An `access.OutsideOwner` that
+  reaches the membership path is a human for the relation (`OWNER` on
+  its own runner).
+
+**Reason:** the gates of four routes were five predicates with three
+query shapes and a `PATCH` of six booleans; one value and one table
+make what each caller may do readable in one place, while the statements
+each route sends, the order of its refusals and the error each sends
+stay as `tests/test_placement_relation_matrix.py` pinned them.
+
+**Rejected alternatives:**
+- Computing the whole relation up front, an agent's side included: one
+  more statement for every agent's stop, retention and removal, and before
+  an agent's refused restart (the matrix's statement counts catch it).
+- Folding the non-member owner's line into the relation: it would read
+  the placement's runner before the project lock and change the
+  statements and the lock order of that path.
+- Folding the profile's owner into the relation: it is a property of the
+  agent, not the runner, and reading it lazily would save statements for
+  an admin owner's removal, a change of its own.

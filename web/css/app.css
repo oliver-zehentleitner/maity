@@ -802,8 +802,10 @@ a.id-ref:hover, a.id-ref:focus-visible { text-decoration: underline; }
 .claim-request-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin: 6px 0; }
 .claim-request-actions label { margin: 0; font-size: 0.85rem; }
 .claim-request-actions .hint { flex-basis: 100%; margin: 0; }
-/* Whose card it is, at the header's right: a round picture for a human, a rounded square for an agent. */
-.card-assignee { margin-inline-start: auto; display: inline-flex; align-items: center; gap: 4px; font-size: 0.8rem; color: var(--muted); }
+/* Whose card it is, at the header's right: a round picture for a human, a rounded square for an agent.
+   Positioned, so a plain one's visually-hidden words stay inside it: a phone's column strip does not
+   clip them, and a later column's widened the page. */
+.card-assignee { margin-inline-start: auto; display: inline-flex; align-items: center; gap: 4px; font-size: 0.8rem; color: var(--muted); position: relative; }
 .card-assignee.kind-human .avatar-svg, .card-assignee.kind-human .avatar-img { clip-path: circle(50%); }
 .card-assignee.kind-agent .avatar-svg, .card-assignee.kind-agent .avatar-img { clip-path: inset(0 round 4px); }
 .card h3 { font-size: 0.94rem; font-weight: 600; line-height: 1.35; margin: var(--s2) 0 var(--s1); }

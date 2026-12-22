@@ -48,7 +48,9 @@ from maity_hub.access import Membership, member_row, membership, reads_from_outs
 from maity_hub.auth import second_factor
 from maity_hub.auth.caller import Caller
 from maity_hub.cards import CLOSED
+from maity_hub.clock import ts
 from maity_hub.db import read_transaction
+from maity_hub.deleted_accounts import deleted, deleted_person, shape_deleted
 from maity_hub.deps import AnyCaller, HumanCaller, engine_of, reader_of, settings_of
 from maity_hub.errors import (
     ApiError,
@@ -66,17 +68,9 @@ from maity_hub.jourfixe import triage as jour_fixe_triage
 from maity_hub.models import Strict, Written, markdown, title
 from maity_hub.namespace import ProjectRoute
 from maity_hub.notifications import records
+from maity_hub.principals import handles_of, member_id, principal_id, principal_ids
 from maity_hub.replies import replies
 from maity_hub.scopes import tokens_of
-from maity_hub.views import (
-    deleted,
-    deleted_person,
-    handles_of,
-    member_id,
-    principal_id,
-    shape_deleted,
-    ts,
-)
 
 log = logging.getLogger(__name__)
 router = APIRouter(route_class=ProjectRoute)
@@ -470,7 +464,7 @@ def _view(conn: Connection, row: Any, known: _Known) -> dict[str, Any]:
         "options": row.options,
         "replies": replies(klass(row), row.options, action=row.action is not None),
         "priority": row.priority,
-        "to": _to(known, row),
+        "to": _to(known.principal, row),
         "asked_by": _asker(known, row),
         "on_behalf_of": _person(known, row.on_behalf_of, None),
         "task_id": task_id,
@@ -486,7 +480,7 @@ def _view(conn: Connection, row: Any, known: _Known) -> dict[str, Any]:
         "placement": placements.request_summary(conn, row.placement_id),
         "personal": bool(row.personal),
         "filed_by": row.filed_by,
-        "holder": _holder_of(known, row),
+        "holder": _holder_of(known.principal, row),
         "forwarding": row.forwarding or [],
         "humans_only": inbox.humans_only(row),
         "takeover_id": row.takeover_id,  # set by the hub only (§6.19)
@@ -504,21 +498,22 @@ def _view(conn: Connection, row: Any, known: _Known) -> dict[str, Any]:
     }
 
 
-def _to(known: _Known, row: Any) -> str:
-    """`inbox.Addressee.text` with the member id from the page's memberships."""
+def _to(principal: Callable[[int], str], row: Any) -> str:
+    """`inbox.Addressee.text` with the member id from `principal` (a page's memberships,
+    `_Known.principal`)."""
     to = inbox.addressee_of(row)
-    return to.shown(known.principal(to.member) if to.member is not None else None)
+    return to.shown(principal(to.member) if to.member is not None else None)
 
 
-def _holder_of(known: _Known, row: Any) -> str:
+def _holder_of(principal: Callable[[int], str], row: Any) -> str:
     """Who holds the request now (§7): `to` until its first forward, then a member id, or
     `trust:admin` while it is open to the admins and nobody has claimed it; the member id
-    from the page's memberships."""
+    from `principal` (a page's memberships, `_Known.principal`)."""
     if row.holder_member is not None:
-        return known.principal(row.holder_member)
+        return principal(row.holder_member)
     if row.holder_pool:
         return "trust:admin"
-    return _to(known, row)
+    return _to(principal, row)
 
 
 def _report_view(known: _Known, row: Any) -> dict[str, Any] | None:
@@ -543,8 +538,13 @@ def _refuse_a_report_request(row: Any) -> None:
 
 
 def _holder(conn: Connection, row: Any) -> str:
-    """`_holder_of` for one row: a page of one, as `request_view` is."""
-    return _holder_of(_known(conn, [row]), row)
+    """`_holder_of` for one row, reading only the membership it shows: one statement at
+    most, none for the admins' pool or a `to` that names no member."""
+    if row.holder_member is not None:
+        wanted = row.holder_member
+    else:
+        wanted = None if row.holder_pool else row.to_member
+    return _holder_of(principal_ids(conn, [wanted]).__getitem__, row)
 
 
 def _is_agent(conn: Connection, membership_id: int | None) -> bool:

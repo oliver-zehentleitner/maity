@@ -293,7 +293,7 @@ history and the process list.
 **Type:** decision
 **Status:** active
 **Evidence:** confirmed
-**Source:** runner design v2 §5.2, §8 and §10.1; implementation of runner slice R2, 2026-10-22 (which answers count as fatal, the superseded stream, `KillMode`); card tsk-vyp87d3hnbem (the lead's security review of 2026-11-13: a full disk must not stop the runner service for good), 2026-11-14
+**Source:** runner design v2 §5.2, §8 and §10.1; implementation of runner slice R2, 2026-10-22 (which answers count as fatal, the superseded stream, `KillMode`); card tsk-vyp87d3hnbem (the lead's security review of 2026-11-13: a full disk must not stop the runner service for good), 2026-11-14; card tsk-zn4bnfwgpst3 (the lock before the probes, on the plan the lead approved), 2026-12-18
 **Revisit when:** the hub gains a reason to answer a runner 4xx that a later retry could clear, or the runner runs more than one service per credential by design, or the service gets a way to tell a state directory that is gone from one that is full
 
 `maity-runner serve` backs off and says `hello` again only on no answer,
@@ -311,7 +311,11 @@ directory refuses the second service at its start, so the running one
 keeps the stream. A state directory the service cannot write ends it with
 78 too, so a unit pointed at the wrong path does not restart every ten
 seconds; that is decided at the start (the lock file in the state
-directory). Once serving, a status that cannot be written (a full disk)
+directory). The lock is taken after the pairing checks and before any
+harness probe, ssh connection, supervisor or keeper: a refused second
+service, or one a unit restarts while `stop-all` holds the lock, does none
+of that work, and an unpaired runner without a state directory still hears
+to pair rather than of a lock file it could not make. Once serving, a status that cannot be written (a full disk)
 backs off and says `hello` again like a hub outage: an exit with 78 there
 would leave the agents running unsupervised until someone started the
 service by hand, and the disk may have room again a minute later. The agents run in a tmux server
@@ -2645,7 +2649,9 @@ again; the entries by name stay beside it.) Codex keeps the clone's own
 credential readable, because its `maity` runs inside its sandbox. Claude
 Code's sandbox denies its commands the clone's own `.git/maity`, since
 its `maity` runs outside it. The forge login stays readable, because pushing
-needs it. opencode's `grep` and `glob` are off, since they cannot be
+needs it. (For a sandboxed Claude Code placement of a public GitHub repository,
+superseded by b791cf1a-2c28-484e-9553-ddf042a1c7be: push goes through the runner, pinned
+to the project repository, and gh's login directory is hidden there; a macOS Keychain login is not covered.) opencode's `grep` and `glob` are off, since they cannot be
 scoped to a path. maity and the runner
 run git only through `proc.GIT`, a clone into a missing directory, and
 `gc`'s pinned read; a test pins that.
@@ -7535,7 +7541,8 @@ the runner knows (`under`: the clone, the agents' file directory, the
 agents' home, the managed settings' own directory): that directory is
 opened, each directory below it is opened from the one before with
 `O_NOFOLLOW | O_DIRECTORY` (`dir_fd`), and the file from the last of
-them, so no link anywhere below the anchor is followed. In the runner's own process that is `limitread.take`;
+them, so no link anywhere below the anchor is followed (the walk is
+`fdwalk.descend`, shared with maity's other walks, d0f92e8e). In the runner's own process that is `limitread.take`;
 through sudo or on an ssh host it is the runner's own module there
 (`--under`, `--bytes`, `--offset`), within `READ_TIMEOUT`, a timeout
 turned into an `OSError` every caller handles. The supervisor's tick,
@@ -7576,6 +7583,63 @@ as the clone's. Walking down from the anchor refuses that swap.
   runner's: it would keep the unsafe read alive. Such a host reads
   nothing, as for the limit file, and an existing clone there is refused
   as `origin_mismatch` until the host's `maity` is updated.
+
+## One no-follow descriptor walk, one bounded read and one capability check (`fdwalk`); each caller keeps its root and its wording
+
+**Id:** d0f92e8e-6191-427e-b6d7-f37eb64c427b
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-zzjc91gq8ar1 and the lead's decisions on it (the root policy kept and pinned on both sides; the ref copy and the pointer read moved onto the shared read as commits of their own), 2026-12-18; `cli/src/maity/fdwalk.py`
+**Revisit when:** a caller needs a walk `descend` cannot give (another open flag on the way, such as the scratch's `O_PATH` route), or the root policy of one caller changes
+**See:** runner.md#files-on-the-agents-side-are-read-bounded-and-a-clone-only-in-the-start-task — 096be6c1-a4b4-400e-9e1d-f876c8000edd — as of 2026-12-18
+
+`maity.fdwalk` holds the three steps the walks below a directory someone
+else can write shared as copies: `supported()` (a name opens in a
+directory's descriptor without following a link), `descend()` (down from
+an open directory one name at a time, no link followed, every descriptor
+of its own closed on every way out) and `read_regular()` (a regular file
+of at most a limit, opened with `O_NOFOLLOW | O_NONBLOCK`, its type
+checked on the descriptor). scratchop, the worktree prune, limitread,
+inclone, clonecheck's ref copy and runner record, and the pointer block
+use them. What differs between them stays with each caller: whether its
+root is opened as it stands (the runner's own anchors: the workspaces
+root, a clone it located, limitread's `under`) or refused when it is a
+link (the clone's root in inclone, pointer and `opened_clone`), since
+`descend` never opens a root; how a missing name reads (absent, missing,
+"no such file", an error); the refusal wording, from the failure's kind
+(`StepError`); what to do where the check is False; and inclone's `.git`
+device and inode check at each step, a hook. `descend` and the callers let
+a descriptor go only once the one that takes its place is held, and drop
+an error that close reports there (`release`), so a failing close leaves
+nothing open and closes no number twice. When `read_regular` (or the
+pointer block's read around `read_fd`) refuses a file (`NotRegular`,
+`TooLarge`) it lets the file's descriptor go with `release` too, so the refusal is what its caller sees and not a close
+error after it, while a read that succeeded still raises its close's
+error (tsk-q4rxzwv94vbs). `read_regular` always opens
+with `O_NONBLOCK`: its type check runs on the open descriptor, so every
+kind of file has to open at once for a non-regular one to be refused
+there; the ref copy opened without it before, and now refuses a
+non-regular file at that point instead of reading it.
+
+**Reason:** six copies of the same walk drifted apart in small ways (one
+took `EMLINK` as a link, one looked at the name after a failure, one read
+without `O_NONBLOCK`). One walk and one read leave the policy differences visible as each caller's
+own few lines, pinned by tests on both sides.
+
+**Rejected alternatives:**
+- One root policy for every caller (always refuse a linked root, or
+  always follow it): refusing breaks configured roots that run through a
+  link (a symlinked temp directory, `/home` on some systems); following
+  it would let an agent's link at a clone's root lead maity out of it.
+- `descend` opening the root itself, with a flag for the policy: the
+  callers open their roots in four different ways (as it stands, no
+  follow, a checked clone's descriptor, the scratch's `O_PATH` route from
+  `/`), so the flag would be the whole difference again.
+- Moving inclone's scratch route, scratchop's `O_PATH` widening and uid
+  checks, and the reads that truncate (`limitread.take`) or check hard
+  links (`inclone.read`) into fdwalk too: each is one caller's own, and
+  a shared form would carry options for a single user.
 
 ## A placement's log is held to `log_keep_bytes` by its own writer, keeping the newest half
 
@@ -10822,3 +10886,58 @@ advertised unavailable with its reason, the same answer as here.
 - A wording of its own for a host's timeout (`version_timed_out`): the
   local probe says `version_failed` for it, and the hub's reasons are the
   same for both host kinds.
+
+## A sandboxed Claude Code placement of a GitHub repository pushes through `maity git push`, and a public GitHub repository's placement starts without gh's login directory
+
+**Id:** b791cf1a-2c28-484e-9553-ddf042a1c7be
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** owner decision (req-4heshq9ycxsa), lead answers to the option's open questions, 2026-12-11; lead decision on the merge with the GitLab forge kind (GitLab repositories exempt), 2026-12-22; card tsk-anek9pkb5r82; `gitpush.py`, `adapters.py` (`push_record`, `pushes_through_maity`, `answers_anonymously`, GIT_PUSH_DENIED), `supervisor.py` (FORGE_LOGIN, `_forge_login`); tests in `cli/tests/test_gitpush.py` and `cli/tests/test_gitpush_deny.py`
+**See:** runner.md — ea36c196-f8e6-43ae-bc47-49c8d5379a65 — as of 2026-12-11
+**Revisit when:** `maity git fetch` lands; a per-repository token (option 2) lands; Claude Code's permission rules or sandbox change how a deny on `git push` or on a home directory applies; the runner is to keep a gh login in the macOS Keychain from a sandboxed command
+
+Push goes through the runner, pinned to the project repository: a
+sandboxed Claude Code placement with a plain `host/owner/name`
+repository on GitHub (a host the runner's `[forges]` does not list as
+GitLab) pushes with `maity git push`, which runs outside the sandbox
+like every `maity` call, takes the repository from the runner's record,
+and uses gh's login only. `git push` itself, plain and as
+`git -C <clone> push`, is denied there, and the start prompt names
+`maity git push`. The default branch is refused for every placement, a
+lead's included: merges go through the pull request path. Tags are
+refused: the owner pushes them.
+
+At each such start the runner asks the repository, without a login,
+whether it answers `git ls-remote` (short timeout; no answer counts as
+private). A public repository's placement starts with gh's login
+directory (`~/.config/gh`) hidden from the sandbox, for reading and
+writing; that is verified on Linux. A gh login kept in the macOS
+Keychain is not covered: the deny names a directory, and no
+platform-specific protection is part of this decision. A private
+repository's placement is unchanged, because its fetch needs the login,
+until `maity git fetch` (a later card) or a per-repository token. The
+runner logs the state per placement only
+(`public, login directory hidden` or `private, unchanged`). Other
+harnesses: unchanged.
+
+This holds for GitHub repositories only. A GitLab repository's
+placement is unchanged, public or not: `maity git push` refuses its
+record, so its start does not ask, gh's login directory stays readable
+in its sandbox, and `git push` stays allowed and uses the machine's
+login as before. Closing that is left to a later card.
+
+**Reason:** the owner wants a push pinned to the project repository now,
+with no new credential and no new hub rights; `maity` already runs
+outside Claude Code's sandbox with the repository fixed by the runner,
+as `maity gh` does. Hiding the login everywhere would break a private
+repository's fetch until a fetch path exists.
+
+**Rejected alternatives:**
+- A per-repository scoped token (option 2): not now; planned as a later
+  card.
+- Write rights for the hub's App: not wanted.
+- Hiding the login for private repositories too: their fetch would fail
+  until `maity git fetch` or option 2.
+- Pushing the default branch or tags through `maity git push`: merges go
+  through the pull request path, tags are the owner's.

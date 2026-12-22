@@ -46,10 +46,10 @@ from maity_hub.errors import (
     unauthenticated,
 )
 from maity_hub.mail import address as addresses
+from maity_hub.member_views import human_member
 from maity_hub.notifications import records
 from maity_hub.notifications.address import void_pending_address
 from maity_hub.ratelimit import Attempt, Limiter
-from maity_hub.views import human_member
 
 router = APIRouter(prefix="/auth")
 

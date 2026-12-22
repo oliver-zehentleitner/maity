@@ -32,7 +32,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from maity import clonecheck, hub, repourl, state, textsafe
+from maity import clonecheck, ghpr, hub, repourl, state, textsafe
 from maity.runner import gitleftovers, limitread, loop, restart, scratchop
 from maity.stamp import stamp as utc_stamp
 
@@ -61,6 +61,7 @@ from .join import (
     join_detail,
     refusal_line,
 )
+from .private import FORGE_LOGIN as FORGE_LOGIN
 from .private import MAITY_HOME_STATE as MAITY_HOME_STATE
 from .private import MAITY_OUTSIDE_HARNESSES as MAITY_OUTSIDE_HARNESSES
 from .private import other_credentials as other_credentials
@@ -2892,7 +2893,11 @@ class Supervisor:
         # The password holder first, so every sandbox of this start is denied a path that exists;
         # only here: an ssh host's sessions get no test cluster (adapters.pg_launch).
         holder = self._pg_holder(target) if target.as_user.here else None
-        private = self._private(target, place, scratch, harness.id)
+        # Not asked for a GitLab repository: its push does not go through the runner
+        # (adapters.pushes_through_maity), so its placement starts as before.
+        forge = config.forge_of(self.cfg.forges, p["workspace"].get("repository") or "")
+        login = forge != ghpr.GITLAB and self._forge_login(p, harness, view.sandbox)
+        private = self._private(target, place, scratch, harness.id, login)
         if holder is not None:
             private = (*private, holder)
         pg_pass = None
@@ -2944,7 +2949,7 @@ class Supervisor:
             skill=skill,
             skill_source=self._skill_source(p) if skill is not None else None,
             venvs=venvs,
-            forge=config.forge_of(self.cfg.forges, p["workspace"].get("repository") or ""),
+            forge=forge,
         )
 
     def _skill_source(self, p: dict[str, Any]) -> Path | None:
@@ -3439,14 +3444,16 @@ class Supervisor:
 
     def _private(
         self, target: Target, place: workspace.Workspace, scratch: Path | None = None,
-        harness_id: str = "",
+        harness_id: str = "", forge_login: bool = False,
     ) -> tuple[Path, ...]:  # fmt: skip
         """What the agent's sandbox may not read, as the agents' side of `target` sees it: its
         user's home secrets, its own files (every agent's socket, log and settings), the
         other clones' credentials and the other placements' scratch (all but `scratch`, its
         own) it can list; here also the runner's state and config. For a harness whose `maity`
-        runs outside its sandbox (`harness_id`), `maity`'s own state in the home as well."""
+        runs outside its sandbox (`harness_id`), `maity`'s own state in the home as well, and
+        with `forge_login` (`_forge_login`) the forge login."""
         outside = harness_id in MAITY_OUTSIDE_HARNESSES
+        login = forge_login and outside
         as_user = target.as_user
         assert target.agent_files is not None  # noqa: S101 - connected before a launch
         try:
@@ -3466,11 +3473,27 @@ class Supervisor:
         if not as_user.here:  # an ssh host: its home was read on connecting
             return private_paths(None, target.agent_files.parent, place.repo, others,
                                  (target.agent_files,), here=False,
-                                 maity_outside=outside)  # fmt: skip
+                                 maity_outside=outside, forge_login=login)  # fmt: skip
         home = config.home_of(as_user.user) if as_user.user else Path.home()
         return private_paths(self.cfg.state_dir, home, place.repo, others,
                              (self.cfg.path, target.agent_files),
-                             maity_outside=outside)  # fmt: skip
+                             maity_outside=outside, forge_login=login)  # fmt: skip
+
+    def _forge_login(self, p: dict[str, Any], harness: config.Harness, sandbox: bool) -> bool:
+        """Whether gh's login directory (FORGE_LOGIN) is hidden from this placement's sandbox:
+        a sandboxed Claude Code placement whose push goes through the runner
+        (`adapters.push_record`'s repository) and whose repository answers without a login now
+        (`adapters.answers_anonymously`). Only the directory: a login in the macOS Keychain is
+        not covered. Logged per placement as a state only: public, login directory hidden, or
+        private, unchanged. The caller (`_context`) does not ask for a GitLab repository: its
+        placement is unchanged, public or not, and gh's login directory stays readable there."""
+        repository = adapters.pushed_repository(harness.id, p) if sandbox else ""
+        if not repository:
+            return False
+        public = adapters.answers_anonymously(repository)
+        state_text = adapters.LOGIN_PUBLIC if public else adapters.LOGIN_PRIVATE
+        self.log(f"{p['id']}: forge login: {state_text}")
+        return public
 
     def _default_target(self) -> str:
         return next(iter(self.targets), "local")
