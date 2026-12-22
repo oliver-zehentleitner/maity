@@ -34,6 +34,7 @@ const CLOCK_START = Date.parse("2026-12-01T00:00:00Z");
   };
 }
 const fs = require("fs");
+const os = require("os");
 const path = require("path");
 const vm = require("vm");
 const WEB = process.argv[2];
@@ -2184,13 +2185,41 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   // A handle's syntax is one pattern, js/dom.js's NAME_RULES.handle (tsk-j9cpht9kf9yn): no other page writes its own.
   // js/api.js is the fixture hub, left out: its copies are tsk-808exssdj9wt's. A pattern that holds a handle inside
   // a larger one (an image or attachment address, an id link) is no copy; the literal matches the whole regex only.
+  // The scan walks every directory under js/ (the dashboard loads nested scripts, js/i18n/languages.js), naming each
+  // file by its "/"-joined path from the root; only the top-level api.js is left out. A built tree is its negative control.
   {
     const handleLiteral = "/^[a-z0-9][a-z0-9-]{1,30}$/";
-    const handleCopies = fs.readdirSync(path.join(WEB, "js")).filter((f) => f.endsWith(".js") && f !== "api.js")
-      .map((f) => [f, fs.readFileSync(path.join(WEB, "js", f), "utf8").split(handleLiteral).length - 1]).filter(([, n]) => n > 0);
+    const handleCopiesIn = (root) => {
+      const found = [];
+      const walk = (rel) => {
+        for (const ent of fs.readdirSync(path.join(root, ...rel), { withFileTypes: true })) {
+          const parts = rel.concat(ent.name);
+          const name = parts.join("/");
+          if (ent.isDirectory()) walk(parts);
+          else if (ent.isFile() && name.endsWith(".js") && name !== "api.js") {
+            const n = fs.readFileSync(path.join(root, ...parts), "utf8").split(handleLiteral).length - 1;
+            if (n > 0) found.push([name, n]);
+          }
+        }
+      };
+      walk([]);
+      return found.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+    };
+    const handleCopies = handleCopiesIn(path.join(WEB, "js"));
     expect(JSON.stringify(handleCopies) === JSON.stringify([["dom.js", 1]])
       && win.Maity.dom.NAME_RULES.handle.test.source === "^[a-z0-9][a-z0-9-]{1,30}$",
       "handles: the plain handle pattern is written once, in js/dom.js " + JSON.stringify(handleCopies));
+    const handleTree = fs.mkdtempSync(path.join(os.tmpdir(), "maity-handle-"));
+    let plantedCopies;
+    try {
+      fs.mkdirSync(path.join(handleTree, "i18n"));
+      for (const f of ["dom.js", "api.js", path.join("i18n", "x.js")]) fs.writeFileSync(path.join(handleTree, f), "const h = " + handleLiteral + ";\n");
+      plantedCopies = handleCopiesIn(handleTree);
+    } finally {
+      fs.rmSync(handleTree, { recursive: true, force: true });
+    }
+    expect(JSON.stringify(plantedCopies) === JSON.stringify([["dom.js", 1], ["i18n/x.js", 1]]),
+      "handles: the scan finds a nested copy and leaves out only the top-level api.js " + JSON.stringify(plantedCopies));
   }
   // One way to say a success, the hub's field refusals and a form field (tsk-d2mm4pwvwzza). A case
   // reads false, never throws, where its helper is gone, so each fails on its own.
