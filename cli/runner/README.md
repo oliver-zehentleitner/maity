@@ -257,9 +257,14 @@ at each start of such a placement. What the checks ask:
 - `known_hosts`: an absolute path; a regular file of the runner's user or
   root, not writable by group or others. The runner takes the lines whose
   host field names exactly the host (or `[host]:port` for a port other
-  than 22), 1 to 16 of them, without their comments. A hashed name is not
-  read. A marker (`@cert-authority`, `@revoked`) or a pattern that covers
-  the host is an error, never skipped.
+  than 22), 1 to 16 of them, without their comments. Every other line
+  that speaks about that name is an error, never skipped: a line with a
+  marker (`@cert-authority`, `@revoked`), a pattern (`*`, `?`) or a
+  negation (`!`) that matches it, the way ssh matches a name (brackets
+  stand for themselves, the case of letters does not count). A marker on
+  a hashed name is an error too, since the runner cannot read which host
+  it is for. A hashed name without a marker is passed over: write the
+  host's name.
 - The path of the socket the agent will listen on,
   `agents/<placement id>/push/agent.sock` in the agents' files directory:
   it must fit a Unix socket's path (107 bytes on Linux, 103 on macOS) and
@@ -269,10 +274,20 @@ at each start of such a placement. What the checks ask:
 
 What is in the code and not switched on: for a sandboxed Claude Code
 placement on the local backend, the runner would start one `ssh-agent`
-per placement as the agents' user, hand it the key on standard input and
-end it with the session, with the key's text in no file on the agents'
-side, no record, no log line and no argument, and the key named in the
-log by its public fingerprint. It stays off until the runner also writes
+per placement as the agents' user, as the last step before the session's
+own start, and hand it the key on standard input, with the key's text in
+no file on the agents' side, no record, no log line and no argument, and
+the key named in the log by its public fingerprint. The loading program
+gets no terminal and no asking program, so a key with a passphrase fails
+to load and nothing waits for one. Each tick, a placement without a live
+session has no agent: whatever ended the session, and also after a
+runner restart or with the `push_key` taken out of the configuration,
+the agent is ended in the tick that sees the session gone. An end is a
+SIGTERM, up to 2 s of looking, then a SIGKILL and 2 s more; the agent's
+directory goes only once the agent is seen gone. One that cannot be seen
+to end keeps its directory, gets no second agent beside it, is named in
+the log and is tried again a minute later. All of this stays off until
+the runner also writes
 the record through which `maity git push` uses that agent. Other
 harnesses, Claude Code without its sandbox, and ssh hosts are kept out
 by their own conditions, each with its reason in the log.
