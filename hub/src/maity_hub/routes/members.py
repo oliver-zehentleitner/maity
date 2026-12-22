@@ -71,6 +71,7 @@ from maity_hub.notifications import security_events
 from maity_hub.principals import member_id, principal_id
 from maity_hub.scopes import (
     EXPERT_FIELD_ROLES,
+    HUMAN_TRUSTS,
     MEMBER_RULE_ROLES,
     OUTSIDE,
     ROLES,
@@ -482,7 +483,7 @@ def validate_assignment(
             errors["trust"] = OUTSIDE
         elif trust not in TRUSTS:
             errors["trust"] = "unknown"
-        elif trust == "owner" and kind != "human":
+        elif trust in HUMAN_TRUSTS and kind != "human":
             errors["trust"] = "humans_only"
         values["trust"] = trust
     if role is not None:

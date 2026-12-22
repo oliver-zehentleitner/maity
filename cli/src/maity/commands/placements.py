@@ -200,9 +200,12 @@ def cmd_runners(args: argparse.Namespace) -> int:
 
 
 def cmd_roles(args: argparse.Namespace) -> int:
-    """`GET …/roles` (§2.3): the built-in roles and the project's own, each with what it means;
-    a project role with the built-in role whose permissions it has. Read only: a project's roles
-    are set by a human with `project:admin`, in the dashboard."""
+    """`GET …/roles` (§2.3): the built-in roles and the project's own, each with what it means
+    and its scopes; a project role with the built-in role whose permissions it has; then what
+    trust `owner` and `admin` add. Everything printed is the hub's answer: a project role's
+    scopes are its base's as `builtin` lists them, and a hub that sends no `scopes` or `trusts`
+    gets the lines without them. Read only: a project's roles are set by a human with
+    `project:admin`, in the dashboard."""
     session = Session(args.options)
     answer = session.client.call("GET", session.project_path("roles"))
     if args.json:
@@ -213,22 +216,52 @@ def cmd_roles(args: argparse.Namespace) -> int:
     def entries(key: str) -> list[dict[str, Any]]:
         return [r for r in answer.get(key) or [] if isinstance(r, dict)]
 
-    def show(role: dict[str, Any], line: str) -> None:
+    def listed(scopes: Any) -> str | None:
+        """The scopes as one line, `none` for an empty list; None where the hub sent no list."""
+        if not isinstance(scopes, list):
+            return None
+        return ", ".join(textsafe.inline(s) for s in scopes) or "none"
+
+    def show(role: dict[str, Any], line: str, scopes: Any) -> None:
         description = role.get("description")
         print(f"  {line}: {textsafe.inline(description)}" if description else f"  {line}")
+        if (held := listed(scopes)) is not None:
+            print(f"    scopes: {held}")
         if args.guide and role.get("guide"):
             for quoted in textsafe.quote(role["guide"]):
                 print(f"    {quoted}")
 
+    builtin = entries("builtin")
     print("built-in roles")
-    for role in entries("builtin"):
-        show(role, textsafe.inline(role.get("name")))
+    for role in builtin:
+        show(role, textsafe.inline(role.get("name")), role.get("scopes"))
+    base_scopes = {r["name"]: r.get("scopes") for r in builtin if isinstance(r.get("name"), str)}
     own = entries("custom")
     print("project roles" if own else "project roles: none")
     for role in own:
+        base = role.get("base")
         show(
             role,
-            f"{textsafe.inline(role.get('name'))} (permissions of "
-            f"{textsafe.inline(role.get('base'))})",
+            f"{textsafe.inline(role.get('name'))} (permissions of {textsafe.inline(base)})",
+            base_scopes.get(base) if isinstance(base, str) else None,
         )
+    trusts = entries("trusts")
+    if trusts:
+        print("trusts")
+    for trust in trusts:
+        print(f"  {textsafe.inline(trust.get('name'))} adds: {listed(trust.get('adds')) or '-'}")
+        if "agent" in trust:
+            agent = trust["agent"]
+            if agent is None:
+                print("    an agent: never holds this trust")
+            elif isinstance(agent, dict):
+                adds, limited = agent.get("adds"), agent.get("limited")
+                limited = limited if isinstance(limited, list) else []
+                held = [
+                    f"{textsafe.inline(s)} (limited)" if s in limited else textsafe.inline(s)
+                    for s in (adds if isinstance(adds, list) else [])
+                ]
+                print(f"    an agent: {', '.join(held) or 'none'}")
+        if (proxy := listed(trust.get("proxy_adds"))) is not None:
+            print(f"    a proxy: {proxy}")
     return EXIT_OK

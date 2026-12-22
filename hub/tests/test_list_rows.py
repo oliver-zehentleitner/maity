@@ -100,7 +100,9 @@ NOT_LISTS = {
     "/projects/{}/{}/placements/{}": "one placement",
     "/projects/{}/{}/probe": "the forge's state",
     "/projects/{}/{}/requests/{}": "one request",
-    "/projects/{}/{}/roles": "`builtin`: the catalog; `custom`: the project's own few",
+    "/projects/{}/{}/roles": (
+        "`builtin`: the catalog; `custom`: the project's own few; `trusts`: the hub's own grants"
+    ),
     "/projects/{}/{}/rules": "a text",
     "/projects/{}/{}/takeovers/{}": "one takeover",
     "/projects/{}/{}/tasks/{}": "one card; its edges, links and mentions are its own",
@@ -146,7 +148,7 @@ LIST_KEYS: dict[str, set[str]] = {
         "placements",
         "shared_environment",
     },
-    "/projects/{}/{}/roles": {"builtin", "custom"},
+    "/projects/{}/{}/roles": {"builtin", "custom", "trusts"},
     "/projects/{}/{}/tasks/{}": {
         "claim_requests",  # at most one waiting request (§6.4)
         "depends_on",
