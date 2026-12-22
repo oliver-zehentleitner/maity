@@ -10,12 +10,13 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
-from sqlalchemy import Engine, update
+from sqlalchemy import Engine, select, update
 
 from maity_hub import access, events, orgs
 from maity_hub import tables as t
 from maity_hub.auth.caller import Caller
 from maity_hub.errors import ApiError
+from maity_hub.routes import projects as project_routes
 from tests import flow
 from tests.conftest import ClientFactory
 from tests.test_orgs import make_org
@@ -40,7 +41,7 @@ def world(make_client: ClientFactory, migrated: Engine) -> dict[str, Any]:
         "/projects", {"slug": "shop", "name": "Shop", "owner": "oz-team", "public_page": "off"}
     )
     assert made.status_code == 201, made.text
-    return {"owner": owner.id, "team": team, "two": two}
+    return {"owner": owner.id, "team": team, "two": two, "client": owner}
 
 
 class Calls:
@@ -179,3 +180,80 @@ def test_the_routes_own_project_lock_is_the_one_taken(
         orgs.lock_for(conn, read, relock=routes_lock)
     assert used == [read.project.id]
     assert calls.taken == [("org", world["team"]), ("project", read.project.id)]
+
+
+# --- through the routes, with their answers from project_views (#2781) -------------------------
+#
+# The project routes' answers are built by `project_views.project_view` and `confirmed_by_of`
+# since views.py was split. These pin that what those answers show is the project as `lock_for`
+# returned it, read under the lock after the organisation's, not the route's first read. Only
+# functions of modules are replaced here (the routes' `lock_project`, `orgs.lock`), never a
+# method of a process-wide object, which the shadow check after each test would name.
+
+URL = "https://github.com/acme/shop"
+OTHER = "https://github.com/acme/other"
+
+
+def at_the_routes_lock(
+    monkeypatch: pytest.MonkeyPatch, values: dict[str, Any] | None = None
+) -> Calls:
+    """`Calls` on the route's own project lock, the name `routes.projects` imported and passes
+    to `lock_for` as `relock`; another writer's `values` land between its read and that lock."""
+    calls = Calls(monkeypatch, values)
+    monkeypatch.setattr(project_routes, "lock_project", calls.project_lock)
+    return calls
+
+
+def project_id(engine: Engine, slug: str) -> str:
+    with engine.connect() as conn:
+        found: str = conn.execute(
+            select(t.project.c.id).where(t.project.c.slug == slug)
+        ).scalar_one()
+    return found
+
+
+def test_a_rename_answers_the_project_as_locked_under_its_new_name(
+    world: dict[str, Any], migrated: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The owning organisation, then the project; the answer names the new full name and keeps
+    the change another writer committed before the project's lock."""
+    owner: flow.Human = world["client"]
+    shop = project_id(migrated, "shop")
+    calls = at_the_routes_lock(monkeypatch, {"name": "Locked"})
+    renamed = owner.patch("/projects/oz-team/shop", {"slug": "store", "reason": "new name"})
+    assert renamed.status_code == 200, renamed.text
+    assert calls.taken[:2] == [("org", world["team"]), ("project", shop)]
+    answer = renamed.json()
+    assert (answer["full_name"], answer["name"]) == ("oz-team/store", "Locked")
+    assert answer["owner"] == {"id": world["team"], "handle": "oz-team"}
+
+
+@pytest.mark.parametrize("meanwhile", [None, OTHER])
+def test_a_confirmation_decides_on_the_repository_under_the_lock_and_names_who_confirmed(
+    world: dict[str, Any], migrated: Engine, monkeypatch: pytest.MonkeyPatch, meanwhile: Any
+) -> None:
+    """The repository the confirmation compares is the locked project's: one changed between
+    the route's read and the lock is `repository_changed`, never confirmed. Otherwise the
+    answer's `confirmed_by` (`project_views.confirmed_by_of`) names the caller."""
+    owner: flow.Human = world["client"]
+    carried = owner.patch("/projects/oz-team/shop", {"repository": {"url": URL}})
+    assert carried.status_code == 200, carried.text
+    shop = project_id(migrated, "shop")
+    calls = at_the_routes_lock(
+        monkeypatch, None if meanwhile is None else {"repository_url": meanwhile}
+    )
+    answer = owner.post("/projects/oz-team/shop/repository/confirm", {"url": URL})
+    assert calls.taken[:2] == [("org", world["team"]), ("project", shop)]
+    if meanwhile is None:
+        assert answer.status_code == 200, answer.text
+        assert answer.json()["repository"]["confirmed_by"] == {
+            "id": world["owner"],
+            "handle": "maintainer",
+        }
+        return
+    error = answer.json()["error"]
+    assert (answer.status_code, error["code"], error["details"]) == (
+        409,
+        "conflict",
+        {"reason": "repository_changed", "url": OTHER},
+    )
