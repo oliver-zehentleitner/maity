@@ -933,9 +933,9 @@ def test_only_a_write_readiness_reads_computes_the_open_release(
     calls: list[str] = []
     live = releases._live
 
-    def counted(conn: Any, release_card: Any, fg: Any) -> dict[str, Any]:
+    def counted(conn: Any, release_card: Any, fg: Any, *rest: Any) -> dict[str, Any]:
         calls.append(release_card.id)
-        return live(conn, release_card, fg)
+        return live(conn, release_card, fg, *rest)
 
     monkeypatch.setattr(releases, "_live", counted)
 
@@ -952,3 +952,30 @@ def test_only_a_write_readiness_reads_computes_the_open_release(
     linked = {"ships_with": [shipped["id"]]}
     assert count(lambda: owner.patch(f"{path}/{other['id']}", linked)) == 1
     assert count(lambda: owner.post(path, {"title": "x", "ships_with": [other["id"]]})) == 1
+
+
+def test_a_recheck_keeps_the_probe_source_its_readiness_rested_on(
+    owner: flow.Human, migrated: Engine, probe: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`recheck` samples `probe_configured` once and judges readiness on that same sample:
+    a source choice can change it between two reads, and a `probe_seen` that differs from
+    what readiness used would let a later card write pass over the change for good."""
+    _empty_checklist(owner)
+    card = release(owner)  # configured, ready and announced at creation
+    assert _announced(migrated, card)
+    answers = iter([False, True, True])  # a second read would see the source come back
+    samples: list[bool] = []
+
+    def flipping(*_: Any) -> bool:
+        samples.append(next(answers))
+        return samples[-1]
+
+    monkeypatch.setattr(releases, "probe_configured", flipping)
+    with migrated.begin() as conn:
+        project_id = conn.execute(select(t.project.c.id)).scalar()
+        releases.recheck(conn, project_id, None)  # type: ignore[arg-type]
+    assert samples == [False]
+    with migrated.connect() as conn:
+        stored = select(t.card.c.release_data).where(t.card.c.id == card["id"])
+        data: dict[str, Any] = conn.execute(stored).scalar() or {}
+    assert (data.get("probe_seen"), data.get("ready_announced")) == (False, False)

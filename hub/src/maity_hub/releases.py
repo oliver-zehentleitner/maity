@@ -213,12 +213,18 @@ def probe_configured(conn: Connection, project_id: str, fg: forge.Forge) -> bool
     return via is not None
 
 
-def _live(conn: Connection, card: Any, fg: forge.Forge) -> dict[str, Any]:
-    """Pull requests, groups and readiness as the release stands now."""
+def _live(
+    conn: Connection, card: Any, fg: forge.Forge, configured: bool | None = None
+) -> dict[str, Any]:
+    """Pull requests, groups and readiness as the release stands now. `configured` is
+    `probe_configured` when the caller sampled it already (`recheck`): readiness must rest on
+    the very value the caller keeps, since a source choice can change it between two reads."""
     shipped = dependencies(conn, card.id)
     prs = pull_requests(conn, card, shipped)
     grouped = groups(conn, shipped)
-    ready = readiness(card, shipped, prs, grouped, probe_configured(conn, card.project_id, fg))
+    if configured is None:
+        configured = probe_configured(conn, card.project_id, fg)
+    ready = readiness(card, shipped, prs, grouped, configured)
     return {"pull_requests": prs, "groups": grouped, "readiness": ready}
 
 
@@ -226,7 +232,11 @@ _UNREAD = object()  # release_view's `tag` when the caller did not read it ahead
 
 
 def release_view(
-    conn: Connection, card: Any, fg: forge.Forge, tag: Any = _UNREAD
+    conn: Connection,
+    card: Any,
+    fg: forge.Forge,
+    tag: Any = _UNREAD,
+    configured: bool | None = None,
 ) -> dict[str, Any]:
     """The release object; a closed release serves what was frozen at its close (§6.7).
 
@@ -235,7 +245,7 @@ def release_view(
     """
     data = card.release_data or {}
     version = data.get("version") or card.release_version
-    computed = data.get("frozen") or _live(conn, card, fg)
+    computed = data.get("frozen") or _live(conn, card, fg, configured)
     if tag is _UNREAD:
         tag = _observation(conn, card.project_id, "tag", f"v{version}")
     return {
@@ -367,7 +377,7 @@ def recheck(
         and not _reads(conn, card.id, written)
     ):
         return
-    view = release_view(conn, card, fg)
+    view = release_view(conn, card, fg, configured=configured)  # one sample for both
     announced = bool(data.get("ready_announced"))
     ready = bool(view["readiness"]["ready"])
     if ready == announced and data.get(PROBE_SEEN) is configured:
