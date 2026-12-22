@@ -921,3 +921,34 @@ def test_a_write_to_a_card_the_release_does_not_read_changes_nothing(
     _set(migrated, other, status="review")
     assert owner.patch(path, {"status": "done"}).status_code == 200
     assert _announced(migrated, card) and len(_events(migrated, "release_ready")) == 1
+
+
+def test_only_a_write_readiness_reads_computes_the_open_release(
+    owner: flow.Human, migrated: Engine, probe: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A card write pays for the open release's `_live` (its pull requests, groups and probe
+    check) only when it wrote something that computation reads (hub/context/releases.md)."""
+    shipped, card = _shipped_ready(owner, migrated)
+    other = task(owner)
+    calls: list[str] = []
+    live = releases._live
+
+    def counted(conn: Any, release_card: Any, fg: Any) -> dict[str, Any]:
+        calls.append(release_card.id)
+        return live(conn, release_card, fg)
+
+    monkeypatch.setattr(releases, "_live", counted)
+
+    def count(write: Any) -> int:
+        calls.clear()
+        response = write()
+        assert response.status_code in (200, 201), response.text
+        return len(calls)
+
+    path = "/projects/maintainer/maity/tasks"
+    assert count(lambda: owner.patch(f"{path}/{other['id']}", {"title": "Renamed"})) == 0
+    assert count(lambda: owner.post(path, {"title": "Another card"})) == 0
+    assert count(lambda: owner.patch(f"{path}/{shipped['id']}", {"title": "Renamed"})) == 1
+    linked = {"ships_with": [shipped["id"]]}
+    assert count(lambda: owner.patch(f"{path}/{other['id']}", linked)) == 1
+    assert count(lambda: owner.post(path, {"title": "x", "ships_with": [other["id"]]})) == 1

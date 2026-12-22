@@ -291,6 +291,19 @@ def close(conn: Connection, card_id: str, fg: forge.Forge) -> None:
     conn.execute(update(t.card).where(t.card.c.id == card.id).values(release_data=data))
 
 
+def _reads(conn: Connection, release_id: str, card_id: str) -> bool:
+    """Whether the release's readiness reads the card: the release itself or one it ships."""
+    if card_id == release_id:
+        return True
+    e = t.card_edge.c
+    shipped = conn.execute(
+        select(e.to_card).where(
+            e.from_card == release_id, e.to_card == card_id, e.kind == "depends_on"
+        )
+    ).first()
+    return shipped is not None
+
+
 def open_release(conn: Connection, project_id: str) -> Any:
     """The project's open release card (`release_in_flight`, at most one), or None."""
     return conn.execute(
@@ -311,14 +324,30 @@ def _announce(conn: Connection, card: Any, version: str) -> None:
     )
 
 
-def recheck(conn: Connection, project_id: str, fg: forge.Forge) -> None:
+def recheck(
+    conn: Connection,
+    project_id: str,
+    fg: forge.Forge,
+    *,
+    written: str | None = None,
+    edges: bool = False,
+) -> None:
     """Announce `release_ready` when the open release turned ready (§6.7).
 
     Called after anything readiness reads changed. The announcement is kept on
     the card, so it fires once per turn to ready, and again only after a turn back.
+
+    `written` is the card a card write changed (create, `PATCH`, report, moderation's
+    cancel), with `edges` when that write was given `ships_with`. Such a write rechecks
+    only when it can change what `_live` reads: it wrote the release card (its data and
+    `depends_on`), a card the release ships (its status and report), or `ships_with`
+    edges, whose groups reach past the release. Every other caller passes no card and
+    always rechecks: the probe's observations, a checklist tick, a repository change.
     """
     card = open_release(conn, project_id)
     if card is None:
+        return
+    if written is not None and not edges and not _reads(conn, card.id, written):
         return
     view = release_view(conn, card, fg)
     data = dict(card.release_data or {})
