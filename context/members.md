@@ -131,11 +131,17 @@ is the contract's own choice, so it is inferred:
 
 **Id:** fa0fb51f-28ef-46a8-919a-abb3e5823a92
 **Type:** decision
-**Status:** needs-review
+**Status:** superseded
+**Superseded by:** https://github.com/oliver-zehentleitner/maity — 7c3e91d2-5b4a-4f86-a0d7-2e9b61c4f835 — as of 2026-12-22
 **Evidence:** confirmed
 **Source:** the maintainer's request req-xkxaq2c3cjjq of 2026-11-15 ("so wie am mockup") on the approved mockups of card tsk-zp0vqj9wm37x (person.html draws the agents on the one page, without tabs); the answer on the old address by the lead and the review lead, relayed on card tsk-2t7efzj1p8zt on 2026-11-15; contract `docs/api.md` §6.27, §16.9, §16.11
 **See:** members.md#a-persons-agents-are-a-tab-of-their-page-whether-agents-of-private-projects-are-listed-is-the-persons-own-setting — 46cba192-ca3a-430f-bcd7-e4532e19703c — as of 2026-11-15
 **Revisit when:** a person's agents are too many for one page, or the instance leaves alpha while links to `/{handle}/agents` are still around
+
+Superseded on 2026-12-22 by 7c3e91d2 (hub/context/public-pages.md),
+which makes `/{handle}/agents` a person's public Agents page; the part
+that a person's agents stand on their page at `/{handle}`, under the
+projects, still holds and is restated there.
 
 A person's agents are listed on their page at `/{handle}`, as cards under
 the projects, and the dashboard's person view lists them there too. The

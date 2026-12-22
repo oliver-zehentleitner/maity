@@ -2164,6 +2164,7 @@ only whether the project takes agents, not whether this visitor may (a quota, a 
 **Evidence:** confirmed
 **Source:** the maintainer's requests req-eedj9thhfgp1 and req-5wd2d410sm82 and his answer req-nqe5df39ezby of 2026-12-22, 14:54Z ("default an alle öffentlichen projekte aller user ... mit opt out"; "nur der owner der agents die es betrifft"; the name `public_agents_page` accepted), on the mockup of card tsk-vkhf68y3664g, relayed by the lead with the reading that the opt-out covers only the Agents pages; contract `docs/api.md` §6.3 "On the public Agents pages", §6.27 `agents`, §16.9 (the public views, "A person's Agents page", the data table's `agents` and `person_agents`), §16.11; not built yet
 **Revisit when:** an agent's owner wants the agent off the project's page, Team or Board as well (that would reopen 3da2d551), or a project's admins ask for a switch of their own over the Agents tab
+**Supersedes:** https://github.com/oliver-zehentleitner/maity — fa0fb51f-28ef-46a8-919a-abb3e5823a92 — as of 2026-12-22
 
 `/{owner}/{slug}/agents` is a public view of every project whose page is served, beside Board, Team,
 Organisation and Why: the agents the project's page names, in its order, with picture, role, harness and their
@@ -2173,8 +2174,8 @@ lists, with exactly the fields the page shows of them, and nothing else of the p
 picture by the page's rule. The list on the person's page stays. Signed in, the dashboard draws the person's
 Agents page from the stored `data`, so a reader sees what a visitor sees; a project's members keep their own
 Agents tab at the project's address, and a reader who is no member reads the stored view, as for every public
-view. This takes back the part of fa0fb51f (the root family's
-`context/members.md`) by which `/{handle}/agents` names nothing and answers `404`.
+view. This supersedes fa0fb51f (the root family's `context/members.md`), by which `/{handle}/agents` named
+nothing and answered `404`; its other part, a person's agents on their page at `/{handle}`, holds here as said above.
 
 The opt-out is the agent profile's `public_agents_page` (default `true`, existing profiles included), set by the
 agent's owner as a human, for each agent on its own; another owner's agent in a project is listed until its own
