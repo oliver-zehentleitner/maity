@@ -14,9 +14,12 @@ import shutil
 import sys
 import threading
 import time
-from collections.abc import Callable, Iterator
+import warnings
+from collections.abc import Callable, Generator, Iterator
 from dataclasses import replace
+from inspect import getattr_static
 from pathlib import Path
+from types import FunctionType
 
 import pytest
 from fastapi.testclient import TestClient
@@ -425,6 +428,188 @@ def process_limiters() -> Iterator[Limiter]:
                         yield inner
 
 
+class ShadowedMethod(RuntimeError):
+    """A test left a method of one of the hub's process-wide objects set on the instance; it
+    would hide every later patch of that method on the class."""
+
+
+def _of_the_hub(name: object) -> bool:
+    return isinstance(name, str) and (name == "maity_hub" or name.startswith("maity_hub."))
+
+
+def _own_dict(value: object) -> dict[str, object] | None:
+    """The object's own `__dict__`, read past any `__getattr__` or `__getattribute__` of its
+    class; None for an object that has none (`__slots__` only) or whose is no dict (a class)."""
+    try:
+        own = object.__getattribute__(value, "__dict__")
+    except AttributeError:
+        return None
+    return own if isinstance(own, dict) else None
+
+
+def _shadows() -> list[tuple[str, object, str]]:
+    """(`module.NAME`, the object, the attribute) for every name in the own `__dict__` of an
+    object a hub module holds that the object's class defines as a function, a staticmethod, a
+    classmethod or a property, by design or not (`shadowed_methods` tells them apart).
+
+    Nothing is executed: the instance's names come from its `__dict__` (`_own_dict`), the
+    class's from `inspect.getattr_static`, which walks the MRO and calls no descriptor, so no
+    property's getter runs and no `__getattr__`. The modules and their attributes are walked in
+    the order of their names, so an object two names reach is reported once and always under
+    the same one: the first module by name, in it the first attribute by name."""
+    found: list[tuple[str, object, str]] = []
+    seen: set[tuple[int, str]] = set()
+    for name, module in sorted(sys.modules.items(), key=lambda item: item[0]):
+        if module is None or not _of_the_hub(name):
+            continue
+        for attribute, value in sorted(vars(module).items(), key=lambda item: item[0]):
+            kind = type(value)
+            own = _own_dict(value)
+            if own is None or not _of_the_hub(getattr_static(kind, "__module__", None)):
+                continue
+            for key in list(own):
+                defined = getattr_static(kind, key, None)
+                if (id(value), key) not in seen and isinstance(
+                    defined, (FunctionType, staticmethod, classmethod, property)
+                ):
+                    seen.add((id(value), key))
+                    found.append((f"{name}.{attribute}", value, key))
+    return found
+
+
+# `module.NAME.attribute` of an instance attribute that is there by design under the name of
+# its class's method or property, but is first set while a test runs, so the baseline below
+# cannot hold it. Each entry with its reason on its line. Empty: the hub has none today.
+SHADOWED_BY_DESIGN: frozenset[str] = frozenset()
+
+# The baseline: (id of the object, attribute) -> the object, for what `_shadows` found before
+# any test ran. Holding the object keeps its id from being given to another.
+_by_design: dict[tuple[int, str], object] = {}
+
+
+def measure_by_design() -> None:
+    """Takes what `_shadows` finds now as the baseline. Called when this module is imported
+    and again once the tests are collected (`pytest_collection_finish`), by when the test
+    modules have imported the hub modules they use; never after a test has run."""
+    _by_design.clear()
+    _by_design.update({(id(holder), key): holder for _, holder, key in _shadows()})
+
+
+def pytest_collection_finish(session: pytest.Session) -> None:
+    measure_by_design()
+
+
+def shadowed_methods() -> list[tuple[str, object, str]]:
+    """(`module.NAME`, the object, the attribute) for every instance attribute a test left
+    under the name of a method or property of the object's class, on the objects the hub's
+    modules hold as attributes: found rather than listed, as `process_limiters` finds the
+    limiters (tsk-jh7svdhfmgwr, where `ktw.CACHE.get` left on the instance made eight tests of
+    `test_forge_org_links.py` fail after `test_keep_the_why.py`).
+
+    How one gets there: `monkeypatch.setattr(instance, "method", fake)` remembers
+    `getattr(instance, "method")`, a bound method, and its undo sets that on the instance, where
+    no attribute was before. The call behaves as before, so the leaving test passes; a later
+    test's patch of the class is never called for that object.
+
+    The contract. A leak is a name in the object's own `__dict__` that its class, anywhere in
+    its MRO, defines as a function, a staticmethod, a classmethod or a property, and that was
+    not there before the tests began. The same name is by design, and neither reported nor
+    removed, when it is in the baseline (`measure_by_design`: what was there before any test
+    ran) or listed in `SHADOWED_BY_DESIGN` (set by design only while a test runs). A module
+    first imported inside a test has no baseline: an instance attribute of that kind in it is
+    reported, and belongs in `SHADOWED_BY_DESIGN` if it is meant.
+
+    Never a leak, whatever the baseline: a name the class does not define or defines as data (a
+    dataclass field's default, a class-level default set per instance, a `Limiter`'s `limit`
+    and `_lock`), which monkeypatch restores exactly, and what a `functools.cached_property`
+    keeps in the `__dict__`. An object without a `__dict__` (`__slots__` only) can hold no
+    such name. Only objects whose type the hub defines are looked at, so not `forge._opener`
+    (urllib's, which the conftest patches for every test), and no module, class or function.
+    An object the hub holds deeper (in a list or a dict, or on another object) is not looked
+    at: no test patches one today. The search executes nothing (`_shadows`)."""
+    return [
+        (where, holder, key)
+        for where, holder, key in _shadows()
+        if (id(holder), key) not in _by_design and f"{where}.{key}" not in SHADOWED_BY_DESIGN
+    ]
+
+
+def unshadow_methods() -> list[str]:
+    """Removes what `shadowed_methods` finds, so the class's method is the object's again, and
+    names each as `module.NAME.attribute`."""
+    names: list[str] = []
+    for where, holder, attribute in shadowed_methods():
+        own = _own_dict(holder)
+        if own is not None:
+            own.pop(attribute, None)
+        names.append(f"{where}.{attribute}")
+    return names
+
+
+def patch_method_of(
+    monkeypatch: pytest.MonkeyPatch, instance: object, name: str, fake: Callable[..., object]
+) -> None:
+    """`fake` in place of the method `name` for this one object, until the test ends: what
+    `monkeypatch.setattr(instance, name, fake)` means, without leaving the method on the
+    instance (`shadowed_methods`). The class is patched, and its other objects, the hub's other
+    limiters or caches of the same class, keep the method as it is. `fake` takes the method's
+    arguments without `self`."""
+    kind = type(instance)
+    real = getattr(kind, name)
+
+    def for_the_one(self: object, *args: object, **kwargs: object) -> object:
+        if self is instance:
+            return fake(*args, **kwargs)
+        return real(self, *args, **kwargs)
+
+    monkeypatch.setattr(kind, name, for_the_one)
+
+
+# Whether a test that leaves such an attribute behind fails in its teardown. False: it is
+# removed all the same and the run only warns.
+SHADOWED_METHOD_FAILS = True
+
+
+def left_shadowed(names: list[str]) -> None:
+    """What the check after each test does with the names it removed: the one place that
+    decides between failing the test and a warning."""
+    if not names:
+        return
+    message = (
+        f"the test left {', '.join(names)} set on the instance, where it hides every later"
+        " patch of the class's method; `monkeypatch.setattr(instance, name, fake)` is undone"
+        " by setting the bound method on the instance. Patch the class instead:"
+        " `patch_method_of(monkeypatch, instance, name, fake)` from tests/conftest.py for this"
+        " one object, or `monkeypatch.setattr(type(instance), name, fake)`, the fake taking"
+        " `self`, for every object of the class"
+    )
+    if SHADOWED_METHOD_FAILS:
+        raise ShadowedMethod(message)
+    warnings.warn(message, stacklevel=1)
+
+
+@pytest.hookimpl(wrapper=True, tryfirst=True)
+def pytest_runtest_teardown(item: pytest.Item) -> Generator[None, object, object]:
+    """After every fixture that ends with the test is torn down: pytest's own implementation of
+    this hook runs the test's whole teardown (the function's fixtures, monkeypatch's undo among
+    them, and a module's or the session's when this was their last test), and a wrapper goes on
+    after its `yield` only when that has returned; `tryfirst` makes this the outermost wrapper.
+    Monkeypatch's undo is what leaves the attribute, so no fixture's teardown sees it reliably.
+    What `shadowed_methods` finds is removed, so the next test starts without it whatever
+    happens here, and the test that left it fails by name (`left_shadowed`). A teardown that
+    failed by itself keeps its own error."""
+    names: list[str] = []
+    try:
+        result = yield
+    finally:
+        names = unshadow_methods()
+    left_shadowed(names)
+    return result
+
+
+measure_by_design()
+
+
 class LingeringFrameRead(RuntimeError):
     """A maintenance-frame read a 503 page started did not end in time; it would write its
     frame, or its failure, after the reset between tests."""
@@ -526,6 +711,10 @@ def _fresh_process_state(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     github_app._refused.clear()  # a mint refused in one test is not refused in the next
     github_app._forgets.clear()
     images.reset()
+    # A method left on one of the hub's objects outside a test's own teardown (a fixture of a
+    # wider scope, an import) goes here; a test that leaves one fails in its teardown
+    # (`pytest_runtest_teardown` above), which removes it too.
+    unshadow_methods()
     ktw.CACHE.clear()
     ktw.RAW.clear()
     # `GET /admin/statistics` keeps its answer for an hour per window (§16.6): one test's read

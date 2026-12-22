@@ -608,7 +608,8 @@ def test_a_failed_background_read_is_logged_unless_expected(
     def fail(*_args: Any, **_kwargs: Any) -> Any:
         raise raised
 
-    monkeypatch.setattr(ktw.CACHE, "get", fail)
+    # on the class: a patch of `ktw.CACHE` itself would leave `get` on the instance when undone
+    monkeypatch.setattr(ktw.Cache, "get", fail)
     jobs: list[Any] = []
     ktw._refresh_in_background(forge.Forge(None), "p-log", REPO, jobs.append)
     with caplog.at_level("WARNING", logger="maity_hub.ktw"):
