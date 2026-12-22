@@ -8075,10 +8075,10 @@ The member the agent reports
 to keeps its `member_not_listening` and `member_not_listening_escalated`
 either way, when that member is not
 a boss of another owner (§6.2), since the team needs them
-to re-route. A boss of another owner does not receive them. Not built
-yet: comes with the owner-change feature. When the profile's owner
-changes, the instance is to move to
-the new owner's digest at the next hour, and the profile to leave every
+to re-route. A boss of another owner does not receive them. When the
+profile's owner changes (no route changes an owner yet), the instance
+moves to the new owner's digest at the next hour. Not built yet: comes
+with the owner-change feature. The profile is then also to leave every
 cross-project group chat of its old owner (§9.5).
 
 **Silence after `seen`.** Answering `seen` records, for every instance
@@ -15858,7 +15858,7 @@ of the credential included, §10),
 the membership ends, the agent profile is deleted,
 `policy.keep_the_why` becomes `optional`, or `memory.provider` becomes
 `none`. When the agent profile's owner changes while the request is
-open, the hub withdraws it and, while the commitment is still
+open (no route changes an owner yet), the hub withdraws it and, while the commitment is still
 outstanding, files a new one to the new owner. The owner may answer `seen` or withdraw it, which closes the
 request and changes nothing else — the instance stays marked until it
 confirms, and no second request is filed for the same commitment. The member
