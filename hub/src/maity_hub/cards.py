@@ -23,7 +23,7 @@ from sqlalchemy import (
     update,
 )
 
-from maity_hub import clock
+from maity_hub import clock, observations
 from maity_hub import tables as t
 from maity_hub.errors import ApiError, forbidden, invalid
 from maity_hub.scopes import ROLES, has_scope, role_tokens
@@ -402,14 +402,8 @@ def naming_pr(
 def pr_observation(conn: Connection, project_id: str, number: int) -> dict[str, Any]:
     """The probe's stored read of the project's pull request `number`, `{}` when there is
     none."""
-    data = conn.execute(
-        select(t.forge_observation.c.data).where(
-            t.forge_observation.c.project_id == project_id,
-            t.forge_observation.c.kind == "pr",
-            t.forge_observation.c.ref == str(number),
-        )
-    ).scalar()
-    return dict(data or {})
+    found = observations.row(conn, project_id, "pr", str(number))
+    return {} if found is None else dict(found.data or {})
 
 
 def pr_names_card(conn: Connection, card: Any, number: int) -> bool:

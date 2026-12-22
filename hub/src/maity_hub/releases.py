@@ -17,7 +17,7 @@ from typing import Any
 
 from sqlalchemy import Connection, select, update
 
-from maity_hub import clock, forge, forge_access
+from maity_hub import forge, forge_access, observations
 from maity_hub import tables as t
 from maity_hub.cards import dependencies
 from maity_hub.events import emit
@@ -32,7 +32,6 @@ SEMVER = re.compile(rf"{_NUM}\.{_NUM}\.{_NUM}(?:-{_ID}(?:\.{_ID})*)?")
 # the probe looks the tag up by exact text, so a spelling PEP 440 would normalize
 # (`0.1.0alpha1`, `0.1.0.a1`) names a tag that is not there. No .post, .dev, epoch, local.
 PEP440 = re.compile(rf"{_NUM}\.{_NUM}\.{_NUM}(?:(?:a|b|rc){_NUM})?")
-PR_STATES = ("open", "merged", "closed")
 
 
 def valid_version(text: str) -> bool:
@@ -59,18 +58,8 @@ def seed_checklist(texts: list[str]) -> list[dict[str, Any]]:
 
 
 def _observation(conn: Connection, project_id: str, kind: str, ref: str) -> dict[str, Any] | None:
-    row = conn.execute(
-        select(t.forge_observation).where(
-            t.forge_observation.c.project_id == project_id,
-            t.forge_observation.c.kind == kind,
-            t.forge_observation.c.ref == ref,
-        )
-    ).first()
-    if row is None:
-        return None
-    data: dict[str, Any] = dict(row.data)
-    data["observed_at"] = clock.rfc3339(row.observed_at)
-    return data
+    found = observations.row(conn, project_id, kind, ref)
+    return None if found is None else observations.stamped(found)
 
 
 def _entry(
@@ -98,17 +87,33 @@ def _entry(
     return entry
 
 
-def pull_requests(conn: Connection, card: Any, shipped: list[Any]) -> list[dict[str, Any]]:
-    """The shipped cards' reported PRs, then the typed ones; one entry per number."""
-    entries: dict[int, dict[str, Any]] = {}
+def _reported(shipped: list[Any]) -> list[tuple[Any, dict[str, Any]]]:
+    """The shipped cards with the pull request each reported as found, in card order."""
+    found = []
     for item in shipped:
         report = item.report or {}
         pr = report.get("pr")
         if report.get("pr_status") == "found" and pr:
-            observed = _observation(conn, card.project_id, "pr", str(pr["number"]))
-            entries.setdefault(
-                pr["number"], _entry(pr["number"], "reported", item.id, pr, observed)
-            )
+            found.append((item, pr))
+    return found
+
+
+def pr_numbers(conn: Connection, card: Any) -> list[int]:
+    """The numbers `pull_requests` has entries for, in its order, without reading an
+    observation: for the probe, which reads them from the forge."""
+    numbers = {pr["number"] for _, pr in _reported(dependencies(conn, card.id))}
+    numbers.update(
+        typed["number"] for typed in (card.release_data or {}).get("pull_requests_typed", [])
+    )
+    return sorted(numbers)
+
+
+def pull_requests(conn: Connection, card: Any, shipped: list[Any]) -> list[dict[str, Any]]:
+    """The shipped cards' reported PRs, then the typed ones; one entry per number."""
+    entries: dict[int, dict[str, Any]] = {}
+    for item, pr in _reported(shipped):
+        observed = _observation(conn, card.project_id, "pr", str(pr["number"]))
+        entries.setdefault(pr["number"], _entry(pr["number"], "reported", item.id, pr, observed))
     for typed in (card.release_data or {}).get("pull_requests_typed", []):
         number = typed["number"]
         if number not in entries:
@@ -244,7 +249,7 @@ def release_view(
     of closed releases then costs no query per card.
     """
     data = card.release_data or {}
-    version = data.get("version") or card.release_version
+    version = card.release_version  # the column carries the uniqueness constraint
     computed = data.get("frozen") or _live(conn, card, fg, configured)
     if tag is _UNREAD:
         tag = _observation(conn, card.project_id, "tag", f"v{version}")
@@ -261,10 +266,7 @@ def release_view(
 
 def tags(conn: Connection, cards: Sequence[Any]) -> dict[str, dict[str, Any] | None]:
     """The tag observation of every release card, `v{version}` each, in one query."""
-    wanted = {
-        (c.project_id, f"v{(c.release_data or {}).get('version') or c.release_version}"): c.id
-        for c in cards
-    }
+    wanted = {(c.project_id, f"v{c.release_version}"): c.id for c in cards}
     found: dict[str, dict[str, Any] | None] = dict.fromkeys(wanted.values())
     if not wanted:
         return found
@@ -278,7 +280,7 @@ def tags(conn: Connection, cards: Sequence[Any]) -> dict[str, dict[str, Any] | N
     for row in rows:
         card_id = wanted.get((row.project_id, row.ref))
         if card_id is not None:
-            found[card_id] = {**row.data, "observed_at": clock.rfc3339(row.observed_at)}
+            found[card_id] = observations.stamped(row)
     return found
 
 
@@ -296,7 +298,7 @@ def close(conn: Connection, card_id: str, fg: forge.Forge) -> None:
     live = _live(conn, card, fg)
     if card.status == "done" and live["readiness"]["ready"] and not data.get("ready_announced"):
         data["ready_announced"] = True
-        _announce(conn, card, data.get("version") or card.release_version)
+        _announce(conn, card, card.release_version)
     data["frozen"] = live
     conn.execute(update(t.card).where(t.card.c.id == card.id).values(release_data=data))
 
