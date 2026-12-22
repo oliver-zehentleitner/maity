@@ -259,6 +259,11 @@ window.Maity = window.Maity || {};
     const global = opts.scope === "global";
     const titleId = "placements-title" + (opts.id ? "-" + opts.id : "");
     let groupBy = !global ? null : opts.runner ? "runner" : storedGroup(ctx);
+    // Gone with its page (review of #2806), as Runners' `gone`: the router disposes the page's
+    // context when it leaves it. A list whose first reads answer after that starts no timer and
+    // draws nothing, and a late read or tick of one that stood changes nothing either.
+    let disposed = false;
+    if (ctx.onDispose) ctx.onDispose(() => { disposed = true; });
     // Credentials per project, keyed by the project's context: one loader each.
     const creds = new Map();
     const credentialsFor = async (rows) => {
@@ -322,8 +327,12 @@ window.Maity = window.Maity || {};
     const pending = (p) => !!(p.approval && (p.approval.status === "pending" || p.approval.pending_change));
     const mayAct = (e) => (e.at ? e.p.active && !pending(e.p) && (ownsRunner(e.p) || owns(e.at, e.p)) : mine.has(e.p.runner.id));
     // A row asking for a restart, or waiting for the hub: a redraw from an
-    // event or the periodic read waits until it is done, so neither is wiped.
+    // event or the periodic read waits until it is done, so neither is wiped. `busy` holds the
+    // rows whose call runs, `asking` those with a restart's question open (review of #2806): a
+    // full draw (Cancel, a regroup) drops every open question and clears `asking`, while a call
+    // that runs stays in `busy` and keeps its lock (controls' key).
     const busy = new Set();
+    const asking = new Set();
     const revoked = (e) => {
       const c = creds.get(e.at);
       const list = (c && e.p.agent && e.p.agent.id && c.got[e.p.agent.id]) || [];
@@ -335,6 +344,7 @@ window.Maity = window.Maity || {};
     // after a success and after a refusal alike, as the hub has it; a cancelled call says nothing.
     // busy and failed: the status line's words while it runs and when it is refused.
     async function act(p, busyWords, failedWords, call) {
+      asking.delete(p.id);
       busy.add(p.id);
       status.busy(busyWords);
       let refused = null;
@@ -385,8 +395,8 @@ window.Maity = window.Maity || {};
           busy: () => M.t("placements.resetting"), failed: () => M.t("placements.not_reset") },
       };
       const restartWith = (kind) => ctl.restart(RESTARTS[kind], (yes) => {
-        busy.add(p.id);
-        const no = h("button", { type: "button", onclick: () => { busy.delete(p.id); draw(); } }, M.t("placements.cancel"));
+        asking.add(p.id);
+        const no = h("button", { type: "button", onclick: () => draw() }, M.t("placements.cancel"));
         append(clear(row), h("span", null, RESTARTS[kind].ask(), " "), yes, " ", no);
         yes.focus();
       });
@@ -494,6 +504,9 @@ window.Maity = window.Maity || {};
     const items = h("ul", { class: "placement-list" });
     const grouped = h("div", { class: "placement-groups" });
     function draw() {
+      if (disposed) return;
+      // A full draw drops every open restart question; a call that runs keeps its lock.
+      asking.clear();
       if (!global) {
         append(clear(items), rows.length ? rows.map(rowOf) : empty(M.t("placements.empty")));
         return;
@@ -565,17 +578,21 @@ window.Maity = window.Maity || {};
     let reading = null;
     let again = false;
     async function reread() {
+      if (disposed) return Promise.resolve();
       if (reading) { again = true; return reading; }
       reading = (async () => {
         try {
           do {
             again = false;
-            ({ rows, failed } = await read());
+            const got = await read();
+            if (disposed) return;
+            ({ rows, failed } = got);
             await credentialsFor(rows);
-          } while (again);
-          if (!busy.size) draw();
+          } while (again && !disposed);
+          // Not over a row whose call runs, nor over an open restart question.
+          if (!busy.size && !asking.size) draw();
         } catch (err) {
-          status.fail(M.t("placements.read_failed"), err);
+          if (!disposed) status.fail(M.t("placements.read_failed"), err);
         } finally {
           reading = null;
           again = false;
@@ -598,13 +615,18 @@ window.Maity = window.Maity || {};
     const heading = () => h(opts.level || "h3", { id: titleId }, opts.title || M.t("placements.title"));
     const box = global ? h("div", { class: "placements-all" })
       : h("section", { class: "placements", "aria-labelledby": titleId });
+    let first;
     try {
-      ({ rows, failed } = await read());
+      first = await read();
     } catch (err) {
-      append(box, heading(), M.errorBox(err));
+      if (!disposed) append(box, heading(), M.errorBox(err));
       return box;
     }
+    // Left while the first reads ran: no timer, nothing drawn (review of #2806).
+    if (disposed) return box;
+    ({ rows, failed } = first);
     await credentialsFor(rows);
+    if (disposed) return box;
     draw();
     loaded = true;
     if (missed) reread();
@@ -612,7 +634,7 @@ window.Maity = window.Maity || {};
       append(box, opts.runner ? null : toggle(), grouped, status.el);
       // A timer of this drawing (ctx.every): the router stops it when the page is left. A tick
       // while a read still runs starts none, so the periodic reads never overlap.
-      ctx.every(READ_MS, () => (reading ? null : reread()));
+      ctx.every(READ_MS, () => (reading || disposed ? null : reread()));
     } else {
       append(box, heading(), h("p", { class: "muted" }, M.t("placements.hint")), items, status.el);
     }

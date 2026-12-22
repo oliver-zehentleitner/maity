@@ -10279,6 +10279,91 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       win.Maity.projectContext = rcContext;
     }
   }
+  // Left while the first reads run (review of #2806): the list whose GET /runners answers after the
+  // page was left starts no timer and reads nothing more, on that answer or on any later tick.
+  {
+    await go("#/maintainer/maity/inbox"); for (let k = 0; k < 4; k++) await tick();
+    const lvGetAll = win.Maity.api.getAll;
+    let lvOpen = null, lvAfter = 0, lvHeld = false;
+    const lvGate = new Promise((r) => { lvOpen = r; });
+    win.Maity.api.getAll = (p, ...rest) => {
+      if (p === "/runners" && !lvHeld) { lvHeld = true; return lvGate.then(() => lvGetAll(p, ...rest)); }
+      if (lvHeld && /\/placements$/.test(p)) lvAfter += 1;
+      return lvGetAll(p, ...rest);
+    };
+    try {
+      await go("#/agents/placements"); for (let k = 0; k < 4; k++) await tick();
+      await go("#/maintainer/maity/inbox"); for (let k = 0; k < 4; k++) await tick();
+      const timersBefore = intervals.size;
+      lvAfter = 0;
+      lvOpen(); for (let k = 0; k < 12; k++) await tick();
+      const timersAfter = intervals.size;
+      await fireIntervals(); for (let k = 0; k < 8; k++) await tick();
+      expect(lvHeld && timersAfter === timersBefore && lvAfter === 0 && !main.querySelector(".placements-all"),
+        "placements: a list whose first read answers after its page was left starts no timer and reads no placements "
+          + JSON.stringify({ timersBefore, timersAfter, reads: lvAfter }));
+    } finally {
+      lvOpen();
+      win.Maity.api.getAll = lvGetAll;
+    }
+  }
+  // An open restart question and a regroup (review of #2806): the regroup draws the list anew and the
+  // question is gone; the next timer read draws what it read (the row stopped), never held back by the
+  // question that is no longer there. A call that runs keeps its lock across the regroup: a press on the
+  // redrawn row sends nothing until it is answered.
+  {
+    const rgGetAll = win.Maity.api.getAll, rgPatch = win.Maity.api.patch;
+    let rgStopped = null, rgGate = null;
+    const rgSent = [];
+    win.Maity.api.getAll = (p, ...rest) => rgGetAll(p, ...rest).then((r) => (rgStopped && /\/placements$/.test(p)
+      ? Object.assign({}, r, { items: r.items.map((x) => (x.id === rgStopped ? Object.assign({}, x, { desired: "stopped" }) : x)) }) : r));
+    win.Maity.api.patch = (p, b) => {
+      if (!p.includes("/placements/")) return rgPatch(p, b);
+      rgSent.push(p);
+      return rgGate ? rgGate.then(() => ({})) : Promise.resolve({});
+    };
+    try {
+      await go("#/maintainer/maity/inbox"); await go("#/agents/placements"); for (let k = 0; k < 12; k++) await tick();
+      const rgRow = (id) => main.querySelectorAll("li.placement").find((li) => li.attrs["data-placement"] === id);
+      const rgGroupBy = (g) => {
+        const bar = main.querySelector(".placement-group-by");
+        const b = bar && bar.querySelectorAll("button").find((x) => x.getAttribute("data-group") === g);
+        if (b) b.click();
+      };
+      const withRestart = main.querySelectorAll("li.placement").find((li) => btn(li, "Restart"));
+      const rgId = withRestart && withRestart.attrs["data-placement"];
+      if (withRestart) btn(withRestart, "Restart").click();
+      await tick();
+      const asked = !!(rgId && rgRow(rgId) && btn(rgRow(rgId), "Cancel"));
+      rgGroupBy("runner"); for (let k = 0; k < 4; k++) await tick();
+      const goneAfterRegroup = !!(rgId && rgRow(rgId) && !btn(rgRow(rgId), "Cancel") && btn(rgRow(rgId), "Restart"));
+      rgStopped = rgId;
+      await fireIntervals(); for (let k = 0; k < 8; k++) await tick();
+      const drawnAfterTick = !!(rgId && rgRow(rgId) && text(rgRow(rgId).querySelector("dl.facts")).includes("Wantedstopped"));
+      rgStopped = null;
+      // The lock: a Stop held unanswered, a regroup, a press on the redrawn row's Stop.
+      await go("#/maintainer/maity/inbox"); await go("#/agents/placements"); for (let k = 0; k < 12; k++) await tick();
+      let rgOpen = null;
+      rgGate = new Promise((r) => { rgOpen = r; });
+      rgSent.length = 0;
+      const withStop = main.querySelectorAll("li.placement").find((li) => btn(li, "Stop"));
+      const stopId = withStop && withStop.attrs["data-placement"];
+      if (withStop) btn(withStop, "Stop").click();
+      for (let k = 0; k < 2; k++) await tick();
+      rgGroupBy("project"); rgGroupBy("runner"); for (let k = 0; k < 2; k++) await tick();
+      const again = stopId && rgRow(stopId) && btn(rgRow(stopId), "Stop");
+      if (again) again.click();
+      for (let k = 0; k < 2; k++) await tick();
+      const sentWhile = rgSent.length;
+      rgOpen(); rgGate = null; for (let k = 0; k < 8; k++) await tick();
+      rgGroupBy("project"); for (let k = 0; k < 2; k++) await tick();
+      expect(rgId && asked && goneAfterRegroup && drawnAfterTick && stopId && again && sentWhile === 1,
+        "placements: a regroup drops an open restart question and the next read draws; a running call stays locked across it "
+          + JSON.stringify({ rgId, asked, goneAfterRegroup, drawnAfterTick, stopId, sentWhile }));
+    } finally {
+      win.Maity.api.getAll = rgGetAll; win.Maity.api.patch = rgPatch;
+    }
+  }
   await go("#/maintainer/maity/inbox"); await go("#/maintainer/maity/placements"); for (let k = 0; k < 8; k++) await tick();
   expect(text(plRow("plc-0001")).includes("on home-laptop") && plFacts("plc-0001").includes("claude-code · opus · interactive")
     && plFacts("plc-0001").includes("Wantedrunning") && plFacts("plc-0001").includes("running · since") && plFacts("plc-0001").includes("· generation 4")
