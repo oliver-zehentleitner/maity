@@ -8,11 +8,11 @@ from typing import Any
 import pytest
 from sqlalchemy import Engine, select
 
-from maity_hub import forge
+from maity_hub import forge, public_pages
 from maity_hub import tables as t
 from tests import factory, flow
 from tests.conftest import ClientFactory
-from tests.test_orgs import team
+from tests.test_orgs import make_org, team
 from tests.test_probe import REPO, FakeGitHub, github, settings  # noqa: F401  (fixtures)
 
 PROJECT = "/projects/maintainer/maity"
@@ -194,3 +194,124 @@ def test_archiving_isolates_the_agents_of_outsiders_and_restoring_lifts_nothing(
     restored = owner.patch(PROJECT, {"state": "build", "reason": "back"})
     assert restored.status_code == 200, restored.text
     assert _isolated(migrated, lent).isolated_since is not None  # an admin lifts each one
+
+
+# --- the stored page of a project created with its page on (tsk-hew5r530ygxr) --------------------
+
+
+RENDERS = ["on_change", "interval"]  # MAITY_PUBLIC_PAGES_RENDER (§16.9)
+
+
+def _pages(make_client: ClientFactory, render: str = "on_change") -> ClientFactory:
+    """Clients of a hub that serves public pages. Each client's start configures the process-wide
+    settings `public_pages.touch` reads and renders every page again, so these tests make every
+    client with the switch on and the visitor's before the project exists: a page they find was
+    stored by the call under test, not by a later start."""
+    return lambda **kw: make_client(public_pages=True, public_pages_render=render, **kw)
+
+
+def _stored_page(engine: Engine, path: str) -> Any:
+    with engine.connect() as conn:
+        return public_pages.get(conn, path)
+
+
+def _shown(visitor: Any, path: str) -> str | None:
+    """The page a logged-out visitor gets at `path`, None when it is the app shell."""
+    got = visitor.get(path)
+    assert got.status_code == 200, got.text
+    return None if "<title>dashboard</title>" in got.text else str(got.text)
+
+
+@pytest.mark.parametrize("render", RENDERS)
+@pytest.mark.parametrize("asked", [{}, {"public_page": "on"}], ids=["default", "asked-on"])
+def test_a_project_created_with_its_page_on_has_a_stored_page_served_logged_out(
+    make_client: ClientFactory, migrated: Engine, asked: dict[str, str], render: str
+) -> None:
+    """Under `interval` the creator's `member_joined` renders nothing, so there the page is the
+    creation's own `public_pages.touch`."""
+    client = _pages(make_client, render)
+    creator, visitor = flow.human(client, migrated), client()
+    made = create(creator, **asked)
+    assert made.status_code == 201 and made.json()["public_page"] == "on", made.text
+    row = _stored_page(migrated, "/maintainer/maity")
+    assert row is not None and (row.kind, row.target_id) == ("project", made.json()["id"])
+    text = _shown(visitor, "/maintainer/maity")
+    assert text is not None and "<h1>Maity</h1>" in text and "maintainer/maity" in text
+    data = visitor.get("/api/v1/public/pages/maintainer/maity")
+    assert data.status_code == 200 and data.json()["data"]["full_name"] == "maintainer/maity"
+
+
+@pytest.mark.parametrize("render", RENDERS)
+def test_a_project_created_on_with_a_repository_the_hub_sees_public_has_its_page_and_link(
+    make_client: ClientFactory, migrated: Engine, github: FakeGitHub, render: str  # noqa: F811
+) -> None:
+    github.answers["/repos/acme/maity"] = PUBLIC
+    client = _pages(make_client, render)
+    creator, visitor = flow.human(client, migrated), client()
+    made = create(creator, repository=REPO)
+    assert made.status_code == 201 and made.json()["public_page"] == "on", made.text
+    assert _stored_page(migrated, "/maintainer/maity") is not None
+    text = _shown(visitor, "/maintainer/maity")
+    assert text is not None and "<h1>Maity</h1>" in text and REPO["url"] in text
+
+
+@pytest.mark.parametrize("render", RENDERS)
+def test_an_organisation_s_project_created_by_an_owner_has_a_stored_page_served_logged_out(
+    make_client: ClientFactory, migrated: Engine, render: str
+) -> None:
+    client = _pages(make_client, render)
+    creator, visitor = flow.human(client, migrated), client()
+    make_org(creator)
+    made = create(creator, "shop", owner="oz-team")
+    assert made.status_code == 201 and made.json()["public_page"] == "on", made.text
+    assert _stored_page(migrated, "/oz-team/shop") is not None
+    text = _shown(visitor, "/oz-team/shop")
+    assert text is not None and "<h1>Shop</h1>" in text
+
+
+@pytest.mark.parametrize("render", RENDERS)
+def test_a_project_created_off_gets_its_stored_page_when_the_page_is_turned_on(
+    make_client: ClientFactory, migrated: Engine, render: str
+) -> None:
+    """The control: the path through the `PATCH`, which calls the same `public_pages.touch`."""
+    client = _pages(make_client, render)
+    creator, visitor = flow.human(client, migrated), client()
+    assert create(creator, public_page="off").json()["public_page"] == "off"
+    assert _stored_page(migrated, "/maintainer/maity") is None
+    assert _shown(visitor, "/maintainer/maity") is None
+    assert creator.patch(PROJECT, {"public_page": "on"}).status_code == 200
+    assert _stored_page(migrated, "/maintainer/maity") is not None
+    text = _shown(visitor, "/maintainer/maity")
+    assert text is not None and "<h1>Maity</h1>" in text
+
+
+def test_an_on_asked_with_a_repository_the_hub_does_not_look_at_is_stored_off_until_turned_on(
+    make_client: ClientFactory, migrated: Engine
+) -> None:
+    """What reads as "created on, no page until switched again": the hub looks at no repository
+    off GitHub, so the creation stores `off` whatever was sent (§6.1), and the 201 says so. The
+    namespace owner's `PATCH` then turns the page on, with no look at the unchanged repository."""
+    client = _pages(make_client)
+    creator, visitor = flow.human(client, migrated), client()
+    elsewhere = {"url": "https://git.example.org/acme/maity", "default_branch": "main"}
+    made = create(creator, repository=elsewhere, public_page="on")
+    assert made.status_code == 201 and made.json()["public_page"] == "off", made.text
+    assert _stored_page(migrated, "/maintainer/maity") is None
+    assert _shown(visitor, "/maintainer/maity") is None
+    assert creator.patch(PROJECT, {"public_page": "on"}).json()["public_page"] == "on"
+    assert _stored_page(migrated, "/maintainer/maity") is not None
+    assert _shown(visitor, "/maintainer/maity") is not None
+
+
+def test_a_project_created_on_while_no_pages_are_served_gets_its_page_at_the_next_start(
+    make_client: ClientFactory, migrated: Engine
+) -> None:
+    """A hub with `MAITY_PUBLIC_PAGES` off renders nothing at a creation; the project's `on`
+    is stored, and the start of a hub that serves pages renders every target (§16.9). In a
+    test the same happens when the newest client was made without the switch."""
+    creator = flow.human(make_client, migrated)  # this process serves no public pages
+    assert create(creator).json()["public_page"] == "on"
+    assert _stored_page(migrated, "/maintainer/maity") is None
+    text = _shown(_pages(make_client)(), "/maintainer/maity")  # a start with the pages on
+    assert text is not None and "<h1>Maity</h1>" in text
+    assert _stored_page(migrated, "/maintainer/maity") is not None
