@@ -235,6 +235,7 @@ packet already read.
 **Evidence:** confirmed
 **Source:** implementation session of the commitment pull request of the memory-provider card, 2026-10-28; `docs/api.md` §6.23
 **Revisit when:** a deadline or an owner's request has to be visible without a credential row, or the sweep's one-minute delay is a problem for a withdrawal
+**See:** https://github.com/oliver-zehentleitner/maity — 2543fb47-3b68-4b7c-9d61-af3fd1e9e19b — as of 2026-12-22
 
 An instance is a credential, so its commitment lives on the credential row:
 when it confirmed and in which session, its deadline `acknowledge_by`, the
@@ -248,11 +249,10 @@ minutes after the deadline, and withdraws that request when its cause has ended
 the policy `optional`, the provider `none`). A change of the policy or the
 provider runs it at once. A resume runs it for its own instance once the new
 session is open and any pause is cleared, so a reminder that fell due while no
-session was open comes at that resume, as §6.23 asks. A new owner of the
-profile gets the request, the old owner's is withdrawn.
+session was open comes at that resume, as §6.23 asks.
 
 **Reason:** the causes that end a request live in many modules (credentials,
-memberships, profile deletion, ownership); one function that compares the
+memberships, profile deletion); one function that compares the
 state to what is owed cannot miss one, where a hook in each place can. The
 policy change is the one a human watches, so it runs at once; the other causes
 wait for the next sweep, at most a minute.

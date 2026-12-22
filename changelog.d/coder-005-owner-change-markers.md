@@ -1,10 +1,18 @@
-### Fixed
+### Changed
 
-- docs: the remaining passages of `docs/api.md` that described an agent
-  profile's owner change as current behaviour (§5.3 group chats, §6.1 the
-  restricted-access list and the ways into the set, the §6.4 paragraph on
-  set changes without the setting and its test list, the §7 outage refile and group-chat leave, and §15.7 the outage refile)
-  now say "not built yet: comes with the owner-change feature", as §6.1
-  and §9.5 already did; the reactions that are built but cannot be
-  triggered (the §5.3 digest move, the Keep the Why withdrawal and refile
-  in §6.23 and §7) say "no route changes an owner yet" (tsk-d8ezd8sqe66m).
+- docs: `docs/api.md` no longer describes a change of an agent profile's
+  owner, since there is none: §6.3 says once that a profile's owner never
+  changes, and the passages on an owner change are gone (§5.3 the digest
+  moving to the new owner, §6.1 and §6.4 the change as a fifth way into
+  the restricted-access set and the `left` event with `cause:
+  owner_changed`, §6.23, §7 and §15.7 the notices withdrawn and filed
+  again to the new owner, §9.5 the group-chat leave with `reason:
+  owner_changed`) (tsk-d8ezd8sqe66m).
+
+### Removed
+
+- hub: the reactions to an agent profile's owner change that no route can
+  trigger, with their tests: the Keep the Why notice withdrawn and filed
+  again to a new owner, the unused `owner_id` filter of
+  `cross_chats.profile_left`, and `owner_changed` among the restricted-set
+  causes (tsk-d8ezd8sqe66m).

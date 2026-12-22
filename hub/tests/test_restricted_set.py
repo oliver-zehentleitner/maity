@@ -1,7 +1,6 @@
 """docs/api.md §6.1 "Restricted access" and §6.4 "Restricted text", the part after the routes:
 the setting (who may change it, its refusals, how it is served per reader), the change event
-and who reads it, the five ways into the set and an owner change, the notices and the
-`guide_role` sentence."""
+and who reads it, the four ways into the set, the notices and the `guide_role` sentence."""
 
 from __future__ import annotations
 

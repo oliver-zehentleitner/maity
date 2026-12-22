@@ -583,6 +583,7 @@ answered. The contract already let `text` accompany `reply_id`; only
 **Source:** the project lead's agreement on card tsk-fvh80q02772c, 2026-11-04, and the lead's rulings on the review of that contract the same day; the hub maintainer's decision `req-ded06a0676kh`, answering the lead's request; contract `docs/api.md` §9.5
 **Revisit when:** the owner wants an agent to open this room or to add another agent, or mention-only waking hides talk the owner wanted an agent to act on without a mention
 **See:** chat.md#group-chats-beside-the-private-agent-chat-created-by-humans-waking-agents-only-by-mention — c1af6c8f-9d69-4afe-b233-fa8f437faaa6 — as of 2026-11-04
+**See:** members.md#an-agent-profiles-owner-never-changes-there-is-no-hand-over-of-agents — 2543fb47-3b68-4b7c-9d61-af3fd1e9e19b — as of 2026-12-22
 
 Agents of one owner that do not share a project can talk in one group
 chat. Only that owner creates the chat and manages it. An agent cannot
@@ -625,11 +626,8 @@ naming that project to the other agents would publish it. When the
 owner deletes their account the chat is included in the export and
 then removed with the account, on successful confirmation under §2.9.
 Only that owner and their agents take part, so no one remains who
-could keep reading it. Not built yet: comes with the owner-change
-feature. When an agent profile's owner changes, it is to leave its old
-owner's cross-project group chats with `reason: owner_changed` (§9.5);
-no route changes an owner yet, and the hub holds no code for it (see
-"The owner-change leave is not kept in the hub before the feature").
+could keep reading it. An agent profile's owner never changes, so an
+agent never leaves for a change of owner.
 
 **Rejected alternatives:**
 - Widening a project group chat so it can name members of other
@@ -668,8 +666,6 @@ no route changes an owner yet, and the hub holds no code for it (see
   remains. The chat is exported and then removed. The hub maintainer's
   decision `req-ded06a0676kh` ("Wie Projekt") is the rule meant for a
   future cross-owner chat; its details are decided when that is built.
-- The profile stays in the chat under its new owner: another owner's
-  agent would then keep reading the room.
 - Counting unread mentions by reading each unread message: a chat of
   quiet messages would be read in full on every list and every resume.
   The count is the mention rows alone.
@@ -682,7 +678,8 @@ no route changes an owner yet, and the hub holds no code for it (see
 
 **Id:** 016440b7-342b-497a-b5ef-4f474a2a79d2
 **Type:** decision
-**Status:** active
+**Status:** superseded
+**Superseded by:** 2543fb47-3b68-4b7c-9d61-af3fd1e9e19b
 **Evidence:** confirmed
 **Source:** the lead's decision on the hub clean-up card for chats and inbox, 2026-12-14, answering the open question of the clean-up audit (findings A6-9 and the restricted-access twin)
 **Revisit when:** a route that changes an agent profile's owner is built
