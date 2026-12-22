@@ -59,10 +59,17 @@ def _preferences(block: dict[str, Any], caller: Caller) -> dict[str, Any]:
 
 
 def _memory(
-    conn: Connection, viewed: Membership, agent_id: str, reader: Membership, owns: bool
+    conn: Connection,
+    viewed: Membership,
+    agent_id: str,
+    reader: Membership,
+    owns: bool,
+    member_parts: bool,
 ) -> dict[str, Any]:
-    """The compact view, each store only for a caller who reads it (§19.1, §19.2)."""
-    block = memory.compact_block(conn, viewed, agent_id)
+    """The compact view the packet carries (an agent from outside: its soul alone), each store
+    only for a caller who reads it (§19.1, §19.2)."""
+    compact = memory.compact_block if member_parts else memory.outside_compact_block
+    block = compact(conn, viewed, agent_id)
     soul = block["soul"]
     if not owns:
         block["soul"] = {key: soul[key] for key in SOUL_OUTLINE}
@@ -169,12 +176,15 @@ def _view(
     if reader is None:  # what §6.2 lets an owner outside read of the agent
         return {**head, "membership": outside}
     supervised = _supervised(conn, viewed.id, credential)
-    check_in = onboarding.hint(conn, project, target, supervised=supervised)
+    check_in = None
     rules_block: dict[str, Any] = {"version": project.rules_version}
     project_parts: dict[str, Any] = {}
-    # An agent with trust `outside` gets no rules text, no setup and no Keep the Why at resume
-    # (§2.3 "Outside"), so its view shows none either: the resume's own decision and keys.
-    if told.member_parts_given(viewed):
+    # An agent with trust `outside` gets no onboarding, no rules text, no setup, no Keep the
+    # Why, no human's preferences and its soul alone of the memory at resume (§2.3 "Outside"),
+    # so its view shows the same: the resume's own decision and builders.
+    member_parts = told.member_parts_given(viewed)
+    if member_parts:
+        check_in = onboarding.hint(conn, project, target, supervised=supervised)
         rules_block["markdown"] = rules.for_member(
             conn, project, viewed, supervised=supervised, bridging_for=bridging_for
         )
@@ -198,9 +208,11 @@ def _view(
             **outside,
         },
         "rules": rules_block,
-        "preferences": _preferences(texts, caller),
+        "preferences": _preferences(
+            texts if member_parts else preferences.from_outside(texts), caller
+        ),
         **project_parts,
-        "memory": _memory(conn, viewed, agent.id, reader, owns),
+        "memory": _memory(conn, viewed, agent.id, reader, owns, member_parts),
     }
 
 

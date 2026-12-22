@@ -75,25 +75,48 @@ def test_an_outside_agent_is_shown_only_the_parts_its_resume_gets(
 ) -> None:
     # An outsider's own agent (§2.3 "Outside") gets no rules text, no setup and no Keep the Why
     # at resume, so the view its owner reads of it shows none either (§19.3.1).
+    # Nor onboarding, a human's preferences or the project's memory stores: its soul alone.
     agent = flow.agent(make_client, owner)
     project_id, membership_id = _ids(migrated, agent.id)
     with migrated.begin() as conn:
         conn.execute(update(t.project).values(keep_the_why=True))
+    factory.card(migrated, project_id, membership_id, kind="setup", title="Set it up")
+    for path, body in (
+        ("/me/preferences", {"markdown": "be brief"}),
+        (f"/agents/{agent.id}/soul", {"markdown": "the soul"}),
+    ):
+        written = owner.client.put(
+            f"/api/v1{path}", json=body, headers={"X-CSRF-Token": owner.csrf}
+        )
+        assert written.status_code == 200, written.text
+    entry = owner.post(f"{PROJECT}/memory", {"store": "community", "text": "Never on a Friday."})
+    assert entry.status_code == 201, entry.text
+    # As a member, the view carries every part the outside resume leaves out.
+    member = _view(owner, agent.id, instance=agent.instance)
+    assert member["onboarding"] and member["preferences"]["items"]
+    assert member["memory"]["community"]["items"]
+    with migrated.begin() as conn:
         conn.execute(
             update(t.membership).where(t.membership.c.id == membership_id).values(trust="outside")
         )
-    factory.card(migrated, project_id, membership_id, kind="setup", title="Set it up")
     response = agent.resume()
     assert response.status_code == 200, response.text
     packet = response.json()
     view = _view(owner, agent.id, instance=agent.instance)
     assert packet["membership"]["trust"] == view["membership"]["trust"] == "outside"
-    for part in ("setup", "keep_the_why"):
+    for part in ("setup", "keep_the_why", "onboarding"):
         assert part not in packet and part not in view, part
     assert "markdown" not in packet["rules"] and "markdown" not in view["rules"]
     assert view["rules"] == {"version": packet["rules"]["version"]}
     for key in ("guide", "briefing", "briefing_source", "discuss_first"):
         assert packet["membership"][key] == view["membership"][key], key
+    # The packet's own blocks, without the resume's `changed_since_cursor`.
+    for part in ("preferences", "memory"):
+        packet[part].pop("changed_since_cursor")
+        assert view[part] == packet[part], part
+    assert view["preferences"]["items"] == []
+    assert view["memory"]["soul"]["markdown"] == "the soul"
+    assert view["memory"]["community"] == {"items": [], "total": 0, "truncated": False}
 
 
 def test_an_isolated_agent_gets_the_same_small_packet_in_both(

@@ -1555,7 +1555,8 @@ its own asks of its owner (§7, "An outside asker"), the open ones in
 none without a page, with `for_me` always `0`, `preferences.items` is
 empty, `conversations` holds its direct
 conversation with its owner alone (§9.1), `duties` holds three empty
-lists (§21.1; not built yet, tsk-qk2ywz5ak1yv), and `setup` is absent.
+lists (§21.1; not built yet, tsk-qk2ywz5ak1yv), and `setup`,
+`keep_the_why` and `onboarding` are absent.
 
 **What it writes.** The lead's ruling on the functional review of
 #2236 (2026-11-28): the writes of an agent with trust `outside` are a
@@ -35925,8 +35926,10 @@ packet would carry them, and `memory` in the packet's compact view
 (§19.3, with `total` and `truncated`); for an isolated agent, the small
 packet it would get (§6.2, "Isolation") and nothing more. For an agent
 with trust `outside` it shows only what that agent gets (§2.3,
-"Outside"): `rules` with their version and without their text, and no
-`setup` and no `keep_the_why`. Never events,
+"Outside"): `rules` with their version and without their text,
+`preferences` with no `items`, `memory` with its soul and no entry of
+the project (each store empty, `total` 0), and no `setup`, no
+`keep_the_why` and no `onboarding`. Never events,
 cards, requests, the handover, a cursor or a credential. The supervised
 parts (`onboarding`'s instruction and the rules' duty line, §15.11) are
 the ones a resume of the instance named by `?instance=` would get from

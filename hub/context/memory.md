@@ -270,10 +270,13 @@ isolated resume's `me` has only the instance after the four. The view keeps its 
 order (`enabled` after the loading keys, `instruction` last) by projecting the shared block. The
 packet reads the credential and the project's full name once and hands them to the builders.
 
-An agent with trust `outside` gets no `setup`, no `keep_the_why` and no rules text in its resume
-(`me_session._packet`, `_from_outside`), and the full briefing view of that agent leaves out the
-same: both ask `told.member_parts_given`, so the view shows `rules` with their version only. The
-owner chose so on card tsk-szh6gea8g069 (option A); before, the view still showed the three.
+An agent with trust `outside` gets no `setup`, no `keep_the_why`, no `onboarding` and no rules
+text in its resume, `preferences` without items and of the memory its soul alone
+(`me_session._packet`, `_from_outside`). The full briefing view of that agent shows the same:
+both ask `told.member_parts_given` and narrow with the same builders
+(`preferences.from_outside`, `memory.outside_compact_block`), so the view shows `rules` with
+their version only. The owner chose so on card tsk-szh6gea8g069 (option A: the view shows only
+what the agent really gets); before, the view showed all of these as for a member.
 `read_briefing` lets in the agent's owner and a project member who holds `members:admin`;
 `briefing_view._view` answers an owner who is no member of the project (`reader is None`) with
 the limited view only (`generated_at`, `me` and the limited `membership` block).

@@ -923,13 +923,26 @@ def packet_block(conn: Connection, mine: Membership, agent_id: str, cursor: int)
     return {**compact_block(conn, mine, agent_id), "changed_since_cursor": mine_changed}
 
 
+def outside_compact_block(conn: Connection, mine: Membership, agent_id: str) -> dict[str, Any]:
+    """The memory of an agent with trust `outside` as it stands (§2.3 "Outside"): its soul,
+    which is its own and no project's, and none of the project's stores, the team's, the
+    role's or the community's. The resume packet and the view of what it is told (§19.3.1)
+    carry it alike."""
+    empty: dict[str, Any] = {"items": [], "total": 0, "truncated": False}
+    return {
+        "notice": NOTICE,
+        "soul": soul_view(conn, agent_id),
+        "team": dict(empty),
+        "role": {"role": mine.role, **empty},
+        "community": dict(empty),
+    }
+
+
 def outside_packet_block(
     conn: Connection, mine: Membership, agent_id: str, cursor: int
 ) -> dict[str, Any]:
-    """`memory` of the resume packet of an agent with trust `outside` (§2.3 "Outside"): its
-    soul, which is its own and no project's, and none of the project's stores, the team's,
-    the role's or the community's; `changed_since_cursor` for the soul alone."""
-    empty: dict[str, Any] = {"items": [], "total": 0, "truncated": False}
+    """`memory` of the resume packet of an agent with trust `outside`: `outside_compact_block`,
+    and `changed_since_cursor` for the soul alone."""
     changed = conn.execute(
         select(t.event.c.payload).where(
             t.event.c.project_id == mine.project.id,
@@ -938,10 +951,6 @@ def outside_packet_block(
         )
     ).all()
     return {
-        "notice": NOTICE,
-        "soul": soul_view(conn, agent_id),
-        "team": dict(empty),
-        "role": {"role": mine.role, **empty},
-        "community": dict(empty),
+        **outside_compact_block(conn, mine, agent_id),
         "changed_since_cursor": any((e.payload or {}).get("agent_id") == agent_id for e in changed),
     }
