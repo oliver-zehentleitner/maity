@@ -1207,16 +1207,40 @@ def observe_links(engine: Engine, fg: forge.Forge, project_id: str) -> int:
     return links.observe(engine, fg.for_project(project_id), project_id)
 
 
-def _guarded(work: Callable[..., Any], *args: Any) -> bool:
-    """Run one piece of work; False when the forge did not answer."""
+def _run(
+    work: Callable[..., Any],
+    args: tuple[Any, ...],
+    project: tuple[set[str], str] | None = None,
+    failed: list[forge.ForgeUnavailableError] | None = None,
+) -> bool | None:
+    """Run one piece of work and log what went wrong; the one except chain of `_guarded`
+    and `_covered`. False when the forge did not answer. With `project` (the round's
+    `not_covered` and the project's id), a repository no source covers is None instead,
+    remembered there and logged with the project."""
     try:
         work(*args)
     except forge.ForgeUnavailableError as error:
+        if project is not None and isinstance(
+            error, (forge.NotCoveredError, forge.InvalidRepositoryError)
+        ):
+            # A URL that names no repository is that project's own fault, as a missing grant
+            # is: left out for the round, never the end of the round for every later project.
+            not_covered, project_id = project
+            log.warning("probe: project %s: %s", project_id, error)
+            not_covered.add(project_id)
+            return None
         log.warning("probe: %s", error)  # the next round tries again
+        if failed is not None:
+            failed.append(error)
         return False
     except Exception:
         log.exception("probe: %s failed", work.__name__)
     return True
+
+
+def _guarded(work: Callable[..., Any], *args: Any) -> bool:
+    """Run one piece of work; False when the forge did not answer."""
+    return bool(_run(work, args))
 
 
 def _covered(
@@ -1230,22 +1254,7 @@ def _covered(
     `not_covered` then remembers for the round. It costs the other projects nothing, and the line
     names the project, as the reason alone can't be told apart when several have it. A read the
     forge did not answer is False, and its error goes to `failed` when one is given."""
-    try:
-        work(*args)
-    except (forge.NotCoveredError, forge.InvalidRepositoryError) as error:
-        # A URL that names no repository is that project's own fault, as a missing grant
-        # is: left out for the round, never the end of the round for every later project.
-        log.warning("probe: project %s: %s", project_id, error)
-        not_covered.add(project_id)
-        return None
-    except forge.ForgeUnavailableError as error:
-        log.warning("probe: %s", error)  # the next round tries again
-        if failed is not None:
-            failed.append(error)
-        return False
-    except Exception:
-        log.exception("probe: %s failed", work.__name__)
-    return True
+    return _run(work, args, (not_covered, project_id), failed)
 
 
 QUEUE_MAX = 1000  # jobs waiting at once; past it a job is left to the rounds
