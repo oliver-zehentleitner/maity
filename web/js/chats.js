@@ -249,8 +249,8 @@ window.Maity = window.Maity || {};
         await onScreen.pull();
       }
       await list.refresh();
-      // The open chat of a project one is no member of left the hub's list (the agent gone, its trust or
-      // owner changed): the page is drawn anew, which says so, rather than keeping its pane (review A2831).
+      // The open chat of a project one is no member of left the hub's list (the agent gone, its trust
+      // changed): the page is drawn anew, which says so, rather than keeping its pane (review A2831).
       if (!disposed && open && open.slug && pctxs[open.slug] && pctxs[open.slug].outsider && !list.knows(open)) ctx.refresh();
     }
     function run(withMembers) {
