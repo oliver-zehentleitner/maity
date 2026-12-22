@@ -49,6 +49,7 @@ NOT_ROUTED = {
     ("POST", "/me/address-confirmation"),  # no route yet: tsk-0w4vqp95bmfr, unconfirmed accounts
     ("POST", "/me/address-confirmation/confirm"),  # no route yet: tsk-0w4vqp95bmfr
     ("POST", "/me/identities/{}/start"),  # no route yet: tsk-0w4vqp95bmfr, sign-in providers
+    ("POST", "/me/session/end"),  # no route yet: tsk-se1nv97anxn1, a session that ends
     ("POST", "/projects/{}/{}/claims/renew"),  # no route yet: tsk-p55zyn4pz0wd
     ("POST", "/projects/{}/{}/duties"),  # no route yet: tsk-qk2ywz5ak1yv, agent calendar
     ("POST", "/projects/{}/{}/duty-occurrences/{}/done"),  # no route yet: tsk-qk2ywz5ak1yv
@@ -57,6 +58,7 @@ NOT_ROUTED = {
     ("POST", "/projects/{}/{}/duty-occurrences/{}/take"),  # no route yet: tsk-qk2ywz5ak1yv
     ("POST", "/projects/{}/{}/events/{}/forward"),  # no route yet: tsk-c7caka34dhkw, forward
     ("POST", "/projects/{}/{}/forge/webhook"),  # before the router: no credential, no CSRF (§17.4)
+    ("POST", "/projects/{}/{}/members/{}/instances/{}/restart-request"),  # tsk-se1nv97anxn1
     ("POST", "/projects/{}/{}/milestones"),  # no route yet: tsk-k6a4bnnc4wct, milestones
     ("POST", "/projects/{}/{}/placements/{}/handover"),  # no route yet: tsk-j9e0yapj21wj
     ("POST", "/projects/{}/{}/placements/{}/nudge"),  # no route yet: tsk-j9e0yapj21wj

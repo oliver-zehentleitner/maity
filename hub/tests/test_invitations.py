@@ -21,6 +21,7 @@ from maity_hub import (
     invitations,
     registration,
     registration_mail,
+    scopes,
     seats,
 )
 from maity_hub import tables as t
@@ -215,6 +216,20 @@ def test_what_issuing_refuses(
     plain = member(make_client, migrated, "a-member")
     assert plain.post(PATH, {}).status_code == 403
     assert plain.get(PATH).status_code == 403
+
+
+def test_a_proxy_is_invited_only_at_a_trust_a_proxy_holds(owner: flow.Human) -> None:
+    """§2.3: a proxy holds trust `admin` alone. The invitation reads `scopes.PROXY_TRUSTS`,
+    the fact `GET …/roles` reads for `proxy_adds` (tsk-dt17w52jpepm), so neither can offer
+    a proxy a trust the other refuses."""
+    for trust in scopes.TRUSTS:
+        if trust in scopes.PROXY_TRUSTS:
+            assert issue(owner, trust=trust, role="proxy")["role"] == "proxy"
+            continue
+        refused = owner.post(PATH, {"trust": trust, "role": "proxy"})
+        assert refused.status_code == 400, (trust, refused.text)
+        assert refused.json()["error"]["details"]["fields"] == {"role": "proxy_needs_admin"}
+    assert "owner" not in scopes.PROXY_TRUSTS and "admin" in scopes.PROXY_TRUSTS
 
 
 def test_a_lone_surrogate_in_the_note_is_refused_and_an_emoji_is_not(owner: flow.Human) -> None:

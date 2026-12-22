@@ -90,8 +90,8 @@ SHAPES: dict[str, tuple[str, set[str]]] = {
     "/projects/{}/{}/requests": PAGE,
     "/projects/{}/{}/roles": (
         '`GET` with `project:read` answers `{"builtin": [{name, description, guide, scopes}], '
-        '"custom": […]}`',
-        {"builtin", "custom", "version"},
+        '"custom": […], "trusts": [{name, adds, agent, proxy_adds}]}`',
+        {"builtin", "custom", "trusts", "version"},
     ),
     "/projects/{}/{}/tasks": PAGE,
 }
