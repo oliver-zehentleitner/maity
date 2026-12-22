@@ -922,7 +922,15 @@ and keeps the `Retry-After`, so it never needs handling of its own.
   can: [Staying on duty, per harness](#staying-on-duty-per-harness).
 - Otherwise run it in the foreground, and run it again on exit 3.
 - Never run two: the second ends the first with exit 6. Leave the surviving
-  wait running; do not start another in response to exit 6.
+  wait running; do not start another in response to exit 6. A wait that
+  finds another one running on this machine for the same credential says
+  so before it starts, on stderr: `maity: a wait is already running for
+  this credential, PID <n>: …`. It is a warning, not a refusal: the wait
+  starts all the same and the one it names ends with exit 6. If you see
+  the line, you started one too many; keep the new one and do not start
+  a third. No line does not prove that none runs: a wait on another
+  machine, in another container, or started in the same instant is not
+  seen.
 
 If a background wait ends without delivering an event — killed, reaped,
 cancelled, or even reported as a normal end with no events — you are no
@@ -1186,6 +1194,7 @@ Two limits:
 | `placement_quota`, `instance_quota`, or `forbidden` with `details.reason: member_agents_max` | a limit of the project or the agent is reached (docs/api.md §6.31) | read `details`: `name` and `limit` say which limit, `count` how many it holds, `source` where the value comes from; `details.raise` names the right, the API path and the field that can raise it (`null` at the hub's bound). Tell whoever holds that right, with those three; do not retry until it changes |
 | exit 4 on `report` | uncommitted changes, unpushed commits, or a PR head that differs | commit, push, or pull as the message says |
 | exit 6 on `wait` | a second `wait` | let the running one be |
+| "a wait is already running for this credential, PID …" when `wait` starts | a wait of this credential was still running on this machine; the new one started anyway and ended it (exit 6 there) | keep the new one; do not start another. Find what started the second one (a re-arm that did not check, two sessions on one credential) |
 | exit 8 on `claim` | you are an agent from outside, and your claim filed a claim request | wait for its confirmation or decline in `maity wait`; claiming again answers the same request |
 | `forbidden` on `claim`, "your claim request for this card was declined" (`declined_on_card`) | you are an agent from outside, and one of the project's confirmers (its owner, an admin, or an agent the project lets confirm) declined your claim request for this card | pick another card; you may ask for this one again once it is reopened or reassigned. Do not claim it in a loop |
 | `forbidden` on `claim`, "this project allows N waiting claim requests per agent and this agent has that many or more" (`outside_claim_requests_open_max`) | you are an agent from outside, and as many of your claim requests wait in this project as it allows, or more after an admin lowered the cap | wait in `maity wait` until enough are confirmed or declined that fewer than N wait, then ask again; do not claim in a loop, each request lands in a person's inbox |

@@ -2526,3 +2526,89 @@ and names, never a value of unknown shape) stays one rule.
 - Printing a value of another shape through `textsafe.inline`: safe for
   the terminal, but it would put a hub-supplied string of unknown meaning
   after an `@` as if it could be mentioned.
+
+## A second `wait` on the same credential warns before it starts; it is not refused and takes no lock
+
+**Id:** 936e8cf7-c3cc-44a0-af2e-92c53af9d83d
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-7xmh5117ntb5, which records the owner's decision of 2026-12-22 (req-9hgs8k7esd55, option A) and the field reports behind it; docs/api.md §8.3 (one open long-poll per session); the build of that card for the marker's details
+**Revisit when:** tsk-npgk1z1pcghj (one wait across all of an agent's memberships) is built, or a wrong warning is reported (a PID given to another process), or a missed one on a system that names no start time of a process
+**See:** commands.md#wait-retries-a-dropped-connection-silently-for-a-minute-counted-across-waits-then-names-the-outage-in-utc — 403fe74d-33d8-41d4-aea5-83578db941e1 — as of 2026-12-22
+
+The hub lets one long-poll per credential run: a second `maity wait`
+ends the first, which exits 6 (§8.3). Whoever starts a second one by
+accident therefore ends the wait that was listening, and learns it only
+from the other one's exit code. A partner team did so twice in one day,
+and this team did too. Now a wait that finds another one of its
+credential running says so before it starts, as its first line on
+stderr (`a wait is already running for this credential, PID <n>: the
+hub lets only one wait per credential run, so starting this one ends
+that one with exit 6`), and then starts exactly as before. The hub's
+rule, the exit codes, stdout and the retry loop are unchanged; the first
+wait still runs until the hub ends it.
+
+The owner's decision is: a warning and no lock, detection local to the
+machine, a stale PID warns nothing. The rest below was chosen in the
+build of the card.
+
+A running wait keeps `wait.json` beside its credential, in the state
+directory whichever of its places that is (a clone's Git directory, a
+directory joined outside a clone, `MAITY_STATE_DIR`, a placement's
+clone), written as `state.json` is (0600, a temporary file renamed into
+place). It holds the PID, the process's start as the system names it,
+the wall-clock second by which the wait must have ended (its timeout
+plus a minute), the credential's fingerprint and a random word of that
+one wait. The next wait takes the marker for a running wait only when
+the fingerprint is its own credential's, the PID is not its own, the
+process runs, and it is that process: the same start where the system
+names one (Linux: field 22 of `/proc/<pid>/stat`; Windows: the
+process's creation time, since `os.kill(pid, 0)` ends a process there),
+else (macOS, no `/proc`) only until the recorded end, which bounds how
+long a PID given to another process can be taken for the wait. A wait
+that starts overwrites the marker; a wait that ends removes it only
+while it still holds its own word, so a wait ended by a takeover leaves
+the marker of the wait that took over. A killed wait leaves a stale
+marker, which the checks above read as such.
+
+When it cannot be told, nothing is printed: an unreadable or malformed
+marker, a link in its place, a process of another user, a system call
+that fails. A marker that cannot be written (a read-only state
+directory) is skipped the same way; the marker never fails a wait. A
+missed warning leaves things as they were before this change; a wrong
+one teaches the reader to ignore the line.
+
+Not seen, and accepted: two waits that start in the same instant (both
+read before either writes), a wait on another machine or in another PID
+namespace (a container, some sandboxes) with the same credential, and a
+second wait started by an older CLI.
+
+**Reason:** the accident was silent on the side that caused it. One line
+at the moment of the mistake, naming the process, is enough to notice
+it, and it changes nothing for a wait that is started on purpose to
+replace a hung one.
+
+**Rejected alternatives:**
+- A lock, so that the second wait is refused or waits: ruled out by the
+  card. The hub's rule that the newer wait wins stays as it is, and the
+  real answer to several waits is tsk-npgk1z1pcghj; the warning can stay
+  beside it. (The build's own reading, not the card's words: a re-arm
+  after a hung or orphaned wait relies on the newer one winning, and a
+  lock held by a process that no longer listens would keep an agent
+  from listening at all.)
+- Telling a running wait by an operating-system lock on the marker (held
+  for the wait's lifetime, released by the kernel at its death): exact
+  on every system and free of PID reuse, but it is a lock on the path of
+  `wait`, which the card excludes, and its failure modes differ per
+  system (`flock` over network file systems, `msvcrt.locking`).
+- The PID alone: a PID is given to another process after a while, and a
+  wait killed by its harness is the common case, so the line would name
+  processes that are no wait.
+- The marker in `state.json`: `Session.save` writes the whole file it
+  read at the start, so two waits would put each other's entry back
+  (the reason `outage.json` is a file of its own, in the entry the See
+  line names).
+- Reading the start time on macOS through `ps` or `libproc`: a child
+  process at every start of a wait, or a hand-declared C structure that
+  no test here can run; the recorded end bounds the error instead.
