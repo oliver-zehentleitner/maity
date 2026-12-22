@@ -5842,6 +5842,9 @@ def runners_step(run: Run, page: Page) -> None:
     project_runners_step(run, page, "e2e-renamed")
     page.goto(f"{run.base}/runners")
     card = page.locator("article.runner", has=page.get_by_role("heading", name="e2e-renamed"))
+    # The card's list of running agents (tsk-aftskyej45ma) reads on its own: the shot waits for it.
+    card.locator("section.runner-placements").wait_for()
+    run.shot(page, "runners")
     card.get_by_role("button", name="Re-pair", exact=True).click()
     expect(page.locator(".pair-steps")).to_contain_text("Keep your existing configuration")
     # A re-pair offers the service's way first: pair again as maity-runner with install's file.
@@ -7678,6 +7681,7 @@ def agents_page_tabs(run: Run, page: Page) -> None:
     expect(page.get_by_role("heading", name="Managed agents", exact=True, level=2)).to_be_visible()
     expect(page.locator("main section.placements").first).to_be_visible()
     expect(page.locator("main button.placement-new-open")).to_have_count(0)
+    run.shot(page, "agents-placements")
     run.a11y(page, "agents, managed agents")
     tabs.get_by_role("link", name="Maintenance notices", exact=True).click()
     expect(page).to_have_url(re.compile(r"/agents/maintenance$"))

@@ -276,7 +276,6 @@ def _notify_owner(
     for row in conn.execute(
         select(t.request).where(
             t.request.c.to_profile == agent.id,
-            # The owner now: a notice left with an earlier owner stays theirs (`file_personal`).
             t.request.c.to_human == agent.owner_id,
             t.request.c.personal.is_(True),
             t.request.c.filed_by == "hub",

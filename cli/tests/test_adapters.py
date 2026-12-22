@@ -2760,11 +2760,84 @@ def test_a_gitlab_placement_records_the_gitlab_kind_and_gets_the_gitlab_prompt(
     assert launch.argv[-1] == adapters.START_PROMPT + SANDBOXED + adapters.GITLAB_PROMPT
     assert "maity gh pr" not in launch.argv[-1] and "maity glab" not in launch.argv[-1]
     assert "neither `gh` nor `glab` runs here" in adapters.GITLAB_PROMPT
-    assert "go through your lead" in adapters.GITLAB_PROMPT
+    assert "Merge requests on this project go through your lead" in adapters.GITLAB_PROMPT
     # A GitHub repository's records stay exactly as before the forge kind.
     github = dataclasses.replace(ctx, forge=ghpr.GITHUB)
     assert (
         adapters.pull_requests_record(github) == f"gitlab.example.org/g/sub/p\n{Path(gh).parent}\n"
+    )
+
+
+# Every placement on a GitLab repository, by harness and sandbox: what `_sandbox_prompt` is made
+# of with `pull_requests = true`, and without it. GITLAB_PROMPT stands beside GIT_PROMPT only
+# under Claude Code's sandbox; Codex never gets a pull-request grant (codex_left_out).
+GITLAB_PROMPTS = [
+    ("claude-code", True, SANDBOXED + adapters.GITLAB_PROMPT, SANDBOXED),
+    ("claude-code", False, adapters.CLAUDE_COMMAND_PROMPT + adapters.GITLAB_PROMPT,
+     adapters.CLAUDE_COMMAND_PROMPT),
+    ("opencode", False, adapters.GITLAB_PROMPT, ""),
+    ("antigravity", False, adapters.GITLAB_PROMPT, ""),
+    ("codex", True, adapters.GIT_PROMPT, adapters.GIT_PROMPT),
+    ("codex", False, "", ""),
+]  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    ("harness_id", "sandbox", "with_pulls", "without"),
+    GITLAB_PROMPTS,
+    ids=[f"{row[0]}-{'sandboxed' if row[1] else 'open'}" for row in GITLAB_PROMPTS],
+)
+def test_no_gitlab_start_prompt_sends_pushes_to_the_lead(
+    tmp_path: Path, harness_id: str, sandbox: bool, with_pulls: str, without: str
+) -> None:
+    """tsk-3wn3zrafw4ss: `git push` stays allowed on a GitLab repository, so no start prompt
+    there says that pushes go through the lead. Where the GitLab prompt is shown it names
+    `git push origin <branch>` itself, promises no login and sends only merge requests to the
+    lead, in every combination of harness, sandbox and `pull_requests`."""
+    placed = {**PLACEMENT, "workspace": {"repository": GITLAB_REPOSITORY}}
+    prompts = {}
+    for name, grant in (("pulls", PULLS), ("plain", config.RepositoryGrant())):
+        ctx = context(tmp_path / name, harness_id, sandbox=sandbox, grant=grant,
+                      placement=placed, forge=ghpr.GITLAB)  # fmt: skip
+        prompts[name] = adapters._sandbox_prompt(ctx)
+    assert prompts == {"pulls": with_pulls, "plain": without}
+    for prompt in prompts.values():
+        assert "pushes" not in prompt  # no sentence about where pushes go
+        assert "maity git push origin" not in prompt  # GIT_PUSH_PROMPT is GitHub's
+        if adapters.GITLAB_PROMPT in prompt or adapters.GIT_PROMPT in prompt:
+            assert "`git push origin <branch>`" in prompt
+    gitlab = adapters.GITLAB_PROMPT
+    sentences = [part.strip() for part in gitlab.split(". ")]
+    to_the_lead = [s for s in sentences if "go through your lead" in s]
+    assert len(to_the_lead) == 1 and to_the_lead[0].startswith("Merge requests on this project")
+    assert "push" not in to_the_lead[0]
+    assert "`maity` sets up no GitLab login" in gitlab
+    assert "if the push is refused for lack of one, tell your lead" in gitlab
+    assert "`maity gh` and `maity git push` work on GitHub only and refuse here" in gitlab
+
+
+def test_the_github_prompts_are_as_they_were() -> None:
+    """The GitLab wording (tsk-3wn3zrafw4ss) changes no GitHub text: the three prompts a GitHub
+    placement gets are pinned whole."""
+    assert adapters.GIT_PROMPT == (
+        " Git here cannot write `.git/config`: cut a branch with `git switch -c <branch> "
+        "origin/<default branch>`, push it with `git push origin <branch>` and pull with `git pull "
+        "origin <branch>`; never `push -u`, `--set-upstream`, `--track` or `branch -m`, which "
+        "store an upstream or rename one and print an error. `maity report` needs no upstream."
+    )
+    assert adapters.GIT_PUSH_PROMPT == (
+        " Git here cannot write `.git/config`: cut a branch with `git switch -c <branch> "
+        "origin/<default branch>`, push it with `maity git push origin <branch>` (`git push` "
+        "itself is denied here; the default branch and tags are refused, merges go through the "
+        "pull request) and pull with `git pull origin <branch>`; never `push -u`, "
+        "`--set-upstream`, `--track` or `branch -m`, which store an upstream or rename one and "
+        "print an error. `maity report` needs no upstream."
+    )
+    assert adapters.PULL_REQUEST_PROMPT == (
+        " Open your pull request with `maity gh pr create --title <title> --body-file <file>` "
+        "(a file in this clone), update its body with `maity gh pr edit <number> --body-file "
+        "<file>`, read one with `maity gh pr view [<number>]` and list the open ones with "
+        "`maity gh pr list`; `gh` itself does not run here."
     )
 
 

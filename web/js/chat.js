@@ -125,7 +125,7 @@ window.Maity = window.Maity || {};
       pane.pollStatus.el.className = "send-status failed chat-gone";
       list.refresh(false);
     }
-    // The chat is no longer one of the reader's (the agent gone, its trust or owner changed): it is
+    // The chat is no longer one of the reader's (the agent gone, its trust changed): it is
     // closed, its composer taken away, rather than offered on with an old timeline (review A2831).
     const closedBy = (err) => !!(err && err.status === 404 && outsideChat);
     // Left on Chats (a newer chat opened, the view gone): its pane is closed then (js/chats.js), and what

@@ -1,11 +1,20 @@
 # GitLab on the agent side: a design proposal
 
-**Status: proposal, not adopted, except Q3.** Card tsk-3557n384pvqd
-("design first"). Nothing here is built. Three questions go to the owner
+**Status: proposal, not adopted, except Q1 and Q3; Q2 is decided in
+another form than this file describes.** Card tsk-3557n384pvqd
+("design first"). Of gaps 1 and 2 nothing is built; gaps 3 and 4 are
+(cards 1, 2 and 2b). Three questions went to the owner
 (section 4, Q1 to Q3). **Q3 is decided: option (A)**: the owner
 referred Q3 to the operator of the GitLab test bed, who chose (A) on
-2026-12-15 (card tsk-v450cfjm0d2q). Q1 and Q2 are still
-**open for the owner**. The other recommendations go to the lead. Once
+2026-12-15 (card tsk-v450cfjm0d2q). **Q1 is decided: option (A)**, by
+the owner on 2026-12-22: maity talks to GitLab's API itself. **Q2 is
+decided** by the owner on 2026-12-22, not as one of the options of
+section 4: the push credential is an SSH key or deploy key per
+repository grant, reached through the runner's ssh-agent, for every
+runner and harness; an HTTPS token and `maity git fetch` are later
+cards. Card tsk-qdcg3ecg11kw builds it, and its pull requests say what
+replaces gap 2 and cards 3 and 4 here; those parts of this file are
+left as they were written. The other recommendations go to the lead. Once
 they are adopted, the adopted parts move into `docs/runners.md`, `docs/agents.md`, `cli/README.md` and Keep the Why
 entries in `cli/context/runner.md`, in the implementation pull requests. This
 file is then deleted. No `context/` entry is written for a proposal.
@@ -334,7 +343,14 @@ record's kind. For a Claude Code placement with its sandbox on, it names
 carries no credential there (gap 2), `maity git push`. Every other
 placement on a GitLab project starts without the GitLab parts (gap 2,
 "Which harnesses"), and its prompt names neither command; it says that
-merge requests and pushes on this project go through the lead.
+merge requests on this project go through the lead, that the agent
+pushes its branch itself with `git push origin <branch>`, that `maity`
+sets up no GitLab login, and that the agent tells its lead when the
+push is refused for lack of one. That is the prompt every GitLab
+placement with `pull_requests = true` gets on `main` since 2026-12-22
+(`adapters.GITLAB_PROMPT`; `cli/context/runner.md`, 74e08d8a): `git push`
+stays allowed on a GitLab repository until `maity git push` takes its
+record.
 
 **Doctor (`maity-runner check`).** For a grant on a GitLab host:
 - The host is on the runner's forge list (else: "repositories.X is on
@@ -726,9 +742,12 @@ and pipelines. They are the Maity project's own tools, not product code,
 so they only matter once Maity itself or a project that uses them lives
 on GitLab.
 
-## 4. Questions for the contract: Q1 and Q2 open for the owner, Q3 decided
+## 4. Questions for the contract: Q1 and Q3 decided, Q2 decided on card tsk-qdcg3ecg11kw
 
-### Q1. glab or the REST API directly
+### Q1. glab or the REST API directly (decided: (A))
+
+**Decided: option (A)**, by the owner on 2026-12-22: maity talks to
+GitLab's API itself. (B) and (C) are not taken.
 
 - **(A) REST directly from maity.** maity talks to `https://{host}/api/v4`
   itself, with the token from the `forge` record.
@@ -765,6 +784,14 @@ is maity's own record anyway under Q2. An `api` token handed to glab
 through its environment buys nothing over maity sending it itself.
 
 ### Q2. Where the credential comes from, and the separate Linux users
+
+**Decided by the owner on 2026-12-22, in another form than the options
+below:** an SSH key or deploy key per repository grant, through the
+runner's ssh-agent, for every runner and harness; an HTTPS token and
+`maity git fetch` are later cards. Card tsk-qdcg3ecg11kw builds it. The
+options, the recommendations and cards 3 and 4 (section 6) below are
+the proposal as it stood before that decision and are not brought in
+line here.
 
 Q2 has two parts. Part one (the options (A), (B) and (C) right below) is
 where the token comes from; part two (further below) is how it is kept

@@ -499,7 +499,7 @@ def test_all_stays_text_in_a_cross_chat(
     assert away.post(url, {"body": f"@{handle} now"}).status_code == 201
 
 
-def test_the_last_membership_and_isolation_and_an_owner_change(
+def test_the_last_membership_and_isolation(
     owner: flow.Human, make_client: ClientFactory, migrated: Engine
 ) -> None:
     flow.project(owner, "other")
