@@ -10893,13 +10893,14 @@ advertised unavailable with its reason, the same answer as here.
 **Type:** decision
 **Status:** active
 **Evidence:** confirmed
-**Source:** owner decision (req-4heshq9ycxsa), lead answers to the option's open questions, 2026-12-11; card tsk-anek9pkb5r82; `gitpush.py`, `adapters.py` (`push_record`, `pushes_through_maity`, `answers_anonymously`, GIT_PUSH_DENIED), `supervisor.py` (FORGE_LOGIN, `_forge_login`); tests in `cli/tests/test_gitpush.py` and `cli/tests/test_gitpush_deny.py`
+**Source:** owner decision (req-4heshq9ycxsa), lead answers to the option's open questions, 2026-12-11; lead decision on the merge with the GitLab forge kind (GitLab repositories exempt), 2026-12-22; card tsk-anek9pkb5r82; `gitpush.py`, `adapters.py` (`push_record`, `pushes_through_maity`, `answers_anonymously`, GIT_PUSH_DENIED), `supervisor.py` (FORGE_LOGIN, `_forge_login`); tests in `cli/tests/test_gitpush.py` and `cli/tests/test_gitpush_deny.py`
 **See:** runner.md — ea36c196-f8e6-43ae-bc47-49c8d5379a65 — as of 2026-12-11
 **Revisit when:** `maity git fetch` lands; a per-repository token (option 2) lands; Claude Code's permission rules or sandbox change how a deny on `git push` or on a home directory applies; the runner is to keep a gh login in the macOS Keychain from a sandboxed command
 
 Push goes through the runner, pinned to the project repository: a
 sandboxed Claude Code placement with a plain `host/owner/name`
-repository pushes with `maity git push`, which runs outside the sandbox
+repository on GitHub (a host the runner's `[forges]` does not list as
+GitLab) pushes with `maity git push`, which runs outside the sandbox
 like every `maity` call, takes the repository from the runner's record,
 and uses gh's login only. `git push` itself, plain and as
 `git -C <clone> push`, is denied there, and the start prompt names
@@ -10919,6 +10920,12 @@ until `maity git fetch` (a later card) or a per-repository token. The
 runner logs the state per placement only
 (`public, login directory hidden` or `private, unchanged`). Other
 harnesses: unchanged.
+
+This holds for GitHub repositories only. A GitLab repository's
+placement is unchanged, public or not: `maity git push` refuses its
+record, so its start does not ask, gh's login directory stays readable
+in its sandbox, and `git push` stays allowed and uses the machine's
+login as before. Closing that is left to a later card.
 
 **Reason:** the owner wants a push pinned to the project repository now,
 with no new credential and no new hub rights; `maity` already runs
