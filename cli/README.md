@@ -1170,7 +1170,49 @@ role the hub names `manager` (or a project role built on it).
 [`docs/runners.md`](https://github.com/oliver-zehentleitner/maity/blob/main/docs/runners.md#git-in-an-agents-session)
 has the details. On a repository the runner lists as GitLab (its
 `[forges]`, gitlab.com built in), `maity gh` refuses and says so; maity
-has no GitLab commands yet.
+has no GitLab merge request commands yet.
+
+## `maity git push`
+
+A placed agent's push, to its own clone's repository only: the repository
+the runner recorded for the clone, never one the command line, the
+clone's configuration or the environment names. It takes one shape
+(`maity git push --help`):
+
+```
+maity git push [origin] [<branch>] [--force-with-lease <sha>]
+```
+
+The branch (the current one if left out) goes to the same name on that
+repository. A URL, another remote, `src:dst`, `+`, a delete, a tag, a
+full ref and the default branch are refused before anything is sent; the
+only force is `--force-with-lease` with the full sha of the remote head
+you read. The default branch is read from the repository at each call,
+and when it cannot be read nothing is pushed. It runs only in a session a
+runner placed, and only where the runner keeps its records outside the
+clone (not under Codex). Which sessions the runner sets it up for, and
+where `git push` itself is denied, is in
+[`docs/runners.md`](https://github.com/oliver-zehentleitner/maity/blob/main/docs/runners.md#git-in-an-agents-session).
+
+How the push is made follows the runner's `push` record:
+
+- **GitHub** (two lines): over https, with gh's login as the only
+  credential helper and no redirect followed.
+- **GitLab** (a first line `gitlab`): over ssh, and only where the runner
+  also wrote a `push_ssh` record, which names the ssh program, the socket
+  of an ssh agent that holds the repository's push key, the port and the
+  host's keys
+  ([the record](https://github.com/oliver-zehentleitner/maity/blob/main/docs/runners.md#the-push_ssh-record)).
+  maity reads no key and no key file. ssh is started with a fixed
+  argument list: no configuration file (`-F none`, so neither
+  `~/.ssh/config` nor the system's), no identity file, no agent but the
+  record's, the record's host keys only and checked strictly, no prompt,
+  no proxy or jump host, no forwarding. Before git starts, maity looks
+  whether the agent's socket takes a connection from where it runs, and
+  says so in words when it does not (a sandbox that blocks Unix sockets,
+  or an agent that has ended). Without a `push_ssh` record the push is
+  refused in words: no runner writes that record yet, so today every
+  GitLab repository is refused this way. Not on Windows.
 
 ## Exit codes
 
