@@ -6953,7 +6953,10 @@ invitation that names the role `proxy`, issued before a proxy was an
 agent's role alone (§2.3 "The proxy"), admits nobody: its accept is
 `forbidden` with `details.reason: proxy_is_for_agents`, checked after
 `already_member` and before the issuer's authority, and the invitation
-stays as it is, open until it is revoked or expires; it admits no
+stays as it is, open until it is revoked or expires. A caller who is a
+member already gets the `already_member` answer instead, as for any
+invitation, and an address-bound invitation is then used up as above
+(`used_at`, `used_by`, `invitation_used`); nobody is admitted. It admits no
 registration either (below), and its page says `sign_in_only` where
 registration is not `open`. Rights
 are checked at issue and again at accept, so a demotion or removal does

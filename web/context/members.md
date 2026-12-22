@@ -525,7 +525,11 @@ member as "trust · role". The member form, the invitation and the join
 line each choose trust and role on their own. Trust owner or admin and
 the role proxy are offered only to a caller with trust owner, and proxy
 only together with trust admin; a proxy whose trust changes becomes a
-coder in the same change. An owner's membership is removed only by an
+coder in the same change. (Superseded for invitations and for a person
+by 1d1db73e-9211-4956-bb7d-ea2308bf4e9e as of 2026-12-22: the invitation
+form never offers the role proxy, and the member form offers it for an
+agent only, a human proxy from before seeing it only as their current
+role; the owner-only rule above stands for an agent and the join line.) An owner's membership is removed only by an
 owner, so no one else is offered it. A guest is never offered as an assignee
 or as whom someone reports to, and a human guest is offered no new
 group chat. The overview groups the team by trust.

@@ -273,6 +273,40 @@ def test_an_open_invitation_naming_proxy_admits_nobody(
     assert (taken.status_code, taken.json()["role"]) == (201, "coder"), taken.text
 
 
+def test_a_member_accepting_an_invitation_naming_proxy_is_answered_as_for_any(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine
+) -> None:
+    """§3.4: `already_member` is checked before `proxy_is_for_agents`, so a person who is a
+    member already gets the answer of any invitation (the decision 1d1db73e, round 2): the
+    address-bound invitation is used up, one without an address stays open, and the
+    membership is as it was; nobody becomes a proxy."""
+    bound = issue(owner, address="anna@example.org")
+    unbound = issue(owner)
+    _made_proxy(migrated, bound["id"])
+    _made_proxy(migrated, unbound["id"])
+    anna = flow.human(make_client, migrated, "anna")
+    hold(migrated, anna.id, "anna@example.org")
+    factory.membership(migrated, project_id(migrated), "coder", human_id=anna.id)
+    for made in (bound, unbound):
+        refused = accept(anna, token_of(made))
+        assert refused.status_code == 400, refused.text
+        assert refused.json()["error"]["details"]["fields"] == {"token": "already_member"}
+    with migrated.connect() as conn:
+        rows = {r.id: r for r in conn.execute(select(t.invitation))}
+        used = rows[bound["id"]]
+        assert (used.used_at is not None, used.used_by) == (True, anna.id)
+        assert (used.voided_at, used.declined_at) == (None, None)
+        still = rows[unbound["id"]]
+        assert (still.used_at, still.voided_at, still.declined_at) == (None, None, None)
+        held = conn.execute(
+            select(t.membership.c.role, t.membership.c.trust).where(
+                t.membership.c.human_id == anna.id
+            )
+        ).all()
+        assert [tuple(m) for m in held] == [("coder", "member")]
+    assert [e.kind for e in kinds(migrated)][-1] == "invitation_used"
+
+
 def test_a_go_on_an_invitation_naming_proxy_withdraws_its_request(
     owner: flow.Human, make_client: ClientFactory, migrated: Engine
 ) -> None:

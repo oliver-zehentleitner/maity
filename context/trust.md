@@ -654,7 +654,14 @@ recommended:
   invitation that names `proxy` admits nobody: its accept is `forbidden`
   with `details.reason: proxy_is_for_agents` (by token the invitation
   stays as it is; a `go` on one by handle withdraws its request, which
-  declines it), and it admits no registration.
+  declines it), and it admits no registration. The one exception is a
+  caller who is a member of the project already: `already_member` is
+  checked first, as for any invitation, so they get `400 invalid` with
+  `details.fields.token: "already_member"`, and an address-bound
+  invitation is used up (`used_at`, `used_by`, `invitation_used`) while
+  one without an address stays open. Nothing is granted either way, and
+  keeping that answer uniform for every invitation was preferred over a
+  proxy-specific order (round 2 of the review).
 - (c) An organisation owner the hub raises to trust `owner` in a project
   where they are a proxy becomes a `coder` there in the same change (role
   and role base), with the hooks of a role change and one
