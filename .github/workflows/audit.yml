@@ -15,6 +15,13 @@ name: audit
 # hub's dev lock first for a tool both name, then `make -C cli lock`. The CLI
 # itself has no dependencies; its release lock holds only what builds and checks
 # the package, its dev lock what lints, types and tests it.
+#
+# The outside actions pinned by commit SHA against the GitHub Advisory Database
+# (action-advisories, tools/action_advisories.py), at the same times: GitHub
+# raises no advisory alert for an action pinned by SHA. A pull request fails only
+# for a finding on a pin it adds or changes; the daily run reports to one
+# issue labelled action-advisory (context/process.md, the entry on the advisory
+# check for the pinned actions).
 on:
   push:
     branches: [main]
@@ -73,3 +80,185 @@ jobs:
             --require-hashes --disable-pip --progress-spinner off --desc on || status=1
           echo "::endgroup::"
           exit "$status"
+
+  # Read only: it reads the repository and the public advisory and git APIs. Its exit code and report go
+  # out as job outputs to action-advisories-report, the one job that writes issues, so no step that runs
+  # this repository's code holds `issues: write`.
+  action-advisories:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10  # about 50 API calls
+    permissions:
+      contents: read
+    outputs:
+      status: ${{ steps.check.outputs.status }}
+      report: ${{ steps.check.outputs.report }}
+    defaults:
+      run:
+        working-directory: .
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # a pull request's merge commit and its first parent, the base tree its pins are compared with
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      # Exit codes (tools/action_advisories.py): 0 clean, 1 findings (on a pull request: on a pin it adds
+      # or changes), 2 the check could not run, 3 findings on untouched pins only. A pull request fails on 1 and
+      # only warns on 2 and 3: an advisory published for a pin it does not change, or GitHub's API being
+      # down, is not its fault and goes to the daily issue. A push fails on anything but 0. A run that
+      # reports (REPORTS: the clock, or a start by hand on main) ends green here whatever the exit code:
+      # GitHub hands a failed job's outputs to no later job, so the report job would see no status and no
+      # report. That job writes the issue and then fails the run when the status is not 0.
+      - id: check
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          REPORTS: ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') }}
+        run: |
+          report="$RUNNER_TEMP/action-advisories.md"
+          status=0
+          if [ "$EVENT" = pull_request ]; then
+            python tools/action_advisories.py --changed-from HEAD^1 --report "$report" || status=$?
+          else
+            python tools/action_advisories.py --report "$report" || status=$?
+          fi
+          echo "status=$status" >> "$GITHUB_OUTPUT"
+          delim="report-$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
+          {
+            echo "report<<$delim"
+            cat "$report" 2>/dev/null || echo "The check wrote no report (exit $status)."
+            echo "$delim"
+          } >> "$GITHUB_OUTPUT"
+          cat "$report" >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || true
+          if [ "$status" != 0 ] && [ "$REPORTS" = true ]; then
+            echo "::error::the advisory check ended with exit $status; action-advisories-report writes the issue and fails the run"
+            exit 0
+          fi
+          case "$EVENT:$status" in
+            *:0) ;;
+            pull_request:2) echo "::warning::the advisory check could not run; this pull request is not held for it" ;;
+            pull_request:3) echo "::warning::findings on pins this pull request does not change; the daily run reports them" ;;
+            *) exit 1 ;;
+          esac
+
+  # The daily report (and a start by hand on main), never from a pull request or a push. Red (findings, the
+  # check could not run, or the check job ended without a result): one issue labelled action-advisory, opened
+  # or commented on, locked on every write so accounts outside the repository cannot write there. Green: the
+  # open issue is closed with a comment, and locked. Only an issue the workflow's own token opened counts: the
+  # REST API is read and filtered by the author's id and type, github-actions[bot] being user 41898282 of type
+  # Bot, as hub-mariadb.yml's report reads its ci-red issue. A red run fails this job after the issue is
+  # written: the check job ends green on these runs, so that its outputs reach this job.
+  action-advisories-report:
+    needs: action-advisories
+    if: always() && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'))
+    # One writer at a time: two runs that both read "no open issue" would open two, or a close could land
+    # between another run's read and its comment. Queued, never cancelled in progress. GitHub keeps one
+    # waiting job per group, so a third run displaces the waiting one. The queue follows the order the
+    # checks finish in, not the runs' order: the start-order marker in the script keeps an older result out.
+    concurrency:
+      group: action-advisory-issue
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 5  # a few gh calls
+    permissions:
+      issues: write
+      actions: read  # this run's run_started_at, which no context holds
+
+    defaults:
+      run:
+        working-directory: .
+    steps:
+      - shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          STATUS: ${{ needs.action-advisories.outputs.status }}
+          REPORT: ${{ needs.action-advisories.outputs.report }}
+          SHA: ${{ github.sha }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          # Report jobs queue in the order their checks finish, not the order of their runs, so an older run
+          # may come after a newer one. Every text written here starts with a marker line holding the run's
+          # start order: run_started_at (UTC, from the REST run object: no context holds it) and run_id. A run
+          # older than the newest marker on the issue changes nothing there: no close, no reopen, no new
+          # issue, no report; it only comments that it was superseded, and locks. Only the workflow's own
+          # text counts: the body and comments by user 41898282 of type Bot, the marker on their first line.
+          #
+          # Every read comes first, each into a variable of its own with its exit status checked: a read that
+          # fails ends the job red before any write, with an error naming it. (A read inside a condition, or
+          # in a group whose last command succeeds, would fail open: an older run taking itself for the newest.)
+          set -euo pipefail
+          export LC_ALL=C  # the order of sort below: the timestamps compare as text
+          failed() { echo "::error::the advisory report wrote nothing: $1 failed"; exit 1; }
+          utc='^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$'
+          if ! started="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID" --jq '.run_started_at')"; then
+            failed "reading this run's run_started_at"
+          fi
+          if ! [[ "$started" =~ $utc ]]; then
+            echo "::error::the advisory report wrote nothing: this run's run_started_at is not a UTC time: $started"; exit 1
+          fi
+          if ! nums="$(gh api --paginate "repos/$GITHUB_REPOSITORY/issues?labels=action-advisory&state=open&per_page=100" --jq '.[] | select(.user.id == 41898282 and .user.type == "Bot") | select(.pull_request == null) | .number')"; then
+            failed "reading the open action-advisory issues"
+          fi
+          num="${nums%%$'\n'*}"
+          mine="$started $RUN_ID"
+          marker="<!-- action-advisory-run: $mine -->"
+          # the first line of a bot text, one CR dropped (a web edit sends CRLF), as "<time> <id>"; an empty body
+          # splits to [], so `.[0] // ""` keeps capture off a null
+          first='select(.user.id == 41898282 and .user.type == "Bot") | ((.body // "") | split("\n") | .[0] // "") | rtrimstr("\r") | capture("^<!-- action-advisory-run: (?<at>[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z) (?<id>[0-9]+) -->$") | "\(.at) \(.id)"'
+          case "$STATUS" in
+            0) how="is clean" ;;
+            1|3) how="has findings" ;;
+            2) how="could not run, so the pins are not known to be clean" ;;
+            *) how="could not run: the check job ended without a result (a failed step, its timeout or a cancel)"; REPORT="" ;;
+          esac
+          # The issue whose markers decide: the open one; for a red run without one, the newest closed bot issue
+          # by creation (a person's comment there does not move it), which a newer green may have closed.
+          target="$num"
+          if [ -z "$target" ] && [ "$STATUS" != 0 ]; then
+            if ! closed="$(gh api --paginate "repos/$GITHUB_REPOSITORY/issues?labels=action-advisory&state=closed&sort=created&direction=desc&per_page=100" --jq '.[] | select(.user.id == 41898282 and .user.type == "Bot") | select(.pull_request == null) | .number')"; then
+              failed "reading the closed action-advisory issues"
+            fi
+            target="${closed%%$'\n'*}"
+          fi
+          newest="$mine"
+          if [ -n "$target" ]; then
+            if ! body_marks="$(gh api "repos/$GITHUB_REPOSITORY/issues/$target" --jq "$first")"; then
+              failed "reading issue $target"
+            fi
+            if ! comment_marks="$(gh api --paginate "repos/$GITHUB_REPOSITORY/issues/$target/comments?per_page=100" --jq ".[] | $first")"; then
+              failed "reading the comments of issue $target"
+            fi
+            newest="$(printf '%s\n' "$body_marks" "$comment_marks" "$mine" | sort -k1,1 -k2,2n | tail -n 1)"
+          fi
+          # writes only from here on
+          if [ "$newest" != "$mine" ]; then
+            # the only write of a superseded run: a note on the issue that decided, then the lock
+            echo "issue $target holds the result of run ${newest#* } (started ${newest% *}), newer than this run: not applying this one"
+            gh issue comment "$target" --repo "$GITHUB_REPOSITORY" --body "$(printf '%s\nSuperseded: run %s (started %s, %s) finished after run %s (started %s), whose result stands; this run %s and is not applied.' "$marker" "$RUN_ID" "$started" "$RUN_URL" "${newest#* }" "${newest% *}" "$how")"
+            gh api --method PUT "repos/$GITHUB_REPOSITORY/issues/$target/lock" --silent
+          elif [ "$STATUS" = 0 ]; then
+            if [ -n "$num" ]; then
+              gh issue close "$num" --repo "$GITHUB_REPOSITORY" --comment "$(printf '%s\nClean again at %s (%s).' "$marker" "$SHA" "$RUN_URL")"
+              gh api --method PUT "repos/$GITHUB_REPOSITORY/issues/$num/lock" --silent
+            fi
+          else
+            text="$(printf '%s\nThe advisory check of the pinned actions %s at %s (%s).\n\n%s' "$marker" "$how" "$SHA" "$RUN_URL" "$REPORT")"
+            if [ -n "$num" ]; then
+              gh issue comment "$num" --repo "$GITHUB_REPOSITORY" --body "$text"
+              gh api --method PUT "repos/$GITHUB_REPOSITORY/issues/$num/lock" --silent
+            else
+              gh label create action-advisory --repo "$GITHUB_REPOSITORY" --color B60205 --description "the advisory check of the pinned actions is red" 2>/dev/null || true
+              num="$(gh issue create --repo "$GITHUB_REPOSITORY" --label action-advisory --title "The advisory check of the pinned actions is red" --body "$text")"
+              num="${num##*/}"  # gh prints the new issue's URL
+              gh api --method PUT "repos/$GITHUB_REPOSITORY/issues/$num/lock" --silent
+            fi
+          fi
+          # the run keeps its own result, applied or superseded: the check job ended green so its outputs reach
+          # this job, and a red run's red is this job's
+          if [ "$STATUS" != 0 ]; then
+            echo "::error::the advisory check of the pinned actions $how"; exit 1
+          fi

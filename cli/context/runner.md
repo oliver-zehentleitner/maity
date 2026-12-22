@@ -8349,8 +8349,9 @@ run; `_AT` is skillop's `supported()` plus `mkdir` and `stat` relative
 to a directory), no copy is kept, written or read. The directories above
 `keep-the-why` may be links (a linked home), as before. The reads go the
 same way (tsk-6y750whjf96m): `verify`, the document `deliver` and a Codex
-launch send (`skills.payload`), and the listing `check` and `gc --skills`
-take (`copies`) open `keep-the-why` without following a link (`_opened`)
+launch send (`skills.payload`, `skills.recorded_payload`), and the listing
+`check` and `gc --skills` take (`copies`) open `keep-the-why` without
+following a link (`_opened`)
 and the copy relative to it, so a link there makes them Unavailable as it
 makes a start, and nothing it points to is read; `check` warns, and `gc`
 lists nothing there. A missing `keep-the-why` is still no copy for

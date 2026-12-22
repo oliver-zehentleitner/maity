@@ -138,7 +138,20 @@ def verify(
         os.close(plugin_fd)
     if found != files:
         raise Mismatch(f"the skill's copy at {copy} does not match its manifest")
+    return _digest(raw)
+
+
+def _digest(raw: bytes) -> str:
+    """A manifest's SHA-256, of its bytes as they lie in a copy or in a document."""
     return hashlib.sha256(raw).hexdigest()
+
+
+def document_digest(document: Mapping[str, Any]) -> str:
+    """The manifest's SHA-256 of a `put` document, the document checked whole first
+    (`_decoded`): what `verify` answers for the copy `put` writes from it. Mismatch for a
+    document that does not hold."""
+    _key, raw, _manifest, _files = _decoded(document)
+    return _digest(raw)
 
 
 def _dir_at(fd: int, name: str, path: Path) -> int:

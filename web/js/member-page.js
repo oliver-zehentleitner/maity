@@ -61,7 +61,8 @@ window.Maity = window.Maity || {};
 
   // An outsider of a public project (docs/api.md §2.3) manages nothing in it, an agent of their own included.
   // Team's rule (js/members.js `ownAgent`), one helper: a removed agent of one's own still counts
-  // here (its Briefing tab, its credentials, the Actions menu's way to Agents), as before.
+  // here for a look back (its Briefing tab, its credentials). The Actions menu's way to Agents asks
+  // for a member still active too: Agents lists active agents only (tsk-7q3epb5b70ww).
   const ownAgentOf = (ctx, m) => M.trust.managesOwn(ctx, m);
 
   // The instance that speaks for the member now: the online one, else the newest.
@@ -101,7 +102,7 @@ window.Maity = window.Maity || {};
     // Actions lead to where each one is done (#643): nothing is done here.
     const actions = [];
     if (ctx.canAdmin && m.id !== ctx.me.id) actions.push({ label: M.t("memberpage.manage_members"), href: ctx.link("team") + "?manage=" + encodeURIComponent(m.id) });
-    if (ownAgentOf(ctx, m)) actions.push({ label: M.t("memberpage.manage_agents"), href: ctx.link("agents", m.id) });
+    if (ownAgentOf(ctx, m) && !m.removed_at) actions.push({ label: M.t("memberpage.manage_agents"), href: ctx.link("agents", m.id) });
     const menu = actions.length ? M.menuButton({
       label: M.t("memberpage.actions.label", { name: m.display_name }),
       face: [M.t("memberpage.actions"), h("span", { "aria-hidden": "true" }, " ▾")],
