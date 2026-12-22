@@ -3805,11 +3805,200 @@ nothing that works (below).
 update is a chance for a fixed release to reach the pins, not a deadline: an open
 update pull request, CI or the review can hold it back longer. Nothing points out
 the advisory itself. An advisory check for the pins is a follow-up, card
-tsk-byjeqf2fk29v.
+tsk-byjeqf2fk29v; it is the entry below.
 
 **Known gap:** `/` does not read the composite actions in `.github/actions/`. They
 use no outside action today. Once one does, the entry's `directory:` becomes
 `directories:` listing `/` and `/.github/actions/*`.
+
+## The pinned actions are checked against the advisory database by a check of our own; a pull request fails only on pins its tree adds, the daily run reports to one locked issue
+
+**Id:** 7370c5c8-313d-41f7-987b-076a1833891e
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-byjeqf2fk29v and the design the team lead approved for it, 2026-12-14; the implementer's choices where the card left them open (the base, how the report reaches the issue job, a push to main); the reviews of #2708, rounds 1 and 2, and the lead's change to comparing trees in round 2, 2026-12-14; `tools/action_advisories.py`, `tools/test_action_advisories.py`, `tools/test_action_advisories_workflow.py`, `.github/workflows/audit.yml`
+**Revisit when:** GitHub raises advisory alerts for actions pinned by SHA, the advisory API changes its `affects` or range format, the daily issue fills with findings nobody acts on, or pull requests are held by a finding on a pin they did not add (a copy of a line already there counts as added)
+**See:** process.md#dependabot-updates-the-pinned-actions-once-a-month-in-one-grouped-pull-request-the-pip-locks-stay-with-pip-audit — 21b58c4f-fa1b-4404-96d3-3beb79071086 — as of 2026-12-14
+
+`tools/action_advisories.py` (standard library only) reads every
+`uses: owner/repo[/path]@<sha> # <tag>` in `.github/workflows/` and
+`.github/actions/*/action.yml`, local actions and `docker://` left out. A ref that
+is not 40 hex digits, or a pin without a tag in its comment, is a finding. The
+tag must point at the pinned commit (`git/matching-refs`, the exact ref, an
+annotated tag peeled through `git/tags`). The advisories of ecosystem `actions`
+for `owner/repo` are those GitHub says affect `owner/repo@<version>` joined with
+those whose `vulnerable_version_range` holds the version by a comparator in the
+tool (pre-releases by semver precedence); a range it cannot read counts as
+affecting. An action in a subdirectory is also asked for by its full name. Any
+HTTP, rate-limit, network or answer-shape error is "the check could not run",
+exit 2, never clean. A redirect is followed only within `api.github.com`,
+because urllib would carry the token's header to any host. Exit 0 clean, 1
+findings (with `--changed-from`: on a touched pin), 3 findings on untouched pins
+only.
+
+With `--changed-from REV` the tool reads the files from git's trees of HEAD and
+REV: names from `git ls-tree -r -z`, contents from `git cat-file --batch`, as
+bytes. A pin is touched when it is not present in the base tree, counted by its
+identity (path, action, ref and comment tag): HEAD holding more pins of an
+identity than REV makes every pin of that identity touched. So a new or changed
+pin, a second copy of an existing line, and every pin of a renamed or new file are
+touched. A pin whose line only moved is not. Every file, from git or from the work
+tree, is decoded as UTF-8 (surrogateescape, as Python names files) and split on
+LF only, with one CR before it dropped, so line numbers are git's (CRLF works).
+
+A line holding any other break (a lone CR, U+0085, U+2028, U+2029) is a finding
+of its own, once per line: a YAML reader may see lines there that git does not
+count, and no real workflow needs one. Its identity is (file, "(line break)", a
+hash of the line's text). A pull request that adds or changes such a line is
+held, and one that only moves it gets a warning, by the same counted rule. The
+`uses:` in each part of such a line are still read, each keyed by its segment
+index, so the count goes by (file, line, segment): two references on one line
+never stand for one. The first tree version keyed by (file, line), and the later
+of two references on one line overwrote the earlier; the third review round
+found an added vulnerable pin, a copy, and an unpinned reference hidden that
+way.
+
+A symbolic link at `.github`, `.github/workflows`, `.github/actions`, an action's
+directory, or a wanted file is a finding in both modes, and nothing behind it is
+read. git's tree holds a link as a link and the work tree follows it, so the two
+modes would otherwise read different files. A `uses:` whose subpath is not
+printable ASCII is a "not an owner/repo@ref reference" finding. Any exception
+other than "could not run" ends in exit 1 with a report saying so: exit 2 would
+only warn on a pull request.
+
+audit.yml has two jobs for it. `action-advisories` runs on every pull request,
+push to main, the daily clock and a start by hand, with `contents: read` only. A
+pull request passes `--changed-from HEAD^1`: the checkout is its merge commit,
+fetched two deep, and its first parent is the base as it is now. It fails on
+exit 1 and warns on 2 and 3. A push, or a start by hand off main, fails on
+anything but 0. The exit code and the report go out as job outputs.
+`action-advisories-report`, with `issues: write` and `actions: read` (for its own
+run's start time, below) and nothing else, runs on the clock or a
+start by hand on main, after the check whatever its result. On those runs the
+check job ends green whatever its exit code: GitHub hands no later job the
+outputs of a job that failed, so a red check job would leave the report job
+without the status or the report. The report job finds the open issue labelled
+`action-advisory` through the REST API, keeping only issues by user id 41898282
+of type Bot, as hub-mariadb.yml's report reads ci-red. Red (findings, could not
+run, or the check job ended without a result, each said in the text) opens or
+comments on that issue, locks it, and then fails the job, so the run is red.
+Green closes the issue with a comment and locks it. The report job is in a
+concurrency group of its own (`action-advisory-issue`, not cancelled in
+progress), so two runs never read and write the issue at once: without it, two
+that both read "no open issue" would open two, and a close could land between
+another run's read and its comment. The report put in the issue
+is cut at 60,000 characters (GitHub's limit is 65,536); the run's log has all of
+it.
+
+The group serialises the report jobs in the order their checks finish, not the
+order of their runs. So an older run (a slow start by hand, say) can report after
+a newer one, and would close or overwrite the newer run's state with a stale
+result. Every body and comment the job writes therefore starts with a marker line,
+`<!-- action-advisory-run: <run_started_at> <run_id> -->`. `run_started_at` is
+read from the REST run object (`actions/runs/<id>`, hence `actions: read`); no
+context value holds it. The job reads the open issue's body and the workflow's
+own comments (user 41898282 of type Bot, every page). A marker counts only on a
+text's first line, one CR dropped (a web edit sends CRLF), and only with a
+strict UTC time. When the newest marker sorts after its own (by start time, then
+run id), the run is superseded. It neither closes nor comments its report, and
+adds only a comment naming itself and the newer run, then locks. A red run with
+no open issue looks the same way at the newest closed bot issue by creation, so
+that a person's comment on an older closed issue does not move it ahead. If a
+newer green closed that issue, the superseded note goes on it and it stays
+closed; nothing is reopened or created. The note goes there and not nowhere, so
+the record of why this run's red changed nothing sits with the result that
+stands. The run keeps its own red or green either way. A review of #2708 found
+the first order bug: run 102 red opened the issue, then run 101 green closed it.
+
+Every read a write depends on comes first, each into a variable of its own with
+its exit status checked, under `set -euo pipefail`: this run's start time, the
+open issues, the closed ones, the issue's body, and its comments (every page). A
+read that fails ends the job red before any write, with an `::error::` line
+naming it. The version before read the body and comments in one group ending in
+a `printf` and called it inside an `if`, where errexit does not apply. So a 502
+on either read left the run taking itself for the newest, and an older green
+closed a newer red issue. The fifth review round of #2708 showed it with the
+stand-in gh.
+
+The first version let the check job fail on a red daily run; its outputs were
+then empty and every red issue would have said "ended without a result",
+without the findings. A review of #2708 found it, and a test now runs both jobs
+with a failed job's outputs dropped.
+
+**Reason:** GitHub raises no advisory alert for an action pinned by SHA, and the
+monthly Dependabot update is no deadline (the entry above). A pull request is
+held only for what it changes. An advisory published for a pin it does not touch,
+or the API being down, is not its fault and would hold every pull request at
+once. So those warn there and go to the daily issue. The issue is locked and read
+by author id and type for the reasons the ci-red issue is: accounts outside the
+repository cannot write there, and nobody else's issue with the label is taken
+for the workflow's.
+
+**Rejected alternatives:**
+- The pull request's `base.sha` as the base, which the card named: on the merge
+  commit it also counts every pin main changed after the branch point as touched,
+  and `base.sha` is not in a two-deep clone. HEAD^1 is main as the pull request
+  merges into it, as ci.yml's invisible-unicode job diffs.
+- Parsing `git diff --unified=0` for the changed lines, the first version. The
+  review found two ways past it, each leaving a touched pin untouched and the pull
+  request green. First, git quotes a name holding a `"` or `\` and still ends its
+  `+++ ` line with a tab, so the parser lost the file. Second, git counts lines on
+  LF only, while Python's text mode and `splitlines()` also break on a lone CR and
+  other characters, which shifted the parser's line numbers past git's. An earlier
+  round had already found an added line starting with `++ ` read as a file header.
+  Each fix left the next mismatch of quoting, tabs or line ends. Comparing the
+  pins of the two trees reads no diff format at all.
+- The report as an artifact, or the tool run again in the report job: an
+  artifact needs an upload and a download action more; a second run doubles the
+  calls and can disagree with the first. A job output holds the few kilobytes.
+- Writing the issue from the check job: it would hold `issues: write` while it
+  runs the repository's code.
+- Only `affects`, or only the range check here: the card asks for both. The union
+  keeps an advisory either one finds.
+- A third-party scanning action: outside code in a job that reads every pull
+  request, and one more pin to check.
+- Advisory text (summaries) in the report: free text from outside would go into
+  the issue, mentions included. The report gives the GHSA id, link, severity,
+  range and first patched version, every value from outside in a code span.
+
+**Known gap:** the version comes from the comment. When pin and comment disagree,
+that is a finding of its own, but the advisories are checked for the comment's
+version. A tag that starts with a version is read whole (`v2.0.0-1` gives
+2.0.0-1). Only a tag that does not, such as keep-the-why's `lint-v<schema>.<n>`,
+is read as its numbers after the last `-v`, which an advisory may not use. A tag
+with neither form (`pkg-1.0.0-1`) is a finding, not a guess.
+
+**Known gap:** a push to main runs the check strictly but writes no issue; its
+red shows in the run list only until the next daily run reports it.
+
+**Known gap:** GitHub keeps one waiting job per concurrency group, so when three
+runs reach the report job together, the middle one's report is dropped. The
+waiting job a later one displaces need not be the older run, since the queue
+follows the checks' finish. When the newer of the two is dropped, the older one
+writes its result, and the next run's report corrects it.
+
+**Known gap:** a re-run starts again with a new `run_started_at` under the same
+run id, so it counts as newer than runs that started before it. "Re-run all
+jobs" runs the check again too, so that is right. "Re-run failed jobs" after a
+red run re-runs only the report job, which failed on purpose; the check job
+passed. That attempt has a new `run_started_at` but attempt 1's check outputs,
+so it can supersede a run that started in between with older findings. The next
+run's report corrects it. The marker on someone else's issue with the label does
+not count, nor does one below a bot text's first line.
+
+**Known gap:** a red daily run shows as a failed `action-advisories-report`, not
+a failed check job. The check job's log and summary are still where the findings
+are.
+
+**Known gap:** the `uses:` reader is line-based. A `uses` in a flow mapping
+(`{uses: ...}`) or a `uses:` line inside a block scalar is misread. A test holds
+the pins to the strict YAML reader's, for the files that reader parses.
+
+**Known gap:** without a token, 60 requests an hour; a run makes about 50.
+
+**Known gap:** a pull request that adds a copy of a vulnerable pin is held for
+every copy of it, the old ones included, since the copies cannot be told apart.
 
 ## Changes under `.github/` and `deploy/` need the owner's review through CODEOWNERS; the rest of the repository has no code owner
 

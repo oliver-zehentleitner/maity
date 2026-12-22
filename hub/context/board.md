@@ -419,13 +419,14 @@ set.
 **Evidence:** inferred
 **Source:** implementation session, 2026-11-05 (card tsk-g8ts5vxhj1md, hub part B), on `by` of docs/api.md §6.4 "When the set changes without the setting", which names it for an organisation's owner and the owner change only
 **See:** board.md — 28c7398c-c12e-48fd-b809-22dc2cc59ff6 — as of 2026-11-05
+**See:** https://github.com/oliver-zehentleitner/maity — 2543fb47-3b68-4b7c-9d61-af3fd1e9e19b — as of 2026-12-22
 **Revisit when:** the contract names `by` for a join or an invitation
 
 For the ways the contract does not spell out, `by` is whoever made the
 call that let the members in: the human who created an agent's join, the
 human who accepts an invitation, the member who raises a guest, lifts an
 isolation or changes the setting. Each is `{kind, id, handle}`, as a
-history entry names its author; `"hub"` only for the owner change.
+history entry names its author.
 
 **Reason:** the set is told so that it knows who reads with it and whose
 decision that was; for a join that is the member who issued it, not the

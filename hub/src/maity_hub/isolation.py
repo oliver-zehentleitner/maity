@@ -13,7 +13,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import Any, NamedTuple
 
-from sqlalchemy import Connection, Update, case, func, select, update
+from sqlalchemy import Connection, Update, case, select, update
 
 from maity_hub import (
     cards,
@@ -266,15 +266,7 @@ def lift(
     windows = list(target.isolation_windows or [])
     to_seq = newest_seq(conn, project.id)  # before the lift's own events: the agent reads those
     from_seq = target.isolated_from_seq
-    if hide and from_seq is None:
-        # An isolation made before the column existed: its first event is the first one at or
-        # after the moment it began.
-        from_seq = conn.execute(
-            select(func.min(t.event.c.seq)).where(
-                t.event.c.project_id == project.id, t.event.c.at >= target.isolated_since
-            )
-        ).scalar()
-    if hide and from_seq is not None and from_seq <= to_seq:
+    if hide and from_seq <= to_seq:
         windows.append({"from_seq": from_seq, "to_seq": to_seq})
     from maity_hub import cards
 

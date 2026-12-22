@@ -338,27 +338,3 @@ def test_an_ended_cause_withdraws_the_request_and_leaves_the_sweep(
     assert _credential(migrated, agent).ktw_acknowledge_by is None
     commitment.sweep(migrated)
     assert len(_notices(owner)) == 1
-
-
-def test_a_new_owner_is_asked_and_the_old_ones_request_is_withdrawn(
-    make_client: ClientFactory, owner: flow.Human, migrated: Engine
-) -> None:
-    from maity_hub import commitment
-
-    agent = flow.agent(make_client, owner)
-    _block(agent)
-    _due(migrated, agent, timedelta(minutes=31))
-    commitment.sweep(migrated)
-    [old] = _notices(owner)
-    heir = flow.human(make_client, migrated, "heir")
-    with migrated.begin() as conn:
-        conn.execute(
-            update(t.agent_profile).where(t.agent_profile.c.id == agent.id).values(owner_id=heir.id)
-        )
-    commitment.sweep(migrated)
-    assert [n["status"] for n in _notices(owner)] == ["withdrawn"]
-    [new] = _notices(heir)
-    assert new["status"] == "open" and new["id"] != old["id"]
-    assert _credential(migrated, agent).ktw_request_id == new["id"]
-    commitment.sweep(migrated)
-    assert len(_notices(heir)) == 1

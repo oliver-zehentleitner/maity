@@ -25,6 +25,7 @@ from maity_hub import (
     events,
     idempotency,
     namespace,
+    principal_locks,
     project_roles,
     proposals,
 )
@@ -197,9 +198,7 @@ def write_soul(
     # The profile row, not the soul's: a first write has no soul row to lock, and two of
     # them (a PUT and a proposal's go) would both insert. It also keeps the base_version
     # check and the owner's notice in one order with every other write of this soul.
-    conn.execute(
-        select(t.agent_profile.c.id).where(t.agent_profile.c.id == agent.id).with_for_update()
-    )
+    principal_locks.lock_row(conn, t.agent_profile, agent.id)
     now = clock.now()
     before = conn.execute(
         select(t.soul.c.version, t.soul.c.markdown).where(t.soul.c.agent_id == agent.id)
@@ -277,7 +276,6 @@ def _notify_owner(
     for row in conn.execute(
         select(t.request).where(
             t.request.c.to_profile == agent.id,
-            # The owner now: a notice left with an earlier owner stays theirs (`file_personal`).
             t.request.c.to_human == agent.owner_id,
             t.request.c.personal.is_(True),
             t.request.c.filed_by == "hub",
