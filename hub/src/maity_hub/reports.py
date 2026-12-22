@@ -26,6 +26,7 @@ from maity_hub import (
     jcs,
     moderation,
     namespace,
+    principal_locks,
     public_people,
     public_projects,
     worker_runs,
@@ -487,7 +488,7 @@ def target(
 def _limit(conn: Connection, account: str, kind: str, target_id: str, now: datetime) -> None:
     """20 per account per 24 hours, 3 per target per account (§16.8), counted from the
     stored reports under the account's row lock, so two at once cannot both pass."""
-    conn.execute(select(t.human.c.id).where(t.human.c.id == account).with_for_update())
+    principal_locks.lock_human(conn, account)
     r = t.abuse_report.c
     recent = (
         conn.execute(

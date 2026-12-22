@@ -21,7 +21,7 @@ from fastapi import Request, Response
 from fastapi.routing import APIRoute
 from sqlalchemy import Connection, delete, func, insert, inspect, select
 
-from maity_hub import clock, paths, ratelimit
+from maity_hub import clock, paths, principal_locks, ratelimit
 from maity_hub import tables as t
 from maity_hub.chunks import chunks
 from maity_hub.errors import ApiError
@@ -269,10 +269,9 @@ def taken(conn: Connection, owner_id: str, slug: str, project_id: str | None = N
     Every caller is about to claim the slug, so the namespace owner's row is locked first:
     a project's slug and an alias live in two tables, and no constraint keeps a create of
     `s` from racing a rename away from `s`, which writes `s` as an alias."""
-    if owner_id.startswith("org-"):  # an organisation's namespace: its row, as every change of it
-        conn.execute(select(t.org.c.id).where(t.org.c.id == owner_id).with_for_update()).first()
-    else:
-        conn.execute(select(t.human.c.id).where(t.human.c.id == owner_id).with_for_update()).first()
+    # An organisation's namespace: its row, as every change of it; any other id: a human's.
+    table = t.org if owner_id.startswith("org-") else t.human
+    principal_locks.lock_row(conn, table, owner_id)
     current = conn.execute(
         select(t.project.c.id).where(t.project.c.owner_id == owner_id, t.project.c.slug == slug)
     ).scalar()
