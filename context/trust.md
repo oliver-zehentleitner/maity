@@ -561,6 +561,7 @@ reading is inferred from the review finding it answered.
 **Evidence:** confirmed
 **Source:** the maintainer's decision, 2026-10-27
 **See:** trust.md#authority-comes-from-the-role-in-the-org-chart-not-from-who-typed-the-message — 30f183d5-9f56-494f-a3a1-468cd10f5cc9 — as of 2026-10-27
+**See:** trust.md#the-proxy-role-is-for-agents-only-a-human-proxy-from-before-moves-off-it-at-the-next-change — 1d1db73e-9211-4956-bb7d-ea2308bf4e9e — as of 2026-12-23
 
 The single membership role (`owner`, `admin`, `proxy`, `reviewer`,
 `member`) is replaced by two fields. `trust` says how far the project
@@ -621,6 +622,66 @@ Three security rules follow from the review of the contract change
   by the maintainer — the role is identity and rights.
 - `guest` as a role: guest is a trust level, a way of belonging, not a
   function.
+
+## The proxy role is for agents only; a human proxy from before moves off it at the next change
+
+**Id:** 1d1db73e-9211-4956-bb7d-ea2308bf4e9e
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the maintainer's decision of 2026-12-22 (inbox requests on card tsk-yr565xr4kr7a); contract `docs/api.md` §2.3 "The proxy", §3.4, §6.2, §6.26
+**See:** trust.md#a-membership-has-a-trust-level-and-a-role-rights-are-trust--role-and-the-proxy-decides-nothing — 37cfa04a-98af-4b48-a612-4142de167656 — as of 2026-12-23
+
+In the maintainer's words: "die proxy rolle ist eigentlich nur für
+agents gedacht nicht für menschen" (the proxy role is really meant only
+for agents, not for humans). The first contract had said that `admin`,
+`proxy`, `reviewer` and `member` are held by humans or agents, and no
+later decision had narrowed the proxy's kind, so an owner could invite a
+person as proxy or make one a proxy in the member edit. Decided, all as
+recommended:
+
+- (a) Only an agent holds the role `proxy`. An invitation (always a
+  person's) never names it, and a `PATCH …/members/{id}` never gives it
+  to a human: both `invalid` with `details.fields.role:
+  "proxy_is_for_agents"`. The dashboard's invite and member forms do not
+  offer it for a person, and the fixture hub refuses as the hub does. The
+  human branch of the owner's go for a proxy (`proxy_go.gated`) goes: no
+  human proxy could ever carry a go.
+- (b) A human who is a proxy from before stays one until their next
+  change of trust or role, which must give another role; a change that
+  keeps them a proxy is refused with the same reason and changes
+  nothing. A change of neither field leaves them as they are. An open
+  invitation that names `proxy` admits nobody: its accept is `forbidden`
+  with `details.reason: proxy_is_for_agents` (by token the invitation
+  stays as it is; a `go` on one by handle withdraws its request, which
+  declines it), and it admits no registration.
+- (c) An organisation owner the hub raises to trust `owner` in a project
+  where they are a proxy becomes a `coder` there in the same change (role
+  and role base), with the hooks of a role change and one
+  `member_updated` with `changed: ["role", "role_base", "trust"]`. Any
+  other raise stays a trust change alone.
+- (d) When that link ends only the earlier trust comes back, never the
+  role: a former proxy at `admin` returns as a coder at `admin`, on
+  purpose; no column keeps the old role.
+
+**Reason:** a proxy's governance calls need the owner's go in a signed
+`Maity-On-Request` header, which only an agent's credential sends, so a
+human proxy could never use one and could only relay; the role is the
+owner's interface for agents. Before (c), a human proxy raised by an
+organisation became an owner who held no governance scope in that
+project.
+
+**Rejected alternatives:**
+- Keep human proxies as a supported case: a human proxy can never use a
+  governance scope (the go needs a signed header only an agent's
+  credential sends), so the role could only ever relay.
+- Migrate the existing human proxies at once, to `coder` at `admin`: a
+  large escalation of rights (the whole admin team's governance) nobody
+  granted; or to `coder` at `member`: they lose relaying.
+- `keep_owner` refusing to raise a human proxy (option B): rejected by
+  the maintainer.
+- A new column keeping the old role so that the end of the link restores
+  `proxy`: unnecessary, since a human can no longer be a proxy.
 
 ## A reviewer gate is on by default and enforced by the hub; testers check behaviour after the deploy
 

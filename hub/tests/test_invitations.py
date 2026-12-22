@@ -209,7 +209,7 @@ def test_what_issuing_refuses(
     admin = member(make_client, migrated, "an-admin", "admin")
     assert issue(admin, role="reviewer")["role"] == "reviewer"
     assert owner.post(PATH, {"role": "member"}).status_code == 400  # the old single role
-    for body in ({"trust": "admin"}, {"trust": "owner"}, {"trust": "admin", "role": "proxy"}):
+    for body in ({"trust": "admin"}, {"trust": "owner"}):
         refused = admin.post(PATH, body)
         assert (refused.status_code, reason(refused)) == (403, "owner_only")
     assert issue(owner, trust="owner")["trust"] == "owner"
@@ -218,18 +218,81 @@ def test_what_issuing_refuses(
     assert plain.get(PATH).status_code == 403
 
 
-def test_a_proxy_is_invited_only_at_a_trust_a_proxy_holds(owner: flow.Human) -> None:
-    """§2.3: a proxy holds trust `admin` alone. The invitation reads `scopes.PROXY_TRUSTS`,
-    the fact `GET …/roles` reads for `proxy_adds` (tsk-dt17w52jpepm), so neither can offer
-    a proxy a trust the other refuses."""
-    for trust in scopes.TRUSTS:
-        if trust in scopes.PROXY_TRUSTS:
-            assert issue(owner, trust=trust, role="proxy")["role"] == "proxy"
-            continue
-        refused = owner.post(PATH, {"trust": trust, "role": "proxy"})
-        assert refused.status_code == 400, (trust, refused.text)
-        assert refused.json()["error"]["details"]["fields"] == {"role": "proxy_needs_admin"}
-    assert "owner" not in scopes.PROXY_TRUSTS and "admin" in scopes.PROXY_TRUSTS
+def test_no_invitation_names_the_role_proxy(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine
+) -> None:
+    """§2.3, §3.4: a proxy is an agent (the maintainer's decision of 2026-12-22) and an
+    invitation is a person's, so none names the role, at any trust, by an owner or anyone
+    else; nothing is created."""
+    admin = member(make_client, migrated, "an-admin", "admin")
+    for by in (owner, admin):
+        for trust in scopes.TRUSTS:
+            refused = by.post(PATH, {"trust": trust, "role": "proxy"})
+            assert refused.status_code == 400, (trust, refused.text)
+            assert refused.json()["error"]["details"]["fields"] == {"role": "proxy_is_for_agents"}
+    refused = owner.post(PATH, {"role": "proxy", "handle": "an-admin"})
+    assert refused.json()["error"]["details"]["fields"] == {"role": "proxy_is_for_agents"}
+    with migrated.connect() as conn:
+        assert conn.execute(select(t.invitation.c.id)).all() == []
+
+
+def _made_proxy(engine: Engine, invitation_id: str) -> None:
+    """The invitation as one issued before the rule: role `proxy` at trust `admin`."""
+    with engine.begin() as conn:
+        conn.execute(
+            update(t.invitation)
+            .where(t.invitation.c.id == invitation_id)
+            .values(trust="admin", role="proxy")
+        )
+
+
+def test_an_open_invitation_naming_proxy_admits_nobody(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine
+) -> None:
+    """§3.4: an invitation that names the role `proxy`, open from before the rule, is refused
+    at accept (`forbidden`, `proxy_is_for_agents`), and stays as it is: no membership, the
+    invitation open for its revocation or expiry. Its page says it admits no registration."""
+    made = issue(owner, address="anna@example.org")
+    _made_proxy(migrated, made["id"])
+    anna = flow.human(make_client, migrated, "anna")
+    hold(migrated, anna.id, "anna@example.org")
+    refused = accept(anna, token_of(made))
+    assert (refused.status_code, reason(refused)) == (403, "proxy_is_for_agents"), refused.text
+    with migrated.connect() as conn:
+        row = conn.execute(select(t.invitation)).one()
+        assert (row.used_at, row.voided_at, row.declined_at) == (None, None, None)
+        joined = conn.execute(
+            select(t.membership.c.id).where(t.membership.c.human_id == anna.id)
+        ).all()
+        assert joined == []
+        assert not invitations.admits_address(conn, "anna@example.org")
+        assert not invitations.admits(conn, row, conn.execute(select(t.project)).one())
+    with migrated.begin() as conn:  # the same invitation with another role admits
+        conn.execute(update(t.invitation).values(role="coder"))
+    taken = accept(anna, token_of(made))
+    assert (taken.status_code, taken.json()["role"]) == (201, "coder"), taken.text
+
+
+def test_a_go_on_an_invitation_naming_proxy_withdraws_its_request(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine
+) -> None:
+    """§3.4 "By handle": a `go` on an invitation that names the role `proxy` no longer
+    applies: `forbidden`, `proxy_is_for_agents`, the request withdrawn and the invitation
+    declined by that withdrawal; the person is no member."""
+    person = flow.human(make_client, migrated, "anna")
+    made = issue(owner, handle="anna")
+    _made_proxy(migrated, made["id"])
+    [pending] = person.get("/requests").json()["items"]
+    refused = person.post(f"/requests/{pending['id']}/answer", {"reply_id": "go"})
+    assert (refused.status_code, reason(refused)) == (403, "proxy_is_for_agents"), refused.text
+    assert person.get(f"/requests/{pending['id']}").json()["status"] == "withdrawn"
+    with migrated.connect() as conn:
+        row = conn.execute(select(t.invitation)).one()
+        assert (row.used_at, row.declined_at is not None) == (None, True)
+        joined = conn.execute(
+            select(t.membership.c.id).where(t.membership.c.human_id == person.id)
+        ).all()
+        assert joined == []
 
 
 def test_a_lone_surrogate_in_the_note_is_refused_and_an_emoji_is_not(owner: flow.Human) -> None:

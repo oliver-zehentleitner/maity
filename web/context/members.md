@@ -515,6 +515,7 @@ form it explains.
 **Evidence:** confirmed
 **Source:** docs/api.md §2.3 (trust × role, owner_only, the guest's limits) and the card for the dashboard's part (tsk-tx9qcehevfnk), which replaces the interim mapping at the API boundary, 2026-10-28
 **Revisit when:** a project's own roles (§2.3) get a place in the dashboard, or the hub lets a non-owner grant trust admin
+**See:** https://github.com/oliver-zehentleitner/maity — 1d1db73e-9211-4956-bb7d-ea2308bf4e9e — as of 2026-12-23
 
 The dashboard reads and sends a membership's `trust` and `role` as the
 hub has them. Every view asks one helper (`js/trust.js`) who governs

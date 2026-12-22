@@ -43,7 +43,7 @@ from maity_hub.namespace import ProjectRoute
 from maity_hub.plain_text import plain
 from maity_hub.policy import CLOSED_STATES
 from maity_hub.routes.joins import EXCHANGE_BY_ADDRESS
-from maity_hub.scopes import OUTSIDE, PROXY_TRUSTS
+from maity_hub.scopes import OUTSIDE, PROXY_IS_FOR_AGENTS
 
 router = APIRouter(route_class=ProjectRoute)
 
@@ -153,8 +153,8 @@ def create_invitation(
         project = events.lock_project(conn, mine.project.id)
         if project_roles.base_of(project, body.role) is None:
             raise invalid({"role": "unknown"}, "the project has no such role")
-        if body.role == "proxy" and body.trust not in PROXY_TRUSTS:
-            raise invalid({"role": "proxy_needs_admin"}, "a proxy holds trust admin")
+        if body.role == "proxy":  # an invitation is a person's, and a proxy is an agent (§2.3)
+            raise invalid({"role": PROXY_IS_FOR_AGENTS}, "the role proxy is for agents only")
         if not invitations.may_issue(body.trust, body.role, mine.trust, mine.role_base):
             raise ApiError(
                 403,
@@ -425,6 +425,9 @@ def _accept(
         if row.address_normalized is not None:  # for this person alone: used up
             invitations.use(conn, row, caller.human_id, caller.actor(already))
         return invalid({"token": "already_member"}, "you are a member already"), None
+    refusal = invitations.proxy_refusal(row)
+    if refusal is not None:  # issued before the rule; it stays as it is (§2.3, §3.4)
+        return refusal, None
     if not invitations.issuer_holds(conn, row):
         invitations.void(conn, row, outsider)
         return _refused("invitation_void", "the inviter can no longer grant this invitation")

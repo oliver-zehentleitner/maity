@@ -214,7 +214,9 @@ def cmd_roles(args: argparse.Namespace) -> int:
     answer = textsafe.obj(answer)
 
     def entries(key: str) -> list[dict[str, Any]]:
-        return [r for r in answer.get(key) or [] if isinstance(r, dict)]
+        """The answer's list under `key`, its objects only; a value that is no list is none."""
+        found = answer.get(key)
+        return [r for r in found if isinstance(r, dict)] if isinstance(found, list) else []
 
     def listed(scopes: Any) -> str | None:
         """The scopes as one line, `none` for an empty list; None where the hub sent no list."""

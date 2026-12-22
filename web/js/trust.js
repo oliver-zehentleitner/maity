@@ -345,15 +345,22 @@ window.Maity = window.Maity || {};
     return list;
   }
   // The built-in roles a form offers for `trust` (before the project's own roles): proxy only
-  // with trust admin and from an owner (§2.3, §3.1 `proxy_needs_admin`, §3.4), or where the
-  // member a form changes (o.current) is a proxy already; o.member: a member's join for their own
-  // agent, the roles such a join may give (MEMBER_ROLES). The steward follows `offered`, which
-  // answers the list it is given where it removes nothing: MEMBER_ROLES goes in as a copy, so a
-  // caller never holds the constant itself.
+  // with trust admin and from an owner (§2.3, §3.1 `proxy_needs_admin`), or where the member a
+  // form changes (o.current) is a proxy already. A proxy is an agent (§2.3 "The proxy",
+  // `proxy_is_for_agents`): o.human (an invitation) or a human o.current is never offered it,
+  // except a human proxy from before the rule, whose own role stays offered while their trust
+  // stays admin, so that saving other fields changes neither (the hub refuses a change of trust
+  // or role that keeps them a proxy). o.member: a member's join for their own agent, the roles
+  // such a join may give (MEMBER_ROLES). The steward follows `offered`, which answers the list it
+  // is given where it removes nothing: MEMBER_ROLES goes in as a copy, so a caller never holds
+  // the constant itself.
   function offeredRoles(ctx, trust, o) {
     const opts = o || {};
     if (opts.member) return offered(ctx, MEMBER_ROLES.slice());
-    const proxyOk = trust === "admin" && (!!ctx.isOwner || (!!opts.current && opts.current.role === "proxy"));
+    const current = opts.current || null;
+    const human = !!opts.human || (!!current && current.kind === "human");
+    const already = !!current && current.role === "proxy";
+    const proxyOk = trust === "admin" && (already || (!!ctx.isOwner && !human));
     return offered(ctx, ROLES.filter((r) => r !== "proxy" || proxyOk));
   }
 

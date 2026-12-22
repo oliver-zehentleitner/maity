@@ -679,6 +679,7 @@ outcome.
 **Evidence:** confirmed
 **Source:** card tsk-dt17w52jpepm (the maintainer's decision of 2026-12-22, option A); `scopes.trust_adds`, `hub/tests/test_project_roles.py` (the scope table test)
 **Revisit when:** a trust other than `owner` and `admin` adds scopes, an agent may hold trust `owner`, a proxy may hold a trust other than `admin`, or a project role gets scopes beyond its base's
+**See:** https://github.com/oliver-zehentleitner/maity — 1d1db73e-9211-4956-bb7d-ea2308bf4e9e — as of 2026-12-23
 
 `trusts` in `GET …/roles` is computed by `scopes.trust_adds` from the
 functions every call is checked with: what `scopes_for` grants a human with
