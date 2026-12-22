@@ -18,7 +18,7 @@ import threading
 import time
 from collections import OrderedDict
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -26,6 +26,7 @@ from typing import Any
 
 from maity_hub import bounded, clock, errors, forge, ktw
 from maity_hub.errors import ApiError
+from maity_hub.keyed_locks import KeyedLocks
 
 BODIES_CAP = 4 * 1024 * 1024
 MAX_NAMED = 8
@@ -113,39 +114,29 @@ FOREIGN_KEPT = ktw.PROJECTS_KEPT * MAX_NAMED
 class ForeignCache:
     """The family of each named repository, per project and repository, read at most once
     per FORCE_INTERVAL; one read of one at a time. A repository's lock lives while a call
-    holds or waits for it: counted, so no exit leaves one behind."""
+    holds or waits for it (`keyed_locks`), so no exit leaves one behind."""
 
     entries: OrderedDict[tuple[str, str], _Foreign] = field(default_factory=OrderedDict)
-    locks: dict[tuple[str, str], list[Any]] = field(default_factory=dict)  # [lock, callers]
+    locks: KeyedLocks[tuple[str, str], threading.Lock] = field(default_factory=KeyedLocks)
     guard: threading.Lock = field(default_factory=threading.Lock)
 
     def clear(self) -> None:
         with self.guard:
             self.entries.clear()
-            self.locks.clear()
+        self.locks.clear()
 
     def get(
         self, reader: forge.Forge, project_id: str, repository: str, max_age: int
     ) -> tuple[_Foreign, bool]:
         key = (project_id, repository)
         with self.guard:
-            slot = self.locks.setdefault(key, [threading.Lock(), 0])
-            slot[1] += 1
             current = self.entries.get(key)
-        try:
-            if not slot[0].acquire(timeout=ktw.LOCK_WAIT):
+        with self.locks.hold(key, timeout=ktw.LOCK_WAIT) as mine:
+            if not mine:
                 if current is not None:
                     return current, False
                 raise ktw.Busy
-            try:
-                return self._locked(reader, project_id, repository, max_age)
-            finally:
-                slot[0].release()
-        finally:
-            with self.guard:
-                slot[1] -= 1
-                if slot[1] == 0 and self.locks.get(key) is slot:
-                    del self.locks[key]
+            return self._locked(reader, project_id, repository, max_age)
 
     def _locked(
         self, reader: forge.Forge, project_id: str, repository: str, max_age: int
@@ -358,49 +349,20 @@ OUTSIDE_CACHE = ktw.Cache(bind=False, before_read=_before_outside_read)
 ktw.CACHE.link(OUTSIDE_CACHE)
 
 
-@dataclass
-class _Slot:
-    """One project's permits, and how many calls hold or wait for one of them."""
-
-    permits: threading.BoundedSemaphore = field(
-        default_factory=lambda: threading.BoundedSemaphore(ktw.IN_FLIGHT)
-    )
-    users: int = 0
+def _project_permits() -> threading.BoundedSemaphore:
+    return threading.BoundedSemaphore(ktw.IN_FLIGHT)
 
 
-# At most ktw.IN_FLIGHT of one project's §11.5 reads at once.
-_slots: dict[str, _Slot] = {}
-_slots_guard = threading.Lock()
-
-
-SLOTS_KEPT = 1024
-
-
-def _slot(project_id: str) -> _Slot:
-    """The project's slot, counted as used until `_free`: a slot in use is never forgotten,
-    so every caller of one project shares one semaphore."""
-    with _slots_guard:
-        if project_id not in _slots and len(_slots) >= SLOTS_KEPT:
-            # forget the projects with no read in flight and none waiting; one in use is kept
-            for idle in [p for p, slot in _slots.items() if slot.users == 0]:
-                del _slots[idle]
-        slot = _slots.setdefault(project_id, _Slot())
-        slot.users += 1
-        return slot
-
-
-def _free(slot: _Slot) -> None:
-    with _slots_guard:
-        slot.users -= 1
-
-
+# At most ktw.IN_FLIGHT of one project's §11.5 reads at once. A project's permits live while a
+# call holds or waits for one: an idle project's go with its last caller, and come back as
+# ktw.IN_FLIGHT free permits, as they were.
+_slots: KeyedLocks[str, threading.BoundedSemaphore] = KeyedLocks(_project_permits)
 _all = threading.BoundedSemaphore(IN_FLIGHT_ALL)
 # The error of a file's last read, while it failed: answered again inside the 30 s hold.
 _failed: OrderedDict[tuple[str, str], ktw.MemberError] = OrderedDict()
 # One read of one file at a time: a call that finds a read of the same file under way waits
 # for it and answers from it. An entry lives while a call uses it.
-_flights: dict[tuple[str, str], list[Any]] = {}
-_flights_guard = threading.Lock()
+_flights: KeyedLocks[tuple[str, str], threading.Lock] = KeyedLocks()
 
 
 def _held(kind: str, url: str) -> bool:
@@ -433,43 +395,21 @@ def _permits(project_id: str, until: float | None = None) -> Iterator[None]:
     ktw.FAMILY_DEADLINE, and a call's own time stays bounded."""
     if until is None:
         until = time.monotonic() + ktw.LOCK_WAIT
-    slot = _slot(project_id)
-    try:
-        if not slot.permits.acquire(timeout=_left(until)):
+    with _slots.hold(project_id, timeout=_left(until)) as mine:
+        if not mine:
+            raise NoPermit
+        if not _all.acquire(timeout=_left(until)):
             raise NoPermit
         try:
-            if not _all.acquire(timeout=_left(until)):
-                raise NoPermit
-            try:
-                yield
-            finally:
-                _all.release()
+            yield
         finally:
-            slot.permits.release()
-    finally:
-        _free(slot)
+            _all.release()
 
 
-@contextmanager
-def _one_read(key: tuple[str, str], until: float) -> Iterator[bool]:
+def _one_read(key: tuple[str, str], until: float) -> AbstractContextManager[bool]:
     """The file's one read: yields True once this call holds it, False when another read
     of it is still under way at `until` (the caller answers without waiting longer)."""
-    with _flights_guard:
-        flight = _flights.setdefault(key, [threading.Lock(), 0])
-        flight[1] += 1
-    try:
-        if not flight[0].acquire(timeout=_left(until)):
-            yield False
-            return
-        try:
-            yield True
-        finally:
-            flight[0].release()
-    finally:
-        with _flights_guard:
-            flight[1] -= 1
-            if flight[1] == 0:
-                _flights.pop(key, None)
+    return _flights.hold(key, timeout=_left(until))
 
 
 # --- the reads -------------------------------------------------------------------------------

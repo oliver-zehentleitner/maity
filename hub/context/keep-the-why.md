@@ -482,7 +482,7 @@ one rule for the field instead of one per option value.
 - **The named repositories' reader has a budget of its own**, checked on every call before a warm family is used: a project whose own grant is healthy still gets `probe_unavailable` for a named repository while the anonymous (or instance) source is spent, rather than an answer from memory past a check that reads nothing.
 - **A named family's forge reads take the same permits as the files** (4 per project, 16 per process): a family walk holds one permit for its time, since its reads are sequential.
 - **One read of one file at a time**: a call that finds a read of the same file under way waits for it and answers from it; the store and the hold are checked again after the wait. The wait is at most `ktw.LOCK_WAIT` since tsk-ybc2ma72dzvq (the entry "The views' reads wait at most half a second" below).
-- **A named repository's lock lives while a call holds or waits for it** (`ForeignCache.locks`): counted with its callers and dropped by the last one, not tied to the cached family the way `ktw.CACHE` ties its lock to a project's entry.
+- **A named repository's lock lives while a call holds or waits for it** (`ForeignCache.locks`, a `keyed_locks.KeyedLocks` since tsk-984ce6mqbn3r): counted with its callers and dropped by the last one, not tied to the cached family the way `ktw.CACHE` ties its lock to a project's entry.
 
 **Reason:** the views get a project's decision record whole, so every refusal has to take effect before an answer leaves the hub, not when a cache happens to expire; reusing §11.4's own source choice keeps one place that decides which token reads for a project.
 
@@ -507,3 +507,22 @@ A §11.5 call (`ktw_reads._file`) waits at most `ktw.LOCK_WAIT` (0.5 s) in all: 
 - Three separate 0.5 s waits (flight, project permit, process permit): up to 1.5 s per call where one deadline gives 0.5 s.
 - `timeout` even when the store holds the file: the client already gets that file as `details.last`, only as an error; `fresh: false` says the same without failing the view.
 - Async routes: a larger change of the whole read path, not needed to bound the wait.
+
+## One helper for a lock per key counted by its callers
+
+**Id:** 3b9e7c42-5d1a-4f6e-9a83-c27d0e4b81f5
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-984ce6mqbn3r, the approved plan and the manager's decision on it, 2026-12-22; the review lead's acceptance criteria on the same card
+**See:** keep-the-why.md#the-views-reads-115-check-the-projects-source-on-every-call-read-named-repositories-by-the-projects-source-and-hold-failures-per-process — 6f96fa9c-1f8f-4183-838e-9c962b3355cf — as of 2026-12-22
+**Revisit when:** another map of locks per key is written by hand, or `ktw.Cache`'s lock leaves its cache entry
+
+`keyed_locks.KeyedLocks` holds a lock (or a `BoundedSemaphore`) per key, counted with every call that holds it or waits for it, the count taken before the wait; the last one out drops it, and only when the map still holds that very entry (an exit after `clear` leaves a newer entry alone). It serves the named repositories' locks (`ForeignCache.locks`), a project's read permits (`ktw_reads._slots`) and the one read of a file (`ktw_reads._flights`), which were three hand-written copies of it. `clear` is for the tests' reset only: across it, a holder of the old lock and one of the new lock for the same key may hold at once; the identity check keeps the map right, not the two apart.
+
+**Reason:** three copies of one counting rule drift (one of them dropped its entry without the identity check); one helper with its own tests holds the rule in one place.
+
+**Rejected alternatives:**
+- Folding in `ktw.Cache`'s lock: it lives with the project's cache entry; its count keeps an entry in use from bounded eviction, and `forget` bumps the generation under `refresh.guard`, which `forgotten` and `last_read` share. The helper would need that guard from outside, a keep-on-last-exit rule and an in-use and discard API: a second shape, not the same one.
+- Folding in `images._flight`: its gates sit in a size-bounded map and are not dropped by their last caller, and a call waits with no timeout.
+- Keeping `SLOTS_KEPT`'s sweep of idle projects' permits at 1024 projects: dropping them with their last caller answers the same, since a permit is only taken after the count, so a project in use keeps its semaphore, and a fresh `BoundedSemaphore(4)` is what an idle one is.
