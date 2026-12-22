@@ -401,12 +401,21 @@ def payload(copy: Path) -> str:
 def recorded_payload(copy: Path, state_dir: Path, source: str, commit: str) -> str:
     """`payload` of the runner's copy at `copy`, handed out as `ensure` hands out a recorded
     copy (`_kept`): only when its manifest's SHA-256 is the one the runner recorded, checked
-    in the opened directory the document is then read from. What a Codex launch sends to the
-    agents' side (adapters.codex_skill). Unavailable otherwise, and without a record."""
+    in the opened directory the document is then read from, and the document's own manifest
+    held against that record too (skillop.document_digest), as `deliver` holds the copy the
+    agents' side put. What a Codex launch sends to the agents' side (adapters.codex_skill).
+    Unavailable otherwise, and without a record."""
     recorded = _recorded(state_dir, copy.name)
     with _opened(copy.parent) as parent:
         _kept(parent, copy.name, copy, source, commit, recorded)
-        return skillop.payload(copy, copy.name, parent)
+        document = skillop.payload(copy, copy.name, parent)
+    try:
+        sent = skillop.document_digest(json.loads(document))
+    except skillop.Mismatch as exc:
+        raise Unavailable(str(exc)) from None
+    if sent != recorded:
+        raise Unavailable(f"the skill's copy at {copy} is not the one the runner fetched")
+    return document
 
 
 def _recorded(state_dir: Path, name: str) -> str:

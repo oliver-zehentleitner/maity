@@ -439,6 +439,36 @@ def test_a_codex_launch_sends_no_copy_that_is_not_the_one_the_runner_recorded(
         skills.recorded_payload(copy, tmp_path / "state", SOURCE, COMMIT)
 
 
+def test_a_codex_launch_sends_no_copy_that_changed_after_it_was_checked(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # tsk-mx72jcd53vat: the document a Codex launch sends is itself held against the runner's
+    # record, as `deliver` holds the copy the agents' side put against it.
+    from maity_runner import adapters
+
+    ctx, copy = _codex_placement(tmp_path, monkeypatch)
+    skill = ctx.scratch / "codex-home" / "skills" / "keep-the-why"
+    adapters.launch(ctx)
+    assert (skill / "SKILL.md").is_file()
+    real = skills._kept
+
+    def kept(*args: Any) -> Path:
+        found = real(*args)
+        _rewritten(copy)  # after the check, before the document is read
+        return found
+
+    monkeypatch.setattr(skills, "_kept", kept)
+    sent: list[str] = []
+    monkeypatch.setattr(
+        AsUser, "skill_codex", lambda self, under, home, document: sent.append(document)
+    )
+    adapters.launch(ctx)
+    assert sent == []
+    assert not skill.exists()
+    with pytest.raises(skills.Unavailable, match="not the one the runner fetched"):
+        skills.recorded_payload(copy, tmp_path / "state", SOURCE, COMMIT)
+
+
 @pytest.mark.parametrize("leaf", ["..", "other", "."])
 def test_codexs_skill_goes_only_into_the_scratchs_codex_home(tmp_path: Path, leaf: str) -> None:
     # The review of #2093 (kduz): `<scratch>/..` passed the scratch check on its parent and
