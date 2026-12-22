@@ -197,6 +197,16 @@ to the instance itself (its own `PATCH /me` answer or a resume packet).
 A new rest while one is open keeps the older start. All of it is per
 (instance, membership).
 
+Beside `since_seq` the hub stores `dormant.catch_up_since`, the time of
+that same start, carried forward with it, while `dormant.since` keeps
+the current rest's time. The time is stored rather than derived from the
+event at `since_seq`, because that event can be much older than the rest
+(the project may have been quiet), and because agent memory is selected
+by time, not by `seq`: with only `dormant.since`, a sibling's note
+written during a first rest would drop out of the catch-up once a
+second rest began before the first was acknowledged (a contract-review
+finding on PR 2805).
+
 **Reason:** the promise of 9d2cc07a, that what does not wake a dormant
 instance waits for its next resume, fails for an instance that runs its
 own `maity wait`. The long-poll returns the highest examined `seq` as
@@ -253,7 +263,12 @@ prints it. It holds:
 - `others`, counts only: per kind (at most 10, then `other`) and per
   card (at most 20);
 - `agent_memory`: entries siblings or humans wrote to the agent's memory
-  since the rest began, in the compact bound of §19.3;
+  since the catch-up began, in the compact bound of §19.3. That start is
+  `catch_up.since` (`dormant.catch_up_since`), the start of the earliest
+  rest not yet acknowledged, not the current rest's `dormant.since`: the
+  two differ when a second rest begins before the first catch-up closed,
+  and selecting by the current rest would lose what siblings wrote
+  during the first;
 - `page`, the history read from the start.
 
 A wake by the instance's own address gets only a pointer (`catch_up:

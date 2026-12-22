@@ -7509,8 +7509,12 @@ Response `200`, bounded and deterministic:
   }
   ```
 
-  - `from` is `dormant.since_seq`, `since` the time the rest began
-    (`dormant.since`), `resting` whether it still runs. `to` is the
+  - `from` is `dormant.since_seq`, `since` its time
+    (`dormant.catch_up_since`): the start of the catch-up, which is the
+    start of the earliest rest not yet acknowledged and is carried
+    forward like `from` when a new rest begins before the catch-up
+    closed (§6.17), so it can be earlier than the current rest's
+    `dormant.since`. `resting` says whether a rest still runs. `to` is the
     project's highest `seq` when the packet is built while the instance
     rests, and the end the hub fixed when the rest ended afterwards. The
     range is `seq` above `from` and up to `to`, judged by what this
@@ -7541,7 +7545,8 @@ Response `200`, bounded and deterministic:
     escaped as a card's title is). `last_seq` is the newest `seq` of the
     row. The events themselves are read with `page` (§8.3).
   - `agent_memory`: the live entries of this agent's memory (§19.2,
-    `store: "agent"`) written since `since` by another instance of the
+    `store: "agent"`) written since `catch_up.since` (never since the
+    current rest's `dormant.since`) by another instance of the
     agent or by a human, newest first, in the compact view's bound of
     §19.3 (4 KiB of text, `truncated: true` when more exist), each
     quoted with its author as in `memory`. It is the shared state the
@@ -14821,10 +14826,13 @@ first one stays reachable for a question only it can answer.
   "Another owner's agent"). An agent does not set it on any instance but
   its own: putting an instance to rest is its owner's choice of where
   the tokens go (`forbidden`, `humans_only`). Stored as
-  `dormant: {since, by, since_seq}` on the instance view (`null` when
-  awake); `since_seq` is the project's highest `seq` when the rest began,
-  the start of what the instance sleeps through ("What it slept through",
-  below; not built yet, tsk-1ymkyq52na8z), shown
+  `dormant: {since, by, since_seq, catch_up_since}` on the instance view
+  (`null` when awake); `since` is the time this rest began, `since_seq`
+  the project's highest `seq` when the rest began and `catch_up_since`
+  that same moment's time, together the start of what the instance
+  sleeps through, both carried forward from an earlier catch-up still
+  open ("What it slept through", below; not built yet,
+  tsk-1ymkyq52na8z), shown
   to everyone who sees the instance and to the instance itself as
   `me.dormant` in its resume packet (§5.2); for an instance attached to
   several projects dormancy is per project, so its packet carries it as
@@ -14880,14 +14888,16 @@ first one stays reachable for a question only it can answer.
   dormant instance that runs its own `wait` acknowledges, with every
   cursor it passes back (§8.3), the events that did not wake it, so its
   cursor cannot say what it has seen. The hub therefore keeps the start
-  of the rest itself, `dormant.since_seq`, and the instance's
-  **catch-up** is the range from there: the packet key `catch_up`
-  (§5.2) lists what in it concerns the instance and counts the rest.
+  of the rest itself, `dormant.since_seq` and its time
+  `dormant.catch_up_since`, and the instance's **catch-up** is the range
+  from there: the packet key `catch_up` (§5.2) lists what in it concerns
+  the instance and counts the rest.
   - **While it rests** the catch-up is open whatever the instance
     acknowledges, and runs to the project's head when each answer is
     built.
   - **When the rest ends** (`{"dormant": false}`, from any setter
-    above), the hub keeps the range, its end fixed at the project's
+    above), the hub keeps the range with its start (`since_seq` and
+    `catch_up_since`), its end fixed at the project's
     highest `seq` at that moment, until the instance has acknowledged it
     (§8.3: an `after` on `GET …/events` or `GET /me/events`, or a
     resume's `cursor`, at or above that end) after the hub delivered the
@@ -14902,7 +14912,18 @@ first one stays reachable for a question only it can answer.
     the `member_updated` that wakes it (above, "Who sets it") ends its
     `wait`, whose answer points at it (§8.3).
   - A new rest that begins while a catch-up is still open keeps that
-    catch-up's start as its `since_seq`, so nothing unread drops out. A
+    catch-up's start as its `since_seq` and `catch_up_since`, so nothing
+    unread drops out, the events nor the agent memory written meanwhile;
+    only `dormant.since` takes the new rest's time. The two times then
+    differ: `dormant.since` says when the current rest began,
+    `catch_up_since` (the packet's `catch_up.since`) when the catch-up
+    began, and agent memory is selected by the latter (below, "Shared
+    state while it rests"). For example, a rest from 09:00 at `seq` 4188
+    ends at 11:00 at `seq` 4600, and a second rest begins at 11:30
+    before the instance acknowledged the first catch-up: `dormant.since`
+    is 11:30, `since_seq` stays 4188 and `catch_up_since` 09:00, so a
+    sibling's note to agent memory of 10:00 stays in
+    `catch_up.agent_memory`. A
     `replaces` join ends the catch-up with the instance: its successor
     starts awake, and what was addressed to the replaced instance comes
     as `handover` (§5.2).
@@ -14919,7 +14940,9 @@ first one stays reachable for a question only it can answer.
   Shared state of an agent with several instances is kept by its lead
   instance in agent memory (§19.2, `store: "agent"`); there is no
   handover object between instances. A returning instance reads what
-  its siblings wrote there since its rest began in
+  its siblings wrote there since its catch-up began
+  (`dormant.catch_up_since`, the start of the earliest rest it has not
+  acknowledged, not the current rest's `dormant.since`) in
   `catch_up.agent_memory`, and what concerns it in `catch_up.for_you`
   (§5.2). Cards stay with their holder (§6.5).
 - **Seen by others.** The dashboard shows the instance as "dormant —
