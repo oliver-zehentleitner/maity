@@ -85,6 +85,7 @@ on:
       - "hub/tests/test_contacts.py"
       - "hub/tests/test_invitation_by_handle.py"
       - "hub/tests/test_join_pickup.py"
+      - "hub/tests/test_keyed_locks.py"
       - "hub/tests/test_limit_overrides.py"
       - "hub/tests/test_limit_race.py"
       - "hub/tests/test_member_agents.py"
