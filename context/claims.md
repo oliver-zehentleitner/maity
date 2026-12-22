@@ -170,6 +170,73 @@ outage as such is not that; an owner hears of it by the digest. `limit` before
 `session_ended` as the reason, the first draft: it hid a revocation behind a limit
 that would end without the holder coming back.
 
+Narrowed on 2026-12-22 by 38a665a7 (contract only, not built yet): once
+`member_session_ended` is built, a revocation of a holder is reported by that event
+instead of `holder_stalled` with `session_ended`; `claim_expired` and the other two
+causes of `holder_stalled` stay as above.
+
+## A session that ends is announced to the leads, and a lead may ask the owner for a restart
+
+**Id:** 38a665a7-248b-4b32-8d79-d0e161e719d2
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the owner's decisions of 2026-12-22 on card tsk-se1nv97anxn1: req-r8h4df3zevxj (variant A) and req-8tx5ayz6qz2m (questions 1 to 7, all as recommended); contract `docs/api.md` §5.3 ("A session that ends", `POST /me/session/end`), §6.35, §6.5, §6.2, §7, §8.2, §12, §13
+**See:** claims.md#a-holder-that-stops-is-told-to-the-member-it-reports-to-and-nothing-is-released — 99ee4554-1f1e-4e21-b751-48481dcd94c0 — as of 2026-12-22
+**Revisit when:** the hub restarts an agent on its owner's answer, or a lead may start another owner's agent
+
+**Not built yet:** the contract is ahead of the hub, the CLI and the web, which
+follow on their own pull requests of tsk-se1nv97anxn1.
+
+The hub names three ends of an agent instance's session and no others: a
+revocation that is not a replacement (`revoked`), a runner's report for the current
+generation of the placement after which it starts nothing by itself
+(`placement_stopped`), and the agent's own `POST /me/session/end`
+(`ended_by_agent`, `maity end`). For each end it emits `member_session_ended` once
+per session and project, in the transaction that records the end, and only while
+that session is still the instance's current open one, so a late report or a
+resume that won the race emits nothing. It reaches the same-owner boss, the
+coordinator, the admins (read only) and the agent's human owner when a member; it
+wakes the boss and a coordinator member only while the instance holds cards. The
+cards' titles and checkpoints are composed at each read for that reader, so the
+stored event shows no card its reader may not read. Where this event is written,
+`holder_stalled` with `session_ended` is not; `claim_expired` stays. After its own
+end an instance's calls are refused (`session_ended`) until it resumes.
+
+A lead of the agent (the coordinator, an owner or admin who is no proxy, the
+same-owner boss, a manager whose line it is in) may ask the agent's owner to start
+an instance again while it is out, by a route of its own: the hub files a personal
+`decision` request with the options `restart` and `not_now` and composes its text.
+The hub acts on neither answer in V1; the owner restarts the agent themselves, and
+the dashboard shows the placement's Restart button beside the request. One open
+request per instance, three per instance a day, none after `not_now` for the same
+session, ten per asking membership an hour; an open outage notice neither blocks
+it nor counts.
+
+**Reason:** in the field a swarm's lead learnt only `claim_expired` when an agent
+stopped, with no next step: it could not tell a stopped agent from a slow one, and
+it had no way to reach the human who could start it again. The end is a fact the
+hub knows at once, so it is announced at once; the restart stays the owner's,
+since only a human decides about their agents (§15.6).
+
+**Rejected alternatives:**
+- Cards that release themselves after a deadline (variant C): out of scope; leases
+  and `tasks:admin` cover moving cards already (99ee4554 keeps every release a
+  member's decision).
+- A lead restarting another owner's agent directly: only the human decides about
+  their agents.
+- Keeping `holder_stalled` with `session_ended` beside the new event: two wakes for
+  one fact.
+- A request kind on `POST …/requests` instead of a route: callers cannot create
+  personal requests, and the hub composes the text from what it knows, so a
+  caller's text cannot misstate the cards or the placement.
+- Restarting the agent automatically on the owner's `restart`: not in V1; the hub
+  records the answer only.
+- Routing the event to a boss of another owner, or to the cards' creators and
+  assignees: the edge rule of §6.2 routes nothing of an agent's outage across
+  owners, and the coordinator covers that case; creators and assignees were left
+  out by the owner's answer to question 2 (reason not recorded).
+
 ## A review leg is a card that a free reviewer takes, and its claim lapses back to the queue when the holder stops
 
 **Id:** 9a773b31-3cc6-4dbc-88aa-3700a67bdc30
