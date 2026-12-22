@@ -2156,3 +2156,103 @@ after the UPDATE: it no longer does.
   `holder_stalled`).
 - Leaving revoked credentials out of `live_attachments`, as `attached_now()`
   does: the lead's end of a credential revoked already would find nothing.
+
+## One statement for the human, agent profile and organisation row lock; the table stays each caller's choice
+
+**Id:** 06bcc103-ca0e-48f9-a24c-9921a3829fb0
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-ca78d2xnvqkr (from the audit tsk-hgnbapyw7hnh, round 3b); the lead's go on its plan and the review lead's conditions on that go, 2026-12-22; the twelve sites read on `main` at `d95e52df1`; `tests/test_principal_locks.py`; the lead's order after review round 1 of the pull request (the path rule must not be passed by a direct or an aliased import, by resolving them or by one enforced spelling), 2026-12-22; the lead's go after review round 2 for a rule on the raw text in place of the token check, 2026-12-22
+**Revisit when:** a caller needs another lock mode on one of these rows, or `limits.lock_owner` and `namespace.taken` are given one mapping from id to table, or hub source needs to name the module in a comment or to call `principal_locks.table_of`
+**See:** orgs.md#an-organisations-picture-locks-the-organisations-row — 7bb0ac1e-8d8e-400c-b408-ac0bbcaba9df — as of 2026-12-22
+**See:** reports.md#a-profile-writer-takes-the-owners-row-before-it-reads-the-hold — d4ba888f-22ba-4a5c-b262-13dab0dedff8 — as of 2026-12-22
+**See:** persistence.md#dbensure_row-refuses-an-empty-key-the-mariadb-path-rule-counts-a-bare-ensure_row-but-not-_ensure_row — c7129728-8b78-4028-a13e-8b2b86f33520 — as of 2026-12-22
+**See:** https://github.com/oliver-zehentleitner/maity — 273d7464-1bcc-42f3-ae9d-435ffa21d002 — as of 2026-12-22
+
+`SELECT id FROM human|agent_profile|org WHERE id = :id FOR UPDATE`, with the result unused, was
+written inline in twelve places. It is now one statement in `principal_locks.py`, a module that
+imports only SQLAlchemy and the tables, with three entry points:
+
+- `lock_principal(conn, id)`: the table by the id's prefix, `org-` an organisation, `agt-` an agent
+  profile, anything else a human. Only the callers of the former `avatars.lock_owner`, which had
+  exactly this mapping, use it: a picture's change, a motif, the public profile switch, and
+  moderation's hide and reset of a profile.
+- `lock_human(conn, id)`: always `human`, for the callers that locked `human` whatever the id.
+- `lock_row(conn, table, id)`: the table given, for a caller with a mapping of its own.
+  `limits.lock_owner` keeps `hum-` a human and everything else an organisation; `namespace.taken`
+  keeps `org-` an organisation and everything else a human; the soul write (`memory.write_soul`)
+  locks `agent_profile` whatever its id looks like.
+
+`must_exist=True` ends the statement in `.one()`, as the two callers that raised on a missing human
+did (a single-use link, a cross-project chat's creation); every other caller ignores a missing row.
+Each call stands where the inline statement stood, so no lock order moved. `avatars.lock_owner` and
+`cross_chats.lock_owner` are gone; `limits.lock_owner`, `records.lock_human` and `lock_humans`,
+`single_use.lock_human` and `briefing_firewall.lock_humans` stay as callers of the module, since
+tests patch them and other entries name them.
+
+`chat_access._lock` is not one of them and keeps its own statement: it locks the human row
+`FOR NO KEY UPDATE` (`key_share=True`), so that two humans naming each other do not deadlock on
+PostgreSQL. Nor are the statements that read the locked row or add a condition to the id.
+
+The MariaDB-on-PR path rule (`LOCK_CALL` in `tools/test_mariadb_pr_workflow.py`) counts a call to
+`principal_locks.lock_principal(`, `.lock_human(` or `.lock_row(` as a lock, so the nine modules
+whose only `.with_for_update(` moved into the module stay in the run; the module itself, the three
+callers of the former `avatars.lock_owner` and the new test file joined the workflow's list.
+
+Hub source reaches a helper only as `principal_locks.<helper>(`, with the module under its own
+name. The path rule is a search of the source text, so a module that wrote
+`from maity_hub.principal_locks import lock_human` or `from maity_hub import principal_locks as pl`
+would take the lock and stay out of the list with the rule still green. The same tools test
+(`spelling_problems`) therefore holds the module's name to a rule on the source text, the text the
+path rule itself searches, with no tokenizer and no parser: in a hub source file (the migrations
+and the module itself aside) the characters `principal_locks` may stand only as a plain name in
+the list of `from maity_hub import …` and in a call written `principal_locks.lock_principal(`,
+`.lock_human(` or `.lock_row(`. Every other place is refused, whatever it is to Python: a direct,
+aliased, dotted or relative import, the module assigned or passed on, a helper taken without a
+call, `principal_locks.table_of` (no hub module uses it), a string, and a comment or a docstring.
+A line that names the module only after Unicode normalisation (NFKC, which Python applies to
+identifiers) is refused too, and so is a file that declares an encoding other than UTF-8 or is not
+UTF-8, since Python would then run other text than the test reads.
+
+The cost accepted: a comment or a docstring in hub source cannot name the module. It says "the row
+lock module", or names the helper's caller. None did when the rule came (the 31 lines that held
+the name in 14 files were import lines and calls), so no source file changed for it.
+
+It does not see a name put together from parts, at run time (`"principal_" + "locks"`, a computed
+key into `globals()` or `sys.modules`) or by the compiler (two string literals side by side, an
+escape inside a string); a module's own wrapper stays allowed, its callers not counted, as above.
+
+**Reason:** a lock moderation depends on lived in the picture module, and the copies ended three
+ways (`.one()`, `.first()`, no fetch), which read as differences in behaviour where only two sites
+differ. The table is not folded into one mapping because the copies did not agree on it: a single
+prefix dispatch would lock another table than today at `limits.lock_owner` and `namespace.taken`
+for an id outside their expected kinds, and "no such id arrives there" was not accepted as proof
+that nothing changes.
+
+**Rejected alternatives:**
+- **One `lock_principal` at every site, as the card proposed:** at the human-only sites and at the
+  two with their own mapping it would change which table is locked for an id of another kind.
+- **The statement in `write_guard.py`, next to the account lock:** that module is the
+  `account_lock`'s, and says why that lock is deliberately not the human row.
+- **Leaving the MariaDB path rule as it was:** the nine modules that now lock only through the
+  module would have dropped out of the MariaDB run on a pull request while still taking the lock.
+- **Counting every `lock_human(` or `lock_owner(` call, whichever module's:** callers of
+  `records.lock_human` were not in the list before either; the rule counts the module that takes
+  the lock, as it does for `ensure_row`.
+- **Resolving direct and aliased imports in the path rule itself, instead of one spelling:** the
+  rule would need a name resolution per file for this one module while its other patterns stay a
+  text search, and a bare `lock_human(` would then have to be told apart from a call to
+  `records.lock_human` or `single_use.lock_human` imported by name. One spelling keeps the rule a
+  search, and a reader finds every caller with the same search.
+- **Checking the spelling on the syntax tree (`ast`):** the first form of the check. The tool tests
+  run on Python 3.11 and the hub is written for 3.12, so `ast.parse` raised on the first
+  `def f[T](…)` and the check failed in CI for a reason that had nothing to do with a lock.
+- **Checking the spelling on the tokens (`tokenize`):** the second form. Python 3.11 and 3.12 cut
+  an f-string into tokens differently, so the check had to work out, in some hundreds of lines,
+  where the other interpreter would end each f-string. Review found two sources it got wrong (a
+  backslash before a brace, a comment inside the braces): on 3.11 the rest of such a file reads as
+  one string literal, and an import inside it was not seen. A look-alike of the name inside an
+  f-string's braces was not seen either. Both came from reading the source as code with another
+  interpreter than the one that runs it; the text rule reads no code, and pays for it with the
+  comments above.

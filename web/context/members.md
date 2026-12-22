@@ -332,11 +332,20 @@ card share (rulebook, credentials, pause, removal and the rest) are one
 code, `M.memberParts`; so are the preferences switch's condition
 (`preferencesPart`) and what an owner sets on their agent, boss, role
 and an expert's fields in that order (`ownerSets`). Each place keeps
-its own set, order and focus around them: the admin's Members row, the
-same row without `members:admin`, and the Agents card each list their
-parts themselves, since their sets and orders differ, smoke pins each
-(tsk-kgph82yystd8). The profile's own controls, its picture and its
-deletion, are one part too, `M.profileParts` (js/account.js): the Agents
+its own set and focus around them: the admin's Members row, the same
+row without `members:admin`, and the Agents card each list their parts
+themselves, since their sets differ, smoke pins each
+(tsk-kgph82yystd8). Since the owner's decision on tsk-3y3p7k819gs9 the
+parts they share stand in one order: the preferences switch after the
+boss, role and expert's fields (on the Agents card too, where it came
+first), and the bridges, the pause and the rest in that order (the
+row without `members:admin` has no pause: bridges, then rest). The
+row without `members:admin` also lists the credentials of one's own
+live agent, as its Agents card already did for the same reader; who
+sees them on the admin's row and on the card is unchanged, and the hub
+grants nothing new. The briefing, the isolation, the block and the edit
+form stay on the admin's row alone, the picture where it was. The
+profile's own controls, its picture and its deletion, are one part too, `M.profileParts` (js/account.js): the Agents
 card passes the profile it holds, while a Members row (`picturePart`,
 one's own agents only) reads the profile list (`GET /agents`) once per
 view and takes the agent from it, or the member's own fields where the

@@ -16,7 +16,16 @@ from fastapi import APIRouter, Request, Response
 from fastapi.responses import JSONResponse
 from sqlalchemy import Connection
 
-from maity_hub import avatars, http_cache, idempotency, image_tools, moderation, motifs, orgs
+from maity_hub import (
+    avatars,
+    http_cache,
+    idempotency,
+    image_tools,
+    moderation,
+    motifs,
+    orgs,
+    principal_locks,
+)
 from maity_hub.auth.caller import Caller
 from maity_hub.deps import AnyCaller, HumanCaller, engine_of, settings_of
 from maity_hub.errors import ApiError, forbidden, humans_only, invalid, not_found
@@ -158,7 +167,7 @@ def _change(
         if check is not None:
             check(conn)
         # The lock first: a reset holds it until its hold is written, so the check reads it.
-        avatars.lock_owner(conn, owner_id)
+        principal_locks.lock_principal(conn, owner_id)
         if png is not None:  # a picture moderation reset stays so while its hold stands
             moderation.refuse_held(conn, "profile", owner_id, "remove")
         avatars.count_change(conn, owner_id)  # given back if this transaction rolls back
