@@ -10734,13 +10734,30 @@ in decides again whether it keeps it.
   admits a request with no project and a human asker only for an
   organisation's invitation; the consent flow widens that with a
   migration.
-- **Withdrawing it.** The giver withdraws it with `DELETE
-  /agents/{id}/transfer` or a new `POST`; the receiver answers `no`, or
-  withdraws their own request (§7), which counts as `no`; the hub
-  withdraws it at expiry, when the profile is deleted (above), when
-  either human's account is deleted (§2.9) or suspended (§16.8), and when
-  a `go` finds it stale (below). The giver hears of every end through the
-  account record `agent_transferred` (§18.1).
+- **How an offer ends.** An open transfer ends in exactly one of these
+  ways, each named by its `outcome`:
+  - `moved`: the receiver's `go` passes its checks and the move is made
+    (below);
+  - `declined`: the receiver answers `no`, or withdraws their own request
+    (§7), which counts as `no`;
+  - `withdrawn`: the giver withdraws it with `DELETE
+    /agents/{id}/transfer`;
+  - `replaced`: the giver files a new `POST`, which withdraws the open
+    one first (above);
+  - `expired`: 14 days pass without an answer, and the hub withdraws it;
+  - `profile_deleted`: the profile is deleted (above), and the hub
+    withdraws it;
+  - `account_ended`: either human's account is deleted (§2.9) or
+    suspended (§16.8), and the hub withdraws it; the value does not say
+    whose account or which of the two;
+  - `stale`: a `go` finds it stale (below), and the hub withdraws it.
+
+  Every end writes the giver one account record `agent_transferred`
+  `{agent_id, from, to, outcome}` (§18.1), with one of these values,
+  except when the giver's own account was deleted, since nobody reads a
+  deleted account's records. A `go` refused for the receiver's agent limit
+  or a handle clash, or for a session not in good standing, ends nothing
+  and writes nothing (below).
 - **The `go`.** With the step-up of §2.8.4, and, as for an invitation
   (§3.4, §6.26), only from a session in good standing (§2.6.5): from any
   other it is `forbidden` (`details.reason: not_in_good_standing`),
@@ -10843,9 +10860,8 @@ in decides again whether it keeps it.
   (§17.1), `<old owner>/<handle> is now <new owner>/<handle>`, written as
   for a handle rename (§6.24). The actor of `member_updated` and of the
   ticker item is the receiver's member where they are one, else `null`.
-  The account record `agent_transferred` `{agent_id, from, to,
-  outcome}` (§18.1) goes to the giver on `go`, `no`, the receiver's
-  withdrawal and expiry.
+  The move also writes the giver the account record `agent_transferred`
+  with `outcome: moved` (above, "How an offer ends"; §18.1).
 - **Locks.** The `go` holds the giver's account lock beside the
   receiver's (§2.9), locks the profile row, then the organisations and
   the projects of every membership of the agent, each in the order of
@@ -18718,9 +18734,10 @@ their contacts (`unfollow_after_report`, above; not built yet), `to:
 offered another owner's agent profile (proposal kind `agent_transfer`,
 §6.3, "Handing an agent to another owner"; contracted, not built yet,
 tsk-mzeertnfjd2j), `to: "human:<receiver id>"` with `project: null` and
-`org: null`, asked by the giving owner as a human, which the giver
-withdraws with `DELETE /agents/{id}/transfer` and the hub at its expiry
-after 14 days. A personal request that
+`org: null`, asked by the giving owner as a human, which ends in one of
+the ways §6.3 lists ("How an offer ends": the giver's `DELETE
+/agents/{id}/transfer` or new offer and the hub's withdrawals among
+them). A personal request that
 concerns an organisation and no project — an invitation — carries
 `project: null` and `org: {id, handle}`, and the inbox shows it under
 the organisation; a consent to a transfer into an organisation carries
@@ -34633,10 +34650,13 @@ project, for each message the agent writes in their direct
 conversation (§9.1), never with its body; and `agents_not_listening` `{instances, holding}`
 (§5.3), written in place of the digest request under
 `not_listening.mode: bell`; and `agent_transferred` `{agent_id, from,
-to, outcome}`, written for the owner who offered an agent profile to
-another human when that offer ends by `go`, `no`, the receiver's
-withdrawal or expiry (§6.3, "Handing an agent to another owner";
-contracted, not built yet, tsk-mzeertnfjd2j); and the alerts of "Security events of a
+to, outcome}`, written once for the owner who offered an agent profile
+to another human whenever that offer ends, `outcome` one of `moved`,
+`declined`, `withdrawn`, `replaced`, `expired`, `profile_deleted`,
+`account_ended` and `stale` as §6.3 ("Handing an agent to another
+owner", "How an offer ends") defines them, and not written when the
+giver's own account was deleted (contracted, not built yet,
+tsk-mzeertnfjd2j); and the alerts of "Security events of a
 project" (below, since 2026-12-09):
 `credential_leaked`, `trust_raised`, `policy_changed_by_agent` and
 `sandbox_unavailable`.
