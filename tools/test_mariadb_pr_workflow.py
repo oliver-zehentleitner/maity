@@ -50,13 +50,19 @@ from __future__ import annotations
 import ast
 import copy
 import importlib.util
+import io
+import keyword
 import re
 import sys
 import tempfile
+import tokenize
+import unicodedata
 import unittest
+import warnings
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -112,62 +118,236 @@ def lock_files(root: Path) -> set[str]:
     return {rel for rel, text in lock_sources(root) if LOCK_CALL.search(text)}
 
 
+# The tokens the spelling guard does not read, and the f-string tokens of Python 3.12 (3.14 for a t-string), which
+# 3.11 does not have: there an f-string is one STRING token.
+UNREAD = (tokenize.COMMENT, tokenize.NL, tokenize.INDENT, tokenize.DEDENT)
+STRING_STARTS = tuple(getattr(tokenize, n) for n in ("FSTRING_START", "TSTRING_START") if hasattr(tokenize, n))
+STRING_ENDS = tuple(getattr(tokenize, n) for n in ("FSTRING_END", "TSTRING_END") if hasattr(tokenize, n))
+ELEVEN = (
+    "the tool tests run on Python 3.11 (ci.yml's changelog job), whose tokenizer ends this string earlier, "
+    "so the spelling guard could not be trusted for the rest of the file"
+)
+
+
+def literal_parts(literal: str) -> tuple[str, str, str]:
+    """A string literal's prefix in lower case, its opening quotes, and the rest (the text and the closing quotes)."""
+    n = 0
+    while n < len(literal) and literal[n] not in "'\"":
+        n += 1
+    quotes = literal[n : n + 3] if literal[n : n + 3] in ('"""', "'''") else literal[n : n + 1]
+    return literal[:n].lower(), quotes, literal[n + len(quotes) :]
+
+
+def literal_end(text: str, quotes: str, start: int = 0) -> int:
+    """Where a string opened by `quotes` ends in `text` from `start` on as Python 3.11's tokenizer reads it: behind
+    the first closing quotes that no backslash escapes, whatever braces stand around them. -1 if the text ends first,
+    or a line does in a string of one line."""
+    i = start
+    while i < len(text):
+        if text[i] == "\\":
+            i += 2
+        elif text.startswith(quotes, i):
+            return i + len(quotes)
+        elif text[i] == "\n" and len(quotes) == 1:
+            return -1
+        else:
+            i += 1
+    return -1
+
+
+def cut_short(body: str) -> bool:
+    """Whether an f-string's text ends inside a replacement field: what 3.11's tokenizer leaves of an f-string that
+    uses its own quotes inside the braces. Counts braces outside the strings in a field; a quote in a format
+    specification (`f"{x:'>9}"`) reads as a string here and so as cut short, the strict side."""
+    depth, i = 0, 0
+    while i < len(body):
+        c = body[i]
+        if c == "\\":
+            i += 2
+        elif depth == 0 and body[i : i + 2] in ("{{", "}}"):
+            i += 2
+        elif depth == 0 and c == "}":
+            return True
+        elif depth and c in "'\"":
+            quotes = body[i : i + 3] if body[i : i + 3] in ('"""', "'''") else c
+            i = literal_end(body, quotes, i + len(quotes))
+            if i < 0:
+                return True
+        else:
+            depth += (c == "{") - (c == "}")
+            i += 1
+    return depth != 0
+
+
+def eleven_reads_otherwise(literal: str) -> bool:
+    """Whether Python 3.11's tokenizer reads this f-string other than 3.12's does. `literal` is the whole f-string as
+    3.12 reads it (3.11 would end it at the first closing quotes), or the token 3.11 made (if it was cut, it ends
+    inside a replacement field). One function for both, so both interpreters give the same answer."""
+    _, quotes, rest = literal_parts(literal)
+    end = literal_end(rest, quotes)
+    return end != len(rest) or cut_short(rest[: end - len(quotes)])
+
+
+def unescaped(body: str) -> str:
+    """A string literal's text with its backslash escapes resolved, without evaluating it."""
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")  # an escape Python does not know stays as written
+        return body.encode("latin-1", "backslashreplace").decode("unicode_escape", "replace")
+
+
+def span(lines: list[str], start: tuple[int, int], end: tuple[int, int]) -> str:
+    """The source text from one token position to another."""
+    (r1, c1), (r2, c2) = start, end
+    if r1 == r2:
+        return lines[r1 - 1][c1:c2]
+    return lines[r1 - 1][c1:] + "".join(lines[r1 : r2 - 1]) + lines[r2 - 1][:c2]
+
+
 def source_spelling_problems(source: str, where: str = "<source>") -> list[str]:
     """Where a module reaches `principal_locks` in a way LOCK_CALL cannot read.
 
-    LOCK_CALL searches the text for `principal_locks.<helper>(`. This reads the syntax tree and refuses every
-    other way to the module or a helper that can be seen there:
+    LOCK_CALL searches the text for `principal_locks.<helper>(`. This reads the source's tokens (`tokenize`) and
+    refuses every other way to the module or a helper that can be seen there. Tokens, not the syntax tree: the tool
+    tests run on Python 3.11 (ci.yml's changelog job) and the hub is written for 3.12, so `ast.parse` raises there on
+    `def f[T](…)`, while the tokenizer reads those brackets as the operators they are. One path on every Python.
 
     - `from …principal_locks import …` (a helper, `table_of`, `*`, with or without `as`; absolute or relative);
     - the module bound to another name: `import maity_hub.principal_locks as pl`,
       `from maity_hub import principal_locks as pl`, also from a module that re-exports it;
-    - the name `principal_locks`, or `….principal_locks`, used as anything but the left side of a dot: assigned
-      (`pl = principal_locks`), assigned to, passed on, returned, `getattr(principal_locks, "lock_human")`;
+    - the name `principal_locks`, outside an import statement, with anything but a dot behind it: assigned
+      (`pl = principal_locks`), assigned to, passed on, returned, `getattr(principal_locks, "lock_human")`, and
+      also a parameter, a keyword argument or a function of that name;
     - a helper taken without being called: `f = principal_locks.lock_human`, `partial(principal_locks.lock_row, …)`;
-    - the module named by a string constant that is `principal_locks` or ends in `.principal_locks`
-      (`importlib.import_module("maity_hub.principal_locks")`, `getattr(maity_hub, "principal_locks")`, `sys.modules[…]`);
-    - a call the tree reads as `principal_locks.<helper>(…)` whose text LOCK_CALL does not match (a line break or a
-      comment between the name and the bracket).
+    - the module named by a string that is `principal_locks` or ends in `.principal_locks`, escapes resolved and
+      strings side by side joined (`importlib.import_module("maity_hub.principal_locks")`,
+      `getattr(maity_hub, "principal_locks")`, `sys.modules[…]`); a bytes literal is not a name;
+    - the name anywhere in an f-string, in its text or inside its braces (3.11 has the whole f-string as one token,
+      so no interpreter is asked to tell the two apart);
+    - a call `principal_locks.<helper>(` that is not written as those four tokens with nothing between them (a
+      space, a line break or a comment before the dot, the helper or the bracket), which LOCK_CALL does not match;
+    - a file that cannot be trusted to be read alike on every Python: one the tokenizer refuses or reads an error
+      token in, an f-string in a form of Python 3.12 that 3.11's tokenizer ends early (eleven_reads_otherwise),
+      and a string directly behind a name that is no keyword (a prefix a later Python knows).
 
     Not seen, and not claimed: a name put together at run time (`"principal_" + "locks"`, `exec`, a lookup in
     `globals()` or a module's `__dict__` by a computed key); a module's own wrapper under any name, whose callers
     are not counted (the wrapper's module is listed, as `records.lock_human`'s is); and any file outside
     hub/src/maity_hub/ or inside its migrations.
     """
-    tree = ast.parse(source)
-    parent = {child: node for node in ast.walk(tree) for child in ast.iter_child_nodes(node)}
-    problems = []
+    problems: list[str] = []
 
-    def problem(node: ast.AST, what: str) -> None:
-        problems.append("%s:%d: %s" % (where, getattr(node, "lineno", 0), what))
+    def problem(row: int, what: str) -> None:
+        problems.append("%s:%d: %s" % (where, row, what))
 
-    def is_module(node: ast.AST) -> bool:
-        return (isinstance(node, ast.Name) and node.id == LOCK_MODULE) or (
-            isinstance(node, ast.Attribute) and node.attr == LOCK_MODULE
-        )
+    try:
+        tokens = [t for t in tokenize.generate_tokens(io.StringIO(source).readline) if t.type not in UNREAD]
+    except (tokenize.TokenError, SyntaxError) as error:  # an IndentationError is a SyntaxError
+        return ["%s:0: not read as tokens, so not checked (%s: %s)" % (where, type(error).__name__, error)]
+    lines = io.StringIO(source).readlines()
 
-    def dotted_from(node: ast.AST) -> bool:
-        above = parent.get(node)
-        return isinstance(above, ast.Attribute) and above.value is node
+    def name(k: int) -> str | None:
+        """The name at k as Python compares identifiers (NFKC), or None where there is no name."""
+        if 0 <= k < len(tokens) and tokens[k].type == tokenize.NAME:
+            return unicodedata.normalize("NFKC", tokens[k].string)
+        return None
 
-    for node in ast.walk(tree):
-        if isinstance(node, ast.ImportFrom) and (node.module or "").rsplit(".", 1)[-1] == LOCK_MODULE:
-            problem(node, "imports from %s: write %s.<name>(" % (LOCK_MODULE, LOCK_MODULE))
-        elif isinstance(node, (ast.Import, ast.ImportFrom)):
-            for alias in node.names:
-                if alias.name.rsplit(".", 1)[-1] == LOCK_MODULE and alias.asname not in (None, LOCK_MODULE):
-                    problem(node, "binds %s as %s" % (LOCK_MODULE, alias.asname))
-        elif is_module(node) and not dotted_from(node):
-            problem(node, "%s used other than as %s.<name>" % (LOCK_MODULE, LOCK_MODULE))
-        elif isinstance(node, ast.Attribute) and node.attr in LOCK_HELPERS and is_module(node.value):
-            above = parent.get(node)
-            if not (isinstance(above, ast.Call) and above.func is node):
-                problem(node, "%s.%s taken without being called" % (LOCK_MODULE, node.attr))
-            elif not LOCK_CALL.search(ast.get_source_segment(source, above) or ""):
-                problem(node, "a call to %s.%s that the lock rule's pattern does not match" % (LOCK_MODULE, node.attr))
-        elif isinstance(node, ast.Constant) and isinstance(node.value, str):
-            if node.value == LOCK_MODULE or node.value.endswith("." + LOCK_MODULE):
-                problem(node, "names %s by a string" % LOCK_MODULE)
+    def op(k: int, *which: str) -> bool:
+        return 0 <= k < len(tokens) and tokens[k].type == tokenize.OP and tokens[k].string in which
+
+    # the import statements: `import` is a keyword, so the name stands nowhere else
+    imported: set[int] = set()
+    for k in range(len(tokens)):
+        if name(k) != "import":
+            continue
+        first = k
+        while name(first - 1) not in (None, "from") or op(first - 1, ".", "..."):
+            first -= 1
+        is_from = name(first - 1) == "from"
+        start = first - 1 if is_from else k
+        end = k + 1
+        while end < len(tokens) and tokens[end].type not in (tokenize.NEWLINE, tokenize.ENDMARKER) and not op(end, ";"):
+            end += 1
+        imported.update(range(start, end))
+        row = tokens[start].start[0]
+        if is_from and name(k - 1) == LOCK_MODULE:
+            problem(row, "imports from %s: write %s.<name>(" % (LOCK_MODULE, LOCK_MODULE))
+            continue
+        item = k + 1
+        for j in range(k + 1, end + 1):
+            if j == end or op(j, ","):
+                names = [n for n in map(name, range(item, j)) if n is not None]
+                if "as" in names:
+                    cut = names.index("as")
+                    if names[:cut][-1:] == [LOCK_MODULE] and names[cut + 1 :] != [LOCK_MODULE]:
+                        problem(row, "binds %s as %s" % (LOCK_MODULE, " ".join(names[cut + 1 :])))
+                item = j + 1
+
+    # string literals standing side by side are one string: (an f-string, its text, its value) each
+    run: list[tuple[bool, str, str]] = []
+    run_row = 0
+
+    def flush() -> None:
+        if not run:
+            return
+        value = "".join(v for _, _, v in run)
+        if any(f for f, _, _ in run):
+            if LOCK_MODULE in value or any(f and LOCK_MODULE in text for f, text, _ in run):
+                problem(run_row, "names %s in an f-string, whose parts the tokenizers of 3.11 and later cut differently" % LOCK_MODULE)
+        elif value == LOCK_MODULE or value.endswith("." + LOCK_MODULE):
+            problem(run_row, "names %s by a string" % LOCK_MODULE)
+        run.clear()
+
+    def literal(text: str, k: int) -> None:
+        nonlocal run_row
+        row = tokens[k].start[0]
+        prefix, quotes, rest = literal_parts(text)
+        before = name(k - 1)
+        if before is not None and tokens[k - 1].end == tokens[k].start and not keyword.iskeyword(before):
+            problem(row, "a string behind the name %s, a prefix this Python does not know: %s" % (before, ELEVEN))
+        if "b" in prefix:
+            flush()
+            return
+        formatted = "f" in prefix or "t" in prefix
+        if formatted and eleven_reads_otherwise(text):
+            problem(row, "an f-string in a form of Python 3.12 (PEP 701: its own quotes, or a line break, inside the braces): %s" % ELEVEN)
+        body = rest[: len(rest) - len(quotes)]
+        if not run:
+            run_row = row
+        run.append((formatted, body, body if "r" in prefix else unescaped(body)))
+
+    k = 0
+    while k < len(tokens):
+        tok = tokens[k]
+        row = tok.start[0]
+        if tok.type in STRING_STARTS:
+            # 3.12 and later cut an f-string into tokens: put it together again and read it as 3.11 does, as one
+            depth, last = 0, k
+            for last in range(k, len(tokens)):
+                depth += (tokens[last].type in STRING_STARTS) - (tokens[last].type in STRING_ENDS)
+                if depth == 0:
+                    break
+            literal(span(lines, tok.start, tokens[last].end), k)
+            k = last + 1
+            continue
+        if tok.type == tokenize.STRING:
+            literal(tok.string, k)
+            k += 1
+            continue
+        flush()
+        if tok.type == tokenize.ERRORTOKEN:
+            problem(row, "%r is not read as a token, so what follows is not checked" % tok.string)
+        elif k not in imported and name(k) == LOCK_MODULE:
+            call = tokens[k : k + 4]
+            if not op(k + 1, "."):
+                problem(row, "%s used other than as %s.<name>" % (LOCK_MODULE, LOCK_MODULE))
+            elif name(k + 2) not in LOCK_HELPERS:
+                pass  # another name of the module, as table_of
+            elif not op(k + 3, "("):
+                problem(row, "%s.%s taken without being called" % (LOCK_MODULE, name(k + 2)))
+            elif any(a.end != b.start for a, b in zip(call, call[1:])) or not LOCK_CALL.fullmatch("".join(t.string for t in call)):
+                problem(row, "a call to %s.%s that the lock rule's pattern does not match" % (LOCK_MODULE, name(k + 2)))
+        k += 1
+    flush()
     return problems
 
 
@@ -465,9 +645,127 @@ class MariadbOnPullRequests(unittest.TestCase):
     def test_hub_source_reaches_the_lock_helpers_by_the_spelling_the_rule_reads(self) -> None:
         self.assertEqual(spelling_problems(ROOT), [])
 
+    def test_the_spelling_guard_runs_without_a_parser_for_the_hub_s_syntax(self) -> None:
+        # ci.yml's changelog job runs these tests on Python 3.11, where ast.parse (and compile) raise on the hub's
+        # 3.12 syntax, `def outside_read[Endpoint: …](…)` first. With the parser refusing everything, on any Python,
+        # the guard reads the tree and every stand-in as before.
+        self.assertTrue(any(re.search(r"^def \w+\[", text, re.M) for _, text in lock_sources(ROOT)))  # the syntax is there
+        with mock.patch.object(ast, "parse", side_effect=SyntaxError("expected '('")), mock.patch(
+            "builtins.compile", side_effect=SyntaxError("expected '('")
+        ):
+            found = spelling_problems(ROOT)
+            counted = [(source, want, source_spelling_problems(source)) for source, want in self.stand_ins()]
+        self.assertEqual(found, [])
+        for source, want, problems in counted:
+            with self.subTest(source=source):
+                self.assertEqual(len(problems), want, problems)
+
     def test_the_spelling_guard_on_stand_in_sources(self) -> None:
+        for source, want in self.stand_ins():
+            with self.subTest(source=source):
+                self.assertEqual(len(source_spelling_problems(source)), want, source_spelling_problems(source))
+
+    def test_a_source_the_tokenizer_cannot_read_is_a_problem_not_a_pass(self) -> None:
+        direct = "from maity_hub.principal_locks import lock_human\n"
+        for what, source in {
+            "a string never closed": direct + "x = '''never closed\n",
+            "a bracket never closed": direct + "x = (1,\n",
+            "an indentation that fits no block": direct + "def f():\n        x = 1\n    y = 2\n",
+            "a character that is no token": direct + "x = $\n",
+            "a string of one line never closed": direct + "x = 'open\n",
+        }.items():
+            with self.subTest(source=what):
+                found = source_spelling_problems(source, "hidden.py")
+                self.assertTrue(found, source)
+                self.assertTrue(all(p.startswith("hidden.py:") for p in found), found)
+        # and a tree with such a file is red
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / SRC / "broken.py"
+            path.parent.mkdir(parents=True)
+            path.write_text("x = '''never closed\n", encoding="utf-8")
+            found = spelling_problems(Path(tmp))
+            self.assertEqual(len(found), 1, found)
+            self.assertTrue(found[0].startswith(SRC + "/broken.py:0: not read as tokens"), found)
+
+    def test_an_f_string_python_3_11_reads_otherwise_is_a_problem(self) -> None:
+        # PEP 701 (3.12): an f-string may use its own quotes, or a line break, inside its braces. 3.11's tokenizer ends
+        # the string at those quotes and reads the rest of the line as code, so on 3.11 the guard would check other
+        # tokens than the ones Python runs. Such an f-string is refused on every Python; the others pass.
+        for whole, want in (
+            ('f"{d["k"]}"', True),
+            ("f'{d['k']}'", True),
+            ('f"{", ".join(names)}"', True),
+            ('f"""{d["""k"""]}"""', True),
+            ('f"{x +\n y}"', True),
+            ('rf"{d["k"]}\\d"', True),
+            ("f\"{d['k']}\"", False),
+            ('f"{x!r:>{w}} and {{braces}} and {y:%Y-%m-%d}"', False),
+            ('f"""{d["k"]} over\ntwo lines, it\'s fine"""', False),
+            ("f\"{'\\n'.join(a)}\"", False),  # a backslash in the braces: 3.12 only, but the same token on 3.11
+            ('f"""{x  # a comment\n}"""', False),  # the same
+            ('f"{a}" f"{b}"', False),
+            ('f"a\\"b{x}"', False),
+        ):
+            with self.subTest(f_string=whole):
+                source = "from maity_hub import principal_locks\n\nx = " + whole + "\nprincipal_locks.lock_human(conn, i)\n"
+                self.assertEqual(bool(source_spelling_problems(source)), want, source_spelling_problems(source))
+                if " f" in whole:
+                    continue  # two f-strings: the functions below take one
+                # the two ways the scanner meets it: whole (3.12 and later), and as the token 3.11 makes of it
+                self.assertEqual(eleven_reads_otherwise(whole), want)
+                prefix, quotes, rest = literal_parts(whole)
+                end = literal_end(rest, quotes)
+                if end < 0:
+                    continue  # 3.11 reads no string token at all here but an error token, which is a problem
+                self.assertEqual(eleven_reads_otherwise(prefix + quotes + rest[:end]), want)
+
+    def test_the_spelling_guard_reads_tokens_alike_on_3_11(self) -> None:
+        # 3.11 has an f-string as one STRING token, 3.12 and later as FSTRING_START … FSTRING_END. The scanner puts
+        # the later form together again and reads both through the same function; here the same f-strings arrive
+        # as one STRING token on any Python, by a tokenizer stand-in that joins them as 3.11's would have.
+        def as_3_11(readline: Callable[[], str]) -> list[tokenize.TokenInfo]:
+            lines: list[str] = []
+
+            def reading() -> str:
+                lines.append(readline())
+                return lines[-1]
+
+            tokens, out, k = list(real(reading)), [], 0
+            while k < len(tokens):
+                if tokens[k].type not in starts:
+                    out.append(tokens[k])
+                    k += 1
+                    continue
+                depth, last = 0, k
+                for last in range(k, len(tokens)):
+                    depth += (tokens[last].type in starts) - (tokens[last].type in STRING_ENDS)
+                    if depth == 0:
+                        break
+                text = span(lines, tokens[k].start, tokens[last].end)
+                out.append(tokenize.TokenInfo(tokenize.STRING, text, tokens[k].start, tokens[last].end, tokens[k].line))
+                k = last + 1
+            return out
+
+        real, starts = tokenize.generate_tokens, STRING_STARTS
+        with mock.patch.object(tokenize, "generate_tokens", side_effect=as_3_11), mock.patch.object(
+            sys.modules[__name__], "STRING_STARTS", ()
+        ):
+            found = spelling_problems(ROOT)
+            counted = [(source, want, source_spelling_problems(source)) for source, want in self.stand_ins()]
+        self.assertEqual(found, [])
+        for source, want, problems in counted:
+            with self.subTest(source=source):
+                self.assertEqual(len(problems), want, problems)
+
+    @staticmethod
+    def stand_ins() -> tuple[tuple[str, int], ...]:
+        """Sources for source_spelling_problems, each with the number of problems it must find."""
         call = "\n\ndef f(conn, i):\n    "
-        for source, want in (
+        generic = "\n\ndef f[T, **P](conn, i: T) -> T:\n    "
+        bounded = "\n\ndef outside_read[Endpoint: Callable[..., Any]](conn, i: Endpoint) -> Endpoint:\n    "
+        box = "\n\nclass Box[T]:\n    def lock(self, conn, i: T) -> None:\n        "
+        alias = "\n\ntype Lock[**P] = Callable[P, None]\ntype Id = str\n\n\ndef f(conn, i: Id):\n    "
+        return (
             # the one spelling, which LOCK_CALL reads
             ("from maity_hub import principal_locks" + call + "principal_locks.lock_human(conn, i)\n", 0),
             ("from maity_hub import clock, principal_locks" + call + "principal_locks.lock_row(conn, t.org, i)\n", 0),
@@ -498,9 +796,52 @@ class MariadbOnPullRequests(unittest.TestCase):
             ("import maity_hub" + call + 'getattr(maity_hub, "principal_locks").lock_human(conn, i)\n', 1),
             # the tree reads a call that the pattern does not
             ("from maity_hub import principal_locks" + call + "principal_locks.lock_human  (conn, i)\n", 1),
-        ):
-            with self.subTest(source=source):
-                self.assertEqual(len(source_spelling_problems(source)), want, source_spelling_problems(source))
+            ("from maity_hub import principal_locks" + call + "principal_locks . lock_human(conn, i)\n", 1),
+            ("from maity_hub import principal_locks" + call + "principal_locks.\\\n        lock_human(conn, i)\n", 1),
+            ("from maity_hub import principal_locks" + call + "principal_locks.lock_human(  # the human\n        conn, i)\n", 0),
+            # Python 3.12's type parameters and `type` statement, which 3.11's parser refuses: the one spelling
+            ("from maity_hub import principal_locks" + generic + "principal_locks.lock_human(conn, i)\n    return i\n", 0),
+            ("from maity_hub import principal_locks" + bounded + "principal_locks.lock_principal(conn, i)\n    return i\n", 0),
+            ("from maity_hub import principal_locks" + box + "principal_locks.lock_row(conn, t.org, i)\n", 0),
+            ("from maity_hub import principal_locks" + alias + "principal_locks.lock_human(conn, i)\n", 0),
+            ("from maity_hub.notifications import records" + generic + "records.lock_human(conn, i)\n    return i\n", 0),
+            # the same syntax with each refused form
+            ("from maity_hub.principal_locks import lock_human" + generic + "lock_human(conn, i)\n    return i\n", 1),
+            ("from maity_hub.principal_locks import lock_row" + box + "lock_row(conn, t.org, i)\n", 1),
+            ("from .principal_locks import lock_human" + alias + "lock_human(conn, i)\n", 1),
+            ("from maity_hub import principal_locks as pl" + generic + "pl.lock_human(conn, i)\n    return i\n", 1),
+            ("import maity_hub.principal_locks as pl" + bounded + "pl.lock_principal(conn, i)\n    return i\n", 1),
+            ("from maity_hub import principal_locks as pl" + box + "pl.lock_row(conn, t.org, i)\n", 1),
+            ("from . import principal_locks as pl" + alias + "pl.lock_human(conn, i)\n", 1),
+            ("from maity_hub import principal_locks" + generic + "lock = principal_locks.lock_human\n    lock(conn, i)\n    return i\n", 1),
+            ("from maity_hub import principal_locks" + box + "self.locks = principal_locks\n", 1),
+            ("import importlib" + alias + 'importlib.import_module("maity_hub.principal_locks").lock_human(conn, i)\n', 1),
+            ("from maity_hub import principal_locks" + generic + "principal_locks.lock_human  (conn, i)\n    return i\n", 1),
+            # imports in every shape the statement has
+            ("from maity_hub import (\n    clock,\n    principal_locks,\n)" + call + "principal_locks.lock_human(conn, i)\n", 0),
+            ("from maity_hub import (\n    clock,\n    principal_locks as pl,\n)" + call + "pl.lock_human(conn, i)\n", 1),
+            ("from maity_hub.principal_locks import (\n    lock_human,\n    lock_row,\n)" + call + "lock_human(conn, i)\n", 1),
+            ("import os, maity_hub.principal_locks as pl" + call + "pl.lock_human(conn, i)\n", 1),
+            ("import os; from maity_hub.principal_locks import lock_human" + call + "lock_human(conn, i)\n", 1),
+            ("try:\n    from maity_hub.principal_locks import lock_human\nexcept ImportError: lock_human = None\n", 1),
+            ("from maity_hub import principal_locks as principal_locks" + call + "principal_locks.lock_human(conn, i)\n", 0),
+            ("from ..principal_locks import lock_human" + call + "lock_human(conn, i)\n", 1),
+            ("from ... import principal_locks as pl" + call + "pl.lock_human(conn, i)\n", 1),
+            # the name bound in a way the tree did not show as a name: refused too
+            ("def f(conn, i, principal_locks):\n    principal_locks.lock_human(conn, i)\n", 1),
+            ("from maity_hub import principal_locks" + call + "g(principal_locks=1)\n", 1),
+            # the module named by a string, however the string is written; bytes are no name
+            ("import importlib" + call + 'importlib.import_module("maity_hub." "principal_locks").lock_human(conn, i)\n', 1),
+            ("import importlib" + call + 'importlib.import_module("maity_hub.principal_"\n        "locks").lock_human(conn, i)\n', 1),
+            ("import maity_hub" + call + 'getattr(maity_hub, "principal\\x5flocks").lock_human(conn, i)\n', 1),
+            ("import maity_hub" + call + "getattr(maity_hub, r'''principal_locks''').lock_human(conn, i)\n", 1),
+            ("import importlib" + call + 'importlib.import_module(f"{__package__}.principal_locks").lock_human(conn, i)\n', 1),
+            ("import importlib" + call + 'importlib.import_module("maity_hub." f"principal_locks").lock_human(conn, i)\n', 1),
+            ("from maity_hub import principal_locks" + call + 'return f"{principal_locks.lock_human(conn, i)}"\n', 1),
+            ("from maity_hub import principal_locks" + call + 'principal_locks.lock_human(conn, i)\n    return f"{i} is locked"\n', 0),
+            ("from maity_hub import principal_locks" + call + 'principal_locks.lock_human(conn, i)\n    return b"principal_locks"\n', 0),
+            ("from maity_hub import principal_locks" + call + 'principal_locks.lock_human(conn, i)\n    return "principal_locks.py"\n', 0),
+        )
 
     def test_a_tree_with_a_direct_or_an_aliased_import_is_red(self) -> None:
         # the two ways past LOCK_CALL, each in a tree of its own: lock_files does not find the module, the guard does

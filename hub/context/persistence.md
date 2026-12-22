@@ -2202,9 +2202,12 @@ Hub source reaches a helper only as `principal_locks.<helper>(`, with the module
 name. The path rule is a search of the source text, so a module that wrote
 `from maity_hub.principal_locks import lock_human` or `from maity_hub import principal_locks as pl`
 would take the lock and stay out of the list with the rule still green. The same tools test
-(`spelling_problems`) reads each module's syntax tree and refuses such an import, the module bound
+(`spelling_problems`) reads each module's tokens and refuses such an import, the module bound
 or passed under another name, a helper taken without a call, and the module named by a string
-constant. It does not see a name put together at run time, and a module's own wrapper stays
+constant. It reads tokens and not the syntax tree because the tool tests run on Python 3.11, whose
+parser refuses the hub's 3.12 syntax (`def f[T](…)`); a file the tokenizer cannot read, or would
+read differently on 3.11 (an f-string that reuses its own quotes inside its braces), is refused,
+not skipped. It does not see a name put together at run time, and a module's own wrapper stays
 allowed, its callers not counted, as above.
 
 **Reason:** a lock moderation depends on lived in the picture module, and the copies ended three
