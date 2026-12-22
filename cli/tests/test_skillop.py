@@ -260,6 +260,15 @@ def _codex_home(tmp_path: Path) -> tuple[Path, Path]:
     return under, place / "codex-home"
 
 
+def _named(ctx: Any, root: Path, state_dir: Path) -> Any:
+    """`ctx` for a placement that names SOURCE at COMMIT: the runner's copy at the plugin root
+    `root`, its record in `state_dir`, as the supervisor's context has them."""
+    placement = {**ctx.placement, "keep_the_why": {"source": SOURCE, "commit": COMMIT}}
+    return dataclasses.replace(
+        ctx, placement=placement, skill=root, skill_source=root.parent, skill_state=state_dir
+    )
+
+
 def test_codex_gets_the_skill_in_its_own_skills_directory_beside_its_system_skills(
     tmp_path: Path,
 ) -> None:
@@ -314,7 +323,7 @@ def test_a_codex_launch_writes_the_skill_and_a_launch_without_one_writes_none(
     assert ctx.scratch is not None
     scratch.make(ctx.scratch)
     place = ctx.scratch
-    ctx = dataclasses.replace(ctx, skill=root, skill_source=root.parent)
+    ctx = _named(ctx, root, tmp_path / "state")
     adapters.launch(ctx)
     assert (place / "codex-home" / "skills" / "keep-the-why" / "SKILL.md").is_file()
     plain = _codex_scratch_context(tmp_path / "without")
@@ -351,7 +360,7 @@ def test_a_reused_codex_home_loses_the_earlier_skill_when_a_launch_hands_out_non
     assert plain.scratch is not None
     scratch.make(plain.scratch)
     skill = plain.scratch / "codex-home" / "skills" / "keep-the-why"
-    with_skill = dataclasses.replace(plain, skill=root, skill_source=root.parent)
+    with_skill = _named(plain, root, tmp_path / "state")
     adapters.launch(with_skill)
     assert (skill / "SKILL.md").is_file()
     adapters.launch(plain)  # no skill named this time
@@ -363,6 +372,101 @@ def test_a_reused_codex_home_loses_the_earlier_skill_when_a_launch_hands_out_non
     broken = dataclasses.replace(plain, skill=missing / "plugin", skill_source=missing)
     adapters.launch(broken)  # named, but no copy to write it from
     assert not skill.exists()
+
+
+def _codex_placement(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Any, Path]:
+    """A Codex placement with its scratch made, naming the runner's recorded copy; the context
+    and that copy."""
+    from maity_runner import scratch
+    from test_adapters import _codex_scratch_context
+
+    root = runner_copy(tmp_path / "runner", tmp_path / "state")
+    monkeypatch.delenv("CODEX_HOME", raising=False)
+    plain = _codex_scratch_context(tmp_path)
+    (tmp_path / "ws").mkdir()
+    assert plain.scratch is not None
+    scratch.make(plain.scratch)
+    return _named(plain, root, tmp_path / "state"), root.parent
+
+
+def test_a_codex_launch_sends_the_recorded_copy_as_it_is(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # tsk-mx72jcd53vat: the document a Codex launch sends for a recorded copy stays what it was.
+    from maity_runner import adapters
+
+    ctx, copy = _codex_placement(tmp_path, monkeypatch)
+    sent: list[str] = []
+    real = AsUser.skill_codex
+
+    def codex(self: AsUser, under: Path, home: Path, document: str) -> dict[str, Any]:
+        sent.append(document)
+        return real(self, under, home, document)
+
+    monkeypatch.setattr(AsUser, "skill_codex", codex)
+    adapters.launch(ctx)
+    assert sent == [_expected_document(copy)]
+    assert (ctx.scratch / "codex-home" / "skills" / "keep-the-why" / "SKILL.md").is_file()
+
+
+@pytest.mark.parametrize(
+    "change, why", [("rewritten", "not the one the runner fetched"), ("unrecorded", "no record")]
+)
+def test_a_codex_launch_sends_no_copy_that_is_not_the_one_the_runner_recorded(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, change: str, why: str
+) -> None:
+    # tsk-mx72jcd53vat: a Codex launch hands out the runner's copy as a start does (ensure,
+    # deliver), by the runner's record of it; without that the launch goes on as one whose
+    # skill could not be written, and the copy the launch before left is removed.
+    from maity_runner import adapters
+
+    ctx, copy = _codex_placement(tmp_path, monkeypatch)
+    skill = ctx.scratch / "codex-home" / "skills" / "keep-the-why"
+    adapters.launch(ctx)
+    assert (skill / "SKILL.md").is_file()
+    if change == "rewritten":
+        _rewritten(copy)
+    else:
+        (tmp_path / "state" / skills.ANCHORS).unlink()
+    sent: list[str] = []
+    monkeypatch.setattr(
+        AsUser, "skill_codex", lambda self, under, home, document: sent.append(document)
+    )
+    adapters.launch(ctx)
+    assert sent == []
+    assert not skill.exists()
+    with pytest.raises(skills.Unavailable, match=why):
+        skills.recorded_payload(copy, tmp_path / "state", SOURCE, COMMIT)
+
+
+def test_a_codex_launch_sends_no_copy_that_changed_after_it_was_checked(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # tsk-mx72jcd53vat: the document a Codex launch sends is itself held against the runner's
+    # record, as `deliver` holds the copy the agents' side put against it.
+    from maity_runner import adapters
+
+    ctx, copy = _codex_placement(tmp_path, monkeypatch)
+    skill = ctx.scratch / "codex-home" / "skills" / "keep-the-why"
+    adapters.launch(ctx)
+    assert (skill / "SKILL.md").is_file()
+    real = skills._kept
+
+    def kept(*args: Any) -> Path:
+        found = real(*args)
+        _rewritten(copy)  # after the check, before the document is read
+        return found
+
+    monkeypatch.setattr(skills, "_kept", kept)
+    sent: list[str] = []
+    monkeypatch.setattr(
+        AsUser, "skill_codex", lambda self, under, home, document: sent.append(document)
+    )
+    adapters.launch(ctx)
+    assert sent == []
+    assert not skill.exists()
+    with pytest.raises(skills.Unavailable, match="not the one the runner fetched"):
+        skills.recorded_payload(copy, tmp_path / "state", SOURCE, COMMIT)
 
 
 @pytest.mark.parametrize("leaf", ["..", "other", "."])
@@ -572,7 +676,13 @@ def _linked(tmp_path: Path) -> Path:
     elsewhere = tmp_path / "elsewhere"
     (tmp_path / "runner" / skills.NAME).rename(elsewhere)
     (tmp_path / "runner" / skills.NAME).symlink_to(elsewhere)
-    copy = elsewhere / KEY
+    _rewritten(elsewhere / KEY)
+    return root.parent
+
+
+def _rewritten(copy: Path) -> None:
+    """The copy at `copy` with a sentinel SKILL.md and a manifest that names it: whole and
+    consistent where it lies, and not the one the runner recorded."""
     skill_md = copy / "plugin" / "skills" / "keep-the-why" / "SKILL.md"
     os.chmod(skill_md, 0o644)
     skill_md.write_text(SENTINEL)
@@ -580,7 +690,6 @@ def _linked(tmp_path: Path) -> Path:
     manifest["files"]["plugin/skills/keep-the-why/SKILL.md"] = skills._sha256(skill_md)
     (copy / skills.MANIFEST).write_text(json.dumps(manifest))
     skills.verify(copy, SOURCE, COMMIT)  # whole where it lies
-    return root.parent
 
 
 def test_a_link_where_the_copies_are_kept_is_never_read_by_verify_check_or_gc(

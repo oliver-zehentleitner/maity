@@ -2553,8 +2553,8 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     expect(byId("members-mine").checked && shownAgents() === mineIds, "members: a browser that keeps nothing still filters");
     win.localStorage = mineLs;
   }
-  // A removed agent of one's own stays counted on Team (tsk-kgph82yystd8, no behaviour change): its row keeps
-  // Manage and Only my agents keeps it, as before M.trust.managesOwn.
+  // A removed agent of one's own is a look back on Team (tsk-7q3epb5b70ww; kept until then by tsk-kgph82yystd8): an
+  // admin's row keeps Manage by members:admin, but Only my agents leaves it out, as Agents lists active agents only.
   {
     const rmStore = {};
     const rmLs = win.localStorage;
@@ -2570,8 +2570,112 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     const rmManage = () => rmRow() && rmRow().querySelectorAll("button").some((x) => /^Manage /.test(x.getAttribute("aria-label") || ""));
     const rmBefore = !!rmRow() && rmManage();
     byId("members-mine").checked = true; byId("members-mine").dispatch("change"); await tick();
-    expect(rmBefore && rmRow() && rmManage() && !byId("members-human"),
-      "members: a removed agent of one's own keeps its row and Manage, and Only my agents keeps it");
+    const rmShown = main.querySelectorAll(".members-agents tr.member").map((tr) => tr.attrs["data-member"]).join();
+    expect(rmBefore && !rmRow() && rmShown === "agt-s1" && !byId("members-human"),
+      "members: an admin keeps Manage on a removed agent of their own, and Only my agents leaves it out " + JSON.stringify([rmBefore, rmShown]));
+    // The admin's row reads each open row's profile by itself (GET /agents/{id}, the owner's, a deleted one included),
+    // one request per row; a profile gone (here the removed agent's, which the fixture hub does not hold) is an error
+    // box, not an empty editor whose deletion would be sent without cascade (tsk-7q3epb5b70ww).
+    delete rmStore["maity.members.mine.hum-maintainer"];
+    const rmReads = [];
+    const rmAllRead = win.Maity.api.getAll, rmGetRead = win.Maity.api.get;
+    win.Maity.api.getAll = (p, ...a) => { if (/^\/agents(\/|$)/.test(p)) rmReads.push("getAll " + p); return rmAllRead(p, ...a); };
+    win.Maity.api.get = (p, ...a) => { if (/^\/agents(\/|$)/.test(p)) rmReads.push("get " + p); return rmGetRead(p, ...a); };
+    await go("#/maintainer/sample/inbox"); await go("#/maintainer/sample/team"); for (let k = 0; k < 4; k++) await tick();
+    rmReads.length = 0; // the inbox reads GET /agents of its own (js/inbox.js)
+    await agOpen("agt-gone"); await agOpen("agt-s1"); for (let k = 0; k < 6; k++) await tick();
+    const rmPic = (id) => { const tr = main.querySelectorAll("tr.member-manage").find((r) => r.id === "member-manage-" + id); return tr ? tr.querySelector(".member-picture") : null; };
+    expect(JSON.stringify(rmReads) === JSON.stringify(["get /agents/agt-gone", "get /agents/agt-s1"]),
+      "members: the admin's rows read each profile by itself, one GET /agents/{id} per open row " + JSON.stringify(rmReads));
+    const rmGonePic = rmPic("agt-gone");
+    expect(rmGonePic && rmGonePic.querySelector(".member-picture-title") && rmGonePic.querySelector(".error") && !byId("avatar-file-agt-gone")
+      && !rmGonePic.querySelector(".profile-delete-box"),
+      "members: a profile gone shows the admin's row an error box, no picture editor and no deletion");
+    const rmS1Pic = rmPic("agt-s1");
+    expect(rmS1Pic && byId("avatar-file-agt-s1") && !rmS1Pic.querySelector(".error") && rmS1Pic.querySelector(".profile-delete-box")
+      && text(rmS1Pic).includes("It is a member of maintainer/sample"),
+      "members: a profile read by itself fills the picture editor and the deletion as before");
+    // A deleted profile (§6.3: GET /agents/{id} answers it with deleted_at) is said as deleted, with nothing to change.
+    win.Maity.api.get = (p, ...a) => (p === "/agents/agt-gone"
+      ? Promise.resolve({ id: "agt-gone", handle: "gone-bot", name: "maintainer/gone-bot", display_name: "Gone Bot", owner_id: "hum-maintainer",
+        avatar_url: null, avatar_source: null, avatar_motif: null, memberships: [], deleted_at: "2026-11-21T10:00:00Z" })
+      : rmGetRead(p, ...a));
+    await go("#/maintainer/sample/inbox"); await go("#/maintainer/sample/team"); for (let k = 0; k < 4; k++) await tick();
+    await agOpen("agt-gone"); for (let k = 0; k < 6; k++) await tick();
+    const rmDeletedPic = rmPic("agt-gone");
+    const rmDeletedNote = rmDeletedPic && rmDeletedPic.querySelector(".member-picture-deleted");
+    expect(rmDeletedNote && text(rmDeletedNote) === "The profile @gone-bot is deleted."
+      && !rmDeletedPic.querySelector(".error") && !byId("avatar-file-agt-gone") && !rmDeletedPic.querySelector(".profile-delete-box"),
+      "members: a deleted profile is said as deleted in the admin's row, without the picture editor or the deletion");
+    // The fixture hub answers as the hub does: one's own profile, anyone else's or an unknown one not_found.
+    let rmUnknown = null;
+    try { await rmGetRead("/agents/agt-nobody"); } catch (err) { rmUnknown = err; }
+    const rmS1 = await rmGetRead("/agents/agt-s1");
+    expect(rmS1 && rmS1.id === "agt-s1" && rmS1.deleted_at === null && rmUnknown && rmUnknown.status === 404 && rmUnknown.code === "not_found",
+      "members: the fixture hub's GET /agents/{id} answers one's own profile and not_found for another");
+    win.Maity.api.getAll = rmAllRead; win.Maity.api.get = rmGetRead;
+    // Without members:admin, and with the removed agent as one's only agent here: no Manage on its row, Only my agents
+    // leaves it out (and says one owns none here), and the members' hint offers adding an agent rather than naming
+    // one's own on Agents (tsk-7q3epb5b70ww).
+    const rmOnly = (r) => Object.assign({}, r, { items: r.items.filter((x) => x.id !== "agt-s1").concat([rmGone]), next_cursor: null });
+    const rmMember = (x) => Object.assign({}, x, { projects: x.projects.map((y) => (y.slug === "sample" ? Object.assign({}, y, { trust: "member", role: "coder" }) : y)) });
+    win.Maity.api.getAll = (p, ...a) => (p === "/projects/maintainer/sample/members" ? rmAll(p, ...a).then(rmOnly) : rmAll(p, ...a));
+    win.Maity.api.get = (p, ...a) => (p === "/me" ? rmGet(p, ...a).then(rmMember)
+      : p === "/projects/maintainer/sample/members" ? rmGet(p, ...a).then(rmOnly) : rmGet(p, ...a));
+    await go("#/maintainer/sample/inbox"); await go("#/maintainer/sample/team"); for (let k = 0; k < 4; k++) await tick();
+    const rmMemberRow = !!rmRow();
+    const rmMemberManage = rmManage();
+    const rmOwnLink = text(main).includes(win.Maity.t("members.agents_link.own"));
+    const rmAddLink = text(main).includes(win.Maity.t("members.agents_link.add"));
+    byId("members-mine").checked = true; byId("members-mine").dispatch("change"); await tick();
+    const rmMine = main.querySelectorAll(".members-agents tr.member").map((tr) => tr.attrs["data-member"]).join();
+    expect(rmMemberRow && !rmMemberManage && !rmOwnLink && rmAddLink && rmMine === "" && text(main).includes(win.Maity.t("members.filter.mine_none")),
+      "members: without members:admin a removed agent of one's own is listed without Manage, is no part of Only my agents and does not "
+      + "switch on the link to one's own agents " + JSON.stringify([rmMemberRow, rmMemberManage, rmOwnLink, rmAddLink, rmMine]));
+    delete rmStore["maity.members.mine.hum-maintainer"];
+    // Its member page: no Actions menu, as Agents lists active agents only and its owner has no members:admin; the
+    // Briefing tab and the credentials stay for its owner, a look back.
+    await go("#/maintainer/sample/inbox"); await go("#/maintainer/sample/team/agt-gone"); for (let k = 0; k < 6; k++) await tick();
+    const rmItems = main.querySelectorAll(".member-head .member-actions-menu a").map((x) => [text(x), x.getAttribute("href")]);
+    const rmTabs = main.querySelectorAll("nav.member-tabs a").map((a) => text(a)).join();
+    expect(main.querySelector(".member-head") && !main.querySelector(".member-head .member-actions-menu") && !rmItems.length
+      && rmTabs === "Activity,Cards,Briefing,Sessions & credentials",
+      "member page: a removed agent of one's own offers no Manage on Agents, but its Briefing tab and Sessions & credentials " + JSON.stringify([rmItems, rmTabs]));
+    await go("#/maintainer/sample/team/agt-gone/sessions"); for (let k = 0; k < 6; k++) await tick();
+    expect(main.querySelector(".member-section .member-credentials"), "member page: a removed agent of one's own still shows its owner its credentials");
+    // Removed while the page is open, its Manage panel open (round 1 of #2814's review): the refresh notices the removal
+    // although the member's id stays listed, and a non-admin owner's open panel closes with its Manage button, Only my
+    // agents leaves it out and the hint stops naming one's own agents. An admin's open panel stays.
+    let rmNowRemoved = false;
+    const rmLater = (r) => Object.assign({}, r, { items: r.items.map((x) => (x.id === "agt-s1" && rmNowRemoved ? Object.assign({}, x, { removed_at: "2026-11-22T10:00:00Z" }) : x))
+      .concat([rmGone]), next_cursor: null });
+    const rmManageOf = (id) => { const tr = main.querySelectorAll(".members-agents tr.member").find((x) => x.attrs["data-member"] === id); return !!tr && tr.querySelectorAll("button").some((b) => /^(Manage|Done managing) /.test(b.getAttribute("aria-label") || "")); };
+    const rmPanel = (id) => main.querySelectorAll("tr.member-manage").some((r) => r.id === "member-manage-" + id);
+    const rmLaterRefresh = async () => { rmNowRemoved = true; await fireIntervals(); for (let k = 0; k < 4; k++) await tick(); };
+    win.Maity.api.getAll = (p, ...a) => (p === "/projects/maintainer/sample/members" ? rmAll(p, ...a).then(rmLater) : rmAll(p, ...a));
+    win.Maity.api.get = (p, ...a) => (p === "/me" ? rmGet(p, ...a).then(rmMember)
+      : p === "/projects/maintainer/sample/members" ? rmGet(p, ...a).then(rmLater) : rmGet(p, ...a));
+    delete rmStore["maity.members.mine.hum-maintainer"];
+    await go("#/maintainer/sample/inbox"); await go("#/maintainer/sample/team"); for (let k = 0; k < 4; k++) await tick();
+    await agOpen("agt-s1");
+    const rmOpenBefore = rmPanel("agt-s1") && text(main).includes(win.Maity.t("members.agents_link.own"));
+    await rmLaterRefresh();
+    const rmAfter = [main.querySelectorAll(".members-agents tr.member").some((tr) => tr.attrs["data-member"] === "agt-s1"), rmPanel("agt-s1"), rmManageOf("agt-s1"), text(main).includes(win.Maity.t("members.agents_link.own")), text(main).includes(win.Maity.t("members.agents_link.add"))];
+    byId("members-mine").checked = true; byId("members-mine").dispatch("change"); await tick();
+    const rmMineAfter = main.querySelectorAll(".members-agents tr.member").map((tr) => tr.attrs["data-member"]).join();
+    expect(rmOpenBefore && JSON.stringify(rmAfter) === JSON.stringify([true, false, false, false, true]) && rmMineAfter === "",
+      "members: an own agent removed while its panel is open loses the panel, Manage, its place under Only my agents and the link to one's own agents "
+      + JSON.stringify([rmOpenBefore, rmAfter, rmMineAfter]));
+    delete rmStore["maity.members.mine.hum-maintainer"];
+    // The admin: the same removal leaves the open panel and its Done, by members:admin.
+    rmNowRemoved = false;
+    win.Maity.api.get = (p, ...a) => (p === "/projects/maintainer/sample/members" ? rmGet(p, ...a).then(rmLater) : rmGet(p, ...a));
+    await go("#/maintainer/sample/inbox"); await go("#/maintainer/sample/team"); for (let k = 0; k < 4; k++) await tick();
+    await agOpen("agt-s1");
+    const rmAdminBefore = rmPanel("agt-s1");
+    await rmLaterRefresh();
+    expect(rmAdminBefore && rmPanel("agt-s1") && rmManageOf("agt-s1"),
+      "members: an admin's open panel of an own agent removed meanwhile stays, with its Done " + JSON.stringify([rmAdminBefore, rmPanel("agt-s1"), rmManageOf("agt-s1")]));
     win.Maity.api.getAll = rmAll; win.Maity.api.get = rmGet;
     win.localStorage = rmLs;
     await go("#/maintainer/sample/inbox");
@@ -2621,25 +2725,39 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       "manage: an admin's Manage row of an agent, its parts in order, the role picker focused " + JSON.stringify([mbAdminFocus, mbAdminC]));
     expect(mbAdminA === "member-edit,briefing,owner-preferences,member-picture,member-team,member-credentials,member-bridges,member-pause,member-isolate,member-remove",
       "manage: an admin's Manage row of an agent with the preferences switch, after the briefing; no rest without an instance " + JSON.stringify(mbAdminA));
-    // The same agent's card on a project's Agents, for the owner: boss, rulebook, credentials, rest, bridges, pause and
-    // removal; no edit form, briefing, picture (the card's own) or isolation.
+    // The same agent's card on a project's Agents, for the owner: boss, rulebook, credentials, bridges, pause, rest and
+    // removal, the bridges, pause and rest in the Members row's order (tsk-3y3p7k819gs9); no edit form, briefing,
+    // picture (the card's own) or isolation.
     await go("#/maintainer/maity/inbox"); await go("#/maintainer/maity/agents/agt-c"); for (let k = 0; k < 8; k++) await tick();
     const mbAgentsAdmin = mbOf(mbHere("agt-c"), true);
-    expect(mbAgentsAdmin === "owner-reports,member-team,member-credentials,member-dormant-part,member-bridges,member-pause,member-remove",
+    expect(mbAgentsAdmin === "owner-reports,member-team,member-credentials,member-bridges,member-pause,member-dormant-part,member-remove",
       "manage: an admin's Agents card of their agent, its parts in order " + JSON.stringify(mbAgentsAdmin));
-    // A member without members:admin: on Members the boss first and focused, the role, the rulebook, the rest and
-    // the bridges; on Agents the same with the credentials after the rulebook; neither pause nor removal.
+    // Agent A's card, where the hub sends the preferences switch: the switch after the boss, as on Members
+    // (tsk-3y3p7k819gs9), no longer before it; no rest without an instance.
+    await go("#/maintainer/maity/inbox"); await go("#/maintainer/maity/agents/agt-a"); for (let k = 0; k < 8; k++) await tick();
+    const mbAgentsAdminA = mbOf(mbHere("agt-a"), true);
+    expect(mbAgentsAdminA === "owner-reports,owner-preferences,member-team,member-credentials,member-bridges,member-pause,member-remove",
+      "manage: an admin's Agents card of their agent with the preferences switch, after the boss " + JSON.stringify(mbAgentsAdminA));
+    // A member without members:admin: on Members the boss first and focused, the role, the rulebook, the credentials
+    // (its owner's, as on its card; tsk-3y3p7k819gs9), the bridges and the rest; on Agents the same; neither pause
+    // nor removal.
     const mbGet = win.Maity.api.get;
     win.Maity.api.get = (p) => (p === "/me" ? mbGet(p).then((m) => { m.projects.find((x) => x.slug === "maity").trust = "member"; return m; }) : mbGet(p));
     await go("#/maintainer/maity/inbox"); await go("#/maintainer/maity/team"); for (let k = 0; k < 6; k++) await tick();
     await agOpen("agt-c");
     const mbMemberFocus = document.activeElement === byId("owner-reports-agt-c");
     const mbMember = mbOf(mbRow("agt-c"));
-    expect(mbMemberFocus && mbMember === "owner-reports,owner-role,member-team,member-dormant-part,member-bridges",
+    expect(mbMemberFocus && mbMember === "owner-reports,owner-role,member-team,member-credentials,member-bridges,member-dormant-part",
       "manage: a member's Manage row of their agent, its parts in order, the boss focused " + JSON.stringify([mbMemberFocus, mbMember]));
+    // The credentials there are its owner's list, read and drawn as on the card, with Revoke; nobody else's row opens
+    // without members:admin (a human's neither), so no one but the owner reaches them there.
+    const mbMemberCreds = mbRow("agt-c") && mbRow("agt-c").querySelector(".member-credentials .credentials");
+    expect(mbMemberCreds && btn(mbMemberCreds, "Revoke") && !main.querySelector(".member-credentials .error")
+      && !main.querySelectorAll("button").some((b) => (b.getAttribute("aria-label") || "") === "Manage Maintainer"),
+      "manage: a member's Manage row of their agent lists its credentials with Revoke; no Manage on another's row");
     await go("#/maintainer/maity/inbox"); await go("#/maintainer/maity/agents/agt-c"); for (let k = 0; k < 8; k++) await tick();
     const mbAgentsMember = mbOf(mbHere("agt-c"), true);
-    expect(mbAgentsMember === "owner-reports,owner-role,member-team,member-credentials,member-dormant-part,member-bridges",
+    expect(mbAgentsMember === "owner-reports,owner-role,member-team,member-credentials,member-bridges,member-dormant-part",
       "manage: a member's Agents card of their agent, its parts in order " + JSON.stringify(mbAgentsMember));
     win.Maity.api.get = mbGet;
     mbProto.focus = mbFocus; document.activeElement = undefined;
@@ -4069,13 +4187,13 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   win.Maity.api.post = srPost;
   // A placements section that fails to come says why under the tabs, not a blank tab (tsk-3jt5w07yskb6).
   {
-    const psSection = win.Maity.placements.section;
-    win.Maity.placements.section = () => Promise.reject(new Error("placements down"));
+    const psSection = win.Maity.placements.list;
+    win.Maity.placements.list = () => Promise.reject(new Error("placements down"));
     await go("#/maintainer/maity/inbox"); await go("#/maintainer/maity/placements"); for (let k = 0; k < 6; k++) await tick();
     const psSlot = main.querySelector(".placements-slot");
     expect(psSlot && psSlot.querySelector(".error") && text(psSlot).includes("placements down"),
       "placements: a section that fails to come says why where it would stand");
-    win.Maity.placements.section = psSection;
+    win.Maity.placements.list = psSection;
   }
   await go("#/maintainer/maity/inbox");
   // Settings → Runners (docs/api.md §15.4, §16.11): the runners allowed in a project, a tab of
@@ -4464,66 +4582,90 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       ? Promise.resolve({ items: [ol("plc-0001", "wqe2"), ol("plc-0091", "k7mq"), ol("plc-0092", null)], next_cursor: null })
       : olGetAll(p, ...rest));
     await go("#/all"); await go("#/runners"); for (let k = 0; k < 6; k++) await tick();
-    const olLines = (card("home-laptop").querySelector("section.runner-placements") || { querySelectorAll: () => [] }).querySelectorAll("li").map((li) => text(li));
+    const olLines = (card("home-laptop").querySelector("section.runner-placements") || { querySelectorAll: () => [] }).querySelectorAll("li.placement").map((li) => text(li));
     win.Maity.api.getAll = olGetAll;
     await go("#/all"); await go("#/runners"); await tick();
     expect(olLines.length === 3 && olLines[0].startsWith("agent-b#wqe2 in maintainer/maity") && olLines[1].startsWith("agent-b#k7mq in maintainer/maity")
       && olLines[2].startsWith("agent-b in maintainer/maity · no instance yet"),
       "runners: the owner's list names each instance as handle#id, two of one agent apart, none yet before the first pickup " + JSON.stringify(olLines));
   }
-  // Stop and Remove on the owner's line (M.placements.controls, tsk-tty3c3yrs62v), as before the
-  // shared part: this page's words, small buttons, no Start or Restart; Stop is one PATCH of desired
-  // on the placement's project route, Remove asks first and is one DELETE, declined it sends nothing.
-  // A refusal is the hub's message alone and reads nothing again; a cancelled call says nothing.
+  // The runner's card holds the one list of running agents (M.placements.list with the runner as
+  // its filter, tsk-aftskyej45ma): the short row's Stop and Remove in Managed agents' words and
+  // buttons, labelled with agent and project, no Start or Restart (the runner owner's rights on a
+  // placement of any project, §15.6); Stop is one PATCH of desired on the placement's project
+  // route, Remove asks the one question naming the project and is one DELETE, declined it sends
+  // nothing. A refusal says the hub's words with its code and reads the list again; a cancelled
+  // call says nothing. One call at a time: a second press while one runs sends nothing.
   // The calls are answered here, so the fixtures' placements stay as the cases below want them.
   {
     const ctAll = win.Maity.api.getAll, ctPatch = win.Maity.api.patch, ctDel = win.Maity.api.del, ctConfirm = win.confirm;
     const ctSent = [], ctAsked = [];
-    let ctAnswer = false, ctReads = 0, ctRefuse = null;
+    let ctAnswer = false, ctReads = 0, ctRefuse = null, ctGate = null;
     const ctLine = { id: "plc-0001", project: "maintainer/maity", agent: { handle: "agent-b" }, instance: "wqe2", desired: "running", state: "running", foreign: false, created_at: "2026-11-20T10:00:00Z" };
     win.Maity.api.getAll = (p, ...rest) => {
       if (p !== "/runners/rnr-0002/placements") return ctAll(p, ...rest);
       ctReads += 1;
       return Promise.resolve({ items: [ctLine], next_cursor: null });
     };
-    win.Maity.api.patch = (p, b) => { ctSent.push(["PATCH", p, b]); return ctRefuse ? Promise.reject(ctRefuse) : Promise.resolve({}); };
+    win.Maity.api.patch = (p, b) => {
+      ctSent.push(["PATCH", p, b]);
+      if (ctGate) return ctGate.then(() => ({}));
+      return ctRefuse ? Promise.reject(ctRefuse) : Promise.resolve({});
+    };
     win.Maity.api.del = (p) => { ctSent.push(["DELETE", p]); return Promise.resolve({}); };
     win.confirm = (q) => { ctAsked.push(q); return ctAnswer; };
     await go("#/all"); await go("#/runners"); for (let k = 0; k < 6; k++) await tick();
-    const ctLi = () => { const s = card("home-laptop").querySelector("section.runner-placements"); return s ? s.querySelector("li") : null; };
-    const ctStop = ctLi() ? btn(ctLi(), "Stop agent") : null, ctRemove = ctLi() ? btn(ctLi(), "Remove agent") : null;
-    expect(ctStop && ctRemove && ctStop.className === "small" && ctRemove.className === "small danger"
+    const ctLi = () => { const s = card("home-laptop").querySelector("section.runner-placements"); return s ? s.querySelector("li.placement") : null; };
+    const ctStop = ctLi() ? btn(ctLi(), "Stop") : null, ctRemove = ctLi() ? btn(ctLi(), "Remove") : null;
+    expect(ctStop && ctRemove && !ctStop.classList.contains("small") && ctRemove.classList.contains("danger")
       && ctStop.getAttribute("aria-label") === "Stop agent-b in maintainer/maity" && ctRemove.getAttribute("aria-label") === "Remove agent-b in maintainer/maity"
-      && ctLi().querySelectorAll("button").length === 2,
-      "runners: the owner's line offers Stop agent and Remove agent, small, labelled with agent and project, nothing else");
+      && ctLi().querySelectorAll("button").length === 2 && ctLi().classList.contains("placement-short")
+      && text(ctLi().querySelector("dl.facts")).includes("Wantedrunning") && ctLi().querySelector(".placement-state")
+      && ctLi().querySelector(".placement-state").classList.contains("pill-ok"),
+      "runners: the card's short row offers Managed agents' Stop and Remove, labelled with agent and project, nothing else; wanted and the reported state as a pill");
     if (ctStop) ctStop.click();
     for (let k = 0; k < 6; k++) await tick();
     expect(JSON.stringify(ctSent) === JSON.stringify([["PATCH", "/projects/maintainer/maity/placements/plc-0001", { desired: "stopped" }]]) && !ctAsked.length,
-      "runners: Stop agent is one PATCH of desired stopped on the placement's project route, unasked " + JSON.stringify(ctSent));
+      "runners: Stop is one PATCH of desired stopped on the placement's project route, unasked " + JSON.stringify(ctSent));
     ctSent.length = 0;
-    if (ctLi() && btn(ctLi(), "Remove agent")) btn(ctLi(), "Remove agent").click();
+    if (ctLi() && btn(ctLi(), "Remove")) btn(ctLi(), "Remove").click();
     for (let k = 0; k < 6; k++) await tick();
-    const ctQuestion = "Remove agent-b in maintainer/maity from your runner? Your runner is asked to stop the agent, and the placement closes once it reports that the agent ended, or at once when it cannot report.";
+    const ctQuestion = "Remove agent-b in maintainer/maity from its runner? The runner is asked to stop the agent there, and the placement closes once the runner reports that it ended, "
+      + "or at once when the runner cannot report. Its owner can place it again on a runner of their own.";
     expect(ctAsked.length === 1 && ctAsked[0] === ctQuestion && !ctSent.length,
-      "runners: Remove agent asks first; cancelled, it sends nothing " + JSON.stringify([ctAsked, ctSent]));
+      "runners: Remove asks first, the question naming the project; cancelled, it sends nothing " + JSON.stringify([ctAsked, ctSent]));
     ctAnswer = true;
-    if (ctLi() && btn(ctLi(), "Remove agent")) btn(ctLi(), "Remove agent").click();
+    if (ctLi() && btn(ctLi(), "Remove")) btn(ctLi(), "Remove").click();
     for (let k = 0; k < 6; k++) await tick();
     expect(ctAsked.length === 2 && ctAsked[1] === ctQuestion && JSON.stringify(ctSent) === JSON.stringify([["DELETE", "/projects/maintainer/maity/placements/plc-0001"]]),
-      "runners: Remove agent, confirmed, is one DELETE of the placement " + JSON.stringify(ctSent));
-    // Refused: the hub's message after this page's words, without its code; the list is not read again.
+      "runners: Remove, confirmed, is one DELETE of the placement " + JSON.stringify(ctSent));
+    // Refused: Managed agents' words, the hub's message with its code; the list is read again.
     ctRefuse = new win.Maity.api.ApiError("the project is closed", 409, "/projects/maintainer/maity/placements/plc-0001", "project_closed");
     const ctBefore = ctReads;
-    if (ctLi() && btn(ctLi(), "Stop agent")) btn(ctLi(), "Stop agent").click();
+    if (ctLi() && btn(ctLi(), "Stop")) btn(ctLi(), "Stop").click();
     for (let k = 0; k < 6; k++) await tick();
-    expect(text(main).includes("Stopping failed: the project is closed") && !text(main).includes("project_closed") && ctReads === ctBefore,
-      "runners: a refused Stop says the hub's message alone and reads nothing again " + JSON.stringify([ctReads, ctBefore]));
-    // A call cancelled (a second factor not given, say) is no failure: nothing is said, nothing read again.
+    expect(text(main).includes("Not stopped: the project is closed (project_closed)") && ctReads > ctBefore,
+      "runners: a refused Stop says the hub's message with its code and reads the list again " + JSON.stringify([ctReads, ctBefore]));
+    // A call cancelled (a second factor not given, say) is no failure: nothing is said.
     ctRefuse = new win.Maity.api.ApiError("cancelled", 0, "/projects/maintainer/maity/placements/plc-0001", "cancelled");
-    if (ctLi() && btn(ctLi(), "Stop agent")) btn(ctLi(), "Stop agent").click();
+    if (ctLi() && btn(ctLi(), "Stop")) btn(ctLi(), "Stop").click();
     for (let k = 0; k < 6; k++) await tick();
-    expect(!text(main).includes("Stopping failed") && !text(main).includes("Stopping the agent") && ctReads === ctBefore,
-      "runners: a cancelled Stop says nothing and reads nothing again");
+    expect(!text(main).includes("Not stopped") && !text(main).includes("Stopping…"),
+      "runners: a cancelled Stop says nothing");
+    // The double-click guard: while a Stop is held unanswered, the row's buttons are disabled and a
+    // second press sends nothing; answered, the row is drawn again and free.
+    ctRefuse = null; ctSent.length = 0;
+    let ctOpen = null;
+    ctGate = new Promise((r) => { ctOpen = r; });
+    const ctFirst = ctLi() ? btn(ctLi(), "Stop") : null;
+    if (ctFirst) { ctFirst.click(); ctFirst.click(); }
+    for (let k = 0; k < 4; k++) await tick();
+    const ctHeld = !!ctLi() && ctLi().querySelectorAll("button").every((b) => b.disabled);
+    const ctSentWhile = ctSent.length;
+    ctOpen(); ctGate = null;
+    for (let k = 0; k < 6; k++) await tick();
+    expect(ctFirst && ctHeld && ctSentWhile === 1 && ctSent.length === 1 && ctLi() && ctLi().querySelectorAll("button").every((b) => !b.disabled),
+      "runners: a double-click on Stop sends one PATCH, the row held until it is answered " + JSON.stringify([ctHeld, ctSentWhile, ctSent.length]));
     win.Maity.api.getAll = ctAll; win.Maity.api.patch = ctPatch; win.Maity.api.del = ctDel; win.confirm = ctConfirm;
     await go("#/all"); await go("#/runners"); await tick();
   }
@@ -4531,7 +4673,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   // call at a time, the buttons disabled while it runs and free again however it ends, answered,
   // rejected later, or thrown at once by act or by the status line's words (then nothing held them
   // free before); Remove asks nothing while a call runs. opts.refusal hands act the error rewritten.
-  // No opts, as on Runners: no guard, each press sends its call.
+  // No opts: no guard, each press sends its call. opts.key holds one placement across controls.
   {
     const cgPatch = win.Maity.api.patch, cgDel = win.Maity.api.del, cgConfirm = win.confirm;
     // A guarded call act rejects is passed on by the promise run returns, which no click reads: the
@@ -4633,7 +4775,28 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
         cgClick(stop); cgClick(stop); await tick();
         const neverHeld = cgFree([stop, start, remove]);
         expect(neverHeld && JSON.stringify(cgSent) === JSON.stringify([["PATCH", cgPath, "stopped"], ["PATCH", cgPath, "stopped"]]),
-          "controls: no opts, as on Runners: no guard, two quick presses send two calls, no button disabled " + JSON.stringify([neverHeld, cgSent]));
+          "controls: no opts: no guard, two quick presses send two calls, no button disabled " + JSON.stringify([neverHeld, cgSent]));
+        await cgRelease();
+      }
+      // opts.key (tsk-aftskyej45ma): one placement drawn twice, two controls with its id. While the
+      // first one's call runs, a press on the second sends nothing and Remove there asks nothing;
+      // once answered, either sends again. Another id is not held.
+      {
+        cgSent.length = 0;
+        cgAsked.length = 0;
+        const [stopA] = cgBuild(cgWords(), cgHeld, { guard: true, key: "plc-cg01" });
+        const [stopB, startB, removeB] = cgBuild(cgWords(), cgHeld, { guard: true, key: "plc-cg01" });
+        const [stopC] = cgBuild(cgWords(), cgHeld, { guard: true, key: "plc-cg02" });
+        cgClick(stopA); await tick();
+        cgClick(stopB); cgClick(startB); cgClick(removeB); await tick();
+        const sentWhile = JSON.stringify(cgSent), askedWhile = cgAsked.length;
+        cgClick(stopC); await tick();
+        const otherSent = cgSent.length;
+        await cgRelease();
+        cgClick(stopB); await tick();
+        expect(sentWhile === JSON.stringify([["PATCH", cgPath, "stopped"]]) && !askedWhile && otherSent === 2 && cgSent.length === 3,
+          "controls: guarded with one key, a placement drawn twice sends one call at a time from either row, another key is not held "
+            + JSON.stringify([sentWhile, askedWhile, otherSent, cgSent]));
         await cgRelease();
       }
     } finally {
@@ -5405,10 +5568,12 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       peCountFail = false;
       btn(peBody("home-laptop"), "Cancel").click(); await tick();
     });
-    // A periodic read of a runner's agents answering after an action's reload (review A3247,
-    // tsk-tty3c3yrs62v): the first periodic read of home-laptop's agents is held with two lines,
-    // a Stop's reload reads one and draws it, then the old read answers. The card keeps the one
-    // line, and the detach question, its count read failing, counts that one agent, not the two.
+    // A periodic read of a runner's agents answering after an action (review A3247,
+    // tsk-tty3c3yrs62v; the card's list reads on its own since tsk-aftskyej45ma): the list's
+    // periodic read of home-laptop's agents is held with two lines, a Stop asks for a read after
+    // it, which waits for the held one and then reads one line. The card ends on the one line,
+    // and the detach question, its count read failing, reads the runner's list then and counts
+    // that one agent, not the two.
     await peStep("runners: an older read of a runner's agents answering late", async () => {
       peReset(); peAnswer = false;
       const spAll = win.Maity.api.getAll, spPatch = win.Maity.api.patch;
@@ -5424,7 +5589,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
         return Promise.resolve({ items: [spLine("plc-0001")], next_cursor: null });
       };
       win.Maity.api.patch = (p, b) => { peSent.push(["PATCH", p, b]); return Promise.resolve({}); };
-      const spLines = () => { const s = card("home-laptop").querySelector("section.runner-placements"); return s ? s.querySelectorAll("li").length : -1; };
+      const spLines = () => { const s = card("home-laptop").querySelector("section.runner-placements"); return s ? s.querySelectorAll("li.placement").length : -1; };
       // The held read's release, kept out here: the finally below always gives it, so a step failing
       // before hold.open() cannot leave the page's poll waiting on it for the cases after.
       let hold = null, spReleased = false;
@@ -5434,13 +5599,13 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
         hold = peHold(); spHold = hold;
         const periodic = fireIntervals(); for (let k = 0; k < 4; k++) await tick();
         const held = spHeld;
-        const stop = btn(card("home-laptop").querySelector("section.runner-placements"), "Stop agent");
+        const stop = btn(card("home-laptop").querySelector("section.runner-placements"), "Stop");
         stop.click(); await settle();
         const drawnAfter = spLines();
         hold.open(); spReleased = true; await periodic; await settle();
         expect(drawnFirst === 1 && held && drawnAfter === 1 && spLines() === 1
           && JSON.stringify(peSent) === JSON.stringify([["PATCH", "/projects/maintainer/maity/placements/plc-0001", { desired: "stopped" }]]),
-          "runners: an older periodic read of a runner's agents answering after a Stop's reload leaves the card on the newer list " + JSON.stringify([drawnFirst, held, drawnAfter, spLines(), peSent]));
+          "runners: an older periodic read of a runner's agents answering after a Stop leaves the card on the newer list " + JSON.stringify([drawnFirst, held, drawnAfter, spLines(), peSent]));
         peReset(); peCountFail = true;
         await peOpen("home-laptop");
         peTick("home-laptop", "maintainer/maity", false);
@@ -5678,7 +5843,9 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   const rDelNow = win.Maity.api.del;
   let rFirst = null;
   win.Maity.api.del = (p, b) => rDelNow(p, b).then((a) => { if (p === "/runners/rnr-0002") rFirst = a; return a; });
-  btn(card("home-laptop"), "Remove").click(); await tick(); await tick(); await tick();
+  // The runner's own Remove, in its actions: the card's list of running agents has a Remove per
+  // placement too (tsk-aftskyej45ma), which comes first in the card.
+  btn(card("home-laptop").querySelector(".runner-actions"), "Remove").click(); await tick(); await tick(); await tick();
   win.Maity.api.del = rDelNow;
   expect(!card("home-laptop") && text(main).includes("home-laptop was removed.") && text(main).includes("plc-0003")
     && text(main).includes("maity-runner stop-all"), "runners: removed, with the agents still running that are now the operator's to end");
@@ -10061,16 +10228,34 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     && !header.querySelectorAll("nav.views a").some((a) => /^Managed agents/.test(a.textContent)),
     "placements: its own view at placements, the Agents page's second tab, under the page's head (h2 Agents) with its own h3 (Agents marked in the header, no tab of its own there), one row per placement "
       + JSON.stringify(agentsTabRow()));
-  // /agents/placements (§16.11): one section per project one reads where an agent of one's own is a member,
-  // listing only those agents' placements there, without the start form; each heading's id its own.
+  // /agents/placements (§16.11): the one list of running agents in its global scope (tsk-aftskyej45ma),
+  // grouped by project by default: one section per project one reads where an agent of one's own is a
+  // member, and per project of an agent on a runner of one's own; one's own agents' placements and every
+  // placement on one's own runners, each once (a placement in both answers drawn from the project's full
+  // row), without the start form; each heading's id its own.
+  // home-laptop (rnr-0002) was removed by the runners cases above; it carries the fixture's placements,
+  // so it is live for the global list's cases here, its short rows read, and removed again after them
+  // (as the restarts below do).
+  const glBoxFx = win.Maity.api.fixturesLive()["runners.json"].items.find((x) => x.id === "rnr-0002");
+  const glBoxWas = [glBoxFx.credential_state, glBoxFx.removed_at];
+  glBoxFx.credential_state = "active"; glBoxFx.removed_at = null;
   {
     const me = (await plGet("/me")).member.id;
     const mineHere = new Set((await plGetAll("/projects/maintainer/maity/members")).items.filter((m) => m.kind === "agent" && m.owner_id === me).map((m) => m.id));
-    const ownRows = (await plList("/projects/maintainer/maity/placements")).items.filter((x) => x.agent && mineHere.has(x.agent.id)).map((x) => x.id).sort();
+    // The list reads the short rows of one's live runners, and keeps a project's row on any runner one owns.
+    const allOwn = (await plGetAll("/runners")).items.filter((r) => r.owner_id === me);
+    const ownRunners = allOwn.filter((r) => !r.removed_at).map((r) => r.id);
+    const ownIds = allOwn.map((r) => r.id);
+    const fullHere = (await plList("/projects/maintainer/maity/placements")).items;
+    const ownRows = fullHere.filter((x) => x.agent && mineHere.has(x.agent.id)).map((x) => x.id);
+    const shortRows = (await Promise.all(ownRunners.map((id) => plGetAll("/runners/" + id + "/placements")))).flatMap((a) => a.items);
+    const fullIds = new Set(fullHere.filter((x) => (x.agent && mineHere.has(x.agent.id)) || ownIds.includes(x.runner.id)).map((x) => x.id));
+    const wantHere = [...new Set([...fullIds, ...shortRows.filter((x) => x.project === "maintainer/maity").map((x) => x.id)])].sort();
     const reads = new Set((await plGet("/me")).projects.map((x) => x.full_name));
     const where = new Set((await plGetAll("/agents")).items.filter((a) => a.owner_id === me && !a.deleted_at)
       .flatMap((a) => (a.memberships || []).map((m) => m.project)).filter((full) => reads.has(full)));
-    // GET /runners is read once for every section of the tab (tsk-2f0xe9mgft0c), not once per project.
+    const groupsWanted = new Set([...where, ...shortRows.map((x) => x.project)]);
+    // GET /runners is read once for the whole list (tsk-2f0xe9mgft0c), not once per project.
     const rnGetAll = win.Maity.api.getAll;
     let rnReads = 0;
     win.Maity.api.getAll = (p) => { if (p === "/runners") rnReads += 1; return rnGetAll(p); };
@@ -10079,14 +10264,26 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     const boxes = main.querySelectorAll("section.placements");
     const here = boxes.find((b) => text(b.childNodes[0]).includes("maintainer/maity"));
     const ids = boxes.map((b) => b.getAttribute("aria-labelledby"));
+    const hereIds = here ? here.querySelectorAll("li.placement").map((li) => li.attrs["data-placement"]) : [];
     expect(JSON.stringify(agentsTabRow()) === JSON.stringify([["Agents", "#/agents", null], ["Managed agents", "#/agents/placements", "page"], ["Maintenance notices", "#/agents/maintenance", null], ["Chat access", "#/agents/chat-access", null]])
-      && boxes.length === where.size && here && ownRows.length > 0 && ownRows.length < 6
-      && JSON.stringify(here.querySelectorAll("li.placement").map((li) => li.attrs["data-placement"]).sort()) === JSON.stringify(ownRows)
+      && boxes.length === groupsWanted.size && here && ownRows.length > 0
+      && JSON.stringify(hereIds.slice().sort()) === JSON.stringify(wantHere) && new Set(hereIds).size === hereIds.length
       && !main.querySelector("button.placement-new-open") && !main.querySelector(".placement-new-none")
       && new Set(ids).size === ids.length && ids.every((id) => byId(id) && byId(id).tagName === "H3"),
-      "placements: /agents/placements has a section per project with an agent of one's own, only their rows, no start form, unique headings "
-        + JSON.stringify({ sections: boxes.length, projects: [...where], own: ownRows, ids }));
-    expect(boxes.length >= 2 && rnFirst === 1, "placements: /agents/placements reads GET /runners once for its " + boxes.length + " sections (" + rnFirst + " reads)");
+      "placements: /agents/placements groups by project: one's own agents and every agent on one's own runners, each placement once, no start form, unique headings "
+        + JSON.stringify({ sections: boxes.length, projects: [...groupsWanted], want: wantHere, drawn: hereIds, ids }));
+    // A placement in a project's list and on one's own runner's short list is drawn once, from the full row.
+    const both = [...fullIds].find((id) => shortRows.some((x) => x.id === id));
+    const bothRows = both ? main.querySelectorAll("li.placement").filter((li) => li.attrs["data-placement"] === both) : [];
+    expect(both && bothRows.length === 1 && !bothRows[0].classList.contains("placement-short") && bothRows[0].querySelector(".placement-generation"),
+      "placements: a placement in both answers is one row, the project's full row "
+        + JSON.stringify({ both: both || null, rows: bothRows.length, full: [...fullIds], short: shortRows.map((x) => x.id) }));
+    expect(boxes.length >= 1 && rnFirst === 1, "placements: /agents/placements reads GET /runners once for its " + boxes.length + " sections (" + rnFirst + " reads)");
+    // Read again every 30 s (no event reaches this page): a tick reads the placements again, not the runners.
+    let rnPlacementReads = 0;
+    win.Maity.api.getAll = (p) => { if (p === "/runners") rnReads += 1; if (/\/placements$/.test(p)) rnPlacementReads += 1; return rnGetAll(p); };
+    await fireIntervals(); for (let k = 0; k < 8; k++) await tick();
+    expect(rnPlacementReads > 0 && rnReads === 1, "placements: /agents/placements reads its placements again on its timer, GET /runners not " + JSON.stringify([rnPlacementReads, rnReads]));
     // A Stop there: the section reads its placements again and shows the new state; the runners
     // read for the tab stay (no write here changes them), and the tab drawn again reads them anew.
     // Answered without touching the fixtures: the placement reads as stopped after the PATCH.
@@ -10111,24 +10308,208 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       "placements: a Stop on /agents/placements draws the stopped row without reading the runners again; the tab drawn again reads them "
         + JSON.stringify({ id: rnId, afterStop: rnAfterStop, reads: rnReads }));
   }
-  // Only the projects where an agent of one's own is a member get a section (spq4's gap at #1667): with the
-  // profiles' memberships of maintainer/sample taken away, one section; with none left, one sentence.
+  // Only the projects where an agent of one's own is a member, or an agent on one's own runner runs, get a
+  // section (spq4's gap at #1667): with the profiles' memberships of maintainer/sample taken away, one section.
+  // With none left, the agents on one's own runners stay, as the runner's short rows (no project is read);
+  // with no runner of one's own either, one sentence.
   {
     const ogGetAll = win.Maity.api.getAll;
+    let noRunners = false;
     const keepOnly = (keep) => (p) => (p === "/agents" ? ogGetAll(p).then((r) => ({ ...r,
-      items: r.items.map((a) => ({ ...a, memberships: (a.memberships || []).filter((m) => keep(m.project)) })) })) : ogGetAll(p));
+      items: r.items.map((a) => ({ ...a, memberships: (a.memberships || []).filter((m) => keep(m.project)) })) }))
+      : p === "/runners" && noRunners ? Promise.resolve({ items: [], next_cursor: null }) : ogGetAll(p));
     win.Maity.api.getAll = keepOnly((full) => full === "maintainer/maity");
     await go("#/maintainer/maity/inbox"); await go("#/agents/placements"); for (let k = 0; k < 12; k++) await tick();
     const oneOnly = main.querySelectorAll("section.placements").map((b) => text(b.childNodes[0]));
     win.Maity.api.getAll = keepOnly(() => false);
     await go("#/maintainer/maity/inbox"); await go("#/agents/placements"); for (let k = 0; k < 12; k++) await tick();
+    const shortOnly = main.querySelectorAll("li.placement").map((li) => li.classList.contains("placement-short"));
+    noRunners = true;
+    await go("#/maintainer/maity/inbox"); await go("#/agents/placements"); for (let k = 0; k < 12; k++) await tick();
     const noneLeft = [main.querySelectorAll("section.placements").length, text(main.querySelector(".placements-projects"))];
     win.Maity.api.getAll = ogGetAll;
     expect(oneOnly.length === 1 && oneOnly[0].includes("maintainer/maity")
-      && noneLeft[0] === 0 && noneLeft[1] === "None of your agents is a member of a project you read.",
-      "placements: /agents/placements has a section only where an agent of one's own is a member, and one sentence without any "
-        + JSON.stringify([oneOnly, noneLeft]));
+      && shortOnly.length > 0 && shortOnly.every(Boolean)
+      && noneLeft[0] === 0 && noneLeft[1].endsWith("None of your agents is a member of a project you read."),
+      "placements: /agents/placements has a section only where an agent of one's own is a member or runs on one's runner, short rows without a project read, one sentence without any "
+        + JSON.stringify([oneOnly, shortOnly, noneLeft]));
   }
+  // Group by runner (the owner's answer Q2): a toggle of two pressed buttons, kept per viewer in this
+  // browser under a key with the viewer's id; grouped by runner each section is a runner of one's own
+  // ("Agents on …"), a row naming its project; drawn again, the page keeps the choice. A browser that
+  // keeps nothing groups by project.
+  {
+    const gbLs = win.localStorage;
+    const gbStore = {};
+    win.localStorage = { getItem: (k) => (k in gbStore ? gbStore[k] : null), setItem: (k, v) => { gbStore[k] = String(v); }, removeItem: (k) => { delete gbStore[k]; } };
+    try {
+      const me = (await plGet("/me")).member.id;
+      await go("#/maintainer/maity/inbox"); await go("#/agents/placements"); for (let k = 0; k < 12; k++) await tick();
+      const gbBar = () => main.querySelector(".placement-group-by");
+      const gbButton = (g) => gbBar() && gbBar().querySelectorAll("button").find((b) => b.getAttribute("data-group") === g);
+      const before = [gbBar() && gbBar().getAttribute("role"), gbBar() && byId(gbBar().getAttribute("aria-labelledby")) && text(byId(gbBar().getAttribute("aria-labelledby"))),
+        gbButton("project") && gbButton("project").getAttribute("aria-pressed"), gbButton("runner") && gbButton("runner").getAttribute("aria-pressed")];
+      if (gbButton("runner")) gbButton("runner").click();
+      for (let k = 0; k < 4; k++) await tick();
+      const heads = main.querySelectorAll("section.placements").map((b) => text(b.childNodes[0]));
+      const pressed = gbButton("runner") && gbButton("runner").getAttribute("aria-pressed");
+      const named = main.querySelectorAll(".placement-project").map((s) => text(s));
+      await go("#/maintainer/maity/inbox"); await go("#/agents/placements"); for (let k = 0; k < 12; k++) await tick();
+      const kept = gbButton("runner") && gbButton("runner").getAttribute("aria-pressed");
+      expect(JSON.stringify(before) === JSON.stringify(["group", "Group by ", "true", "false"])
+        && pressed === "true" && heads.length > 0 && heads.every((t) => t.startsWith("Agents on ")) && heads.includes("Agents on home-laptop")
+        && named.length > 0 && named.every((t) => t.startsWith(" in maintainer/") || t.startsWith("in maintainer/"))
+        && gbStore["maity.placements.group." + me] === "runner"
+        && !Object.keys(gbStore).some((k) => k.startsWith("maity.placements.") && k !== "maity.placements.group." + me) && kept === "true",
+        "placements: /agents/placements groups by runner on its toggle, rows naming their project, the choice kept per viewer "
+          + JSON.stringify({ before, heads, pressed, named, store: gbStore, kept }));
+      if (gbButton("project")) gbButton("project").click();
+      for (let k = 0; k < 4; k++) await tick();
+    } finally {
+      win.localStorage = gbLs;
+    }
+  }
+  // A project whose context could not be made when the tab opened is tried again on the next read
+  // (review of #2806): its group says the failure and shows no rows; the timer's read makes the
+  // context and the rows appear, without reloading the page.
+  {
+    const rcContext = win.Maity.projectContext;
+    let rcFail = true, rcAsked = 0;
+    win.Maity.projectContext = (c, full, ...rest) => {
+      if (full !== "maintainer/maity") return rcContext(c, full, ...rest);
+      rcAsked += 1;
+      return rcFail ? Promise.reject(new win.Maity.api.ApiError("the hub is down", 503, "/projects/maintainer/maity", "unavailable")) : rcContext(c, full, ...rest);
+    };
+    try {
+      await go("#/maintainer/maity/inbox"); await go("#/agents/placements"); for (let k = 0; k < 12; k++) await tick();
+      const rcGroup = () => main.querySelectorAll("section.placements").find((b) => text(b.childNodes[0]).includes("maintainer/maity"));
+      const before = rcGroup() ? [!!rcGroup().querySelector(".error"), rcGroup().querySelectorAll("li.placement").length] : null;
+      rcFail = false;
+      await fireIntervals(); for (let k = 0; k < 8; k++) await tick();
+      const after = rcGroup() ? [!!rcGroup().querySelector(".error"), rcGroup().querySelectorAll("li.placement").length] : null;
+      const askedAfter = rcAsked;
+      await fireIntervals(); for (let k = 0; k < 8; k++) await tick();
+      expect(before && before[0] && before[1] === 0 && after && !after[0] && after[1] > 0 && askedAfter === 2 && rcAsked === 2,
+        "placements: a project's context that failed is made again on the next read, its rows then drawn, and kept once made "
+          + JSON.stringify({ before, after, asked: [askedAfter, rcAsked] }));
+    } finally {
+      win.Maity.projectContext = rcContext;
+    }
+  }
+  // Left while the first reads run (review of #2806): the list whose GET /runners answers after the
+  // page was left starts no timer and reads nothing more, on that answer or on any later tick.
+  {
+    await go("#/maintainer/maity/inbox"); for (let k = 0; k < 4; k++) await tick();
+    const lvGetAll = win.Maity.api.getAll;
+    let lvOpen = null, lvAfter = 0, lvHeld = false;
+    const lvGate = new Promise((r) => { lvOpen = r; });
+    win.Maity.api.getAll = (p, ...rest) => {
+      if (p === "/runners" && !lvHeld) { lvHeld = true; return lvGate.then(() => lvGetAll(p, ...rest)); }
+      if (lvHeld && /\/placements$/.test(p)) lvAfter += 1;
+      return lvGetAll(p, ...rest);
+    };
+    try {
+      await go("#/agents/placements"); for (let k = 0; k < 4; k++) await tick();
+      await go("#/maintainer/maity/inbox"); for (let k = 0; k < 4; k++) await tick();
+      const timersBefore = intervals.size;
+      lvAfter = 0;
+      lvOpen(); for (let k = 0; k < 12; k++) await tick();
+      const timersAfter = intervals.size;
+      await fireIntervals(); for (let k = 0; k < 8; k++) await tick();
+      expect(lvHeld && timersAfter === timersBefore && lvAfter === 0 && !main.querySelector(".placements-all"),
+        "placements: a list whose first read answers after its page was left starts no timer and reads no placements "
+          + JSON.stringify({ timersBefore, timersAfter, reads: lvAfter }));
+    } finally {
+      lvOpen();
+      win.Maity.api.getAll = lvGetAll;
+    }
+  }
+  // Left while the tab reads one's agent profiles (review of #2806): the list is never started, so
+  // after GET /agents answers there is no list, no timer and no read of the runners or placements.
+  {
+    await go("#/maintainer/maity/inbox"); for (let k = 0; k < 4; k++) await tick();
+    const lpGetAll = win.Maity.api.getAll;
+    let lpOpen = null, lpHeld = false, lpAfter = 0;
+    const lpGate = new Promise((r) => { lpOpen = r; });
+    win.Maity.api.getAll = (p, ...rest) => {
+      if (p === "/agents" && !lpHeld) { lpHeld = true; return lpGate.then(() => lpGetAll(p, ...rest)); }
+      if (lpHeld && (p === "/runners" || /\/placements$/.test(p))) lpAfter += 1;
+      return lpGetAll(p, ...rest);
+    };
+    try {
+      await go("#/agents/placements"); for (let k = 0; k < 4; k++) await tick();
+      await go("#/maintainer/maity/inbox"); for (let k = 0; k < 4; k++) await tick();
+      const timersBefore = intervals.size;
+      lpAfter = 0;
+      lpOpen(); for (let k = 0; k < 12; k++) await tick();
+      const timersAfter = intervals.size;
+      await fireIntervals(); for (let k = 0; k < 8; k++) await tick();
+      expect(lpHeld && timersAfter === timersBefore && lpAfter === 0 && !main.querySelector(".placements-all"),
+        "placements: /agents/placements left while its profiles are read starts no list, no timer and no read "
+          + JSON.stringify({ timersBefore, timersAfter, reads: lpAfter }));
+    } finally {
+      lpOpen();
+      win.Maity.api.getAll = lpGetAll;
+    }
+  }
+  // An open restart question and a regroup (review of #2806): the regroup draws the list anew and the
+  // question is gone; the next timer read draws what it read (the row stopped), never held back by the
+  // question that is no longer there. A call that runs keeps its lock across the regroup: a press on the
+  // redrawn row sends nothing until it is answered.
+  {
+    const rgGetAll = win.Maity.api.getAll, rgPatch = win.Maity.api.patch;
+    let rgStopped = null, rgGate = null;
+    const rgSent = [];
+    win.Maity.api.getAll = (p, ...rest) => rgGetAll(p, ...rest).then((r) => (rgStopped && /\/placements$/.test(p)
+      ? Object.assign({}, r, { items: r.items.map((x) => (x.id === rgStopped ? Object.assign({}, x, { desired: "stopped" }) : x)) }) : r));
+    win.Maity.api.patch = (p, b) => {
+      if (!p.includes("/placements/")) return rgPatch(p, b);
+      rgSent.push(p);
+      return rgGate ? rgGate.then(() => ({})) : Promise.resolve({});
+    };
+    try {
+      await go("#/maintainer/maity/inbox"); await go("#/agents/placements"); for (let k = 0; k < 12; k++) await tick();
+      const rgRow = (id) => main.querySelectorAll("li.placement").find((li) => li.attrs["data-placement"] === id);
+      const rgGroupBy = (g) => {
+        const bar = main.querySelector(".placement-group-by");
+        const b = bar && bar.querySelectorAll("button").find((x) => x.getAttribute("data-group") === g);
+        if (b) b.click();
+      };
+      const withRestart = main.querySelectorAll("li.placement").find((li) => btn(li, "Restart"));
+      const rgId = withRestart && withRestart.attrs["data-placement"];
+      if (withRestart) btn(withRestart, "Restart").click();
+      await tick();
+      const asked = !!(rgId && rgRow(rgId) && btn(rgRow(rgId), "Cancel"));
+      rgGroupBy("runner"); for (let k = 0; k < 4; k++) await tick();
+      const goneAfterRegroup = !!(rgId && rgRow(rgId) && !btn(rgRow(rgId), "Cancel") && btn(rgRow(rgId), "Restart"));
+      rgStopped = rgId;
+      await fireIntervals(); for (let k = 0; k < 8; k++) await tick();
+      const drawnAfterTick = !!(rgId && rgRow(rgId) && text(rgRow(rgId).querySelector("dl.facts")).includes("Wantedstopped"));
+      rgStopped = null;
+      // The lock: a Stop held unanswered, a regroup, a press on the redrawn row's Stop.
+      await go("#/maintainer/maity/inbox"); await go("#/agents/placements"); for (let k = 0; k < 12; k++) await tick();
+      let rgOpen = null;
+      rgGate = new Promise((r) => { rgOpen = r; });
+      rgSent.length = 0;
+      const withStop = main.querySelectorAll("li.placement").find((li) => btn(li, "Stop"));
+      const stopId = withStop && withStop.attrs["data-placement"];
+      if (withStop) btn(withStop, "Stop").click();
+      for (let k = 0; k < 2; k++) await tick();
+      rgGroupBy("project"); rgGroupBy("runner"); for (let k = 0; k < 2; k++) await tick();
+      const again = stopId && rgRow(stopId) && btn(rgRow(stopId), "Stop");
+      if (again) again.click();
+      for (let k = 0; k < 2; k++) await tick();
+      const sentWhile = rgSent.length;
+      rgOpen(); rgGate = null; for (let k = 0; k < 8; k++) await tick();
+      rgGroupBy("project"); for (let k = 0; k < 2; k++) await tick();
+      expect(rgId && asked && goneAfterRegroup && drawnAfterTick && stopId && again && sentWhile === 1,
+        "placements: a regroup drops an open restart question and the next read draws; a running call stays locked across it "
+          + JSON.stringify({ rgId, asked, goneAfterRegroup, drawnAfterTick, stopId, sentWhile }));
+    } finally {
+      win.Maity.api.getAll = rgGetAll; win.Maity.api.patch = rgPatch;
+    }
+  }
+  [glBoxFx.credential_state, glBoxFx.removed_at] = glBoxWas;
   await go("#/maintainer/maity/inbox"); await go("#/maintainer/maity/placements"); for (let k = 0; k < 8; k++) await tick();
   expect(text(plRow("plc-0001")).includes("on home-laptop") && plFacts("plc-0001").includes("claude-code · opus · interactive")
     && plFacts("plc-0001").includes("Wantedrunning") && plFacts("plc-0001").includes("running · since") && plFacts("plc-0001").includes("· generation 4")
@@ -31468,26 +31849,23 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   win.Maity.api.patch = pfPatch;
 
   // The picture and the profile's deletion on Members and on a project's Agents (tsk-kgph82yystd8, pinned before one shared
-  // part). Members reads the profile from GET /agents; one the list lacks leaves the member's own fields: the picture with
-  // no Remove, the deletion naming no project and sent without cascade. Agents' card holds the profile: its memberships send
-  // ?cascade=true. Every DELETE here is refused, so no fixture profile ends.
+  // part). Members reads the profile by itself (GET /agents/{id}, tsk-7q3epb5b70ww); one gone between the reads is an error
+  // box, with neither a picture editor nor a deletion that would go without cascade (before: the member's own fields, the
+  // deletion sent without cascade). Agents' card holds the profile: its memberships send ?cascade=true. Every DELETE here
+  // is refused, so no fixture profile ends.
   {
-    const ppDel = win.Maity.api.del, ppAll = win.Maity.api.getAll, ppSent = [];
+    const ppDel = win.Maity.api.del, ppGet = win.Maity.api.get, ppSent = [];
     win.Maity.api.del = (p) => { ppSent.push(p); return Promise.reject(new win.Maity.api.ApiError("x", 403, p, "forbidden", {})); };
-    win.Maity.api.getAll = (p, ...rest) => (p === "/agents"
-      ? ppAll(p, ...rest).then((r) => Object.assign({}, r, { items: r.items.filter((a) => a.id !== "agt-c") })) : ppAll(p, ...rest));
+    win.Maity.api.get = (p, ...rest) => (p === "/agents/agt-c"
+      ? Promise.reject(new win.Maity.api.ApiError("Not found", 404, p, "not_found", {})) : ppGet(p, ...rest));
     await go("#/maintainer/maity/inbox"); await go("#/maintainer/maity/team"); for (let k = 0; k < 8; k++) await tick();
     await agOpen("agt-c"); for (let k = 0; k < 6; k++) await tick();
     const ppRow = () => main.querySelectorAll("tr.member-manage").find((r) => r.id === "member-manage-agt-c");
     const ppPic = ppRow() && ppRow().querySelector(".member-picture");
-    const ppBox = ppRow() && ppRow().querySelector(".profile-delete-box");
-    expect(ppPic && ppPic.querySelector(".member-picture-title") && byId("avatar-file-agt-c") && !btn(ppPic, win.Maity.t("picture.remove"))
-      && !ppPic.querySelector(".error") && ppBox && !text(ppBox).includes("It is a member of"),
-      "profile: on Members a profile GET /agents lacks keeps the picture without Remove and the deletion naming no project");
-    byId("profile-delete-agt-c").value = "@agent-c"; byId("profile-delete-agt-c").dispatch("input");
-    ppRow().querySelector("form.profile-delete").dispatch("submit"); for (let k = 0; k < 4; k++) await tick();
-    expect(ppSent.length === 1 && ppSent[0] === "/agents/agt-c", "profile: on Members such a profile is deleted without cascade " + JSON.stringify(ppSent));
-    win.Maity.api.getAll = ppAll;
+    expect(ppPic && ppPic.querySelector(".member-picture-title") && ppPic.querySelector(".error") && !byId("avatar-file-agt-c")
+      && !ppRow().querySelector(".profile-delete-box") && !byId("profile-delete-agt-c") && !ppSent.length,
+      "profile: on Members a profile gone since the list was read is an error box, no picture editor and no deletion");
+    win.Maity.api.get = ppGet;
     // A project's Agents: the card of the agent in the address, its picture and its deletion, with cascade.
     await go("#/maintainer/maity/inbox"); await go("#/maintainer/maity/agents/agt-c"); for (let k = 0; k < 8; k++) await tick();
     const ppCard = main.querySelectorAll("li.agent-card").find((li) => li.getAttribute("data-agent") === "agt-c");
@@ -31496,7 +31874,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       "profile: a project's Agents card offers the picture and the deletion, naming the projects");
     byId("profile-delete-agt-c").value = "@agent-c"; byId("profile-delete-agt-c").dispatch("input");
     ppCard.querySelector("form.profile-delete").dispatch("submit"); for (let k = 0; k < 4; k++) await tick();
-    expect(ppSent.length === 2 && ppSent[1] === "/agents/agt-c?cascade=true", "profile: on a project's Agents a member profile is deleted with cascade " + JSON.stringify(ppSent));
+    expect(ppSent.length === 1 && ppSent[0] === "/agents/agt-c?cascade=true", "profile: on a project's Agents a member profile is deleted with cascade " + JSON.stringify(ppSent));
     // Your agents: the same card, picture and deletion.
     await go("#/agents/agt-c"); for (let k = 0; k < 6; k++) await tick();
     const ppYours = main.querySelectorAll("li.agent-card").find((li) => li.getAttribute("data-agent") === "agt-c");
@@ -31550,6 +31928,10 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   expect(pdSent[0] === "/agents/agt-d?cascade=true" && !main.querySelectorAll("tr.member").some((tr) => tr.getAttribute("data-member") === "agt-d")
     && text(main).includes("The profile @agent-d was deleted; its memberships ended.") && !pdAgents.some((a) => a.id === "agt-d"),
     "profile: deleted with its memberships, the row gone, the profile no longer listed");
+  // The mock as the hub (§6.3): GET /agents/{id} still answers the owner a deleted profile, with deleted_at and no memberships.
+  const pdTomb = await win.Maity.api.get("/agents/agt-d");
+  expect(pdTomb && pdTomb.id === "agt-d" && pdTomb.deleted_at && Array.isArray(pdTomb.memberships) && !pdTomb.memberships.length,
+    "profile: the mock answers GET /agents/{id} of a deleted profile with deleted_at (tsk-7q3epb5b70ww)");
   // The mock as the hub: a profile still in use without cascade is refused, naming where (§6.3).
   let pdInUse = null;
   try { await pdDel("/agents/agt-c"); } catch (err) { pdInUse = err; }

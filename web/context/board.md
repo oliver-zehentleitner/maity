@@ -573,8 +573,9 @@ The project's Settings offer every `done_authority` of §6.1 to a human admin, w
 **Status:** active
 **Evidence:** confirmed
 **Source:** card tsk-g8ts5vxhj1md, Web 2 (2026-11-07): the plan with three questions to the lead and the lead's answers on the card; docs/api.md §6.1 "Every way into the set" and "Reading the setting"; the review of #1450 (2026-11-07) for the returning accepter and the agents a transfer seats; `hub/src/maity_hub/restricted.py` `resolve`, which reads the list by member id
-**Revisit when:** the hub serves a reader without `members` more of the set, an organisation's invitation carries what its go would bring into a set, or an owner change of an agent profile is built
+**Revisit when:** the hub serves a reader without `members` more of the set, or an organisation's invitation carries what its go would bring into a set
 **See:** refresh.md#the-restricted-access-sets-notice-is-a-projects-setting-read-by-a-read-mark-though-its-target-says-settings — aefe70f5-509b-47ea-9768-02623c68016a — as of 2026-11-07
+**See:** https://github.com/oliver-zehentleitner/maity — 2543fb47-3b68-4b7c-9d61-af3fd1e9e19b — as of 2026-12-22
 
 Where the dashboard creates a join or a project invitation, raises a guest, ends an isolation,
 transfers a project into an organisation, promotes a human to an organisation's owner, or shows

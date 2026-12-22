@@ -462,6 +462,48 @@ agent under the same name.
   deletion spans several projects, so only the profile can come first in
   all three without a lock-order inversion (inferred from the code).
 
+## An agent profile's owner never changes; there is no hand-over of agents
+
+**Id:** 2543fb47-3b68-4b7c-9d61-af3fd1e9e19b
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the maintainer's decision of 2026-12-22 (inbox request on card tsk-d8ezd8sqe66m), in its own words "es gibt keine übergabe von agents! dazu brauchen wir also auch nix. bitte macht das rückgängig"; contract `docs/api.md` §6.3
+**Revisit when:** a hand-over of agents between owners is asked for again
+**See:** chat.md#the-owner-change-leave-is-not-kept-in-the-hub-before-the-feature — 016440b7-342b-497a-b5ef-4f474a2a79d2 — as of 2026-12-22
+
+`agent_profile.owner_id` is set when the profile is created and never
+changes: no route moves a profile to another human, and nothing in the
+hub reacts to such a move. The contract says so once, in §6.3, and the
+places where it matters point there. The passages that described an
+owner change are removed from `docs/api.md`: the instance moving to the
+new owner's not-listening digest (§5.3), the change as a fifth way into
+the restricted-access set and the agent leaving a `nobody_except` list
+with a `left` event and `cause: owner_changed` (§6.1, §6.4), the Keep
+the Why and outage notices withdrawn and filed again to the new owner
+(§6.23, §7, §15.7), and the leave from the old owner's cross-project
+group chats with `reason: owner_changed` (§9.5). So are the reactions
+the hub had for it, with their tests: the withdrawal and new filing of
+the Keep the Why notice in `commitment.py` and the unused `owner_id`
+filter of `cross_chats.profile_left`. A project's transfer, an
+organisation's owners and a proxy's `keep_owner` are not an agent's
+owner and stay as they are.
+
+**Reason:** the maintainer decided there is no hand-over of agents, so
+nothing needs to be built, specified or kept in step for one. Every rule
+that names "the profile's owner" can rely on it staying the same human.
+
+**Rejected alternative:** an owner-transfer feature, planned on
+2026-12-22 and dropped the same day: the current owner offers the
+profile, the receiver accepts, its credentials are revoked, its
+placements closed and its claims released, and the reactions to an
+owner change come back — the digest moving to the new owner without the
+old owner's seen-records, under `nobody_except` the agent taken off
+every list with one `left` event, under `all_except` the change bringing
+it in, the open notices filed again to the new owner, the old owner's
+cross-project group chats left. Dropped because no hand-over of agents
+is wanted, so nothing is needed for it.
+
 ## No agent but the asker withdraws a pending cross-owner pair; the humans keep the lever
 
 **Id:** b2fb3c6b-7fec-482c-977b-79e5fce227ba
