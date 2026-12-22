@@ -524,24 +524,24 @@ window.Maity = window.Maity || {};
       return h("div", { class: "placement-group-by", role: "group", "aria-labelledby": label.id }, label, buttons[0], " ", buttons[1]);
     }
 
-    // The global list's sources: the projects' contexts, made once (members and role), and in
-    // each read their placements, one's own agents' and those on one's own runners, and the short
-    // rows of each runner of one's own. A read that fails is said in its group.
+    // The global list's sources: the projects' contexts (members and role), each made once it
+    // succeeds, and in each read their placements, one's own agents' and those on one's own
+    // runners, and the short rows of each runner of one's own. A read that fails is said in its
+    // group. A context that could not be made is not kept: the next read tries it again (review
+    // of #2806), so a project's rows come back without reloading the page.
     const contexts = new Map();
-    if (global) {
-      await Promise.all((opts.projects || []).map(async (full) => {
-        try { contexts.set(full, { at: await M.projectContext(ctx, full, M.projectChatLink) }); } catch (err) { contexts.set(full, { err }); }
-      }));
-    }
+    const contextOf = async (full) => {
+      if (!contexts.has(full)) contexts.set(full, await M.projectContext(ctx, full, M.projectChatLink));
+      return contexts.get(full);
+    };
     async function read() {
       if (!global) return { rows: (await M.api.getAll(ctx.base + "/placements")).items.map((p) => ({ p, at: ctx, project: p.project })), failed: new Map() };
       const lost = new Map();
       const full = await Promise.all((opts.projects || []).map(async (name) => {
-        const c = contexts.get(name);
-        if (c.err) { lost.set(name, c.err); return []; }
         try {
-          return (await M.api.getAll(c.at.base + "/placements")).items.filter((p) => owns(c.at, p) || mine.has(p.runner.id))
-            .map((p) => ({ p, at: c.at, project: name }));
+          const at = await contextOf(name);
+          return (await M.api.getAll(at.base + "/placements")).items.filter((p) => owns(at, p) || mine.has(p.runner.id))
+            .map((p) => ({ p, at, project: name }));
         } catch (err) {
           lost.set(name, err);
           return [];

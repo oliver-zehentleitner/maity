@@ -10238,6 +10238,33 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       win.localStorage = gbLs;
     }
   }
+  // A project whose context could not be made when the tab opened is tried again on the next read
+  // (review of #2806): its group says the failure and shows no rows; the timer's read makes the
+  // context and the rows appear, without reloading the page.
+  {
+    const rcContext = win.Maity.projectContext;
+    let rcFail = true, rcAsked = 0;
+    win.Maity.projectContext = (c, full, ...rest) => {
+      if (full !== "maintainer/maity") return rcContext(c, full, ...rest);
+      rcAsked += 1;
+      return rcFail ? Promise.reject(new win.Maity.api.ApiError("the hub is down", 503, "/projects/maintainer/maity", "unavailable")) : rcContext(c, full, ...rest);
+    };
+    try {
+      await go("#/maintainer/maity/inbox"); await go("#/agents/placements"); for (let k = 0; k < 12; k++) await tick();
+      const rcGroup = () => main.querySelectorAll("section.placements").find((b) => text(b.childNodes[0]).includes("maintainer/maity"));
+      const before = rcGroup() ? [!!rcGroup().querySelector(".error"), rcGroup().querySelectorAll("li.placement").length] : null;
+      rcFail = false;
+      await fireIntervals(); for (let k = 0; k < 8; k++) await tick();
+      const after = rcGroup() ? [!!rcGroup().querySelector(".error"), rcGroup().querySelectorAll("li.placement").length] : null;
+      const askedAfter = rcAsked;
+      await fireIntervals(); for (let k = 0; k < 8; k++) await tick();
+      expect(before && before[0] && before[1] === 0 && after && !after[0] && after[1] > 0 && askedAfter === 2 && rcAsked === 2,
+        "placements: a project's context that failed is made again on the next read, its rows then drawn, and kept once made "
+          + JSON.stringify({ before, after, asked: [askedAfter, rcAsked] }));
+    } finally {
+      win.Maity.projectContext = rcContext;
+    }
+  }
   await go("#/maintainer/maity/inbox"); await go("#/maintainer/maity/placements"); for (let k = 0; k < 8; k++) await tick();
   expect(text(plRow("plc-0001")).includes("on home-laptop") && plFacts("plc-0001").includes("claude-code · opus · interactive")
     && plFacts("plc-0001").includes("Wantedrunning") && plFacts("plc-0001").includes("running · since") && plFacts("plc-0001").includes("· generation 4")
