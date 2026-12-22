@@ -11033,7 +11033,7 @@ where the grant's `network` lets it reach GitHub, no longer gets it.
 **Type:** decision
 **Status:** active
 **Evidence:** inferred
-**Source:** the owner's decision of 2026-12-22 on card tsk-qdcg3ecg11kw (an SSH key or deploy key per repository grant, held by the runner's stock ssh-agent, the key fed on standard input; every runner and harness in the end; the key's source later the hub) and the lead's answers of 2026-12-22 on the part-2 plan (one agent per placement; a path the record does not take is refused and said, not moved; 2a in two pull requests, sandboxed Claude Code on a local target first; Codex and ssh hosts with the owner) (confirmed); the module's shape, the file checks, the host key selection, the order of record and agent, the configurations that get a key and the cleanup are the two pull requests' own (inferred; cards tsk-4vsyqe7r28bq and tsk-8y6f60znbr6c, the second on the lead's go of 2026-12-22 for slice 2a-B), read against ssh-agent(1), ssh-add(1), sshd(8), ssh_config(5) and sudoers(5) on the build machine; the review round 1 of the first pull request, #2819 (the host key rule, the tick's end of agents, the end's waits, the loader's own session; the review ran the start and the stop against OpenSSH 10.0p2, where `ssh-add -` took the key on standard input: reported by the review, not run here); `cli/runner/src/maity_runner/pushkey.py`, `config.py` (`push_key`, `[forge_ssh]`), `supervisor.py` (`_push_key`, `_end_push_agents`, `_read_push_agents`, `_stop_push_agent`, `_private`), `adapters.py` (`Context.push_key`, `pushes_through_maity`), `commands.py` (`_check_push_keys`); tests in `cli/tests/test_pushkey.py` and `cli/tests/test_pushkey_push.py`
+**Source:** the owner's decision of 2026-12-22 on card tsk-qdcg3ecg11kw (an SSH key or deploy key per repository grant, held by the runner's stock ssh-agent, the key fed on standard input; every runner and harness in the end; the key's source later the hub) and the lead's answers of 2026-12-22 on the part-2 plan (one agent per placement; a path the record does not take is refused and said, not moved; 2a in two pull requests, sandboxed Claude Code on a local target first; Codex and ssh hosts with the owner) (confirmed); the module's shape, the file checks, the host key selection, the order of record and agent, the configurations that get a key and the cleanup are the two pull requests' own (inferred; cards tsk-4vsyqe7r28bq and tsk-8y6f60znbr6c, the second on the lead's go of 2026-12-22 for slice 2a-B), read against ssh-agent(1), ssh-add(1), sshd(8), ssh_config(5) and sudoers(5) on the build machine; the review round 1 of the first pull request, #2819 (the host key rule, the tick's end of agents, the end's waits, the loader's own session; the review ran the start and the stop against OpenSSH 10.0p2, where `ssh-add -` took the key on standard input: reported by the review, not run here) and its round 2 (which reading of the sessions judges an agent; local targets only); `cli/runner/src/maity_runner/pushkey.py`, `config.py` (`push_key`, `[forge_ssh]`), `supervisor.py` (`_push_key`, `_end_push_agents`, `_read_push_agents`, `_stop_push_agent`, `_private`), `adapters.py` (`Context.push_key`, `pushes_through_maity`), `commands.py` (`_check_push_keys`); tests in `cli/tests/test_pushkey.py` and `cli/tests/test_pushkey_push.py`
 **See:** runner.md#maity-git-push-pushes-to-a-gitlab-repository-over-ssh-with-what-the-runners-push_ssh-record-names-the-key-stays-behind-an-ssh-agent — 5ce144b1-b282-471c-8bda-8e7d492d3ce4 — as of 2026-12-22
 **Revisit when:** the hub hands out the keys (`push_key_for` gets a second source); the owner decides Codex or ssh hosts (their lines in `pushkey.excluded`); other harnesses get a key; an `ssh-add` older than the one the review ran turns out not to take a private key on standard input (`load_key` is the one function to replace, and how is the owner's to say); agents are to be shared by a repository's placements; ssh turns out to match a host name otherwise than `pushkey._matches` (the case of letters is this code's reading, not the manuals'); a record or an agent is to be gone sooner than the tick after its session; a start loses its agent's pid before the pid file is written (then nothing finds that agent)
 
@@ -11110,6 +11110,27 @@ Built in two pull requests, in shapes of their own (inferred):
   way keeps its agent; a target that did not answer keeps all of its.
   The first version marked the end where a session's exit was read
   (`_exited`) and at a close; the kills that read no exit were missed.
+- **An agent is judged only by a reading of the sessions taken after
+  its start finished** (review round 2). A tick reads the sessions,
+  then launches starts, then talks to the hub, then looks at the
+  agents; a start can begin its agent and its session and be over
+  before that look, in no session the tick read. So the tick numbers
+  each reading before it is taken (`push_reading`), a held placement
+  carries None while its start is under way and, from the start's end
+  (`_push_settled`, whether the session began or not), the number of
+  the reading then current; the tick's look passes over every entry
+  that is None or whose number is not below its own reading's. A former
+  run's agent carries 0. Start threads are spawned in one place only
+  (`_launch`, from the tick's own loop over the placements). Round 1
+  asked which start threads were alive when the tick began and at its
+  look; a start launched and finished between the two was in neither.
+- **Local targets only.** No agent is ever begun on an ssh host
+  (`pushkey.excluded`), in this or any earlier version, so the start
+  there logs the reason and holds, asks and ends nothing, as the look
+  for a former run's agents and the close already did. On a local
+  target, a start that offers no key and has seen the former agent end
+  drops the placement from `push_held`; one that could not keeps it for
+  the tick to try again.
 - **An end is seen, not assumed.** A TERM to the recorded pid only while
   its command line is an ssh-agent on that socket; looks every 0.1 s for
   2 s; if it is still that agent, a KILL and 2 s more. Only then does

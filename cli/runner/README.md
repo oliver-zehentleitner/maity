@@ -290,7 +290,11 @@ agent holds the key, and emptied first, before the agent is ended.
 Each tick, a placement without a live session has neither record nor
 agent: whatever ended the session, and also after a runner restart or
 with the `push_key` taken out of the configuration, the record is
-emptied and the agent ended in the tick that sees the session gone. An
+emptied and the agent ended in the tick that sees the session gone. A
+tick judges a record and its agent only by a reading of the sessions it
+took after their start had finished, so a start that is done while a
+tick runs keeps both. Records and agents exist on the local backend
+only: on an ssh host the runner starts none and asks for none. An
 end is a SIGTERM, up to 2 s of looking, then a SIGKILL and 2 s more; the
 agent's directory goes only once the agent is seen gone. One that cannot
 be seen to end keeps its directory (its record is empty by then), gets

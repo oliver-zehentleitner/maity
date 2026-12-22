@@ -766,8 +766,8 @@ def stand_in(cfg: config.Config, under: Path) -> tuple[Any, Any, list[str]]:
     target = types.SimpleNamespace(as_user=AsUser(), agent_files=under, name="local", remote=False)
     sup: Any = types.SimpleNamespace(
         log=logged.append, cfg=cfg, lock=threading.RLock(), push_lock=threading.Lock(),
-        push_held=set(), push_read=set(), push_retry={}, targets={"local": target}, tasks={},
-        clock=clock, now=lambda: clock[0],
+        push_held={}, push_reading=0, push_read=set(), push_retry={},
+        targets={"local": target}, clock=clock, now=lambda: clock[0],
     )  # fmt: skip
     for name in ("_has_push_keys", "_stop_push_agent", "_read_push_agents"):
         setattr(sup, name, functools.partial(getattr(supervisor.Supervisor, name), sup))
@@ -781,21 +781,36 @@ def session(placement_id: str = "plc-0003", dead: bool = False) -> tmux.Session:
     return tmux.Session("maity_maity_agent-3", dead, 1 if dead else None, 4000, placement_id, 1)
 
 
-def tick_end(sup: Any, *live: tmux.Session, starting: tuple[str, ...] = (),
-             reached: bool = True) -> None:  # fmt: skip
-    """The tick's look at the push key's agents, with the sessions it read on `local`."""
+def tick_end(sup: Any, *live: tmux.Session, reached: bool = True, during: Any = None) -> None:
+    """One tick as the push key's agents see it, in the tick's own order: the reading gets its
+    number, the sessions on `local` are read (`live`), `during` happens while the tick acts on
+    its placements and talks to the hub, and then the tick looks at the agents."""
+    sup.push_reading += 1
+    reading = sup.push_reading
     snapshots = {"local": {s.name: s for s in live}} if reached else {}
-    supervisor.Supervisor._end_push_agents(sup, snapshots, set(starting), sup.now())
+    if during is not None:
+        during()
+    supervisor.Supervisor._end_push_agents(sup, snapshots, reading, sup.now())
 
 
-def started(sup: Any, target: Any, tools: dict[str, Any], **overrides: Any) -> bool:
+def settled(sup: Any, target: Any) -> None:
+    """The start of the stand-in placement is over (`_start`'s last word on the agent)."""
+    supervisor.Supervisor._push_settled(sup, "plc-0003", target)
+
+
+def started(sup: Any, target: Any, tools: dict[str, Any], over: bool = True,
+            **overrides: Any) -> bool:  # fmt: skip
     """One placement's start as the supervisor's `_push_key` sees it, with the configuration's
-    own grant unless a test gives another: whether the key was offered."""
+    own grant unless a test gives another: whether the key was offered. `over`: the start
+    has finished too."""
     overrides.setdefault("grant", sup.cfg.repositories.get(REPOSITORY, config.RepositoryGrant()))
     fresh = Path(tempfile.mkdtemp(dir=tools["room"].parent))
     ctx = placed(fresh, agent_dir=tools["agent_dir"], **overrides)
     placement = {**ctx.placement, "id": "plc-0003"}
-    return supervisor.Supervisor._push_key(sup, placement, ctx, target)
+    offered = supervisor.Supervisor._push_key(sup, placement, ctx, target)
+    if over:
+        settled(sup, target)
+    return offered
 
 
 def written(tools: dict[str, Any]) -> str:
@@ -809,7 +824,7 @@ def test_a_start_offers_the_key_writes_the_record_last_and_logs_the_fingerprint(
     sup, target, logged = stand_in(configured(files, tmp_path), tools["under"])
     assert started(sup, target, tools) is True
     assert logged == [f"plc-0003: push key: offered ({FINGERPRINT})"]
-    assert sup.push_held == {HELD} and list(procs(tools)) == ["4242"]
+    assert set(sup.push_held) == {HELD} and list(procs(tools)) == ["4242"]
     record: Path = tools["record"]
     assert record.read_text() == written(tools)
     assert oct(record.stat().st_mode & 0o777) == "0o600"
@@ -826,7 +841,7 @@ def test_a_start_offers_the_key_writes_the_record_last_and_logs_the_fingerprint(
     tick_end(sup)
     assert logged[1:] == ["plc-0003: push key: the agent on local is ended"]
     assert record.read_text() == ""
-    assert procs(tools) == {} and not tools["where"].exists() and sup.push_held == set()
+    assert procs(tools) == {} and not tools["where"].exists() and sup.push_held == {}
     before = len(calls(tools))
     tick_end(sup)  # nothing to end, nothing asked, nothing said
     assert supervisor.Supervisor._stop_push_agent(sup, "plc-0003", target) is True
@@ -834,39 +849,112 @@ def test_a_start_offers_the_key_writes_the_record_last_and_logs_the_fingerprint(
 
 
 @pytest.mark.parametrize(
-    ("live", "starting", "reached", "ended"),
+    ("live", "over", "reached", "ended"),
     [
-        ((), (), True, True),  # no session of the placement: whatever ended it
-        ((session(dead=True),), (), True, True),  # a dead pane is no live session
-        ((session("plc-0009"),), (), True, True),  # another placement's session
-        ((session(),), (), True, False),
-        ((), ("plc-0003",), True, False),  # its start ran when the tick began
-        ((), (), False, False),  # the target did not answer: unknown means kept
+        ((), True, True, True),  # no session of the placement: whatever ended it
+        ((session(dead=True),), True, True, True),  # a dead pane is no live session
+        ((session("plc-0009"),), True, True, True),  # another placement's session
+        ((session(),), True, True, False),
+        ((), False, True, False),  # its start is under way
+        ((), True, False, False),  # the target did not answer: unknown means kept
     ],
 )
 def test_each_tick_a_placement_without_a_live_session_has_no_agent(
     tools: dict[str, Any], files: dict[str, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
-    live: tuple[tmux.Session, ...], starting: tuple[str, ...], reached: bool, ended: bool,
+    live: tuple[tmux.Session, ...], over: bool, reached: bool, ended: bool,
 ) -> None:  # fmt: skip
     sup, target, _ = stand_in(configured(files, tmp_path), tools["under"])
-    started(sup, target, tools)
-    tick_end(sup, *live, starting=starting, reached=reached)
+    started(sup, target, tools, over=over)
+    tick_end(sup, *live, reached=reached)
     assert (procs(tools) == {}) is ended and tools["where"].exists() is not ended
-    assert (sup.push_held == set()) is ended
+    assert (sup.push_held == {}) is ended
     assert tools["record"].read_text() == ("" if ended else written(tools))
 
 
-def test_a_start_thread_that_runs_now_keeps_its_agent(
+def test_a_start_that_finishes_while_a_tick_runs_is_not_judged_by_that_ticks_reading(
     tools: dict[str, Any], files: dict[str, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Review round 2 of #2819: the tick reads the sessions, then launches a start, then talks
+    to the hub, then looks at the agents. A start that begins its agent and its session in
+    that time is in no session the tick read. Its agent stays; the next reading judges it."""
+    sup, target, logged = stand_in(configured(files, tmp_path), tools["under"])
+    tick_end(sup, during=lambda: started(sup, target, tools))  # read before the start: no session
+    assert list(procs(tools)) == ["4242"] and (tools["where"] / "pid").exists()
+    assert logged == [f"plc-0003: push key: offered ({FINGERPRINT})"]
+    tick_end(sup, session())  # the tick after, its session live
+    assert list(procs(tools)) == ["4242"] and len(logged) == 1
+    tick_end(sup, session(dead=True))  # and the one that sees it dead
+    assert procs(tools) == {} and not tools["where"].exists() and sup.push_held == {}
+
+
+def test_a_start_that_spans_two_ticks_is_judged_by_neither(
+    tools: dict[str, Any], files: dict[str, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The neighbouring window: launched in one tick, still running when the next reads the
+    sessions, finished before that tick looks at the agents."""
     sup, target, _ = stand_in(configured(files, tmp_path), tools["under"])
-    started(sup, target, tools)
-    sup.tasks["plc-0003"] = types.SimpleNamespace(is_alive=lambda: True)
+    tick_end(sup, during=lambda: started(sup, target, tools, over=False))
+    assert list(procs(tools)) == ["4242"]  # under way: no reading judges it
     tick_end(sup)
     assert list(procs(tools)) == ["4242"]
-    sup.tasks["plc-0003"] = types.SimpleNamespace(is_alive=lambda: False)  # ended, none started
-    tick_end(sup)
+    tick_end(sup, during=lambda: settled(sup, target))  # finished after this tick's reading
+    assert list(procs(tools)) == ["4242"]
+    tick_end(sup)  # a reading taken after the start finished, and no session in it
     assert procs(tools) == {} and not tools["where"].exists()
+
+
+def test_a_start_on_an_ssh_host_holds_nothing_and_asks_nothing(
+    tools: dict[str, Any], files: dict[str, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review round 2 of #2819: no agent is ever begun on an ssh host, so a start there, the
+    tick and the close make no call for one. The reason is logged once per start, and only
+    where the repository has a `push_key`."""
+
+    class Untouched:
+        def __getattr__(self, name: str) -> Any:
+            raise AssertionError(f"the ssh host was asked for {name}")
+
+    host = Ssh(name="h", address="h", login="u")
+    for cfg, said in ((configured(files, tmp_path), 1), (parse(base(str(tmp_path / "st"))), 0)):
+        sup, target, logged = stand_in(cfg, tools["under"])
+        target.remote, target.as_user = True, Untouched()
+        started(sup, target, tools, as_user=host)
+        assert len(logged) == said and sup.push_held == {} and sup.push_retry == {}
+        if said:
+            assert logged[0].startswith("plc-0003: push key: none (an ssh host")
+        tick_end(sup)
+        tick_end(sup, session())
+        assert supervisor.Supervisor._stop_push_agent(sup, "plc-0003", target) is True
+        assert len(logged) == said and sup.push_held == {} and sup.push_read == {"local"}
+    assert calls(tools) == [] and not tools["where"].exists()
+
+
+def test_an_excluded_placement_whose_former_agent_is_gone_is_looked_at_no_more(
+    tools: dict[str, Any], files: dict[str, Path], tmp_path: Path, brief: None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:  # fmt: skip
+    sup, target, logged = stand_in(configured(files, tmp_path), tools["under"])
+    started(sup, target, tools)
+    started(sup, target, tools, sandbox=False)  # no key for this start: the former agent ended
+    assert procs(tools) == {} and sup.push_held == {}
+    before = len(calls(tools))
+    tick_end(sup)  # its session gone later: nothing held, nothing asked
+    assert len(calls(tools)) == before and len(logged) == 2
+    # A former agent that cannot be ended stays held, and the tick tries it again.
+    started(sup, target, tools)
+    for flag in ("ignores-TERM", "ignores-KILL"):
+        (tools["room"] / flag).write_text("")
+    started(sup, target, tools, sandbox=False)
+    assert set(sup.push_held) == {HELD} and "could not be seen to end" in logged[-1]
+    tick_end(sup, session())  # the session of that start lives: left alone
+    assert len(logged) == 4
+    tick_end(sup)
+    assert "was not ended" in logged[-1] and set(sup.push_held) == {HELD}
+    for flag in ("ignores-TERM", "ignores-KILL"):
+        (tools["room"] / flag).unlink()
+    sup.clock[0] += supervisor.PUSH_RETRY
+    tick_end(sup)
+    assert procs(tools) == {} and sup.push_held == {} and not tools["where"].exists()
 
 
 def test_the_agents_of_an_earlier_run_are_read_once_and_ended_like_this_runs_own(
@@ -885,12 +973,12 @@ def test_the_agents_of_an_earlier_run_are_read_once_and_ended_like_this_runs_own
         again, _, logged = stand_in(cfg, tools["under"])
         tick_end(again, session())
         assert logged == ["plc-0007: push key: the agent on local is ended"]
-        assert again.push_held == {HELD} and not (other / "push").exists()
+        assert set(again.push_held) == {HELD} and not (other / "push").exists()
         assert again.push_read == {"local"} and list(procs(tools)) == ["4242"]
         assert tools["record"].read_text() == written(tools)
         (other / "push").mkdir()
     tick_end(again)  # read once: what appeared since is none of this run's
-    assert procs(tools) == {} and not tools["where"].exists() and again.push_held == set()
+    assert procs(tools) == {} and not tools["where"].exists() and again.push_held == {}
     assert tools["record"].read_text() == ""
     assert logged[1:] == ["plc-0003: push key: the agent on local is ended"]
     assert (other / "git").is_dir() and (other / "push").is_dir()
@@ -1164,14 +1252,14 @@ def test_a_configuration_without_a_push_key_looks_at_nothing(tmp_path: Path) -> 
     cfg = parse(base(str(tmp_path / "st")))
     sup, target, logged = stand_in(cfg, tmp_path / "files")
     tick_end(sup)  # the one look of a run, for the agents of an earlier configuration: none
-    assert sup.push_read == {"local"} and sup.push_held == set()
+    assert sup.push_read == {"local"} and sup.push_held == {}
     target.as_user = Untouched()
     ctx = placed(tmp_path, grant=config.RepositoryGrant())
     supervisor.Supervisor._push_key(sup, {**PLACED, "id": "plc-0003"}, ctx, target)
     assert supervisor.Supervisor._stop_push_agent(sup, "plc-0003", target) is True
     tick_end(sup, session())
     tick_end(sup)
-    assert logged == [] and sup.push_held == set()
+    assert logged == [] and sup.push_held == {}
 
 
 def test_a_start_without_a_push_key_ends_the_agent_an_earlier_configuration_left(
@@ -1181,7 +1269,7 @@ def test_a_start_without_a_push_key_ends_the_agent_an_earlier_configuration_left
     started(sup, target, tools)
     again, target, logged = stand_in(parse(base(str(tmp_path / "st"))), tools["under"])
     tick_end(again, session())  # the session an earlier run started still runs
-    assert again.push_held == {HELD} and list(procs(tools)) == ["4242"]
+    assert set(again.push_held) == {HELD} and list(procs(tools)) == ["4242"]
     started(again, target, tools)  # its next start, with no key to offer
     assert procs(tools) == {} and not tools["where"].exists() and logged == []
 
@@ -1201,7 +1289,7 @@ def test_an_agent_that_cannot_be_ended_is_tried_again(
 
     monkeypatch.setattr(pushkey, "stop", fails)
     tick_end(sup)
-    assert sup.push_held == {HELD}
+    assert set(sup.push_held) == {HELD}
     assert logged[1:] == ["plc-0003: push key: the agent on local was not ended: OSError"]
     tick_end(sup)  # not at the next tick: an agent that does not go holds up one tick, not all
     assert supervisor.Supervisor._stop_push_agent(sup, "plc-0003", target) is False
@@ -1213,7 +1301,7 @@ def test_an_agent_that_cannot_be_ended_is_tried_again(
     sup.clock[0] += supervisor.PUSH_RETRY
     tick_end(sup)
     assert logged[3:] == ["plc-0003: push key: the agent on local is ended"]
-    assert procs(tools) == {} and sup.push_held == set() and sup.push_retry == {}
+    assert procs(tools) == {} and sup.push_held == {} and sup.push_retry == {}
 
 
 def test_an_agent_that_stays_is_said_with_its_pid_and_blocks_the_next_start(
@@ -1226,7 +1314,7 @@ def test_an_agent_that_stays_is_said_with_its_pid_and_blocks_the_next_start(
         (tools["room"] / flag).write_text("")
     tick_end(sup)
     assert "was not ended: the ssh-agent 4242 of" in logged[1]
-    assert "could not be seen to end" in logged[1] and sup.push_held == {HELD}
+    assert "could not be seen to end" in logged[1] and set(sup.push_held) == {HELD}
     assert tools["record"].read_text() == ""  # emptied first, whatever the agent does
     started(sup, target, tools)  # the next start: no second agent, and the reason said
     assert "push key: none (the ssh-agent 4242 of" in logged[2]
@@ -1352,6 +1440,34 @@ def test_a_session_that_exits_has_its_agent_ended_in_the_tick_that_sees_it(
     living["sup"].tick()
     assert procs(living) == {} and not where.exists() and signals(living) == ["-TERM"]
     assert record_of(living).read_text() == ""
+
+
+def test_a_start_that_is_done_before_its_own_tick_looks_keeps_its_agent(
+    living: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review round 2 of #2819, in a whole tick: the start launched by a tick begins its agent
+    and its session and ends while that tick reports to the hub. The tick read the sessions
+    before; it must not take the placement for one without a session."""
+    sup, backend = living["sup"], living["backend"]
+    report = sup._report
+
+    def slow(desired: Any) -> Any:
+        for task in list(sup.tasks.values()):  # the hub answers slowly: the start gets done
+            task.join(5)
+        return report(desired)
+
+    monkeypatch.setattr(sup, "_report", slow)
+    sup.update([stub_placement()])
+    sup.tick()
+    where = where_of(living)
+    assert SESSION in backend.live and not any(t.is_alive() for t in sup.tasks.values())
+    assert list(procs(living)) == ["4242"] and (where / "pid").exists()
+    assert signals(living) == []
+    sup.tick()  # the tick after, the session live
+    assert list(procs(living)) == ["4242"]
+    backend.exit(SESSION, 1)
+    sup.tick()  # and the one that reads it dead
+    assert procs(living) == {} and not where.exists() and signals(living) == ["-TERM"]
 
 
 def test_a_stop_from_the_hub_ends_the_agent_once_the_session_is_gone(

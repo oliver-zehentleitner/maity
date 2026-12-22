@@ -596,13 +596,20 @@ class Supervisor:
     # (_stop_former_codex_daemon, tsk-51ee14fexd7f). Kept here, never in the saved Record (A3094);
     # a placement's entries go with its record.
     former_codexd_checked: set[tuple[str, str, str]] = field(default_factory=set)
-    # The push key's agents (pushkey.py). `push_held`: (placement id, target name) whose
-    # directory may hold an agent: every one a start of this run began, and every one a former
-    # run left, read once per target (`push_read`). Each tick ends those whose placement has no
-    # live session (`_end_push_agents`), whatever ended the session. `push_retry`: one that
-    # could not be ended, and when it is tried again at the earliest. `push_lock` keeps an end
-    # and a start's own agent (`_push_key`) apart.
-    push_held: set[tuple[str, str]] = field(default_factory=set)
+    # The push key's agents (pushkey.py), on local targets only: none is ever begun on an ssh
+    # host (pushkey.excluded), so nothing here holds, asks or ends anything on one.
+    # `push_held`: (placement id, target name) whose directory may hold an agent: every one a
+    # start of this run began, and every one a former run left, read once per target
+    # (`push_read`). Each tick ends those whose placement has no live session
+    # (`_end_push_agents`), whatever ended the session. An agent is judged only by a reading of
+    # the sessions taken after its start finished: the tick numbers its readings
+    # (`push_reading`, counted before the sessions are read), and each entry's value is the
+    # reading during which its start finished (`_push_settled`), None while that start is
+    # under way and 0 for a former run's. Only a later reading says whether its session lives.
+    # `push_retry`: one that could not be ended, and when it is tried again at the earliest.
+    # `push_lock` keeps an end and a start's own agent (`_push_key`) apart.
+    push_held: dict[tuple[str, str], int | None] = field(default_factory=dict)
+    push_reading: int = 0
     push_read: set[str] = field(default_factory=set)
     push_retry: dict[tuple[str, str], float] = field(default_factory=dict)
     push_lock: threading.Lock = field(default_factory=threading.Lock)
@@ -1297,8 +1304,9 @@ class Supervisor:
 
     def tick(self) -> None:
         now = self.now()
-        with self.lock:  # the starts under way before the sessions are read (_end_push_agents)
-            starting = {pid for pid, task in self.tasks.items() if task.is_alive()}
+        with self.lock:  # numbered before the sessions are read (_end_push_agents)
+            self.push_reading += 1
+            reading = self.push_reading
         snapshots: dict[str, dict[str, Session]] = {}
         for target in self.targets.values():
             try:
@@ -1372,7 +1380,7 @@ class Supervisor:
             }
         self._report(desired)
         self._advertise(running, now)
-        self._end_push_agents(snapshots, starting, now)
+        self._end_push_agents(snapshots, reading, now)
         self._clear_scratch(set(labelled), set(snapshots))
         self._measure(desired, now)
         self.save(if_changed=True)
@@ -2357,17 +2365,23 @@ class Supervisor:
         a repository whose grant names a `push_key`: the key's fingerprint, or why none is
         offered. The start goes on without a key; nothing here refuses it. The key's text is
         in no line and no exception (pushkey.Unavailable). `_start` withdraws the offer again
-        if the start fails after it; from here on the placement is one the tick looks at
-        (`push_held`)."""
+        if the start fails after it and says when the start is over (`_push_settled`); from
+        here until then the placement is held as one whose start is under way, which no tick
+        judges. On an ssh host nothing is held and nothing is asked: no agent is ever begun
+        and no record ever written there, so the reason is logged and that is all."""
         held = (p["id"], target.name)
+        why = pushkey.excluded(context)
+        if target.remote:
+            if context.grant.push_key is not None:
+                self.log(f"{p['id']}: push key: none ({why})")
+            return False
         with self.lock:
             if not self._has_push_keys() and held not in self.push_held:
                 return False  # no key to offer, and no former agent to end
-            self.push_held.add(held)
+            self.push_held[held] = None
             self.push_retry.pop(held, None)
         assert target.agent_files is not None  # noqa: S101 - connected before a launch
         as_user, under = target.as_user, target.agent_files
-        why = pushkey.excluded(context)
         failed = False  # a former agent that stays is said whatever the grant names
         with self.push_lock:
             try:
@@ -2382,6 +2396,8 @@ class Supervisor:
                         return True
                     why = "the repository's grant names no push_key"
                 pushkey.withdraw(as_user, context.agent_dir, under)
+                with self.lock:  # nothing of a former start is left: nothing to look at
+                    self.push_held.pop(held, None)
             except pushkey.Unavailable as exc:
                 why, failed = str(exc), True
             except (OSError, subprocess.SubprocessError) as exc:
@@ -2390,6 +2406,14 @@ class Supervisor:
         if context.grant.push_key is not None or failed:
             self.log(f"{p['id']}: push key: none ({why})")
         return False
+
+    def _push_settled(self, pid: str, target: Target) -> None:
+        """The start that held placement `pid` (`_push_key`) is over, its session begun or
+        not: from the next reading of the sessions on, the tick judges its agent. The reading
+        under way now may have been taken before the session began, so it does not."""
+        with self.lock:
+            if (pid, target.name) in self.push_held:
+                self.push_held[(pid, target.name)] = self.push_reading
 
     def _stop_push_agent(self, pid: str, target: Target) -> bool:
         """Empty the `push_ssh` record of placement `pid` on `target`, end its push key's agent
@@ -2420,7 +2444,7 @@ class Supervisor:
                 self.push_retry[held] = self.now() + PUSH_RETRY
             return False
         with self.lock:
-            self.push_held.discard(held)
+            self.push_held.pop(held, None)
             self.push_retry.pop(held, None)
         if ended:
             self.log(f"{pid}: push key: the agent on {target.name} is ended")
@@ -2452,21 +2476,26 @@ class Supervisor:
             if kind == "d" and inside.split("/")[1:] == [pushkey.DIRECTORY]
         }
         with self.lock:
-            self.push_held |= left
+            for one in left:  # a former run's: any reading of this run may judge it
+                self.push_held.setdefault(one, 0)
             self.push_read.add(target.name)
             self.push_retry.pop(unread, None)
 
     def _end_push_agents(
-        self, snapshots: dict[str, dict[str, Session]], starting: set[str], now: float
+        self, snapshots: dict[str, dict[str, Session]], reading: int, now: float
     ) -> None:
         """Each tick: a placement without a live session has no push key's agent. Every agent
         in `push_held` on a target whose sessions this tick read is ended unless a session of
         its placement runs there, whatever ended the session: its own exit, a stop, a kill of
         the watch's or the own check's, a new generation, a close, a start that failed, a
-        runner that was restarted meanwhile. A placement whose start is under way keeps its
-        agent: one whose start thread ran when this tick began (`starting`; the sessions read
-        may predate its session) or runs now. On a target that did not answer nothing is
-        ended: unknown means kept. Outside the supervisor's lock."""
+        runner that was restarted meanwhile.
+
+        An agent is judged only by a reading of the sessions taken after its start finished.
+        `reading` is the number this tick's reading got before it was taken; an entry whose
+        start is under way (None) or finished during this reading or a later one (its number
+        is not below `reading`) is left alone, whatever `snapshots` shows: they may predate
+        its session. On a target that did not answer nothing is ended: unknown means kept.
+        Outside the supervisor's lock."""
         for name in snapshots:
             if name not in self.push_read:
                 self._read_push_agents(self.targets[name], now)
@@ -2479,10 +2508,10 @@ class Supervisor:
                 for s in found.values()
                 if s.placement and not s.dead
             }
-            under_way = starting | {pid for pid, task in self.tasks.items() if task.is_alive()}
             over = sorted(
-                held for held in self.push_held
-                if held[1] in snapshots and held not in live and held[0] not in under_way
+                held for held, settled in self.push_held.items()
+                if settled is not None and settled < reading
+                and held[1] in snapshots and held not in live
             )  # fmt: skip
         for pid, name in over:
             self._stop_push_agent(pid, self.targets[name])
@@ -2837,6 +2866,7 @@ class Supervisor:
             # the prompt are built: they deny `git push` and name `maity git push` only where
             # the key is offered. If anything from here to the session's own start fails, the
             # record is emptied and the agent ended here, not left for the tick to find.
+            # Either way the tick judges record and agent only from its next reading on.
             try:
                 if self._push_key(p, context, target):
                     context = dataclasses.replace(context, push_key=True)
@@ -2871,6 +2901,8 @@ class Supervisor:
             except BaseException:
                 self._stop_push_agent(p["id"], target)
                 raise
+            finally:
+                self._push_settled(p["id"], target)
         except workspace.Refused as refused:
             if refused.why:  # only the service log gets the full local explanation
                 self.log(f"{p['id']}: {refused.reason}: {refused.why}")
