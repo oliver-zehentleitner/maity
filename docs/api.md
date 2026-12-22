@@ -8075,8 +8075,10 @@ The member the agent reports
 to keeps its `member_not_listening` and `member_not_listening_escalated`
 either way, when that member is not
 a boss of another owner (§6.2), since the team needs them
-to re-route. A boss of another owner does not receive them. When the profile's owner changes, the instance moves to
-the new owner's digest at the next hour, and the profile leaves every
+to re-route. A boss of another owner does not receive them. Not built
+yet: comes with the owner-change feature. When the profile's owner
+changes, the instance is to move to
+the new owner's digest at the next hour, and the profile to leave every
 cross-project group chat of its old owner (§9.5).
 
 **Silence after `seen`.** Answering `seen` records, for every instance
@@ -9087,8 +9089,9 @@ no owner gate: whoever controls a listed agent — its owner, and
 whoever runs its instances — can read every restricted text of the
 project through it, whether or not that human is in the set. Listing
 an agent is therefore a choice about its owner too, and when the
-agent's owner changes the agent leaves the list (below, "Every way
-into the set"). Wherever the
+agent's owner changes the agent is to leave the list (below, "Every way
+into the set"; not built yet: comes with the owner-change feature).
+Wherever the
 dashboard shows the list or the set — the setting, the preview below —
 it shows each agent with its owner next to it. A proxy (§2.3) and a
 bridge's `Maity-For` call (§2.3, "The bridge") get no access of their
@@ -9156,7 +9159,8 @@ it then); a trust change that raises a guest to `member` or above
 (§6.2), the hub's raise of a guest to trust `owner` for an
 organisation's owner included (§6.26); the end of an
 isolation (§6.2); and a change of an agent profile's owner (§5.3,
-§6.23, §9.5, §15.7), which under `all_except` brings the agent in when
+§6.23, §9.5, §15.7; not built yet: comes with the owner-change
+feature), which under `all_except` is to bring the agent in when
 its new owner is in the set and its old one was not. Under
 `all_except` the last four widen the set without a change of the
 setting, and under `nobody_except` the join, the trust change and the
@@ -11417,14 +11421,16 @@ becomes an organisation's owner and for a guest who already owns the
 organisation the project is transferred into, with `cause:
 trust_raised`), the end of an
 isolation, an agent's owner change from an owner
-left out to one in the set — writing one `entered` event that the set
+left out to one in the set (not built yet: comes with the owner-change
+feature) — writing one `entered` event that the set
 reads and nobody outside it, not the see-all; a guest raised under
 `all_except` reading every text. Under `nobody_except`, a listed
 agent whose owner changes taken off the list, refused on each route,
 and one `left` event with `cause: owner_changed` that the set reads
 and the agent does not; a listed agent out of the set when its owner
 changes (isolated, its owner a guest) taken off the list with
-`project_updated` and no `left`; under `nobody_except` a listed agent
+`project_updated` and no `left` (both not built yet: come with the
+owner-change feature); under `nobody_except` a listed agent
 whose owner is a guest coming back, with `entered` and `cause:
 trust_raised`, when its owner is raised; under `nobody_except` a listed
 agent whose owner is no member and that is not isolated coming back
@@ -18555,16 +18561,20 @@ project's request list:
   when what it shows changes, a new one following, or none is away any
   more (§5.3); an outage notice
   when the placement recovers, is stopped or deleted, the project is
-  archived or deleted, or the profile's owner changes (§15.7); a Keep
+  archived or deleted, or the profile's owner changes (§15.7; the last
+  not built yet: comes with the owner-change feature); a Keep
   the Why notice when the instance confirms, is removed, replaced or
   detached from the project (§6.17),
   the membership ends, the agent profile is deleted,
   `policy.keep_the_why` becomes `optional`, `memory.provider` becomes
-  `none`, or the profile's owner changes (§6.23); a report request when
+  `none`, or the profile's owner changes (§6.23; no route changes an
+  owner yet); a report request when
   its report is resolved or expires, with the reason `resolved` or
   `expired` (§16.8); after an owner change
   of an open outage or a still outstanding commitment the hub files a
-  new notice to the new owner — and the human it
+  new notice to the new owner (no route changes an owner yet, and for an
+  outage this is not built yet: comes with the owner-change feature) —
+  and the human it
   is addressed to (`POST /requests/{id}/withdraw` `{"reason"?}`), except
   a report request, which is `resolve_the_report` for them (§16.8),
   withdraw a personal request. Nobody else does: the asking agent, any
@@ -18583,9 +18593,9 @@ project's request list:
   `members:admin`, an agent other than the asker getting `forbidden`
   likewise (§2.3, "The bridge"); and the consent to a transfer into an
   organisation, withdrawn by the human who started the transfer (§6.26).
-  When a profile's owner changes, the
-  profile also leaves every cross-project group chat of the old owner
-  (§9.5).
+  Not built yet: comes with the owner-change feature. When a profile's
+  owner changes, the profile is also to leave every cross-project group
+  chat of the old owner (§9.5).
 - **Filed by the hub** (`filed_by: "hub"`, above). No instance asked
   it, so its events (below) have the addressed owner as `member:` when
   a member, and nobody else — never the agent named in `asked_by`, none
@@ -26971,9 +26981,10 @@ request when it is still open, with the placement's next report of
 `state: running`, when the placement is stopped (`desired:
 stopped` carried out) or deleted, or when the project is archived or
 deleted; the next failing report after that opens a new outage and a
-new request. When the agent profile's owner changes during an open
-outage, the hub withdraws the old owner's request, if still open, and
-files a new one to the new owner for the same outage. The owner may answer `seen` or
+new request. Not built yet: comes with the owner-change feature. When
+the agent profile's owner changes during an open
+outage, the hub is to withdraw the old owner's request, if still open, and
+file a new one to the new owner for the same outage. The owner may answer `seen` or
 withdraw the request; that closes the request and not the outage, so
 no second request follows until the placement has run again.
 `rate_limited` opens no outage: the runner starts the agent again at
