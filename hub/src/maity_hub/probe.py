@@ -31,7 +31,7 @@ from collections.abc import Callable
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import Connection, Engine, delete, insert, select, update
+from sqlalchemy import Connection, Engine, select, update
 from sqlalchemy.exc import NoResultFound
 
 if TYPE_CHECKING:
@@ -43,6 +43,7 @@ from maity_hub import (
     forge,
     forge_access,
     merged,
+    observations,
     public_pages,
     releases,
     rules,
@@ -104,13 +105,7 @@ class Observation:
 
 
 def _cached(conn: Connection, project_id: str, kind: str, ref: str) -> Any:
-    return conn.execute(
-        select(t.forge_observation).where(
-            t.forge_observation.c.project_id == project_id,
-            t.forge_observation.c.kind == kind,
-            t.forge_observation.c.ref == ref,
-        )
-    ).first()
+    return observations.row(conn, project_id, kind, ref)
 
 
 def _read(fg: forge.Forge | Reader, repository: str, kind: str, ref: str) -> dict[str, Any]:
@@ -280,18 +275,7 @@ def _put(
         if stored is not None and stored.observed_at > observed_at:
             # A slower read that started earlier must not replace a newer one.
             return Observation(dict(stored.data), stored.observed_at, fresh=True)
-        conn.execute(
-            delete(t.forge_observation).where(
-                t.forge_observation.c.project_id == project.id,
-                t.forge_observation.c.kind == kind,
-                t.forge_observation.c.ref == ref,
-            )
-        )
-        conn.execute(
-            insert(t.forge_observation).values(
-                project_id=project.id, kind=kind, ref=ref, observed_at=observed_at, data=data
-            )
-        )
+        observations.replace(conn, project.id, kind, ref, observed_at, data)
         if kind == "tag" and data.get("found"):
             _mark_released(conn, project.id, ref, observed_at)
         observation = Observation(data, observed_at, fresh=True)
@@ -454,22 +438,7 @@ def _kept(engine: Engine, project: Any, sha: str, answer: CommitObservation) -> 
         stored = _cached(conn, project.id, COMMIT_ANSWER, sha)
         if stored is not None and stored.observed_at > answer.observed_at:
             return answer  # a slower read that started earlier keeps the newer answer
-        conn.execute(
-            delete(t.forge_observation).where(
-                t.forge_observation.c.project_id == project.id,
-                t.forge_observation.c.kind == COMMIT_ANSWER,
-                t.forge_observation.c.ref == sha,
-            )
-        )
-        conn.execute(
-            insert(t.forge_observation).values(
-                project_id=project.id,
-                kind=COMMIT_ANSWER,
-                ref=sha,
-                observed_at=answer.observed_at,
-                data=data,
-            )
-        )
+        observations.replace(conn, project.id, COMMIT_ANSWER, sha, answer.observed_at, data)
     return answer
 
 
@@ -497,18 +466,13 @@ def _announce_for_release(
     observation: Observation,
 ) -> None:
     """`probe_observed` on the open release when the changed ref is one of its own."""
-    card = conn.execute(
-        select(t.card).where(
-            t.card.c.project_id == project_id, t.card.c.release_in_flight.is_(True)
-        )
-    ).first()
+    card = releases.open_release(conn, project_id)
     if card is None:
         return
     if kind == "tag":
         own = ref == f"v{card.release_version}"
     elif kind == "pr":
-        numbers = {e["number"] for e in releases.release_view(conn, card, fg)["pull_requests"]}
-        own = int(ref) in numbers
+        own = int(ref) in releases.pr_numbers(conn, card)
     else:
         own = False
     if own:
@@ -679,8 +643,8 @@ def observe_report(engine: Engine, fg: forge.Forge, card_id: str, max_age: int =
         # report (a second wrong head is news). Otherwise it is still emitted, to nobody: the
         # owners' and admins' views read every event and show the report's new state (§8.2).
         first = current.report.get("observed") is None
-        told = _last_announced(conn, card.project_id, card_id, audience)
-        baseline = _last_observed(conn, card.project_id, card_id)
+        recent = _recent_observed(conn, card.project_id, card_id)
+        told, baseline = _last_announced(recent, audience), _last_observed(recent)
         if not (_news(stored, told, baseline) or (first and mismatch)):
             audience = []
         emit(
@@ -746,23 +710,32 @@ def _news(
     return bool(earlier.get("status") != new.get("status"))
 
 
-def _last_observed(conn: Connection, project_id: str, card_id: str) -> dict[str, Any] | None:
-    """The card's last stored report observation, as `_seen` reads it, whoever it woke (an
-    event to nobody included); None when none is within ANNOUNCED_LOOKBACK. Every change of
-    what an observation shows is emitted, so this is the observation before the one stored."""
+def _recent_observed(conn: Connection, project_id: str, card_id: str) -> list[Any]:
+    """The card's latest ANNOUNCED_LOOKBACK `probe_observed` events, newest first, with their
+    payload and audience; a redacted event says nothing and is left out. Both scans below run
+    over the same rows, read once per observation."""
     e = t.event.c
-    rows = conn.execute(
-        select(e.payload)
-        .where(
-            e.project_id == project_id,
-            e.subject_type == "task",
-            e.subject_id == card_id,
-            e.kind == "probe_observed",
-            e.redacted.is_(False),
-        )
-        .order_by(e.seq.desc())
-        .limit(ANNOUNCED_LOOKBACK)
-    ).all()
+    return list(
+        conn.execute(
+            select(e.payload, e.audience)
+            .where(
+                e.project_id == project_id,
+                e.subject_type == "task",
+                e.subject_id == card_id,
+                e.kind == "probe_observed",
+                e.redacted.is_(False),
+            )
+            .order_by(e.seq.desc())
+            .limit(ANNOUNCED_LOOKBACK)
+        ).all()
+    )
+
+
+def _last_observed(rows: list[Any]) -> dict[str, Any] | None:
+    """The card's last stored report observation, as `_seen` reads it, whoever it woke (an
+    event to nobody included); None when none is within the rows (`_recent_observed`). Every
+    change of what an observation shows is emitted, so this is the observation before the one
+    stored."""
     for row in rows:
         payload = row.payload or {}
         if "observed" in payload:
@@ -776,28 +749,13 @@ def _last_observed(conn: Connection, project_id: str, card_id: str) -> dict[str,
 ANNOUNCED_LOOKBACK = 20
 
 
-def _last_announced(
-    conn: Connection, project_id: str, card_id: str, audience: list[str]
-) -> tuple[Any, Any] | None:
+def _last_announced(rows: list[Any], audience: list[str]) -> tuple[Any, Any] | None:
     """What the card's last report observation told all of `audience` said, as `_seen` reads it,
     or None. An event that woke nobody, or not all of them (a card claimed anew, a mismatch now
     told to the admins too), told them nothing. A release card's own events carry
-    `observations` instead and are passed over; a redacted event says nothing."""
+    `observations` instead and are passed over."""
     if not audience:
         return None
-    e = t.event.c
-    rows = conn.execute(
-        select(e.payload, e.audience)
-        .where(
-            e.project_id == project_id,
-            e.subject_type == "task",
-            e.subject_id == card_id,
-            e.kind == "probe_observed",
-            e.redacted.is_(False),
-        )
-        .order_by(e.seq.desc())
-        .limit(ANNOUNCED_LOOKBACK)
-    ).all()
     for row in rows:
         payload = row.payload or {}
         if "observed" in payload and set(audience) <= set(row.audience or []):
@@ -819,17 +777,10 @@ def observe_release(
     if not fg.probes(project.repository_url):
         return False
     with engine.connect() as conn:
-        card = conn.execute(
-            select(t.card).where(
-                t.card.c.project_id == project_id, t.card.c.release_in_flight.is_(True)
-            )
-        ).first()
+        card = releases.open_release(conn, project_id)
         if card is None:
             return False
-        refs = [
-            ("pr", str(entry["number"]))
-            for entry in releases.release_view(conn, card, fg)["pull_requests"]
-        ]
+        refs = [("pr", str(number)) for number in releases.pr_numbers(conn, card)]
     refs.append(("tag", f"v{card.release_version}"))
     changed = False
     for kind, ref in refs:  # each observe() announces and rechecks its own change
@@ -916,7 +867,6 @@ def sweep(engine: Engine, fg: forge.Forge, stop: worker_runs.Stopping | None = N
                 (t.card.c.closed_at.is_(None)) | (t.card.c.closed_at > since),
             )
         ).all()
-    with engine.connect() as conn:
         visible = list(
             conn.execute(
                 select(t.project.c.id, t.project.c.repository_url, t.project.c.repository_public)
@@ -1256,16 +1206,40 @@ def observe_links(engine: Engine, fg: forge.Forge, project_id: str) -> int:
     return links.observe(engine, fg.for_project(project_id), project_id)
 
 
-def _guarded(work: Callable[..., Any], *args: Any) -> bool:
-    """Run one piece of work; False when the forge did not answer."""
+def _run(
+    work: Callable[..., Any],
+    args: tuple[Any, ...],
+    project: tuple[set[str], str] | None = None,
+    failed: list[forge.ForgeUnavailableError] | None = None,
+) -> bool | None:
+    """Run one piece of work and log what went wrong; the one except chain of `_guarded`
+    and `_covered`. False when the forge did not answer. With `project` (the round's
+    `not_covered` and the project's id), a repository no source covers is None instead,
+    remembered there and logged with the project."""
     try:
         work(*args)
     except forge.ForgeUnavailableError as error:
+        if project is not None and isinstance(
+            error, (forge.NotCoveredError, forge.InvalidRepositoryError)
+        ):
+            # A URL that names no repository is that project's own fault, as a missing grant
+            # is: left out for the round, never the end of the round for every later project.
+            not_covered, project_id = project
+            log.warning("probe: project %s: %s", project_id, error)
+            not_covered.add(project_id)
+            return None
         log.warning("probe: %s", error)  # the next round tries again
+        if failed is not None:
+            failed.append(error)
         return False
     except Exception:
         log.exception("probe: %s failed", work.__name__)
     return True
+
+
+def _guarded(work: Callable[..., Any], *args: Any) -> bool:
+    """Run one piece of work; False when the forge did not answer."""
+    return bool(_run(work, args))
 
 
 def _covered(
@@ -1279,22 +1253,7 @@ def _covered(
     `not_covered` then remembers for the round. It costs the other projects nothing, and the line
     names the project, as the reason alone can't be told apart when several have it. A read the
     forge did not answer is False, and its error goes to `failed` when one is given."""
-    try:
-        work(*args)
-    except (forge.NotCoveredError, forge.InvalidRepositoryError) as error:
-        # A URL that names no repository is that project's own fault, as a missing grant
-        # is: left out for the round, never the end of the round for every later project.
-        log.warning("probe: project %s: %s", project_id, error)
-        not_covered.add(project_id)
-        return None
-    except forge.ForgeUnavailableError as error:
-        log.warning("probe: %s", error)  # the next round tries again
-        if failed is not None:
-            failed.append(error)
-        return False
-    except Exception:
-        log.exception("probe: %s failed", work.__name__)
-    return True
+    return _run(work, args, (not_covered, project_id), failed)
 
 
 QUEUE_MAX = 1000  # jobs waiting at once; past it a job is left to the rounds

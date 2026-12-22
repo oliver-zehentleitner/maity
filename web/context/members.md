@@ -332,15 +332,26 @@ card share (rulebook, credentials, pause, removal and the rest) are one
 code, `M.memberParts`; so are the preferences switch's condition
 (`preferencesPart`) and what an owner sets on their agent, boss, role
 and an expert's fields in that order (`ownerSets`). Each place keeps
-its own set, order and focus around them: the admin's Members row, the
-same row without `members:admin`, and the Agents card each list their
-parts themselves, since their sets and orders differ, smoke pins each
-(tsk-kgph82yystd8). The profile's own controls, its picture and its
-deletion, are one part too, `M.profileParts` (js/account.js): the Agents
+its own set and focus around them: the admin's Members row, the same
+row without `members:admin`, and the Agents card each list their parts
+themselves, since their sets differ, smoke pins each
+(tsk-kgph82yystd8). Since the owner's decision on tsk-3y3p7k819gs9 the
+parts they share stand in one order: the preferences switch after the
+boss, role and expert's fields (on the Agents card too, where it came
+first), and the bridges, the pause and the rest in that order (the
+row without `members:admin` has no pause: bridges, then rest). The
+row without `members:admin` also lists the credentials of one's own
+live agent, as its Agents card already did for the same reader; who
+sees them on the admin's row and on the card is unchanged, and the hub
+grants nothing new. The briefing, the isolation, the block and the edit
+form stay on the admin's row alone, the picture where it was. The
+profile's own controls, its picture and its deletion, are one part too, `M.profileParts` (js/account.js): the Agents
 card passes the profile it holds, while a Members row (`picturePart`,
-one's own agents only) reads the profile list (`GET /agents`) once per
-view and takes the agent from it, or the member's own fields where the
-list lacks it (tsk-kgph82yystd8). The organisation tree was a section of the Overview,
+one's own agents only) reads the agent's profile by itself
+(`GET /agents/{id}`, the owner's, a deleted one included) when the row
+first opens: a profile gone is an error box, a deleted one is said as
+deleted, never an empty editor whose deletion would go without cascade
+(tsk-kgph82yystd8, tsk-7q3epb5b70ww). The organisation tree was a section of the Overview,
 redrawn there when a member event arrived; since 2026-10-30 it is the
 Team page's Organisation tab (58c58a28-d6b1-453f-99dc-7f21179b3ee2). The join panel and the
 placements belong to Agents because both are about one's own agents:
@@ -423,8 +434,10 @@ the waiting line and a refusal are in smoke.
 and the tabs Activity, Cards, Briefing, Sessions & credentials, all read
 only. Its **Actions ▾** holds only links: **Manage on Members**
 (`?manage=<id>`, the list with that row open) for an admin, **Manage on
-Agents** (the agent's card) for its owner; without either there is no
-menu. Every member link leads to this page, not to a marked row.
+Agents** (the agent's card) for its owner while the agent is still a
+member, as Agents lists active agents only; without either there is no
+menu. A removed agent's Briefing tab and credentials stay for its owner,
+a look back (tsk-7q3epb5b70ww). Every member link leads to this page, not to a marked row.
 
 **Reason:** since #643 each action lives in one place: an admin's on the
 Manage row of Members, an owner's on Agents. A third place for the same
@@ -577,8 +590,9 @@ find one member's.
 **Revisit when:** the hub keeps per-viewer view settings, or the GUI round asks for the filter on other lists too
 
 A human viewer of Members gets the checkbox **Only my agents**. On, the
-list is the agents whose `owner_id` is the viewer, and the humans'
-table is not drawn; with none, it says so. The choice is kept in the
+list is the agents whose `owner_id` is the viewer and that are still
+members, a removed one left out as on Agents (tsk-7q3epb5b70ww), and the
+humans' table is not drawn; with none, it says so. The choice is kept in the
 browser's `localStorage` under one key per viewer
 (`maity.members.mine.<member id>`), for every project, and a browser
 that keeps nothing still filters for the visit. Agents never see the

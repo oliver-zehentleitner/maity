@@ -107,7 +107,8 @@ def test_the_forge_login_is_hidden_only_when_asked(tmp_path: Path) -> None:
 
 
 def decide(harness_id: str, sandbox: bool, repository: str, public: bool,
-           monkeypatch: pytest.MonkeyPatch) -> tuple[bool, list[str], list[str]]:  # fmt: skip
+           monkeypatch: pytest.MonkeyPatch,
+           forge: str = ghpr.GITHUB) -> tuple[bool, list[str], list[str]]:  # fmt: skip
     """`Supervisor._forge_login` on a stand-in: its answer, its log, and what was asked."""
     asked: list[str] = []
     logged: list[str] = []
@@ -120,7 +121,9 @@ def decide(harness_id: str, sandbox: bool, repository: str, public: bool,
     harness = config.Harness(harness_id, ("interactive",), "interactive")
     p = {"id": "plc-0003", "workspace": {"repository": repository}}
     sup = types.SimpleNamespace(log=logged.append)
-    hidden = supervisor.Supervisor._forge_login(sup, p, harness, sandbox)  # type: ignore[arg-type]
+    hidden = supervisor.Supervisor._forge_login(
+        sup, p, harness, sandbox, forge  # type: ignore[arg-type]
+    )
     return hidden, logged, asked
 
 
@@ -146,6 +149,84 @@ def test_other_placements_keep_the_login_unasked(
     monkeypatch: pytest.MonkeyPatch, harness_id: str, sandbox: bool, repository: str
 ) -> None:
     assert decide(harness_id, sandbox, repository, True, monkeypatch) == (False, [], [])
+
+
+GITLAB_REPOSITORY = "gitlab.example.org/g/sub/p"
+
+
+FORGES = (("gitlab.example.org", ghpr.GITLAB),)
+# A GitLab repository with a push record, and two without one: a port, and a path the push
+# record does not take (`gitpush.plain_repository`). `[forges]` names all three by their host.
+GITLAB_PLACED = [
+    (f"https://{GITLAB_REPOSITORY}", True),
+    ("ssh://git@gitlab.example.org:2222/g/p.git", False),
+    ("https://gitlab.example.org/g", False),
+]
+
+
+@pytest.mark.parametrize(("repository", "recorded"), GITLAB_PLACED,
+                         ids=["push-record", "port", "no-recorded-path"])  # fmt: skip
+@pytest.mark.parametrize("public", [True, False])
+def test_a_gitlab_repository_has_the_login_hidden_and_is_never_asked(
+    monkeypatch: pytest.MonkeyPatch, public: bool, repository: str, recorded: bool
+) -> None:
+    """tsk-6c02a52txsxn: every sandboxed Claude Code placement of a repository the runner's
+    `[forges]` makes GitLab's starts with gh's login directory hidden, whatever the repository
+    would answer and whether or not it has a push record (review round 1 of #2817: a
+    repository with a port has none); the anonymous check is not run for it, and the log
+    names the state in its own words."""
+    forge = config.forge_of(FORGES, repository)
+    assert forge == ghpr.GITLAB
+    assert bool(adapters.pushed_repository("claude-code", {"workspace": {
+        "repository": repository}})) is recorded  # fmt: skip
+    hidden, logged, asked = decide("claude-code", True, repository, public, monkeypatch, forge)
+    assert hidden is True and asked == []
+    assert logged == ["plc-0003: forge login: gitlab, login directory hidden"]
+    assert adapters.LOGIN_GITLAB not in (adapters.LOGIN_PUBLIC, adapters.LOGIN_PRIVATE)
+    assert ".config" not in logged[0] and "gh" not in logged[0].split()
+
+
+@pytest.mark.parametrize(
+    ("harness_id", "sandbox"),
+    [("codex", True), ("opencode", True), ("antigravity", True), ("claude-code", False)],
+)  # fmt: skip
+def test_other_gitlab_placements_keep_the_login_unasked(
+    monkeypatch: pytest.MonkeyPatch, harness_id: str, sandbox: bool
+) -> None:
+    """As for GitHub: another harness, and Claude Code without its sandbox, keep gh's login
+    directory readable on a GitLab repository, nothing asked and nothing logged."""
+    for repository, _ in GITLAB_PLACED:
+        assert decide(harness_id, sandbox, repository, True, monkeypatch, ghpr.GITLAB) == (
+            False, [], [],
+        )  # fmt: skip
+
+
+@pytest.mark.parametrize("repository", ["", "/srv/g/p"])
+def test_a_placement_without_a_repository_host_is_no_gitlab_placement(
+    monkeypatch: pytest.MonkeyPatch, repository: str
+) -> None:
+    """No repository, or one that names no host: `[forges]` has nothing to list it by, so it
+    is not GitLab's, and without a push record nothing is hidden, asked or logged."""
+    forge = config.forge_of(FORGES, repository)
+    assert forge == ghpr.GITHUB
+    assert decide("claude-code", True, repository, True, monkeypatch, forge) == (False, [], [])
+
+
+def test_a_gitlab_placement_with_the_login_hidden_keeps_its_git_push(tmp_path: Path) -> None:
+    """What the hidden login changes in a sandboxed GitLab placement's settings: gh's directory
+    in the sandbox's two deny lists, as for a public GitHub repository, and nothing about the
+    push: `git push` stays allowed, and no push goes through `maity`."""
+    home, clone = tmp_path / "home", tmp_path / "st" / "ws" / "p" / "agent-3"
+    login = home / ".config" / "gh"
+    placed = {**PLACEMENT, "workspace": {"repository": f"https://{GITLAB_REPOSITORY}"}}
+    hidden = supervisor.private_paths(None, home, clone, maity_outside=True, forge_login=True)
+    ctx = context(tmp_path, sandbox=True, placement=placed, forge=ghpr.GITLAB, private=hidden)
+    assert adapters.pushes_through_maity(ctx) is False
+    found = adapters.claude_settings(ctx)
+    fs = found["sandbox"]["filesystem"]
+    assert str(login) in fs["denyRead"] and str(login) in fs["denyWrite"]
+    assert "Bash(git push *)" in found["permissions"]["allow"]
+    assert not {f"Bash({rule})" for rule in PUSH_RULES} & set(found["permissions"]["deny"])
 
 
 def test_no_login_is_hidden_without_a_push_record(monkeypatch: pytest.MonkeyPatch) -> None:
