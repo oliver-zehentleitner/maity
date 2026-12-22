@@ -578,10 +578,11 @@ def _packet(
     bridging_for = connections["bridging_for"]
     # An agent with trust `outside` reads the project as its owner reads it from outside
     # (§2.3 "Outside"): not the rules' text, which `GET …/rules` serves, and the rest of the
-    # packet as `_from_outside` narrows it.
+    # packet as `_from_outside` narrows it; the view of what it is told leaves out the same
+    # (`told.member_parts_given`, §19.3.1).
     outside = access.reads_from_outside(mine)
     # The supervised duty and a bridge's guide are in every packet: neither moves the version.
-    if not outside and (changed or body.supervisor is not None or bridging_for):
+    if told.member_parts_given(mine) and (changed or body.supervisor is not None or bridging_for):
         rules_block["markdown"] = rules.for_member(
             conn,
             project,
@@ -801,7 +802,7 @@ def _packet(
         "peers": peers,
         "operations": operations(project, mine.trust, mine.role_base, full_name),
     }
-    return _from_outside(conn, packet, mine) if outside else packet
+    return packet if told.member_parts_given(mine) else _from_outside(conn, packet, mine)
 
 
 # The keys of the packet's `project` an agent with trust `outside` reads (§2.3 "Outside"): those

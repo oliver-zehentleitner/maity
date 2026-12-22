@@ -169,9 +169,24 @@ def _view(
     if reader is None:  # what §6.2 lets an owner outside read of the agent
         return {**head, "membership": outside}
     supervised = _supervised(conn, viewed.id, credential)
-    setup = told.setup_block(conn, project)
     check_in = onboarding.hint(conn, project, target, supervised=supervised)
-    keep_the_why = told.keep_the_why_block(project, settings, credential)
+    rules_block: dict[str, Any] = {"version": project.rules_version}
+    project_parts: dict[str, Any] = {}
+    # An agent with trust `outside` gets no rules text, no setup and no Keep the Why at resume
+    # (§2.3 "Outside"), so its view shows none either: the resume's own decision and keys.
+    if told.member_parts_given(viewed):
+        rules_block["markdown"] = rules.for_member(
+            conn, project, viewed, supervised=supervised, bridging_for=bridging_for
+        )
+        keep_the_why = told.keep_the_why_block(project, settings, credential)
+        project_parts = {
+            **told.setup_block(conn, project),
+            # The view's own key order, the instruction last (hub/context/memory.md 045c1c5f).
+            "keep_the_why": {
+                **{k: keep_the_why[k] for k in (*KEEP_THE_WHY, *COMMITMENT) if k in keep_the_why},
+                "instruction": keep_the_why["instruction"],
+            },
+        }
     return {
         **head,
         **({"onboarding": check_in} if check_in else {}),
@@ -182,19 +197,9 @@ def _view(
             "isolated": None,
             **outside,
         },
-        "rules": {
-            "version": project.rules_version,
-            "markdown": rules.for_member(
-                conn, project, viewed, supervised=supervised, bridging_for=bridging_for
-            ),
-        },
+        "rules": rules_block,
         "preferences": _preferences(texts, caller),
-        **setup,
-        # The view's own key order, the instruction last (hub/context/memory.md 045c1c5f).
-        "keep_the_why": {
-            **{k: keep_the_why[k] for k in (*KEEP_THE_WHY, *COMMITMENT) if k in keep_the_why},
-            "instruction": keep_the_why["instruction"],
-        },
+        **project_parts,
         "memory": _memory(conn, viewed, agent.id, reader, owns),
     }
 

@@ -35923,7 +35923,10 @@ not in the packet, req-yg92aqzf1knw: today `guide` and the one-text
 carries them (§19.4), `keep_the_why`, `onboarding` and `setup` when the
 packet would carry them, and `memory` in the packet's compact view
 (§19.3, with `total` and `truncated`); for an isolated agent, the small
-packet it would get (§6.2, "Isolation") and nothing more. Never events,
+packet it would get (§6.2, "Isolation") and nothing more. For an agent
+with trust `outside` it shows only what that agent gets (§2.3,
+"Outside"): `rules` with their version and without their text, and no
+`setup` and no `keep_the_why`. Never events,
 cards, requests, the handover, a cursor or a credential. The supervised
 parts (`onboarding`'s instruction and the rules' duty line, §15.11) are
 the ones a resume of the instance named by `?instance=` would get from
