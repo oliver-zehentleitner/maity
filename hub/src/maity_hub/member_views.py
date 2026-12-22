@@ -186,9 +186,10 @@ def presences(
     owners: dict[str, str] | None = None,
     now: datetime | None = None,
 ) -> dict[int, str]:
-    """Per membership row its `presence` exactly as `member_views` shows it, without the rest
-    of the view, in a number of reads that does not grow with the rows: for the sweep, the
-    reconcile, cover, the jour fixe and the public pages (`availability.presences_of`).
+    """Per membership row its `presence` exactly as `member_views` shows it at the same instant,
+    without the rest of the view, in a number of reads that does not grow with the rows: for
+    the sweep, the reconcile, cover, the jour fixe and the public pages
+    (`availability.presences_of`).
     Without `carry` what bridges carry is left out (`_carried_presence`, which reads its
     bridges with it). `owners` (agent id -> owner id) is the caller's read, when it has one;
     `now` the caller's reading of the clock, else one reading here for the whole call."""

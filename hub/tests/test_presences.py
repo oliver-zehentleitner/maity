@@ -17,6 +17,7 @@ from maity_hub import tables as t
 from maity_hub.auth import credentials
 from maity_hub.availability import presences_of
 from maity_hub.ids import new_id
+from maity_hub.seen import AWAY, ONLINE, SEEN_EVERY
 from tests import factory
 from tests.statements import count_statements
 
@@ -465,6 +466,68 @@ def test_one_reading_of_the_clock_per_call(
         mv.member_views(conn, rows)
     assert None not in nows
     assert len(set(nows)) == 1
+
+
+def _across_the_cutoff(
+    engine: Engine, monkeypatch: pytest.MonkeyPatch, cutoff: timedelta
+) -> dict[tuple[str, timedelta], tuple[str, str]]:
+    """A human membership and an agent instance whose latest call (`seen.latest_call`) is
+    exactly `cutoff` before one pinned `now`, and one microsecond more: per (kind, past the
+    cutoff) the presence `presences` gives and the one `member_views` shows, both at that
+    `now`."""
+    project_id = factory.project(engine)
+    owner = factory.human(engine)
+    now = clock.now()
+    ids: dict[tuple[str, timedelta], int] = {}
+    for past in (timedelta(0), timedelta(microseconds=1)):
+        ago = SEEN_EVERY + cutoff + past
+        human = factory.membership(engine, project_id, human_id=factory.human(engine))
+        with engine.begin() as conn:
+            conn.execute(
+                update(t.membership)
+                .where(t.membership.c.id == human)
+                .values(last_seen_at=now - ago)
+            )
+        ids[("human", past)] = human
+        agent = factory.agent(engine, project_id, owner)
+        with engine.begin() as conn:
+            conn.execute(
+                update(t.credential)
+                .where(t.credential.c.id == agent.credential_id)
+                .values(last_used_at=now - ago)
+            )
+        ids[("instance", past)] = agent.membership_id
+    monkeypatch.setattr(clock, "now", lambda: now)
+    with engine.connect() as conn:
+        rows = _rows(conn, project_id)
+        found = mv.presences(conn, rows)
+        assert mv.presences(conn, rows, now=now) == found
+        shown = _from_views(conn, rows)
+    return {key: (found[i], shown[i]) for key, i in ids.items()}
+
+
+def test_the_online_cutoff_is_inclusive_and_shared(
+    migrated: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """At one pinned `now`, a latest call exactly `ONLINE` ago is online and one microsecond
+    earlier away, for a human membership and for an agent instance (`instances.presence`),
+    in `presences` and in `member_views` alike (§5.3, `seen.presence_by_age`)."""
+    found = _across_the_cutoff(migrated, monkeypatch, ONLINE)
+    for kind in ("human", "instance"):
+        assert found[(kind, timedelta(0))] == ("online", "online"), kind
+        assert found[(kind, timedelta(microseconds=1))] == ("away", "away"), kind
+
+
+def test_the_away_cutoff_is_inclusive_and_shared(
+    migrated: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """At one pinned `now`, a latest call exactly `AWAY` ago is away and one microsecond
+    earlier offline, for a human membership and for an agent instance, in `presences` and in
+    `member_views` alike."""
+    found = _across_the_cutoff(migrated, monkeypatch, AWAY)
+    for kind in ("human", "instance"):
+        assert found[(kind, timedelta(0))] == ("away", "away"), kind
+        assert found[(kind, timedelta(microseconds=1))] == ("offline", "offline"), kind
 
 
 def test_the_same_statements_for_3_and_30_rows(migrated: Engine) -> None:
