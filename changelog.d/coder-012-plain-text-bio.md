@@ -12,4 +12,6 @@
   bio is edited. The dashboard's public page form sends the bio only when its trimmed text
   differs from the stored one, so it meets this only when trimming changed the bio and a
   refused character stays inside it (tsk-meba3dzxhg3z).
-- web: the dashboard demo API refuses a bio by the same rule (tsk-meba3dzxhg3z).
+- web: the dashboard demo API refuses a bio by the same rule, and counts its 280 characters
+  in code points as the hub does, so an emoji outside the BMP counts once
+  (tsk-meba3dzxhg3z).

@@ -130,6 +130,20 @@ def test_a_bio_of_280_characters_and_an_empty_text(
     assert who.patch("/me", {"public_bio": ""}).json()["member"]["public_bio"] is None
 
 
+def test_a_bio_counts_code_points_not_utf16_units(
+    make_client: ClientFactory, migrated: Engine
+) -> None:
+    """A character outside the BMP is one of the 280, as the demo API counts it too."""
+    who = flow.human(make_client, migrated)
+    emoji = chr(0x1F600)
+    taken = who.patch("/me", {"public_bio": emoji * 280})
+    assert taken.status_code == 200, taken.text
+    assert taken.json()["member"]["public_bio"] == emoji * 280
+    refused = who.patch("/me", {"public_bio": emoji * 281})
+    assert refused.status_code == 400, refused.text
+    assert refused.json()["error"]["details"]["fields"] == {"public_bio": "too_long"}
+
+
 # --- what a bio holds under the plain-text rule (tsk-meba3dzxhg3z) ----------------------------
 
 # The nine bidirectional overrides and isolates, refused before the bio took the plain-text
@@ -256,7 +270,7 @@ def test_a_bio_refuses_an_emoji_zwj_sequence(
 
 
 @pytest.mark.parametrize("bio", list(BIO_BLANK.values()), ids=list(BIO_BLANK))
-def test_a_bio_takes_today_one_with_nothing_to_read(
+def test_a_bio_takes_one_with_nothing_to_read(
     make_client: ClientFactory, migrated: Engine, bio: str
 ) -> None:
     assert plain(bio) and not plain_name(bio)
