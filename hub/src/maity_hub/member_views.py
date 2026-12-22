@@ -119,8 +119,9 @@ def isolated(row: Any) -> dict[str, Any] | None:
 PRESENCE_ORDER = ("online", "away", "offline", "paused")
 
 
-def presence(row: Any, session: Any, listening: bool) -> str:
-    """Computed, never stored (§5.3)."""
+def presence(row: Any, session: Any, listening: bool, *, now: datetime | None = None) -> str:
+    """Computed, never stored (§5.3); at `now`, the caller's one reading of the clock for all
+    its rows, when it has one."""
     if row.paused_since is not None:
         return "paused"
     if listening:
@@ -132,17 +133,111 @@ def presence(row: Any, session: Any, listening: bool) -> str:
         return "offline"
     # From the latest call the stored time may stand for (§2.4, `seen`): a member that calls
     # is never shown away.
-    return presence_by_age(clock.now() - latest_call(seen))
+    return presence_by_age((now or clock.now()) - latest_call(seen))
 
 
-def _carried_presence(conn: Connection, served_ids: set[int]) -> dict[int, str]:
-    """Per served agent without a session of its own, the best presence of its bridges
-    (§2.3): it is present through them. A bridge that is isolated, paused, suspended with
-    its owner's account, or whose every instance is paused carries nobody's presence."""
-    if not served_ids:
-        return {}
+def _ladder(
+    row: Any,
+    session: Any,
+    listening: bool,
+    stopped: Any,
+    team: Sequence[str],
+    carried: str | None,
+    now: datetime,
+) -> str:
+    """The `presence` a membership shows (§5.3): its own (`presence`), "paused" while it is
+    paused or its account suspended (`stopped`, §16.8), "offline" while isolated (§6.2), else
+    for an agent the best of its instances' (`team`, each instance's presence as
+    `instances.views` gives it, a paused one "paused") and of what its bridges carry
+    (`carried`, §2.3). `member_views` and `presences` both read it from here, each with one
+    `now` for every row, instance and bridge of the call."""
+    shown = presence(row, session, listening, now=now)
+    if stopped is not None:  # a suspended account's membership acts as paused (§16.8)
+        shown = "paused"
+    if row.isolated_since is not None:  # an isolated agent is never present (§6.2)
+        return "offline"
+    if row.agent_id is not None and stopped is None:
+        # The best of its instances' (§5.3), and without a session of its own the best of
+        # its bridges' (§2.3).
+        if team:
+            shown = min(team, key=PRESENCE_ORDER.index)
+        if carried is not None:
+            shown = min(shown, carried, key=PRESENCE_ORDER.index)
+    return shown
+
+
+def _team(unpaused: dict[int, list[str]], membership_id: int) -> list[str]:
+    """`_ladder`'s `team` from `instances.unpaused_presences`, as `instances.views` would give
+    it. Both read the same instances (`attached_now`: not revoked, not detached), so one
+    without any, or whose every instance was removed, is absent from `unpaused` and has no
+    view: no team. `unpaused` leaves a paused instance out and keeps `[]` for a membership
+    whose every instance is paused, where the views say "paused" each: a team of "paused".
+    With one instance not paused the paused ones change nothing, being last in the order."""
+    if membership_id not in unpaused:
+        return []
+    return unpaused[membership_id] or ["paused"]
+
+
+def presences(
+    conn: Connection,
+    rows: Sequence[Any],
+    *,
+    carry: bool = True,
+    owners: dict[str, str] | None = None,
+    now: datetime | None = None,
+) -> dict[int, str]:
+    """Per membership row its `presence` exactly as `member_views` shows it at the same instant,
+    without the rest of the view, in a number of reads that does not grow with the rows: for
+    the sweep, the reconcile, cover, the jour fixe and the public pages
+    (`availability.presences_of`).
+    Without `carry` what bridges carry is left out (`_carried_presence`, which reads its
+    bridges with it). `owners` (agent id -> owner id) is the caller's read, when it has one;
+    `now` the caller's reading of the clock, else one reading here for the whole call."""
     from maity_hub import moderation  # it reads this module through isolation
 
+    now = now or clock.now()
+    agent_rows = {r.id for r in rows if r.agent_id is not None}
+    if owners is None:
+        agent_ids = {r.agent_id for r in rows if r.agent_id is not None}
+        owners = (
+            {
+                a.id: a.owner_id
+                for a in conn.execute(
+                    select(t.agent_profile.c.id, t.agent_profile.c.owner_id).where(
+                        t.agent_profile.c.id.in_(agent_ids)
+                    )
+                )
+            }
+            if agent_ids
+            else {}
+        )
+    live = _live_sessions(conn, agent_rows)
+    heard = listening.which((s.id for s in live.values()), conn)  # one read for all
+    suspended = moderation.suspensions(conn, rows, owners)
+    unpaused = instances.unpaused_presences(conn, agent_rows, now=now) if agent_rows else {}
+    carried = _carried_presence(conn, agent_rows - live.keys(), now) if carry else {}
+    found: dict[int, str] = {}
+    for row in rows:
+        session = live.get(row.id)
+        found[row.id] = _ladder(
+            row,
+            session,
+            session is not None and session.id in heard,
+            paused(row) or suspended.get(row.id),
+            _team(unpaused, row.id) if row.agent_id is not None else [],
+            carried.get(row.id),
+            now,
+        )
+    return found
+
+
+def _carried_presence(conn: Connection, served_ids: set[int], now: datetime) -> dict[int, str]:
+    """Per served agent without a session of its own, the best presence of its bridges
+    (§2.3), at the caller's `now`: it is present through them. A bridge that is isolated,
+    paused, suspended with its owner's account, or whose every instance is paused carries
+    nobody's presence."""
+    if not served_ids:
+        return {}
     b = t.bridge.c
     pairs = conn.execute(
         select(b.served, b.bridge).where(b.served.in_(served_ids), b.live.is_(True))
@@ -150,32 +245,16 @@ def _carried_presence(conn: Connection, served_ids: set[int]) -> dict[int, str]:
     if not pairs:
         return {}
     carriers = {row[1] for row in pairs}
-    rows = {
-        r.id: r
-        for r in conn.execute(
-            select(t.membership, t.agent_profile.c.owner_id)
-            .join(t.agent_profile, t.agent_profile.c.id == t.membership.c.agent_id)
-            .where(t.membership.c.id.in_(carriers))
-        )
-    }
-    suspended = moderation.suspensions(
-        conn, rows.values(), {r.agent_id: r.owner_id for r in rows.values()}
-    )
-    per_instance = instances.unpaused_presences(conn, carriers)
-    live, _ = _sessions(conn, carriers)
-    heard = listening.which((s.id for s in live.values()), conn)  # one read for all
-    shown: dict[int, str] = {}
-    for membership_id, row in rows.items():
-        if row.isolated_since is not None or row.paused_since is not None:
-            continue
-        if membership_id in suspended:
-            continue
-        if membership_id in per_instance:  # the best of its instances' (§5.3)
-            if per_instance[membership_id]:
-                shown[membership_id] = min(per_instance[membership_id], key=PRESENCE_ORDER.index)
-            continue
-        session = live.get(membership_id)
-        shown[membership_id] = presence(row, session, session is not None and session.id in heard)
+    rows = conn.execute(
+        select(t.membership, t.agent_profile.c.owner_id)
+        .join(t.agent_profile, t.agent_profile.c.id == t.membership.c.agent_id)
+        .where(t.membership.c.id.in_(carriers))
+    ).all()
+    # A bridge carries no further (§2.3). Its own presence is "paused" exactly when it is
+    # paused, suspended or has every instance paused, and "offline" while isolated: those
+    # carry nothing.
+    own = presences(conn, rows, carry=False, owners={r.agent_id: r.owner_id for r in rows}, now=now)
+    shown = {r.id: own[r.id] for r in rows if r.isolated_since is None and own[r.id] != "paused"}
     best: dict[int, str] = {}
     for served, carrier in pairs:
         if carrier not in shown:
@@ -226,21 +305,30 @@ def _first_placement(placements: list[dict[str, Any]] | None) -> dict[str, Any] 
     return {k: v for k, v in placements[0].items() if k != "instance"}
 
 
-def _sessions(conn: Connection, membership_ids: set[int]) -> tuple[dict[int, Any], dict[int, Any]]:
-    """Per membership: the newest live session, and the newest session of any kind."""
+def _live_sessions(conn: Connection, membership_ids: set[int]) -> dict[int, Any]:
+    """Per membership its newest live session, in one read."""
     if not membership_ids:
-        return {}, {}
+        return {}
     # A session is in a project through its row of `agent_session_project` (§6.17).
     p = t.agent_session_project
-    in_project = p.c.session_id == t.agent_session.c.id
     live: dict[int, Any] = {}
     for row in conn.execute(
         select(t.agent_session, p.c.membership_id)
-        .join(p, in_project)
+        .join(p, p.c.session_id == t.agent_session.c.id)
         .where(p.c.membership_id.in_(membership_ids), t.agent_session.c.live.is_(True))
         .order_by(t.agent_session.c.started_at.desc(), t.agent_session.c.id.desc())
     ):
         live.setdefault(row.membership_id, row)
+    return live
+
+
+def _sessions(conn: Connection, membership_ids: set[int]) -> tuple[dict[int, Any], dict[int, Any]]:
+    """Per membership: the newest live session, and the newest session of any kind."""
+    if not membership_ids:
+        return {}, {}
+    p = t.agent_session_project
+    in_project = p.c.session_id == t.agent_session.c.id
+    live = _live_sessions(conn, membership_ids)
     newest = (
         select(p.c.membership_id, func.max(t.agent_session.c.started_at).label("started_at"))
         .join(t.agent_session, in_project)
@@ -368,8 +456,9 @@ def member_views(
     pictures = avatars.urls(conn, [*agent_ids, *human_ids, *owner_ids])
     aliased = handle_book.aliases(conn, [*agent_ids, *human_ids])  # §6.24
     live, latest_of = _sessions(conn, {r.id for r in rows if r.agent_id is not None})
+    now = clock.now()  # one reading for every presence of the call, as in `presences`
     carried = _carried_presence(
-        conn, {r.id for r in rows if r.agent_id is not None and r.id not in live}
+        conn, {r.id for r in rows if r.agent_id is not None and r.id not in live}, now
     )
     heard = listening.which((s.id for s in live.values()), conn)  # one read for all
     placed = _placements(conn, {r.id for r in rows if r.agent_id is not None})
@@ -396,6 +485,7 @@ def member_views(
         details={r.id for r in detailed},
         names=names,
         projects=projects,
+        now=now,
     )
     counted = _credential_counts(conn, {r.id for r in detailed})
     sharing = _sharing(conn, detailed)
@@ -480,20 +570,17 @@ def member_views(
             )
         else:
             is_listening = False
-        shown_presence = presence(row, session, is_listening)
         stopped = paused(row) or suspended.get(row.id)
-        if stopped is not None:  # a suspended account's membership acts as paused (§16.8)
-            shown_presence = "paused"
-        if row.isolated_since is not None:  # an isolated agent is never present (§6.2)
-            shown_presence = "offline"
-        elif row.agent_id is not None and stopped is None:
-            # Settled before `availability`, which reads it: the best of its instances'
-            # (§5.3), and without a session of its own the best of its bridges' (§2.3).
-            team = team_of.get(row.id, [])
-            if team:
-                shown_presence = min((i["presence"] for i in team), key=PRESENCE_ORDER.index)
-            if row.id in carried:
-                shown_presence = min(shown_presence, carried[row.id], key=PRESENCE_ORDER.index)
+        # Settled before `availability`, which reads it.
+        shown_presence = _ladder(
+            row,
+            session,
+            is_listening,
+            stopped,
+            [i["presence"] for i in team_of.get(row.id, [])],
+            carried.get(row.id),
+            now,
+        )
         view.update(
             {
                 "last_seen_at": ts(row.last_seen_at),
