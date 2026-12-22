@@ -27,7 +27,7 @@ withheld decision, and never wakes: the long-poll skips a notice whose
 subject is a ticker item. Waking for `ticker` goes by the reader's
 `reasons` entry, never by `all`; humans get `wake: false` but keep their
 `member:` token, which names them for their notifications (§18.1). The read side
-lives in `ticker_read`, which imports neither `events` nor `views`, so
+lives in `ticker_read`, which imports neither `events` nor `event_views`, so
 both use it without a cycle; who reads a decision is the project route's
 `inbox.may_read_in_project`, which `ticker_read` imports where it calls it,
 as `inbox` reads `events` through `proposals`. The listing and the packet read the same

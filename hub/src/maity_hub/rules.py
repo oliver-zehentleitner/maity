@@ -20,7 +20,6 @@ from maity_hub import namespace
 from maity_hub import tables as t
 from maity_hub.events import Actor, emit, lock_project
 from maity_hub.plain_text import plain_line
-from maity_hub.principals import principal_id
 
 KEEP_THE_WHY = "Load the keep-the-why skill and read context/index.md before working."
 RELEASED = (
@@ -356,6 +355,7 @@ def arbiter_text(conn: Connection, project: Any) -> str:
     role, a member by its principal id, a former member by the id stored."""
     from maity_hub.access import member_row
     from maity_hub.errors import ApiError
+    from maity_hub.principals import principal_id
 
     if project.contract_arbiter == "trust:admin":
         return "the admin role"

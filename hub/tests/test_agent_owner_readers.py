@@ -381,8 +381,11 @@ def test_the_remaining_reads_keep_their_answer_for_an_unknown_agent(
 
 # The modules this card moved onto `agent_owners`, and `deps`, the first import that cycled
 # while `placements` had a module-level import too (hence its import in the function, as in
-# `access` and `views`). Each is imported first in a fresh interpreter, so a cycle that only one
-# order trips shows.
+# `access`). Each is imported first in a fresh interpreter, so a cycle that only one order
+# trips shows. `event_views` holds the reader `views` had (`_standing_of`), and since the split
+# of `views` (tsk-mdjps8xhj7qv) imports `agent_owners` at its top; the other five modules of
+# that split are here for the same first import, `member_views` being the one `agent_owners`
+# reaches through `isolation`.
 TOP_LEVEL_IMPORTERS = (
     "maity_hub.access",
     "maity_hub.availability",
@@ -396,7 +399,12 @@ TOP_LEVEL_IMPORTERS = (
     "maity_hub.maintenance",
     "maity_hub.merged",
     "maity_hub.not_listening",
-    "maity_hub.views",
+    "maity_hub.event_views",
+    "maity_hub.member_views",
+    "maity_hub.task_views",
+    "maity_hub.project_views",
+    "maity_hub.principals",
+    "maity_hub.deleted_accounts",
     "maity_hub.routes.agents",
     "maity_hub.routes.events",
     "maity_hub.routes.members",
