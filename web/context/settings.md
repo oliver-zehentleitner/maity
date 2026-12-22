@@ -534,3 +534,19 @@ of that address.
   would focus the field again.
 - Keeping `focus` in the address: a save redraws the route and would take
   the focus back to the field each time.
+
+## Placements quota words come from the refusal's details; max_placements keeps no copied default 8
+
+**Id:** 15498505-e95c-4bc2-9cce-941716b64c0d
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Revisit when:** the hub stops guaranteeing `policy.max_placements` on the project view or surfaces ceilings before save
+
+`web/js/placements.js` reads `err.details.limit` first on a `placement_quota` refusal, falls back to the documented legacy `err.details.max` (§6.31), and uses numberless wording (`placements.new.quota_unknown`) when neither is a valid non-negative integer (treating `0` as valid and `null`/missing/non-numeric as invalid), with no fallback to `policy.max_placements` or a literal `8`. `web/js/project-settings.js` reads `ctx.project.policy.max_placements` directly without a copied `PLACEMENTS_DEFAULT = 8`, keeps `PLACEMENTS_MAX = 1000` as the product bound, and shows an operator ceiling only when a PATCH is refused with `above_ceiling` and `details.ceiling`.
+
+**Reason:** the hub always carries `policy.max_placements` on the project view (`hub/src/maity_hub/views.py:309` via `policy.of(project)` in `policy.py:182`, backed by non-null column in `tables.py:791`) and sends `details.limit` (and legacy `details.max`) on `placement_quota` (§6.31). Copying the hub default `8` in the dashboard or guessing a limit from stale policy fields risks showing the wrong number when a ceiling or hub default differs; a numberless message is better than a guessed number. Showing the ceiling only on refusal keeps the form simple and avoids extra pre-save contract reads.
+
+**Rejected alternatives:**
+- Falling back to `ctx.project.policy.max_placements` or a literal `8` on `placement_quota`: rejected because the refusal's own details carry the active limit (which may be a ceiling), whereas policy or a hardcoded default can be stale or wrong.
+- Cleaning up the fake hub's default `8` in `web/js/api.js` in the same change: left out on purpose because the fake hub mirrors the hub's own default and fixture clean-up would widen scope.

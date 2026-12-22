@@ -1095,9 +1095,9 @@ window.Maity = window.Maity || {};
   // together; the start dialog's placement_quota links here. A human with project:admin, with a
   // reason, as every policy field; the hub refuses it to every agent (tsk-6s5n7egy4e5r). n is the
   // project's active placements as GET …/placements lists them.
-  const PLACEMENTS_DEFAULT = 8, PLACEMENTS_MAX = 1000;
+  const PLACEMENTS_MAX = 1000;
   function maxPlacementsForm(ctx, save) {
-    const current = ctx.project.policy.max_placements === undefined ? PLACEMENTS_DEFAULT : ctx.project.policy.max_placements;
+    const current = ctx.project.policy.max_placements;
     const max = h("input", { id: "max-placements", type: "number", min: "0", max: String(PLACEMENTS_MAX), step: "1", "aria-describedby": "max-placements-count" });
     max.value = String(current);
     const count = h("p", { class: "hint", id: "max-placements-count", "aria-live": "polite" });
@@ -1115,7 +1115,15 @@ window.Maity = window.Maity || {};
         if (max.value.trim() === "" || !Number.isInteger(n) || n < 0 || n > PLACEMENTS_MAX) { error.textContent = M.t("settings.max_placements.bad_max"); max.focus(); return; }
         if (n === current) return;
         if (!reason.value.trim()) { reason.focus(); return; }
-        save({ policy: { max_placements: n }, reason: reason.value.trim() }, { saved: M.t("settings.max_placements.saved"), notSaved: M.t("settings.max_placements.not_saved") });
+        save({ policy: { max_placements: n }, reason: reason.value.trim() },
+          { saved: M.t("settings.max_placements.saved"), notSaved: M.t("settings.max_placements.not_saved") },
+          (err) => {
+            const d = err.details || {};
+            if ((d.fields || {})["policy.max_placements"] !== "above_ceiling" || !Number.isInteger(d.ceiling)) return false;
+            error.textContent = M.t("settings.max_placements.above_ceiling", { ceiling: d.ceiling });
+            max.focus();
+            return true;
+          });
       },
     },
     h("h2", { class: "panel-title" }, M.t("settings.max_placements.title")),

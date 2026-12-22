@@ -22,6 +22,14 @@ window.Maity = window.Maity || {};
 (function (M) {
   const { h, append, clear, formatAgo, formatTime } = M.dom;
 
+  // A refusal as the hub sends it; the fields it names, each with its code.
+  const said = (err) => {
+    const named = M.dom.invalidFields(err);
+    const list = named ? Object.entries(named).map(([k, v]) => M.t("placements.new.field", { field: k, why: v })).join("; ") : "";
+    const text = err.code ? M.t("placements.refusal", { reason: err.message || M.t("placements.an_error"), code: err.code }) : err.message || M.t("placements.an_error");
+    return { message: list ? text + " — " + list : text };
+  };
+
   // A placement's states and §15.7's reasons, in words from the catalog when
   // drawn; any other value is shown as it comes.
   const STATES = {
@@ -258,8 +266,6 @@ window.Maity = window.Maity || {};
       const c = list.find((x) => x.id === p.credential_id);
       return !!(c && c.revoked_at);
     };
-    // A refusal as the hub answered it: its message and its code.
-    const said = (err) => ({ message: err.code ? M.t("placements.refusal", { reason: err.message || M.t("placements.an_error"), code: err.code }) : err.message || M.t("placements.an_error") });
 
     // One call per row at a time: its buttons are disabled until the row
     // is drawn again; a refusal reads the list again too, as the hub has it.
@@ -531,7 +537,7 @@ window.Maity = window.Maity || {};
   // - el: the section; on(): turned on; ready(): on, read, with a tool to start;
   // - follow(agentId, member, handle): the agent the form chose, for what it says about it;
   // - blocked(): why that agent cannot start here now (words), else null;
-  // - body(): the runner's part of POST …/placements; said(err): a refusal in words;
+  // - body(): the runner's part of POST …/placements;
   //   refuse(status, err): a refusal into a status line, placement_quota with its link;
   // - reread(): read again while it is on (the panel opened anew, a placement made).
   // hooks.changed(): turned on or off, or read; the form shows and hides its fields.
@@ -904,13 +910,6 @@ window.Maity = window.Maity || {};
       if (f.reason.value.trim()) b.reason = f.reason.value.trim();
       return b;
     }
-    // A refusal as the hub sends it; the fields it names, each with its code.
-    const said = (err) => {
-      const named = M.dom.invalidFields(err);
-      const list = named ? Object.entries(named).map(([k, v]) => M.t("placements.new.field", { field: k, why: v })).join("; ") : "";
-      const text = err.code ? M.t("placements.refusal", { reason: err.message || M.t("placements.an_error"), code: err.code }) : err.message || M.t("placements.an_error");
-      return { message: list ? text + " — " + list : text };
-    };
     // A refusal into the form's status line: the project's limit of placements reached by name,
     // with where a human admin raises it (§6.1 max_placements, tsk-6s5n7egy4e5r); else said(err).
     const refuse = (status, err) => {
@@ -929,8 +928,12 @@ window.Maity = window.Maity || {};
         return;
       }
       if (err.code !== "placement_quota") { status.fail(M.t("placements.new.failed"), said(err)); return; }
-      const max = err.details && Number.isInteger(err.details.max) ? err.details.max : (ctx.project.policy || {}).max_placements;
-      status.fail(M.t("placements.new.failed"), { message: M.t("placements.new.quota", { max: max === undefined ? 8 : max }) });
+      const d = err.details || {};
+      const validLimit = (v) => Number.isInteger(v) && v >= 0;
+      const limit = validLimit(d.limit) ? d.limit : (validLimit(d.max) ? d.max : null);
+      status.fail(M.t("placements.new.failed"), {
+        message: limit === null ? M.t("placements.new.quota_unknown") : M.t("placements.new.quota", { max: limit }),
+      });
       // Settings, Members and agents is an admin's tab (app.js): a member asks an admin instead.
       append(status.el, " ", ctx.canAdmin
         ? M.tn("placements.new.quota_raise",
@@ -945,7 +948,7 @@ window.Maity = window.Maity || {};
       unnamed: () => (fields && fields.model.required && !fields.model.value ? M.t("placements.new.model_missing", { tool: words.toolName(fields.tool.value) }) : null),
       first: () => (fields ? fields.runner : offer),
       model: () => (fields ? fields.model : offer),
-      follow, blocked, body, said, refuse,
+      follow, blocked, body, refuse,
       reread: () => { if (offer.checked) load(); },
     };
   }
