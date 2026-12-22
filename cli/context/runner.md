@@ -10922,7 +10922,7 @@ advertised unavailable with its reason, the same answer as here.
 **Type:** decision
 **Status:** active
 **Evidence:** confirmed
-**Source:** owner decision (req-4heshq9ycxsa), lead answers to the option's open questions, 2026-12-11; lead decision on the merge with the GitLab forge kind (GitLab repositories exempt), 2026-12-22; lead decision on card tsk-3wn3zrafw4ss (its plan's variant B1: gh's login directory hidden in a GitLab repository's sandboxed Claude Code placement without the check, the push unchanged), 2026-12-22; card tsk-anek9pkb5r82; `gitpush.py`, `adapters.py` (`push_record`, `pushes_through_maity`, `answers_anonymously`, GIT_PUSH_DENIED), `supervisor.py` (FORGE_LOGIN, `_forge_login`); tests in `cli/tests/test_gitpush.py` and `cli/tests/test_gitpush_deny.py`
+**Source:** owner decision (req-4heshq9ycxsa), lead answers to the option's open questions, 2026-12-11; lead decision on the merge with the GitLab forge kind (GitLab repositories exempt), 2026-12-22; lead decision on card tsk-3wn3zrafw4ss, part 2, filed as tsk-6c02a52txsxn (its plan's variant B1: gh's login directory hidden in every sandboxed Claude Code placement of a GitLab repository without the check, the push unchanged), 2026-12-22; card tsk-anek9pkb5r82; `gitpush.py`, `adapters.py` (`push_record`, `pushes_through_maity`, `answers_anonymously`, GIT_PUSH_DENIED), `supervisor.py` (FORGE_LOGIN, `_forge_login`); tests in `cli/tests/test_gitpush.py` and `cli/tests/test_gitpush_deny.py`
 **See:** runner.md — ea36c196-f8e6-43ae-bc47-49c8d5379a65 — as of 2026-12-11
 **Revisit when:** `maity git fetch` lands; a per-repository token (option 2) lands; Claude Code's permission rules or sandbox change how a deny on `git push` or on a home directory applies; the runner is to keep a gh login in the macOS Keychain from a sandboxed command
 
@@ -10955,13 +10955,19 @@ only. A GitLab repository's push is unchanged: `maity git push` refuses
 its record, and `git push` stays allowed in its session, with whatever
 git login for that host the session can use: the runner sets up none
 (74e08d8a-b4ad-4d09-a34c-aed0c052fbb4). Closing that is left to a later
-card. Its sandboxed Claude Code placement with a push record starts
-with gh's login directory hidden all the same, public or not, by the
-same deny as a public GitHub repository's. Its start does not ask the
-repository and makes no call to its host; the runner logs
-`gitlab, login directory hidden`. Other harnesses, Claude Code without
-its sandbox and a placement without a push record: unchanged, as for
-GitHub.
+card. Every sandboxed Claude Code placement of a GitLab repository
+starts with gh's login directory hidden all the same, public or not, by
+the same deny as a public GitHub repository's. Its start does not ask
+the repository and makes no call to its host; the runner logs
+`gitlab, login directory hidden`. On GitLab this does not hang on the
+push record: a repository with a port, or with a path the push record
+does not take, has none and gets the directory hidden as well, since
+`[forges]` names a repository by its host, port or not. On GitHub the
+push record stays the condition: the check asks the recorded
+repository, and the hiding there goes with the push through the runner.
+Other harnesses and Claude Code without its sandbox: unchanged, as for
+GitHub. A placement without a repository has no host for `[forges]`, so
+it is no GitLab placement, and nothing is hidden there.
 
 **Reason:** the owner wants a push pinned to the project repository now,
 with no new credential and no new hub rights; `maity` already runs
@@ -10973,7 +10979,10 @@ gh the git credential helper for github.com (`gh auth setup-git`,
 docs/runners.md), `maity gh` and `maity git push` refuse a GitLab
 record and run outside the sandbox anyway, and no session runs gh. So
 the question whether the repository is public, which protects a private
-GitHub repository's fetch, has nothing to protect there. That gh serves
+GitHub repository's fetch, has nothing to protect there, and neither
+has the push record: with or without one, gh's login serves nothing in
+a GitLab placement (review round 1 of #2817, where the first form hid
+the directory only with a push record). That gh serves
 only GitHub hosts is what the operator's step and gh's own behaviour
 give, not something the runner checks; if it were otherwise, a git call
 that got a credential from gh for the GitLab host would now get none

@@ -1,8 +1,8 @@
 ### Security
 
-- runner: a sandboxed Claude Code placement of a GitLab repository (a host the runner's
-  `[forges]` lists as GitLab, gitlab.com built in) starts with gh's login directory
-  (`~/.config/gh`) hidden from the sandbox, public or not. The runner does not ask the
+- runner: every sandboxed Claude Code placement of a GitLab repository (a host the runner's
+  `[forges]` lists as GitLab, gitlab.com built in; a repository URL with a port included)
+  starts with gh's login directory (`~/.config/gh`) hidden from the sandbox, public or not. The runner does not ask the
   repository first and makes no call to its host at the start: gh's login is GitHub's and
   serves no push or fetch of that placement. The runner logs
   `forge login: gitlab, login directory hidden`. The deny is the one a public GitHub

@@ -3484,22 +3484,29 @@ class Supervisor:
         self, p: dict[str, Any], harness: config.Harness, sandbox: bool,
         forge: str = ghpr.GITHUB,
     ) -> bool:  # fmt: skip
-        """Whether gh's login directory (FORGE_LOGIN) is hidden from this placement's sandbox:
-        a sandboxed Claude Code placement with a push record (`adapters.push_record`'s
-        repository) whose repository is GitLab's (`forge`, the runner's `[forges]`), or is
-        GitHub's and answers without a login now (`adapters.answers_anonymously`). A GitLab
-        repository is never asked: gh's login is GitHub's, that placement's own git gets no
-        credential from it, and `maity gh` and `maity git push` refuse its records, so the
+        """Whether gh's login directory (FORGE_LOGIN) is hidden from this placement's sandbox.
+        Every sandboxed Claude Code placement whose repository is GitLab's (`forge`, the
+        runner's `[forges]`, by the repository's host, port or not): never asked, and whether
+        or not it has a push record, since gh's login is GitHub's, that placement's own git
+        gets no credential from it, and `maity gh` and `maity git push` refuse there; so the
         directory is hidden whether the repository is public or not, and no call goes to its
-        host at the start. Only the directory: a login in the macOS Keychain is not covered.
-        Logged per placement as a state only: public, login directory hidden; private,
-        unchanged; or gitlab, login directory hidden."""
-        repository = adapters.pushed_repository(harness.id, p) if sandbox else ""
-        if not repository:
+        host at the start. A sandboxed Claude Code placement of a GitHub repository: only with
+        a push record (`adapters.push_record`'s repository), which the check asks, and only
+        where it answers without a login now (`adapters.answers_anonymously`). A placement
+        without a repository has no host `[forges]` could list, so it is GitHub's without a
+        push record: unchanged. Only the directory: a login in the macOS Keychain is not
+        covered. Logged per placement as a state only: public, login directory hidden;
+        private, unchanged; or gitlab, login directory hidden."""
+        if not sandbox:
             return False
         if forge == ghpr.GITLAB:
+            if harness.id != "claude-code":
+                return False
             self.log(f"{p['id']}: forge login: {adapters.LOGIN_GITLAB}")
             return True
+        repository = adapters.pushed_repository(harness.id, p)
+        if not repository:
+            return False
         public = adapters.answers_anonymously(repository)
         state_text = adapters.LOGIN_PUBLIC if public else adapters.LOGIN_PRIVATE
         self.log(f"{p['id']}: forge login: {state_text}")

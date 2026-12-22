@@ -1154,9 +1154,10 @@ def push_record(ctx: Context) -> str:
 
 def pushed_repository(harness_id: str, placement: dict[str, Any]) -> str:
     """The repository a placement of `harness_id` pushes to through the runner (`push_record`),
-    as a plain `host/<path>`, or empty: one predicate for the push record and for the
-    forge login (supervisor `_forge_login`), so no placement has its login hidden without
-    a push record."""
+    as a plain `host/<path>`, or empty: one predicate for the push record and for a GitHub
+    repository's forge login (supervisor `_forge_login`), so no GitHub placement has its login
+    hidden without a push record. A GitLab repository's does not hang on it: gh's login
+    serves nothing there, record or not."""
     if harness_id != "claude-code":
         return ""
     workspace = placement.get("workspace") or {}
