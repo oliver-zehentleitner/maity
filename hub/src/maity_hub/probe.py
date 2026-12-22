@@ -503,8 +503,7 @@ def _announce_for_release(
     if kind == "tag":
         own = ref == f"v{card.release_version}"
     elif kind == "pr":
-        numbers = {e["number"] for e in releases.release_view(conn, card, fg)["pull_requests"]}
-        own = int(ref) in numbers
+        own = int(ref) in releases.pr_numbers(conn, card)
     else:
         own = False
     if own:
@@ -818,10 +817,7 @@ def observe_release(
         card = releases.open_release(conn, project_id)
         if card is None:
             return False
-        refs = [
-            ("pr", str(entry["number"]))
-            for entry in releases.release_view(conn, card, fg)["pull_requests"]
-        ]
+        refs = [("pr", str(number)) for number in releases.pr_numbers(conn, card)]
     refs.append(("tag", f"v{card.release_version}"))
     changed = False
     for kind, ref in refs:  # each observe() announces and rechecks its own change

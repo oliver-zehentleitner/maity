@@ -2161,3 +2161,27 @@ def test_guarded_and_covered_keep_their_outcomes_and_log_lines(
             assert [r.getMessage() for r in caplog.records] == [line]
     assert probe._guarded(done) is True
     assert probe._covered(set(), "prj-1", done) is True
+
+
+def test_the_release_round_names_its_pull_requests_without_computing_the_release(
+    owner: flow.Human, migrated: Engine, github: FakeGitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The round and the announcement need the release's pull request numbers only: no
+    groups, readiness or probe check (`releases.pr_numbers`). The recheck after a changed
+    observation still computes the release, once per change."""
+    from maity_hub import releases
+
+    project_id = _release_with_pull(owner, migrated, github)
+    computed: list[str] = []
+    live = releases._live
+
+    def counted(conn: Any, card: Any, *rest: Any) -> dict[str, Any]:
+        computed.append(card.id)
+        return live(conn, card, *rest)
+
+    monkeypatch.setattr(releases, "_live", counted)
+    assert probe.observe_release(migrated, READER, project_id, max_age=0) is False  # unchanged
+    assert computed == []
+    github.pull(1, merged=True)
+    assert probe.observe_release(migrated, READER, project_id, max_age=0) is True
+    assert len(computed) == 1  # the recheck of the one changed ref

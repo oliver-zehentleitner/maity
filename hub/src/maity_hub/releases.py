@@ -98,17 +98,33 @@ def _entry(
     return entry
 
 
-def pull_requests(conn: Connection, card: Any, shipped: list[Any]) -> list[dict[str, Any]]:
-    """The shipped cards' reported PRs, then the typed ones; one entry per number."""
-    entries: dict[int, dict[str, Any]] = {}
+def _reported(shipped: list[Any]) -> list[tuple[Any, dict[str, Any]]]:
+    """The shipped cards with the pull request each reported as found, in card order."""
+    found = []
     for item in shipped:
         report = item.report or {}
         pr = report.get("pr")
         if report.get("pr_status") == "found" and pr:
-            observed = _observation(conn, card.project_id, "pr", str(pr["number"]))
-            entries.setdefault(
-                pr["number"], _entry(pr["number"], "reported", item.id, pr, observed)
-            )
+            found.append((item, pr))
+    return found
+
+
+def pr_numbers(conn: Connection, card: Any) -> list[int]:
+    """The numbers `pull_requests` has entries for, in its order, without reading an
+    observation: for the probe, which reads them from the forge."""
+    numbers = {pr["number"] for _, pr in _reported(dependencies(conn, card.id))}
+    numbers.update(
+        typed["number"] for typed in (card.release_data or {}).get("pull_requests_typed", [])
+    )
+    return sorted(numbers)
+
+
+def pull_requests(conn: Connection, card: Any, shipped: list[Any]) -> list[dict[str, Any]]:
+    """The shipped cards' reported PRs, then the typed ones; one entry per number."""
+    entries: dict[int, dict[str, Any]] = {}
+    for item, pr in _reported(shipped):
+        observed = _observation(conn, card.project_id, "pr", str(pr["number"]))
+        entries.setdefault(pr["number"], _entry(pr["number"], "reported", item.id, pr, observed))
     for typed in (card.release_data or {}).get("pull_requests_typed", []):
         number = typed["number"]
         if number not in entries:
