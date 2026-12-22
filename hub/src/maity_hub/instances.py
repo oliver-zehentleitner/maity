@@ -403,15 +403,18 @@ def resolve(
     raise invalid({field: "instance_required"}, "name the instance: the team has several")
 
 
-def presence(last_used_at: datetime | None, live: bool, listening: bool) -> str:
+def presence(
+    last_used_at: datetime | None, live: bool, listening: bool, *, now: datetime | None = None
+) -> str:
     """One instance's presence by the table of §5.3; the membership's pause is applied
     by the caller. `last_used_at` is written at most once every `SEEN_EVERY` (§2.4), so the
-    instance's latest call is read from `latest_call`: never away or offline early."""
+    instance's latest call is read from `latest_call`: never away or offline early. `now` is
+    the caller's one reading of the clock for all its rows, when it has one."""
     if listening:
         return "online"
     if not live or last_used_at is None:
         return "offline"
-    return presence_by_age(clock.now() - latest_call(last_used_at))
+    return presence_by_age((now or clock.now()) - latest_call(last_used_at))
 
 
 def views(
@@ -422,16 +425,19 @@ def views(
     details: bool | Container[int] = False,
     names: dict[str, str] | None = None,
     projects: dict[str, Any] | None = None,
+    now: datetime | None = None,
 ) -> dict[int, list[dict[str, Any]]]:
     """Per agent membership its active instances as the instance view (§6.17), oldest
     first. `details` adds `credential_id`, for the agent's owner and `members:admin`: for
     every membership, or for the membership ids it holds; `names` (agent id -> global
     name, §6.3) adds the instance's `name`. `projects` (id -> row) is the caller's read of
-    the members' projects, when it has made it."""
+    the members' projects, when it has made it. Every instance's presence is taken at one
+    `now`: the caller's, or one reading of the clock here."""
 
     rows = {m.id: m for m in members if m.agent_id is not None}
     if not rows:
         return {}
+    now = now or clock.now()
     wanted = {m.project_id for m in rows.values()}
     if projects is None or not wanted <= projects.keys():
         projects = {
@@ -482,7 +488,7 @@ def views(
                 "presence": (
                     "paused"
                     if member.paused_since is not None or c.paused_since is not None
-                    else presence(c.last_used_at, session is not None, is_listening)
+                    else presence(c.last_used_at, session is not None, is_listening, now=now)
                 ),
                 "last_seen_at": clock.rfc3339_or_none(c.last_used_at),
                 # This instance's own, in this project: on its attachment (§6.2, §6.17).
@@ -535,10 +541,14 @@ def _shared_workspaces(
             ]
 
 
-def unpaused_presences(conn: Connection, membership_ids: Iterable[int]) -> dict[int, list[str]]:
+def unpaused_presences(
+    conn: Connection, membership_ids: Iterable[int], *, now: datetime | None = None
+) -> dict[int, list[str]]:
     """Per agent membership the presence of each active instance nobody paused (§5.3), for a
-    reader that needs no instance view; a membership without instances is absent."""
+    reader that needs no instance view; a membership without instances is absent, one whose
+    every instance is paused has `[]`. All at one `now`, as in `views`."""
 
+    now = now or clock.now()
     credentials = conn.execute(
         credential_rows().where(
             t.instance_attachment.c.membership_id.in_(list(membership_ids)), attached_now()
@@ -556,6 +566,7 @@ def unpaused_presences(conn: Connection, membership_ids: Iterable[int]) -> dict[
                 c.last_used_at,
                 session is not None,
                 session is not None and session.id in heard,
+                now=now,
             )
         )
     return found
