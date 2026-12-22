@@ -31,8 +31,8 @@ from maity_hub.access import Membership, member_row_or_none, membership, members
 from maity_hub.auth.caller import Caller
 from maity_hub.deps import AnyCaller, engine_of, settings_of
 from maity_hub.errors import forbidden, humans_only, invalid, not_found
+from maity_hub.member_views import paused
 from maity_hub.namespace import ProjectRoute
-from maity_hub.views import paused
 
 router = APIRouter(route_class=ProjectRoute)
 

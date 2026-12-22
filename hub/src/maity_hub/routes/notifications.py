@@ -26,7 +26,7 @@ from maity_hub.notifications import items, listing, positions, records
 from maity_hub.notifications.items import Item, Scope
 from maity_hub.notifications.positions import Position
 from maity_hub.notifications.preferences import KINDS
-from maity_hub.views import task_view
+from maity_hub.task_views import task_view
 
 router = APIRouter(route_class=ProjectRoute)
 

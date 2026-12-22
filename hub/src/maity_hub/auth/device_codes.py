@@ -18,10 +18,10 @@ from sqlalchemy import Connection, insert, select, update
 from maity_hub import avatars, clock, codes, ids, wakeups
 from maity_hub import tables as t
 from maity_hub.auth import sessions
+from maity_hub.clock import ts
 from maity_hub.codes import digest as digest  # routes/device_codes.py reads it from here
 from maity_hub.config import Settings
 from maity_hub.errors import ApiError
-from maity_hub.views import ts
 
 LIFETIME = timedelta(minutes=5)
 COMPLETE_WITHIN = timedelta(seconds=60)  # after the approval

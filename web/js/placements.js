@@ -853,7 +853,8 @@ window.Maity = window.Maity || {};
       // A member that lists no instances (null: the join line's member by the hub's word; none at
       // all for an outsider: the member list gives them an outsider's keys, no instances, review
       // A2925) gives nothing to count: the hub's instance_quota answers, as the join's quota line
-      // leaves it unsaid. The hub's member view of an agent always carries the list (views.py).
+      // leaves it unsaid. The hub's member view of an agent always carries the list
+      // (member_views.py).
       if (!chosen.id || !chosen.member || !listsInstances(chosen.member)) return null;
       const n = instancesOf(chosen.member);
       if (n.count + n.adding > n.max) return M.t("placements.new.instance_full", { name: chosen.member.display_name || chosen.member.handle, active: String(n.count), max: String(n.max) });

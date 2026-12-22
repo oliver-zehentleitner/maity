@@ -18,10 +18,10 @@ from sqlalchemy import Connection, delete, func, insert, or_, select, update
 
 from maity_hub import avatars, clock, handle_register, handles, limits, namespace, paths
 from maity_hub import tables as t
+from maity_hub.clock import ts
 from maity_hub.errors import ApiError, invalid, not_found
 from maity_hub.ids import new_id
 from maity_hub.plain_text import display_name_ok
-from maity_hub.views import ts
 
 ROLES = ("owner", "admin", "member")
 PUBLIC_PAGE = ("off", "on")

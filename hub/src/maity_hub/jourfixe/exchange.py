@@ -24,7 +24,7 @@ from maity_hub.errors import invalid
 from maity_hub.events import Actor, emit, lock_project
 from maity_hub.jourfixe import circle, rounds
 from maity_hub.jourfixe.answers import refused, state_error
-from maity_hub.views import member_id, principal_ids
+from maity_hub.principals import member_id, principal_ids
 
 PROPOSALS_PER_TOPIC, PROPOSALS_MAX = 5, 20
 # §1.7, in bytes of UTF-8; the models cap the characters, these the bytes.

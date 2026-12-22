@@ -35,8 +35,8 @@ from maity_hub.access import Membership
 from maity_hub.auth.caller import Caller
 from maity_hub.errors import ApiError, forbidden, humans_only, invalid
 from maity_hub.events import emit
+from maity_hub.principals import principal_id
 from maity_hub.scopes import SENSITIVE_ROLES, WORK_ROLES, in_admin_team
-from maity_hub.views import principal_id
 
 # What an admin agent manages and sets (§2.3 ᵃ).
 AGENT_TRUSTS = ("member", "guest")

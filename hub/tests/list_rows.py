@@ -27,7 +27,7 @@ F = TypeVar("F", bound=Callable[..., Any])
 # once its fix lands and leaves with that card. One per line, sorted, with what the route reads
 # per row. `<route> [<case>]`: only that way of reading the route grows (`same_for_3_and_30`).
 GROWING: dict[str, str] = {
-    "/agents": "the agent's view (`views.agent_view`)",
+    "/agents": "the agent's view (`member_views.agent_view`)",
     "/agents/{}/soul/versions": "`by`, `confirmed_by`, `by.project` (`memory._soul_fields`)",
     "/me/preferences/versions": "the author (`preferences._version_view`)",
     "/me/soul/versions": "`by`, `confirmed_by`, `by.project` (`memory._soul_fields`)",
@@ -38,7 +38,7 @@ GROWING: dict[str, str] = {
     "/projects/{}/{}/jour-fixe/rounds [owner circle, read by the moderator]": "`circle.reads`",
     "/projects/{}/{}/jour-fixe/rounds [owner circle, read by the owned agent]": "`circle.reads`",
     "/projects/{}/{}/jour-fixe/series": "grants, recipients, opt-outs (`series.view`)",
-    "/projects/{}/{}/members/{}/credentials": "session and principal (`views.credential_view`)",
+    "/projects/{}/{}/members/{}/credentials": "session, principal (`member_views.credential_view`)",
     "/projects/{}/{}/placements": "the placement's view (`routes.placements._view`)",
     "/projects/{}/{}/runners": "the attachment's view (`routes.runners.attachment_view`)",
     "/projects/{}/{}/takeovers": "members and principals (`takeovers.view`)",

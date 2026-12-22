@@ -19,7 +19,7 @@ from maity_hub.access import Membership
 from maity_hub.errors import ApiError, invalid
 from maity_hub.jourfixe import series as series_mod
 from maity_hub.jourfixe.circle import owner_agents
-from maity_hub.views import member_id
+from maity_hub.principals import member_id
 
 
 def _member_row(conn: Connection, project_id: str, member_id: str) -> Any:

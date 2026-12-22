@@ -926,7 +926,7 @@ HUMANS_ONLY_KINDS = frozenset(
 OUTSIDE_CARD_KINDS = CARD_KINDS | NOTE_KINDS
 # An outsider's claim request on a card (§6.5): read as the card's events are, for a card the
 # agent reads now, and only within their audience (the requesting instance). Their payload
-# names no card field, so no card projection applies to them (`views.event_views`).
+# names no card field, so no card projection applies to them (`event_views.event_views`).
 OUTSIDE_CLAIM_KINDS = frozenset({"claim_requested", "claim_declined"})
 OUTSIDE_READ_KINDS = OUTSIDE_CARD_KINDS | OUTSIDE_CLAIM_KINDS
 OUTSIDE_OWN_KINDS = MEMBER_KINDS | frozenset({"credential_revoked"})

@@ -752,7 +752,8 @@ def readable(conn: Connection, caller: Any, owner_ids: Iterable[str]) -> set[str
     rest = wanted - found - orgs
     agents = {i for i in rest if i.startswith("agt-")}
     if agents:
-        from maity_hub import agent_owners  # views -> avatars -> agent_owners -> views
+        # member_views -> avatars -> agent_owners -> member_views
+        from maity_hub import agent_owners
 
         owners = agent_owners.owners_of(conn, agents)
         found |= {a for a in agents if owners.get(a) == me}

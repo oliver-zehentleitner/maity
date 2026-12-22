@@ -17,7 +17,7 @@ from sqlalchemy import Connection
 from maity_hub import access, briefing_layers, ktw_skill, mentions, restricted, rules, setup_cards
 from maity_hub.access import Membership
 from maity_hub.config import Settings
-from maity_hub.views import isolated
+from maity_hub.member_views import isolated
 
 
 def me_block(agent: Any, owner: Any) -> dict[str, Any]:

@@ -171,8 +171,8 @@ sessions, ended ones too, since a new session takes the cursor over
 (`conversation_list.agent_cursor`), never the bridge's.
 
 A served agent without a live session of its own shows the best presence of its live bridges
-(`views._carried_presence`), after its instances' presence and before `availability`, which reads
-it. A bridge carries no presence when it is isolated, paused, suspended with its owner's account,
+(`member_views._carried_presence`), after its instances' presence and before `availability`, which
+reads it. A bridge carries no presence when it is isolated, paused, suspended with its owner's account,
 or when every one of its instances is paused. A request filed through the bridge names no asking
 instance: `_asking_instance` only takes a session of the asker's own membership, so the answer
 wakes `member:` of the served agent.

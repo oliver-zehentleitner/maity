@@ -23,6 +23,7 @@ from sqlalchemy import Connection, Engine, case, literal, or_, select, update
 from maity_hub import cards, clock, worker_runs
 from maity_hub import tables as t
 from maity_hub.events import Actor, emit, lock_project, lock_projects, transaction
+from maity_hub.principals import member_id
 
 log = logging.getLogger(__name__)
 
@@ -46,7 +47,6 @@ def policy_errors(
     from maity_hub.access import member_row
     from maity_hub.errors import ApiError
     from maity_hub.scopes import token_known
-    from maity_hub.views import member_id  # views reads this module for its fields
 
     project = conn.execute(select(t.project).where(t.project.c.id == project_id)).one()
     custom = project_roles.names(project)
@@ -270,7 +270,7 @@ def _owner_member(conn: Connection, row: Any) -> str | None:
 def changed_audience(conn: Connection, row: Any, project: Any) -> list[str]:
     """`member_availability_changed` (§8.2): the member's boss unless of another owner (§6.2),
     its human, the admins, the coordinator; the owners too when the member is the coordinator."""
-    from maity_hub import cross_owner  # cross_owner reads views, which reads this module
+    from maity_hub import cross_owner  # cross_owner -> auth.caller -> this module
 
     audience: list[str] = []
     boss = cross_owner.notice_boss(conn, row)
@@ -415,7 +415,7 @@ def coordinator_gate(conn: Connection, project: Any) -> dict[str, Any] | None:
 
 
 def presences_of(conn: Connection, rows: Sequence[Any]) -> dict[int, str]:
-    from maity_hub.views import member_views  # views reads this module for its fields
+    from maity_hub.member_views import member_views  # it reads this module for its fields
 
     return {row.id: v["presence"] for row, v in zip(rows, member_views(conn, rows), strict=True)}
 
@@ -605,8 +605,6 @@ def reconcile(
 
 
 def _payload(row: Any, found: dict[str, Any], since: datetime, cover: str | None) -> dict[str, Any]:
-    from maity_hub.views import member_id  # views reads this module for its fields
-
     payload: dict[str, Any] = {
         "member_id": member_id(row),
         "state": found["state"],
@@ -1102,7 +1100,7 @@ def drop_substitute(
     """Take a removed member out of every `substitutes` list (§6.2), a `substitute`
     policy left with none becoming `wait`; the policy seats are `seats.reset`'s. Each
     change is told to everyone and, by name, to every human who decides."""
-    from maity_hub.views import member_view
+    from maity_hub.member_views import member_view
 
     audience = ["all", *audience]
     rows = conn.execute(

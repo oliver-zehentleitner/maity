@@ -60,7 +60,7 @@ def _redaction(redaction: Any, reader: Any, readers: set[str]) -> Any:
     redactor read it; an agent, an owner reading along and a replay get null."""
     if redaction is None:
         return None
-    from maity_hub.views import sees_chat_reasons
+    from maity_hub.event_views import sees_chat_reasons
 
     mine = reader is not None and redaction.get("by") == reader.principal_id
     shown = sees_chat_reasons(reader, readers) or mine
@@ -72,7 +72,7 @@ def project_redaction(redaction: Any, reader: Any) -> Any:
     admins and the redactor read the reason."""
     if redaction is None:
         return None
-    from maity_hub.views import sees_reasons
+    from maity_hub.event_views import sees_reasons
 
     mine = reader is not None and redaction.get("by") == reader.principal_id
     return {

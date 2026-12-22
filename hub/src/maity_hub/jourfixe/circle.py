@@ -24,7 +24,7 @@ from sqlalchemy import Connection, select
 from maity_hub import agent_owners
 from maity_hub import tables as t
 from maity_hub.jourfixe import series as series_mod
-from maity_hub.views import member_id
+from maity_hub.principals import member_id
 
 
 def owner_of(round_row: Any) -> str | None:

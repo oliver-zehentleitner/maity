@@ -16,6 +16,7 @@ from maity_hub import proposals
 from maity_hub import tables as t
 from maity_hub.access import Membership
 from maity_hub.chunks import chunks
+from maity_hub.principals import principal_id
 from maity_hub.scopes import has_scope, token_known, tokens_of
 
 
@@ -60,8 +61,6 @@ class Addressee:
     def text(self, conn: Connection) -> str:
         if self.kind in ("owner", "profile_owner", "human", "role"):
             return self.shown(None)
-        from maity_hub.views import principal_id
-
         return self.shown(principal_id(conn, self.member))
 
     def shown(self, member: str | None) -> str:

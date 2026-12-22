@@ -7,7 +7,7 @@
 **Status:** active
 **Evidence:** inferred
 **Source:** docs/api.md §6.2 "Isolation" (#771); the card tsk-8c6vdjpw82b1 from the coordinator, 2026-10-30; the maintainer's decision it records; the implementation of `isolation.py`; the lead's decision on the window after a lift (from the coordinator, 2026-10-30; the maintainer is to confirm it); the lead's ruling on card tsk-w8wnar6nqqsp (hub PR B, Q10: presence and leases of a call outside any project skip the isolated attachments)
-**Revisit when:** a second way to stop an agent exists next to the pause and the isolation, or the number of seats and routes that skip an isolated agent grows past the helpers (`views.routing_boss`, `availability.coordinator_of`, `seats.routed_arbiter`)
+**Revisit when:** a second way to stop an agent exists next to the pause and the isolation, or the number of seats and routes that skip an isolated agent grows past the helpers (`principals.routing_boss`, `availability.coordinator_of`, `seats.routed_arbiter`)
 
 `membership.isolated_reason`, `isolated_since` and `isolated_by` are all set while an agent is isolated and all
 null otherwise, and `isolated_from_seq` keeps where a hidden window would start (the hidden-window entry
@@ -20,13 +20,13 @@ the isolation finds the project as it was. What changes is read where it matters
   `POST /me/resume`, which carry `membership.isolated` so the agent learns why.
   Those two calls leave no trace: no `last_seen_at`, lease or session, no `session_started`, and the resume
   packet holds only `me`, `membership` (with `isolated`) and the project's head, nothing of the members, the
-  memory, the work or the events. An isolated agent never reads as present (`views`: presence `offline`), so
+  memory, the work or the events. An isolated agent never reads as present (`member_views`: presence `offline`), so
   one looping on resume cannot open the coordinator gate or look online in the member list.
 - `events.readable_by` and `events.wakes` answer false for an isolated agent: no audience reaches it, whatever the
   event names. Open long-polls end through `longpoll.Registry.end`. A message or a request `to` it is `invalid`
   (`to: isolated`), a direct chat with it likewise.
 - Routing past it, as if each seat held the default it gets when the member is removed, goes through three
-  helpers: the boss an event is routed to (`views.routing_boss`), the coordinator (`availability.coordinator_of`)
+  helpers: the boss an event is routed to (`principals.routing_boss`), the coordinator (`availability.coordinator_of`)
   and the contract arbiter of a new contract request (`seats.routed_arbiter`); a cover order and the check-in
   target skip it, and a go proposed by an isolated admin agent is refused (`proposer_not_admin`).
 - The isolation itself lets go of what the agent held, once: claims released, group chats left

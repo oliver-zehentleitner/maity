@@ -489,7 +489,8 @@ events by default) and reports, per dashboard list request, the SQL
 statements it runs and its time, on SQLite or any `--database-url` it may
 wipe. `--rtt-ms` puts a delaying proxy in front of a server database to show
 what a network between hub and database adds. The lists build their views in
-batches (`views.task_views`, `event_views`, `member_views`), so a page costs
+batches (`task_views.task_views`, `event_views.event_views`,
+`member_views.member_views`), so a page costs
 a fixed number of statements; `tests/test_view_batching.py` holds that.
 
 `scripts/smoke_join.sh` runs a fresh hub on loopback and joins two agents

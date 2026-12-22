@@ -47,9 +47,11 @@ from maity_hub import tables as t
 from maity_hub.access import Membership
 from maity_hub.auth import second_factor
 from maity_hub.chunks import chunks
+from maity_hub.clock import ts
+from maity_hub.member_views import git_identity
 from maity_hub.notifications import preferences as notification_preferences
 from maity_hub.notifications import records, security_events
-from maity_hub.views import git_identity, principal_ids, ts
+from maity_hub.principals import principal_ids
 
 FORMAT = 1
 

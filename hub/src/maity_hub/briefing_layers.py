@@ -34,7 +34,7 @@ from sqlalchemy import Connection, select
 from maity_hub import briefing_texts, briefings, guide, project_roles, rules, scopes
 from maity_hub import tables as t
 from maity_hub.briefing_texts import ACCOUNT, PROJECT, Text
-from maity_hub.views import ts
+from maity_hub.clock import ts
 
 ORDER = (
     "guide_trust",

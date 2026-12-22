@@ -18,7 +18,8 @@ from sqlalchemy import Connection, select, update
 from maity_hub import cards, clock, instances
 from maity_hub import tables as t
 from maity_hub.events import Actor, emit
-from maity_hub.views import children_counts, principal_id, principal_ids
+from maity_hub.principals import principal_id, principal_ids
+from maity_hub.task_views import children_counts
 
 Party = int | tuple[int | None, str | None] | None  # a membership, or one with its instance
 

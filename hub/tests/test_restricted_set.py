@@ -527,7 +527,7 @@ def test_an_admin_agent_outside_the_set_reads_no_members(
 def test_restricted_wakes_are_projected_to_the_reader_alone(
     owner: flow.Human, make_client: ClientFactory, migrated: Engine
 ) -> None:
-    """e5zv 79591 / spq4 79602 / views._wakes: the "restricted:" prefix. A multi-instance
+    """e5zv 79591 / spq4 79602 / event_views._wakes: the "restricted:" prefix. A multi-instance
     team in the set populates row.wakes; another reader in the set must not see that team's
     wakes on the served restricted_changed (§6.4)."""
     from maity_hub import listening

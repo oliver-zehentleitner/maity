@@ -285,7 +285,7 @@ every call, and the credential is the row each call already writes first.
 first has the column `revoke_due_at`, so `getattr(row, "revoke_due_at", None)` is not a fallback for
 an old schema and is not dead defensive code; it is the one way the two callers share the check.
 Since the card tsk-mdjps8xhj7qv the `getattr` is written in `runner_revoke.effective_revoked_at`,
-which `due` asks and which `views.py` reads for the credential list and counts.
+which `due` asks and which `member_views.py` reads for the credential list and counts.
 
 **Reason:** a survey for leftovers of older schemas found the `getattr`, and a first attempt to read the
 attribute directly broke the runner's hello with a 500, which `test_runner_revoke.py` caught.

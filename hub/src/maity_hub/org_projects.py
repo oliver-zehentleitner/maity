@@ -27,7 +27,7 @@ from maity_hub import clock, restricted, start_tabs, wakeups
 from maity_hub import tables as t
 from maity_hub.chunks import chunks
 from maity_hub.events import Actor, emit, lock_project, lock_projects, newest_seq
-from maity_hub.views import member_view
+from maity_hub.member_views import member_view
 
 HUB = Actor(None)  # the events name no actor: the hub's own change
 BROADCAST = ["all"]
