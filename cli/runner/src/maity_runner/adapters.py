@@ -1168,7 +1168,8 @@ def pushes_through_maity(ctx: Context) -> bool:
     """A sandboxed Claude Code placement with a push record: push goes through the runner,
     pinned to the project repository (`maity git push`), and `git push` is denied
     (GIT_PUSH_DENIED). Other placements: unchanged, a GitLab repository's too (`Context.forge`):
-    `maity git push` refuses its record, so its `git push` stays as it was."""
+    `maity git push` refuses its record, so its `git push` stays as it was (only gh's login
+    directory is hidden there, supervisor `_forge_login`)."""
     return ctx.sandbox and ctx.forge != ghpr.GITLAB and bool(push_record(ctx))
 
 
@@ -1176,9 +1177,11 @@ def pushes_through_maity(ctx: Context) -> bool:
 # a state only. A GitHub repository that answers without a login has gh's login directory
 # hidden from the sandbox (verified on Linux; a login in the macOS Keychain is not covered);
 # any other is unchanged until `maity git fetch` or a per-repository token. A GitLab
-# repository's start does not ask and logs neither: its placement is unchanged, public or not.
+# repository's start does not ask: gh's login directory is hidden there, public or not, since
+# gh's login serves no git call of that placement.
 LOGIN_PUBLIC = "public, login directory hidden"
 LOGIN_PRIVATE = "private, unchanged"
+LOGIN_GITLAB = "gitlab, login directory hidden"
 LS_REMOTE_TIMEOUT = 10.0  # seconds; no answer in time counts as private
 # What the runner's environment gives that git: the basics and the runner's network
 # (skills._GIT_ENV), less HOME: no login of the runner's user, `.netrc` included, is read.
