@@ -2643,6 +2643,39 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       "member page: a removed agent of one's own offers no Manage on Agents, but its Briefing tab and Sessions & credentials " + JSON.stringify([rmItems, rmTabs]));
     await go("#/maintainer/sample/team/agt-gone/sessions"); for (let k = 0; k < 6; k++) await tick();
     expect(main.querySelector(".member-section .member-credentials"), "member page: a removed agent of one's own still shows its owner its credentials");
+    // Removed while the page is open, its Manage panel open (round 1 of #2814's review): the refresh notices the removal
+    // although the member's id stays listed, and a non-admin owner's open panel closes with its Manage button, Only my
+    // agents leaves it out and the hint stops naming one's own agents. An admin's open panel stays.
+    let rmNowRemoved = false;
+    const rmLater = (r) => Object.assign({}, r, { items: r.items.map((x) => (x.id === "agt-s1" && rmNowRemoved ? Object.assign({}, x, { removed_at: "2026-11-22T10:00:00Z" }) : x))
+      .concat([rmGone]), next_cursor: null });
+    const rmManageOf = (id) => { const tr = main.querySelectorAll(".members-agents tr.member").find((x) => x.attrs["data-member"] === id); return !!tr && tr.querySelectorAll("button").some((b) => /^(Manage|Done managing) /.test(b.getAttribute("aria-label") || "")); };
+    const rmPanel = (id) => main.querySelectorAll("tr.member-manage").some((r) => r.id === "member-manage-" + id);
+    const rmLaterRefresh = async () => { rmNowRemoved = true; await fireIntervals(); for (let k = 0; k < 4; k++) await tick(); };
+    win.Maity.api.getAll = (p, ...a) => (p === "/projects/maintainer/sample/members" ? rmAll(p, ...a).then(rmLater) : rmAll(p, ...a));
+    win.Maity.api.get = (p, ...a) => (p === "/me" ? rmGet(p, ...a).then(rmMember)
+      : p === "/projects/maintainer/sample/members" ? rmGet(p, ...a).then(rmLater) : rmGet(p, ...a));
+    delete rmStore["maity.members.mine.hum-maintainer"];
+    await go("#/maintainer/sample/inbox"); await go("#/maintainer/sample/team"); for (let k = 0; k < 4; k++) await tick();
+    await agOpen("agt-s1");
+    const rmOpenBefore = rmPanel("agt-s1") && text(main).includes(win.Maity.t("members.agents_link.own"));
+    await rmLaterRefresh();
+    const rmAfter = [main.querySelectorAll(".members-agents tr.member").some((tr) => tr.attrs["data-member"] === "agt-s1"), rmPanel("agt-s1"), rmManageOf("agt-s1"), text(main).includes(win.Maity.t("members.agents_link.own")), text(main).includes(win.Maity.t("members.agents_link.add"))];
+    byId("members-mine").checked = true; byId("members-mine").dispatch("change"); await tick();
+    const rmMineAfter = main.querySelectorAll(".members-agents tr.member").map((tr) => tr.attrs["data-member"]).join();
+    expect(rmOpenBefore && JSON.stringify(rmAfter) === JSON.stringify([true, false, false, false, true]) && rmMineAfter === "",
+      "members: an own agent removed while its panel is open loses the panel, Manage, its place under Only my agents and the link to one's own agents "
+      + JSON.stringify([rmOpenBefore, rmAfter, rmMineAfter]));
+    delete rmStore["maity.members.mine.hum-maintainer"];
+    // The admin: the same removal leaves the open panel and its Done, by members:admin.
+    rmNowRemoved = false;
+    win.Maity.api.get = (p, ...a) => (p === "/projects/maintainer/sample/members" ? rmGet(p, ...a).then(rmLater) : rmGet(p, ...a));
+    await go("#/maintainer/sample/inbox"); await go("#/maintainer/sample/team"); for (let k = 0; k < 4; k++) await tick();
+    await agOpen("agt-s1");
+    const rmAdminBefore = rmPanel("agt-s1");
+    await rmLaterRefresh();
+    expect(rmAdminBefore && rmPanel("agt-s1") && rmManageOf("agt-s1"),
+      "members: an admin's open panel of an own agent removed meanwhile stays, with its Done " + JSON.stringify([rmAdminBefore, rmPanel("agt-s1"), rmManageOf("agt-s1")]));
     win.Maity.api.getAll = rmAll; win.Maity.api.get = rmGet;
     win.localStorage = rmLs;
     await go("#/maintainer/sample/inbox");

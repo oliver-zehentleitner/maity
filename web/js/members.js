@@ -841,6 +841,9 @@ window.Maity = window.Maity || {};
     // own agents ask it, as Agents lists active agents only. A removed one is a look back, no management
     // (tsk-7q3epb5b70ww); an admin's Manage stays, by members:admin.
     const ownLive = (m) => ownAgent(m) && !m.removed_at;
+    // Who may open a row's Manage now: an admin, or the owner of a live agent. A row left open from
+    // before (the agent removed since) draws no panel and is closed (tsk-7q3epb5b70ww).
+    const mayManage = (m) => ctx.canAdmin || ownLive(m);
 
     // The Keep the Why commitment (docs/api.md §6.23), per instance: when it
     // confirmed, or by when it is to; past that without a confirmation a
@@ -1141,6 +1144,7 @@ window.Maity = window.Maity || {};
               columns.map((c) => h("th", { scope: "col", role: "columnheader" }, c.title)),
               acts ? h("th", { scope: "col", role: "columnheader" }, M.t("members.col.actions")) : null)),
             h("tbody", { role: "rowgroup" }, list.map((m) => {
+              if (open.has(m.id) && !mayManage(m)) { open.delete(m.id); edits.delete(m.id); }
               const expanded = open.has(m.id);
               const rowId = "member-manage-" + m.id;
               const row = h("tr", { class: "member" + (m.paused ? " paused" : "") + (m.id === wanted ? " wanted" : ""), role: "row", "data-member": m.id },
@@ -1151,7 +1155,7 @@ window.Maity = window.Maity || {};
                   return td;
                 }),
                 !acts ? null : h("td", { class: "member-actions", "data-label": M.t("members.col.actions"), role: "cell" }, chatLink(m),
-                  !ctx.canAdmin && !ownLive(m) ? null : keyed("manage:" + m.id, h("button", {
+                  !mayManage(m) ? null : keyed("manage:" + m.id, h("button", {
                     type: "button",
                     class: "small",
                     "aria-expanded": expanded ? "true" : "false",
@@ -1215,18 +1219,23 @@ window.Maity = window.Maity || {};
       }
       M.dom.keepImages(box, fresh);
       append(clear(box), Array.from(fresh.childNodes));
+      agentsLink();
     }
 
-    const ownHere = ctx.me.kind === "human" && items.some(ownLive);
     // Bringing someone in (the maintainer, 2026-10-31): a person on the invitations page with this project
     // chosen, an agent on this project's Agents with the join panel open (2026-11-01). A guest brings no agent (§3.1).
-    append(root, M.teamHead(ctx, "team"),
-      h("p", { class: "muted" }, M.t("members.hint", { project: ctx.project.name || ctx.slug }),
-        ctx.canAdmin ? [" ", M.t("members.hint.admin")] : null,
+    // Drawn with the list, so a removal the refresh brings changes it too (tsk-7q3epb5b70ww).
+    const linkSlot = h("span", { class: "members-agents-link" });
+    function agentsLink() {
+      const ownHere = ctx.me.kind === "human" && items.some(ownLive);
       // A guest brings no agent (§3.1): no way there said to them.
       // Nor an outsider, who joins no agent to a project they are no member of.
-      M.trust.writes(ctx) && (ownHere || (ctx.me.kind === "human" && !M.trust.guest(ctx)))
-        ? [" ", h("a", { href: ctx.link("agents") }, ownHere ? M.t("members.agents_link.own") : M.t("members.agents_link.add"))] : null),
+      append(clear(linkSlot), M.trust.writes(ctx) && (ownHere || (ctx.me.kind === "human" && !M.trust.guest(ctx)))
+        ? [" ", h("a", { href: ctx.link("agents") }, ownHere ? M.t("members.agents_link.own") : M.t("members.agents_link.add"))] : null);
+    }
+    append(root, M.teamHead(ctx, "team"),
+      h("p", { class: "muted" }, M.t("members.hint", { project: ctx.project.name || ctx.slug }),
+        ctx.canAdmin ? [" ", M.t("members.hint.admin")] : null, linkSlot),
       status.el, box);
     // The blocked people for the filter; the members are shown whatever this read answers.
     await reloadBlocked();
@@ -1246,10 +1255,11 @@ window.Maity = window.Maity || {};
     ctx.every(PRESENCE_MS, async () => {
       try {
         const fresh = (await M.api.getAll(ctx.base + "/members")).items;
-        const ids = (list) => list.map((m) => m.id).sort().join(" ");
+        // Each member's id with its removal: one removed since (it stays listed, a look back) counts as a change.
+        const ids = (list) => list.map((m) => m.id + "@" + (m.removed_at || "")).sort().join(" ");
         const same = ids(fresh) === ids(items);
         items = fresh;
-        // Someone joined or left: redraw (focus kept); else presence in place.
+        // Someone joined, left or was removed: redraw (focus kept); else presence in place.
         // The page's member list follows, so every name on it — a global
         // name where a handle is now shared (§6.3) — agrees with the rows.
         if (!same) {
