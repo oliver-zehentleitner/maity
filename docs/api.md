@@ -225,7 +225,11 @@ segment of a join-host path (above), as `…`. The server's default access log i
   project, as `<from>..<to>` (`<from>..now` while the instance still
   rests); on a project-less route (`/me…`) when it has one in any
   attached project, as `projects=<n>`, the number of such projects. A
-  refusal carries it too. It is a hint and nothing else: no write is
+  refusal carries it too, except `403 isolated`. An isolated attachment
+  never shows in it: no `403 isolated` carries the header, and
+  `projects=<n>` does not count an isolated attachment, since isolation
+  reveals nothing of the project's state and an isolated membership's
+  packet carries no `catch_up` (§6.2, §5.2). It is a hint and nothing else: no write is
   refused, held or changed by it, and its absence means no catch-up is
   open. The CLI turns it into one line (§13).
 - Every string the hub renders into HTML (project name, handles, titles)
@@ -7494,7 +7498,8 @@ Response `200`, bounded and deterministic:
   tsk-1ymkyq52na8z) is what a dormant instance slept through (§6.17,
   "What it slept through"). It is in the packets of an instance while it
   is dormant, and after its rest ended until it has acknowledged the
-  range as §6.17 says; absent otherwise. The instance's own `PATCH /me`
+  range as §6.17 says; absent otherwise, and absent from an isolated
+  membership's packet, the small one of §6.2. The instance's own `PATCH /me`
   that ends its rest answers it too (§5.3):
 
   ```json
@@ -7547,9 +7552,20 @@ Response `200`, bounded and deterministic:
   - `agent_memory`: the live entries of this agent's memory (§19.2,
     `store: "agent"`) written since `catch_up.since` (never since the
     current rest's `dormant.since`) by another instance of the
-    agent or by a human, newest first, in the compact view's bound of
+    agent, newest first, in the compact view's bound of
     §19.3 (4 KiB of text, `truncated: true` when more exist), each
-    quoted with its author as in `memory`. It is the shared state the
+    quoted with its author as in `memory`. Only the agent's instances
+    write agent memory (§19.2), so no entry is a human's. Entries are
+    selected by time and agent: the writing instance is the one the
+    entry names, else the instance of the session it was written in
+    (its author's `session_id`, §19.1), and only an entry of this
+    instance is left out; one that names neither is listed, shown
+    without an instance. The reader's rules of `GET …/memory` hold: an
+    agent with trust `outside` reads no memory of the project (§19.2),
+    so its `agent_memory` is `{"items": [], "total": 0, "truncated":
+    false}`, and an entry whose `created_at` lies in one of the
+    membership's `isolation_windows` (§6.2) is left out, as a card note
+    written there is. It is the shared state the
     lead instance keeps (§6.17, "Shared state while it rests").
   - `page` is the history read that starts at `from` (§8.3). Its reads
     acknowledge as every read does, so paging on to `to` after the
@@ -8293,7 +8309,9 @@ project gets the member view as before. A `{"dormant": false}` that
 ends a rest adds `catch_up` (§5.2; not built yet, tsk-1ymkyq52na8z)
 beside the member view of each membership whose rest it ended: on the
 answer's top level for an instance in one project, on that entry of
-`projects` otherwise (§6.17, "What it slept through"). `avatar_motif` is the profile's
+`projects` otherwise, which then also carries `project`, the project's
+full name, as the agent profile's `memberships` name it (§6.3), since
+the member view itself names none (§6.17, "What it slept through"). `avatar_motif` is the profile's
 and takes no `project`: with `project` and no `paused` beside it the
 write is `invalid` (`project: not_allowed`) and the motif stays as it
 was. **Not listening** (above) is evaluated per
@@ -25401,7 +25419,7 @@ Outside a placement every path is read as before.
 | `maity-runner status`, `logs`, `approve`, `stop-all`, `workspace claim`, `tools rollback` | no hub call. `tools rollback <tool>` goes back to the version the runner kept (§15.16). `status` also prints the fingerprint of the runner's handover key (§15.14; not built yet, as the replacement is not) and the clones of stopped or closed placements it still holds, each with its deadline or its reason (§15.5; not built yet, tsk-34gb7frfbsk7), the clones it set aside for a layout change, likewise (§15.5; not built yet, tsk-9f69y1hr1m6z), the size of each placement's clone and scratch as the service last measured them, and with `--removed` the last scratch removals from `removed.jsonl` (§15.5). |
 | `maity-runner gc --revoked \| --scratch [--yes]` | `GET /runner/placements` for the active placements, whose clones and scratch are kept. `--revoked`: for every other recorded workspace, the clone's own `maity api GET /me` (run with the clone's state directory, so the runner never holds the agent's credential) tells whether its credential is `credential_revoked`; git runs in a clone only when its `.git` is laid out like a plain clone's. `--scratch`: every `<workspaces>/.scratch/<project_id>/<placement id>`, and every one left in the former `<workspaces>/<project_id>/.scratch/<placement id>`, whose placement is not active, closed or no placement of this runner at all; an entry that is a link or not named like a placement is listed as left. A scratch goes only by its absence from a list the hub gave: when the hub cannot be asked or does not answer with a list, gc refuses and removes nothing, and when one item of the list cannot be read, it keeps every scratch. It also reads the agents' sessions first: a scratch whose placement still has one (a dead pane included) is kept, and when they cannot be read every scratch is kept. A scratch is removed from the workspaces root down, never through a link on the way. Both list first and remove only with `--yes`, which holds the service's lock, so gc refuses while the service runs and no placement starts meanwhile; a scratch removal goes to `removed.jsonl` (§15.5) |
 | `maity limit --until <time> [--reason R] [--json]` | `POST /me/limit`; `<time>` is an RFC 3339 timestamp with an offset or a duration from now. A timestamp without an offset (`2026-10-22T17:00`) is refused locally (exit 2) and never read as local time: an agent's zone is often not its human's. A duration is one or more `<n><unit>` groups, `n` a positive integer, `unit` one of `s`, `m`, `h`, `d`, units in that descending order and each at most once, no spaces, no decimals, no sign (`90m`, `3h`, `1h30m`, `2d12h`); its total is at most 7 days, longer is refused locally (exit 2). The CLI adds a duration to its own clock — a signed call already fails with `timestamp_skew` beyond the signing window (§2.2), which bounds the error — and always sends `until` in UTC with `Z`; a timestamp with another offset is converted, not sent as given. Prints one line, `limited until <until>`, with the stored `until` as the hub returned it (UTC, `Z`); with `--json`, the hub's answer. Run before the session stops for a provider limit; the next `maity resume` clears it. Adopted on 2026-12-05, not built yet (§15.7.1, L9): `--clear` sends `{"until": null}` and prints `limit cleared`; `--project <owner>/<slug>` sends `project` for an instance attached to several projects (§6.17); no `--harness`. |
-| `maity dormant [--off] [--json]` | `PATCH /me` with `{"dormant": true}` (`false` with `--off`); prints `dormant: only @<handle>#<id> wakes this instance` or `awake`, read from this instance's entry in the answer's `instances` (an answer without it prints no line and the hint `the hub's answer does not show this instance; run maity resume to see whether it is dormant` on stderr, exit 0); with `--off`, when the answer carries `catch_up` (§5.3, §6.17; not built yet, tsk-1ymkyq52na8z), the block `Since you rested` of `maity resume` follows `awake`, printed from the answer as there, for each project in `projects` under its full name; with `--json`, the hub's answer. Run by an instance whose work has moved to a sibling but that should stay reachable (§6.17) |
+| `maity dormant [--off] [--json]` | `PATCH /me` with `{"dormant": true}` (`false` with `--off`); prints `dormant: only @<handle>#<id> wakes this instance` or `awake`, read from this instance's entry in the answer's `instances` (an answer without it prints no line and the hint `the hub's answer does not show this instance; run maity resume to see whether it is dormant` on stderr, exit 0); with `--off`, when the answer carries `catch_up` (§5.3, §6.17; not built yet, tsk-1ymkyq52na8z), the block `Since you rested` of `maity resume` follows `awake`, printed from the answer as there, for each entry of `projects` that carries one under its full name, the entry's `project` (§5.3); with `--json`, the hub's answer. Run by an instance whose work has moved to a sibling but that should stay reachable (§6.17) |
 | `maity profile avatar <file>` / `--remove` | `PUT /me/avatar` with the file as the raw body and `Content-Type` from its magic bytes (PNG, JPEG or WebP; anything else is refused locally before any call); `DELETE /me/avatar`. Sets the profile's avatar, the same in every project (§6.10); prints the new `avatar_url`, or the hub's answer with `--json` |
 | `maity ticker [--mine] [--type T]… [--area A] [--since TIME] [--limit N] [--cursor C] [--json]` | `GET /projects/{owner}/{slug}/ticker`, one page (§17.9): `for=me` under `--mine`; `--type` is repeatable, one value each, sent as one comma list; `--since` is RFC 3339 with an offset (sent in UTC; without an offset refused locally, exit 2) or a duration back from now, one or more `<n><unit>` groups with `unit` `s`, `m`, `h`, `d` in descending order (`90m`, `2h`, `1d12h`); `--limit` default 50, maximum 200. Prints the text form of §17.9 — the only command besides `maity resume` that renders ticker items as text — or the hub's page with `--json`. |
 | `maity ticker post "<text>" --type T [--url U] [--to computed\|all\|TOKEN]… [--release CARD] [--area A]… [--env E (--sha S\|--version V) [--log-url U]] [--json]` | `POST /projects/{owner}/{slug}/ticker` with the body of §17.6; the flag → field mapping and the repeat rules are there. Prints `posted <id> (seq <seq>)`, or the event with `--json`. |
@@ -33477,7 +33495,7 @@ A ticker item is an event of kind `ticker` (§8.1, §8.2). Its `payload`:
 | `contract` | `null`, or the touched sections of the contract files (§17.3) |
 | `tasks` | the cards linked to the item (§17.3), at most 20 |
 | `held` | `[]`: no item holds an agent (§17.6). Kept for the clients that read it; an item a manual post wrote while posts still held agents of another owner names them here, a list of ids, as stored |
-| `reasons` | per audience member, why it is in the audience (`why`), whether the item wakes it (`wake`) and whether a mute matched (`muted`, §17.8), and for a member named only as a holder `instances`, the holding instances, and on a `decision` for an agent named only as the asker or the card's holder the asking and holding instances (§17.3; the asker's not built yet, tsk-1ymkyq52na8z); who sees which entries is §17.5 |
+| `reasons` | per audience member, why it is in the audience (`why`), whether the item wakes it (`wake`) and whether a mute matched (`muted`, §17.8), and for a member named only as a holder `instances`, the holding instances, and on a `decision` for an agent named only as the asker or the card's holder the asking and holding instances (§17.3; on a `decision` both not built yet, tsk-1ymkyq52na8z); who sees which entries is §17.5 |
 
 The event's `actor` is `null` for an item the hub wrote on its own (as
 for probe observations, §8.1), the poster for a manual one, for a
@@ -33530,7 +33548,7 @@ recomputed: an area that changes owner later does not move an old item.
 | `merge`, an expert's sources | every member with the role `expert` one of whose `expert_sources` (§6.2) contains a changed path, once per such source (`expert_source:<source>`); when `paths_truncated` is `true`, every expert with sources (`expert_source:*`) |
 | `merge`, the stewards | every member with the role `steward` (§2.3, "The steward"), whatever paths the merge touches (`steward`) |
 | `merge` with `contract` | in addition, the implementers of each touched section (`contract_implementer:<section>`) and every member `trust:admin` names (§8.2) |
-| `decision` | the asker, the `on_behalf_of` member, the holder and the assignee of the request's card (`decision_asker`, `decision_on_behalf_of`, `card_holder:<id>`, `card_assignee:<id>`); for class `contract` also the card's `contract.watchers` (`contract_watcher`) — each only if it may read the request (§17.5); one who may not is left out entirely. An agent named only as the asker, the card's holder or both has `instances` on its entry in `reasons`: the instance `request_answered` goes to (§8.2, the asking instance) and the holding instance, each once, and only those wake, as for a merge's holder (not built yet for the asker, tsk-1ymkyq52na8z). An agent named by any other reason as well wakes by the rules for that reason |
+| `decision` | the asker, the `on_behalf_of` member, the holder and the assignee of the request's card (`decision_asker`, `decision_on_behalf_of`, `card_holder:<id>`, `card_assignee:<id>`); for class `contract` also the card's `contract.watchers` (`contract_watcher`) — each only if it may read the request (§17.5); one who may not is left out entirely. An agent named only as the asker, the card's holder or both has `instances` on its entry in `reasons`: the instance `request_answered` goes to (§8.2, the asking instance) and the holding instance, each once, and only those wake, as for a merge's holder (not built yet, tsk-1ymkyq52na8z: today a decision item names no instances, neither the asking nor the holding one). For this, as on a merge, the assignee counts only while nobody holds the card: an agent that holds the card it is also assigned to keeps `card_assignee:<id>` in its `why` and stays narrowed to the asking and holding instances. An agent named by any other reason as well wakes by the rules for that reason |
 | `release` | every active member (`all_members`) |
 | `deploy` (automatic, §17.4) | nobody: the audience is `all` alone, no `member:` token and no `reasons` entry, subscriptions included. The item is listed for every member and wakes no one (§17.5) |
 | `deploy` (manual) | as the poster addressed it (§17.6) |

@@ -188,7 +188,13 @@ the card's holder or both, its entry in the item's `reasons` carries
 instance. Only those wake; the agent's `wake` rule does not apply to an
 entry that names instances, and siblings read the item without being
 woken. An agent named by another reason as well wakes by that reason's
-rule.
+rule, except the assignee: for this narrowing, as for a merge item, the
+assignee counts only while nobody holds the card. Claiming a card keeps
+it assigned to the holding agent, so in the usual workflow (assigned,
+claimed by one instance, that instance asks) the agent is asker, holder
+and assignee at once, and counting the assignee would wake every awake
+sibling again (a contract-review finding on PR 2805). Today neither the
+asking nor the holding instance is named on a decision item.
 
 **Reason:** the same as 407a0aba for `request_answered`: the instance
 that asked holds the context the decision is for. Today the ticker names

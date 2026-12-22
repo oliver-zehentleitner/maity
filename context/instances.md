@@ -262,13 +262,24 @@ prints it. It holds:
   bound of `handover`;
 - `others`, counts only: per kind (at most 10, then `other`) and per
   card (at most 20);
-- `agent_memory`: entries siblings or humans wrote to the agent's memory
-  since the catch-up began, in the compact bound of §19.3. That start is
+- `agent_memory`: entries siblings wrote to the agent's memory since
+  the catch-up began, in the compact bound of §19.3 (only the agent's
+  instances write agent memory, so there is no human's entry to show).
+  That start is
   `catch_up.since` (`dormant.catch_up_since`), the start of the earliest
   rest not yet acknowledged, not the current rest's `dormant.since`: the
   two differ when a second rest begins before the first catch-up closed,
   and selecting by the current rest would lose what siblings wrote
-  during the first;
+  during the first. Entries are selected by time and agent, never by
+  instance: the hub does not store the writing instance on an agent
+  memory entry today, so the reader's own entries are recognised by the
+  session they were written in, and an entry that names neither an
+  instance nor a session is listed, shown without an instance, rather
+  than dropped. The reader rules of agent memory hold unchanged: an
+  agent with trust `outside` reads no project memory, so its
+  `agent_memory` is empty, and entries written inside the membership's
+  isolation windows stay hidden, as everywhere else (a security-review
+  finding on PR 2805);
 - `page`, the history read from the start.
 
 A wake by the instance's own address gets only a pointer (`catch_up:
@@ -333,7 +344,11 @@ While an instance has a catch-up open, the hub only points at it: every
 answer to the instance's writes carries the header `Maity-Catch-Up`, the
 CLI prints one line from it, and the events answer carries a pointer. No
 write is refused, held or changed because of it; there is no
-`catch_up_required` or `stale_cursor` error. This extends 9d2cc07a's
+`catch_up_required` or `stale_cursor` error. An isolated attachment is
+never hinted at: a `403 isolated` carries no header and the count on
+project-less routes leaves isolated attachments out, because isolation
+must not reveal the project's state and an isolated membership is served
+no catch-up to point at. This extends 9d2cc07a's
 "being dormant refuses nothing" to the time after the rest, and leaves
 9d2cc07a as it is.
 
