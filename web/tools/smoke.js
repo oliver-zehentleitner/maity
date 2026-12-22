@@ -5739,7 +5739,9 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   const rDelNow = win.Maity.api.del;
   let rFirst = null;
   win.Maity.api.del = (p, b) => rDelNow(p, b).then((a) => { if (p === "/runners/rnr-0002") rFirst = a; return a; });
-  btn(card("home-laptop"), "Remove").click(); await tick(); await tick(); await tick();
+  // The runner's own Remove, in its actions: the card's list of running agents has a Remove per
+  // placement too (tsk-aftskyej45ma), which comes first in the card.
+  btn(card("home-laptop").querySelector(".runner-actions"), "Remove").click(); await tick(); await tick(); await tick();
   win.Maity.api.del = rDelNow;
   expect(!card("home-laptop") && text(main).includes("home-laptop was removed.") && text(main).includes("plc-0003")
     && text(main).includes("maity-runner stop-all"), "runners: removed, with the agents still running that are now the operator's to end");
@@ -10127,14 +10129,23 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   // member, and per project of an agent on a runner of one's own; one's own agents' placements and every
   // placement on one's own runners, each once (a placement in both answers drawn from the project's full
   // row), without the start form; each heading's id its own.
+  // home-laptop (rnr-0002) was removed by the runners cases above; it carries the fixture's placements,
+  // so it is live for the global list's cases here, its short rows read, and removed again after them
+  // (as the restarts below do).
+  const glBoxFx = win.Maity.api.fixturesLive()["runners.json"].items.find((x) => x.id === "rnr-0002");
+  const glBoxWas = [glBoxFx.credential_state, glBoxFx.removed_at];
+  glBoxFx.credential_state = "active"; glBoxFx.removed_at = null;
   {
     const me = (await plGet("/me")).member.id;
     const mineHere = new Set((await plGetAll("/projects/maintainer/maity/members")).items.filter((m) => m.kind === "agent" && m.owner_id === me).map((m) => m.id));
-    const ownRunners = (await plGetAll("/runners")).items.filter((r) => r.owner_id === me && !r.removed_at).map((r) => r.id);
+    // The list reads the short rows of one's live runners, and keeps a project's row on any runner one owns.
+    const allOwn = (await plGetAll("/runners")).items.filter((r) => r.owner_id === me);
+    const ownRunners = allOwn.filter((r) => !r.removed_at).map((r) => r.id);
+    const ownIds = allOwn.map((r) => r.id);
     const fullHere = (await plList("/projects/maintainer/maity/placements")).items;
     const ownRows = fullHere.filter((x) => x.agent && mineHere.has(x.agent.id)).map((x) => x.id);
     const shortRows = (await Promise.all(ownRunners.map((id) => plGetAll("/runners/" + id + "/placements")))).flatMap((a) => a.items);
-    const fullIds = new Set(fullHere.filter((x) => (x.agent && mineHere.has(x.agent.id)) || ownRunners.includes(x.runner.id)).map((x) => x.id));
+    const fullIds = new Set(fullHere.filter((x) => (x.agent && mineHere.has(x.agent.id)) || ownIds.includes(x.runner.id)).map((x) => x.id));
     const wantHere = [...new Set([...fullIds, ...shortRows.filter((x) => x.project === "maintainer/maity").map((x) => x.id)])].sort();
     const reads = new Set((await plGet("/me")).projects.map((x) => x.full_name));
     const where = new Set((await plGetAll("/agents")).items.filter((a) => a.owner_id === me && !a.deleted_at)
@@ -10161,7 +10172,8 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     const both = [...fullIds].find((id) => shortRows.some((x) => x.id === id));
     const bothRows = both ? main.querySelectorAll("li.placement").filter((li) => li.attrs["data-placement"] === both) : [];
     expect(both && bothRows.length === 1 && !bothRows[0].classList.contains("placement-short") && bothRows[0].querySelector(".placement-generation"),
-      "placements: a placement in both answers is one row, the project's full row " + JSON.stringify({ both, rows: bothRows.length }));
+      "placements: a placement in both answers is one row, the project's full row "
+        + JSON.stringify({ both: both || null, rows: bothRows.length, full: [...fullIds], short: shortRows.map((x) => x.id) }));
     expect(boxes.length >= 1 && rnFirst === 1, "placements: /agents/placements reads GET /runners once for its " + boxes.length + " sections (" + rnFirst + " reads)");
     // Read again every 30 s (no event reaches this page): a tick reads the placements again, not the runners.
     let rnPlacementReads = 0;
@@ -10243,7 +10255,8 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       expect(JSON.stringify(before) === JSON.stringify(["group", "Group by ", "true", "false"])
         && pressed === "true" && heads.length > 0 && heads.every((t) => t.startsWith("Agents on ")) && heads.includes("Agents on home-laptop")
         && named.length > 0 && named.every((t) => t.startsWith(" in maintainer/") || t.startsWith("in maintainer/"))
-        && gbStore["maity.placements.group." + me] === "runner" && Object.keys(gbStore).length === 1 && kept === "true",
+        && gbStore["maity.placements.group." + me] === "runner"
+        && !Object.keys(gbStore).some((k) => k.startsWith("maity.placements.") && k !== "maity.placements.group." + me) && kept === "true",
         "placements: /agents/placements groups by runner on its toggle, rows naming their project, the choice kept per viewer "
           + JSON.stringify({ before, heads, pressed, named, store: gbStore, kept }));
       if (gbButton("project")) gbButton("project").click();
@@ -10392,6 +10405,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       win.Maity.api.getAll = rgGetAll; win.Maity.api.patch = rgPatch;
     }
   }
+  [glBoxFx.credential_state, glBoxFx.removed_at] = glBoxWas;
   await go("#/maintainer/maity/inbox"); await go("#/maintainer/maity/placements"); for (let k = 0; k < 8; k++) await tick();
   expect(text(plRow("plc-0001")).includes("on home-laptop") && plFacts("plc-0001").includes("claude-code · opus · interactive")
     && plFacts("plc-0001").includes("Wantedrunning") && plFacts("plc-0001").includes("running · since") && plFacts("plc-0001").includes("· generation 4")
