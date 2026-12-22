@@ -74,6 +74,7 @@ from maity_hub.scopes import (
     HUMAN_TRUSTS,
     MEMBER_RULE_ROLES,
     OUTSIDE,
+    PROXY_TRUSTS,
     ROLES,
     TRUSTS,
     in_admin_team,
@@ -499,10 +500,10 @@ def validate_assignment(
             errors["role"] = "unknown"
         values["role"] = role
         values["role_base"] = base
-    # The proxy holds trust `admin`, the only trust it may hold (§2.3).
+    # The proxy holds trust `admin`, the only trust it may hold (§2.3, `PROXY_TRUSTS`).
     if "role" not in errors and "trust" not in errors:
         new_trust, new_role = values.get("trust", current[0]), values.get("role", current[1])
-        if new_role == "proxy" and new_trust != "admin" and (role, trust) != (None, None):
+        if new_role == "proxy" and new_trust not in PROXY_TRUSTS and (role, trust) != (None, None):
             errors["role"] = "proxy_needs_admin"
     if reports_to is not None:
         if member is not None and current[0] == OUTSIDE:

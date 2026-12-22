@@ -678,7 +678,7 @@ outcome.
 **Status:** active
 **Evidence:** confirmed
 **Source:** card tsk-dt17w52jpepm (the maintainer's decision of 2026-12-22, option A); `scopes.trust_adds`, `hub/tests/test_project_roles.py` (the scope table test)
-**Revisit when:** a trust other than `owner` and `admin` adds scopes, an agent may hold trust `owner`, or a project role gets scopes beyond its base's
+**Revisit when:** a trust other than `owner` and `admin` adds scopes, an agent may hold trust `owner`, a proxy may hold a trust other than `admin`, or a project role gets scopes beyond its base's
 
 `trusts` in `GET …/roles` is computed by `scopes.trust_adds` from the
 functions every call is checked with: what `scopes_for` grants a human with
@@ -688,9 +688,15 @@ the trust beyond the role's own scopes, the same for an agent as
 that adds nothing is left out, so `member` and `guest` are not listed
 without a list saying so. Whether an agent may hold the trust is
 `scopes.HUMAN_TRUSTS`, which the membership check (`humans_only`) now reads
-too, so `agent` is `null` for `owner` from the same fact that refuses it. A
-test parses the contract's scope table and trust table and compares them
-with the route's answer, so a drift on either side fails. A project role in
+too, so `agent` is `null` for `owner` from the same fact that refuses it.
+Likewise, which trust a proxy may hold is `scopes.PROXY_TRUSTS` (`admin`),
+which the invitation and the membership check (`proxy_needs_admin`) read, so
+`proxy_adds` is `null` for `owner` from the same fact that refuses a proxy at
+any other trust: the first answer computed the relay grant for every trust
+and offered a proxy with trust `owner`, which no membership can be, the
+review of round 1. A test parses the contract's scope table, trust table and
+the role table's `proxy` row and compares them with the route's answer, so
+a drift on either side fails. A project role in
 `custom` gets no `scopes`: it holds exactly its base's, which `builtin`
 lists, and the CLI shows them from there.
 

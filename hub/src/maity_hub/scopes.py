@@ -9,6 +9,10 @@ TRUSTS = ("owner", "admin", "member", "guest")
 # The trusts only a human's membership holds (§2.3, the trust table's "Who"): a join, an
 # invitation or a PATCH that gives one to an agent is `invalid` (`humans_only`).
 HUMAN_TRUSTS = ("owner",)
+# The trusts a proxy holds (§2.3, the role table's `proxy` row, "with its trust `admin`"): a
+# join, an invitation or a PATCH that leaves a proxy at another trust is `invalid`
+# (`proxy_needs_admin`), and `GET …/roles` shows no proxy grant for any other trust.
+PROXY_TRUSTS = ("admin",)
 # An outsider's agent (§2.3 "Outside", §3.1 "An outsider's agent"): a trust of its own, never
 # in `TRUSTS`, the list a PATCH, an invitation or any other join may set. Only the outsider's
 # join gives it (`outsiders`), and nothing changes it afterwards. A check that names a trust
@@ -174,7 +178,8 @@ def trust_adds() -> list[dict[str, Any]]:
     A trust that adds nothing (`member`, `guest`) is left out. `adds` is what a human's
     membership gains in any role but `proxy`; `agent` the same for an agent's, with the scopes
     it holds only within ᵃ in `limited`, or null where only a human holds the trust; and
-    `proxy_adds` what the trust gives a proxy."""
+    `proxy_adds` what the trust gives a proxy, or null where no proxy holds it
+    (`PROXY_TRUSTS`, the fact that refuses a proxy at another trust)."""
     roles = [role for role in ROLES if role != "proxy"]
 
     def gained(trust: str, kind: str, listed: bool = False) -> set[str]:
@@ -193,10 +198,10 @@ def trust_adds() -> list[dict[str, Any]]:
         if trust not in HUMAN_TRUSTS:
             listed = gained(trust, "agent", listed=True)
             agent = {"adds": ordered(listed), "limited": ordered(listed - gained(trust, "agent"))}
-        proxy = set(scopes_for(trust, "proxy", "human")) - set(_ROLE_SCOPES["proxy"])
-        answer.append(
-            {"name": trust, "adds": ordered(adds), "agent": agent, "proxy_adds": ordered(proxy)}
-        )
+        proxy = None
+        if trust in PROXY_TRUSTS:
+            proxy = ordered(set(scopes_for(trust, "proxy", "human")) - set(_ROLE_SCOPES["proxy"]))
+        answer.append({"name": trust, "adds": ordered(adds), "agent": agent, "proxy_adds": proxy})
     return answer
 
 

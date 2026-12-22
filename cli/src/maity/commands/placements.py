@@ -262,6 +262,8 @@ def cmd_roles(args: argparse.Namespace) -> int:
                     for s in (adds if isinstance(adds, list) else [])
                 ]
                 print(f"    an agent: {', '.join(held) or 'none'}")
-        if (proxy := listed(trust.get("proxy_adds"))) is not None:
+        if "proxy_adds" in trust and trust["proxy_adds"] is None:
+            print("    a proxy: never holds this trust")  # a proxy holds trust admin alone
+        elif (proxy := listed(trust.get("proxy_adds"))) is not None:
             print(f"    a proxy: {proxy}")
     return EXIT_OK

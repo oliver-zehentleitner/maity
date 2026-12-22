@@ -1446,7 +1446,7 @@ def test_roles_without_own_and_as_json(
 
 GOVERNANCE = ["members:admin", "tasks:review", "tasks:admin", "requests:answer", "project:admin"]
 TRUSTS = [
-    {"name": "owner", "adds": GOVERNANCE, "agent": None, "proxy_adds": ["requests:answer"]},
+    {"name": "owner", "adds": GOVERNANCE, "agent": None, "proxy_adds": None},
     {"name": "admin", "adds": GOVERNANCE, "proxy_adds": ["requests:answer"],
      "agent": {"adds": ["members:admin", "tasks:admin\x1b[2J"], "limited": ["members:admin"]}},
 ]  # fmt: skip
@@ -1486,7 +1486,7 @@ def test_roles_shows_the_scopes_per_role_and_what_each_trust_adds(
         "trusts",
         f"  owner adds: {adds}",
         "    an agent: never holds this trust",
-        "    a proxy: requests:answer",
+        "    a proxy: never holds this trust",  # no proxy holds trust owner: no relay grant
         f"  admin adds: {adds}",
         "    an agent: members:admin (limited), tasks:admin\\x1b[2J",
         "    a proxy: requests:answer",
@@ -1515,8 +1515,9 @@ def test_roles_from_a_hub_without_scopes_or_trusts_prints_the_prose_alone(
     broken = {
         "builtin": [{"name": ["coder"], "scopes": "project:read"}],
         "custom": [{"name": "x", "base": ["coder"]}],
-        "trusts": [{"name": "admin", "adds": "all", "agent": {"adds": "x", "limited": 3}},
-                   {"name": "owner"}, "owner"],
+        "trusts": [{"name": "admin", "adds": "all", "agent": {"adds": "x", "limited": 3},
+                    "proxy_adds": "requests:answer"},
+                   {"name": "owner", "proxy_adds": {"no": 1}}, "owner"],
     }  # fmt: skip
     fake.routes[("GET", "/api/v1/projects/oliver/maity/roles")] = lambda seen: (200, broken)
     assert cli.main(["roles"]) == session_module.EXIT_OK

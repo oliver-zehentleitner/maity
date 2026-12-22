@@ -252,11 +252,20 @@ def test_the_roles_answer_says_what_the_contracts_scope_table_grants(
     who = {row[0].strip("`"): row[1] for row in contract_table("| Trust | Who | What it grants |")}
     names = [entry["name"] for entry in answer["trusts"]]
     assert names == [trust for trust in who if trust in table["trusts"]] == ["owner", "admin"]
+    # The trusts a proxy holds, as the role table's `proxy` row names them ("with its trust
+    # `admin`"): the same fact the hub refuses a proxy at any other trust by (PROXY_TRUSTS).
+    role_table = contract_table("| Role | What the member does | Its scopes |")
+    [proxy_row] = [row for row in role_table if row[0] == "`proxy`"]
+    proxy_trusts = set(re.findall(r"with its trust `(\w+)`", proxy_row[2]))
+    assert proxy_trusts == set(scopes.PROXY_TRUSTS) == {"admin"}
     for entry in answer["trusts"]:
         marks = table["trusts"][entry["name"]]
         assert set(entry) == {"name", "adds", "agent", "proxy_adds"}
         assert set(entry["adds"]) == set(marks), entry["name"]
-        assert set(entry["proxy_adds"]) == table["proxy"] == {"requests:answer"}
+        if entry["name"] in proxy_trusts:
+            assert entry["proxy_adds"] == sorted(table["proxy"]) == ["requests:answer"]
+        else:  # no proxy holds the trust: no proxy grant to show (`owner`)
+            assert entry["proxy_adds"] is None, entry["name"]
         if who[entry["name"]] == "humans only":
             assert entry["agent"] is None, entry["name"]
             continue
@@ -270,6 +279,10 @@ def test_the_roles_answer_says_what_the_contracts_scope_table_grants(
     assert "tasks:admin" in by_name["admin"]["agent"]["adds"]
     assert "project:admin" not in by_name["admin"]["agent"]["adds"]
     assert by_name["admin"]["agent"]["limited"] == ["members:admin"]
+    # The review finding: no proxy holds trust owner, so the owner row offers a proxy nothing;
+    # the relay grant stays under admin.
+    assert by_name["owner"]["proxy_adds"] is None
+    assert by_name["admin"]["proxy_adds"] == ["requests:answer"]
 
 
 def test_a_project_role_is_assigned_and_has_exactly_its_bases_scopes(
