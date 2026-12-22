@@ -1037,9 +1037,10 @@ rows of every organisation and then of every project whose lock the deletion tak
 those with a live invitation to or from the human, those a transfer the human started goes into.
 The projects: the namespace's, those the removal of the runners locks, those of the placements and
 invitations the human made, of the decisions their memberships hold, of their agents' and their own
-memberships, of the transfers they started, of the repositories they confirmed, of the invitations
-by handle to them and of the personal requests to them. Each part reads what the step that locks it
-reads. `test_the_deletion_takes_no_project_or_organisation_lock_after_its_first_pass` checks, from the
+memberships, of the transfers they started, of the repositories they confirmed, of the forge tokens
+they set, of the invitations by handle to them and of the personal requests to them. Each part
+reads what the step that locks it reads.
+`test_the_deletion_takes_no_project_or_organisation_lock_after_its_first_pass` checks, from the
 statements, that nothing is locked later that the pass did not lock.
 
 **Reason:** the deletion writes the human's record for each withdrawn request and each ended session,
