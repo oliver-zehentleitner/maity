@@ -756,7 +756,11 @@ covered. The runner's log names the state per placement
 Other placements: unchanged. A GitLab repository's placement is
 unchanged as well, public or not: its start does not ask, gh's login
 directory stays readable in its sandbox, and `git push` stays allowed
-and uses the machine's login as before.
+in its session. `maity` sets up no GitLab login: that push works only
+where you gave the agents' user a git login for that host that the
+session can use, and none in the hidden paths above (`~/.ssh`,
+`~/.git-credentials`, `~/.netrc`, glab's login) serves a sandboxed
+session (`docs/runners.md`, GitLab repositories).
 
 | Layout | What an agent can read or act as | What you must not do |
 |---|---|---|

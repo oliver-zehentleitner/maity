@@ -3079,6 +3079,7 @@ window.MAITY_I18N["zh-Hans"] = {
   "members.paused.self_reason": "{ago}自行暂停：{reason}",
   "members.picture": "头像",
   "members.picture.changing": "正在更改头像",
+  "members.picture.deleted": "个人资料 @{handle} 已删除。",
   "members.picture.reading": "正在读取头像…",
   "members.presence.away": "离开",
   "members.presence.offline": "离线",

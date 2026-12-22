@@ -153,7 +153,7 @@ window.Maity = window.Maity || {};
   // the boss, the role, the expert's fields, the rulebook, the credentials, the rest,
   // the bridges, the pause and the removal, each written through act. The picture and
   // the profile's deletion are the profile card's part (js/account.js profileParts):
-  // here `picturePart` feeds it the profile read from GET /agents, while Agents passes
+  // here `picturePart` feeds it the profile read from GET /agents/{id}, while Agents passes
   // the profile it holds. view: {status, keyed, edits, open, reload, redraw}.
   function memberParts(ctx, view) {
     const { status, keyed, edits, open } = view;
@@ -226,9 +226,9 @@ window.Maity = window.Maity || {};
 
     // One's own agent, as a human: its rulebook, credentials and picture are theirs (§6.18, §6.10).
     // An outsider (docs/api.md §2.3) sets nothing here, not even for an agent of their own: the
-    // project's own views of it are read-only for them. Not `live` on purpose: a removed agent of
-    // one's own keeps its Manage button and its place under Only my agents (tsk-kgph82yystd8, no
-    // behaviour change); the parts that must not act on it check removed_at themselves.
+    // project's own views of it are read-only for them. Not `live` on purpose: the admin's row of a
+    // removed agent of one's own keeps its picture and rulebook, and the parts that must not act on
+    // it check removed_at themselves. The list's own gates ask `ownLive` (tsk-7q3epb5b70ww).
     const ownAgent = (m) => M.trust.managesOwn(ctx, m);
 
     // An agent's credentials, read when its row first opens and kept across
@@ -267,14 +267,12 @@ window.Maity = window.Maity || {};
     }
 
     // One's own agent's picture (§6.10: the profile's owner sets it). The
-    // member list has no avatar_source, one's agent profiles have: read once
-    // when the first such row opens, kept across redraws.
+    // member list has no avatar_source, the agent's profile has: read by
+    // itself (GET /agents/{id}, §6.3, the owner's, a deleted one included)
+    // when its row first opens, kept across redraws. A profile gone is the
+    // read's error, a deleted one is said as such (tsk-7q3epb5b70ww).
     const profileOf = new Map();
-    let profiles = null;
-    const ownProfile = (id) => {
-      profiles = profiles || M.api.getAll("/agents").then((r) => r.items);
-      return profiles.then((items) => items.find((a) => a.id === id) || {});
-    };
+    const ownProfile = (id) => M.api.get("/agents/" + encodeURIComponent(id));
     function picturePart(m) {
       if (!ownAgent(m) || !M.profileParts) return null;
       const slot = h("div", { class: "member-picture" });
@@ -285,6 +283,7 @@ window.Maity = window.Maity || {};
       const fill = (profile) => append(clear(slot), h("h4", { class: "member-picture-title" }, M.t("members.picture")),
         // The picture and the deletion (§6.10, §6.3), the profile card's part (js/account.js profileParts).
         profile.error ? M.errorBox(profile.error)
+          : profile.deleted_at ? h("p", { class: "muted member-picture-deleted" }, M.t("members.picture.deleted", { handle: profile.handle }))
           : M.profileParts(Object.assign({}, m, profile), changed, (answer, words) => {
             open.delete(m.id);
             profileOf.delete(m.id);
@@ -294,7 +293,8 @@ window.Maity = window.Maity || {};
       if (known && !known.then) { fill(known); return slot; }
       append(slot, h("p", { class: "muted" }, M.t("members.picture.reading")));
       const reading = known || ownProfile(m.id)
-        .then((a) => ({ avatar_url: a.avatar_url, avatar_source: a.avatar_source, avatar_motif: a.avatar_motif || null, handle: a.handle || m.handle, memberships: a.memberships || [] }), (error) => ({ error }))
+        .then((a) => ({ avatar_url: a.avatar_url, avatar_source: a.avatar_source, avatar_motif: a.avatar_motif || null, handle: a.handle || m.handle, memberships: a.memberships || [],
+          deleted_at: a.deleted_at || null }), (error) => ({ error }))
         .then((got) => { profileOf.set(m.id, got); return got; });
       profileOf.set(m.id, reading);
       reading.then((got) => { if (slot.isConnected !== false) fill(got); });
@@ -837,6 +837,13 @@ window.Maity = window.Maity || {};
     const edits = new Map();
     const P = memberParts(ctx, { status, keyed, edits, open, reload, redraw });
     const { act, pausedText, ownAgent } = P;
+    // One's own agent that is still a member: the list's Manage, Only my agents and the link to one's
+    // own agents ask it, as Agents lists active agents only. A removed one is a look back, no management
+    // (tsk-7q3epb5b70ww); an admin's Manage stays, by members:admin.
+    const ownLive = (m) => ownAgent(m) && !m.removed_at;
+    // Who may open a row's Manage now: an admin, or the owner of a live agent. A row left open from
+    // before (the agent removed since) draws no panel and is closed (tsk-7q3epb5b70ww).
+    const mayManage = (m) => ctx.canAdmin || ownLive(m);
 
     // The Keep the Why commitment (docs/api.md §6.23), per instance: when it
     // confirmed, or by when it is to; past that without a confirmation a
@@ -941,12 +948,15 @@ window.Maity = window.Maity || {};
       const memberPath = ctx.base + "/members/" + encodeURIComponent(m.id);
       const self = m.id === ctx.me.id;
       // Without members:admin, one's own agent's row holds what its owner
-      // sets (§2.3, §6.18, §19.4): whom it reports to, its rulebook, its
-      // preferences switch.
+      // sets (§2.3, §6.18, §19.4): whom it reports to, its preferences
+      // switch, its rulebook, its credentials (as on its Agents card, for a
+      // live membership of one's own), its bridges and its rest, in the
+      // order the admin's row and the Agents card use (tsk-3y3p7k819gs9).
       if (!ctx.canAdmin) {
         return h("tr", { class: "member-manage", id: rowId, role: "row" }, h("td", { colspan: "99", role: "cell", class: "form-column" },
           P.ownerSets(m, memberPath), P.preferencesPart(m),
-          P.teamForm(m, memberPath), P.dormantPart(m, memberPath), P.bridgesPart(m, memberPath)));
+          P.teamForm(m, memberPath), ownAgent(m) && !m.removed_at ? P.credentialsPart(m) : null,
+          P.bridgesPart(m, memberPath), P.dormantPart(m, memberPath)));
       }
       const parts = [editForm(m, memberPath, self)];
       if (m.kind === "agent" && M.agentParts) {
@@ -1134,6 +1144,7 @@ window.Maity = window.Maity || {};
               columns.map((c) => h("th", { scope: "col", role: "columnheader" }, c.title)),
               acts ? h("th", { scope: "col", role: "columnheader" }, M.t("members.col.actions")) : null)),
             h("tbody", { role: "rowgroup" }, list.map((m) => {
+              if (open.has(m.id) && !mayManage(m)) { open.delete(m.id); edits.delete(m.id); }
               const expanded = open.has(m.id);
               const rowId = "member-manage-" + m.id;
               const row = h("tr", { class: "member" + (m.paused ? " paused" : "") + (m.id === wanted ? " wanted" : ""), role: "row", "data-member": m.id },
@@ -1144,7 +1155,7 @@ window.Maity = window.Maity || {};
                   return td;
                 }),
                 !acts ? null : h("td", { class: "member-actions", "data-label": M.t("members.col.actions"), role: "cell" }, chatLink(m),
-                  !ctx.canAdmin && !P.ownAgent(m) ? null : keyed("manage:" + m.id, h("button", {
+                  !mayManage(m) ? null : keyed("manage:" + m.id, h("button", {
                     type: "button",
                     class: "small",
                     "aria-expanded": expanded ? "true" : "false",
@@ -1186,7 +1197,7 @@ window.Maity = window.Maity || {};
       // Two tables, humans and agents, in the hub's order; the levels by trust are the
       // Organisation tree's only (the maintainer, 2026-11-01). Only my agents keeps one's own agents.
       const humans = mineOnly ? [] : items.filter((m) => m.kind === "human");
-      const agents = items.filter((m) => m.kind === "agent" && (!mineOnly || ownAgent(m)));
+      const agents = items.filter((m) => m.kind === "agent" && (!mineOnly || ownLive(m)));
       const role = { title: M.t("members.col.role"), cell: (m) => [M.trust.words(m), expertLine(m) ? [h("br"), expertLine(m)] : null] };
       const presence = { title: M.t("members.col.presence"), presence: true, cell: (m) => presenceNodes(m, ctx.canAdmin, ctx) };
       const joined = { title: M.t("members.col.joined"), cell: (m) => formatTime(m.joined_at) };
@@ -1208,18 +1219,23 @@ window.Maity = window.Maity || {};
       }
       M.dom.keepImages(box, fresh);
       append(clear(box), Array.from(fresh.childNodes));
+      agentsLink();
     }
 
-    const ownHere = ctx.me.kind === "human" && items.some(ownAgent);
     // Bringing someone in (the maintainer, 2026-10-31): a person on the invitations page with this project
     // chosen, an agent on this project's Agents with the join panel open (2026-11-01). A guest brings no agent (§3.1).
-    append(root, M.teamHead(ctx, "team"),
-      h("p", { class: "muted" }, M.t("members.hint", { project: ctx.project.name || ctx.slug }),
-        ctx.canAdmin ? [" ", M.t("members.hint.admin")] : null,
+    // Drawn with the list, so a removal the refresh brings changes it too (tsk-7q3epb5b70ww).
+    const linkSlot = h("span", { class: "members-agents-link" });
+    function agentsLink() {
+      const ownHere = ctx.me.kind === "human" && items.some(ownLive);
       // A guest brings no agent (§3.1): no way there said to them.
       // Nor an outsider, who joins no agent to a project they are no member of.
-      M.trust.writes(ctx) && (ownHere || (ctx.me.kind === "human" && !M.trust.guest(ctx)))
-        ? [" ", h("a", { href: ctx.link("agents") }, ownHere ? M.t("members.agents_link.own") : M.t("members.agents_link.add"))] : null),
+      append(clear(linkSlot), M.trust.writes(ctx) && (ownHere || (ctx.me.kind === "human" && !M.trust.guest(ctx)))
+        ? [" ", h("a", { href: ctx.link("agents") }, ownHere ? M.t("members.agents_link.own") : M.t("members.agents_link.add"))] : null);
+    }
+    append(root, M.teamHead(ctx, "team"),
+      h("p", { class: "muted" }, M.t("members.hint", { project: ctx.project.name || ctx.slug }),
+        ctx.canAdmin ? [" ", M.t("members.hint.admin")] : null, linkSlot),
       status.el, box);
     // The blocked people for the filter; the members are shown whatever this read answers.
     await reloadBlocked();
@@ -1239,10 +1255,11 @@ window.Maity = window.Maity || {};
     ctx.every(PRESENCE_MS, async () => {
       try {
         const fresh = (await M.api.getAll(ctx.base + "/members")).items;
-        const ids = (list) => list.map((m) => m.id).sort().join(" ");
+        // Each member's id with its removal: one removed since (it stays listed, a look back) counts as a change.
+        const ids = (list) => list.map((m) => m.id + "@" + (m.removed_at || "")).sort().join(" ");
         const same = ids(fresh) === ids(items);
         items = fresh;
-        // Someone joined or left: redraw (focus kept); else presence in place.
+        // Someone joined, left or was removed: redraw (focus kept); else presence in place.
         // The page's member list follows, so every name on it — a global
         // name where a handle is now shared (§6.3) — agrees with the rows.
         if (!same) {

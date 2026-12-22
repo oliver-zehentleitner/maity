@@ -3079,6 +3079,7 @@ window.MAITY_I18N["ko"] = {
   "members.paused.self_reason": "{ago} 스스로 일시 중지: {reason}",
   "members.picture": "사진",
   "members.picture.changing": "사진을 변경하는 중…",
+  "members.picture.deleted": "프로필 @{handle}은(는) 삭제되었어요.",
   "members.picture.reading": "사진을 읽는 중…",
   "members.presence.away": "자리 비움",
   "members.presence.offline": "오프라인",

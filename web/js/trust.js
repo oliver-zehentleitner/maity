@@ -221,7 +221,8 @@ window.Maity = window.Maity || {};
   const ownAgent = (ctx, m, o) => m.kind === "agent" && m.owner_id === ctx.me.id && !(o && o.live && m.removed_at);
   // One's own agent as a member who may act on it: a human reader with a membership here
   // (`writes`). The gate of the controls an owner has on Team, Agents and a member's page.
-  // Removed agents count, as they did before this helper (Team's Manage and Only my agents).
+  // Removed agents count (the admin's Team row, a member page's look back); Team's Manage, Only my
+  // agents and the ways to Agents ask for an active member themselves (tsk-7q3epb5b70ww).
   const managesOwn = (ctx, m) => writes(ctx) && ctx.me.kind === "human" && ownAgent(ctx, m);
 
   // Reporting lines (§2.3, §6.2), asked the same way by Team's Manage, an owner's Reports to and

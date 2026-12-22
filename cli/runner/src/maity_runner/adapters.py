@@ -151,11 +151,16 @@ PULL_REQUEST_PROMPT = (
 )
 # The same grant on a repository the runner's `[forges]` lists as GitLab: maity has no GitLab
 # commands yet (cli/context/runner.md), so the prompt names none and says what refuses; merge
-# requests and pushes on this project go through the lead.
+# requests go through the lead. The push is the session's own `git push`, which stays allowed
+# on GitLab (pushes_through_maity): the prompt names it itself, because GIT_PROMPT stands
+# beside it only under Claude Code's sandbox (_sandbox_prompt), and promises no login, since
+# the runner sets none up for a GitLab host.
 GITLAB_PROMPT = (
     " This clone's repository is on GitLab: `maity gh` and `maity git push` work on GitHub "
-    "only and refuse here, and neither `gh` nor `glab` runs here. Merge requests and pushes "
-    "on this project go through your lead: tell your lead which branch is ready."
+    "only and refuse here, and neither `gh` nor `glab` runs here. Push your branch yourself "
+    "with `git push origin <branch>`; `maity` sets up no GitLab login, so if the push is "
+    "refused for lack of one, tell your lead. Merge requests on this project go through your "
+    "lead: tell your lead which branch is ready."
 )
 
 # `maity runner` is the operator's and the runner's; no agent runs it from its shell. Its
@@ -352,6 +357,9 @@ class Context:
     # <key>`), on the runner's machine whatever the target: the bytes a Codex placement's own
     # skills directory gets (codex_skill). None with `skill`.
     skill_source: Path | None = None
+    # The runner's state directory, which holds its record of that copy (skills.ANCHORS): what
+    # the copy is checked against before those bytes are sent (codex_skill). None with `skill`.
+    skill_state: Path | None = None
     # The dev venvs the runner built for this clone (`clone_venvs`, venvs.py), each under the
     # runner's venvs directory: read and run by the session, never written (claude_settings).
     venvs: tuple[Path, ...] = ()
@@ -1226,7 +1234,8 @@ def _sandbox_prompt(ctx: Context) -> str:
     (claude_settings), sandbox or not, so a claude-code session always gets the command-phrasing
     guidance; the git-config notice and the `maity`-alone hint are only about the sandbox (the
     unwritable `.git/config`, the plaincall hook); with the grant's pull requests, `maity gh`, or
-    on a repository the runner lists as GitLab, what is not there yet (GITLAB_PROMPT)."""
+    on a repository the runner lists as GitLab, what is not there yet and how to push
+    (GITLAB_PROMPT)."""
     pulls = ""
     if pull_requests_record(ctx):
         pulls = GITLAB_PROMPT if ctx.forge == ghpr.GITLAB else PULL_REQUEST_PROMPT
@@ -1462,7 +1471,8 @@ def codex_config(ctx: Context) -> str:
 def codex_skill(ctx: Context, home: Path) -> bool:
     """The delivered Keep the Why skill as `<CODEX_HOME>/skills/keep-the-why/`, which Codex
     loads as its own skill `keep-the-why` with no setting (ops, nte-nqs227hnpqzz, Codex 0.171.0),
-    written from the runner's checked copy by skillop on the agents' side at every launch. The
+    written from the runner's checked copy by skillop on the agents' side at every launch, the
+    copy checked against the runner's record as a start checks it (skills.recorded_payload). The
     home is read-only to the session (codex_config), so the skill is too; Codex's own `.system/`
     beside it is left alone. Only with a scratch: without one the home lies in the runner's own
     directory, which the sandbox hides. Whether it was written: a failure leaves the session
@@ -1480,7 +1490,10 @@ def codex_skill(ctx: Context, home: Path) -> bool:
     )  # fmt: skip
     if ctx.skill_source is not None:
         try:
-            payload = skills.payload(ctx.skill_source)
+            wanted = skills.named(ctx.placement)
+            if wanted is None or ctx.skill_state is None:
+                raise skills.Unavailable("no record to check the skill's copy against")
+            payload = skills.recorded_payload(ctx.skill_source, ctx.skill_state, *wanted)
             scratch.write_codex_skill(home, payload, ctx.as_user)
             return True
         except errors:
