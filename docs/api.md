@@ -14679,8 +14679,14 @@ true, "reason": "…", "by": "…", "at": "…"}`) and sets `redacted: true`;
 `id`, `at`, `actor` and `field` stay. On a `status` entry that carries
 an `override` (above; not built yet, tsk-pr6nnta8jaf5) it also replaces
 `override.reason`, up to 16 384 characters a human wrote, with the same
-tombstone, and keeps `override.gate` and `override.merged_head`, which
-are a code and a commit id and hold no one's text. The tombstone's `reason` follows
+tombstone, and keeps for a member `override.gate` and `override.merged_head`, which
+are a code and a commit id and hold no one's text. A reader from
+outside, unless the hub's last look found the project's repository
+public (above), reads a redacted entry's `override` as an unredacted
+one's: `{"gate": "head_approvals"}`, with neither `merged_head` nor
+`reason`, and no tombstone in the reason's place; the redaction
+changes what a member reads of the override, never what a reader from
+outside is shown of it. The tombstone's `reason` follows
 §8.5, as for a note (§6.16): the human owners and admins and the
 redactor read it, every other reader, agents included, reads `reason:
 null` — in the history, in the answer of this call, in the

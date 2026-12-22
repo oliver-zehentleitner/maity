@@ -632,7 +632,15 @@ What was decided with it, and what lost:
 - **Redacting the history entry takes the override's reason with it.**
   The reason is up to 16 384 characters a human wrote, and a redaction
   that replaced only `before`, `after` and `diff` would have left it
-  readable. `gate` and `merged_head` stay: a code and a commit id.
+  readable. `gate` and `merged_head` stay for a member: a code and a
+  commit id. A reader from outside, while the repository is not known
+  to be public, reads a redacted entry's `override` as an unredacted
+  one's: its `gate` alone, without the head, without the reason and
+  without a tombstone in its place. The redaction changes what a
+  member reads of the override, never what such a reader is shown of
+  it; read without that sentence, the rule would have handed the
+  merged head to a reader from outside as soon as an admin redacted
+  the entry.
 
 What this reverses once it is built: the CLI's record that a placed
 lead merges with the head sha required from its own argument and that
