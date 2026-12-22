@@ -19,7 +19,7 @@ from collections.abc import Callable, Generator, Iterator
 from dataclasses import replace
 from inspect import getattr_static
 from pathlib import Path
-from types import FunctionType
+from types import FunctionType, GetSetDescriptorType, ModuleType
 
 import pytest
 from fastapi.testclient import TestClient
@@ -434,17 +434,49 @@ class ShadowedMethod(RuntimeError):
 
 
 def _of_the_hub(name: object) -> bool:
-    return isinstance(name, str) and (name == "maity_hub" or name.startswith("maity_hub."))
+    return type(name) is str and (name == "maity_hub" or name.startswith("maity_hub."))
+
+
+# The interpreter's own readers of a class's MRO and namespace and of a module's namespace:
+# no metaclass, `__getattr__` or property of the scanned object stands between.
+_mro_of = type.__dict__["__mro__"].__get__
+_namespace_of = type.__dict__["__dict__"].__get__
+_module_namespace_of = vars(ModuleType)["__dict__"].__get__
+_METHOD_KINDS = (FunctionType, staticmethod, classmethod, property)
+
+
+def _defined(kind: type, name: str) -> object:
+    """What the class or one of its bases holds under `name`, as it is stored: the first in
+    the MRO, no descriptor called. None when none holds it."""
+    for base in _mro_of(kind):
+        namespace = _namespace_of(base)
+        if name in namespace:
+            return namespace[name]
+    return None
+
+
+def _is_method_kind(defined: object) -> bool:
+    """A function, staticmethod, classmethod or property (or a subclass of one), judged by
+    `type()` and identity; `isinstance` would ask the object's `__class__`, which it may
+    compute."""
+    return any(base is kind for base in _mro_of(type(defined)) for kind in _METHOD_KINDS)
 
 
 def _own_dict(value: object) -> dict[str, object] | None:
-    """The object's own `__dict__`, read past any `__getattr__` or `__getattribute__` of its
-    class; None for an object that has none (`__slots__` only) or whose is no dict (a class)."""
-    try:
-        own = object.__getattribute__(value, "__dict__")
-    except AttributeError:
+    """The object's own instance dictionary, taken only through the descriptor the interpreter
+    itself makes for instance dictionaries (a `getset_descriptor` named `__dict__` that a class
+    of the MRO owns), never through a `__dict__` a class defines (a property or any other
+    descriptor would run the class's code), nor through `getattr`. None for an object without
+    one (`__slots__` only), for one whose class defines `__dict__` itself, and for one whose
+    dictionary is not exactly a `dict` (a subclass could run code when read)."""
+    kind = type(value)
+    descriptor = _defined(kind, "__dict__")
+    if type(descriptor) is not GetSetDescriptorType or descriptor.__name__ != "__dict__":
         return None
-    return own if isinstance(own, dict) else None
+    if not any(base is descriptor.__objclass__ for base in _mro_of(kind)):
+        return None
+    own = descriptor.__get__(value, kind)
+    return own if type(own) is dict else None
 
 
 def _shadows() -> list[tuple[str, object, str]]:
@@ -452,28 +484,40 @@ def _shadows() -> list[tuple[str, object, str]]:
     object a hub module holds that the object's class defines as a function, a staticmethod, a
     classmethod or a property, by design or not (`shadowed_methods` tells them apart).
 
-    Nothing is executed: the instance's names come from its `__dict__` (`_own_dict`), the
-    class's from `inspect.getattr_static`, which walks the MRO and calls no descriptor, so no
-    property's getter runs and no `__getattr__`. The modules and their attributes are walked in
-    the order of their names, so an object two names reach is reported once and always under
-    the same one: the first module by name, in it the first attribute by name."""
+    Nothing of a scanned object is executed, and nothing it raises leaves this function.
+    Whether the hub defines the object's type is asked first, from `type(value)` and the
+    `__module__` stored in the class, so an object of any other type is never looked into.
+    The instance's names then come from its instance dictionary (`_own_dict`), the class's
+    from the namespaces along the MRO (`_defined`): no descriptor is called, so no property's
+    getter, no `__dict__` a class defines, no `__getattr__`, no `__class__`. Objects are told
+    apart by `type()`, `id()` and `is`, never by `==`, `hash`, `isinstance` or `repr`; only
+    names that are exactly `str` are looked at. The modules, their attributes and an object's
+    names are each walked in the order of their names, so the result is the same on every run
+    and an object two names reach is reported once and always under the same one: the first
+    module by name, in it the first attribute by name."""
     found: list[tuple[str, object, str]] = []
     seen: set[tuple[int, str]] = set()
-    for name, module in sorted(sys.modules.items(), key=lambda item: item[0]):
-        if module is None or not _of_the_hub(name):
+    modules = [(name, module) for name, module in list(sys.modules.items()) if _of_the_hub(name)]
+    for name, module in sorted(modules, key=lambda item: item[0]):
+        if type(module) is not ModuleType:
             continue
-        for attribute, value in sorted(vars(module).items(), key=lambda item: item[0]):
-            kind = type(value)
-            own = _own_dict(value)
-            if own is None or not _of_the_hub(getattr_static(kind, "__module__", None)):
+        held = [item for item in list(_module_namespace_of(module).items()) if type(item[0]) is str]
+        for attribute, value in sorted(held, key=lambda item: item[0]):
+            try:
+                kind = type(value)
+                if not _of_the_hub(_defined(kind, "__module__")):
+                    continue
+                own = _own_dict(value)
+                if own is None:
+                    continue
+                for key in sorted(key for key in list(own) if type(key) is str):
+                    if (id(value), key) not in seen and _is_method_kind(_defined(kind, key)):
+                        seen.add((id(value), key))
+                        found.append((f"{name}.{attribute}", value, key))
+            except (
+                Exception
+            ):  # noqa: BLE001, S112 (an object the search cannot read is not searched)
                 continue
-            for key in list(own):
-                defined = getattr_static(kind, key, None)
-                if (id(value), key) not in seen and isinstance(
-                    defined, (FunctionType, staticmethod, classmethod, property)
-                ):
-                    seen.add((id(value), key))
-                    found.append((f"{name}.{attribute}", value, key))
     return found
 
 
@@ -506,10 +550,14 @@ def shadowed_methods() -> list[tuple[str, object, str]]:
     limiters (tsk-jh7svdhfmgwr, where `ktw.CACHE.get` left on the instance made eight tests of
     `test_forge_org_links.py` fail after `test_keep_the_why.py`).
 
-    How one gets there: `monkeypatch.setattr(instance, "method", fake)` remembers
-    `getattr(instance, "method")`, a bound method, and its undo sets that on the instance, where
-    no attribute was before. The call behaves as before, so the leaving test passes; a later
-    test's patch of the class is never called for that object.
+    How one gets there: a test sets a method on the instance and does not delete it again. A
+    plain `instance.method = fake` does that under any pytest. So does
+    `monkeypatch.setattr(instance, "method", fake)` on the pytest the lock pins (9.1.1): it
+    remembers `getattr(instance, "method")`, a bound method, and its undo sets that on the
+    instance, where no attribute was before. A newer pytest may delete it instead (reported in
+    the review of #2793 for 9.2.0, not observed here); the search and the check do not depend
+    on which. Where the bound method stays, the call behaves as before, so the leaving test
+    passes; a later test's patch of the class is never called for that object.
 
     The contract. A leak is a name in the object's own `__dict__` that its class, anywhere in
     its MRO, defines as a function, a staticmethod, a classmethod or a property, and that was
@@ -526,7 +574,9 @@ def shadowed_methods() -> list[tuple[str, object, str]]:
     such name. Only objects whose type the hub defines are looked at, so not `forge._opener`
     (urllib's, which the conftest patches for every test), and no module, class or function.
     An object the hub holds deeper (in a list or a dict, or on another object) is not looked
-    at: no test patches one today. The search executes nothing (`_shadows`)."""
+    at: no test patches one today. The search executes nothing of the objects it looks at and
+    lets nothing they raise out (`_shadows`); several names of one object come in the order
+    of the names."""
     return [
         (where, holder, key)
         for where, holder, key in _shadows()
@@ -536,7 +586,8 @@ def shadowed_methods() -> list[tuple[str, object, str]]:
 
 def unshadow_methods() -> list[str]:
     """Removes what `shadowed_methods` finds, so the class's method is the object's again, and
-    names each as `module.NAME.attribute`."""
+    names each as `module.NAME.attribute`, from the module's and the attributes' names alone.
+    The entry is taken out of the instance dictionary itself, not with `delattr`."""
     names: list[str] = []
     for where, holder, attribute in shadowed_methods():
         own = _own_dict(holder)
@@ -550,19 +601,28 @@ def patch_method_of(
     monkeypatch: pytest.MonkeyPatch, instance: object, name: str, fake: Callable[..., object]
 ) -> None:
     """`fake` in place of the method `name` for this one object, until the test ends: what
-    `monkeypatch.setattr(instance, name, fake)` means, without leaving the method on the
-    instance (`shadowed_methods`). The class is patched, and its other objects, the hub's other
-    limiters or caches of the same class, keep the method as it is. `fake` takes the method's
-    arguments without `self`."""
+    `monkeypatch.setattr(instance, name, fake)` means, with nothing set on the instance, so
+    nothing can stay there (`shadowed_methods`). The class is patched with a descriptor that
+    answers `fake` when the attribute is read through this object, and for every other object
+    of the class, and for the class itself, what the class held before, bound the way that
+    does it itself: a function, a staticmethod, a classmethod and an `async def` each keep
+    their own way of being called. `fake` takes the method's arguments without `self`."""
     kind = type(instance)
-    real = getattr(kind, name)
+    monkeypatch.setattr(kind, name, _ForTheOne(instance, fake, getattr_static(kind, name)))
 
-    def for_the_one(self: object, *args: object, **kwargs: object) -> object:
-        if self is instance:
-            return fake(*args, **kwargs)
-        return real(self, *args, **kwargs)
 
-    monkeypatch.setattr(kind, name, for_the_one)
+class _ForTheOne:
+    """`patch_method_of`'s stand-in in the class: `fake` for the one object, else the class's
+    own attribute through its own `__get__`."""
+
+    def __init__(self, instance: object, fake: Callable[..., object], real: object) -> None:
+        self.instance, self.fake, self.real = instance, fake, real
+
+    def __get__(self, obj: object, objtype: type | None = None) -> object:
+        if obj is self.instance:
+            return self.fake
+        bind = getattr(self.real, "__get__", None)
+        return self.real if bind is None else bind(obj, objtype)
 
 
 # Whether a test that leaves such an attribute behind fails in its teardown. False: it is
@@ -577,8 +637,9 @@ def left_shadowed(names: list[str]) -> None:
         return
     message = (
         f"the test left {', '.join(names)} set on the instance, where it hides every later"
-        " patch of the class's method; `monkeypatch.setattr(instance, name, fake)` is undone"
-        " by setting the bound method on the instance. Patch the class instead:"
+        " patch of the class's method (an assignment on the instance does that, and so does"
+        " `monkeypatch.setattr(instance, name, fake)` where pytest's undo sets the bound method"
+        " on the instance). Patch the class instead:"
         " `patch_method_of(monkeypatch, instance, name, fake)` from tests/conftest.py for this"
         " one object, or `monkeypatch.setattr(type(instance), name, fake)`, the fake taking"
         " `self`, for every object of the class"
@@ -594,7 +655,8 @@ def pytest_runtest_teardown(item: pytest.Item) -> Generator[None, object, object
     this hook runs the test's whole teardown (the function's fixtures, monkeypatch's undo among
     them, and a module's or the session's when this was their last test), and a wrapper goes on
     after its `yield` only when that has returned; `tryfirst` makes this the outermost wrapper.
-    Monkeypatch's undo is what leaves the attribute, so no fixture's teardown sees it reliably.
+    Monkeypatch's undo can be what leaves the attribute, so no fixture's teardown sees it
+    reliably.
     What `shadowed_methods` finds is removed, so the next test starts without it whatever
     happens here, and the test that left it fails by name (`left_shadowed`). A teardown that
     failed by itself keeps its own error."""

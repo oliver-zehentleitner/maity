@@ -954,8 +954,8 @@ in the change.
 **Type:** incident
 **Status:** active
 **Evidence:** confirmed
-**Source:** the project lead's decision for card tsk-jh7svdhfmgwr, 2026-12-22 (the check fails the leaving test, and the tests it names are converted with it); the card's reproduction on main 159ab342 (eight failures of `hub/tests/test_forge_org_links.py` after `hub/tests/test_keep_the_why.py`, in one process on SQLite) with its two proofs; `_pytest/monkeypatch.py` of pytest 9.1.1 (`setattr`, `undo`); the review lead's requirements for the finder (a baseline, a search that executes nothing, the check after the whole teardown), 2026-12-22; `shadowed_methods`, `measure_by_design`, `patch_method_of` and `pytest_runtest_teardown` in `hub/tests/conftest.py`, `hub/tests/test_shadowed_methods.py`
-**Revisit when:** pytest's `monkeypatch.setattr` deletes an attribute on undo that the instance did not have itself, a test needs to patch an object the hub holds deeper than a module's attribute (in a list or a dict, or on another object), a hub object carries a method's name on the instance by design and sets it only while a test runs (`SHADOWED_BY_DESIGN`), or the suite stops sharing one process between test files
+**Source:** the project lead's decision for card tsk-jh7svdhfmgwr, 2026-12-22 (the check fails the leaving test, and the tests it names are converted with it); the card's reproduction on main 159ab342 (eight failures of `hub/tests/test_forge_org_links.py` after `hub/tests/test_keep_the_why.py`, in one process on SQLite, with pytest 9.1.1, the version `hub/requirements/dev.txt` pins) with its two proofs; `_pytest/monkeypatch.py` of pytest 9.1.1 (`setattr`, `undo`); the review lead's requirements for the finder (a baseline, a search that executes nothing, the check after the whole teardown), 2026-12-22; review round 1 of pull request #2793, 2026-12-22 (pytest 9.2.0's undo reported to remove the attribute, not observed in the implementation session; a `__dict__` a class defines must not be asked; `patch_method_of` for a staticmethod and a classmethod); `shadowed_methods`, `measure_by_design`, `patch_method_of` and `pytest_runtest_teardown` in `hub/tests/conftest.py`, `hub/tests/test_shadowed_methods.py`
+**Revisit when:** the lock pins a pytest whose `monkeypatch.setattr` leaves an instance as it was on undo (then only an assignment on the instance still leaves a method there, and whether the check still earns its place can be asked again), a test needs to patch an object the hub holds deeper than a module's attribute (in a list or a dict, or on another object), a hub object carries a method's name on the instance by design and sets it only while a test runs (`SHADOWED_BY_DESIGN`), or the suite stops sharing one process between test files
 **See:** testing.md#the-conftest-resets-every-limiter-it-finds-in-the-hubs-modules-not-a-hand-kept-list — 4debb183-43cc-4ae5-8730-d2b4e8e03fc5 — as of 2026-12-22
 **See:** testing.md#between-tests-the-reset-waits-for-a-running-maintenance-frame-read — 39129f79-aad9-44cb-914f-55a7f2058ef3 — as of 2026-12-22
 
@@ -963,18 +963,30 @@ A test that replaces a method of one of the objects the hub's modules hold for t
 whole process (`ktw.CACHE`, `swarm.CACHE`, `longpoll.registry`, `events.notifier`,
 a `Limiter`) patches the class:
 `patch_method_of(monkeypatch, instance, name, fake)` from `hub/tests/conftest.py`
-when only that one object is meant (the class is patched, and a wrapper gives the
-fake to that object alone), or `monkeypatch.setattr(type(instance), name, fake)`
+when only that one object is meant (the class is patched with a descriptor that
+gives the fake to that object alone and to every other object, and to the class,
+what the class held, bound its own way, a staticmethod and a classmethod too), or `monkeypatch.setattr(type(instance), name, fake)`
 for every object of the class. It never calls
-`monkeypatch.setattr(instance, name, fake)`.
+`monkeypatch.setattr(instance, name, fake)` and never assigns the method on the
+instance.
 
-The incident: `monkeypatch.setattr` on a target that is not a class remembers
+The incident, as observed with pytest 9.1.1, the version the lock pins:
+`monkeypatch.setattr` on a target that is not a class remembers
 `getattr(target, name)`, for a method a bound method, and its undo sets that value
 on the target. The instance had no attribute of that name before; afterwards it
 has one, the bound original. Every call behaves as before, so the test that did it
 passes, and so does every later test that calls the method. A later test that
 patches the method on the class is not called for that object, because the
-instance's own attribute is found first.
+instance's own attribute is found first. This depends on the pytest in use:
+`hub/pyproject.toml` allows any pytest from 8.3, and the review of #2793 reports
+that the undo of pytest 9.2.0 removes such an attribute instead (reported there
+from a run of this entry's tests on 9.2.0; not observed in the implementation
+session, which had only the pinned version). Where the undo removes it, a
+`monkeypatch.setattr` on the instance leaves nothing; a plain assignment
+`instance.method = fake` that a test does not take back leaves the method there
+under any pytest. The rule and the check hold either way, and the tests of the
+check leave the method on the instance by hand, or ask the running pytest what
+its undo does, so they pass under both.
 `test_a_failed_background_read_is_logged_unless_expected` in `test_keep_the_why.py`
 patched `ktw.CACHE.get` that way, and the eight tests of `test_forge_org_links.py`
 that wrap `ktw.Cache.get` (the link unlinked, and the grants ended, before the
@@ -995,10 +1007,18 @@ empty. Data is never reported: a name the class does not define or defines as a
 value (a dataclass field's default, a class-level default set per instance, a
 `Limiter`'s `limit` and its `_lock`), which monkeypatch restores exactly, and
 what a `functools.cached_property` keeps. `ktw.Cache._lock` is a method, so
-`ktw.CACHE._lock` left on the instance is reported. The search reads the
-instance's `__dict__` and the class through `inspect.getattr_static` and calls
-nothing, no property's getter either. An object two names reach is reported once,
-under the first module by name and in it the first attribute by name.
+`ktw.CACHE._lock` left on the instance is reported. The search runs nothing of
+the objects it looks at, and nothing they raise leaves it. It asks first whether
+the hub defines the object's type, from `type()` and the `__module__` the class
+stores, and looks into no other object. It takes the instance's names only
+through the descriptor the interpreter itself makes for instance dictionaries,
+so a `__dict__` that a class defines (a property) is never asked and such an
+object is passed by, as is one whose instance dictionary is not exactly a
+`dict`. It reads the class from the namespaces along the MRO, calling no
+descriptor, and tells objects apart by `type()`, `id()` and `is`, never by
+`isinstance`, `==`, `hash` or `repr`. An object two names reach is reported once,
+under the first module by name and in it the first attribute by name; several
+names of one object come in the order of the names.
 A wrapper of `pytest_runtest_teardown`, the outermost (`tryfirst`), runs the
 search after its `yield`, so after pytest's own teardown of the test: the
 function's fixtures, monkeypatch's undo among them, and a module's or the
@@ -1016,9 +1036,10 @@ object, which is gone after the test; a patch of data (`limit`); and a test that
 sets a method on the instance and deletes it again itself
 (`test_event_wake_skip.py`).
 
-**Reason:** monkeypatch cannot put back "no attribute" on an instance, so the
-only form that leaves nothing behind is a patch of the class, which it undoes
-exactly (`delattr`, or the class's own entry). The leak shows only in another
+**Reason:** the monkeypatch of the pinned pytest cannot put back "no attribute"
+on an instance, and an assignment puts nothing back at all, so the form that
+leaves nothing behind under every pytest is a patch of the class, which
+monkeypatch undoes exactly (`delattr`, or the class's own entry). The leak shows only in another
 file and only in some orders, which xdist and the shards change from run to run,
 so a rule in the text alone would not hold: the check names the object and the
 attribute in the very test that left it, on every run.
