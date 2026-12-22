@@ -9,27 +9,27 @@ import hmac
 import secrets
 import time
 from datetime import UTC, datetime
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from sqlalchemy import Engine, select, update
+from sqlalchemy import Engine, delete, insert, select, update
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from maity_hub import clock, deps
 from maity_hub import tables as t
-from maity_hub.auth import credentials
+from maity_hub.auth import caller, credentials, nonces
 from maity_hub.auth.caller import RequestFacts
 from maity_hub.ids import new_id
 from tests import factory, flow
+from tests import test_read_limits as read_limits_tests
 from tests.conftest import ClientFactory
+from tests.test_read_limits import window_start
 from tests.test_runners import paired
 
 API = "/api/v1"
 PROJECT = "/projects/maintainer/maity"
 LOW = 60  # the lowest read limit the setting takes (tests/test_read_limits.py)
-# A minute's start after the process started, as tests/test_read_limits.py takes it: a signed
-# call's timestamp is refused before the process started (`caller.PROCESS_STARTED`).
-BASE = float((int(time.time()) // 60 + 2) * 60)
 
 
 def _sign(
@@ -47,7 +47,14 @@ def _sign(
     stamp, nonce = str(int(clock.now().timestamp())), secrets.token_urlsafe(16)
     target, _, query = path.partition("?")
     canonical = credentials.canonical_string(
-        method, target.encode(), query.encode(), stamp, nonce, b"", for_member, on_request
+        method,
+        target.encode(),
+        query.encode(),
+        stamp,
+        nonce,
+        b"",
+        on_request=on_request,
+        for_member=for_member,
     )
     headers = {
         "Authorization": f"Maity-HMAC {holder.credential_id}",
@@ -125,7 +132,8 @@ def test_an_isolated_agents_refused_request_keeps_its_nonce_spent(
 def test_a_rate_limited_request_keeps_its_nonce_spent(
     agent: factory.Agent, make_client: ClientFactory
 ) -> None:
-    moment = [BASE + 30]
+    base = window_start()  # when the test runs, after the nonces were known
+    moment = [base + 30]
     clock.set_source(lambda: datetime.fromtimestamp(moment[0], UTC))  # conftest resets it
     client = make_client(max_reads_per_minute=LOW)
     bearer = {"Authorization": f"Bearer {agent.value}"}
@@ -135,9 +143,56 @@ def test_a_rate_limited_request_keeps_its_nonce_spent(
     headers = _sign(agent, "GET", f"{API}/me")
     refused = client.get(f"{API}/me", headers=headers)
     assert (refused.status_code, _code(refused)) == (429, "rate_limited"), refused.text
-    moment[0] = BASE + 150  # two windows on, nothing counts; within the timestamp's window
+    moment[0] = base + 150  # two windows on, nothing counts; within the timestamp's window
     _reused(client.get(f"{API}/me", headers=headers))
     assert client.get(f"{API}/me", headers=_sign(agent, "GET", f"{API}/me")).status_code == 200
+
+
+def test_a_signed_call_at_the_base_passes_however_late_the_test_runs(
+    agent: factory.Agent,
+    make_client: ClientFactory,
+    migrated: Engine,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The base is taken when the test runs, not when its module was imported: a slow shard
+    ran a test 70 minutes after collection and its signed call, stamped at the base, came
+    before the nonces were known and was refused as `timestamp_skew`. Here they are known
+    only from 70 minutes on, where the process keeps them (`caller.PROCESS_STARTED`) and where
+    the database does (`nonce_epoch`)."""
+    late = datetime.fromtimestamp(int(time.time()) + 70 * 60, UTC)
+    monkeypatch.setattr(caller, "PROCESS_STARTED", int(late.timestamp()))
+    with migrated.begin() as conn:
+        conn.execute(delete(t.nonce_epoch))
+        conn.execute(insert(t.nonce_epoch).values(id=nonces.EPOCH_ID, since=late))
+    start = window_start()
+    assert start > late.timestamp() and start % 60 == 0
+    clock.set_source(lambda: datetime.fromtimestamp(start + 30, UTC))  # conftest resets it
+    got = make_client().get(f"{API}/me", headers=_sign(agent, "GET", f"{API}/me"))
+    assert got.status_code == 200, got.text
+
+
+def test_the_base_follows_the_wall_clock_past_an_early_process_start(
+    agent: factory.Agent,
+    make_client: ClientFactory,
+    migrated: Engine,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """On a long-lived process the database's epoch (conftest: its now minus an hour) moves
+    past `caller.PROCESS_STARTED`. The process start stays early here and only the wall clock
+    `window_start` reads moves on, 70 minutes, with the epoch an hour behind it: a base taken
+    from the process start alone would lie before both."""
+    late = int(time.time()) + 70 * 60
+    monkeypatch.setattr(read_limits_tests, "time", SimpleNamespace(time=lambda: float(late)))
+    with migrated.begin() as conn:
+        conn.execute(delete(t.nonce_epoch))
+        since = datetime.fromtimestamp(late - 60 * 60, UTC)
+        conn.execute(insert(t.nonce_epoch).values(id=nonces.EPOCH_ID, since=since))
+    assert since.timestamp() > caller.PROCESS_STARTED  # the process start stays early
+    start = window_start()
+    assert start > late and start % 60 == 0
+    clock.set_source(lambda: datetime.fromtimestamp(start + 30, UTC))  # conftest resets it
+    got = make_client().get(f"{API}/me", headers=_sign(agent, "GET", f"{API}/me"))
+    assert got.status_code == 200, got.text
 
 
 def test_a_request_refused_for_another_project_keeps_its_nonce_spent(

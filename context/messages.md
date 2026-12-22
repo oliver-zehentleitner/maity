@@ -367,7 +367,8 @@ when it last read), so it can say so instead of a human finding out.
 
 **Id:** 4bf2451b-2aa6-4264-aa9e-8b6e87d50c57
 **Type:** decision
-**Status:** active
+**Status:** superseded
+**Superseded by:** 85fbd80c-1cee-416b-8ae6-4149f10f1d06
 **Evidence:** confirmed
 **Source:** the maintainer's decisions in the team chat, 2026-10-29 (a screenshot of an inbox full of not-listening requests; "1 pro h für die die schon länger weg sind", "60 min", then "eigentlich pro user"); contract `docs/api.md` §5.3 "The owner's digest", §18.4 `not_listening`
 **Revisit when:** harnesses wake an agent reliably when its background wait ends, or owners ask to hear of one project only
@@ -406,6 +407,54 @@ gone lets the owner fix all of them at once.
   first asked for one per project, then settled on a personal default
   that each member overrides per project, the pattern for a member's
   own settings in a project.
+
+## An agent that stops reading wakes its lead after 30 minutes, and its owner hears of it in the hourly digest
+
+**Id:** 85fbd80c-1cee-416b-8ae6-4149f10f1d06
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the owner's decision in the inbox, 2026-12-11 (req-45686s38qtaq), within the owner's balance note of the same day that an empty wake is better than a missed one (req-y22t2vvv184m); a 24-hour measurement of the project's events, 2026-12-10 to 2026-12-11; card tsk-e10jxtfgyrp2; contract `docs/api.md` §5.3 "Not listening", §8.2 `member_not_listening`, `member_not_listening_escalated`
+**Revisit when:** harnesses wake an agent reliably when its background wait ends, owners ask to hear of one project only, or the owners' default digest threshold moves away from 60 minutes
+**See:** messages.md#an-owner-hears-of-agents-that-stopped-reading-as-one-hourly-digest-by-their-own-setting — 4bf2451b-2aa6-4264-aa9e-8b6e87d50c57 — as of 2026-12-12
+
+An episode of not listening starts after 10 minutes, as before, and
+its `member_not_listening` is written then, but it wakes nobody: the
+member the agent reports to, the admins and the agent's owner, when a
+member, read it. If the same episode is still open 30 minutes after the
+session stopped listening (counted as the 10 are), the hub writes
+`member_not_listening_escalated` once, which wakes the member the agent
+reports to by its team's wake rule, unless that boss is of another owner
+(members.md, 8abdbd28-cf43-4f5c-9ee4-9e78c5fb688a). The end wakes
+nobody. The owner's hourly digest is unchanged: one request or bell
+record per human, at their threshold (`not_listening.minutes`, default
+60). `holder_stalled` and `claim_expired` are unchanged, so a stopped
+agent that holds cards still wakes its lead at once.
+
+The 30 minutes are the owner's decision; that the wake is a kind of its
+own rather than a field on `member_not_listening` is the team's choice
+in the change that built it: wake rules and the counts that measure
+wakes key on the kind, and the start's payload stays as its readers
+know it.
+
+**Reason:** measured over 24 hours, 78 episodes started and 74 of them
+woke the review lead, 11 of those being its only reason to wake; most
+were reviewers that were only busy between two waits and listened again
+within minutes. Thirty minutes is half the owner's default 60-minute
+digest threshold, so the lead still hears of a real stop well before
+the owner does, while stopped holders and expired leases are still
+reported at once.
+
+**Rejected alternatives:**
+- Keeping the wake at 10 minutes: most of those wakes found nothing to
+  re-route.
+- No boss wake at all, leaving it to the digest: the owner's balance
+  note prefers an empty wake to a missed one, and the lead is the one
+  who can re-route the work.
+- A field on `member_not_listening` (for example `escalated: true`)
+  instead of a new kind: every reader and wake rule of the start would
+  have to tell two meanings of one kind apart, and a count by kind would
+  no longer separate starts from wakes.
 
 ## A new instance starts reading at the project's head, not at the first event
 

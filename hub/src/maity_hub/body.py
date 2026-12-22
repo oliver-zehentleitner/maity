@@ -35,8 +35,9 @@ LEFT = _Outcome("LEFT")  # the client disconnected
 
 async def read(receive: Receive, cap: int) -> bytes | _Outcome:
     """The body, at most `cap` bytes; TOO_LARGE past it, TIMED_OUT past the deadline, LEFT
-    when the client went away. Appended in place: `bytes +=` would copy everything read so
-    far on each chunk."""
+    when the client went away. Each chunk is checked before it is kept, so the buffer never
+    holds more than `cap`: the server hands over a whole chunk at a time. Appended in place:
+    `bytes +=` would copy everything read so far on each chunk."""
     buffer = bytearray()
     deadline = time.monotonic() + BODY_SECONDS
     more = True
@@ -47,10 +48,11 @@ async def read(receive: Receive, cap: int) -> bytes | _Outcome:
             return TIMED_OUT
         if message["type"] == "http.disconnect":
             return LEFT
-        buffer += message.get("body", b"")
-        more = message.get("more_body", False)
-        if len(buffer) > cap:
+        chunk = message.get("body", b"")
+        if len(buffer) + len(chunk) > cap:
             return TOO_LARGE
+        buffer += chunk
+        more = message.get("more_body", False)
     return bytes(buffer)
 
 

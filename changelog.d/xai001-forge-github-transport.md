@@ -26,7 +26,8 @@
   time is healed when read: one hold of the usual interval, written back once, then it
   lapses, also when the shared row cannot be rewritten. A shared row whose stored time is no
   time is not kept by a later write either, and such a write takes its own count with its
-  own reset, so the row is the same whichever of a write and the repair of the row comes first.
+  own reset, so the count and the reset are the same whichever of a write and the repair of
+  the row comes first.
 - hub: the budget source of a token and that of an App's JWT calls are digests of texts
   that start `token:` and `app:`, so no token is an App's source. Budget rows stored under the earlier
   keys are not migrated: they stay unread and are deleted by the sweep of sources not seen

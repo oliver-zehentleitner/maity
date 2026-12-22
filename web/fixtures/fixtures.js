@@ -2027,6 +2027,15 @@ window.MAITY_FIXTURES = {
       }
     ]
   },
+  "maity/forge-token.json": {
+    "configured": false,
+    "expires_at": null,
+    "last_result": null,
+    "scopes": null,
+    "set_at": null,
+    "set_by": null,
+    "url": null
+  },
   "maity/group-chats.json": {
     "cnv-0007": {
       "items": [
@@ -8068,6 +8077,7 @@ window.MAITY_FIXTURES = {
       "contract_arbiter": "hum-maintainer",
       "done_authority": "holder",
       "lease_seconds": 7200,
+      "max_placements": 8,
       "preset": "solo",
       "steward_writes": "cards_only",
       "tag_authority": "human"

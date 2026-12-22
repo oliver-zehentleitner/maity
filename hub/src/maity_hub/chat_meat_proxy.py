@@ -17,7 +17,7 @@ from typing import Any
 from sqlalchemy import Connection, delete, insert, select, update
 
 from maity_hub import tables as t
-from maity_hub.views import meat_proxy_note
+from maity_hub.member_views import meat_proxy_note
 
 
 def parts(lead: bool, hands: bool, chat: bool | None) -> tuple[bool, bool]:

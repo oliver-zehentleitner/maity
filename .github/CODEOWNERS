@@ -1,0 +1,7 @@
+# Pull requests that change the workflows and everything else under .github/
+# (this file included) or the deployment files under deploy/ request a review
+# from the owner. With "Require review from Code Owners" on in the branch
+# protection they wait for the owner's approval. Every other path has no code owner and
+# keeps the normal review flow. Why: context/process.md, the entry on CODEOWNERS.
+/.github/ @oliver-zehentleitner
+/deploy/ @oliver-zehentleitner

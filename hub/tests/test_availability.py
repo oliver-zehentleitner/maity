@@ -742,3 +742,188 @@ def test_one_removal_resets_every_policy_seat_in_one_policy_changed(
     new = reset[0].payload["new"]
     assert (new["coordinator"], new["contract_arbiter"]) == ("trust:admin", "trust:admin")
     assert f"member:{owner.id}" in reset[0].audience
+
+
+# --- pins for the clean-up of tsk-mpqqc07cww6v: what stays as it is -------------------------
+
+
+def _row(**values: Any) -> Any:
+    from types import SimpleNamespace
+
+    base = {
+        "agent_id": None,
+        "human_id": None,
+        "trust": "member",
+        "paused_since": None,
+        "limit_until": None,
+        "limit_source": None,
+        "limit_harness": None,
+        "limit_reason": None,
+    }
+    return SimpleNamespace(**{**base, **values})
+
+
+def test_computed_reads_the_pause_the_limits_the_dormancy_and_the_absence_in_that_order() -> None:
+    """`computed` (§6.12): a pause before an agent's limit, its limit before the dormancy;
+    a human's own limit before the owner's absence, the absence for an owner only; then the
+    presence."""
+    from types import SimpleNamespace
+
+    now = datetime(2026, 12, 1, tzinfo=UTC)
+    ahead, past = now + timedelta(hours=1), now - timedelta(hours=1)
+    project = SimpleNamespace(absence_until=ahead)
+    no_absence = SimpleNamespace(absence_until=None)
+    human = SimpleNamespace(limit_until=ahead, limit_reason="r", limit_show_reason_in=["a/b"])
+    no_human_limit = SimpleNamespace(limit_until=past, limit_reason=None, limit_show_reason_in=None)
+    limited = {"limit_until": ahead, "limit_source": "self", "limit_harness": "h"}
+    agent = _row(agent_id="agt-x", **limited)
+    assert availability.computed(
+        _row(agent_id="agt-x", paused_since=now, **limited), "online", None, project, now
+    ) == {"state": "paused"}
+    assert availability.computed(agent, "offline", None, project, now, dormant=True) == {
+        "state": "limited",
+        "until": ahead,
+        "source": "self",
+        "harness": "h",
+        "reason": None,
+    }
+    assert availability.computed(
+        _row(agent_id="agt-x", limit_until=past), "online", None, project, now, dormant=True
+    ) == {"state": "limited", "until": None, "source": "dormant"}
+    assert availability.computed(
+        _row(agent_id="agt-x", trust="owner"), "offline", None, project, now
+    ) == {"state": "offline"}
+    owner_row = _row(human_id="hum-x", trust="owner")
+    assert availability.computed(owner_row, "online", human, project, now) == {
+        "state": "limited",
+        "until": ahead,
+        "source": "self",
+        "reason": "r",
+        "show_reason_in": ["a/b"],
+    }
+    assert availability.computed(owner_row, "online", no_human_limit, project, now) == {
+        "state": "limited",
+        "until": ahead,
+        "source": "absence",
+    }
+    assert availability.computed(owner_row, "online", None, project, now)["source"] == "absence"
+    assert availability.computed(
+        _row(human_id="hum-x"), "online", no_human_limit, project, now
+    ) == {"state": "available"}
+    assert availability.computed(owner_row, "offline", no_human_limit, no_absence, now) == {
+        "state": "offline"
+    }
+
+
+def test_hold_cap_holds_for_a_stored_limit_or_the_owners_absence_and_nothing_else(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine, now: list[datetime]
+) -> None:
+    """`hold_cap` (§6.12): 24 hours after the outage began while an agent's own stored limit
+    is live (a pause on top of it or not, the dormancy never), or a human's own limit, or,
+    for the owner only, the owner's absence; None otherwise, and for a membership that does
+    not exist."""
+    agent = flow.agent(make_client, owner)
+    second = other_human(make_client, migrated)
+    start = now[0] - timedelta(hours=2)
+    ahead, past = now[0] + timedelta(hours=1), now[0] - timedelta(minutes=1)
+    with migrated.begin() as conn:
+        rows = {
+            r.agent_id or r.human_id: r
+            for r in conn.execute(select(t.membership).where(t.membership.c.active.is_(True)))
+        }
+        mine, theirs, its = rows[owner.id].id, rows[second.id].id, rows[agent.id].id
+        conn.execute(update(t.membership).values(outage_since=start))
+        project_id = rows[owner.id].project_id
+
+        def cap(membership_id: int) -> datetime | None:
+            return availability.hold_cap(conn, membership_id, now[0])
+
+        held = start + availability.LEASE_HOLD
+        assert (cap(mine), cap(theirs), cap(its), cap(10**9)) == (None, None, None, None)
+        conn.execute(update(t.membership).where(t.membership.c.id == its).values(limit_until=past))
+        assert cap(its) is None
+        conn.execute(update(t.membership).where(t.membership.c.id == its).values(limit_until=ahead))
+        assert cap(its) == held
+        conn.execute(
+            update(t.membership).where(t.membership.c.id == its).values(paused_since=now[0])
+        )
+        assert cap(its) == held
+        conn.execute(
+            update(t.membership)
+            .where(t.membership.c.id == its)
+            .values(outage_since=None, limit_until=past)
+        )
+        assert cap(its) is None
+        conn.execute(update(t.membership).where(t.membership.c.id == its).values(limit_until=ahead))
+        assert cap(its) == now[0] + availability.LEASE_HOLD  # no outage stored: from now
+        # A human's limit stored on the membership counts for nothing: the account's does.
+        conn.execute(
+            update(t.membership).where(t.membership.c.id == mine).values(limit_until=ahead)
+        )
+        assert cap(mine) is None
+        conn.execute(
+            update(t.project).where(t.project.c.id == project_id).values(absence_until=ahead)
+        )
+        assert (cap(mine), cap(theirs)) == (held, None)
+        conn.execute(
+            update(t.project).where(t.project.c.id == project_id).values(absence_until=past)
+        )
+        assert cap(mine) is None
+        conn.execute(update(t.human).where(t.human.c.id == second.id).values(limit_until=ahead))
+        assert (cap(mine), cap(theirs)) == (None, held)
+        conn.execute(update(t.human).where(t.human.c.id == second.id).values(limit_until=past))
+        assert cap(theirs) is None
+
+
+def test_a_humans_limit_cleared_or_expired_leaves_none_of_its_four_fields(
+    owner: flow.Human, migrated: Engine, now: list[datetime]
+) -> None:
+    """`until: null` from a human, and the expiry at `until`, clear `limit_until`,
+    `limit_since`, `limit_reason` and `limit_show_reason_in`; the expiry returns whose it
+    cleared, and a limit declared again since its read stays."""
+
+    def stored() -> tuple[Any, ...]:
+        with migrated.connect() as conn:
+            row = conn.execute(select(t.human).where(t.human.c.id == owner.id)).one()
+        return (row.limit_until, row.limit_since, row.limit_reason, row.limit_show_reason_in)
+
+    until = now[0] + timedelta(hours=2)
+    body = {"until": z(until), "reason": "away", "show_reason_in": ["maintainer/maity"]}
+    assert owner.post("/me/limit", body).status_code == 200
+    assert stored() == (until, now[0], "away", ["maintainer/maity"])
+    assert owner.post("/me/limit", {"until": None}).status_code == 200
+    assert stored() == (None, None, None, None)
+    assert owner.post("/me/limit", body).status_code == 200
+    now[0] = until
+    with migrated.begin() as conn:
+        assert availability.expire_human_limits(conn) == [owner.id]
+    assert stored() == (None, None, None, None)
+    with migrated.begin() as conn:
+        assert availability.expire_human_limits(conn) == []
+
+
+def test_the_availability_audiences_keep_their_order(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine, now: list[datetime]
+) -> None:
+    """`member_availability_changed`: boss, the agent's human when a member, the admins,
+    the coordinator; `member_limit_ended`: the coordinator, then the human. Pinned as
+    stored, the order included."""
+    boss = flow.agent(make_client, owner, role="admin")
+    agent = flow.agent(make_client, owner)
+    agent.resume()
+    set_boss = owner.patch(
+        f"/projects/maintainer/maity/members/{agent.id}", {"reports_to": boss.id}
+    )
+    assert set_boss.status_code == 200, set_boss.text
+    until = now[0] + timedelta(hours=1)
+    agent.post("/me/limit", {"until": z(until)})
+    [changed] = [
+        e
+        for e in events(migrated, "member_availability_changed")
+        if e.payload["member_id"] == agent.id
+    ]
+    assert changed.audience == [f"member:{boss.id}", f"member:{owner.id}", "trust:admin"]
+    now[0] = until + timedelta(seconds=1)
+    availability.sweep(migrated)
+    [ended] = events(migrated, "member_limit_ended")
+    assert ended.audience == ["trust:admin", f"member:{owner.id}"]

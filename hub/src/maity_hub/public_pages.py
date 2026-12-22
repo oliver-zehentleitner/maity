@@ -17,7 +17,7 @@ import time
 from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass
 from datetime import datetime
-from html import escape, unescape
+from html import unescape
 from typing import Any, Protocol
 
 from fastapi import Request, Response
@@ -31,7 +31,7 @@ from maity_hub.config import Settings
 from maity_hub.db import xact_lock
 from maity_hub.deps import engine_of, origin_of, settings_of
 from maity_hub.errors import not_found, rate_limited
-from maity_hub.frame import Frame, chrome, frame_inputs, public_frame
+from maity_hub.frame import Frame, frame_inputs
 from maity_hub.landing import PUBLIC_CACHE
 from maity_hub.mail.address import take_lock
 from maity_hub.ratelimit import Limiter
@@ -304,55 +304,25 @@ def _shell_frame(request: Request, body: str) -> tuple[str, Frame] | None:
     (tsk-d0ktrdakakhp): from the frame's inputs as they are now and in the visitor's language
     (`?lang`, else the reader's), as `_in_frame` makes them for `?as=public`, so the shell's
     first byte already holds the links a visitor needs and `js/site-chrome.js` only takes
-    them over. None for a stored page of another shape. Three differences from `_in_frame`'s:
-    Sign in comes back to this page (`?next=`, as the dashboard's header link does, §16.7.5);
-    a link that is a bare query (the footer's languages) is this page's own path first, which
-    the shell's `<base href="/assets/">` would otherwise lead into `/assets/`, and it keeps the
-    page's other query (`report=`, and so on), as `js/site-chrome.js` does; and the theme
-    switch is in the header visible and disabled, without `landing.js`, which the shell must
-    not load (its own script draws a working switch). Each served element carries
-    `data-served-path` of this page, so a later drawing can rewrite the route's links if
-    the chrome read fails after a move. The returned body is `body` with the
-    hero's call-to-action slot filled from the model, a plain link, so a visitor without
-    script can follow it."""
-    from urllib.parse import quote
-
+    them over. None for a stored page of another shape. The frame is `render.stored_page_frame`'s
+    for a page in the shell: Sign in comes back to this page, the footer's languages start with
+    its path and keep its other query (`report=`, and so on, as `js/site-chrome.js` does), the
+    theme switch is visible and disabled, and header and footer carry the ids and
+    `data-served-path` of this page. The returned body is `body` with the hero's
+    call-to-action slot filled from the model, a plain link, so a visitor without script can
+    follow it."""
     tagged = render.STORED_LANG.search(body)
     if tagged is None:
         return None
     with engine_of(request).begin() as conn:
         inputs = frame_inputs(conn)
-    model = chrome(
-        inputs.setting,
-        inputs.legal,
+    model, frame = render.stored_page_frame(
+        unescape(tagged["lang"]),
+        inputs=inputs,
         lang=request.query_params.get("lang"),
         accept_language=request.headers.get("accept-language"),
-        stats=inputs.stats,
-    )
-    path = request.url.path
-    sign_in = model["header"]["sign_in"]
-    if sign_in is not None and sign_in["href"].split("?")[0].split("#")[0] == "/login":
-        address, _, place = sign_in["href"].partition("#")
-        joiner = "&" if "?" in address else "?"
-        sign_in["href"] = f"{address}{joiner}next={quote(path, safe='')}" + (
-            f"#{place}" if place else ""
-        )
-    # The theme switch stands in the header, without landing.js (the shell has its own
-    # script), visible and disabled, so a visitor without script still has the layout slot
-    # and no focusable control that does nothing.
-    frame = public_frame(
-        model,
-        unescape(tagged["lang"]),
-        theme=True,
-        theme_script=False,
         query=_language_query(request),
-    )
-    own = escape(path, quote=True)
-    frame = frame._replace(footer=frame.footer.replace('href="?', f'href="{own}?'))
-    attr = f' data-served-path="{own}"'
-    frame = frame._replace(
-        header=frame.header.replace("<header ", f"<header{attr} ", 1),
-        footer=frame.footer.replace("<footer ", f"<footer{attr} ", 1),
+        in_shell_at=request.url.path,
     )
     return render.with_hero_cta(body, model), frame
 

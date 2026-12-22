@@ -19,6 +19,7 @@ from pydantic import Field
 from sqlalchemy import Connection, and_, case, func, insert, not_, or_, select, update
 
 from maity_hub import (
+    agent_owners,
     avatars,
     bridges,
     chat_gate,
@@ -47,7 +48,9 @@ from maity_hub.access import Membership, member_row, membership, reads_from_outs
 from maity_hub.auth import second_factor
 from maity_hub.auth.caller import Caller
 from maity_hub.cards import CLOSED
+from maity_hub.clock import ts
 from maity_hub.db import read_transaction
+from maity_hub.deleted_accounts import deleted, deleted_person, shape_deleted
 from maity_hub.deps import AnyCaller, HumanCaller, engine_of, reader_of, settings_of
 from maity_hub.errors import (
     ApiError,
@@ -65,16 +68,9 @@ from maity_hub.jourfixe import triage as jour_fixe_triage
 from maity_hub.models import Strict, Written, markdown, title
 from maity_hub.namespace import ProjectRoute
 from maity_hub.notifications import records
+from maity_hub.principals import handles_of, member_id, principal_id, principal_ids
 from maity_hub.replies import replies
 from maity_hub.scopes import tokens_of
-from maity_hub.views import (
-    deleted,
-    deleted_person,
-    handles_of,
-    principal_id,
-    shape_deleted,
-    ts,
-)
 
 log = logging.getLogger(__name__)
 router = APIRouter(route_class=ProjectRoute)
@@ -196,9 +192,7 @@ class _Known:
     needs: dict[str, Any]
 
     def principal(self, membership_id: int) -> str:
-        row = self.memberships[membership_id]
-        found: str = row.agent_id or row.human_id
-        return found
+        return member_id(self.memberships[membership_id])
 
 
 def _known(conn: Connection, rows: Sequence[Any], members: Iterable[int] = ()) -> _Known:
@@ -335,11 +329,11 @@ def _person(known: _Known, membership_id: int | None, session_id: str | None) ->
                 "session_id": session_id,
             }
         name = human.display_name
-    member_id = row.agent_id or row.human_id
+    principal = member_id(row)
     return {
-        "member_id": member_id,
+        "member_id": principal,
         "display_name": name,
-        "avatar_url": known.avatars[member_id],
+        "avatar_url": known.avatars[principal],
         "trust": row.trust,
         "role": row.role,
         "session_id": session_id,
@@ -470,7 +464,7 @@ def _view(conn: Connection, row: Any, known: _Known) -> dict[str, Any]:
         "options": row.options,
         "replies": replies(klass(row), row.options, action=row.action is not None),
         "priority": row.priority,
-        "to": _to(known, row),
+        "to": _to(known.principal, row),
         "asked_by": _asker(known, row),
         "on_behalf_of": _person(known, row.on_behalf_of, None),
         "task_id": task_id,
@@ -486,7 +480,7 @@ def _view(conn: Connection, row: Any, known: _Known) -> dict[str, Any]:
         "placement": placements.request_summary(conn, row.placement_id),
         "personal": bool(row.personal),
         "filed_by": row.filed_by,
-        "holder": _holder_of(known, row),
+        "holder": _holder_of(known.principal, row),
         "forwarding": row.forwarding or [],
         "humans_only": inbox.humans_only(row),
         "takeover_id": row.takeover_id,  # set by the hub only (§6.19)
@@ -504,21 +498,22 @@ def _view(conn: Connection, row: Any, known: _Known) -> dict[str, Any]:
     }
 
 
-def _to(known: _Known, row: Any) -> str:
-    """`inbox.Addressee.text` with the member id from the page's memberships."""
+def _to(principal: Callable[[int], str], row: Any) -> str:
+    """`inbox.Addressee.text` with the member id from `principal` (a page's memberships,
+    `_Known.principal`)."""
     to = inbox.addressee_of(row)
-    return to.shown(known.principal(to.member) if to.member is not None else None)
+    return to.shown(principal(to.member) if to.member is not None else None)
 
 
-def _holder_of(known: _Known, row: Any) -> str:
+def _holder_of(principal: Callable[[int], str], row: Any) -> str:
     """Who holds the request now (§7): `to` until its first forward, then a member id, or
     `trust:admin` while it is open to the admins and nobody has claimed it; the member id
-    from the page's memberships."""
+    from `principal` (a page's memberships, `_Known.principal`)."""
     if row.holder_member is not None:
-        return known.principal(row.holder_member)
+        return principal(row.holder_member)
     if row.holder_pool:
         return "trust:admin"
-    return _to(known, row)
+    return _to(principal, row)
 
 
 def _report_view(known: _Known, row: Any) -> dict[str, Any] | None:
@@ -543,8 +538,13 @@ def _refuse_a_report_request(row: Any) -> None:
 
 
 def _holder(conn: Connection, row: Any) -> str:
-    """`_holder_of` for one row: a page of one, as `request_view` is."""
-    return _holder_of(_known(conn, [row]), row)
+    """`_holder_of` for one row, reading only the membership it shows: one statement at
+    most, none for the admins' pool or a `to` that names no member."""
+    if row.holder_member is not None:
+        wanted = row.holder_member
+    else:
+        wanted = None if row.holder_pool else row.to_member
+    return _holder_of(principal_ids(conn, [wanted]).__getitem__, row)
 
 
 def _is_agent(conn: Connection, membership_id: int | None) -> bool:
@@ -663,9 +663,7 @@ def _resolve_to(
         row = conn.execute(select(t.membership).where(t.membership.c.id == asker)).one()
         if row.agent_id is None:
             return inbox.Addressee("owner")
-        owner_id = conn.execute(
-            select(t.agent_profile.c.owner_id).where(t.agent_profile.c.id == row.agent_id)
-        ).scalar_one()
+        owner_id = agent_owners.require_owner(conn, row.agent_id)
         try:
             return inbox.Addressee("member", member=member_row(conn, mine.project.id, owner_id).id)
         except ApiError:  # the agent's human is not in this project: the owner then
@@ -839,7 +837,7 @@ def create_request(
         if on_behalf is not None and _is_addressee(conn, mine, to, on_behalf):
             # They could never answer it (self_answer): the request would be dead on arrival.
             raise invalid({"on_behalf_of": "is_the_addressee"})
-        if body.class_ == "consent" and not inbox.consent_target_ok(conn, mine.project.id, to):
+        if body.class_ == "consent" and not inbox.consent_target_ok(conn, to):
             raise invalid(
                 {"to": "cannot_answer_consent"}, "a consent goes to a role that may answer it"
             )
@@ -954,9 +952,7 @@ def _refuse_outside_ask(conn: Connection, mine: Membership, body: RequestCreate)
     agent_id = mine.row.agent_id
     if agent_id is None:  # trust `outside` is an agent's alone (§2.3): never reached
         raise not_found()
-    owner: str = conn.execute(
-        select(t.agent_profile.c.owner_id).where(t.agent_profile.c.id == agent_id)
-    ).scalar_one()
+    owner = agent_owners.require_owner(conn, agent_id)
     if body.to is not None and body.to != owner:
         raise invalid({"to": "own_owner_only"}, "an outside agent asks its own owner alone")
     errors: dict[str, str] = {}
@@ -1039,9 +1035,9 @@ def _is_addressee(conn: Connection, mine: Membership, to: inbox.Addressee, membe
 
 def _locked(conn: Connection, mine: Membership) -> Membership:
     """The caller's membership with the project row and its own row as read under the
-    project lock, as `tasks._locked`: a role change takes the same lock, so a scope checked
-    on what this returns holds until the write commits (§2.3 "The expert"), and a demotion
-    or a removal that commits first is never overtaken (as #271 and #283)."""
+    project lock, as `tasks.locked_membership`: a role change takes the same lock, so a scope
+    checked on what this returns holds until the write commits (§2.3 "The expert"), and a
+    demotion or a removal that commits first is never overtaken (as #271 and #283)."""
     project = lock_project(conn, mine.project.id)
     row = conn.execute(
         select(t.membership).where(t.membership.c.id == mine.id, t.membership.c.active.is_(True))
@@ -1174,7 +1170,7 @@ def _decided(
     `to=me` as `addressed`, `to=all` as `listed_to_all`, a target as `addressed_as` with
     `may_read`. A change here is a change there."""
     if to == "me":
-        return [r for r in rows if inbox.addressed_to(conn, r, mine)]
+        return [r for r in rows if inbox.addressed_to(r, mine)]
     if to == "all":
         return listed_to_all(conn, mine, rows)
     assert target is not None
@@ -1217,7 +1213,7 @@ def listed_to_all(conn: Connection, mine: Membership, rows: list[Any]) -> list[A
             if (r.id not in alone and not inbox.held_back(r, mine.principal_id))
             or inbox.may_read(conn, r, mine)
         ]
-    return [r for r in rows if inbox.is_asker(r, mine) or inbox.addressed_to(conn, r, mine)]
+    return [r for r in rows if inbox.is_asker(r, mine) or inbox.addressed_to(r, mine)]
 
 
 def _sorted(views: list[dict[str, Any]], sort: str) -> list[dict[str, Any]]:
@@ -1867,18 +1863,18 @@ def _asker_handles(conn: Connection, rows: list[Any]) -> dict[str, str]:
     if not ids and not humans:
         return {}
     found: dict[int, str] = {}
-    for member_id, handle in conn.execute(
+    for membership_id, handle in conn.execute(
         select(t.membership.c.id, t.agent_profile.c.handle)
         .join(t.agent_profile, t.agent_profile.c.id == t.membership.c.agent_id)
         .where(t.membership.c.id.in_(ids))
     ):
-        found[member_id] = handle or ""
-    for member_id, handle in conn.execute(
+        found[membership_id] = handle or ""
+    for membership_id, handle in conn.execute(
         select(t.membership.c.id, t.human.c.handle)
         .join(t.human, t.human.c.id == t.membership.c.human_id)
         .where(t.membership.c.id.in_(ids))
     ):
-        found[member_id] = handle or ""
+        found[membership_id] = handle or ""
     inviters = handles_of(conn, humans)
     return {
         r.id: (
@@ -2344,7 +2340,7 @@ def answer(
         if body.talk:
             conversation_id = _talk_allowed(conn, row, caller)
         addressee = inbox.addressee_of(row)
-        in_own_right = inbox.answered_in_own_right(conn, row, mine)
+        in_own_right = inbox.answered_in_own_right(row, mine)
         on_behalf = None
         if relayed is not None:
             on_behalf = relayed
@@ -2429,7 +2425,7 @@ def _holds(conn: Connection, row: Any, mine: Membership) -> bool:
         return False
     if row.holder_member is not None:
         return bool(row.holder_member == mine.id)
-    return inbox.originally_addressed(conn, row, mine)
+    return inbox.originally_addressed(row, mine)
 
 
 def _holder_audience(conn: Connection, mine: Membership, row: Any) -> list[str]:
@@ -2711,13 +2707,13 @@ def _talk_allowed(conn: Connection, row: Any, caller: Caller) -> str:
             {"talk": "only_the_owner_of_the_agent"}, "only the agent's own human can talk"
         )
     asker = conn.execute(select(t.membership).where(t.membership.c.id == row.asked_by)).one()
-    if caller.kind == "human" and asker.agent_id is not None:
-        owner = conn.execute(
-            select(t.agent_profile.c.owner_id).where(t.agent_profile.c.id == asker.agent_id)
-        ).scalar()
-        if owner == caller.human_id:
-            agent_id: str = asker.agent_id
-            return agent_id
+    if (
+        caller.kind == "human"
+        and asker.agent_id is not None
+        and agent_owners.owner_of(conn, asker.agent_id) == caller.human_id
+    ):
+        agent_id: str = asker.agent_id
+        return agent_id
     raise invalid({"talk": "only_the_owner_of_the_agent"}, "only the agent's own human can talk")
 
 
@@ -3122,9 +3118,7 @@ def file_personal(
     that later changes hands leaves its open personal requests with the human asked."""
     if proposal is not None:
         proposals.check_kind(proposal)
-    owner = conn.execute(
-        select(t.agent_profile.c.owner_id).where(t.agent_profile.c.id == agent_id)
-    ).scalar_one()
+    owner = agent_owners.require_owner(conn, agent_id)
     return _file_personal(
         conn,
         mine,
@@ -3690,9 +3684,7 @@ def file_hub_notice(
     answer settles (a briefing layer of another owner's agent, §6.28)."""
     if proposal is not None:
         proposals.check_kind(proposal)
-    owner = conn.execute(
-        select(t.agent_profile.c.owner_id).where(t.agent_profile.c.id == agent_id)
-    ).scalar_one()
+    owner = agent_owners.require_owner(conn, agent_id)
     request_id = new_id("request")
     conn.execute(
         insert(t.request).values(

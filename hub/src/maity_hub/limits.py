@@ -14,9 +14,11 @@ effective value through `of`, and lowering one never deletes anything.
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from dataclasses import dataclass
 from typing import Any
 
-from sqlalchemy import Connection, func, or_, select
+from sqlalchemy import Connection, Select, func, or_, select
 
 from maity_hub import attachments
 from maity_hub import instance_settings as store
@@ -143,67 +145,124 @@ def project_storage(conn: Connection, hub: Settings, project_id: str) -> int | N
     return cap_of(row.value)
 
 
-def agent_limit(limit: int, count: int, source: str = "instance") -> ApiError:
-    return ApiError(
-        409,
-        "agent_limit",
-        "the human holds as many agent profiles as allowed",
-        {"limit": limit, "count": count, "source": source},
-    )
+def project_storages(
+    conn: Connection, hub: Settings, project_ids: list[str]
+) -> dict[str, int | None]:
+    """`project_storage` for several projects, by project id: their overrides in one read,
+    and the instance's value once, only when a project has none."""
+    from maity_hub import ceilings
+
+    rows = ceilings.project_overrides(conn, project_ids, PROJECT_STORAGE)
+    instance: list[int | None] = []
+    found: dict[str, int | None] = {}
+    for project_id in project_ids:
+        row = rows.get(project_id)
+        if row is not None:
+            found[project_id] = cap_of(row.value)
+            continue
+        if not instance:
+            instance.append(of(conn, hub, PROJECT_STORAGE))
+        found[project_id] = instance[0]
+    return found
 
 
-def project_limit(limit: int, count: int, source: str = "instance") -> ApiError:
-    return ApiError(
-        409,
-        "project_limit",
-        "the namespace holds as many projects as allowed",
-        {"limit": limit, "count": count, "source": source},
-    )
+def _refusal(code: str, message: str) -> Callable[[int, int, str], ApiError]:
+    def refusal(limit: int, count: int, source: str = "instance") -> ApiError:
+        return ApiError(409, code, message, {"limit": limit, "count": count, "source": source})
+
+    return refusal
+
+
+agent_limit = _refusal("agent_limit", "the human holds as many agent profiles as allowed")
+org_limit = _refusal("org_limit", "the human owns as many organisations as allowed")
+project_limit = _refusal("project_limit", "the namespace holds as many projects as allowed")
+
+
+@dataclass(frozen=True)
+class Cap:
+    """A cap on what one owner holds (§16.5): its name, the rows it counts as a query of one
+    column (the owner's id), the same query for the gate and for the admin's count in `view`,
+    and its refusal."""
+
+    name: str
+    rows: Callable[[], Select[Any]]
+    refusal: Callable[[int, int, str], ApiError]
+
+
+# Agent profiles not deleted, by their owner.
+AGENTS = Cap(
+    "max_agents_per_human",
+    lambda: select(t.agent_profile.c.owner_id).where(t.agent_profile.c.deleted_at.is_(None)),
+    agent_limit,
+)
+# The owners of organisations not deleted, once per organisation.
+ORGS = Cap(
+    "max_orgs_per_human",
+    lambda: select(t.org_member.c.human_id)
+    .join(t.org, t.org.c.id == t.org_member.c.org_id)
+    .where(t.org_member.c.role == "owner", t.org.c.deleted_at.is_(None)),
+    org_limit,
+)
+# Every project of a namespace, archived ones included.
+PROJECTS = Cap("max_projects_per_owner", lambda: select(t.project.c.owner_id), project_limit)
+
+
+def lock_owner(conn: Connection, owner_id: str) -> None:
+    """`SELECT … FOR UPDATE` on the owner's row, the human's or the organisation's."""
+    table = t.human if owner_id.startswith("hum-") else t.org
+    conn.execute(select(table.c.id).where(table.c.id == owner_id).with_for_update())
+
+
+def refuse_over(
+    conn: Connection, cap: Cap, owner_id: str, limit: int | None, *, locked: bool = False
+) -> None:
+    """`cap`'s refusal when `owner_id` holds `limit` of its rows or more; nothing under
+    `unlimited`. `limit` is the instance's value; an override on a human owner's account comes
+    first (§16.5.1). Under a cap the owner's row is locked for the count, after the override
+    is read, so that two creations at `limit - 1` give one success and one refusal. `locked`:
+    the caller has locked it already, before the override (`orgs.create`, which locks it
+    whatever the cap)."""
+    limit, source = for_account(conn, cap.name, owner_id, limit)
+    if limit is None:
+        return
+    if not locked:
+        lock_owner(conn, owner_id)
+    rows = cap.rows()
+    mine = rows.where(rows.selected_columns[0] == owner_id).subquery()
+    count = int(conn.execute(select(func.count()).select_from(mine)).scalar_one())
+    if count >= limit:
+        raise cap.refusal(limit, count, source)
 
 
 def refuse_project_over(conn: Connection, owner_id: str, limit: int | None) -> None:
     """`project_limit` when the namespace owner `owner_id` (a human or an organisation) holds
-    `limit` projects or more, archived ones included; nothing under `unlimited`. `limit` is
-    the instance's value; an override on a human owner's account comes first (§16.5.1). The
-    owner's row (the human's or the organisation's) is locked for the count, so that two
-    creations or moves at `limit - 1` give one project and one `project_limit`; a caller that
-    locks an organisation before a project has locked it already (§6.26)."""
-    limit, source = for_account(conn, "max_projects_per_owner", owner_id, limit)
-    if limit is None:
-        return
-    table = t.human if owner_id.startswith("hum-") else t.org
-    conn.execute(select(table.c.id).where(table.c.id == owner_id).with_for_update())
-    count = int(
-        conn.execute(
-            select(func.count()).select_from(t.project).where(t.project.c.owner_id == owner_id)
-        ).scalar_one()
-    )
-    if count >= limit:
-        raise project_limit(limit, count, source)
+    `limit` projects or more, archived ones included; nothing under `unlimited`. Two creations
+    or moves at `limit - 1` give one project and one `project_limit`; a caller that locks an
+    organisation before a project has locked it already (§6.26)."""
+    refuse_over(conn, PROJECTS, owner_id, limit)
 
 
-def _humans_at(conn: Connection, per_human: Any, limit: int | None) -> int:
-    """The humans with at least `limit` of the rows `per_human` selects (a query of one
-    column, the human's id); 0 under `unlimited`."""
+def _owners_at(conn: Connection, per_owner: Any, limit: int | None) -> int:
+    """The owners (humans, organisations, agent profiles or projects) with at least `limit` of
+    the rows `per_owner` selects (a query of one column, the owner's id); 0 under
+    `unlimited`."""
     if limit is None:
         return 0
-    counted = per_human.group_by(*per_human.selected_columns).having(func.count() >= limit)
+    counted = per_owner.group_by(*per_owner.selected_columns).having(func.count() >= limit)
     return int(conn.execute(select(func.count()).select_from(counted.subquery())).scalar_one())
 
 
 def view(conn: Connection, hub: Settings) -> dict[str, Any]:
     from maity_hub import owner_instances  # it reads this module's values
 
-    values = resolve(conn, hub)
-    agents = select(t.agent_profile.c.owner_id).where(t.agent_profile.c.deleted_at.is_(None))
-    owners = (
-        select(t.org_member.c.human_id)
-        .join(t.org, t.org.c.id == t.org_member.c.org_id)
-        .where(t.org_member.c.role == "owner", t.org.c.deleted_at.is_(None))
-    )
+    values = resolve(conn, hub)  # the one read of the stored limits
+
+    def value(name: str) -> int | None:
+        return cap_of(values[name][0])
+
     # A namespace owner whose account or organisation is deleted keeps its archived projects
     # (account_deletion.py), but creates nothing more: it is not counted at the limit.
-    namespaces = select(t.project.c.owner_id).where(
+    namespaces = PROJECTS.rows().where(
         or_(
             t.project.c.owner_id.in_(select(t.human.c.id).where(t.human.c.deleted_at.is_(None))),
             t.project.c.owner_id.in_(select(t.org.c.id).where(t.org.c.deleted_at.is_(None))),
@@ -211,20 +270,17 @@ def view(conn: Connection, hub: Settings) -> dict[str, Any]:
     )
     return {
         "max_agents_per_human": _answer(values["max_agents_per_human"]),
-        "humans_at_limit": _humans_at(conn, agents, of(conn, hub, "max_agents_per_human")),
+        "humans_at_limit": _owners_at(conn, AGENTS.rows(), value(AGENTS.name)),
         INSTANCES_PER_HUMAN: _answer(values[INSTANCES_PER_HUMAN]),
         # By the owner's count, against the instance's value: an account override not applied.
-        "humans_at_instance_limit": owner_instances.humans_at(
-            conn, of(conn, hub, INSTANCES_PER_HUMAN)
-        ),
+        "humans_at_instance_limit": owner_instances.humans_at(conn, value(INSTANCES_PER_HUMAN)),
         "max_orgs_per_human": _answer(values["max_orgs_per_human"]),
-        "humans_at_org_limit": _humans_at(conn, owners, of(conn, hub, "max_orgs_per_human")),
+        "humans_at_org_limit": _owners_at(conn, ORGS.rows(), value(ORGS.name)),
         "max_projects_per_owner": _answer(values["max_projects_per_owner"]),
-        "owners_at_project_limit": _humans_at(
-            conn, namespaces, of(conn, hub, "max_projects_per_owner")
-        ),
+        "owners_at_project_limit": _owners_at(conn, namespaces, value(PROJECTS.name)),
         ALIASES: _answer(values[ALIASES]),
-        "names_at_alias_limit": _names_at(conn, bounded(conn, hub, ALIASES)),
+        # A cap with no `unlimited`, as `bounded` reads it from the same values.
+        "names_at_alias_limit": _names_at(conn, int(values[ALIASES][0])),
         # No count beside it: the stars are private, nobody counts them (§5.1, §16.5).
         STARRED: _answer(values[STARRED]),
         PROJECT_STORAGE: _answer(values[PROJECT_STORAGE]),
@@ -241,7 +297,7 @@ def _names_at(conn: Connection, limit: int) -> int:
     owner = func.coalesce(alias.human_id, alias.org_id, alias.agent_id).label("owner")
     handles = select(owner).where(alias.live.is_(True))
     projects = select(t.project_alias.c.project_id)
-    return _humans_at(conn, handles, limit) + _humans_at(conn, projects, limit)
+    return _owners_at(conn, handles, limit) + _owners_at(conn, projects, limit)
 
 
 def _answer(resolved: tuple[Any, str]) -> dict[str, Any]:

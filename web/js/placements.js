@@ -22,6 +22,14 @@ window.Maity = window.Maity || {};
 (function (M) {
   const { h, append, clear, formatAgo, formatTime } = M.dom;
 
+  // A refusal as the hub sends it; the fields it names, each with its code.
+  const said = (err) => {
+    const named = M.dom.invalidFields(err);
+    const list = named ? Object.entries(named).map(([k, v]) => M.t("placements.new.field", { field: k, why: v })).join("; ") : "";
+    const text = err.code ? M.t("placements.refusal", { reason: err.message || M.t("placements.an_error"), code: err.code }) : err.message || M.t("placements.an_error");
+    return { message: list ? text + " — " + list : text };
+  };
+
   // A placement's states and §15.7's reasons, in words from the catalog when
   // drawn; any other value is shown as it comes.
   const STATES = {
@@ -132,6 +140,70 @@ window.Maity = window.Maity || {};
       h("code", { tabindex: "0", role: "region", "aria-label": words.region }, text), copy);
   }
 
+  // A placement's path (§15.6) from its project's full name and its id.
+  const placementPath = (full, id) => "/projects/" + M.api.projectPath(full) + "/placements/" + encodeURIComponent(id);
+
+  // Stop, Start and Remove on one placement, for Managed agents (section, below) and the runner
+  // owner's lines on Runners (js/runners.js agentsOn): the request (PATCH of desired, DELETE),
+  // Remove's question and the buttons. Each place keeps its own words and its own act: what the
+  // status line says, whether the list is read again, after a success and after a refusal.
+  // Restart, Reset and Rejoin stay section's; Runners offers no Start (tsk-tty3c3yrs62v).
+  // - path: the placement's path, or a function giving it, read when a call is sent.
+  // - words: { stop, start, remove }, each { button, label, busy, failed }, functions giving the
+  //   button's text, its aria-label and the status line's words while it runs and when refused;
+  //   remove has `ask`, its question too. Only the ones built need theirs.
+  // - act(busy, failed, call): runs the call (a function returning the request's promise).
+  // - opts (all optional, each off by default, which is what both places do today):
+  //   small: the buttons are small;
+  //   guard: one call at a time from these buttons, which are disabled while it runs and free
+  //     again however it ends: answered, refused, or a throw from act or its words before any
+  //     promise, which is thrown on (off: each press sends its call, as on Runners; section
+  //     guards a row in its own act);
+  //   refusal(err): what a refused call hands act instead of the hub's error.
+  // Returns { stop, start, remove }: each builds its button.
+  function controls(path, words, act, opts) {
+    opts = opts || {};
+    const at = () => (typeof path === "function" ? path() : path);
+    const built = [];
+    let running = false;
+    const run = (w, request) => {
+      if (opts.guard && running) return null;
+      const call = opts.refusal ? () => Promise.resolve().then(request).catch((err) => { throw opts.refusal(err); }) : request;
+      if (!opts.guard) return act(w.busy(), w.failed(), call);
+      running = true;
+      built.forEach((b) => { b.disabled = true; });
+      const free = () => {
+        running = false;
+        built.forEach((b) => { b.disabled = false; });
+      };
+      // act starts here, at once; a throw before it hands back a promise frees the buttons too.
+      let done;
+      try {
+        done = act(w.busy(), w.failed(), call);
+      } catch (err) {
+        free();
+        throw err;
+      }
+      return Promise.resolve(done).finally(free);
+    };
+    const button = (w, danger, onclick) => {
+      const b = h("button", { type: "button", class: [opts.small ? "small" : "", danger ? "danger" : ""].filter(Boolean).join(" ") || null,
+        "aria-label": w.label(), onclick }, w.button());
+      built.push(b);
+      return b;
+    };
+    const desired = (w, value) => button(w, false, () => run(w, () => M.api.patch(at(), { desired: value })));
+    return {
+      stop: () => desired(words.stop, "stopped"),
+      start: () => desired(words.start, "running"),
+      remove: () => button(words.remove, true, () => {
+        if (opts.guard && running) return null;
+        if (!window.confirm(words.remove.ask())) return null;
+        return run(words.remove, () => M.api.del(at()));
+      }),
+    };
+  }
+
   // The section, read and drawn into the Agents view. `credentials`: for whether a placement's
   // credential was revoked (§15.6 `rejoin`), the agents' credentials as the view read them
   // ({agentId: [credential]}), or a function asked for the agents placed here only, once each
@@ -169,6 +241,8 @@ window.Maity = window.Maity || {};
     // The agent profile's owner. A placement that admits a profile that is not a member yet
     // (§15.6) runs no membership to name the owner until its first pickup; only that profile's
     // owner creates such a placement, so its creator is the owner (§15.5 `created_by`).
+    // Not M.trust.ownAgent (tsk-kgph82yystd8): a removed agent's placement stays one's own here,
+    // with its actions, and the `created_by` fallback is this list's alone.
     const owns = (p) => {
       const id = p.agent && p.agent.id;
       const m = id && ctx.memberById ? ctx.memberById[id] : null;
@@ -192,8 +266,6 @@ window.Maity = window.Maity || {};
       const c = list.find((x) => x.id === p.credential_id);
       return !!(c && c.revoked_at);
     };
-    // A refusal as the hub answered it: its message and its code.
-    const said = (err) => ({ message: err.code ? M.t("placements.refusal", { reason: err.message || M.t("placements.an_error"), code: err.code }) : err.message || M.t("placements.an_error") });
 
     // One call per row at a time: its buttons are disabled until the row
     // is drawn again; a refusal reads the list again too, as the hub has it.
@@ -223,10 +295,16 @@ window.Maity = window.Maity || {};
       if (!mayAct(p)) return null;
       const name = p.agent.display_name || p.agent.handle;
       const row = h("div", { class: "placement-actions" });
-      const stop = h("button", { type: "button", "aria-label": M.t("placements.stop.label", { name }),
-        onclick: () => act(p, M.t("placements.stopping"), M.t("placements.not_stopped"), () => M.api.patch(path(p), { desired: "stopped" }), row) }, M.t("placements.stop"));
-      const start = h("button", { type: "button", "aria-label": M.t("placements.start.label", { name }),
-        onclick: () => act(p, M.t("placements.starting"), M.t("placements.not_started"), () => M.api.patch(path(p), { desired: "running" }), row) }, M.t("placements.start"));
+      // Stop, Start and Remove (controls, above) in this tab's words, through the row's act.
+      const ctl = controls(path(p), {
+        stop: { button: () => M.t("placements.stop"), label: () => M.t("placements.stop.label", { name }),
+          busy: () => M.t("placements.stopping"), failed: () => M.t("placements.not_stopped") },
+        start: { button: () => M.t("placements.start"), label: () => M.t("placements.start.label", { name }),
+          busy: () => M.t("placements.starting"), failed: () => M.t("placements.not_started") },
+        remove: { button: () => M.t("placements.remove"), label: () => M.t("placements.remove.label", { name }),
+          busy: () => M.t("placements.removing"), failed: () => M.t("placements.not_removed"),
+          ask: () => M.t("placements.remove.ask", { name }) },
+      }, (busyWords, failedWords, call) => act(p, busyWords, failedWords, call, row));
       // A restart re-runs the agent: one more click says so. A new join is a restart
       // with `rejoin`, a reset one with `fresh_session` (§15.6): the agent starts on a fresh
       // harness session instead of resuming the last one, the clone and its branches kept.
@@ -261,15 +339,10 @@ window.Maity = window.Maity || {};
       // revoked. Whoever may act on a row here may delete it (§15.6 DELETE: the runner's
       // owner with any trust, members:admin with the runner included, or the profile's
       // owner): `mayAct` above.
-      const remove = h("button", { type: "button", class: "danger", "aria-label": M.t("placements.remove.label", { name }),
-        onclick: () => {
-          if (!window.confirm(M.t("placements.remove.ask", { name }))) return;
-          act(p, M.t("placements.removing"), M.t("placements.not_removed"), () => M.api.del(path(p)), row);
-        } }, M.t("placements.remove"));
       const starts = mayStart(p);
-      append(row, p.desired === "running" ? stop : starts ? start : null,
+      append(row, p.desired === "running" ? ctl.stop() : starts ? ctl.start() : null,
         starts ? [" ", restartWith("restart"), " ", restartWith("reset"), revoked(p) ? [" ", restartWith("rejoin")] : null] : null,
-        " ", remove);
+        " ", ctl.remove());
       return row;
     }
 
@@ -464,7 +537,7 @@ window.Maity = window.Maity || {};
   // - el: the section; on(): turned on; ready(): on, read, with a tool to start;
   // - follow(agentId, member, handle): the agent the form chose, for what it says about it;
   // - blocked(): why that agent cannot start here now (words), else null;
-  // - body(): the runner's part of POST …/placements; said(err): a refusal in words;
+  // - body(): the runner's part of POST …/placements;
   //   refuse(status, err): a refusal into a status line, placement_quota with its link;
   // - reread(): read again while it is on (the panel opened anew, a placement made).
   // hooks.changed(): turned on or off, or read; the form shows and hides its fields.
@@ -780,7 +853,8 @@ window.Maity = window.Maity || {};
       // A member that lists no instances (null: the join line's member by the hub's word; none at
       // all for an outsider: the member list gives them an outsider's keys, no instances, review
       // A2925) gives nothing to count: the hub's instance_quota answers, as the join's quota line
-      // leaves it unsaid. The hub's member view of an agent always carries the list (views.py).
+      // leaves it unsaid. The hub's member view of an agent always carries the list
+      // (member_views.py).
       if (!chosen.id || !chosen.member || !listsInstances(chosen.member)) return null;
       const n = instancesOf(chosen.member);
       if (n.count + n.adding > n.max) return M.t("placements.new.instance_full", { name: chosen.member.display_name || chosen.member.handle, active: String(n.count), max: String(n.max) });
@@ -837,13 +911,6 @@ window.Maity = window.Maity || {};
       if (f.reason.value.trim()) b.reason = f.reason.value.trim();
       return b;
     }
-    // A refusal as the hub sends it; the fields it names, each with its code.
-    const said = (err) => {
-      const named = M.dom.invalidFields(err);
-      const list = named ? Object.entries(named).map(([k, v]) => M.t("placements.new.field", { field: k, why: v })).join("; ") : "";
-      const text = err.code ? M.t("placements.refusal", { reason: err.message || M.t("placements.an_error"), code: err.code }) : err.message || M.t("placements.an_error");
-      return { message: list ? text + " — " + list : text };
-    };
     // A refusal into the form's status line: the project's limit of placements reached by name,
     // with where a human admin raises it (§6.1 max_placements, tsk-6s5n7egy4e5r); else said(err).
     const refuse = (status, err) => {
@@ -862,8 +929,12 @@ window.Maity = window.Maity || {};
         return;
       }
       if (err.code !== "placement_quota") { status.fail(M.t("placements.new.failed"), said(err)); return; }
-      const max = err.details && Number.isInteger(err.details.max) ? err.details.max : (ctx.project.policy || {}).max_placements;
-      status.fail(M.t("placements.new.failed"), { message: M.t("placements.new.quota", { max: max === undefined ? 8 : max }) });
+      const d = err.details || {};
+      const validLimit = (v) => Number.isInteger(v) && v >= 0;
+      const limit = validLimit(d.limit) ? d.limit : (validLimit(d.max) ? d.max : null);
+      status.fail(M.t("placements.new.failed"), {
+        message: limit === null ? M.t("placements.new.quota_unknown") : M.t("placements.new.quota", { max: limit }),
+      });
       // Settings, Members and agents is an admin's tab (app.js): a member asks an admin instead.
       append(status.el, " ", ctx.canAdmin
         ? M.tn("placements.new.quota_raise",
@@ -878,7 +949,7 @@ window.Maity = window.Maity || {};
       unnamed: () => (fields && fields.model.required && !fields.model.value ? M.t("placements.new.model_missing", { tool: words.toolName(fields.tool.value) }) : null),
       first: () => (fields ? fields.runner : offer),
       model: () => (fields ? fields.model : offer),
-      follow, blocked, body, said, refuse,
+      follow, blocked, body, refuse,
       reread: () => { if (offer.checked) load(); },
     };
   }
@@ -893,5 +964,5 @@ window.Maity = window.Maity || {};
   // agent on their own runner", §15.4; tsk-s80r0zyp5ya3).
   const startOffered = (ctx) => ctx.me.kind === "human" && (!!ctx.canAdmin || M.trust.bringing(ctx).memberAdds
     || (M.trust.outsider(ctx) && ctx.outsiderJoins === true));
-  M.placements = { section, runnerPart, startOffered, reread, fnmatch };
+  M.placements = { section, runnerPart, startOffered, reread, fnmatch, controls, placementPath };
 })(window.Maity);

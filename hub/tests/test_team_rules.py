@@ -4,6 +4,7 @@ presence (docs/api.md §5.3, §6.17, §6.18, §8.2)."""
 from __future__ import annotations
 
 from collections.abc import Iterator
+from datetime import timedelta
 from typing import Any
 
 import pytest
@@ -550,6 +551,36 @@ def test_round_robin_takes_turns_when_two_instances_share_a_moment(
     turns = [_assigned(owner, first)["assigned_instance"] for _ in range(4)]
     assert sorted(turns) == sorted([first.instance, second.instance] * 2)
     assert turns[0] != turns[1] and turns[1] != turns[2]
+
+
+def _last_call(engine: Engine, agent: flow.Agent, minutes: int) -> None:
+    """The instance's last call `minutes` ago, its session left open."""
+    with engine.begin() as conn:
+        conn.execute(
+            t.credential.update()
+            .where(t.credential.c.instance == agent.instance)
+            .values(last_used_at=clock.now() - timedelta(minutes=minutes))
+        )
+
+
+def test_round_robin_passes_over_an_instance_that_is_not_online(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine, listens: Any
+) -> None:
+    """§6.18: the turn goes to the next instance that is online by the §5.3 ladder (listening,
+    or a live session whose last call is within ONLINE), else to the next in turn."""
+    first, second = _pair(make_client, owner, "round_robin")
+    assert _assigned(owner, first)["assigned_instance"] == first.instance  # second's turn next
+    _last_call(migrated, second, minutes=5)  # away: a live session, its last call too old
+    assert _assigned(owner, first)["assigned_instance"] == first.instance
+    _listen(listens, second)
+    _last_call(migrated, second, minutes=5)  # listening: online whatever its last call
+    assert _assigned(owner, first)["assigned_instance"] == second.instance
+    listening.closed(*listens.pop())
+    _last_call(migrated, first, minutes=5)
+    _last_call(migrated, second, minutes=5)  # nobody online: the next in turn
+    assert _assigned(owner, first)["assigned_instance"] == first.instance
+    _last_call(migrated, first, minutes=1)  # within ONLINE: online, though second's turn
+    assert _assigned(owner, first)["assigned_instance"] == first.instance
 
 
 def test_an_instance_named_under_free_holds_the_card_for_it(

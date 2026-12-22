@@ -46,14 +46,29 @@ from maity_hub import (
     takeovers,
 )
 from maity_hub import tables as t
-from maity_hub.access import Membership, member_row, member_row_or_removed, membership
+from maity_hub.access import (
+    Membership,
+    member_row,
+    member_row_or_none,
+    member_row_or_removed,
+    membership,
+    membership_or_none,
+)
 from maity_hub.auth.caller import Caller
-from maity_hub.auth.revocation import revoke
+from maity_hub.auth.revocation import revoke, revoke_and_tell
 from maity_hub.deps import AnyCaller, engine_of
 from maity_hub.errors import ApiError, forbidden, humans_only, invalid, not_found
 from maity_hub.events import Actor, emit, lock_project
+from maity_hub.member_views import (
+    credential_view,
+    human_paused,
+    member_view,
+    member_views,
+)
 from maity_hub.models import Strict, markdown
 from maity_hub.namespace import ProjectRoute
+from maity_hub.notifications import security_events
+from maity_hub.principals import member_id, principal_id
 from maity_hub.scopes import (
     EXPERT_FIELD_ROLES,
     MEMBER_RULE_ROLES,
@@ -61,13 +76,6 @@ from maity_hub.scopes import (
     ROLES,
     TRUSTS,
     in_admin_team,
-)
-from maity_hub.views import (
-    credential_view,
-    human_paused,
-    member_view,
-    member_views,
-    principal_id,
 )
 
 router = APIRouter(route_class=ProjectRoute)
@@ -366,12 +374,9 @@ def _owner_from_outside(conn: Connection, row: Any, caller: Caller) -> bool:
     (`agent_id`, `trust`), whose trust is `outside`: what the owner calls of §2.3 check."""
     if row.trust != OUTSIDE or row.agent_id is None:
         return False
-    if caller.kind != "human" or caller.bridge is not None or caller.human_id is None:
+    if caller.kind != "human" or caller.bridge is not None:
         return False
-    owner = conn.execute(
-        select(t.agent_profile.c.owner_id).where(t.agent_profile.c.id == row.agent_id)
-    ).scalar()
-    return owner is not None and owner == caller.human_id
+    return agent_owners.owns(conn, caller.human_id, row.agent_id)
 
 
 def _sees_credential_replay(conn: Connection, key: str, caller: Caller) -> bool:
@@ -566,6 +571,14 @@ def owner_only(message: str) -> ApiError:
     return ApiError(403, "forbidden", message, {"reason": "owner_only"})
 
 
+def join_rule() -> ApiError:
+    """An agent's owner who could not create a join for the agent now changes what a join would
+    give it (§3.1, "Who changes it", "The owner changes the role")."""
+    return ApiError(
+        403, "forbidden", "only whoever may let the agent join", {"reason": "join_rule"}
+    )
+
+
 def _require_owner_for_change(mine: Membership, target: Any, values: dict[str, Any]) -> None:
     """Only a caller with trust `owner` grants trust `owner` or `admin` or the role `proxy`,
     and lowers an owner's trust (§2.3 "The owner's rights")."""
@@ -640,8 +653,8 @@ def members_body(
     )
     by_id = {r.id: v for r, v in zip(rows, views, strict=True)}
     counted = instance_counts.manages(rows, by_id, by_id)
-    for member_id, view in by_id.items():
-        view["manages"] = counted[member_id]
+    for membership_id, view in by_id.items():
+        view["manages"] = counted[membership_id]
     if outside:
         views = [
             v if r.id == own else outside_member_view(v, r, named, picture=pictures.get(r.id))
@@ -659,10 +672,8 @@ def list_briefings(slug: str, member_id: str, request: Request, caller: AnyCalle
         project = namespace.resolve(conn, slug)
         if project is None or caller.kind == "runner":
             raise not_found()
-        try:
-            target = member_row(conn, project.id, member_id)
-        except ApiError:
-            target = None
+        # Not `instances.owner_or_member`: the owner's read here reads no membership of theirs.
+        target = member_row_or_none(conn, project.id, member_id)
         if target is None or not instances.owns_agent(conn, caller, target):
             mine = membership(conn, caller, slug)  # not_found for a stranger
             if target is None or target.agent_id is None:
@@ -838,6 +849,20 @@ class Change:
     # A pause it sets is a manager's under `line:lead` (§2.3 "The manager", §5.3).
     line: bool = False
 
+    @classmethod
+    def of_owner(cls, project: Any, caller: Caller, membership_id: int | None) -> Change:
+        """A change the agent's owner makes as its owner, member of the project or not
+        (`membership_id`, None for none): the owner the actor (`line.owner_actor`, §8.1), the
+        `by` and the approver."""
+        return cls(
+            project,
+            line.owner_actor(caller, membership_id),
+            caller.principal_id,
+            caller.principal_id,
+            caller.credential_id,
+            caller.via,
+        )
+
 
 def change_of(mine: Membership, caller: Caller, *, line: bool = False) -> Change:
     return Change(
@@ -888,9 +913,9 @@ def _cards_on_the_way(conn: Connection, target: Any) -> bool:
     # Only what the running cover's end would give back (`cover.gives_back`): a card the
     # substitute touched, one closed since, or one no longer with the substitute stays where
     # it is (§2.3, §6.12).
-    principal, since = str(target.agent_id or target.human_id), clock.rfc3339(target.cover_since)
+    principal, since = str(member_id(target)), clock.rfc3339(target.cover_since)
     members_by_principal = {
-        str(m.agent_id or m.human_id): m.id
+        str(member_id(m)): m.id
         for m in conn.execute(
             select(t.membership).where(t.membership.c.project_id == target.project_id)
         )
@@ -911,8 +936,8 @@ def _check_no_cards_for_expert(conn: Connection, target: Any, role: Any) -> None
     it runs as substitute are settled first.
     Checked when the PATCH arrives and again when a deferred change is written, each time
     under the project lock that every writer of `claim_holder`/`assigned_to` holds when it
-    reads the receiver (`tasks._locked`, `cover`, `takeovers.transfer`): a claim in flight
-    either commits first and is seen here, or waits and reads the new role."""
+    reads the receiver (`tasks.locked_membership`, `cover`, `takeovers.transfer`): a claim in
+    flight either commits first and is seen here, or waits and reads the new role."""
     if role != "expert" or target.role == "expert":
         return
     lock_project(conn, target.project_id)
@@ -1029,6 +1054,12 @@ def apply_patch(
                     else "hub"
                 ),
                 change.actor,
+            )
+        if "trust" in changed:
+            # A trust raised to admin or owner is told to the project's owners and the
+            # agent's owner, never to who made or approved it (§18.1).
+            security_events.trust_raised(
+                conn, change.project.id, row, target.trust, [change.by, change.approver]
             )
         if "reports_to" in changed:
             line.edge_ended(conn, change, target)
@@ -1185,7 +1216,7 @@ def patch_member(
                 {"values": values, "pause": pause, "instance": instance},
             )
             return idempotency.Outcome(202, "request", request_id, _request(conn, request_id))
-        if agent_admin and admin_agents.needs_consent(conn, mine, target, values, pause):
+        if agent_admin and admin_agents.needs_consent(mine, target, values, pause):
             # The whole PATCH waits for the owner's go (§2.3 ᵃ).
             request_id = admin_agents.propose(
                 conn,
@@ -1197,40 +1228,27 @@ def patch_member(
             return idempotency.Outcome(202, "request", request_id, _request(conn, request_id))
         change = change_of(mine, caller, line=line_lead)
         asked: list[str] | None = None
-        consent_id: str | None = None
-        cross_boss = None
+        named = None
         if "reports_to" in given and body.reports_to is not None:
             named = member_row(conn, mine.project.id, body.reports_to)
-            if cross_owner.owners(conn, target, named) is not None:
-                cross_boss = named
+        split = foreign_agent.Split.of(conn, target, named, values, pause, instance)
         if not line_lead and foreign_agent.is_foreign(conn, mine.row, target):
             # Another owner's agent: these fields, and a `reports_to` that stays inside
             # its owner, wait for that owner (§6.2). A cross-owner edge stays the pair.
-            # A further PATCH ends the open request and files a new one for the fields it names.
-            foreign_agent.withdraw_open(conn, target.id, change.actor, "superseded")
-            held = foreign_agent.for_consent(values, cross_reports_to=cross_boss is not None)
-            consent_id = foreign_agent.file(
-                conn, mine.project, mine, caller, target, held, pause, instance
-            )
-            if consent_id is not None:
-                values = foreign_agent.without_consent(values, held)
-                pause, instance = (False, None), None
+            split.ask_owner(conn, mine.project, mine, caller, target, change.actor)
         if "reports_to" in given:
             # §6.2 "Pending": a further PATCH of `reports_to` ends every open consent request
-            # of the member (who may do so is checked above).
-            cross_owner.withdraw_open(conn, target.id, change.actor, "superseded")
-            if cross_boss is not None:
-                # The edge waits for both owners and is not also a field of the owner's
-                # request. The other fields wait with that request when the caller must.
-                values = {k: v for k, v in values.items() if k != "reports_to"}
-                asked = cross_owner.file(conn, mine.project, mine, caller, target, cross_boss)
-        old = apply_patch(conn, change, target, values, pause, instance=instance)
+            # of the member (who may do so is checked above). A cross-owner edge waits for
+            # both owners; the other fields wait with the owner's request when the caller must.
+            foreign_agent.withdraw_pair(conn, target.id, change.actor)
+            asked = split.file_pair(conn, mine.project, mine, caller, target)
+        values = split.now
+        old = apply_patch(conn, change, target, values, split.pause, instance=split.instance)
         for field in ("trust", "role"):
             if agent_admin and field in old:
                 admin_agents.announce(conn, change, target, field, old[field], values[field])
+        consent_id = split.consent_id
         if consent_id is not None:
-            if asked:
-                foreign_agent.remember_pair(conn, consent_id, asked)
             return idempotency.Outcome(
                 202, "member_patch", consent_id, _member_patch_answer(conn, consent_id)
             )
@@ -1271,34 +1289,19 @@ def _owner_lifts_line_pause(
         return None
     if not given <= {"paused", "instance"}:
         return None
-    project = namespace.resolve(conn, slug)
-    if project is None:
+    owned = instances.owned_target(conn, caller, slug, member_id)
+    if owned is None:
         return None
-    try:
-        target = member_row(conn, project.id, member_id)
-    except ApiError:
-        return None
-    if not instances.owns_agent(conn, caller, target):
-        return None
+    project, target = owned
     row = target
     if body.instance is not None:
         row = instances.require_active(conn, target, body.instance, "instance")
     if row.paused_since is None or not row.paused_line:
         return None
-    try:
-        reader: Membership | None = membership(conn, caller, slug)
-    except ApiError:
-        reader = None
+    reader = membership_or_none(conn, caller, slug)
     if reader is not None and reader.may("members:admin"):
         return None  # the admin's own path, with its answer
-    change = Change(
-        project,
-        line.owner_actor(caller, reader.id if reader else None),
-        caller.principal_id,
-        caller.principal_id,
-        caller.credential_id,
-        caller.via,
-    )
+    change = Change.of_owner(project, caller, reader.id if reader else None)
     set_paused(conn, change, target, None, instance=body.instance)
     if reader is None:
         return idempotency.Outcome(204, None, None, {})  # nothing of the project (§1.3)
@@ -1315,29 +1318,18 @@ def _owner_sets_role(
     The owner outside the project, or no longer within the join rule, is told `join_rule`."""
     if caller.kind != "human" or given != {"role"} or body.role is None:
         return None
-    project = namespace.resolve(conn, slug)
-    if project is None:
+    owned = instances.owned_target(conn, caller, slug, member_id)
+    if owned is None:
         return None
-    try:
-        target = member_row(conn, project.id, member_id)
-    except ApiError:
-        return None
-    if not instances.owns_agent(conn, caller, target):
-        return None
-    refused = ApiError(
-        403, "forbidden", "only whoever may let the agent join", {"reason": "join_rule"}
-    )
-    try:
-        mine = membership(conn, caller, slug)
-    except ApiError:
-        raise refused from None
+    _, target = owned
+    mine = membership_or_none(conn, caller, slug)
+    if mine is None:
+        raise join_rule()
     if mine.may("members:admin"):
         return None  # the admin's own path, with its checks and answer
-    owner_id = conn.execute(
-        select(t.agent_profile.c.owner_id).where(t.agent_profile.c.id == target.agent_id)
-    ).scalar()
+    owner_id = agent_owners.owner_of(conn, target.agent_id)
     if not subagents.may_configure(mine, target, owner_id):
-        raise refused
+        raise join_rule()
     from maity_hub.routes import joins  # the join rules live with the joins
 
     base = project_roles.base_of(mine.project, body.role)
@@ -1374,19 +1366,11 @@ def _owner_sets_reports_to(
     `member_updated`."""
     if caller.kind != "human" or given != {"reports_to"}:
         return None
-    project = namespace.resolve(conn, slug)
-    if project is None:
+    owned = instances.owned_target(conn, caller, slug, member_id)
+    if owned is None:
         return None
-    try:
-        target = member_row(conn, project.id, member_id)
-    except ApiError:
-        return None
-    if not instances.owns_agent(conn, caller, target):
-        return None
-    try:
-        reader: Membership | None = membership(conn, caller, slug)
-    except ApiError:
-        reader = None
+    project, target = owned
+    reader = membership_or_none(conn, caller, slug)
     if reader is not None and reader.may("members:admin"):
         return None  # the admin's own path
     boss = body.reports_to
@@ -1405,14 +1389,7 @@ def _owner_sets_reports_to(
     )
     if boss is None:
         values["reports_to"] = None
-    change = Change(
-        project,
-        line.owner_actor(caller, reader.id if reader else None),
-        caller.principal_id,
-        caller.principal_id,
-        caller.credential_id,
-        caller.via,
-    )
+    change = Change.of_owner(project, caller, reader.id if reader else None)
     # A further PATCH of `reports_to` ends the open consent requests of the member (§6.2).
     cross_owner.withdraw_open(conn, target.id, change.actor, "superseded")
     if boss is not None and not _owns_member(conn, caller, project.id, boss):
@@ -1539,34 +1516,17 @@ def _subagents(
     }
     if nulls:
         raise invalid(nulls, "subagents is true or false, subagents_language a language")
-    refused = ApiError(
-        403, "forbidden", "only whoever may let the agent join", {"reason": "join_rule"}
-    )
     # The agent's owner may be outside the project: told `join_rule`, as the join would
     # tell them; to anyone else who is no member the project does not exist (§2.3).
-    project = namespace.resolve(conn, slug)
-    if project is None:
-        raise not_found()
-    try:
-        target = member_row(conn, project.id, member_id)
-    except ApiError:
-        target = None
-    if target is not None and instances.owns_agent(conn, caller, target):
-        try:
-            mine = membership(conn, caller, slug)
-        except ApiError:
-            raise refused from None
-    else:
-        mine = membership(conn, caller, slug)
-        if target is None:
-            raise not_found()
+    found = instances.owner_or_member(conn, caller, slug, member_id)
+    if found.reader is None:  # the owner, no member
+        raise join_rule()
+    mine, target = found.reader, found.target
     if target.agent_id is None:
         raise invalid({"subagents": "agents_only"}, "an agent's setting")
-    owner_id = conn.execute(
-        select(t.agent_profile.c.owner_id).where(t.agent_profile.c.id == target.agent_id)
-    ).scalar()
+    owner_id = agent_owners.owner_of(conn, target.agent_id)
     if not subagents.may_configure(mine, target, owner_id):
-        raise refused
+        raise join_rule()
     # A language sent is checked even where the instruction goes off and keeps none.
     asked = (
         subagents.language_of(conn, body.subagents_language, caller.principal_id)
@@ -1617,16 +1577,10 @@ def _policy_humans_only(
     if target.agent_id is None:
         raise humans_only("a human's availability_policy is set by humans only")
     for entry in (change.substitutes or []) if change is not None else []:
-        if entry.startswith("hum-") and _is_member(conn, mine.project.id, entry):
+        if not entry.startswith("hum-"):
+            continue
+        if member_row_or_none(conn, mine.project.id, entry) is not None:
             raise humans_only("only a human names a human as a substitute")
-
-
-def _is_member(conn: Connection, project_id: str, member_id: str) -> bool:
-    try:
-        member_row(conn, project_id, member_id)
-    except ApiError:
-        return False
-    return True
 
 
 def _availability_policy(
@@ -1727,9 +1681,7 @@ def apply_remove(conn: Connection, change: Change, target: Any) -> None:
     from maity_hub import onboarding
     from maity_hub.routes.requests import return_held_by, withdraw_owners_round
 
-    onboarding.member_removed(
-        conn, change.project.id, target.agent_id or target.human_id, change.actor
-    )
+    onboarding.member_removed(conn, change.project.id, member_id(target), change.actor)
     foreign_agent.withdraw_open(conn, target.id, change.actor, "member_removed")
     cross_owner.withdraw_for_member(conn, target.id, change.actor)  # §6.2 "Pending"
     from maity_hub import briefing_firewall
@@ -1770,9 +1722,7 @@ def apply_remove(conn: Connection, change: Change, target: Any) -> None:
         .values(active=None, removed_at=now, changed_via=change.via)
     )
     removed = conn.execute(select(t.membership).where(t.membership.c.id == target.id)).one()
-    cards.drop_signatures(
-        conn, change.project.id, removed.agent_id or removed.human_id, change.actor
-    )
+    cards.drop_signatures(conn, change.project.id, member_id(removed), change.actor)
     view = member_view(conn, removed)  # to everyone: never the briefing
     # Leaving: the actor is the member. A removal's actor is someone else, and that
     # event stays broadcast-only apart from the tokens every `member_updated` gains.
@@ -1936,15 +1886,7 @@ def _owner_removes(
                 "the agent is isolated in this project: only its admins remove it now",
                 {"reason": "isolated"},
             )
-        change = Change(
-            project,
-            line.owner_actor(caller, membership_id),
-            caller.principal_id,
-            caller.principal_id,
-            caller.credential_id,
-            caller.via,
-        )
-        apply_remove(conn, change, target)
+        apply_remove(conn, Change.of_owner(project, caller, membership_id), target)
     return idempotency.Outcome(200, "member", str(target.id), load_member(conn, str(target.id)))
 
 
@@ -2023,10 +1965,7 @@ def _manages_credentials(conn: Connection, mine: Membership, target: Any) -> boo
     if mine.may("credentials:admin"):
         return True
     if mine.kind == "human" and target.agent_id is not None:
-        owner = conn.execute(
-            select(t.agent_profile.c.owner_id).where(t.agent_profile.c.id == target.agent_id)
-        ).scalar()
-        return bool(owner == mine.principal_id)
+        return bool(agent_owners.owner_of(conn, target.agent_id) == mine.principal_id)
     return False
 
 
@@ -2100,16 +2039,20 @@ def revoke_credential(
         ).one()
         _may_manage_credentials(conn, mine, target)
         if row.revoked_at is None:
-            reason = body.reason or "revoked"
-            revoke(conn, credential_id, reason, by=caller.principal_id)
-            emit(
+            # Told whether or not this call won: the row above was read unrevoked.
+            revoke_and_tell(
                 conn,
-                mine.project.id,
-                "credential_revoked",
-                [f"member:{row.agent_id}", "trust:owner"],
-                {"credential_id": credential_id, "reason": reason},
-                actor=line.owner_actor(caller, None if mine.id == -1 else mine.id),
-                subject=("credential", credential_id),
+                credential_id,
+                body.reason or "revoked",
+                caller.principal_id,
+                lambda: [
+                    (
+                        mine.project.id,
+                        row.agent_id,
+                        line.owner_actor(caller, None if mine.id == -1 else mine.id),
+                    )
+                ],
+                tell_lost=True,
             )
         key = credential_key(credential_id, row.membership_id)
         return idempotency.Outcome(200, "credential", key, load_credential(conn, key))

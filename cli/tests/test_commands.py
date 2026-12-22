@@ -6,7 +6,6 @@ import argparse
 import json
 import os
 import stat
-import sys
 import urllib.parse
 from pathlib import Path
 from typing import Any
@@ -1226,8 +1225,7 @@ def test_outside_a_clone_the_error_names_maity_state_dir(
     monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path.parent))  # a sandbox's /tmp/.git
     with pytest.raises(state.StateError) as info:
         state.resolve_state_dir()
-    sep = "\\" if sys.platform == "win32" else "/"
-    assert state.state_dir_example(f"<hub host>{sep}<agent-handle>") in str(info.value)
+    assert state.state_dir_example("<hub host>", "<agent-handle>") in str(info.value)
 
 
 def test_wait_over_the_cap_comes_in_two_calls_each_event_once(

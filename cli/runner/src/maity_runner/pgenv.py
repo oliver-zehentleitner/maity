@@ -15,8 +15,10 @@ set, and a call naming another placement's file, or none, gets nothing. When the
 be read (the file missing, or not one scratchop would vouch for), the command starts with
 neither variable: a cluster directory without its password would be made with trust.
 
-Imports only the standard library and maity modules that do the same (today `scratchop`, for
-the password holder): the module runs with `-I` on the agents' side.
+Imports the standard library and two maity modules: `scratchop`, for the password holder, and
+`clonecheck`, for the session's placement id (placement_id), which scratchop imports too. It
+runs with `-I` on the agents' side, from the runner's own interpreter, where both are installed
+(tests/test_pgenv.py starts it so).
 """
 
 from __future__ import annotations
@@ -25,11 +27,11 @@ import os
 import sys
 from collections.abc import Sequence
 
+from maity import clonecheck
 from maity.runner import scratchop
 
 PASSWORD = "MAITY_PG_PASSWORD"  # noqa: S105 - the variable's name, not a password
 PG_DIR = "MAITY_PG_DIR"
-PLACEMENT = "MAITY_PLACEMENT"  # clonecheck.PLACEMENT_ENV, named here: this module runs with -I
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -39,7 +41,7 @@ def main(argv: Sequence[str] | None = None) -> int:
               file=sys.stderr)  # fmt: skip
         return 2
     under, path, cluster, command = args[0], args[1], args[2], args[4:]
-    own = os.environ.get(PLACEMENT) or ""
+    own = clonecheck.placement_id() or ""
     password = None
     if own and os.path.basename(path) == own and scratchop.supported():
         password = scratchop.pg_read(under, path)

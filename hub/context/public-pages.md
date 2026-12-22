@@ -310,8 +310,9 @@ passing them through twenty calls was the alternative that cost more than one li
 
 `project.public_page` (`off`/`on`) and `public_about` (Markdown, at most 4 KiB as bytes, under the landing page's
 rules) are columns of the project, not of its policy, and `PATCH /projects/{owner}/{slug}` sets them only
-for the namespace owner, a human; for a project of an organisation any owner of it (`_namespace_owner_only`,
-the rule of the repository confirmation). Another admin of the project has `project:admin` for everything
+for the namespace owner, a human; for a project of an organisation any owner of it (`_namespace_owner_only`
+through `project_names.require_namespace_owner`, the one check of the transfer, the repository
+confirmation and the GitLab token, each refusing in its own words). Another admin of the project has `project:admin` for everything
 else and is `forbidden` here. The event `project_updated` names `public_page` with its value and
 `public_about` as `true`/`false`, never the text. The kind `project` renders `GET /{owner}/{slug}` (name,
 full name, state, the text with `rel="nofollow ugc"` links) while the page is on, the project is not
@@ -338,7 +339,7 @@ theirs, and what moves with a transfer must not publish under a name the sender 
 **Status:** active
 **Evidence:** confirmed
 **Source:** `docs/api.md` §16.9 ("A person's links"), the maintainer's decision of 2026-10-30 (names, not URLs; five independent values); the card tsk-xr6fqx8e0vw5
-**Revisit when:** follow exists (the value `friends` starts to mean something), or an eighth network is added
+**Revisit when:** the build of tsk-sgtnf846er2s gives `friends` its readers, or an eighth network is added
 
 `human.website`, `human.social` (an object of names) and `human.links_visible` (`private` by default) are
 set by `PATCH /me` for a human only; `person_links.checked` validates every field and answers `invalid` naming
@@ -355,6 +356,15 @@ member of a project the person is an active member of (agents never), `friends` 
 reader, so a change is `member_updated` with `changed: ["links"]`, sent only when a stored value changed, and a reader
 reads the member again. The
 person's page shows them, with `rel="me nofollow"`, only under `everyone`.
+
+Re-checked on 2026-12-11, when the Revisit condition "follow exists" had
+held since the contacts of §6.29 (`contacts.py`) were built: what this
+entry says of the code stands, `admitted` still gives `friends` nobody.
+The contract of card tsk-sgtnf846er2s now makes `friends` the people the
+person follows (their contacts), one-way, in the member views and in
+`GET /people/{handle}` (§16.9, §6.27), the maintainer's decision (the
+root context's members.md, entry 32d7b186-da02-4ec7-b652-4f653e7fdd5b);
+the build of that card changes `admitted` and this entry.
 
 **Reason:** a link built from a name always goes where its label says, which a stored URL would not guarantee,
 and the reader-dependent visibility cannot go into an event that goes to all.
@@ -386,7 +396,9 @@ says, and the answer never offers a page the visitor would not get. An unknown n
 deleted, suspended or pending account, a deleted organisation, and a person or an organisation
 that shows the caller nothing are the same `not_found`. `avatar_url` comes only where
 `avatars.may_read` lets the caller read the image; the organisation's picture got its rule there
-(its members and the members of its projects, §6.10), which the image route had lacked. The answer
+(its members and the members of its projects, §6.10), which the image route had lacked. Since
+tsk-m49x61yesmb6 the page asks it once for all its pictures, `avatars.readable` and `avatars.shown`
+(images.md bfafc5c9), by the same rule. The answer
 is `private, no-store`, a value `middleware.ROUTE_CACHE` now admits. `website` and `social` come
 from `person_links.admitted` and `person_links.shown`, the member views' rule, the hold rule
 included (under a hold on the profile `links_visible: everyone` counts as `colleagues`). A link
@@ -792,7 +804,7 @@ for the outsider by closing every list instead of filtering it (tsk-kqn8zhptf06k
   (`public_cards.shown`, `shown_clause`): absent from `GET …/tasks`, `not_found` on the card, its history and its
   notes; a member reads it as before. A card under a moderation hold likewise (`unheld_clause`, the
   `moderation.hold` the Board and the card page read), and no hidden card's id is in another card's view
-  (`public_cards.outside_views`, called once by `views.task_views` for an `OutsideReader`: `depends_on`,
+  (`public_cards.outside_views`, called once by `task_views.task_views` for an `OutsideReader`: `depends_on`,
   `ships_with`, `related`, `parent` and the `children` counts, with one statement for a page; the lead's rulings
   6 and 7, 2026-11-19). A release card is read by no reader from outside at all since the lead's ruling of
   2026-11-28 (`outside_clause`; hub/context/probe.md, b2521c5d-9121-475e-95c4-ef69498f9e86), so a release's pull

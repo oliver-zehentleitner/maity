@@ -142,46 +142,69 @@ def dimensions(data: bytes, content_type: str) -> tuple[int, int]:
     raise Refused("undecodable", f"no decoder for {content_type}")
 
 
-def _rgba(image: Any) -> Any:
-    """RGBA of a decoded image; 16-bit grey is scaled, not clipped to white."""
-    if image.mode in ("I;16", "I;16B", "I;16L", "I;16N", "I"):
-        image = image.convert("I").point(lambda value: value * (1 / 256)).convert("L")
-    return image.convert("RGBA")
+def _open_checked(
+    data: bytes, content_type: str, side: int, pixels: int, formats: dict[str, str]
+) -> Any:
+    """The image's first frame, decoded, or `Refused`: the one guarded open of both paths.
 
-
-def process(data: bytes, content_type: str) -> bytes:
-    """The stored PNG for an uploaded image, or `Refused`."""
+    The header's width and height, read without Pillow, must be within `side` on each side
+    and `pixels` in all; a PNG's text chunks are walked before Pillow sees them. Pillow then
+    gets the caps on text and on pixels, only the decoder `formats` names for the sniffed type,
+    and the decoded size must equal the header's before `load()` and after it."""
     width, height = dimensions(data, content_type)
-    if not (0 < width <= SIDE and 0 < height <= SIDE):
+    if not (0 < width <= side and 0 < height <= side and width * height <= pixels):
         raise Refused("dimensions", f"header says {width}x{height}")
     if content_type == "image/png" and not _png_text_fits(data):
         raise Refused("undecodable", "png: a text chunk over its cap")
 
-    from PIL import Image, ImageOps, PngImagePlugin
+    from PIL import Image, PngImagePlugin
 
     # Pillow refuses a decompressed text chunk over the first, and all of them over the
-    # second, with an error instead of keeping them; and any image past SIDE × SIDE.
+    # second, with an error instead of keeping them; and any image past `pixels`.
     PngImagePlugin.MAX_TEXT_CHUNK = TEXT_CHUNK
     PngImagePlugin.MAX_TEXT_MEMORY = TEXT_TOTAL
-    Image.MAX_IMAGE_PIXELS = SIDE * SIDE
-    image: Any = Image.open(io.BytesIO(data), formats=[FORMATS[content_type]])
+    Image.MAX_IMAGE_PIXELS = pixels
+    image: Any = Image.open(io.BytesIO(data), formats=[formats[content_type]])
     if image.size != (width, height):
         raise Refused("dimensions", f"header {width}x{height}, Pillow {image.size}")
     image.load()  # the first frame only: no seek, the others are never read
     if image.size != (width, height):
         raise Refused("dimensions", f"decoded {image.size}, header {width}x{height}")
+    return image
+
+
+def _grey8(image: Any) -> Any:
+    """16-bit grey scaled to 8 bits, not clipped to white; any other mode as it is."""
+    if image.mode in ("I;16", "I;16B", "I;16L", "I;16N", "I"):
+        return image.convert("I").point(lambda value: value * (1 / 256)).convert("L")
+    return image
+
+
+def _png_from_raw(image: Any) -> bytes:
+    """The image as a PNG built from its raw RGBA pixels, so no `info` of the input follows."""
+    from PIL import Image
+
+    clean = Image.frombytes("RGBA", image.size, image.convert("RGBA").tobytes())
+    out = io.BytesIO()
+    clean.save(out, format="PNG")
+    return out.getvalue()
+
+
+def process(data: bytes, content_type: str) -> bytes:
+    """The stored PNG for an uploaded image, or `Refused`."""
+    image = _open_checked(data, content_type, SIDE, SIDE * SIDE, FORMATS)
+
+    from PIL import Image, ImageOps
+
     if content_type == "image/jpeg":
         image = ImageOps.exif_transpose(image)
-    rgba = _rgba(image)
+    rgba = _grey8(image).convert("RGBA")
     side = min(rgba.size)
     left, top = (rgba.size[0] - side) // 2, (rgba.size[1] - side) // 2
     square = rgba.crop((left, top, left + side, top + side))
     if side > OUT:
         square = square.resize((OUT, OUT), Image.Resampling.LANCZOS)
-    clean = Image.frombytes("RGBA", square.size, square.tobytes())
-    out = io.BytesIO()
-    clean.save(out, format="PNG")
-    return out.getvalue()
+    return _png_from_raw(square)
 
 
 SIZES = (32, 64, 128)  # the smaller sizes of a stored picture (docs/api.md §6.10, `?s=`)
@@ -199,10 +222,7 @@ def process_size(data: bytes, side: int) -> bytes:
     square.load()
     if square.size[0] > side:
         square = square.resize((side, side), Image.Resampling.LANCZOS)
-    clean = Image.frombytes("RGBA", square.size, square.convert("RGBA").tobytes())
-    out = io.BytesIO()
-    clean.save(out, format="PNG")
-    return out.getvalue()
+    return _png_from_raw(square)
 
 
 def webp_lossless(data: bytes) -> bool:
@@ -263,29 +283,14 @@ def _to_srgb(image: Any, profile: bytes | None) -> Any:
 def process_file(data: bytes, content_type: str) -> bytes:
     """The stored bytes for an attachment's image, or `Refused`. The image keeps its size;
     PNG and GIF come out as PNG, JPEG as JPEG, WebP as WebP."""
-    width, height = dimensions(data, content_type)
-    if not (0 < width <= FILE_SIDE and 0 < height <= FILE_SIDE and width * height <= FILE_PIXELS):
-        raise Refused("dimensions", f"header says {width}x{height}")
-    if content_type == "image/png" and not _png_text_fits(data):
-        raise Refused("undecodable", "png: a text chunk over its cap")
+    image = _open_checked(data, content_type, FILE_SIDE, FILE_PIXELS, FILE_FORMATS)
     lossless = content_type == "image/webp" and webp_lossless(data)
 
-    from PIL import Image, ImageOps, PngImagePlugin
+    from PIL import Image, ImageOps
 
-    PngImagePlugin.MAX_TEXT_CHUNK = TEXT_CHUNK
-    PngImagePlugin.MAX_TEXT_MEMORY = TEXT_TOTAL
-    Image.MAX_IMAGE_PIXELS = FILE_PIXELS
-    image: Any = Image.open(io.BytesIO(data), formats=[FILE_FORMATS[content_type]])
-    if image.size != (width, height):
-        raise Refused("dimensions", f"header {width}x{height}, Pillow {image.size}")
-    image.load()  # the first frame only: no seek, the others are never read
-    if image.size != (width, height):
-        raise Refused("dimensions", f"decoded {image.size}, header {width}x{height}")
     profile = image.info.get("icc_profile")
     alpha = image.mode in ("RGBA", "LA", "PA") or "transparency" in image.info
-    image = ImageOps.exif_transpose(image)  # the photo as it is seen
-    if image.mode in ("I;16", "I;16B", "I;16L", "I;16N", "I"):
-        image = image.convert("I").point(lambda value: value * (1 / 256)).convert("L")
+    image = _grey8(ImageOps.exif_transpose(image))  # the photo as it is seen
     if image.mode in ("P", "PA"):  # a palette is expanded first, transparency kept
         image = image.convert("RGBA" if alpha else "RGB")
     elif image.mode == "1":

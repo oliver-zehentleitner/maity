@@ -805,7 +805,15 @@ in the listing's order and in growing chunks, until the page is full (`items._pa
 next entry). The events of a personal request never make an item (`_classify`: it is one
 item, from its record), so they are left out in SQL instead of being read and dropped one
 by one; `open_requests` skips personal requests the same way, and the open personal
-requests are counted per project in SQL. A request lists one item, its latest addressed
+requests are counted per project in SQL. Since tsk-m49x61yesmb6 the count of the open requests
+reads those of all the human's projects in one statement for every `chunks.CHUNK` projects
+(`inbox.open_requests_of`, which `GET /me` and `/bootstrap` use too) and decides each for its
+membership by `inbox.addressed_to`, on the stored row as a plain membership, never a bridge's
+view of it: still the rule `GET …/requests?to=me` lists by. The membership rows are read in
+that same statement, joined to the requests, never taken from the caller's earlier read: under
+READ COMMITTED a demotion that commits after `/me` listed the projects would otherwise count
+the admins' requests, even one filed after it, against the old trust (security review of
+#2745); a membership no longer active then counts 0. One statement per chunk either way. A request lists one item, its latest addressed
 event (`ADDRESSED`); `_items_of` replaces the earlier one only among the rows it is given,
 so the paged read takes only each request's newest such event in SQL, and a forward never
 brings back the item it replaced on a later page. Measured on SQLite with 1,000 and 2,000 hub
@@ -1250,12 +1258,12 @@ in one file (`items.WORDS`) and a missing key falls back to English, not to an e
 **Type:** constraint
 **Status:** active
 **Evidence:** inferred
-**Source:** docs/api.md §6.2 ("Language"), §18.4; `routes/members.py` (`MemberPatch._language_read_only`), `views.human_languages`; the review of #329, 2026-10-29
+**Source:** docs/api.md §6.2 ("Language"), §18.4; `routes/members.py` (`MemberPatch._language_read_only`), `member_views.human_languages`; the review of #329, 2026-10-29
 **Revisit when:** a second place may legitimately set a human's language, or agents get a language of their own (8cfe80ae says they do not)
 **See:** https://github.com/oliver-zehentleitner/maity — 8cfe80ae-02dd-4aef-818a-843126e23397 — as of 2026-10-29
 
 The member view of a human carries `language`, read from their notification settings on every
-read (`views.human_languages`); a human who never set it reads as `en`. Agents and removed
+read (`member_views.human_languages`); a human who never set it reads as `en`. Agents and removed
 members have none. A `PATCH` of a member that names `language` is refused as `read_only`
 (a field validator, so the answer is the same `422` shape as the other refusals): only the
 human sets it, in their own settings.
@@ -1282,9 +1290,10 @@ The personal default `not_listening {mode, minutes}` is one more key of the huma
 stored notification preferences (`notification_settings.preferences`, filled from
 `DEFAULTS` on read like the others), so it needed no migration. The override for one
 project is a JSON column `own_settings` on that membership (migration 0091), each
-setting `null` for "use the personal default". `member_settings.not_listening_minutes`
-gives the effective threshold, the override or else the personal `minutes`; the
-owner's digest (§5.3) is to read it when it comes (card tsk-32g2cjbm52ft). The export
+setting `null` for "use the personal default". `own_settings` reads the stored
+override (`own_minutes`) and gives the effective threshold, the override or else the
+personal `minutes`: `minutes` for one membership (the route), `thresholds` for a set of
+projects (the owner's digest, §5.3); the export reads the override there too. The export
 (§2) carries the personal `not_listening` with the notification settings and each
 membership's `own_settings` with the membership, since both are the person's.
 
@@ -1320,9 +1329,10 @@ newest record is open; it does not grow with the number of items.
 Until 2026-10-30 an owner under `inbox` got one request per episode, filed when it
 started; a mode that left `inbox` mid-episode kept it open beside the bell item, so every
 digest hour withdrew those still open for an owner not under `inbox`. Since the digest
-request (tsk-9cft0j3wz3tz) an episode files no request in any mode, and the hour withdraws
-the per-episode requests still open for every owner (`withdraw_episode_requests`, §5.3 "at
-the first digest hour"); the episode itself goes on.
+request (tsk-9cft0j3wz3tz) an episode files no request in any mode, and the hour withdrew
+the per-episode requests still open for every owner (`withdraw_episode_requests`); the
+episode itself goes on. Since revision 20261215095643 the hour no longer looks: that
+revision withdrew the last ones and dropped the column that named them (8677c895 below).
 
 **Reason:** `account_record` is append-only; read marks are its only change after the
 write. Deriving the open state and the count on read keeps that, lists the item exactly
@@ -1334,6 +1344,48 @@ state of its own to lose.
   that would be rewritten after it was written.
 - Keep "is an item open" in the worker's memory: lost at a restart, and the bell would
   need the worker to answer.
+
+## The last per-episode requests are withdrawn by an SQL-only migration, and the hourly pass stops looking for them
+
+**Id:** 8677c895-f90d-464f-8399-f3f49f731f20
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-mpqqc07cww6v (from the clean-up audit tsk-hgnbapyw7hnh), item 1; the project lead's choice between the three options in the card's notes, 2026-12-15; migration `20261215095643_nl_request_id`
+**See:** notifications.md#the-agents_not_listening-record-is-written-only-when-it-flips-the-bell-reads-whether-it-is-open-and-its-count-live — 5e46712b-271b-4b43-ba30-8017f745184e — as of 2026-12-15
+
+Two compatibility paths carried the requests from before the owner's digest: every hourly
+pass joined every owner's sessions for an open per-episode request
+(`agent_session_project.not_listening_request_id`) and withdrew it, the end of an episode
+withdrew its own, and a digest request filed before its lines were stored counted as
+changed. Nothing had written that column since the digest, but a running hub could still
+hold such rows, so they could not simply be dropped. Revision 20261215095643 withdraws
+them once, in SQL (status, `withdrawn_at`, the reason the pass gave, the addressee's
+`personal_request_withdrawn` record), touching only rows still open and, for the notices,
+still named by a session, so a second run changes nothing; then it drops the column, and
+the code paths and their tests go. Its downgrade re-adds the column empty and reopens
+nothing. A digest without lines is selected by the digest's whole identity (class `info`,
+no proposal, no asker, besides hub, no project, no organisation, no report), not by the
+shape alone, which an owner's open chat-access consent shares; the hourly pass finds the
+digest by the same identity, its lines included (284b887f).
+
+What the migration does not do is what the app did around it: no `request_withdrawn` event
+for such a notice and no bell ring, and a pre-lines digest is not re-filed in the same step,
+so until the next hourly pass files a new one (while an instance is away) the owner can be
+without a digest request for up to an hour.
+
+**Reason:** no migration in this project writes events or imports app logic, and the
+leftovers did not justify the first one; the event and the hour without a digest were
+accepted as the only visible effect.
+
+**Rejected alternatives:**
+- The migration calls the app's `withdraw_hub_notice` and `close_request`: the same events
+  as before, but a migration tied to app code that later changes, which could break a fresh
+  install that replays it.
+- Two releases, the withdraw kept until no row names a request and the drop in a follow-up:
+  a release of carrying the join for leftovers.
+- Drop the paths without a migration step: an open notice that a session still named would
+  have stayed open for good.
 
 ## The digest request is found by its shape, rewritten in place, and `seen` is compared by time
 
@@ -1406,7 +1458,13 @@ is silenced when its `last_seen_at` equals the row's, or, listed as an episode, 
 and no report). Since 2026-11-04 the instance admin's request about a new abuse report
 (reports.md 2011e591) has that shape too, apart from its `report_id`. Without that filter the
 hourly pass and a change of mode took it for a stale digest and withdrew it while the report
-was still open. The review of #1371 found this, and a test reproduced it.
+was still open. The review of #1371 found this, and a test reproduced it. The owner's
+chat-access consent (`chat_request`, §9.6) has the shape as well, apart from its class
+(`consent`) and its proposal, so since tsk-mpqqc07cww6v the digest is found by its whole
+identity as `file_hub_digest` writes it (`not_listening_digest._digest_identity`): class
+`info`, no proposal, no asker (`asked_by`, `asked_by_human`) and its stored lines, besides
+hub, no project, no organisation and no report. The migration that withdrew the digests
+without lines (8677c895) selects by the same identity, lines aside.
 Stalled holders are read from the claims of open cards (`claim_holder`, `claim_instance`;
 a `done` or `cancelled` card keeps both), the credential of that instance and its latest
 session by `started_at`; claims without an instance (a bridge's) and instances under a pause
@@ -1905,9 +1963,9 @@ marks are gone or its record items are security types mailed on their own.
 **Type:** decision
 **Status:** active
 **Evidence:** confirmed
-**Source:** card tsk-3ar6h2s0kff5, from the clean-up audit tsk-hgnbapyw7hnh (area 12, seq 125423); docs/api.md §2.6.5 and §18.1 ("kept 90 days"), §18.2 (open inbox items "stay listed while their matter is open, however old"; a stored position "kept at least 30 days after its last use"); `notifications/retention.py`, `mail/outbox.py` `Worker._prune`; tests in `tests/test_notification_retention.py`
+**Source:** card tsk-3ar6h2s0kff5, from the clean-up audit tsk-hgnbapyw7hnh (area 12, seq 125423); card tsk-n4k3tkacestm (one open-record rule for bell and sweep, `mail_disabled` past `records.KEPT`); docs/api.md §2.6.5 and §18.1 ("kept 90 days"), §18.2 (open inbox items "stay listed while their matter is open, however old"; a stored position "kept at least 30 days after its last use"), §18.7; `notifications/retention.py`, `notifications/records.py` `open_records`, `notifications/items.py` `_record_rows`, `mail/outbox.py` `Worker._prune`; tests in `tests/test_notification_retention.py` and `tests/test_bell_open_records.py`
 **See:** https://github.com/oliver-zehentleitner/maity — b735056d-fb73-458b-8a85-d656dc7e218b — as of 2026-11-14
-**Revisit when:** an index is built for the sweep (`mail_item_sent.mailed_at`, `notification_position.last_used_at`; card tsk-3ar6h2s0kff5 leaves it as a follow-up), the bell lists an open record past `records.KEPT` (TODO #280 for `mail_disabled`), or a new inbox record type is added to `records.INBOX`
+**Revisit when:** an index is built for the sweep (`mail_item_sent.mailed_at`, `notification_position.last_used_at`; card tsk-3ar6h2s0kff5 leaves it as a follow-up), the bell lists another open record type past `records.KEPT`, an open inbox record is mailed, or a new inbox record type is added to `records.INBOX`
 
 Nothing deleted `account_record`, `mail_item_sent`, `mail_delivery` or `notification_position`
 but an account's deletion, though the contract keeps records 90 days and stored positions 30 days
@@ -1924,9 +1982,24 @@ name `mail-retention`; the first sweep an hour after the process starts). It del
 - stored positions unused for 30 days.
 
 An inbox record whose matter is still open is kept past 90 days and goes on the first sweep
-after the matter closed, judged as the bell judges it: `registration_pending` while the
-registration it names is `pending`; `mail_disabled` while the human's `address_status` is
-`disabled`; `agents_not_listening` when it is the owner's newest of the type and its count is not 0.
+after the matter closed. The bell and the sweep judge it by one function, `records.open_records`
+(tsk-n4k3tkacestm; before, each had its own copy, and the bell judged `mail_disabled` by a 30-day
+window instead of the address): `registration_pending` while the registration it names is
+`pending`; `mail_disabled` when it is the human's newest of the type and their `address_status`
+is `disabled`, so an address disabled twice is one item, as §18.2 counts "a `mail_disabled`
+item while the address is disabled"; `agents_not_listening` when it is the owner's newest of the
+type and its count is not 0. The bell lists that one only while an instance is away under the
+`bell` mode, read live; the sweep keeps it without that look.
+
+The bell reads records of the last `records.KEPT` (`items._record_rows`), except `mail_disabled`,
+which it reads at any age: nothing writes it anew while the address stays disabled, so the bound
+would drop an open matter that §18.2 lists "however old". The other two keep the bound. A pending
+registration expires long before it. An `agents_not_listening` item is mailed, and the mailer
+remembers what it mailed for `SENT_KEPT` (`records.KEPT` plus a day); read past that, an item
+whose `mail_item_sent` row the sweep deleted would be mailed again. The digest writes a new
+record once the open one left `KEPT`, which keeps it listed
+(`test_an_open_record_older_than_the_bell_reads_is_written_anew`). `mail_disabled` is never
+mailed (`mailer.NEVER_MAILED`).
 
 Each table goes in batches of 500 rows chosen by key and deleted by key in a short transaction of
 their own; the DELETE checks the condition again, so a position used in between stays. Account
@@ -1998,6 +2071,42 @@ confirmed by its link.
 - Keeping the columns until the next request instead of clearing them at expiry: an IP address
   would stay for as long as nobody touches the address.
 
+## Where a security event came from is one value helper, in the human's words when a part is missing
+
+**Id:** 1577c149-ed97-4090-843d-dbab62c02261
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-3c064cna68pe, the lead's decisions, 2026-12-18; `notifications/seen.py`, its callers in `notifications/mailer.py` (`_sign_in_mail`, `_password_mail`), `notifications/address.py` (`_tell_old_address`) and `notifications/items.py` (the sign-in, wrong-codes, password and mail-path titles); the catalog key `mail.unknown`; tests in `tests/test_notification_mail.py`, `tests/test_two_factor_notifications.py`, `tests/test_mail_module_boundaries.py`
+**Revisit when:** a security mail or title names a fourth part of where it came from, or a request mail can be sent without the asker's address
+**See:** notifications.md#the-notice-to-the-old-address-names-where-a-change-was-asked-from-kept-with-the-pending-address-until-it-is-verified-or-expires — 569a1661-3a51-45bb-b7e3-47a3f4368354 — as of 2026-12-18
+
+The browser, system and address a security mail or bell title names come from one helper,
+`notifications/seen.py`, which imports only the catalog. `seen` and `seen_of` fill a missing
+part (empty or None, the test every caller used) with `notify.a_browser`, `notify.unknown_os` and
+`mail.unknown_ip`, the words that read inside a sentence ("a browser on an unknown system, an
+unknown address"). The sign-in mail's labelled lines ("Browser: …") take `labelled`, with a word
+of their own, `mail.unknown` ("unknown"), since a sentence's words read wrong after a label. Before,
+the sign-in mail printed "?" for all three, and the password mails and four titles "?" for the
+address. Titles render on read, so existing bell items change at once.
+
+The request mails stay out: the sign-in link, the password reset, the registration confirmation
+and the mail factor (`auth/email_links.py`, `routes/password_reset.py`, `registration_mail.py`,
+`auth/mail_factor.py`) are sent while the asker's request is served, so its address is always
+there. The old-address notice keeps leaving its From line out when it has no session (a change
+pending from before the upgrade): the helper is called only inside that branch.
+
+This is a value helper, not the generic security-mail builder rejected in 3e9a6f12: each mail and
+title keeps its own sentence and builder.
+
+**Reason:** the same three fallbacks were written out at eight sites, and they had drifted: "?"
+in some, the catalog's words in others, for the same missing address. One helper keeps them the
+same in every language.
+
+**Rejected alternatives:**
+- The sentence words in the labelled lines too: "Browser: a browser" and "System: an unknown
+  system" read as nonsense.
+- "?" kept for the labelled lines: it is no word in any of the ten languages and reads as a fault.
 ## A request's item reads as read once the request is closed, from its status at read time; no mark is written
 
 **Id:** f6d03972-26c1-4981-a4a7-a7b385c59c87
@@ -2028,7 +2137,7 @@ as `_request_concerns` and `_items_of` drop them anyway; the asker's own outcome
 (review A3078). `may_concern_member` keeps its wider test, which `listing.quietly_moved` shares.
 Both regressions count the statements of an unread page for 40 against 240 closed requests,
 above a whole chunk (`CHUNK`). The full listing applies `settled` in Python, the read call too,
-and the counts are not touched: `inbox` counts open requests (`open_requests`, `_open_personal`).
+and the counts are not touched: `inbox` counts open requests (`open_requests_of`, `_open_personal`).
 
 **Reason:** a request closes along many paths: the answer and withdraw routes, and some thirty
 places that call `close_request` or `withdraw_hub_notice` (a takeover, a removed proposer, a member
@@ -2044,3 +2153,88 @@ listed only while the request is addressed to the human, who reads that status i
   mechanism for what the read rule already gives the old items.
 - Marking read from the web's inbox page after an answer: only that client and only answers; a
   withdrawal or a close by the hub would still leave the item unread.
+
+## The security events of a project are account records for the responsible humans, mailed by the security mode as notification mail
+
+**Id:** f37012c4-7cb6-4c8b-af18-e4086c51d2a2
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the owner's decision of 2026-12-05 (req-9nefnrjmvmcf, step 1 of unattended anomaly monitoring) and the lead's go on the contract wording with its seven points, 2026-12-09, card tsk-zc7nv7c3faa9; contract `docs/api.md` §18.1 ("Security events of a project"), §16.2, §18.4, §18.5
+**See:** https://github.com/oliver-zehentleitner/maity — 0f0fb324-e995-42b3-88d3-33063e32918c — as of 2026-12-09
+**Revisit when:** a second step of anomaly monitoring adds kinds, a runner's owner and its agents' owner differ in practice, or project owners ask to hear of leaks of agents they do not own
+
+Four things that mostly happen with no human at hand become `security` items
+(`notifications/security_events.py`), each an account record written in the transaction of the
+change, one per human, never to the human who made it, never to an agent:
+
+- `credential_leaked`: a real credential found in a request and revoked (`auth/leaks.py`); the
+  agent profile's owner, once per credential whatever its attachments, and for a runner's
+  credential the runner's owner. Project owners and admins keep the `credential_in_payload`
+  event and get no record.
+- `trust_raised`: a trust moved up to `admin` or `owner`, or a membership starting with one (the
+  members PATCH, a join, an invitation by a project, an organisation's owner made an owner of its
+  projects by someone, its invitation's sender included); every human with trust `owner` in the
+  project and, for an agent, its profile's owner, never the one who made or approved it, nor the
+  human whose trust it is. The owners an organisation gives a project at its creation or by the
+  hub's own step are not told: nobody raised them.
+- `policy_changed_by_agent`: a `policy_changed` whose actor is an agent, read where every policy
+  change passes (`rules.bump`); the project's owners. The record names the fields, not values.
+- `sandbox_unavailable`: a current `running` report with that detail (`placements.report`); the
+  agent profile's owner, once per placement and generation, found among the owner's own records.
+  The runner's owner is not told: it is normally the same human as the agent's owner, and the
+  runner's configuration that allows running without the sandbox is theirs.
+
+An item is listed only while its human still is what made them a recipient
+(`security_events.still_for`), so it fails closed as an event item does. A read answers that for
+its whole batch of records at once (`security_events.Recipients`, and the names in
+`items._SecurityNames`): asked per record, one bell read of 60 records ran 394 statements
+(review round 2 of #2582). A notification mail that waited in the outbox asks it again before it
+is sent (`outbox._records_ended`); a record that no longer passes sends its items back to the
+mailer, as a changed quote does. So does a record that is gone, of any kind: retention may delete
+it while the mail waits for its budget, and a check of the survivors only would send a title whose
+entitlement can no longer be shown (review round 3 of #2582).
+
+An organisation's new owner is raised in all its projects in one transaction
+(`org_projects.keep_in_all`): every project is locked up front and the `trust_raised` records,
+each of which locks its recipient's human row, are written after the last project, sorted by
+human (`org_projects.Raises`, `security_events.write_raises`). Written project by project, as first
+built, the transaction locked a human between two projects, against the hub's order of projects
+before humans, and the owners out of id order across projects: a deadlock with any write taking
+them the other way (review round 2 of #2582). The human locks are all taken up front, after the
+projects and in ascending id order (`org_projects.lock_people`): the incoming owners, whose start
+tabs `start_tabs.membership_made` locks while their membership is made, and every human member,
+since sorting the records alone left that earlier lock out of the order (review round 3). The org
+role PATCH also runs again on a deadlock (`db.retrying`). A project moved into an organisation tells the raises
+of the owners it gains only once all are owners, so each hears of the others whatever the order of
+their ids.
+
+The mail follows the human's `security` mode but is notification mail: batched, held by quiet
+hours and presence, counted against `max_per_hour`, never against `security_max_per_hour`. The
+security budget is separate so that churn others can cause does not crowd out the mails that
+protect the account (0f0fb324); these events are caused by members, agents and runners, so in
+that budget they would be exactly that churn.
+
+The pinned block reads its records in chunks until 50 items pass `still_for` or none are left
+(`items.pinned` through `_chunked`): taken in SQL before that rule, as first built, records that no
+longer reach the human held the places, and older alerts, account takeovers among them, dropped
+out of the block for up to 90 days while `counts.security` still counted them (review of #2582).
+The export applies the same rule, and names no `member_id`: whose trust was raised is another
+person's id (§2.9).
+
+A leak writes its records only for a revocation the call made itself (`revoke` returns True), so
+two concurrent leaks of one credential tell its owner once, and in the order of the owners' ids,
+since each record locks its human's row.
+
+**Reason:** security events landed only in the project's feed, where nobody looks unattended.
+Account records, not event items, because the agent's owner may be no member of the project
+(the leak contract already promised them a record) and because a security item comes from records
+alone (pinned, `counts.security`).
+
+**Rejected alternatives:**
+- Mailing them as security mail under `security_max_per_hour`: the budget that protects the
+  account would carry what others cause (0f0fb324).
+- Telling project owners of every leak: they have the event; the owner of the agent acts.
+- Telling the human who raised a trust: §18.1, a human's own action never notifies them.
+- A placement column for the sandbox alert's generation: a migration for what the owner's few
+  records answer.

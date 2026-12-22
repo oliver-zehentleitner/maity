@@ -327,9 +327,20 @@ credentials, and with `members:admin` the pause and the removal (§6.2
 gives an owner without it neither). The join panel, the open joins, the
 placements and the earlier joins are there; `…/agents/join[?agent=<id>]`
 opens the panel, `…/agents/<id>/rulebook` the limit, and a new project
-lands on Agents. The parts the Members row and the Agents card share
-(rulebook, credentials, picture, pause, removal) are one code,
-`M.memberParts`. The organisation tree was a section of the Overview,
+lands on Agents. The membership's parts the Members row and the Agents
+card share (rulebook, credentials, pause, removal and the rest) are one
+code, `M.memberParts`; so are the preferences switch's condition
+(`preferencesPart`) and what an owner sets on their agent, boss, role
+and an expert's fields in that order (`ownerSets`). Each place keeps
+its own set, order and focus around them: the admin's Members row, the
+same row without `members:admin`, and the Agents card each list their
+parts themselves, since their sets and orders differ, smoke pins each
+(tsk-kgph82yystd8). The profile's own controls, its picture and its
+deletion, are one part too, `M.profileParts` (js/account.js): the Agents
+card passes the profile it holds, while a Members row (`picturePart`,
+one's own agents only) reads the profile list (`GET /agents`) once per
+view and takes the agent from it, or the member's own fields where the
+list lacks it (tsk-kgph82yystd8). The organisation tree was a section of the Overview,
 redrawn there when a member event arrived; since 2026-10-30 it is the
 Team page's Organisation tab (58c58a28-d6b1-453f-99dc-7f21179b3ee2). The join panel and the
 placements belong to Agents because both are about one's own agents:
@@ -444,7 +455,11 @@ by label, with the role's words as the option's tooltip and, under the
 picker, as a hint line the select is described by, following the chosen
 role. Since #1948 the project's own roles (§2.3 "Project roles") follow
 the built-in ones in the same select: read once per view
-(`M.trust.projectRoles`, one `GET …/roles` for every picker drawn in it),
+(`M.trust.projectRoles`, on the view's one `GET …/roles`, `M.trust.rolesRead`,
+which Needs on the board and Settings → Members and agents read too; since
+tsk-ts7pg7cpg56m each reader gets a copy of its own, so one that filters or
+changes its answer changes no other's, and a view that saved the roles drops
+the read with `M.trust.forgetRoles`),
 each as "name (permissions of its base)", with its description, or else
 "a role of this project, with the permissions of its base", as tooltip
 and hint. A picker drawn before that read answers is filled again when

@@ -18,9 +18,11 @@ from typing import Any
 from sqlalchemy import Connection, Engine, func, insert, select, update
 
 from maity_hub import (
+    agent_owners,
     attachment_store,
     clock,
     events,
+    handles,
     jcs,
     moderation,
     namespace,
@@ -33,11 +35,12 @@ from maity_hub.access import Membership, membership, reads_from_outside
 from maity_hub.admin import instance_admin_id
 from maity_hub.auth.caller import Caller
 from maity_hub.chunks import chunks
+from maity_hub.clock import ts
 from maity_hub.errors import ApiError, invalid, not_found, rate_limited
 from maity_hub.forge import Forge
 from maity_hub.ids import new_id
+from maity_hub.principals import handles_of, principal_id
 from maity_hub.text_language import text_language
-from maity_hub.views import handles_of, principal_id, ts
 
 TYPES = ("profile", "project", "message", "card")
 REASONS = ("spam", "abuse", "illegal", "prompt_injection", "impersonation", "other")
@@ -53,24 +56,18 @@ log = logging.getLogger(__name__)
 
 
 def account_of(conn: Connection, caller: Caller) -> str:
-    """The reporting account: a human itself, an agent's owner (§16.8 "per account")."""
+    """The reporting account: a human itself, an agent's owner (§16.8 "per account"). Strict:
+    an agent whose profile is unknown raises, never a report against no account."""
     if caller.kind != "agent":
         return str(caller.human_id)
-    owner: str = conn.execute(
-        select(t.agent_profile.c.owner_id).where(t.agent_profile.c.id == caller.principal_id)
-    ).scalar_one()
-    return owner
+    return agent_owners.require_owner(conn, caller.principal_id)
 
 
 # --- the target, as the reporter can read it ------------------------------------------------
 
 
-def _handle(conn: Connection, principal: str | None) -> str | None:
-    return None if principal is None else handles_of(conn, [principal]).get(principal)
-
-
 def _author(conn: Connection, principal: str | None) -> dict[str, Any]:
-    return {"id": principal, "handle": _handle(conn, principal)}
+    return {"id": principal, "handle": handles.of(conn, principal) if principal else None}
 
 
 def _member(conn: Connection, caller: Caller, project: str | None) -> Membership:

@@ -292,8 +292,8 @@ window.Maity = window.Maity || {};
         h("summary", null, M.t("agents.card.settings")),
         editForm(a, o.changed),
         allowedForm(ctx, a, o.changed),
-        M.pictureEditor ? M.pictureEditor(a, "/agents/" + encodeURIComponent(a.id) + "/avatar", false, o.changed) : null,
-        M.profileDelete ? M.profileDelete(a, o.changed) : null));
+        // The profile this page holds (GET /agents), not read again (js/account.js profileParts).
+        M.profileParts ? M.profileParts(a, o.changed, o.changed) : null));
   }
 
   // The instances of one membership (§6.17), with their credentials and
@@ -611,6 +611,8 @@ window.Maity = window.Maity || {};
 
   // What an outsider manages here (§2.3, "What an outsider reads"; review A2924): their agents
   // with trust `outside` alone, the hub answering the owner's calls from outside for no other.
+  // Its own check, not M.trust.ownAgent (tsk-kgph82yystd8): the outsider sites keep theirs as
+  // they are (js/join.js `byIdOutside` asks the same).
   const outsideOwned = (ctx, m) => m.kind === "agent" && m.owner_id === ctx.me.id && !m.removed_at && m.trust === "outside";
 
   // An outsider's head on this page (tsk-s80r0zyp5ya3): the Team page's own (js/members.js
@@ -639,7 +641,7 @@ window.Maity = window.Maity || {};
   // project (tsk-d61rvjm6gteh: that was the Agents page's slowest part).
   const ownCredentials = (ctx) => {
     // An outsider's: only their agents with trust `outside` (`outsideOwned`), whose credentials the
-    // hub lists them.
+    // hub lists them. Kept as written (tsk-kgph82yystd8): an outsider site, and no write access asked.
     const own = new Map(ctx.members.filter((m) => m.kind === "agent" && m.owner_id === ctx.me.id && !m.removed_at
       && (!M.trust.outsider(ctx) || outsideOwned(ctx, m))).map((m) => [m.id, m]));
     return (ids) => Promise.all(ids.filter((id) => own.has(id)).map((id) => M.agentParts.loadCredentials(ctx, own.get(id))
@@ -758,13 +760,10 @@ window.Maity = window.Maity || {};
         h("h4", null, inHere),
         h("p", { class: "muted" }, M.trust.words(m), " · ", M.presenceNodes(m, ctx.canAdmin, ctx),
           m.paused && !ctx.canAdmin ? [" · ", P.pausedText(m)] : null),
-        M.preferences && "owner_preferences" in m ? M.preferences.ownerToggle(ctx, m) : null,
-        // Whom it reports to, as its owner sets it (§2.3); an admin also on Members.
-        P.reportsToPart(m, memberPath),
-        // Its role, as its owner sets it within a member join's roles (§3.1).
-        P.rolePart(m, memberPath),
-        // What it answers about and the paths it learned, for an expert or steward (§6.2).
-        P.expertPart(m, memberPath),
+        P.preferencesPart(m),
+        // Whom it reports to, its role within a member join's roles, and an expert's or steward's fields, as its
+        // owner sets them (§2.3, §3.1, §6.2; js/members.js ownerSets); an admin also on Members.
+        P.ownerSets(m, memberPath),
         P.teamForm(m, memberPath),
         P.credentialsPart(m),
         // Its owner puts an instance to rest or wakes it (§6.17).

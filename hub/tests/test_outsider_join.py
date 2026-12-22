@@ -773,10 +773,10 @@ def _card_row(engine: Engine, card_id: str) -> Any:
 
 
 def _outsiders_work(engine: Engine, card_id: str) -> bool:
-    from maity_hub import merged
+    from maity_hub import own_approvals
 
     with engine.connect() as conn:
-        return merged.outsiders_work(conn, _card_row(engine, card_id), _project(engine))
+        return own_approvals.outsiders_work(conn, _card_row(engine, card_id), _project(engine))
 
 
 def test_an_instance_join_rechecks_the_role_against_outside_roles_now(

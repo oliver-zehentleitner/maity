@@ -18,6 +18,8 @@ from conftest import REAL_ANSWERS_ANONYMOUSLY
 from maity_runner import adapters, config, supervisor
 from test_adapters import PLACEMENT, context
 
+from maity import ghpr
+
 REPOSITORY = "github.com/acme/widget"
 PUSHING = {**PLACEMENT, "workspace": {"repository": f"https://{REPOSITORY}.git"}}
 PUSH_RULES = ("git push", "git push *")
@@ -71,6 +73,25 @@ def test_the_start_prompt_names_maity_git_push(tmp_path: Path) -> None:
     codex = context(tmp_path / "c", "codex", binary="/usr/bin/codex", sandbox=True,
                     placement=PUSHING)  # fmt: skip
     assert adapters._sandbox_prompt(codex) == adapters.GIT_PROMPT
+
+
+def test_a_gitlab_push_record_leaves_git_push_as_it_was(tmp_path: Path) -> None:
+    """A sandboxed placement whose push record is GitLab's (`maity git push` refuses it) keeps
+    `git push` and the plain prompt; the same placement with a GitHub record gets the deny,
+    plain and as `git -C <clone>`, and the `maity git push` prompt."""
+    placed = {**PLACEMENT, "workspace": {"repository": "https://gitlab.example.org/g/sub/p"}}
+    for forge, denied in ((ghpr.GITLAB, False), (ghpr.GITHUB, True)):
+        ctx = context(tmp_path / forge, sandbox=True, placement=placed, forge=forge)
+        assert adapters.push_record(ctx).startswith("gitlab\n") is not denied
+        found = adapters.claude_settings(ctx)["permissions"]
+        ws = str(ctx.clone)
+        rules = {f"Bash({rule})" for rule in PUSH_RULES}
+        rules |= {f"Bash(git -C {ws} {rule[len('git '):]})" for rule in PUSH_RULES}
+        assert rules & set(found["deny"]) == (rules if denied else set())
+        assert ("Bash(git push *)" in found["allow"]) is not denied
+        assert (f"Bash(git -C {ws} push *)" in found["allow"]) is not denied
+        prompt = adapters._sandbox_prompt(ctx)
+        assert prompt.startswith(adapters.GIT_PUSH_PROMPT if denied else adapters.GIT_PROMPT)
 
 
 def test_the_forge_login_is_hidden_only_when_asked(tmp_path: Path) -> None:

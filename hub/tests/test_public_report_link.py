@@ -1,6 +1,7 @@
 """docs/api.md §16.9, "A report link": the pages of a project and its views, a card, an agent and a
-person carry under their title a link Report to the sign-in, whose way back is the same address
-with `?report`. An organisation's page carries none (§16.9)."""
+person carry in their hero, after the page's text, a report row: a "Sign in to report" link styled
+as a button, titled with what it reports, to the sign-in, whose way back is the same address with
+`?report`. An organisation's page carries none (§16.9)."""
 
 from __future__ import annotations
 
@@ -42,7 +43,9 @@ def page(world: World, path: str) -> str:
     return str(got.text)
 
 
-def test_the_project_page_and_each_public_view_carry_the_link_under_the_title(world: World) -> None:
+def test_the_project_page_and_each_public_view_carry_the_report_row_in_the_hero(
+    world: World,
+) -> None:
     for path in (BASE, f"{BASE}/board", f"{BASE}/team", f"{BASE}/organisation", f"{BASE}/why"):
         text = page(world, path)
         assert row(path) in text, path
@@ -99,5 +102,5 @@ def test_the_link_is_no_part_of_the_page_description(world: World) -> None:
             '<meta name="description" content="'
         )
         description = text[start : text.index('"', start)]
-        assert "Report" not in description, (path, description)
+        assert "sign in to report" not in description.lower(), (path, description)
         assert description, path

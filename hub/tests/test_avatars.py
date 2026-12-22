@@ -420,6 +420,78 @@ def test_a_size_past_4096_is_refused_from_the_header(
     assert answer.json()["error"]["details"]["fields"] == {"body": "dimensions"}
 
 
+@pytest.fixture
+def pillow_caps(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The decoder sets Pillow's caps for its own process; called in the test's process, they
+    are put back afterwards."""
+    from PIL import PngImagePlugin
+
+    monkeypatch.setattr(Image, "MAX_IMAGE_PIXELS", Image.MAX_IMAGE_PIXELS)
+    monkeypatch.setattr(PngImagePlugin, "MAX_TEXT_CHUNK", PngImagePlugin.MAX_TEXT_CHUNK)
+    monkeypatch.setattr(PngImagePlugin, "MAX_TEXT_MEMORY", PngImagePlugin.MAX_TEXT_MEMORY)
+
+
+def _png_with_text(text: str, *, compressed: bool) -> bytes:
+    from PIL import PngImagePlugin
+
+    info = PngImagePlugin.PngInfo()
+    info.add_text("Comment", text, zip=compressed)
+    out = io.BytesIO()
+    Image.new("RGB", (8, 8)).save(out, format="PNG", pnginfo=info)
+    return out.getvalue()
+
+
+@pytest.mark.parametrize(
+    ("data", "content_type", "avatar", "attachment"),
+    [
+        # A canvas past both limits, from the header alone (GHSA-5xm2).
+        (_apng_claiming(22000, 22000), "image/png", "header says 22000x22000", ...),
+        # Past the avatar's 4096 on a side, within the attachment's 8192.
+        (image("JPEG", (4097, 8)), "image/jpeg", "header says 4097x8", None),
+        # Within 8192 on each side, past the attachment's 40 million pixels in all.
+        (_apng_claiming(8000, 8000), "image/png", "header says 8000x8000", ...),
+        # A format neither path has a decoder for.
+        (image("BMP", (8, 8)), "image/bmp", "no decoder for image/bmp", ...),
+        # A stored text chunk over its cap, refused before Pillow.
+        (
+            _png_with_text("x" * 70_000, compressed=False),
+            "image/png",
+            "png: a text chunk over its cap",
+            ...,
+        ),
+    ],
+)
+def test_both_decoder_paths_take_one_guarded_open(
+    pillow_caps: None, data: bytes, content_type: str, avatar: str, attachment: Any
+) -> None:
+    """`process` and `process_file` share one guarded open: the same refusal, reason and detail
+    for the same bad input, each with its own limits (`...`: the same as the avatar's)."""
+    from maity_hub import avatar_decode
+
+    expected = {"process": avatar, "process_file": avatar if attachment is ... else attachment}
+    for name, detail in expected.items():
+        handle = getattr(avatar_decode, name)
+        if detail is None:
+            handle(data, content_type)  # accepted
+            continue
+        with pytest.raises(avatar_decode.Refused) as refused:
+            handle(data, content_type)
+        reason = "undecodable" if "decoder" in detail or "text" in detail else "dimensions"
+        assert (refused.value.reason, refused.value.detail) == (reason, detail), name
+
+
+def test_a_compressed_text_bomb_is_refused_by_pillow_on_both_paths(pillow_caps: None) -> None:
+    """A zTXt chunk small as stored but past 64 KiB decompressed passes the walk over the stored
+    chunks and is refused by Pillow's own cap, which the guarded open sets on both paths."""
+    from maity_hub import avatar_decode
+
+    bomb = _png_with_text("x" * 300_000, compressed=True)
+    assert avatar_decode._png_text_fits(bomb)  # small as stored
+    for handle in (avatar_decode.process, avatar_decode.process_file):
+        with pytest.raises(ValueError, match="(?i)decompressed"):
+            handle(bomb, "image/png")
+
+
 def test_the_decoder_runs_isolated(owner: flow.Human, monkeypatch: pytest.MonkeyPatch) -> None:
     seen: dict[str, Any] = {}
     real = subprocess.run

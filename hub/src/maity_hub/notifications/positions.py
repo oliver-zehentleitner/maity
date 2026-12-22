@@ -3,23 +3,21 @@ human they were issued to.
 
 A position is a vector: per project the human is a member of, the highest `seq` it
 covers, and for the account the highest record number. It is sealed with AES-256-GCM
-under the position key, with the human's id and the purpose as associated data and a
-version inside. The key comes from `MAITY_SECRET_KEY` (HKDF) when it is set, else from a
-random key the hub stores at first use; changing the instance key invalidates every
-position. A vector whose inline form would pass the cap is stored, and the position is
-a sealed handle to it, kept 30 days after its last use (`retention`).
+(`secretbox.seal`) under the position key, with the human's id and the purpose as
+associated data and a version inside, and written as base64url without padding. The key
+comes from `MAITY_SECRET_KEY` (HKDF) when it is set, else from a random key the hub stores
+at first use; changing the instance key invalidates every position. A vector whose inline
+form would pass the cap is stored, and the position is a sealed handle to it, kept 30 days
+after its last use (`retention`).
 """
 
 from __future__ import annotations
 
 import binascii
 import json
-import os
 from dataclasses import dataclass, field
 from typing import Any
 
-from cryptography.exceptions import InvalidTag
-from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from sqlalchemy import Connection, Engine, insert, select, update
 
 from maity_hub import b64url, clock, ids, secretbox
@@ -29,7 +27,6 @@ from maity_hub import tables as t
 PURPOSE = "notifications.position"
 VERSION = 1
 MAX_LENGTH = 4096
-NONCE_BYTES = 12
 # The hub's own position key when no instance key is set; not an admin secret, and not
 # sealed (there is no key to seal it with): whoever reads the database reads every
 # notification anyway (§18.2).
@@ -65,24 +62,21 @@ def _key(conn: Connection, secret_key: bytes | None) -> bytes:
     return key
 
 
-def _aad(human_id: str) -> bytes:
-    return f"{human_id}|{PURPOSE}".encode()
+def _field(human_id: str) -> str:
+    """The associated data of a position: the human's id and the purpose. `secretbox`
+    seals the field as its UTF-8 bytes, the bytes every position was issued with."""
+    return f"{human_id}|{PURPOSE}"
 
 
 def _seal(key: bytes, human_id: str, body: dict[str, Any]) -> str:
-    nonce = os.urandom(NONCE_BYTES)
-    sealed = AESGCM(key).encrypt(nonce, json.dumps(body).encode(), _aad(human_id))
-    return b64url.encode(nonce + sealed)
+    return b64url.encode(secretbox.seal(key, _field(human_id), json.dumps(body).encode()))
 
 
 def _open(key: bytes, human_id: str, token: str) -> dict[str, Any] | None:
     try:
-        raw = b64url.decode(token)
-        if len(raw) <= NONCE_BYTES:
-            return None
-        plain = AESGCM(key).decrypt(raw[:NONCE_BYTES], raw[NONCE_BYTES:], _aad(human_id))
+        plain = secretbox.open_sealed(key, _field(human_id), b64url.decode(token))
         body = json.loads(plain)
-    except (binascii.Error, ValueError, InvalidTag):
+    except (binascii.Error, ValueError, secretbox.SealedError):
         return None
     return body if isinstance(body, dict) and body.get("v") == VERSION else None
 

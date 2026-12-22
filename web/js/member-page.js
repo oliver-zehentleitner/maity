@@ -60,7 +60,9 @@ window.Maity = window.Maity || {};
   };
 
   // An outsider of a public project (docs/api.md §2.3) manages nothing in it, an agent of their own included.
-  const ownAgentOf = (ctx, m) => M.trust.writes(ctx) && m.kind === "agent" && ctx.me.kind === "human" && m.owner_id === ctx.me.id;
+  // Team's rule (js/members.js `ownAgent`), one helper: a removed agent of one's own still counts
+  // here (its Briefing tab, its credentials, the Actions menu's way to Agents), as before.
+  const ownAgentOf = (ctx, m) => M.trust.managesOwn(ctx, m);
 
   // The instance that speaks for the member now: the online one, else the newest.
   function currentInstance(m) {

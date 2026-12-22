@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from maity_runner import capabilities, config, operate, supervisor, tmux
+from maity_runner import capabilities, config, join, operate, supervisor, targets, tmux
 from maity_runner import cli as runner_cli
 from maity_runner.asuser import AsUser
 
@@ -169,7 +169,7 @@ def test_the_runner_files_stay_the_runners(
 
     cfg = load(tmp_path, monkeypatch)
     sup = supervisor.Supervisor(cfg, FakeTmux(), None, print, {})  # type: ignore[arg-type]
-    assert sup.as_user.user == "maity-agent"
+    assert sup.targets["local"].as_user.user == "maity-agent"
     ctx = sup._context(placement(), cfg.harnesses["stub"], workspace_for(cfg))
     assert ctx.agent_dir == tmp_path / "agent-home" / ".maity-runner" / "agents" / "plc-0003"
     assert ctx.agent_dir.is_dir() and ctx.as_user.user == "maity-agent"
@@ -189,11 +189,11 @@ def test_the_join_runs_as_the_agents_user(tmp_path: Path, monkeypatch: pytest.Mo
         seen["argv"], seen["env"], seen["cwd"] = command, kwargs["env"], kwargs["cwd"]
         return subprocess.CompletedProcess(command, 0, "", "")
 
-    monkeypatch.setattr("maity_runner.supervisor.subprocess.run", fake_run)
+    monkeypatch.setattr("maity_runner.join.subprocess.run", fake_run)
     from maity_runner import workspace
 
     place = workspace.Workspace(tmp_path / "c", "maity", "c")
-    assert supervisor.run_join(place, "https://h/join/T", "C", tmp_path, AsUser("maity-agent")) == (
+    assert join.run_join(place, "https://h/join/T", "C", tmp_path, AsUser("maity-agent")) == (
         True, None
     )  # fmt: skip
     argv = seen["argv"]
@@ -249,7 +249,7 @@ def test_logs_are_read_as_the_agents_user(
 
     cfg = load(tmp_path, monkeypatch)
     assert cfg.local is not None
-    logs = cfg.local.agent_files / supervisor.LOGS
+    logs = cfg.local.agent_files / targets.LOGS
     logs.mkdir(parents=True)
     (logs / "plc-0003.log").write_bytes(b"hello\n")
     state.save_state(cfg.state_dir, {"placements": [{"id": "plc-0003", "agent": "agent-3"}]},
@@ -381,20 +381,28 @@ def test_the_clone_as_the_agents_user_never_prompts_for_a_login(
     assert clone is not None and all(clone.get(k) == v for k, v in proc.NO_PROMPT.items())
 
 
+def local_attach_hint(socket: Path, name: str, as_user: AsUser) -> str:
+    """The attach line the local target gives for session `name` on `socket`."""
+    backend = tmux.Tmux(socket, socket.parent / "tmux.conf", "/h", "/bin", socket.parent / "logs",
+                        as_user=as_user)  # fmt: skip
+    target = targets.Target("local", as_user, Path("/ws"), "/bin", 1, backend=backend)
+    return target.attach_hint(name)
+
+
 def test_the_attach_hint_goes_through_sudo() -> None:
     socket = Path("/home/maity-agent/.maity-runner/tmux.sock")
-    assert tmux.attach_hint(socket, "maity_maity_agent-3", AsUser("maity-agent")) == (
+    assert local_attach_hint(socket, "maity_maity_agent-3", AsUser("maity-agent")) == (
         "sudo -u maity-agent tmux -S /home/maity-agent/.maity-runner/tmux.sock attach -t "
         "'=maity_maity_agent-3'"
     )
-    assert tmux.attach_hint(socket, "maity_x_y", AsUser()).startswith("tmux -S ")
+    assert local_attach_hint(socket, "maity_x_y", AsUser()).startswith("tmux -S ")
 
 
 def test_the_attach_hint_quotes_the_exact_target_for_zsh() -> None:
     # zsh expands a bare word that starts with `=` (`=maity_x_y` to the path of a command
     # `maity_x_y`), which `shlex.quote` leaves bare.
     socket = Path("/srv/runner/tmux.sock")
-    hint = tmux.attach_hint(socket, "maity_x_y", AsUser())
+    hint = local_attach_hint(socket, "maity_x_y", AsUser())
     assert hint.endswith(" -t '=maity_x_y'")
     assert shlex.split(hint) == tmux.attach_words(socket, "maity_x_y", AsUser())
 

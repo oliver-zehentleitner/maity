@@ -124,12 +124,22 @@ entry may also be written as an https or ssh URL or in git's scp form,
 git reads them as part of the path, so the runner does too. A clone's
 remote is read as git holds it: with whitespace around it, or as a
 transport helper (`helper::address`), it matches no repository. Spaces
-around an entry are dropped. Owner and
-name are one segment each, as the hub takes them: letters, digits, `.`,
-`_` and `-`, never `.` or `..`, not ending in `.git` or `.atom`. A local
-path, a value with a space, a control character, `?`, `#`, `\` or `%`,
-an empty path segment and a malformed user, host or port are refused,
-each with what is wrong with it. `host/owner/*` is the only wildcard.
+around an entry are dropped. The path has as many segments as the hub
+stores: exactly `owner/name` on github.com and bitbucket.org, 2 to 22
+on every other host (a GitLab group, its subgroups and the project,
+`gitlab.com/group/sub/name`). Each segment is as the hub takes it:
+letters, digits, `.`, `_` and `-`, never `.`, `..` or a bare `-`, not
+ending in `.git` or `.atom`. A local path, a value with a space, a
+control character, `?`, `#`, `\` or `%`, an empty path segment, a path
+with too few or too many segments and a malformed user, host or port
+are refused, each with what is wrong with it. The only wildcard is `*`
+as the whole last segment: `host/owner/*`, or `host/group/sub/*` for
+the projects directly in `group/sub`, not those in its subgroups. Write
+a GitLab entry as an `https://` URL or bare `host/path`: in the scp
+form, a first segment of digits followed by two more is read as a port
+(`git@host:2222/group/name`), and GitLab allows numeric group names.
+The clone gate checks the project's URL by the same rule, every
+segment included.
 
 A repository can get more than the default grant, in a table of its own:
 
@@ -194,6 +204,29 @@ environment of its own. Both values take only characters Python's
 with `<` or `>` or spaces at either end, and an address without exactly
 one `@` or with spaces, are refused too, since git would change or
 refuse them.
+
+Which forge a repository is on is this file's to say, never the hub's:
+`gitlab.com` is GitLab built in, and other GitLab hosts are listed in
+`[forges]`, a lower-case host without a port each, with the kind
+`gitlab`:
+
+```toml
+[forges]
+"gitlab.example.org" = "gitlab"
+```
+
+Every host not listed is GitHub's. `github.com` cannot be listed and
+`gitlab.com` cannot be given another kind. A GitLab repository's
+`pull_requests` and `push` records get a first line `gitlab` (GitHub's
+records stay as they were); `maity gh` and `maity git push` refuse a
+GitLab repository, and `check` warns about a host that is GitLab by its
+name but not listed, and about a glab login in the agents' home. Update
+`maity` on every target first or together with the runner, then list a
+GitLab host: an older `maity` refuses the GitLab records
+([`docs/runners.md`](https://github.com/oliver-zehentleitner/maity/blob/main/docs/runners.md#gitlab-repositories)).
+`serve` logs a warning, on each hello and at each placement start, where
+the kind the hub's own list `MAITY_FORGE_HOSTS` gives a host differs from
+`[forges]`; this file still decides.
 
 For agents that open their pull requests themselves, set `pull_requests`:
 
@@ -603,8 +636,9 @@ points git at another directory's configuration. It can also register a
 nested repository of its own as a submodule, whose configuration git
 reads for a plain `status`. Every agent session therefore gets
 `GIT_COMMON_DIR=<clone>/.git` and, through `GIT_CONFIG_COUNT`,
-`core.fsmonitor=false`, `diff.ignoreSubmodules=all` and `gc.auto=0`
-(no background gc that the session's end would kill mid-run, leaving
+`core.fsmonitor=false`, `diff.ignoreSubmodules=all`, `gc.auto=0` and
+`maintenance.auto=false` (no background gc or `git maintenance run
+--auto` that the session's end would kill mid-run, leaving
 `.git/gc.pid` and an empty lock; the runner removes such leftovers at
 the placement's next start, see docs/runners.md). With those, the
 harness's own git calls, which run outside its sandbox, use the clone's
@@ -682,6 +716,8 @@ own `.claude/worktrees/`. What you configure for git in a placement:
   `.git/info/`, `.git/objects/info/alternates` or `.git/maity`; under
   Codex's, `.git/hooks` and `.git/config` are read-only.
 - **`[git]`**: who the sessions commit as (above).
+- **`[forges]`**: which hosts are GitLab (above); `gh` and `glab` are
+  denied in Claude Code's, opencode's and agy's rules whatever the forge.
 
 Claude Code's sandbox leaves empty placeholders in a clone it ran in, to
 guard the paths it protects. In `.git` these are the files
@@ -700,7 +736,8 @@ Only the listed paths in the agents' home are hidden: `~/.ssh`,
 `~/.gnupg`, `~/.codex`, `~/.claude`, `~/.claude.json`,
 `~/.git-credentials`, `~/.netrc`, `~/.aws`, `~/.azure`,
 `~/.config/gcloud`, `~/.kube`, `~/.docker`, opencode's login and
-configuration, `~/.gemini` (for agy itself only its sign-in), and the
+configuration, `~/.gemini` (for agy itself only its sign-in), glab's
+login (`~/.config/glab-cli`), and the
 runner's own configuration and state. Any other
 secret there, such as an `.env` file of your own, stays readable. On
 macOS the list does not cover the Keychain, where Claude Code and, by

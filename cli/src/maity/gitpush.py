@@ -21,9 +21,10 @@ from maity import clonecheck, ghpr, gitfacts, proc, repourl, textsafe
 from maity.redact import without_userinfo
 
 # What the runner writes for a Claude Code placement with a repository: the repository
-# (`host/owner/name`) and the runner's PATH, where gh is looked up at each call, one per line
-# (adapters.push_record). Empty or missing: no push through maity here. A record of the
-# runner's, in its directory for the agent (`clonecheck.runner_record`), never in the clone.
+# (`host/<path>`, `plain_repository`) and the runner's PATH, where gh is looked up at each
+# call, one per line (adapters.push_record). Empty or missing: no push through maity here. A
+# record of the runner's, in its directory for the agent (`clonecheck.runner_record`), never in
+# the clone.
 PUSH = "push"
 RECORD_MAX = ghpr.RECORD_MAX
 REMOTE = "origin"  # the one remote name taken; it stands for the recorded repository
@@ -101,6 +102,12 @@ def granted(root: Path, dot_git: int | None = None) -> tuple[str, str]:
             "the runner recorded no repository to push to for this placement (a Claude Code"
             " placement with a repository gets one at its start)"
         )
+    # Two lines are GitHub's; three with the first `gitlab` are GitLab's, from the runner's own
+    # `[forges]` list (`ghpr.record_kind`). The login is gh's, so GitLab's is refused here.
+    try:
+        text = ghpr.github_only(text, "maity git push", PUSH)
+    except ghpr.Refused as exc:
+        raise Refused(str(exc)) from None
     if len(text) != 2 or not plain_repository(text[0]):
         raise Refused(f"the runner's record {PUSH} is not one it writes")
     try:
@@ -111,10 +118,10 @@ def granted(root: Path, dot_git: int | None = None) -> tuple[str, str]:
 
 def plain_repository(value: str) -> bool:
     """Whether `value` is a repository the push record holds, for its writer
-    (`adapters.push_record`) and its reader alike: `host/owner/name` (`ghpr.REPOSITORY`, no
-    port) that is also a repository entry (`repourl.problem`: a host name, no `.` or `..`
-    owner or name)."""
-    return bool(ghpr.REPOSITORY.fullmatch(value)) and repourl.problem(value) is None
+    (`adapters.push_record`) and its reader alike: the records' one rule, `repourl.recorded`
+    (`host/<path>` without a port, a path the hub stores on that host), which `maity gh`'s
+    reader applies as well."""
+    return repourl.recorded(value)
 
 
 def branch_of(words: list[str], root: Path) -> str:
@@ -161,9 +168,10 @@ def check_lease(lease: str | None) -> None:
 
 
 def url_of(repository: str) -> str:
-    """The https URL of a recorded `host/owner/name`: no user, no port, no other transport."""
-    host, owner, name = repository.split("/")
-    return f"https://{host}/{owner}/{name}.git"
+    """The https URL of a recorded `host/<path>` (`plain_repository`, every segment of the
+    path kept): no user, no port, no other transport."""
+    host, _, path = repository.partition("/")
+    return f"https://{host}/{path}.git"
 
 
 def helper(gh: str) -> list[str]:
@@ -189,7 +197,7 @@ def check_origin(root: Path, repository: str) -> None:
     lowercased, a trailing `.git` dropped, owner and name compared without ASCII case):
     `origin` then means that repository, and a clone pointed elsewhere is said so, not pushed
     past. The key read from the URL must first be the record's own ASCII grammar
-    (`ghpr.REPOSITORY`): Unicode case folding would take the Kelvin sign U+212A for `k` or
+    (`repourl.recorded`): Unicode case folding would take the Kelvin sign U+212A for `k` or
     the long s U+017F for `s`, so a non-ASCII origin is never compared, only refused (review
     of #2598)."""
     done = _git(root, ["config", "-z", "--get-all", f"remote.{REMOTE}.url"], proc.TIMEOUT)
@@ -202,7 +210,7 @@ def check_origin(root: Path, repository: str) -> None:
         if (
             key is None
             or not key.isascii()
-            or not ghpr.REPOSITORY.fullmatch(key)
+            or not repourl.recorded(key)
             or key.lower() != repository.lower()
         ):
             shown = _shown(url)

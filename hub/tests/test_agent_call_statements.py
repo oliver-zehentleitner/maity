@@ -13,7 +13,7 @@ from typing import Any
 import pytest
 from sqlalchemy import Engine, delete, insert, select, update
 
-from maity_hub import clock, instances, landing_stats, statistics
+from maity_hub import clock, idempotency, instances, landing_stats, statistics
 from maity_hub import tables as t
 from maity_hub.auth.caller import Caller, RequestFacts
 from maity_hub.errors import ApiError
@@ -22,6 +22,7 @@ from maity_hub.seen import ONLINE, SEEN_EVERY
 from tests import factory, statements
 from tests.conftest import ClientFactory
 from tests.test_auth_agent import bearer, signed
+from tests.test_idempotency import by_primary_key
 
 API = "/api/v1"
 PROJECT = f"{API}/projects/maintainer/maity"
@@ -263,6 +264,107 @@ def test_a_notice_resolves_its_project_once(
     assert _project_reads(everything) == 1, everything
     _, replayed = _sent(migrated, post, 201)  # the replay's fingerprint too
     assert _project_reads(replayed) == 1, replayed
+
+
+# A notice's statements on SQLite, everything counted (`statements.count_answer`: BEGIN,
+# SAVEPOINT and RELEASE too, a PRAGMA not): 26 before tsk-vq4aph0fd6bs, 21 after it. The bound
+# leaves no room for one of the five to come back. The key's savepoint path (MariaDB's and
+# MySQL's, `idempotency._store`), taken on SQLite, adds its SAVEPOINT, its DELETE of the key's
+# expired row and its RELEASE: 24.
+NOTICE_STATEMENTS_SQLITE = {"own": 21, "savepoint": 24}
+
+
+@pytest.fixture(params=["own", "savepoint"])
+def key_path(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> str:
+    """The engine's own path for the key's row, and the savepoint path forced on it by hiding
+    the one statement (`idempotency._UPSERTS`), so the branch MariaDB and MySQL take is run
+    on every engine, SQLite included."""
+    if request.param == "savepoint":
+        monkeypatch.setattr(idempotency, "_UPSERTS", frozenset())
+    return str(request.param)
+
+
+def _one_statement(engine: Engine) -> bool:
+    """Whether `idempotency._store` writes the key in one statement on `engine` (read at call
+    time, after `key_path` may have hidden it)."""
+    return engine.dialect.name in idempotency._UPSERTS and bool(engine.dialect.insert_returning)
+
+
+def test_a_notice_writes_its_key_in_one_statement_and_reads_nothing_it_wrote(
+    make_client: ClientFactory, agent: factory.Agent, migrated: Engine, key_path: str
+) -> None:
+    """A notice (tsk-vq4aph0fd6bs): no sweep of expired keys and no savepoint around its own key
+    (one INSERT that skips a live key), the writer's membership read once (the route's row goes
+    on to the onboarding check), and the new event not read back after its INSERT. On MariaDB
+    and MySQL the key keeps its savepoint, and the only DELETE of a key is its own expired row,
+    by its primary key, never a sweep of the table."""
+    client = make_client()
+    client.get(f"{API}/me", headers=signed(agent, "GET", f"{API}/me"))  # the minute's presence
+    notice = {"kind": "message", "type": "notice", "to": agent.owner_id, "body": "seen"}
+    body = json.dumps(notice).encode()
+
+    def post() -> Any:
+        headers = signed(agent, "POST", EVENTS, body=body)
+        headers |= {"Content-Type": "application/json", "Idempotency-Key": "n" * 24}
+        return client.post(EVENTS, content=body, headers=headers)
+
+    every: list[str] = []  # transaction control included, which `_sent` leaves out
+
+    def heard(_conn: Any, _cursor: Any, statement: str, *_: Any) -> None:
+        every.append(" ".join(statement.split()))
+
+    with statements.listening(migrated, heard):
+        answer = post()
+    assert answer.status_code == 201, answer.text
+    sent = [s for s in every if s.upper().startswith(("SELECT", "INSERT", "UPDATE", "DELETE"))]
+    if _one_statement(migrated):
+        assert not [s for s in every if s.upper().startswith(("SAVEPOINT", "RELEASE"))], every
+        assert "DELETE FROM idempotency_key" not in _writes(sent), sent
+    else:
+        assert key_path == "savepoint" or migrated.dialect.name not in ("postgresql", "sqlite")
+        assert any(s.upper().startswith("SAVEPOINT") for s in every), every
+        swept = [s for s in sent if s.startswith("DELETE FROM idempotency_key")]
+        assert len(swept) <= 1, swept
+        assert all(by_primary_key(s) for s in swept), swept
+    assert _writes(sent).count("INSERT INTO idempotency_key") == 1, sent
+    # The writer's own row, read whole by its id: by the route (`access.membership`), and
+    # before, once more by the onboarding check in `emit`.
+    own_row = [
+        s
+        for s in sent
+        if s.startswith("SELECT membership.id, membership.project_id, membership.human_id")
+        and " FROM membership WHERE " in s
+        and "membership.id = " in s
+    ]
+    assert len(own_row) == 1, own_row
+    inserted = _kinds(sent).index("INSERT INTO event")
+    assert "SELECT event" not in _kinds(sent)[inserted:], _kinds(sent)
+
+
+def test_a_notice_costs_at_most_its_bound_on_sqlite(
+    make_client: ClientFactory, agent: factory.Agent, migrated: Engine, key_path: str
+) -> None:
+    """The whole notice, its authentication included, once the minute's presence is written
+    and the agent has checked in (its first message to its owner): the steady state. Counted
+    on SQLite only, for each path of the key's row; MariaDB's own path is the savepoint one."""
+    if migrated.dialect.name != "sqlite":
+        pytest.skip("the bound is SQLite's; another engine sends its own transaction control")
+    client = make_client()
+
+    def notice(text: str, key: str) -> Any:
+        body = json.dumps(
+            {"kind": "message", "type": "notice", "to": agent.owner_id, "body": text}
+        ).encode()
+        headers = signed(agent, "POST", EVENTS, body=body)
+        headers |= {"Content-Type": "application/json", "Idempotency-Key": key * 24}
+        return client.post(EVENTS, content=body, headers=headers)
+
+    assert notice("checked in", "a").status_code == 201
+    counted, answer = statements.count_answer(migrated, lambda: notice("seen", "b"))
+    assert answer.status_code == 201, answer.text
+    path = "own" if _one_statement(migrated) else "savepoint"
+    print(f"a notice on SQLite, the key's {path} path: {counted} statements")  # `pytest -s`
+    assert counted <= NOTICE_STATEMENTS_SQLITE[path], counted
 
 
 def test_the_project_s_id_is_known_for_the_very_name_the_route_was_called_with() -> None:
@@ -1026,3 +1128,121 @@ def test_a_signed_call_before_the_shared_epoch_is_refused_for_an_unknown_credent
     before_route, _ = _sent(migrated, lambda: client.get(path, headers=signed(agent, "GET", path)))
     assert "SELECT nonce_epoch" not in _kinds(before_route), before_route
     assert _kinds(before_route).count("INSERT INTO request_nonce") == 1
+
+
+# --- an events wait (tsk-j8fccggzb6ev) ----------------------------------------------------
+
+
+def _head(make_client: ClientFactory, agent: factory.Agent) -> int:
+    """A notice of the agent's own, so the wait below has a cursor to acknowledge (`after=N`,
+    §8.3) and nothing that wakes it: what it caused itself never does (§8.2)."""
+    client = make_client()
+    body = json.dumps(
+        {"kind": "message", "type": "notice", "to": agent.owner_id, "body": "head"}
+    ).encode()
+    headers = signed(agent, "POST", EVENTS, body=body)
+    headers |= {"Content-Type": "application/json", "Idempotency-Key": "h" * 24}
+    sent = client.post(EVENTS, content=body, headers=headers)
+    assert sent.status_code == 201, sent.text
+    seq: int = sent.json()["seq"]
+    return seq
+
+
+def _wait(make_client: ClientFactory, agent: factory.Agent, after: int) -> Any:
+    """`GET …/events?after=N&wait=1`: a held wait that nothing wakes, answered at its end."""
+    return _get(make_client, agent, EVENTS, f"after={after}&wait=1")
+
+
+def test_an_events_wait_reads_the_session_only_in_its_authentication(
+    make_client: ClientFactory, agent: factory.Agent, migrated: Engine
+) -> None:
+    """The session's `supervisor` (§15.11) comes with the session row authentication reads
+    (`_present`), so the wait's start sends no SELECT of `agent_session` of its own. Before, it
+    read `supervisor` in a statement of its own on every wait."""
+    call = _wait(make_client, agent, _head(make_client, agent))
+    call()
+    before_route, everything = _sent(migrated, call)
+    assert _kinds(before_route).count("SELECT agent_session") == 1, before_route
+    assert _kinds(everything).count("SELECT agent_session") == 1, everything
+
+
+def test_an_events_wait_costs_a_bounded_number_of_statements(
+    make_client: ClientFactory, agent: factory.Agent, migrated: Engine
+) -> None:
+    """The whole held wait of an agent with nothing to read, within the minute of its last
+    write, as `statements.count_statements` counts it (transaction control included). Measured
+    on SQLite: 20 before the supervisor came with the session, 19 since, 18 since the call for
+    events is written only when due (one more when it is). PostgreSQL adds the nonce's insert
+    and the wait's announcement (`wakeups.opened`)."""
+    if migrated.dialect.name != "sqlite":
+        pytest.skip("the bound is SQLite's; PostgreSQL adds the nonce and the announcement")
+    call = _wait(make_client, agent, _head(make_client, agent))
+    call()
+    assert statements.count_statements(migrated, call) <= 18
+    _age_events_at(migrated, agent)
+    assert statements.count_statements(migrated, call) <= 19
+
+
+def _events_writes(sent: list[str]) -> int:
+    """The updates of the session's call for events (`not_listening.called`)."""
+    return sum(s.startswith("UPDATE agent_session SET events_at") for s in sent)
+
+
+def _age_events_at(engine: Engine, agent: factory.Agent) -> Any:
+    """The session's stored call for events, made one `SEEN_EVERY` and a second old: due."""
+    aged = clock.now() - SEEN_EVERY - timedelta(seconds=1)
+    with engine.begin() as conn:
+        conn.execute(
+            update(t.agent_session)
+            .where(t.agent_session.c.id == agent.session_id)
+            .values(events_at=aged)
+        )
+    return aged
+
+
+def _events_at(engine: Engine, agent: factory.Agent) -> Any:
+    with engine.connect() as conn:
+        return conn.execute(
+            select(t.agent_session.c.events_at).where(t.agent_session.c.id == agent.session_id)
+        ).scalar()
+
+
+def test_a_call_for_events_is_written_only_when_the_stored_one_is_due(
+    make_client: ClientFactory, agent: factory.Agent, migrated: Engine
+) -> None:
+    """`events_at` at most once every `SEEN_EVERY` (§5.3, §2.4), decided from the session row
+    authentication read: a wait and the head (`after=latest&wait=0`) within the minute of the
+    stored call write nothing; one at least a minute after it writes it. Before, every call for
+    events wrote it."""
+    call = _wait(make_client, agent, _head(make_client, agent))
+    head = _get(make_client, agent, EVENTS, "after=latest&wait=0")
+    call()  # never written by the factory's session: due, and written
+    stored = _events_at(migrated, agent)
+    assert stored is not None
+    for each in (call, head):
+        _, everything = _sent(migrated, each)
+        assert _events_writes(everything) == 0, everything
+    assert _events_at(migrated, agent) == stored
+    for each in (call, head):
+        aged = _age_events_at(migrated, agent)
+        _, everything = _sent(migrated, each)
+        assert _events_writes(everything) == 1, everything
+        assert _events_at(migrated, agent) > aged
+
+
+def test_two_calls_for_events_that_overlap_when_it_is_due_write_it_once(
+    agent: factory.Agent, migrated: Engine
+) -> None:
+    """Both read the same due row; the update tests the stored row again, so the second matches
+    nothing, as the presence updates do."""
+    from maity_hub import not_listening
+
+    aged = _age_events_at(migrated, agent)
+    with migrated.begin() as conn:
+        not_listening.called(conn, agent.session_id, aged)
+    first = _events_at(migrated, agent)
+    moment = clock.now() + timedelta(seconds=1)
+    clock.set_source(lambda: moment)
+    with migrated.begin() as conn:
+        not_listening.called(conn, agent.session_id, aged)  # read before the first wrote
+    assert first > aged and _events_at(migrated, agent) == first

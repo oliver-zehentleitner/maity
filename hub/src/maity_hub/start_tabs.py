@@ -60,7 +60,9 @@ def membership_made(conn: Connection, human_id: str, project_id: str) -> None:
       from one the human took out of the list, so the hub does it here.
     - `starred` (§5.1 "Stars"): the project is dropped, a membership tab from then on.
 
-    Nothing is written when no list is set and the project is no star."""
+    Nothing is written when no list is set and the project is no star. A caller that locks
+    several humans takes this row up front in their order (`org_projects.lock_people`): the
+    lock here is then one the transaction holds already."""
     row = conn.execute(
         select(t.human.c.start_tabs, t.human.c.starred)
         .where(t.human.c.id == human_id)

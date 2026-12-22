@@ -594,9 +594,9 @@ def test_the_shell_names_its_files_and_lists_those_loaded_later(
 
 
 def test_the_middleware_leaves_the_dashboards_files_to_assetfiles() -> None:
-    from maity_hub import compression, shell
+    from maity_hub import asset_dirs, compression
 
-    assert {path.split("/")[2] for path in compression.OWN_ENCODING} == shell.ASSET_DIRS
+    assert {path.split("/")[2] for path in compression.OWN_ENCODING} == asset_dirs.ASSET_DIRS
     assert not compression.compressed("GET", "/assets/js/app.js")
     assert compression.compressed("GET", "/assets/landing/landing.css")
     assert compression.compressed("GET", "/api/v1/health")

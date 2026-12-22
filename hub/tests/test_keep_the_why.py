@@ -14,7 +14,7 @@ from sqlalchemy import Engine
 
 from maity_hub import forge, ktw, outbound
 from tests import flow
-from tests.conftest import ClientFactory
+from tests.conftest import ClientFactory, patch_method_of
 
 REPO = "https://github.com/acme/widget"
 BASE = "https://acme.example/ktw"
@@ -608,7 +608,9 @@ def test_a_failed_background_read_is_logged_unless_expected(
     def fail(*_args: Any, **_kwargs: Any) -> Any:
         raise raised
 
-    monkeypatch.setattr(ktw.CACHE, "get", fail)
+    # on the class, for this one cache: `monkeypatch.setattr(ktw.CACHE, "get", fail)` would
+    # leave `get` on the instance when undone (tsk-jh7svdhfmgwr)
+    patch_method_of(monkeypatch, ktw.CACHE, "get", fail)
     jobs: list[Any] = []
     ktw._refresh_in_background(forge.Forge(None), "p-log", REPO, jobs.append)
     with caplog.at_level("WARNING", logger="maity_hub.ktw"):

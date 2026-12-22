@@ -14,7 +14,7 @@ from maity_hub import attached, cross_chats, idempotency, paging
 from maity_hub.auth.caller import Caller
 from maity_hub.deps import AnyCaller, engine_of
 from maity_hub.errors import humans_only, invalid, not_found
-from maity_hub.models import Strict, Written, markdown, title
+from maity_hub.models import Name, Strict, Written, markdown, title
 from maity_hub.paging import SEQ_MAX
 
 router = APIRouter()
@@ -22,12 +22,12 @@ PAGE_DEFAULT, PAGE_MAX = 50, 200
 
 
 class CreateIn(Strict):
-    title: str | None = title(default=None)
+    title: Name | None = title(default=None)  # one line of plain text, as a name (§1.7.1)
     participants: list[str] = Field(max_length=200)
 
 
 class PatchIn(Strict):
-    title: str | None = title()
+    title: Name | None = title()  # one line of plain text (§1.7.1)
 
 
 class AddIn(Strict):
@@ -136,7 +136,7 @@ def patch_chat(chat_id: str, body: PatchIn, request: Request, caller: AnyCaller)
 
     def action(conn: Any) -> idempotency.Outcome:
         chat = _chat(conn, chat_id)
-        if cross_chats.view(conn, chat, owner_id) is None:
+        if not cross_chats.may_read(conn, chat, owner_id):
             raise not_found()
         cross_chats.rename(conn, chat, body.title)
         shown = _visible(conn, _chat(conn, chat_id), owner_id)
@@ -151,7 +151,7 @@ def add_participant(chat_id: str, body: AddIn, request: Request, caller: AnyCall
 
     def action(conn: Any) -> idempotency.Outcome:
         chat = _chat(conn, chat_id)
-        if cross_chats.view(conn, chat, owner_id) is None:
+        if not cross_chats.may_read(conn, chat, owner_id):
             raise not_found()
         cross_chats.add(conn, chat, body.member_id)
         shown = _visible(conn, _chat(conn, chat_id), owner_id)
@@ -168,7 +168,7 @@ def remove_participant(
 
     def action(conn: Any) -> idempotency.Outcome:
         chat = _chat(conn, chat_id)
-        if cross_chats.view(conn, chat, reader) is None:
+        if not cross_chats.may_read(conn, chat, reader):
             raise not_found()
         if caller.kind == "agent" and member_id != reader:
             raise humans_only("an agent leaves only itself")
@@ -208,7 +208,7 @@ def _sees_chat(conn: Any, chat_id: str, caller: Caller) -> bool:
     if caller.kind not in ("human", "agent"):
         return False
     chat = cross_chats.find(conn, chat_id)
-    return chat is not None and cross_chats.view(conn, chat, _reader_id(caller)) is not None
+    return chat is not None and cross_chats.may_read(conn, chat, _reader_id(caller))
 
 
 def _sees_stay(conn: Any, stay_id: str, caller: Caller) -> bool:
@@ -279,7 +279,7 @@ def _load_message(conn: Any, message_id: str, request: Request) -> dict[str, Any
     caller: Caller = request.state.caller
     chat = _chat(conn, row.conversation_id)
     reader = _reader_id(caller)
-    if cross_chats.view(conn, chat, reader) is None:
+    if not cross_chats.may_read(conn, chat, reader):
         raise not_found()
     return cross_chats.message_view(row, show_reason=reader == chat.owner_id)
 
@@ -295,7 +295,7 @@ def redact_message(
 
     def action(conn: Any) -> idempotency.Outcome:
         chat = _chat(conn, chat_id)
-        if cross_chats.view(conn, chat, owner_id) is None:
+        if not cross_chats.may_read(conn, chat, owner_id):
             raise not_found()
         row = cross_chats.message_row(conn, chat_id, message_id)
         if row is None:

@@ -51,9 +51,8 @@ def _chat_rules(session: Session, chat: str, budget: float | None = None) -> lis
     reads it), as lines; none when there are none or the view cannot be read now: the rules
     stay in the resume packet, and a failed read must not cost the wake. With `budget` (what is
     left of a wait's --timeout) that is the read's timeout, and none is made under half a
-    second, as for the unread-chats note. Like that note's, the timeout bounds the body's whole
-    read (`hub.read_body`); connecting and the status line and headers each get it per socket
-    operation."""
+    second, as for the unread-chats note. Like that note's, the timeout bounds the whole call,
+    from the connection to the body's last byte (`hub._deadline`)."""
     if budget is not None and budget < 0.5:
         return []
     try:

@@ -18,10 +18,10 @@ from sqlalchemy import Connection, delete, func, insert, or_, select, update
 
 from maity_hub import avatars, clock, handle_register, handles, limits, namespace, paths
 from maity_hub import tables as t
+from maity_hub.clock import ts
 from maity_hub.errors import ApiError, invalid, not_found
 from maity_hub.ids import new_id
 from maity_hub.plain_text import display_name_ok
-from maity_hub.views import ts
 
 ROLES = ("owner", "admin", "member")
 PUBLIC_PAGE = ("off", "on")
@@ -54,15 +54,6 @@ def last_owner(handle: str) -> ApiError:
         "org_last_owner",
         "an organisation keeps at least one owner",
         {"orgs": [handle]},
-    )
-
-
-def org_limit(limit: int, count: int, source: str = "instance") -> ApiError:
-    return ApiError(
-        409,
-        "org_limit",
-        "the human owns as many organisations as allowed",
-        {"limit": limit, "count": count, "source": source},
     )
 
 
@@ -275,18 +266,6 @@ def owned_alone(conn: Connection, human_id: str) -> list[str]:
     )
 
 
-def lock_all_of(conn: Connection, human_id: str) -> None:
-    """The rows of every organisation the human belongs to, in the order of their ids: the
-    deletion of an account locks them all (§6.26, "One organisation, one lock")."""
-    ids = conn.execute(
-        select(t.org_member.c.org_id)
-        .where(t.org_member.c.human_id == human_id)
-        .order_by(t.org_member.c.org_id)
-    ).scalars()
-    for org_id in list(ids):
-        lock(conn, org_id)
-
-
 # --- creating and changing -----------------------------------------------------------------
 
 
@@ -304,24 +283,9 @@ def create(
         errors["display_name"] = "invalid"
     if errors:
         raise invalid(errors)
-    conn.execute(select(t.human.c.id).where(t.human.c.id == human_id).with_for_update())
-    # `limit` is the instance's value; an override on the human's account comes first.
-    limit, source = limits.for_account(conn, "max_orgs_per_human", human_id, limit)
-    if limit is not None:
-        owned = int(
-            conn.execute(
-                select(func.count())
-                .select_from(t.org_member)
-                .join(t.org, t.org.c.id == t.org_member.c.org_id)
-                .where(
-                    t.org_member.c.human_id == human_id,
-                    t.org_member.c.role == "owner",
-                    t.org.c.deleted_at.is_(None),
-                )
-            ).scalar_one()
-        )
-        if owned >= limit:
-            raise org_limit(limit, owned, source)
+    # The human's row first, whatever the cap, and only then the override on their account.
+    limits.lock_owner(conn, human_id)
+    limits.refuse_over(conn, limits.ORGS, human_id, limit, locked=True)
     org_id = new_id("org")
     # A handle a human gave up stays theirs (§6.24): the register does not know aliases. The
     # reservations were answered above, together with the display name; this takes the lock.

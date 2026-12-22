@@ -171,7 +171,7 @@ def test_a_chats_redaction_notice_stays_in_the_chat(
 def test_without_a_reader_the_reason_is_hidden(
     owner: flow.Human, make_client: ClientFactory, migrated: Engine
 ) -> None:
-    from maity_hub.views import event_views
+    from maity_hub.event_views import event_views
 
     agent = flow.agent(make_client, owner)
     leaked = say(agent, to="all", body="a secret").json()

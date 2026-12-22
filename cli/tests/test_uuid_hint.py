@@ -1,0 +1,322 @@
+"""The usual UUID commands in a sandboxed Claude Code session: what the runner's PreToolUse
+hook (plaincall) answers for them, and that a command the grant allows is never refused by
+it (cli/context/runner.md)."""
+
+from __future__ import annotations
+
+import io
+import json
+import sys
+import time
+from pathlib import Path
+
+import pytest
+from maity_runner import adapters, config
+from test_adapters import context
+from test_python_tools import hook_words
+
+from maity.runner import plaincall
+
+
+def bash(command: str) -> dict[str, object]:
+    return {"hook_event_name": "PreToolUse", "tool_name": "Bash",
+            "tool_input": {"command": command, "description": "x"}}  # fmt: skip
+
+
+def hook_args(settings: dict[str, object]) -> list[str]:
+    """The arguments the runner gives the hook: its words after the module."""
+    words = hook_words(settings)
+    return words[words.index("maity.runner.plaincall") + 1 :]
+
+
+def run_hook(
+    args: list[str],
+    command: str,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> tuple[int, str]:
+    """The hook's exit code and what it printed on stderr, for one Bash call."""
+    data = json.dumps(bash(command)).encode()
+    monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO(data)))
+    code = plaincall.main(args)
+    return code, capsys.readouterr().err
+
+
+# The two forms the hook answers: `uuidgen`, and `cat`, `head` or `tail` of the kernel's uuid
+# file, the Keep the Why skill's own sources.
+UUID_COMMANDS = [
+    "uuidgen",
+    "uuidgen -r",
+    "/usr/bin/uuidgen",
+    "uuidgen | tr A-F a-f",
+    "LC_ALL=C uuidgen",
+    "git status; uuidgen",
+    "cat /proc/sys/kernel/random/uuid",
+    "/bin/cat /proc/sys/kernel/random/uuid",
+    "head -n 1 /proc/sys/kernel/random/uuid",
+    "tail -1 /proc/sys/kernel/random/uuid",
+]
+
+# Other UUID sources the hook does not look for: left to the rules, which refuse them without a
+# hint. A hint that misses one costs a retry; one that matches an allowed command refuses it.
+NOT_COVERED = [
+    "python3 -c 'import uuid; print(uuid.uuid4())'",
+    'python3 -c "import uuid; print(uuid.uuid4())"',
+    "python -c 'import uuid;print(uuid.uuid4())'",
+    "python3.12 -c 'from uuid import uuid4; print(uuid4())'",
+    "od -x /dev/urandom | head -1",
+    "od -An -N16 -tx1 /dev/urandom",
+    "head -c 16 /dev/urandom | od -An -tx1",
+    "head -c 16 /dev/urandom",
+    "head -c16 /dev/urandom",
+    "python3 -I -c 'import uuid; print(uuid.uuid4())'",
+    "node -e 'console.log(crypto.randomUUID())'",
+    "node -e \"console.log(require('crypto').randomUUID())\"",
+    "node -p 'crypto.randomUUID()'",
+    'node --eval \'console.log(require("node:crypto").randomBytes(16).toString("hex"))\'',
+]
+
+# Lines that mention such a command or path without running it, and the same programs run for
+# something else.
+NOT_UUID_COMMANDS = [
+    "git grep -n uuidgen -- cli",
+    "git log --grep uuid",
+    "grep -rn /proc/sys/kernel/random/uuid cli/context",
+    "echo /proc/sys/kernel/random/uuid",
+    "git commit -m 'uuidgen is refused here'",
+    "cat README.md",
+    "python3 -m pytest -k uuid",
+    "python3 tools/uuid_check.py",
+    "od -x README.md",
+    "node -e 'console.log(1)'",
+    "node scripts/crypto.js",
+    "make test",
+    # A redirection's target, a heredoc's body and a comment are no command: a line with a
+    # redirection, a heredoc or a `#` gets no hint at all.
+    "echo x > uuidgen",
+    "cat > notes.txt <<'EOF'\nuuidgen\nEOF",
+    "cat <<'EOF'\nuuidgen\nEOF",
+    "echo ok # ; uuidgen",
+    "uuidgen 2>/dev/null",
+    # Python, node and /dev/urandom are not looked for at all.
+    "python3 -c 'print(1)' uuid_list.txt",
+    "python3 tools/run.py -c uuid",
+    "node -e 'console.log(1)' crypto.txt",
+    "node app.js -e randomUUID",
+    # The reader and its input in the same simple command.
+    "od -x README.md; echo /dev/urandom",
+    "cat README.md && echo /proc/sys/kernel/random/uuid",
+    "echo cat; echo /proc/sys/kernel/random/uuid",
+    "head -n 1 /dev/urandom",
+    # python_tools calls with uuid in a script's own options.
+    "python3 tools/check.py -c uuid",
+    "python3 tools/check.py --flag -c config_uuid.toml",
+    "python3 tools/check.py -c foo --uuid",
+    "node tools/x.js -e randomUUID",
+    "node tools/x.js --flag -p crypto",
+    # Redirections, heredocs and comments around a word `uuidgen`.
+    'git diff > "$MAITY_SCRATCH/uuidgen"',
+    "git status > uuidgen",
+    "git log 2> /tmp/uuidgen",
+    "git commit -F - <<'EOF'\nuuidgen is refused\nEOF",
+    "git status # ; uuidgen",
+    # No hint for a redirection, also when it reads the uuid file: left to the rules.
+    "cat < /proc/sys/kernel/random/uuid",
+    *NOT_COVERED,
+]
+
+
+@pytest.mark.parametrize("command", UUID_COMMANDS + NOT_UUID_COMMANDS)
+def test_without_hook_arguments_a_uuid_command_is_left_to_the_permission_rules(
+    command: str,
+) -> None:
+    """The hook as an ssh host's `maity` runs it, with no arguments: it decides nothing here."""
+    assert plaincall.refusal(bash(command)) is None
+
+
+@pytest.mark.parametrize("command", UUID_COMMANDS)
+def test_a_uuid_command_is_refused_with_one_line_naming_maity_uuid(
+    tmp_path: Path,
+    command: str,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """The runner's own hook: the `dontAsk` rules refuse such a call without naming another
+    way, so the hook refuses it first, with the way that works here."""
+    args = hook_args(adapters.claude_settings(context(tmp_path, sandbox=True)))
+    assert run_hook(args, command, monkeypatch, capsys) == (2, plaincall.UUID_HINT + "\n")
+
+
+def test_the_hint_is_one_line_that_names_maity_uuid_and_its_count() -> None:
+    assert "\n" not in plaincall.UUID_HINT
+    assert "`maity uuid`" in plaincall.UUID_HINT and "`-n N`" in plaincall.UUID_HINT
+
+
+@pytest.mark.parametrize(
+    "command",
+    ["maity uuid; uuidgen", "uuidgen > maity.txt; maity uuid", "TZ=UTC maity uuid | uuidgen"],
+)
+def test_a_line_refused_for_its_maity_call_keeps_that_reason(command: str) -> None:
+    reason = plaincall.refusal(bash(command), hint=True)
+    assert reason is not None and reason != plaincall.UUID_HINT
+
+
+def test_a_line_the_split_does_not_read_is_no_uuid_command() -> None:
+    """Such a line keeps the reason it had (the hook does not read it to the end)."""
+    assert not plaincall.uuid_command("uuidgen 'x")
+    assert plaincall.refusal(bash("uuidgen 'x"), hint=True) == plaincall.RUNNER_REFUSED
+
+
+LONG_LINES = [
+    "cat;" * 20000,
+    "od;" * 20000,
+    "uuidgen x;" * 20000,
+    "cat /proc/sys/kernel/random/uuid;" * 5000,  # 170 000 characters
+    "x | " * 20000 + "uuidgen",
+    "a=1 " * 20000 + "uuidgen",
+    "cat " + "f " * 20000 + "/proc/sys/kernel/random/uuid",
+    "tail " + "-n1 " * 20000,
+]
+
+
+@pytest.mark.parametrize("line", LONG_LINES, ids=lambda line: line[:16])
+def test_the_hint_reads_a_long_line_in_linear_time(line: str) -> None:
+    """Every command's words are read once: a long line of commands, options or assignments
+    takes well under a second (a whole-line scan per command was quadratic)."""
+    start = time.monotonic()
+    plaincall.uuid_command(line)
+    assert time.monotonic() - start < 1.0
+
+
+def test_the_runner_passes_each_program_the_grant_allows_once() -> None:
+    grant = config.RepositoryGrant(allow=("make test", "make lint", "/usr/bin/Node *", "env X"))
+    assert config.allowed_programs(grant) == ("make", "node")  # env: no rule (plain_command)
+
+
+@pytest.mark.parametrize(
+    "allow",
+    [
+        ("uuidgen",),
+        ("uuidgen -r",),
+        ("/usr/bin/uuidgen",),
+        ("UUIDGEN.EXE",),
+        ("uuidgen.sh",),  # unsure whether it is the program: no hint
+        ("cat *",),
+        ("/bin/cat README.md",),
+        ("head -n 1 *",),
+        ("tail *",),
+        ("make test", "Tail.cmd *"),
+    ],
+)
+def test_no_hint_when_the_grant_may_allow_one_of_its_programs(
+    tmp_path: Path,
+    allow: tuple[str, ...],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """The runner leaves `--uuid-hint` off, so the hook answers as before the hint."""
+    grant = config.RepositoryGrant(allow=allow)
+    assert not adapters.uuid_hint(grant)
+    args = hook_args(adapters.claude_settings(context(tmp_path, sandbox=True, grant=grant)))
+    assert args == []
+    for command in UUID_COMMANDS:
+        assert run_hook(args, command, monkeypatch, capsys) == (0, "")
+
+
+@pytest.mark.parametrize(
+    "allow",
+    [
+        (),
+        ("make test",),
+        ("python3 *", "node *", "od *", "catalog *", "uuidgenx", "headless *", "tailwind *"),
+    ],
+)
+def test_the_hint_when_the_grant_allows_none_of_its_programs(
+    tmp_path: Path, allow: tuple[str, ...]
+) -> None:
+    grant = config.RepositoryGrant(allow=allow)
+    assert adapters.uuid_hint(grant)
+    args = hook_args(adapters.claude_settings(context(tmp_path, sandbox=True, grant=grant)))
+    assert args == ["--uuid-hint"]
+
+
+def test_a_long_grant_adds_nothing_to_the_hooks_command_line_but_the_flag(
+    tmp_path: Path,
+) -> None:
+    """The hook's command line does not grow with the grant: a grant of many long programs
+    gives the same one flag as an empty one."""
+    allow = tuple(f"{'p' * 200}{k} --x" for k in range(2000))
+    grant = config.RepositoryGrant(allow=allow)
+    big = adapters.claude_settings(context(tmp_path / "big", sandbox=True, grant=grant))
+    empty = adapters.claude_settings(
+        context(tmp_path / "empty", sandbox=True, grant=config.RepositoryGrant())
+    )
+    assert hook_args(big) == hook_args(empty) == ["--uuid-hint"]
+
+
+def test_the_hooks_options_read_as_before_with_and_without_the_flag() -> None:
+    tools = ["--clone", "/c", "--python-tools", "tools", "--writable", "/w"]
+    expected = plaincall.PythonTools(clone=Path("/c"), dirs=("tools",), writable=(Path("/w"),))
+    assert plaincall._options(tools) == (expected, False)
+    assert plaincall._options(["--uuid-hint", *tools]) == (expected, True)
+    assert plaincall._options([*tools, "--uuid-hint"]) == (expected, True)
+    assert plaincall._options([]) == (None, False)
+    assert plaincall._options(["--uuid-hint"]) == (None, True)
+
+
+def test_without_the_flag_the_hook_answers_as_before_the_hint(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    for command in UUID_COMMANDS + NOT_UUID_COMMANDS:
+        assert run_hook([], command, monkeypatch, capsys) == (0, "")
+    assert run_hook([], "maity a | x", monkeypatch, capsys) == (2, plaincall.REFUSED + "\n")
+
+
+@pytest.mark.parametrize(
+    "args", [["--uuid-hint", "--clone"], ["--uuid-hint", "--other", "x"], ["--granted", "x"]]
+)
+def test_other_arguments_the_hook_cannot_read_still_refuse_every_call(
+    args: list[str], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The python_tools arguments keep their rule (test_python_tools.py); the runner passes no
+    other argument (`--granted` is none any more)."""
+    with pytest.raises(ValueError):
+        plaincall._options(args)
+    assert run_hook(args, "ls", monkeypatch, capsys) == (2, plaincall.FAILED + "\n")
+
+
+@pytest.mark.parametrize("command", NOT_UUID_COMMANDS)
+def test_a_line_that_runs_no_uuid_command_is_left_to_the_permission_rules(
+    tmp_path: Path,
+    command: str,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    args = hook_args(adapters.claude_settings(context(tmp_path, sandbox=True)))
+    assert run_hook(args, command, monkeypatch, capsys) == (0, "")
+
+
+GRANTED = [
+    ("uuidgen", "uuidgen"),
+    ("uuidgen *", "uuidgen -r"),
+    ("cat *", "cat /proc/sys/kernel/random/uuid"),
+    ("python3 *", "python3 -c 'import uuid; print(uuid.uuid4())'"),
+    ("od *", "od -An -N16 -tx1 /dev/urandom"),
+    ("node *", "node -e 'console.log(crypto.randomUUID())'"),
+    ("/usr/bin/node *", "node -p 'crypto.randomUUID()'"),
+]
+
+
+@pytest.mark.parametrize(("rule", "command"), GRANTED)
+def test_a_uuid_command_the_grant_allows_is_not_refused_by_the_hook(
+    tmp_path: Path,
+    rule: str,
+    command: str,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A grant's allow rule lets the command run today: the hook leaves it to that rule."""
+    ctx = context(tmp_path, sandbox=True, grant=config.RepositoryGrant(allow=(rule,)))
+    settings = adapters.claude_settings(ctx)
+    assert f"Bash({rule})" in settings["permissions"]["allow"]
+    assert run_hook(hook_args(settings), command, monkeypatch, capsys) == (0, "")

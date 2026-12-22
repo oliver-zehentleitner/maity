@@ -26,7 +26,8 @@
     "tag_authority": "human",
     "steward_writes": "cards_only",
     "lease_seconds": 7200,
-    "badge": "members"
+    "badge": "members",
+    "max_placements": 8
   },
   "absence": {
     "until": "2026-10-22T08:00:00Z",

@@ -76,7 +76,7 @@ out.
 **Status:** active
 **Evidence:** confirmed
 **Source:** implementation session, 2026-10-28; review of #561 (the coordinator's ruling that old payloads must not show the person)
-**Revisit when:** a removal it reuses starts its own transaction, or a new reader shows stored event JSON without `views.event_views`
+**Revisit when:** a removal it reuses starts its own transaction, or a new reader shows stored event JSON without `event_views.event_views`
 **See:** account.md#the-deletion-reuses-the-removals-on-one-connection-and-marks-the-account-first — 8983161c-2c93-416b-aa98-8b8fd9a65102 — as of 2026-10-28
 
 The deletion itself is unchanged from the superseded entry: one
@@ -84,7 +84,7 @@ The deletion itself is unchanged from the superseded entry: one
 actor. (The account row is no longer marked first but written last, for the
 lock order of 2cecbd85-ba32-43db-905f-11efddb97f3d; with read-time shaping
 nothing depends on it.) What changed is the old payloads:
-`views.shape_deleted` rewrites, at read time, every person object of a
+`deleted_accounts.shape_deleted` rewrites, at read time, every person object of a
 deleted account in stored JSON — a member view (`id` with `kind: human`),
 or an object with a human's `member_id` and a name or handle (`asked_by`,
 `on_behalf_of`, mentions, history and chat participants) — into the
@@ -380,3 +380,27 @@ same admin); the privacy statement's sentence is the owner's to add.
 **Rejected alternatives:**
 - A budget of its own for the deletion mail: it is security mail about the account, and a per-human limit already bounds it.
 - Counting refused requests too: a wrong handle or a missing address mails nothing, so it spends nothing.
+
+## The deletion removes the GitLab project tokens the account set, and the event names nobody
+
+**Id:** 591b39fb-afad-4522-a90e-516b3aa32f81
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the contract author's answer on card tsk-wxesej2ns1x1, 2026-12-11 (relayed by the coordinator); docs/api.md §2.9, §17.4.1; `account_deletion.HUB`
+
+Deleting an account removes every GitLab project token it set (§17.4.1), under each
+project's lock, which the deletion takes in its first sorted pass. Each removal emits
+`forge_token_changed` with `action: removed` and `by: null`, and the event has no actor.
+
+**Reason:** the token is a credential the account gave, and no read may use it any more
+anyway, since a token counts only for the human named in `confirmed_by`. The events the
+deletion writes name no actor (`HUB`, the hub's own change), and §2.9 shows a deleted person
+only where a stored field already names them. A new `by` pointing at the deleted account
+would add a reference the deletion exists to remove.
+
+**Rejected alternatives:**
+- `by` the deleted account's id: shown as "Deleted account" at read time, but a new
+  pointer at the account written by its own deletion.
+- Keeping the token unused: a credential of a deleted account would stay sealed in the
+  database with nothing to clear it.

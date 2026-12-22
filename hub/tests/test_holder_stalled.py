@@ -329,5 +329,6 @@ def test_only_the_member_it_reports_to_is_woken_never_the_holder(kind: str) -> N
     )
     assert not events.wakes(event, _reader("agt-admin", "admin"), "agt-admin", instance="x")
     assert not events.wakes(event, _reader(None), "hum-owner")
-    # A dormant boss is woken by its own instance token only, as for `member_not_listening`.
+    # A dormant boss is woken by its own instance token only, as for
+    # `member_not_listening_escalated`.
     assert not events.wakes(event, _reader("agt-boss"), "agt-boss", instance="b055", dormant=True)

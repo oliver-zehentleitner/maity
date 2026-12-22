@@ -1,5 +1,26 @@
 # Plain text
 
+## A group chat's and a cross-project chat's title is one line of plain text, as a name
+
+**Id:** 8a328938-f790-4a86-a60a-f220d27536f6
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** the review of #2710 (PR B of card tsk-4t267a0r0272, item 4), 2026-12-14; hub/src/maity_hub/routes/conversations.py (GroupIn, GroupPatch); hub/src/maity_hub/routes/cross_chats.py (CreateIn, PatchIn); hub/tests/test_plain_text.py (test_no_group_or_cross_chat_title_takes_a_bidi_control)
+**Revisit when:** a chat title is set by another route, or a title stored before this rule needs to be read by an agent as text
+
+The title of a group chat and of a cross-project chat is a Name: when a chat is made or renamed, a title with a
+character plain_name refuses (a control, a bidi control, a zero-width character) is control_character, as a display name
+is. null still clears a title. The rule holds for what is written; a title stored before it is kept as it is, and the
+dashboard draws it without bidi controls (web/context/chat.md, the entry on names and bidi controls).
+
+**Reason:** a title stands beside other text in the chat list and the chat's heading, as a member's name does, so it follows
+the same rule.
+
+**Rejected alternatives:**
+- Checking the title in the route body instead of the model: the model's Name is the one check every name field uses.
+- Cleaning a stored title on read: the hub keeps what was stored, and the dashboard cleans what it draws.
+
 ## Names and short texts follow one rule, by Unicode category, kept in `plain_text.plain`; values stored before it are folded where they are written into text, not migrated
 
 **Id:** 893c6bee-9785-4e29-ae44-c8e6c71947df
