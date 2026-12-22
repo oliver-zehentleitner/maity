@@ -8077,6 +8077,7 @@ window.MAITY_FIXTURES = {
       "contract_arbiter": "hum-maintainer",
       "done_authority": "holder",
       "lease_seconds": 7200,
+      "max_placements": 8,
       "preset": "solo",
       "steward_writes": "cards_only",
       "tag_authority": "human"

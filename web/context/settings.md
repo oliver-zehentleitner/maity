@@ -549,4 +549,5 @@ of that address.
 
 **Rejected alternatives:**
 - Falling back to `ctx.project.policy.max_placements` or a literal `8` on `placement_quota`: rejected because the refusal's own details carry the active limit (which may be a ceiling), whereas policy or a hardcoded default can be stale or wrong.
-- Cleaning up the fake hub's default `8` in `web/js/api.js` in the same change: left out on purpose because the fake hub mirrors the hub's own default and fixture clean-up would widen scope.
+- Cleaning up the fake hub's default `8` in `web/js/api.js` in the same change: left out on purpose because the fake hub mirrors the hub's own default and fixture clean-up would widen scope (left to tsk-808exssdj9wt). Narrowed on review of #2784: without the dashboard default the sample shop and fixture-made projects showed an empty field and "0 of undefined", so `web/fixtures/sample/project.json` and the fake hub's `PRESETS` now carry `max_placements: 8`, as the real hub's project view always does; a default back in `project-settings.js` was rejected for the reasons above.
+- Trusting any integer `details.ceiling` on `above_ceiling`: a negative one falls back to the status line, as `validLimit` in `placements.js` does.

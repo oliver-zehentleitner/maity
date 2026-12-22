@@ -1119,7 +1119,7 @@ window.Maity = window.Maity || {};
           { saved: M.t("settings.max_placements.saved"), notSaved: M.t("settings.max_placements.not_saved") },
           (err) => {
             const d = err.details || {};
-            if ((d.fields || {})["policy.max_placements"] !== "above_ceiling" || !Number.isInteger(d.ceiling)) return false;
+            if ((d.fields || {})["policy.max_placements"] !== "above_ceiling" || !Number.isInteger(d.ceiling) || d.ceiling < 0) return false;
             error.textContent = M.t("settings.max_placements.above_ceiling", { ceiling: d.ceiling });
             max.focus();
             return true;

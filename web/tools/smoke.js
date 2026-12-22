@@ -7725,6 +7725,14 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   expect(text(byId("max-placements-error")) === ""
     && text(byId("project-panel").querySelectorAll(".send-status").slice(-1)[0]).includes("the value is above its ceiling"),
     "placements limit: above_ceiling without details.ceiling falls back to status line " + JSON.stringify([text(byId("max-placements-error")), text(byId("project-panel").querySelectorAll(".send-status").slice(-1)[0])]));
+  win.Maity.api.patch = (p, b) => (p === "/projects/maintainer/maity"
+    ? Promise.reject(new win.Maity.api.ApiError("the value is above its ceiling", 400, p, "invalid", { fields: { "policy.max_placements": "above_ceiling" }, ceiling: -1 }))
+    : maPatch(p, b));
+  byId("max-placements").value = "22"; byId("max-placements-reason").value = "more runners";
+  main.querySelector("form.max-placements-form").dispatch("submit"); for (let k = 0; k < 6; k++) await tick();
+  expect(text(byId("max-placements-error")) === ""
+    && text(byId("project-panel").querySelectorAll(".send-status").slice(-1)[0]).includes("the value is above its ceiling"),
+    "placements limit: above_ceiling with a negative details.ceiling falls back to status line " + JSON.stringify([text(byId("max-placements-error")), text(byId("project-panel").querySelectorAll(".send-status").slice(-1)[0])]));
   win.Maity.api.patch = maPatch;
   await maPatch("/projects/maintainer/maity", { policy: { max_placements: 8 }, reason: "back for the tests" });
   // An admin agent has no such field: the policy is a human's (§2.3).
@@ -7734,6 +7742,13 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   expect(!byId("max-placements") && !byId("member-agents-max"), "placements limit: not offered to an agent, as members' own agents");
   win.Maity.api.get = mxGet;
   win.Maity.api.patch = maPatch;
+  // The sample shop and a project made in fixture mode carry the limit, so the field shows a number (review of #2784).
+  await go("#/maintainer/sample/inbox"); await projectSettings("members"); for (let k = 0; k < 4; k++) await tick();
+  expect(byId("max-placements") && byId("max-placements").value === "8" && /^Placements on runners: \d+ of 8$/.test(text(byId("max-placements-count"))),
+    "placements limit: the sample shop's settings show a number " + text(byId("max-placements-count") || main));
+  const mpMade = await win.Maity.api.post("/projects", { slug: "quota-fresh", name: "Quota Fresh", preset: "solo" }).catch((x) => x);
+  expect(mpMade && mpMade.policy && mpMade.policy.max_placements === 8,
+    "placements limit: a project made in fixture mode carries max_placements " + JSON.stringify(mpMade && (mpMade.policy || mpMade.message)));
   await go("#/maintainer/maity/inbox");
 
   // The project's roles (§2.3, tsk-c2c24vxs5qj0): the built-in ones explained, the project's own
