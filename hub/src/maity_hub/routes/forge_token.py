@@ -9,10 +9,10 @@ from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 from pydantic import Field
 
-from maity_hub import events, forge, forge_project_tokens, orgs, project_names
+from maity_hub import events, forge, forge_project_tokens, orgs, project_names, releases
 from maity_hub.access import Membership, membership
 from maity_hub.auth import second_factor
-from maity_hub.deps import HumanCaller, engine_of, settings_of
+from maity_hub.deps import HumanCaller, engine_of, reader_of, settings_of
 from maity_hub.errors import (
     ApiError,
     invalid,
@@ -104,6 +104,8 @@ def put_token(slug: str, body: TokenIn, request: Request, caller: HumanCaller) -
         raise ApiError(503, "forge_unavailable", "GitLab did not answer") from None
     with events.transaction(engine) as conn:
         shown = forge_project_tokens.save(conn, key, checked, body.token, read, actor)
+        # The token is the GitLab project's probe source: readiness may turn either way.
+        releases.recheck(conn, checked.project_id, reader_of(request))
     return JSONResponse(shown)
 
 
@@ -115,11 +117,8 @@ def delete_token(slug: str, request: Request, caller: HumanCaller) -> JSONRespon
     with events.transaction(engine_of(request)) as conn:
         mine = membership(conn, caller, slug)
         found_owner = mine.project.owner_org_id
-        if found_owner is not None:  # the organisation's row before the project's (§6.26)
-            orgs.lock(conn, found_owner)
-        locked = events.lock_project(conn, mine.project.id)
-        if locked.owner_org_id != found_owner:
-            raise orgs.project_moved()
+        # The organisation's row before the project's (§6.26).
+        locked = orgs.lock_for(conn, mine, relock=events.lock_project).project
         # Who the caller is now, read under the locks: a removal or a lowering committed since
         # the first read (§6.2) is what decides, never the membership read before them.
         again = membership(conn, caller, slug)
@@ -134,4 +133,5 @@ def delete_token(slug: str, request: Request, caller: HumanCaller) -> JSONRespon
         if not owner:
             mine.require("project:admin")
         forge_project_tokens.remove(conn, mine.project.id, caller.actor(mine.id), mine.principal_id)
+        releases.recheck(conn, mine.project.id, reader_of(request))  # the source went with it
         return JSONResponse(forge_project_tokens.view(conn, mine.project.id, settings.secret_key))

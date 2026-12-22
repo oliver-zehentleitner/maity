@@ -2621,25 +2621,39 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       "manage: an admin's Manage row of an agent, its parts in order, the role picker focused " + JSON.stringify([mbAdminFocus, mbAdminC]));
     expect(mbAdminA === "member-edit,briefing,owner-preferences,member-picture,member-team,member-credentials,member-bridges,member-pause,member-isolate,member-remove",
       "manage: an admin's Manage row of an agent with the preferences switch, after the briefing; no rest without an instance " + JSON.stringify(mbAdminA));
-    // The same agent's card on a project's Agents, for the owner: boss, rulebook, credentials, rest, bridges, pause and
-    // removal; no edit form, briefing, picture (the card's own) or isolation.
+    // The same agent's card on a project's Agents, for the owner: boss, rulebook, credentials, bridges, pause, rest and
+    // removal, the bridges, pause and rest in the Members row's order (tsk-3y3p7k819gs9); no edit form, briefing,
+    // picture (the card's own) or isolation.
     await go("#/maintainer/maity/inbox"); await go("#/maintainer/maity/agents/agt-c"); for (let k = 0; k < 8; k++) await tick();
     const mbAgentsAdmin = mbOf(mbHere("agt-c"), true);
-    expect(mbAgentsAdmin === "owner-reports,member-team,member-credentials,member-dormant-part,member-bridges,member-pause,member-remove",
+    expect(mbAgentsAdmin === "owner-reports,member-team,member-credentials,member-bridges,member-pause,member-dormant-part,member-remove",
       "manage: an admin's Agents card of their agent, its parts in order " + JSON.stringify(mbAgentsAdmin));
-    // A member without members:admin: on Members the boss first and focused, the role, the rulebook, the rest and
-    // the bridges; on Agents the same with the credentials after the rulebook; neither pause nor removal.
+    // Agent A's card, where the hub sends the preferences switch: the switch after the boss, as on Members
+    // (tsk-3y3p7k819gs9), no longer before it; no rest without an instance.
+    await go("#/maintainer/maity/inbox"); await go("#/maintainer/maity/agents/agt-a"); for (let k = 0; k < 8; k++) await tick();
+    const mbAgentsAdminA = mbOf(mbHere("agt-a"), true);
+    expect(mbAgentsAdminA === "owner-reports,owner-preferences,member-team,member-credentials,member-bridges,member-pause,member-remove",
+      "manage: an admin's Agents card of their agent with the preferences switch, after the boss " + JSON.stringify(mbAgentsAdminA));
+    // A member without members:admin: on Members the boss first and focused, the role, the rulebook, the credentials
+    // (its owner's, as on its card; tsk-3y3p7k819gs9), the bridges and the rest; on Agents the same; neither pause
+    // nor removal.
     const mbGet = win.Maity.api.get;
     win.Maity.api.get = (p) => (p === "/me" ? mbGet(p).then((m) => { m.projects.find((x) => x.slug === "maity").trust = "member"; return m; }) : mbGet(p));
     await go("#/maintainer/maity/inbox"); await go("#/maintainer/maity/team"); for (let k = 0; k < 6; k++) await tick();
     await agOpen("agt-c");
     const mbMemberFocus = document.activeElement === byId("owner-reports-agt-c");
     const mbMember = mbOf(mbRow("agt-c"));
-    expect(mbMemberFocus && mbMember === "owner-reports,owner-role,member-team,member-dormant-part,member-bridges",
+    expect(mbMemberFocus && mbMember === "owner-reports,owner-role,member-team,member-credentials,member-bridges,member-dormant-part",
       "manage: a member's Manage row of their agent, its parts in order, the boss focused " + JSON.stringify([mbMemberFocus, mbMember]));
+    // The credentials there are its owner's list, read and drawn as on the card, with Revoke; nobody else's row opens
+    // without members:admin (a human's neither), so no one but the owner reaches them there.
+    const mbMemberCreds = mbRow("agt-c") && mbRow("agt-c").querySelector(".member-credentials .credentials");
+    expect(mbMemberCreds && btn(mbMemberCreds, "Revoke") && !main.querySelector(".member-credentials .error")
+      && !main.querySelectorAll("button").some((b) => (b.getAttribute("aria-label") || "") === "Manage Maintainer"),
+      "manage: a member's Manage row of their agent lists its credentials with Revoke; no Manage on another's row");
     await go("#/maintainer/maity/inbox"); await go("#/maintainer/maity/agents/agt-c"); for (let k = 0; k < 8; k++) await tick();
     const mbAgentsMember = mbOf(mbHere("agt-c"), true);
-    expect(mbAgentsMember === "owner-reports,owner-role,member-team,member-credentials,member-dormant-part,member-bridges",
+    expect(mbAgentsMember === "owner-reports,owner-role,member-team,member-credentials,member-bridges,member-dormant-part",
       "manage: a member's Agents card of their agent, its parts in order " + JSON.stringify(mbAgentsMember));
     win.Maity.api.get = mbGet;
     mbProto.focus = mbFocus; document.activeElement = undefined;

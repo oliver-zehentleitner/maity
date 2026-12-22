@@ -342,11 +342,7 @@ def _new_release(conn: Connection, mine: Membership, body: ReleaseIn | None) -> 
         raise ApiError(
             409, "version_exists", f"a release {body.version} exists", {"release": taken.id}
         )
-    open_release = conn.execute(
-        select(t.card.c.id).where(
-            t.card.c.project_id == mine.project.id, t.card.c.release_in_flight.is_(True)
-        )
-    ).first()
+    open_release = releases.open_release(conn, mine.project.id)
     if open_release is not None:
         raise ApiError(
             409,
@@ -1336,7 +1332,8 @@ def create_card(
         _touch_parents(conn, mine, caller, {body.parent})
     _ping(conn, mine, caller, card, found, "body", before=[])
     released = release_from_outside(conn, card_id, caller.actor(mine.id))
-    releases.recheck(conn, mine.project.id, fg)  # a release may be ready from the start
+    # A release may be ready from the start; a new card's `ships_with` may join a group.
+    releases.recheck(conn, mine.project.id, fg, written=card_id, edges=bool(body.ships_with))
     if released or access.reads_from_outside(mine):
         visible = task_views(conn, [_card(conn, card_id)], fg, mine)
         if not visible:
@@ -1696,7 +1693,9 @@ def patch_task(
         # A label, a status or an assignment that hides the card from an agent with trust
         # `outside` that holds it or is assigned it ends both (§2.3 "Outside").
         release_from_outside(conn, card.id, caller.actor(mine.id))
-        releases.recheck(conn, mine.project.id, fg)
+        releases.recheck(
+            conn, mine.project.id, fg, written=card.id, edges=edge_patch.ships_with is not None
+        )
         return _edited_outcome(conn, card.id, fg, mine)
 
     return idempotency.run(engine_of(request), request, caller, action)
@@ -1860,7 +1859,7 @@ def cancel_by_moderation(conn: Connection, card_id: str, actor: Actor, fg: Forge
     takeovers.reconcile(conn, card.id, actor, decided=False)
     if card.kind == "release":
         releases.close(conn, card.id, fg)
-    releases.recheck(conn, project.id, fg)
+    releases.recheck(conn, project.id, fg, written=card.id)
 
 
 def _ping(
@@ -2947,7 +2946,7 @@ def report(
             )
         if card.status != status_before:
             release_from_outside(conn, card.id, caller.actor(mine.id))
-        releases.recheck(conn, mine.project.id, fg)
+        releases.recheck(conn, mine.project.id, fg, written=card.id)
         return _edited_outcome(conn, card.id, fg, mine)
 
     response = idempotency.run(engine_of(request), request, caller, action)
