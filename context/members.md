@@ -2244,3 +2244,104 @@ being routed to; it now matches §6.2.
 - Testing the import through a mocked `create_card`. Rejected: the
   point is that the import reaches the routing of `create_card`, which
   only the whole route shows.
+
+## An agent changes hands only by its owner's offer and the receiver's go, and starts clean under the new owner (contracted, not built yet)
+
+**Id:** 81e54d1b-f450-4cee-8a07-18e4809e00fc
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the maintainer's decisions of 2026-12-22 on request req-f9tazrwf6sn4 (option B) and request req-thm1hnb5cb8z ("all as recommended" on the twelve questions of the plan); the plan on card tsk-d8ezd8sqe66m, note nte-n1smmfksjzd0, which put the questions with their recommendations and alternatives; card tsk-mzeertnfjd2j (slices: contract, consent flow, move, dashboard); `docs/api.md` §6.3 "Handing an agent to another owner"
+**Revisit when:** the move is built (the "not built yet" markers of §5.3, §6.1, §6.4, §6.23, §7, §9.5, §15.7 and §6.3 then come off, and the entries named below that rely on an owner who never changes are re-checked), or an instance admin, a receiver's request or an organisation is to start a handover
+**See:** chat.md#the-owner-change-leave-is-not-kept-in-the-hub-before-the-feature — 016440b7-342b-497a-b5ef-4f474a2a79d2 — as of 2026-12-22
+**See:** members.md#deleting-an-agent-profile-owner-only-refused-while-in-use-unless-cascaded-a-tombstone-instead-of-a-hard-delete — 5fc7eb2e-cc21-46ab-be5c-f5d0963297b1 — as of 2026-12-22
+**See:** https://github.com/oliver-zehentleitner/maity — d0df6316-8659-4612-81a5-a0e56b0e7562 — as of 2026-12-22
+**See:** https://github.com/oliver-zehentleitner/maity — 486fede1-f2ff-45b5-a276-31448bcdd60a — as of 2026-12-22
+**See:** https://github.com/oliver-zehentleitner/maity — 2f6d6292-c1df-4853-9405-e29be0140e15 — as of 2026-12-22
+
+An agent profile's owner can change, by one path: the current owner,
+as a human with the step-up, offers the profile to another human
+(`POST /agents/{id}/transfer`), the receiver gets a personal consent
+request with no project (proposal kind `agent_transfer`) and must say
+`go`, and the offer expires after 14 days. At the `go`, in one
+transaction, the agent starts clean under its new owner: every
+credential revoked and every placement closed (`owner_changed`), its
+claims released, the personal requests filed to the old owner for it
+withdrawn, cross-owner consents, edges and bridges ended, the owner and
+the handle's scope written, and in each project the existing pass for
+agents of owners who are no member decides whether it stays at work,
+with a notice to that project's owners. The reaction code the hub once
+had for an owner change (`restricted.owner_changed`,
+`cross_chats.owner_changed`) comes back with the move. Nothing of it is
+built: the contract text carries "contracted, not built yet" with the
+card, and the consent routes are registered only together with the
+move, so no `go` is accepted that moves nothing.
+
+The twelve answers, each the plan's recommendation:
+
+1. The deleted reaction code is restored inside the slice that builds
+   the move, from the then-current tables, not before. Rejected:
+   restoring it now, which would bring back code no route reaches, the
+   state the earlier decision (016440b7) removed.
+2. Only the current owner starts a handover, and the receiver must say
+   `go`. Rejected: the receiving owner asking for an agent (it asks for
+   something that is not theirs and makes the flow a spam channel); an
+   immediate move with the receiver only told (it hands someone
+   memberships, a soul and a name without their word).
+3. After the move the agent is isolated where the existing rule says
+   (`agent_owners.reconcile`: under `members` where the new owner is no
+   member, under `anyone` beyond `outside_roles`), and each project's
+   owners get a notice. Rejected: isolating it everywhere the new owner
+   is not `owner` or `admin`, so that every project's admins confirm the
+   new owner first.
+4. No instance-admin route. Rejected: an admin who can move an agent to
+   themselves reads every project it is in; deleting an account already
+   covers the owner who is gone, by deleting the agents.
+5. Every credential revoked and every placement closed on the move.
+   Rejected: keeping the credentials for the new owner to revoke (the
+   old owner's machines hold the material and could go on acting as the
+   agent); keeping the placements stopped for the old owner to remove
+   (a running seat for an agent that is no longer theirs, on a runner
+   that would then be foreign to it).
+6. The request table's `scope_known` CHECK is widened for a project-less
+   request with a human asker and no organisation. Rejected: a small
+   `agent_transfer` table beside the request, as `org_invitation` is.
+7. The agent's claims are released. Rejected: keeping them for a
+   `replaces` join by the new owner; the cards would sit under a holder
+   no member of the project chose, and nobody can work them once the
+   credentials are revoked.
+8. The old owner keeps no read of the agent's direct conversations
+   beyond what their own membership reads. Rejected: keeping a read for
+   the old owner.
+9. The old handle and the aliases stay reserved in the old owner's
+   scope and resolve to nothing. Rejected: freeing them, or moving them
+   to the new scope; the old owner could then make a new agent under the
+   old long form and receive its mentions.
+10. The soul and its versions move with the profile, and the giver is
+    prompted to export first. Rejected: emptying the soul on the move.
+11. The offer expires after 14 days, the term of an organisation's
+    invitation. Rejected: no expiry (not argued further in the plan).
+12. `owner_preferences` is set to `false` and the `discuss_first`
+    override cleared on each membership. Rejected: keeping them; both
+    carry the old owner's own text or choice, and the new owner opts in.
+
+**Reason:** the maintainer adopted the plan's recommendations as a
+whole. Their reasons, as the plan gave them: a receiver becomes
+accountable for an agent that works in projects they may not know, so
+nothing moves into their hands without their word, as §6.25 already
+says of a namespace; the old owner's machines hold the agent's
+credentials and run its placements, so a move that kept either would let
+the old owner go on acting as the agent; and the projects keep their own
+say through the rule that already decides whether an owner's agent may
+stay. Option B on req-f9tazrwf6sn4 is the option that builds the owner
+change with the reaction code; what the other option on that request
+said is not recorded here (unknown).
+
+**Consequences:** the contract now says the owner can change, while the
+hub has no route for it; three entries rely on an owner who never
+changes and say so in their own words (the hub's `owner/handle`
+safeguard, d0df6316, whose revisit trigger names this move; the
+placement's owner read before the profile's lock, 2f6d6292; the
+personal request's `to_human` snapshot, 486fede1, which the move keeps:
+an open request is withdrawn, never moved). They are re-checked when the
+move is built, not now.

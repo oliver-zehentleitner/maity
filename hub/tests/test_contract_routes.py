@@ -17,6 +17,7 @@ METHODS = ("GET", "POST", "PUT", "PATCH", "DELETE")
 # and path, its reason on the same line: a pull request adding or removing an entry touches only
 # its own line, so parallel ones conflict here only when they change neighbouring lines.
 NOT_ROUTED = {
+    ("DELETE", "/agents/{}/transfer"),  # no route yet: tsk-mzeertnfjd2j, agent handover
     ("DELETE", "/me/identities/{}"),  # no route yet: tsk-0w4vqp95bmfr, sign-in providers
     ("DELETE", "/projects/{}/{}/duties/{}"),  # no route yet: tsk-qk2ywz5ak1yv, agent calendar
     ("DELETE", "/projects/{}/{}/members/{}/instances/{}"),  # no route yet: tsk-jrwpngsn584f, detach
@@ -44,6 +45,7 @@ NOT_ROUTED = {
     ("PATCH", "/projects/{}/{}/milestones/{}"),  # no route yet: tsk-k6a4bnnc4wct, milestones
     ("PATCH", "/projects/{}/{}/outsiders/{}"),  # no route yet: the outsider's own quota (§3.1)
     ("POST", "/agents/{}/instances/{}/revoke"),  # no route yet: tsk-jrwpngsn584f, revoke everywhere
+    ("POST", "/agents/{}/transfer"),  # no route yet: tsk-mzeertnfjd2j, agent handover
     ("POST", "/auth/oauth/signup"),  # no route yet: tsk-0w4vqp95bmfr, sign-in providers
     ("POST", "/me/address-confirmation"),  # no route yet: tsk-0w4vqp95bmfr, unconfirmed accounts
     ("POST", "/me/address-confirmation/confirm"),  # no route yet: tsk-0w4vqp95bmfr

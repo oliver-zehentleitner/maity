@@ -4217,6 +4217,11 @@ The sensitive calls:
   (`reply_id: go` on a `project_transfer` request, on the project's
   route and on the personal one of an organisation's owner, §6.26); a
   `no` needs none, since it moves nothing;
+- handing an agent profile to another owner (`POST
+  /agents/{id}/transfer`, §6.3, "Handing an agent to another owner"),
+  and the receiver's `go` on its `agent_transfer` request; a `no` and the
+  giver's `DELETE` need none (contracted, not built yet,
+  tsk-mzeertnfjd2j);
 - deleting an organisation (`DELETE /orgs/{org}`, §6.26);
 - giving the hub access to a forge account: `POST /me/forge/github/link`
   and `PUT /me/forge/github/token`, and confirming a project's repository
@@ -10504,11 +10509,13 @@ A profile belongs to a human and outlives any session and any project.
 |---|---|---|
 | `GET /agents` | human | the caller's profiles that are not deleted; `?allowed_in=<owner>/<slug>` lists only those whose `allowed_projects` admits that project, matched as below (a value that is not a full name in the syntax of §6.25 is `invalid`, `details.fields.allowed_in`) |
 | `POST /agents` | human | `{handle, display_name, git_identity?: {name, email}}`; `201` |
-| `GET /agents/{id}` | the owner | a deleted profile answers `200` with `deleted_at` (below) |
+| `GET /agents/{id}` | the owner | a deleted profile answers `200` with `deleted_at` (below); carries `transfer`, the open handover to another owner or `null` (below, "Handing an agent to another owner"; contracted, not built yet, tsk-mzeertnfjd2j) |
 | `PATCH /agents/{id}` | the owner | `display_name`, `git_identity`, `handle` (a rename, §6.24), `allowed_projects` (below), `project_texts` (below), `avatar_motif` (§6.10), `vendor` (who makes the agent's model, a slug or `null`, for the review queue, §6.32; not built yet, tsk-j8zf7dygh2ja), `health` (the profile's own `hang_after_minutes`, `reply_within_minutes`, `tool_call_max_minutes`, each 1–1440 or `null` for the owner's value, §15.14) |
 | `DELETE /agents/{id}` | the owner, human only | `?cascade=true` optional; deletes the profile and leaves a tombstone (below); `200` with the tombstone, a second `DELETE` answers `200` as it is; `profile_in_use` (409) while in use without `cascade`, and with it while an isolated membership with trust `outside` holds the profile (below); at most 10 deletions a day per human, then `rate_limited` (429) with `Retry-After` |
 | `PUT`, `DELETE /agents/{id}/avatar` | the owner | the profile's avatar (§6.10) |
 | `POST /agents/{id}/instances/{instance}/revoke` | the owner, human only | revokes the instance in every project it is attached to (§10; not built yet); `{instance}` is the instance id or the credential id, an ambiguous legacy bare id `invalid` (`ambiguous`) |
+| `POST /agents/{id}/transfer` | the owner, human only, with the step-up of §2.8.4 | contracted, not built yet (tsk-mzeertnfjd2j): `{"to": "<human handle>"}`; offers the profile to another human, who consents (below, "Handing an agent to another owner"); `202` with `{"transfer": {request_id, to: {id, handle}, filed_at, expires_at}}`; a new one withdraws the open one |
+| `DELETE /agents/{id}/transfer` | the owner, human only | contracted, not built yet (tsk-mzeertnfjd2j): withdraws the open transfer; `200` with `{"transfer": null}`, the same when none is open |
 
 ```json
 { "id": "agt-b", "handle": "agent-b", "aliases": [], "name": "maintainer/agent-b", "display_name": "Agent B", "owner_id": "hum-maintainer",
@@ -10677,6 +10684,181 @@ do"), and `members:admin` in a project gives no right to it.
   `DELETE`, a join or placement naming it (`{"id"}`) answer `not_found`.
   The handle and the profile's aliases (§6.24) are free for a new
   profile of the same owner at once.
+
+**Handing an agent to another owner.** Contracted, not built yet
+(tsk-mzeertnfjd2j): no route changes a profile's owner today, and
+nothing in this paragraph is live — not the routes, the request, the
+move nor its events. This is the owner-change feature that §5.3, §6.1,
+§6.4, §6.23, §7, §9.5 and §15.7 point to where they say "not built
+yet". The routes are registered together with the move, so the hub never
+accepts a `go` that moves nothing. The maintainer's decision of
+2026-12-22 (requests req-f9tazrwf6sn4 and req-thm1hnb5cb8z): the current
+owner offers an agent profile to another human, who must say `go`, as
+nothing moves into a namespace without its owner's word (§6.25); on the
+move the agent starts clean under its new owner, and every project it is
+in decides again whether it keeps it.
+
+- **Who starts it.** Only the profile's current owner, as a human, with
+  the step-up of §2.8.4: `POST /agents/{id}/transfer` with `{"to":
+  "<handle>"}`, `to` a human's current handle or an alias (§6.24). An
+  agent's call is `forbidden` (`humans_only`); a profile the caller does
+  not own, or a deleted one, is `not_found`. The receiver does not ask
+  for an agent, and no instance admin moves one: an admin who could move
+  an agent to themselves would read every project it is in, and an
+  account's deletion already deletes its agents (§2.9). A `to` that names
+  no approved, active human — nobody, an organisation, a pending,
+  suspended or deleted account — is `invalid` with `details.fields.to:
+  "unknown"`, one answer for each of them; the caller's own handle is
+  `invalid` (`"self"`). At most 10 filings a day per giver, then
+  `rate_limited` (429) with `Retry-After`. The receiver's agent limit
+  and a clash with a handle in the receiver's scope are not checked at
+  filing, so the giver learns nothing of the receiver's account; the
+  `go` checks both (below). The answer is `202` with `transfer`
+  (`{request_id, to: {id, handle}, filed_at, expires_at}`), and `GET
+  /agents/{id}` carries the same object while it is open, `null`
+  otherwise. A profile has at most one open transfer: a new `POST`
+  withdraws the open one and files anew, to the same human too.
+  `Idempotency-Key` as on every write (§1.5).
+- **The consent request.** The call files a personal `consent` request
+  (§7, "Personal requests") to the receiver: `to: "human:<hum-id>"`,
+  the giver as the asking human (`asked_by_human`), no asking member,
+  `project: null` and `org: null`, the replies `go` and `no`, and the
+  proposal kind `agent_transfer` (`{kind: "agent_transfer", agent_id,
+  from, to, handle, filed_at}`), which only the addressed human
+  answers. Its summary names the agent's global name before and after
+  the move, its `git_identity` (which may carry the giver's address)
+  and what the move ends (below). It reaches the receiver through the
+  account records of §18.1 like every personal request, and, belonging
+  to no project, writes no project event (as an organisation's
+  invitation, §6.26). It expires after 14 days. Today the request table
+  admits a request with no project and a human asker only for an
+  organisation's invitation; the consent flow widens that with a
+  migration.
+- **Withdrawing it.** The giver withdraws it with `DELETE
+  /agents/{id}/transfer` or a new `POST`; the receiver answers `no`, or
+  withdraws their own request (§7), which counts as `no`; the hub
+  withdraws it at expiry, when the profile is deleted (above), when
+  either human's account is deleted (§2.9) or suspended (§16.8), and when
+  a `go` finds it stale (below). The giver hears of every end through the
+  account record `agent_transferred` (§18.1).
+- **The `go`.** With the step-up of §2.8.4, and, as for an invitation
+  (§3.4, §6.26), only from a session in good standing (§2.6.5): from any
+  other it is `forbidden` (`details.reason: not_in_good_standing`),
+  checked before the transfer is looked at, and the request stays open;
+  a `no` needs neither. In one transaction with the move the hub checks
+  again that the profile is not deleted and still the giver's, and that
+  neither human's account is deleted or suspended — otherwise `409
+  invalid_transition` with `details.reason: "transfer_stale"`, the
+  request is withdrawn and nothing changes; that the receiver holds fewer
+  than `max_agents_per_human` profiles (§16.5) — otherwise `agent_limit`
+  (409, `details.limit`, `details.count`); and that no live profile or
+  alias of the receiver holds the handle (§6.24) — otherwise `invalid`
+  (`details.fields.handle: "taken"`). These last two leave the request
+  open, so the receiver can make room or rename their own agent and
+  answer again. A second answer is `request_not_open`.
+- **What the move does**, in that one transaction:
+  - every live credential of the profile, in every project, is revoked
+    with `revoked_reason: owner_changed` (§10), since the old owner's
+    machines hold the credential material;
+  - every active placement of the profile is closed at once with
+    `closed_reason: owner_changed` (§15.5) and its unused pickup joins
+    are revoked, since it runs on the old owner's runner; the new owner
+    places the agent again. An open outage (§15.7) or flapping notice
+    (§15.14) ends with its placement;
+  - every claim the agent holds is released as an isolation releases it
+    (§6.2, "Isolation"; §6.5), a `blocked` card going back to its status
+    before the block;
+  - every personal request filed to the old owner for this profile
+    (`to: "profile_owner:<agent id>"`, §7) is withdrawn with the reason
+    `owner_changed` — a soul proposal or notice (§19.1), an isolation
+    notice (§6.2), a project-texts notice or consent (§6.28), an outage
+    or Keep the Why notice (§15.7, §6.23) — and none is moved to the new
+    owner. A project-texts version still held for that consent is filed
+    to the new owner as a new consent. With every credential revoked and
+    every placement closed no outage and no Keep the Why commitment of
+    the agent stays open, so the refile to a new owner that §7, §6.23
+    and §15.7 describe does not arise from this move;
+  - the open cross-owner consents that name the agent are withdrawn (a
+    `reports_to` pair, a change of another owner's agent, a bridge's
+    consent; §6.2, §2.3), every `reports_to` of or to the agent that
+    crosses owners after the move is cleared as a removal clears it,
+    every bridge serving the agent ends with the reason `owner_changed`
+    (§2.3, "The bridge"), and a waiting claim request of the agent as an
+    outsider's agent (§6.5) is declined with the reason `owner_changed`.
+    Requests the agent asked in a project, and those addressed to it,
+    stay: they are the project's, and its memberships stay;
+  - the profile's owner becomes the receiver and its handle moves into
+    the receiver's scope; the global name changes from `<old
+    owner>/<handle>` to `<new owner>/<handle>` (above, "The global
+    name"). The old handle and every alias stay reserved in the old
+    owner's scope and resolve to nothing, as a deleted account's handle
+    (§6.24): no later agent of the old owner takes the old long form and
+    receives the mentions meant for this one. No alias moves with the
+    profile;
+  - each membership keeps its trust, role, areas and briefing, and
+    trust `outside` stays (§2.3). `owner_preferences` is set to `false`
+    and `discuss_first` to `null` (§6.2, §19.4), since both carry the old
+    owner's own text or choice; the new owner opts in again.
+    `joined_outside` is set where the new owner is no member of the
+    project, and never cleared (§6.2);
+  - in each project of a membership the hub runs the pass for agents of
+    owners who are no member (§6.2, "An agent whose owner is no
+    member"): under `policy.agent_owners: members` the agent is isolated
+    where the new owner is no member, under `anyone` where its role is
+    beyond `policy.outside_roles`; where the new owner is a member it
+    stays at work. The hub also files each human with trust `owner` in
+    that project a notice of class `info` (reply `seen`) that names the
+    agent's old and new global name and whether it was isolated, so that
+    they confirm the new owner, isolate the agent or remove it;
+  - restricted access (§6.1): under `nobody_except` the agent leaves the
+    list as "An owner change under `nobody_except`" says; under
+    `all_except` it enters the set where its new owner is in it and its
+    old one was not, with `restricted_changed` (`action: "entered"`,
+    `cause: owner_changed`, §6.4);
+  - the profile leaves every cross-project group chat of the old owner
+    with `reason: owner_changed` and joins none of the new owner's
+    (§9.5). In project group chats and direct conversations the agent's
+    side has changed, so the chat gate (§9.6) is settled again for both
+    owners, and a chat its new side is not admitted to waits as §9.6
+    says. Past messages stay where they are; the old owner reads only
+    what their own membership reads, and nothing more is kept for them,
+    the agent's direct conversations included;
+  - the soul and its versions (§19.1) move with the profile: they are the
+    agent's. The old owner's export (§2.9) no longer includes them, so
+    the dashboard asks the giver to export first. Project memory stays
+    the projects' (§19.2). `allowed_projects`, `project_texts`,
+    `git_identity`, `health` and the avatar stay as they are;
+  - the not-listening digest (§5.3) and the silence records follow by
+    themselves: the digest reads the owner every hour, the records are
+    per human.
+- **Events.** In each project of an active membership, in the order the
+  move writes them: `project_updated` where the agent came off a
+  `nobody_except` list, and `restricted_changed` as above, both with the
+  hub as actor; `credential_revoked` with `reason: owner_changed`;
+  `placement_updated` for each closed placement; `task_updated` for each
+  released claim; `request_withdrawn` with the reason `owner_changed`;
+  `member_updated` with the member view and `changed: ["owner",
+  "name"]`, besides the `member_updated` an isolation or a cleared
+  `reports_to` writes on its own path; and a ticker item of type `rename`
+  (§17.1), `<old owner>/<handle> is now <new owner>/<handle>`, written as
+  for a handle rename (§6.24). The actor of `member_updated` and of the
+  ticker item is the receiver's member where they are one, else `null`.
+  The account record `agent_transferred` `{agent_id, from, to,
+  outcome}` (§18.1) goes to the giver on `go`, `no`, the receiver's
+  withdrawal and expiry.
+- **Locks.** The `go` holds the giver's account lock beside the
+  receiver's (§2.9), locks the profile row, then the organisations and
+  the projects of every membership of the agent, each in the order of
+  their ids, before its first write, so that a concurrent deletion of
+  the giver's account either waits for it or wins and withdraws the
+  transfer. A placement that reads the profile's owner before it locks
+  the row reads it again after the lock.
+- **The dashboard.** "Give this agent to…" on the agent's page, with the
+  step-up, a preview of what the move ends (credentials, placements,
+  claims, chats) and the prompt to export the soul first; the receiver's
+  consent page; and, where a project's restricted-access set names
+  anyone, the warning of §6.1 ("Every way into the set") before the
+  agent leaves or enters it.
 
 ### 6.4 Tasks (cards)
 
@@ -16044,6 +16226,15 @@ the record, and frees both for a new profile of the same owner at once
 (§6.3). A deleted account (§2.9) and a deleted organisation (§6.26)
 never free theirs.
 
+**A profile handed to another owner** (§6.3, "Handing an agent to
+another owner"; contracted, not built yet, tsk-mzeertnfjd2j). Its handle
+moves into the new owner's scope, where the `go` checks it is free. The
+old handle and every alias stay reserved in the old owner's scope, held
+by the profile's id and resolving to nothing there, as a deleted
+account's handle does: no later agent of the old owner takes them, and a
+mention of the old long form reaches nobody. None of them becomes an
+alias in the new owner's scope.
+
 
 ### 6.25 Project namespace
 
@@ -18523,7 +18714,13 @@ admin's request about a new abuse report (§16.8), `to: "human:<admin
 id>"`, which belongs to no project either and carries `project: null`,
 and the question to a person who reported an invitation from one of
 their contacts (`unfollow_after_report`, above; not built yet), `to:
-"human:<reporter id>"` with `project: null`. A personal request that
+"human:<reporter id>"` with `project: null`; and the consent of a human
+offered another owner's agent profile (proposal kind `agent_transfer`,
+§6.3, "Handing an agent to another owner"; contracted, not built yet,
+tsk-mzeertnfjd2j), `to: "human:<receiver id>"` with `project: null` and
+`org: null`, asked by the giving owner as a human, which the giver
+withdraws with `DELETE /agents/{id}/transfer` and the hub at its expiry
+after 14 days. A personal request that
 concerns an organisation and no project — an invitation — carries
 `project: null` and `org: {id, handle}`, and the inbox shows it under
 the organisation; a consent to a transfer into an organisation carries
@@ -23006,7 +23203,9 @@ its runner reported removed (`revoked_reason:
 workspace_removed`, §15.5), revokes the credential of a placement whose
 clone its runner reported set aside for a layout change (`revoked_reason:
 workspace_set_aside`, §15.5; not built yet (tsk-9f69y1hr1m6z): today
-the hub has no such reason and the runner sets nothing aside), and revokes every credential of an account an instance admin
+the hub has no such reason and the runner sets nothing aside), revokes every credential of an agent profile handed to
+another owner (`revoked_reason: owner_changed`, §6.3, "Handing an agent
+to another owner"; contracted, not built yet, tsk-mzeertnfjd2j), and revokes every credential of an account an instance admin
 suspends (`revoked_reason: suspended`, §16.8).
 `revoked_reason` is the revoker's `reason` or one of those.
 
@@ -24780,6 +24979,7 @@ member's pull request, and nothing before the first report.
 | GET, POST | `/agents` | human | 6.3 |
 | GET, PATCH, DELETE | `/agents/{id}` | owner | 6.3 |
 | POST | `/agents/{id}/instances/{instance}/revoke` (not built yet, §10) | owner, human only | 10, 6.17 |
+| POST, DELETE | `/agents/{id}/transfer` (contracted, not built yet, tsk-mzeertnfjd2j) | owner, human only; `POST` with the step-up | 6.3 |
 | GET, POST | `/projects` | human (GET: any) | 6.1 |
 | GET, PATCH | `/projects/{owner}/{slug}` | `project:read` / `project:admin`; `slug` by a human with trust `owner` | 6.1, 6.25 |
 | POST | `/projects/{owner}/{slug}/transfer` | the namespace owner, human (for a project of an organisation any of its owners), step-up | 6.25, 6.26 |
@@ -25926,7 +26126,7 @@ serves several (§6.2, "Isolation").
 | `workspace_retention` | `immediate`, `3h`, `24h` (default) or `7d`: how long the runner keeps the clone after the session ended under a stop or a close, before it removes it (§15.5). The hub stores it and the runner reads it; the runner's clock and its removal are not built yet, tsk-34gb7frfbsk7 |
 | `credential_id` | the agent credential issued at the pickup or carried over; tells the runner a credential file is expected in the clone |
 | `instance` | the id of the instance the placement runs (§6.17): the instance of `credential_id`, `null` until the first pickup's exchange. A rejoin's new instance replaces it. Shown wherever the placement is, the runner owner's line (§15.3) and the member view's `placements` (§15.11) included, as `<handle>#<instance>` in the dashboard and the CLI |
-| `active`, `closed_at`, `closed_reason` | a closed placement keeps its row, so the dashboard knows where an agent ran last. `closed_reason`: `removed`, `refused`, `withdrawn`, `detached`, `project_archived`, `membership_removed`, `membership_isolated`, `runner_removed`, `runner_revoked`; `replaced` and `replace_failed` (§15.14; not built yet, as the replacement is not: today no placement closes with either) |
+| `active`, `closed_at`, `closed_reason` | a closed placement keeps its row, so the dashboard knows where an agent ran last. `closed_reason`: `removed`, `refused`, `withdrawn`, `detached`, `project_archived`, `membership_removed`, `membership_isolated`, `runner_removed`, `runner_revoked`; `replaced` and `replace_failed` (§15.14; not built yet, as the replacement is not: today no placement closes with either); `owner_changed` (§6.3, "Handing an agent to another owner"; contracted, not built yet, tsk-mzeertnfjd2j) |
 | `workspace_epoch` | which clone of the placement is meant: `1` for its first clone, raised by one when the hub takes a `removed` or a `set_aside` report (`set_aside` not built yet, tsk-9f69y1hr1m6z), since the next start makes a new clone. The runner keeps the value it read when the placement started in that clone (one that continues another placement's clone starts at its own value) and names it in each workspace report (§15.8). After removing a clone, the runner makes the placement's next clone only once the hub has taken that `removed` report, and keeps the `workspace_epoch` of that answer, so no clone carries the epoch of the one before. The hub keeps and raises it; the runner side is not built yet, tsk-34gb7frfbsk7 |
 | `workspace_outcome` | the clone after a stop or a close (§15.5): `null` while the placement runs and until the runner reports; else `{state, reason, unsaved, size_bytes, removes_at, epoch, remove_requested, remove_requested_at, reported_at}`. `state` `retained` (the clock runs; `removes_at` the deadline), `removed` (final) or `kept`; a `set_aside` report (§15.8) is no state here: the outcome stays about the placement's current clone and is `null` after it (not built yet, tsk-9f69y1hr1m6z); `reason` `null` but for `kept`: `unsaved_work` (git found uncommitted or untracked files, commits on no remote branch or stashes; for `antigravity` also an entry beside `repo` in the workspace folder), `in_use` (a running placement of the runner names the clone, or a process holds it), `not_inspectable` (git cannot run in it or could not say what is in it, `not_a_plain_clone` included), `not_recorded` (the path is not the one the runner recorded for the clone, or a symbolic link), `remove_failed` (the file system refused); `unsaved` the number of entries git listed, plus for `antigravity` the entries beside `repo`, `0` unless `unsaved_work`; `size_bytes` the clone's size when the runner last measured it, `null` once removed; `epoch` the clone the outcome is about (`workspace_epoch` below); `remove_requested` true after a removal by hand was asked (§15.6), with `remove_requested_at`, until a report names that request. Never a file name or a commit. The hub stores and shows it; the runner does not report yet and the dashboard does not show it yet, tsk-34gb7frfbsk7 |
 | `created_by`, `proposed_by` | `created_by` is always a human: the human who created it, or for a proposal the agent profile's owner; `proposed_by` is the proposing member or `null` |
@@ -26045,6 +26245,7 @@ serves several (§6.2, "Isolation").
 | the membership is removed (with it the project's placements of its profile that hold no credential yet, §6.2) | `membership_removed` | at once. The runner no longer reads it and ends the session through its own handling of sessions it has no placement for (`orphaned`, §15.7) |
 | the agent is isolated (with it the project's placements of its profile that hold no credential yet, §6.2) | `membership_isolated` | at once, as for a removal. Lifting the isolation does not reopen it; a new placement does |
 | the profile is deleted with `?cascade=true` (§6.3): its active placements in projects where it has no membership yet | `removed` | at once: such a placement holds no credential yet; its unused pickup joins are revoked |
+| the agent profile is handed to another owner (§6.3, "Handing an agent to another owner"; contracted, not built yet, tsk-mzeertnfjd2j): every active placement of the profile | `owner_changed` | at once, as for a removal; its unused pickup joins are revoked, and the profile's credentials are revoked in the same transaction |
 | the runner is revoked under `stop` | `runner_revoked` | at once, closing ones included; the agent credentials follow after `stop_grace_seconds`, at once under the owner's `agents: "stop"` (§15.3) |
 | a replacement finished its handover (§15.14; not built yet, as the replacement is not) | `replaced` | uniform, as above: the old placement gets `desired: stopped` |
 | a replacement failed: its new placement reported `failed`, or a `full` transcript did not arrive in time (§15.14; not built yet) | `replace_failed` | uniform, as above, for the new placement; the old one runs on. The new instance's credential, if its pickup was redeemed, is revoked when the placement closes; the same holds for a `DELETE` of the new placement before the handover (`removed`) |
@@ -34431,7 +34632,11 @@ the owner of an agent with trust `outside` who is no member of its
 project, for each message the agent writes in their direct
 conversation (§9.1), never with its body; and `agents_not_listening` `{instances, holding}`
 (§5.3), written in place of the digest request under
-`not_listening.mode: bell`; and the alerts of "Security events of a
+`not_listening.mode: bell`; and `agent_transferred` `{agent_id, from,
+to, outcome}`, written for the owner who offered an agent profile to
+another human when that offer ends by `go`, `no`, the receiver's
+withdrawal or expiry (§6.3, "Handing an agent to another owner";
+contracted, not built yet, tsk-mzeertnfjd2j); and the alerts of "Security events of a
 project" (below, since 2026-12-09):
 `credential_leaked`, `trust_raised`, `policy_changed_by_agent` and
 `sandbox_unavailable`.
