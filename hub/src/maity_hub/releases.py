@@ -213,12 +213,18 @@ def probe_configured(conn: Connection, project_id: str, fg: forge.Forge) -> bool
     return via is not None
 
 
-def _live(conn: Connection, card: Any, fg: forge.Forge) -> dict[str, Any]:
-    """Pull requests, groups and readiness as the release stands now."""
+def _live(
+    conn: Connection, card: Any, fg: forge.Forge, configured: bool | None = None
+) -> dict[str, Any]:
+    """Pull requests, groups and readiness as the release stands now. `configured` is
+    `probe_configured` when the caller sampled it already (`recheck`): readiness must rest on
+    the very value the caller keeps, since a source choice can change it between two reads."""
     shipped = dependencies(conn, card.id)
     prs = pull_requests(conn, card, shipped)
     grouped = groups(conn, shipped)
-    ready = readiness(card, shipped, prs, grouped, probe_configured(conn, card.project_id, fg))
+    if configured is None:
+        configured = probe_configured(conn, card.project_id, fg)
+    ready = readiness(card, shipped, prs, grouped, configured)
     return {"pull_requests": prs, "groups": grouped, "readiness": ready}
 
 
@@ -226,7 +232,11 @@ _UNREAD = object()  # release_view's `tag` when the caller did not read it ahead
 
 
 def release_view(
-    conn: Connection, card: Any, fg: forge.Forge, tag: Any = _UNREAD
+    conn: Connection,
+    card: Any,
+    fg: forge.Forge,
+    tag: Any = _UNREAD,
+    configured: bool | None = None,
 ) -> dict[str, Any]:
     """The release object; a closed release serves what was frozen at its close (§6.7).
 
@@ -235,7 +245,7 @@ def release_view(
     """
     data = card.release_data or {}
     version = data.get("version") or card.release_version
-    computed = data.get("frozen") or _live(conn, card, fg)
+    computed = data.get("frozen") or _live(conn, card, fg, configured)
     if tag is _UNREAD:
         tag = _observation(conn, card.project_id, "tag", f"v{version}")
     return {
@@ -291,6 +301,32 @@ def close(conn: Connection, card_id: str, fg: forge.Forge) -> None:
     conn.execute(update(t.card).where(t.card.c.id == card.id).values(release_data=data))
 
 
+# `release_data` key: `probe_configured` as the release's last recheck saw it (`recheck`).
+PROBE_SEEN = "probe_seen"
+
+
+def _reads(conn: Connection, release_id: str, card_id: str) -> bool:
+    """Whether the release's readiness reads the card: the release itself or one it ships."""
+    if card_id == release_id:
+        return True
+    e = t.card_edge.c
+    shipped = conn.execute(
+        select(e.to_card).where(
+            e.from_card == release_id, e.to_card == card_id, e.kind == "depends_on"
+        )
+    ).first()
+    return shipped is not None
+
+
+def open_release(conn: Connection, project_id: str) -> Any:
+    """The project's open release card (`release_in_flight`, at most one), or None."""
+    return conn.execute(
+        select(t.card).where(
+            t.card.c.project_id == project_id, t.card.c.release_in_flight.is_(True)
+        )
+    ).first()
+
+
 def _announce(conn: Connection, card: Any, version: str) -> None:
     emit(
         conn,
@@ -302,26 +338,54 @@ def _announce(conn: Connection, card: Any, version: str) -> None:
     )
 
 
-def recheck(conn: Connection, project_id: str, fg: forge.Forge) -> None:
+def recheck(
+    conn: Connection,
+    project_id: str,
+    fg: forge.Forge,
+    *,
+    written: str | None = None,
+    edges: bool = False,
+) -> None:
     """Announce `release_ready` when the open release turned ready (§6.7).
 
     Called after anything readiness reads changed. The announcement is kept on
     the card, so it fires once per turn to ready, and again only after a turn back.
+
+    `written` is the card a card write changed (create, `PATCH`, report, moderation's
+    cancel), with `edges` when that write was given `ships_with`. Such a write rechecks
+    only when it can change what `_live` reads: it wrote the release card (its data and
+    `depends_on`), a card the release ships (its status and report), or `ships_with`
+    edges, whose groups reach past the release. Every other caller passes no card and
+    always rechecks: the probe's observations, a checklist tick, a repository change, a
+    GitLab project token set or removed.
+
+    The project's probe source can also change where no caller rechecks: a source choice
+    on a forge read, a transfer, a deletion of the account that set a GitLab token, a
+    token GitLab rejects. So the release keeps `probe_configured` as its last recheck saw
+    it (`probe_seen`), and a card write that reads nothing else of the release still
+    rechecks when that has changed since.
     """
-    card = conn.execute(
-        select(t.card).where(
-            t.card.c.project_id == project_id, t.card.c.release_in_flight.is_(True)
-        )
-    ).first()
+    card = open_release(conn, project_id)
     if card is None:
         return
-    view = release_view(conn, card, fg)
     data = dict(card.release_data or {})
+    configured = probe_configured(conn, project_id, fg)
+    if (
+        written is not None
+        and not edges
+        and data.get(PROBE_SEEN) is configured
+        and not _reads(conn, card.id, written)
+    ):
+        return
+    view = release_view(conn, card, fg, configured=configured)  # one sample for both
     announced = bool(data.get("ready_announced"))
     ready = bool(view["readiness"]["ready"])
-    if ready == announced:
+    if ready == announced and data.get(PROBE_SEEN) is configured:
         return
     data["ready_announced"] = ready
+    data[PROBE_SEEN] = configured
     conn.execute(update(t.card).where(t.card.c.id == card.id).values(release_data=data))
+    if ready == announced:
+        return
     if ready:
         _announce(conn, card, view["version"])

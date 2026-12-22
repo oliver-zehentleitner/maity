@@ -497,11 +497,7 @@ def _announce_for_release(
     observation: Observation,
 ) -> None:
     """`probe_observed` on the open release when the changed ref is one of its own."""
-    card = conn.execute(
-        select(t.card).where(
-            t.card.c.project_id == project_id, t.card.c.release_in_flight.is_(True)
-        )
-    ).first()
+    card = releases.open_release(conn, project_id)
     if card is None:
         return
     if kind == "tag":
@@ -819,11 +815,7 @@ def observe_release(
     if not fg.probes(project.repository_url):
         return False
     with engine.connect() as conn:
-        card = conn.execute(
-            select(t.card).where(
-                t.card.c.project_id == project_id, t.card.c.release_in_flight.is_(True)
-            )
-        ).first()
+        card = releases.open_release(conn, project_id)
         if card is None:
             return False
         refs = [
