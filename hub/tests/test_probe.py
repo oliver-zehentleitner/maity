@@ -2185,3 +2185,30 @@ def test_the_release_round_names_its_pull_requests_without_computing_the_release
     github.pull(1, merged=True)
     assert probe.observe_release(migrated, READER, project_id, max_age=0) is True
     assert len(computed) == 1  # the recheck of the one changed ref
+
+
+def test_a_report_observation_reads_the_cards_recent_events_once(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine, github: FakeGitHub
+) -> None:
+    """What the card's last observation told its readers and what it showed are scanned from
+    one read of its latest `probe_observed` events (`_recent_observed`)."""
+    from sqlalchemy import event as sa_event
+
+    github.pull(7)
+    github.branch("agent-b/probe")
+    _, card_id = _reported_card(owner, make_client)
+    assert probe.observe_report(migrated, READER, card_id) is True
+    github.pull(7, head=OTHER)  # a mismatch: the holder and the admins are told
+    sent: list[str] = []
+
+    def note(_c: Any, _cur: Any, statement: str, *_: Any) -> None:
+        text = " ".join(statement.split())
+        if text.upper().startswith("SELECT") and "event.payload" in text and "FROM event" in text:
+            sent.append(text)
+
+    sa_event.listen(migrated, "before_cursor_execute", note)
+    try:
+        assert probe.observe_report(migrated, READER, card_id) is True
+    finally:
+        sa_event.remove(migrated, "before_cursor_execute", note)
+    assert len(sent) == 1, sent

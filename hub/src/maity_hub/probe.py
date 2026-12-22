@@ -643,8 +643,8 @@ def observe_report(engine: Engine, fg: forge.Forge, card_id: str, max_age: int =
         # report (a second wrong head is news). Otherwise it is still emitted, to nobody: the
         # owners' and admins' views read every event and show the report's new state (§8.2).
         first = current.report.get("observed") is None
-        told = _last_announced(conn, card.project_id, card_id, audience)
-        baseline = _last_observed(conn, card.project_id, card_id)
+        recent = _recent_observed(conn, card.project_id, card_id)
+        told, baseline = _last_announced(recent, audience), _last_observed(recent)
         if not (_news(stored, told, baseline) or (first and mismatch)):
             audience = []
         emit(
@@ -710,23 +710,32 @@ def _news(
     return bool(earlier.get("status") != new.get("status"))
 
 
-def _last_observed(conn: Connection, project_id: str, card_id: str) -> dict[str, Any] | None:
-    """The card's last stored report observation, as `_seen` reads it, whoever it woke (an
-    event to nobody included); None when none is within ANNOUNCED_LOOKBACK. Every change of
-    what an observation shows is emitted, so this is the observation before the one stored."""
+def _recent_observed(conn: Connection, project_id: str, card_id: str) -> list[Any]:
+    """The card's latest ANNOUNCED_LOOKBACK `probe_observed` events, newest first, with their
+    payload and audience; a redacted event says nothing and is left out. Both scans below run
+    over the same rows, read once per observation."""
     e = t.event.c
-    rows = conn.execute(
-        select(e.payload)
-        .where(
-            e.project_id == project_id,
-            e.subject_type == "task",
-            e.subject_id == card_id,
-            e.kind == "probe_observed",
-            e.redacted.is_(False),
-        )
-        .order_by(e.seq.desc())
-        .limit(ANNOUNCED_LOOKBACK)
-    ).all()
+    return list(
+        conn.execute(
+            select(e.payload, e.audience)
+            .where(
+                e.project_id == project_id,
+                e.subject_type == "task",
+                e.subject_id == card_id,
+                e.kind == "probe_observed",
+                e.redacted.is_(False),
+            )
+            .order_by(e.seq.desc())
+            .limit(ANNOUNCED_LOOKBACK)
+        ).all()
+    )
+
+
+def _last_observed(rows: list[Any]) -> dict[str, Any] | None:
+    """The card's last stored report observation, as `_seen` reads it, whoever it woke (an
+    event to nobody included); None when none is within the rows (`_recent_observed`). Every
+    change of what an observation shows is emitted, so this is the observation before the one
+    stored."""
     for row in rows:
         payload = row.payload or {}
         if "observed" in payload:
@@ -740,28 +749,13 @@ def _last_observed(conn: Connection, project_id: str, card_id: str) -> dict[str,
 ANNOUNCED_LOOKBACK = 20
 
 
-def _last_announced(
-    conn: Connection, project_id: str, card_id: str, audience: list[str]
-) -> tuple[Any, Any] | None:
+def _last_announced(rows: list[Any], audience: list[str]) -> tuple[Any, Any] | None:
     """What the card's last report observation told all of `audience` said, as `_seen` reads it,
     or None. An event that woke nobody, or not all of them (a card claimed anew, a mismatch now
     told to the admins too), told them nothing. A release card's own events carry
-    `observations` instead and are passed over; a redacted event says nothing."""
+    `observations` instead and are passed over."""
     if not audience:
         return None
-    e = t.event.c
-    rows = conn.execute(
-        select(e.payload, e.audience)
-        .where(
-            e.project_id == project_id,
-            e.subject_type == "task",
-            e.subject_id == card_id,
-            e.kind == "probe_observed",
-            e.redacted.is_(False),
-        )
-        .order_by(e.seq.desc())
-        .limit(ANNOUNCED_LOOKBACK)
-    ).all()
     for row in rows:
         payload = row.payload or {}
         if "observed" in payload and set(audience) <= set(row.audience or []):
