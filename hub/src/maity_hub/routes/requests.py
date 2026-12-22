@@ -3114,8 +3114,8 @@ def file_personal(
     creates one, and nobody but the asker sees it through the project.
 
     It keeps the asker's project in `project_id`, so the project's paths find it for the
-    asker and its events have a log. `to_human` is the owner at filing time: a profile
-    that later changes hands leaves its open personal requests with the human asked."""
+    asker and its events have a log. `to_human` is the profile's owner, who never
+    changes (§6.3)."""
     if proposal is not None:
         proposals.check_kind(proposal)
     owner = agent_owners.require_owner(conn, agent_id)

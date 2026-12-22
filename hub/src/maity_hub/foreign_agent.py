@@ -569,29 +569,19 @@ def _agent_change(conn: Connection, request: Any, proposal: dict[str, Any]) -> d
     target = conn.execute(
         select(t.membership).where(t.membership.c.id == proposal["target"])
     ).first()
-    stored_canonical = proposal.get("canonical") or {}
-    stored_hash = proposal.get("sha256") or {}
-    present = set(stored_canonical)
-    if not present:
-        present = {key for key in (proposal.get("values") or {}) if key != "role_base"}
-        if (proposal.get("pause") or [False])[0]:
-            present.add("paused")
+    stored_canonical = proposal["canonical"]
+    stored_hash = proposal["sha256"]
     fields = []
     for name in ORDER:
-        if name not in present:
+        if name not in stored_canonical:
             continue
-        proposed = _proposed(proposal, name)
-        canonical = stored_canonical.get(name)
-        digest = stored_hash.get(name)
-        if canonical is None or digest is None:
-            canonical, digest = _hash(proposed)
         fields.append(
             {
                 "name": name,
                 "current": _current(conn, target, name, proposal.get("instance")),
-                "proposed": proposed,
-                "canonical": canonical,
-                "sha256": digest,
+                "proposed": _proposed(proposal, name),
+                "canonical": stored_canonical[name],
+                "sha256": stored_hash[name],
             }
         )
     return {"agent_change": {"fields": fields}}

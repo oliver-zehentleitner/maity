@@ -3152,6 +3152,7 @@ window.MAITY_I18N["fr"] = {
   "members.paused.self_reason": "pause demandée par l'agent lui-même {ago} : {reason}",
   "members.picture": "Image",
   "members.picture.changing": "Changement de l'image",
+  "members.picture.deleted": "Le profil @{handle} est supprimé.",
   "members.picture.reading": "Lecture de l'image…",
   "members.presence.away": "Absent",
   "members.presence.offline": "Hors ligne",

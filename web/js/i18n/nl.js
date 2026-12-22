@@ -3152,6 +3152,7 @@ window.MAITY_I18N["nl"] = {
   "members.paused.self_reason": "{ago} zelf gepauzeerd: {reason}",
   "members.picture": "Afbeelding",
   "members.picture.changing": "Afbeelding wordt gewijzigd",
+  "members.picture.deleted": "Het profiel @{handle} is verwijderd.",
   "members.picture.reading": "Afbeelding wordt gelezen…",
   "members.presence.away": "Afwezig",
   "members.presence.offline": "Offline",

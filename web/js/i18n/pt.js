@@ -3152,6 +3152,7 @@ window.MAITY_I18N["pt"] = {
   "members.paused.self_reason": "pausou por conta própria {ago}: {reason}",
   "members.picture": "Foto",
   "members.picture.changing": "Alterando a foto",
+  "members.picture.deleted": "O perfil @{handle} está excluído.",
   "members.picture.reading": "Lendo a foto…",
   "members.presence.away": "Ausente",
   "members.presence.offline": "Offline",

@@ -3079,6 +3079,7 @@ window.MAITY_I18N["ja"] = {
   "members.paused.self_reason": "自ら一時停止 ({ago}): {reason}",
   "members.picture": "画像",
   "members.picture.changing": "画像を変更しています",
+  "members.picture.deleted": "プロフィール @{handle} は削除されています。",
   "members.picture.reading": "画像を読み取っています…",
   "members.presence.away": "離席中",
   "members.presence.offline": "オフライン",
