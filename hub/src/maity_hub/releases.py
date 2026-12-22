@@ -32,7 +32,6 @@ SEMVER = re.compile(rf"{_NUM}\.{_NUM}\.{_NUM}(?:-{_ID}(?:\.{_ID})*)?")
 # the probe looks the tag up by exact text, so a spelling PEP 440 would normalize
 # (`0.1.0alpha1`, `0.1.0.a1`) names a tag that is not there. No .post, .dev, epoch, local.
 PEP440 = re.compile(rf"{_NUM}\.{_NUM}\.{_NUM}(?:(?:a|b|rc){_NUM})?")
-PR_STATES = ("open", "merged", "closed")
 
 
 def valid_version(text: str) -> bool:
@@ -250,7 +249,7 @@ def release_view(
     of closed releases then costs no query per card.
     """
     data = card.release_data or {}
-    version = data.get("version") or card.release_version
+    version = card.release_version  # the column carries the uniqueness constraint
     computed = data.get("frozen") or _live(conn, card, fg, configured)
     if tag is _UNREAD:
         tag = _observation(conn, card.project_id, "tag", f"v{version}")
@@ -267,10 +266,7 @@ def release_view(
 
 def tags(conn: Connection, cards: Sequence[Any]) -> dict[str, dict[str, Any] | None]:
     """The tag observation of every release card, `v{version}` each, in one query."""
-    wanted = {
-        (c.project_id, f"v{(c.release_data or {}).get('version') or c.release_version}"): c.id
-        for c in cards
-    }
+    wanted = {(c.project_id, f"v{c.release_version}"): c.id for c in cards}
     found: dict[str, dict[str, Any] | None] = dict.fromkeys(wanted.values())
     if not wanted:
         return found
@@ -302,7 +298,7 @@ def close(conn: Connection, card_id: str, fg: forge.Forge) -> None:
     live = _live(conn, card, fg)
     if card.status == "done" and live["readiness"]["ready"] and not data.get("ready_announced"):
         data["ready_announced"] = True
-        _announce(conn, card, data.get("version") or card.release_version)
+        _announce(conn, card, card.release_version)
     data["frozen"] = live
     conn.execute(update(t.card).where(t.card.c.id == card.id).values(release_data=data))
 

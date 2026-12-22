@@ -2212,3 +2212,38 @@ def test_a_report_observation_reads_the_cards_recent_events_once(
     finally:
         sa_event.remove(migrated, "before_cursor_execute", note)
     assert len(sent) == 1, sent
+
+
+def test_a_release_reads_its_version_from_the_column(
+    owner: flow.Human, migrated: Engine, github: FakeGitHub
+) -> None:
+    """`release_view` and `tags` take the version from `release_version`, the column with
+    the uniqueness constraint, not from the copy in `release_data` (written together, never
+    apart; set apart here so the two reads tell)."""
+    release = owner.post(
+        "/projects/maintainer/maity/tasks",
+        {"title": "0.1.0", "kind": "release", "release": {"version": "0.1.0"}},
+    ).json()
+    project_id = _project(migrated).id
+    with migrated.begin() as conn:
+        data = conn.execute(select(t.card.c.release_data).where(t.card.c.id == release["id"]))
+        stored: dict[str, Any] = dict(data.scalar() or {})
+        conn.execute(
+            update(t.card)
+            .where(t.card.c.id == release["id"])
+            .values(release_data={**stored, "version": "9.9.9"})
+        )
+        for version, sha in (("0.1.0", SHA), ("9.9.9", OTHER)):
+            conn.execute(
+                insert(t.forge_observation).values(
+                    project_id=project_id,
+                    kind="tag",
+                    ref=f"v{version}",
+                    observed_at=clock.now(),
+                    data={"found": True, "sha": sha},
+                )
+            )
+    one = owner.get(f"/projects/maintainer/maity/tasks/{release['id']}").json()["release"]
+    assert (one["version"], one["tag"]["sha"]) == ("0.1.0", SHA)
+    listed = owner.get("/projects/maintainer/maity/tasks?kind=release").json()["items"]
+    assert [item["release"]["tag"]["sha"] for item in listed] == [SHA]
