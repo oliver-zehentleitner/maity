@@ -16,6 +16,7 @@ records across runner restarts; the sessions themselves are found again through 
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import math
 import os
@@ -2340,51 +2341,57 @@ class Supervisor:
         looks at anything: no call on the agents' side, no log line."""
         return any(grant.push_key is not None for grant in self.cfg.repositories.values())
 
-    def _push_key(self, p: dict[str, Any], context: adapters.Context, target: Target) -> None:
-        """At a placement's start, in the start thread: the agent that holds its repository's
-        push key, started where `pushkey.excluded` keeps nobody out, and a former start's
-        agent ended either way. Logged for a repository whose grant names a `push_key`: the
-        key's fingerprint, or why none is offered. The start goes on without a key; nothing
-        here refuses it. The key's text is in no line and no exception (pushkey.Unavailable)."""
+    def _push_key(self, p: dict[str, Any], context: adapters.Context, target: Target) -> bool:
+        """At a placement's start, in the start thread, before its settings and records are
+        written: whether the placement is offered its repository's push key. Where
+        `pushkey.excluded` keeps nobody out, an agent is started with the key and the
+        `push_ssh` record written last (`pushkey.offer`); everywhere else, and on any failure,
+        a former start's record is emptied and its agent ended (`pushkey.withdraw`). Logged for
+        a repository whose grant names a `push_key`: the key's fingerprint, or why none is
+        offered. The start goes on without a key; nothing here refuses it. The key's text is
+        in no line and no exception (pushkey.Unavailable)."""
         if not self._has_push_keys():
-            return
+            return False
         assert target.agent_files is not None  # noqa: S101 - connected before a launch
-        where = pushkey.directory(context.agent_dir)
+        as_user, under = target.as_user, target.agent_files
         why = pushkey.excluded(context)
         with self.push_lock:
             with self.lock:  # this start's agent is not the ended session's
                 self.push_ended.discard((p["id"], target.name))
             try:
                 if why is None:
-                    repository = p["workspace"].get("repository") or ""
+                    repository = adapters.pushed_repository(context.harness.id, p)
                     material = pushkey.push_key_for(self.cfg, repository)
                     if material is not None:
-                        shown = pushkey.start(target.as_user, where, target.agent_files, material)
+                        shown = pushkey.offer(
+                            as_user, context.agent_dir, under, material, repository
+                        )
                         self.log(f"{p['id']}: push key: offered ({shown})")
-                        return
+                        return True
                     why = "the repository's grant names no push_key"
-                else:
-                    pushkey.stop(target.as_user, where, target.agent_files)
+                pushkey.withdraw(as_user, context.agent_dir, under)
             except pushkey.Unavailable as exc:
                 why = str(exc)
             except (OSError, subprocess.SubprocessError) as exc:
                 why = f"the agent's directory could not be looked at ({type(exc).__name__})"
         if context.grant.push_key is not None:
             self.log(f"{p['id']}: push key: none ({why})")
+        return False
 
     def _stop_push_agent(self, pid: str, target: Target, held: bool = False) -> bool:
-        """End the push key's agent of placement `pid` on `target` and remove its directory
-        (pushkey.stop); whether nothing of it is left. False when that could not be done, for
-        the caller to try again. `held`: the caller holds `push_lock`."""
+        """Empty the `push_ssh` record of placement `pid` on `target`, end its push key's agent
+        and remove the agent's directory (pushkey.withdraw); whether nothing of it is left.
+        False when that could not be done, for the caller to try again. `held`: the caller
+        holds `push_lock`."""
         if not self._has_push_keys() or target.agent_files is None:
             return True
-        where = pushkey.directory(target.agent_files / "agents" / pid)
+        agent_dir = target.agent_files / "agents" / pid
         try:
             if held:
-                ended = pushkey.stop(target.as_user, where, target.agent_files)
+                ended = pushkey.withdraw(target.as_user, agent_dir, target.agent_files)
             else:
                 with self.push_lock:
-                    ended = pushkey.stop(target.as_user, where, target.agent_files)
+                    ended = pushkey.withdraw(target.as_user, agent_dir, target.agent_files)
         except (OSError, subprocess.SubprocessError) as exc:
             self.log(f"{pid}: push key: the agent on {target.name} was not ended: "
                      f"{type(exc).__name__}")  # fmt: skip
@@ -2743,7 +2750,10 @@ class Supervisor:
             context = self._context(p, harness, place, target, rec.resume and not reset,
                                     view=view, scratch=scratch, skill=skill,
                                     venvs=built)  # fmt: skip
-            self._push_key(p, context, target)
+            # The push key's agent and record before the settings and the prompt are built:
+            # they deny `git push` and name `maity git push` only where the key is offered.
+            if self._push_key(p, context, target):
+                context = dataclasses.replace(context, push_key=True)
             # A sandboxed Claude Code placement with no TMPDIR of its own fails closed: its
             # commands would share /tmp/claude-<uid> (tsk-k7svzz2p4v7y). No detail: the list of
             # `harness_refused` details is a closed contract list (§15.7); the cause is logged.
@@ -3565,8 +3575,12 @@ class Supervisor:
                                  (target.agent_files,), here=False,
                                  maity_outside=outside, forge_login=login)  # fmt: skip
         home = config.home_of(as_user.user) if as_user.user else Path.home()
+        # Every push key's file too (pushkey.py): on this machine, where the file is. In the
+        # `single` layout the agents' user is the file's owner, and this deny is what keeps a
+        # sandboxed command from reading it.
+        keys = tuple(g.push_key for g in self.cfg.repositories.values() if g.push_key is not None)
         return private_paths(self.cfg.state_dir, home, place.repo, others,
-                             (self.cfg.path, target.agent_files),
+                             (self.cfg.path, target.agent_files, *keys),
                              maity_outside=outside, forge_login=login)  # fmt: skip
 
     def _forge_login(

@@ -257,7 +257,8 @@ DEFAULTS = (
     (
         "repositories.<name>.push_key",
         "unset (no push key); the file of an ssh key that may write this one GitLab "
-        'repository, with [forge_ssh."<host>"] for its host. Checked, and no agent started yet',
+        'repository, with [forge_ssh."<host>"] for its host; a sandboxed Claude Code '
+        "placement then pushes with it through maity git push",
     ),
     ("forge_ssh.<host>.known_hosts", "required; the file of that GitLab host's ssh keys"),
     ("forge_ssh.<host>.port", "22"),
@@ -313,7 +314,13 @@ def _check_repositories(report: Report, cfg: config.Config) -> None:
             listed = ", ".join(repr(rule) for rule in grant.refused)
             # The remedy by the host's forge (config.forge_of, the runner's own `[forges]`):
             # maity has no GitLab commands yet, so a GitLab grant is pointed at none.
-            if config.forge_of(cfg.forges, name) == ghpr.GITLAB:
+            if config.forge_of(cfg.forges, name) == ghpr.GITLAB and grant.push_key is not None:
+                remedy = (
+                    "remove it; merge requests on this GitLab repository go through the lead, "
+                    "and a placement the runner offers the push key pushes with `maity git "
+                    "push` (maity has no GitLab merge request commands yet)"
+                )
+            elif config.forge_of(cfg.forges, name) == ghpr.GITLAB:
                 remedy = (
                     "remove it; merge requests on this GitLab repository go through the lead, "
                     "and a session pushes with its own `git push` (maity has no GitLab commands "
@@ -386,12 +393,14 @@ def _check_forges(report: Report, cfg: config.Config) -> None:
 
 def _check_push_keys(report: Report, cfg: config.Config) -> None:
     """Each repository whose grant names a `push_key`: its file and its host's keys read as a
-    start would read them (pushkey.push_key_for), a failure an error with its reason, and what
-    this version does with a key that passes. The key's text is in no line. Nothing is said
-    for a configuration without a `push_key`."""
-    for name, grant in sorted(cfg.repositories.items()):
-        if grant.push_key is None:
-            continue
+    start would read them (pushkey.push_key_for), a failure an error with its reason. Then,
+    once for the runner: the tools a start needs, the path the agent's socket gets, and who
+    gets a push key and who does not yet, each harness and backend in plain words. The key's
+    text is in no line. Nothing is said for a configuration without a `push_key`."""
+    keyed = [(n, g) for n, g in sorted(cfg.repositories.items()) if g.push_key is not None]
+    if not keyed:
+        return
+    for name, grant in keyed:
         try:
             material = pushkey.push_key_for(cfg, name)
         except pushkey.Unavailable as exc:
@@ -402,8 +411,49 @@ def _check_push_keys(report: Report, cfg: config.Config) -> None:
             f"repositories.{name}: push_key {grant.push_key} and {count} host key(s) pass "
             "the checks"
         )
-        if not pushkey.RECORD_WRITTEN:
-            report.warn(f"repositories.{name}: push_key: {pushkey.NOT_BUILT}")
+    for harness_id in sorted(cfg.harnesses):
+        kept_out = pushkey.harness_excluded(harness_id)
+        if kept_out is not None:
+            report.warn(f"push_key: no push key for {kept_out}")
+        else:
+            report.ok(
+                "push_key: offered to Claude Code placements that start with their sandbox on "
+                "this machine: there only `maity git push` reaches the key's agent, and the "
+                "session's own `git push` is denied; a Claude Code placement that starts "
+                "without its sandbox gets none"
+            )
+    if cfg.ssh is not None:
+        report.warn(f"push_key: no push key on {pushkey.SSH_HOST_EXCLUDED}")
+    local = cfg.local
+    if local is None:
+        return
+    if proc.program("ssh") is None:
+        report.error(
+            "push_key: ssh is not on the runner's PATH; `maity git push` starts the ssh the "
+            "runner found, so no push key is offered without it"
+        )
+    as_user = local.as_user()
+    agent_path = capabilities.agent_path(cfg, os.environ.get("PATH", ""))
+    for tool in ("ssh-agent", "ssh-add"):
+        try:  # a look that fails (sudo gone, a timeout) says nothing
+            where = capabilities.which(tool, agent_path, as_user)
+        except (OSError, subprocess.TimeoutExpired):
+            continue
+        if where is None:
+            report.error(
+                f"push_key: `{tool}` is not on agent_path ({agent_path}); the runner starts "
+                "it as the agents' user, so no push key is offered without it"
+            )
+    sample = pushkey.directory(local.agent_files / "agents" / PUSH_KEY_SAMPLE) / pushkey.SOCKET
+    wrong = pushkey.path_problem(sample)
+    if wrong is not None:
+        report.error(f"push_key: no push key is offered: {wrong}")
+    else:
+        report.ok(f"push_key: the agent's socket gets a path like {sample}")
+
+
+# A placement id of the usual length, for the socket's path `check` judges before any start.
+PUSH_KEY_SAMPLE = "plc-" + "0" * 12
 
 
 def _check_git(report: Report, cfg: config.Config) -> None:
