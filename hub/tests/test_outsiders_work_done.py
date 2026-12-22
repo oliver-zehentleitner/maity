@@ -15,7 +15,7 @@ from maity_hub import cards, events, not_listening
 from maity_hub import tables as t
 from maity_hub.access import Membership
 from maity_hub.errors import ApiError
-from maity_hub.views import principal_id
+from maity_hub.principals import principal_id
 from tests import flow
 from tests.conftest import ClientFactory
 from tests.test_own_approvals_gate import (

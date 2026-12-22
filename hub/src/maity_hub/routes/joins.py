@@ -76,15 +76,16 @@ from maity_hub.events import Actor, emit, lock_project, newest_seq
 from maity_hub.frame import frame_inputs
 from maity_hub.ids import INSTANCE_PATTERN, new_id
 from maity_hub.member_agents import agents_held, open_joins
+from maity_hub.member_views import join_view, member_view
 from maity_hub.models import HANDLE_PATTERN, GitIdentity, Name, Strict, markdown, title
 from maity_hub.namespace import ProjectRoute
 from maity_hub.notifications import security_events
 from maity_hub.plain_text import plain_line
+from maity_hub.principals import principal_id
 from maity_hub.ratelimit import Limiter
 from maity_hub.routes.agents import create_profile
 from maity_hub.routes.members import validate_assignment
 from maity_hub.scopes import MEMBER_RULE_ROLES, OUTSIDE, has_scope, joined_expert_fields
-from maity_hub.views import join_view, member_view, principal_id
 
 log = logging.getLogger(__name__)
 router = APIRouter(route_class=ProjectRoute)
@@ -1997,11 +1998,10 @@ def _recheck_instance(conn: Connection, row: Any, member: Any) -> None:
         instances.refuse_over_instances(conn, member, instances.active_count(conn, member.id))
     elif row.replaces is not None:
         instances.require_active(conn, member, row.replaces, "replaces")
-    elif row.new_instance:
-        instances.refuse_over_instances(conn, member, instances.active_count(conn, member.id))
     else:
-        # A join made before instances existed, for a member: it adds one. So does the
-        # pickup of a profile placed while not a member that is one by now (§15.9).
+        # It adds an instance: a `new_instance` join, or a first join whose profile became a
+        # member by another exchange since, such as the pickup of a profile placed while not
+        # a member (§15.9).
         instances.refuse_over_instances(conn, member, instances.active_count(conn, member.id))
 
 

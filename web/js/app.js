@@ -2303,7 +2303,7 @@ window.Maity = window.Maity || {};
     const parts = path.split("/").filter(Boolean);
     return parts.length === 2 || (parts.length === 3 && ["board", "team", "organisation", "why"].includes(parts[2]));
   }
-  // The path of Settings → Mine's own read (js/notify-settings.js) where this address draws that
+  // The path of Settings → Mine's own read (js/project-mine.js) where this address draws that
   // tab: settings/mine, or settings for a human without project:admin, whom the view leads on
   // to Mine (M.views.settings). Null elsewhere, so no other view pays for it.
   function mineAhead(where, me) {

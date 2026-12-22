@@ -76,7 +76,7 @@ out.
 **Status:** active
 **Evidence:** confirmed
 **Source:** implementation session, 2026-10-28; review of #561 (the coordinator's ruling that old payloads must not show the person)
-**Revisit when:** a removal it reuses starts its own transaction, or a new reader shows stored event JSON without `views.event_views`
+**Revisit when:** a removal it reuses starts its own transaction, or a new reader shows stored event JSON without `event_views.event_views`
 **See:** account.md#the-deletion-reuses-the-removals-on-one-connection-and-marks-the-account-first — 8983161c-2c93-416b-aa98-8b8fd9a65102 — as of 2026-10-28
 
 The deletion itself is unchanged from the superseded entry: one
@@ -84,7 +84,7 @@ The deletion itself is unchanged from the superseded entry: one
 actor. (The account row is no longer marked first but written last, for the
 lock order of 2cecbd85-ba32-43db-905f-11efddb97f3d; with read-time shaping
 nothing depends on it.) What changed is the old payloads:
-`views.shape_deleted` rewrites, at read time, every person object of a
+`deleted_accounts.shape_deleted` rewrites, at read time, every person object of a
 deleted account in stored JSON — a member view (`id` with `kind: human`),
 or an object with a human's `member_id` and a name or handle (`asked_by`,
 `on_behalf_of`, mentions, history and chat participants) — into the

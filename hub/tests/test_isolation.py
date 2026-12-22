@@ -10,10 +10,10 @@ import pytest
 from sqlalchemy import Engine, Update, func, select, update
 from sqlalchemy.dialects.mysql import pymysql as mysql_pymysql
 
-from maity_hub import availability, clock, events, isolation, longpoll, views
+from maity_hub import availability, clock, events, isolation, longpoll, principals
 from maity_hub import tables as t
 from tests import factory, flow, statements
-from tests.conftest import ClientFactory
+from tests.conftest import ClientFactory, patch_method_of
 from tests.test_claims import _claim
 from tests.test_tasks import _report, task
 
@@ -560,7 +560,7 @@ def test_a_seat_that_names_an_isolated_agent_is_routed_past_and_stays(
         member = conn.execute(
             select(t.membership).where(t.membership.c.agent_id == report.id)
         ).one()
-        assert views.routing_boss(conn, member.reports_to) == boss.id
+        assert principals.routing_boss(conn, member.reports_to) == boss.id
     isolate(owner, coordinator.id)
     isolate(owner, boss.id)
     with migrated.connect() as conn:
@@ -571,7 +571,7 @@ def test_a_seat_that_names_an_isolated_agent_is_routed_past_and_stays(
             select(t.membership).where(t.membership.c.agent_id == report.id)
         ).one()
         assert member.reports_to is not None  # so does the edge
-        assert views.routing_boss(conn, member.reports_to) is None
+        assert principals.routing_boss(conn, member.reports_to) is None
     lift(owner, coordinator.id)
     with migrated.connect() as conn:
         project = conn.execute(select(t.project)).one()
@@ -698,7 +698,7 @@ def test_a_wait_that_started_before_the_isolation_reads_nothing_after_it(
             )
         real(waiter)
 
-    monkeypatch.setattr(longpoll.registry, "enter", isolated_meanwhile)
+    patch_method_of(monkeypatch, longpoll.registry, "enter", isolated_meanwhile)
     response = agent.get(f"{PROJECT}/events?after=0&wait=1")
     assert response.status_code == 200, response.text
     assert response.json()["items"] == []

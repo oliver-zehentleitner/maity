@@ -19,9 +19,9 @@ from sqlalchemy import Connection, select
 
 from maity_hub import landing, landing_files, legal, paths
 from maity_hub import tables as t
+from maity_hub.clock import ts
 from maity_hub.deps import engine_of, settings_of
 from maity_hub.errors import not_found
-from maity_hub.views import ts
 
 router = APIRouter()
 

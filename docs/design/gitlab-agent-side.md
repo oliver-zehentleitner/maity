@@ -545,8 +545,9 @@ mechanics are the same for every answer:
     would run as the same OS user and could read those older records.
     Since qualification is judged on the configuration, it can change
     only when `serve` starts with a new one. So at `serve` start, after
-    the configuration is loaded and after `hold_lock` (`serve.py` l.437:
-    a second `serve` refused there never reaches this step, so it cannot
+    the configuration is loaded and after `one_service` (`serve.py`, taken
+    before `open_service`: a second `serve` refused there never reaches
+    this step, nor probes a harness or reaches a host, so it cannot
     stop the live placements), and before any placement starts, a runner
     that no longer qualifies withdraws on every target:
     1. every placement whose `forge` record is not empty, active or
@@ -1135,7 +1136,7 @@ where it touches them, and records its decision in `cli/context/runner.md`.
        change in any of them (it was judged on the configuration), and a
        runner that qualified issues credentials as before, one that did
        not issues none;
-     - a second `serve` refused by `hold_lock` stops no placement and
+     - a second `serve` refused by `one_service` stops no placement and
        empties no record.
    - Coordinate the record's format with tsk-5zsfvk6f4kge's runner card,
      so that B fills the same record.

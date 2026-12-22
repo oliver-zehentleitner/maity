@@ -50,6 +50,7 @@ from maity_hub.admin import is_instance_admin
 from maity_hub.auth import second_factor, sessions
 from maity_hub.auth.caller import Caller
 from maity_hub.config import Settings
+from maity_hub.deleted_accounts import DELETED_NAME  # stored in the row, as a view shows one
 from maity_hub.errors import ApiError, invalid, rate_limited
 from maity_hub.events import Actor, lock_project
 from maity_hub.mail import address as addresses
@@ -58,7 +59,6 @@ from maity_hub.mail import settings as mail_settings
 from maity_hub.notifications import tokens
 from maity_hub.notifications.address import verified_row
 from maity_hub.ratelimit import Limiter
-from maity_hub.views import DELETED_NAME  # stored in the row, as views shows a deleted person
 
 PURPOSE = "account_deletion"
 VALID_FOR = timedelta(hours=24)
@@ -203,7 +203,8 @@ def _projects_to_lock(conn: Connection, human_id: str) -> list[str]:
     namespace's, those the removal of the human's runners locks (`runner_revoke.projects_to_lock`),
     those of the placements and invitations the human made, of the decisions their memberships
     hold, of their agents' memberships, of the transfers they started, of their own memberships,
-    of the repositories they confirmed, of the invitations by handle to them and of the personal
+    of the repositories they confirmed, of the forge project tokens they set
+    (`forge_project_tokens.set_by_human`), of the invitations by handle to them and of the personal
     requests to them. Each part matches the query of the step that locks it."""
     found = set(_ids(conn, select(t.project.c.id).where(t.project.c.owner_id == human_id)))
     for runner_id in _ids(
@@ -795,8 +796,8 @@ def _remove_person(conn: Connection, human_id: str, secret_key: bytes | None) ->
     the account's own records and its declared limit; the row stays with `deleted_at`,
     its handle taken for good (§2.9). The row is written last: ordinary work locks it
     after project locks (account records), and so does the deletion; what the removals
-    wrote into events before it is shaped when read (`views.shape_deleted`). The public profile
-    goes with the row's other personal text and its page with `touch` after it (§16.9). Its
+    wrote into events before it is shaped when read (`deleted_accounts.shape_deleted`). The public
+    profile goes with the row's other personal text and its page with `touch` after it (§16.9). Its
     aliases (§6.24) stay with the row, as its handle does: both stay taken."""
     known = _addresses(conn, human_id)
     _forget_mail(conn, human_id, known)  # its pending registrations go here too

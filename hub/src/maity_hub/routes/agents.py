@@ -32,11 +32,11 @@ from maity_hub.deps import HumanCaller, engine_of, settings_of
 from maity_hub.errors import ApiError, invalid, not_found, rate_limited
 from maity_hub.events import Actor
 from maity_hub.ids import new_id
+from maity_hub.member_views import agent_view
 from maity_hub.models import HANDLE_PATTERN, GitIdentity, Name, Strict, title
 from maity_hub.plain_text import plain_name
 from maity_hub.ratelimit import Limiter
 from maity_hub.scopes import OUTSIDE
-from maity_hub.views import agent_view
 
 router = APIRouter()
 

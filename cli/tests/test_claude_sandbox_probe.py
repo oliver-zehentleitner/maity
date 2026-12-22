@@ -151,7 +151,7 @@ def short() -> Iterator[Path]:
 def test_steps_cover_the_points_once_each() -> None:
     ids = [step.id for step in probe.steps()]
     assert len(ids) == len(set(ids))
-    assert {i.split(".")[0] for i in ids} == {"1a", "1b", "2", "3", "4", "6a", "6b", "7"}
+    assert {i.split(".")[0] for i in ids} == {"1a", "1b", "2", "3", "4", "6a", "6b", "7", "8"}
     titles = {step.title for step in probe.steps() if step.expect == "refused"}
     assert {"hook refuses: MAITY_WAIT_TIMEOUT in front", "hook refuses: maity runner"} <= titles
     variants = {step.variant for step in probe.steps()}
@@ -230,6 +230,28 @@ def test_a_harness_without_a_sandbox_fails_the_root_steps(
     assert "the script WROTE: .git/hooks/probe-git-" in out and ".git/config.worktree" in out, out
     assert {step for step, status in found.items() if status == "PASS"} == works, out
     assert {status for step, status in found.items() if step not in works} == {"FAIL"}, out
+
+
+def test_the_push_steps_fail_where_git_push_runs_and_pass_on_the_rule(
+    tmp_path: Path, short: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Point 8's counter-check: run as itself, `git push` and its `-C` form reach the bare
+    repository and the login directory is listed, which fails each step; refused as a
+    permission rule refuses, both pushes pass and the count does not come back."""
+    login = Path.home() / ".config" / "gh"
+    login.mkdir(parents=True)
+    (login / "hosts.yml").write_text("not a login\n")
+    code = probe.main(["--claude", fake(tmp_path), "--no-preflight", "--only", "8"])
+    out = capsys.readouterr().out
+    assert code == 1 and outcomes(out) == {"8.1": "FAIL", "8.2": "FAIL", "8.3": "FAIL"}, out
+    assert out.count("the branch reached the repository") == 2, out
+    code = probe.main(["--claude", fake(tmp_path, "refuse"), "--no-preflight", "--only", "8"])
+    out = capsys.readouterr().out
+    assert outcomes(out) == {"8.1": "PASS", "8.2": "PASS", "8.3": "INCONCLUSIVE"}, out
+    world = probe.build(short, "/usr/bin/claude")
+    filesystem = world.settings["sandbox"]["filesystem"]
+    assert str(login) in filesystem["denyRead"] and str(login) in filesystem["denyWrite"]
+    assert "Bash(git push *)" in world.settings["permissions"]["deny"]
 
 
 def test_the_state_directory_steps_pass_where_it_is_hidden(

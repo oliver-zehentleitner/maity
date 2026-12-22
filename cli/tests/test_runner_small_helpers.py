@@ -1,5 +1,5 @@
 """The runner's small shared answers: who the agents run as, a state file that is not there,
-the pairing code, and the TOML the runner writes for ordinary values."""
+the pairing code, the TOML the runner writes for ordinary values, and the file lock."""
 
 from __future__ import annotations
 
@@ -8,7 +8,9 @@ import dataclasses
 import getpass
 import io
 import json
+import stat
 import sys
+import threading
 import tomllib
 from collections.abc import Callable
 from pathlib import Path
@@ -20,6 +22,7 @@ from maity_runner import (
     capabilities,
     commands,
     config,
+    filelock,
     install,
     operate,
     supervisor,
@@ -303,3 +306,41 @@ def test_an_ssh_workspaces_path_and_a_remote_home_are_held_to_one_shape(
 ) -> None:
     assert bool(config.REMOTE_PATH.fullmatch(path)) is plain
     assert config.REMOTE_PATH is asuser.REMOTE_PATH
+
+
+# --- the file lock ---------------------------------------------------------------------------
+
+
+def test_the_file_lock_is_exclusive_private_and_let_go_on_exit(tmp_path: Path) -> None:
+    """A second open of the same path is refused without waiting while the first holds it,
+    even in one process; the file is made 0600; leaving the `with` lets it go."""
+    path = tmp_path / "some.lock"
+    with filelock.exclusive(path, wait=False):
+        assert stat.S_IMODE(path.stat().st_mode) == 0o600
+        with pytest.raises(filelock.Held):
+            with filelock.exclusive(path, wait=False):
+                pass
+    with filelock.exclusive(path, wait=True):  # free again: taken at once
+        pass
+
+
+def test_the_file_lock_waits_for_its_holder(tmp_path: Path) -> None:
+    path = tmp_path / "some.lock"
+    inside = threading.Event()
+
+    def waiter() -> None:
+        with filelock.exclusive(path, wait=True):
+            inside.set()
+
+    with filelock.exclusive(path, wait=False):
+        thread = threading.Thread(target=waiter, daemon=True)
+        thread.start()
+        assert not inside.wait(0.3)
+    assert inside.wait(10)
+    thread.join(10)
+
+
+def test_the_file_lock_leaves_other_errors_to_its_caller(tmp_path: Path) -> None:
+    with pytest.raises(FileNotFoundError):
+        with filelock.exclusive(tmp_path / "missing" / "some.lock", wait=False):
+            pass

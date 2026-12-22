@@ -32,17 +32,17 @@ from maity_hub.auth import second_factor
 from maity_hub.auth.caller import Caller
 from maity_hub.deps import AnyCaller, engine_of, settings_of
 from maity_hub.errors import forbidden, humans_only, rate_limited, unauthenticated
-from maity_hub.models import Strict
-from maity_hub.notifications import preferences
-from maity_hub.ratelimit import Limiter
-from maity_hub.views import (
+from maity_hub.member_views import (
     agent_member,
-    handles_of,
     human_member,
     isolated,
     meat_proxy_member,
     paused,
 )
+from maity_hub.models import Strict
+from maity_hub.notifications import preferences
+from maity_hub.principals import handles_of
+from maity_hub.ratelimit import Limiter
 
 router = APIRouter()
 

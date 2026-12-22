@@ -20,6 +20,7 @@ from maity_hub import (
     attachment_store,
     clock,
     events,
+    principal_locks,
     public_pages,
     public_projects,
     runner_revoke,
@@ -28,12 +29,13 @@ from maity_hub import (
 )
 from maity_hub import tables as t
 from maity_hub.auth import email_links, password_resets, revocation, sessions
+from maity_hub.clock import ts
 from maity_hub.errors import ApiError
 from maity_hub.events import Actor, lock_project
 from maity_hub.forge import Forge
 from maity_hub.notifications import records
+from maity_hub.principals import principal_id
 from maity_hub.runners import live_credential_id
-from maity_hub.views import principal_id, ts
 
 HOLDING = ("hide", "remove")
 ENDED_BY = REVOKED_REASON = "suspended"
@@ -399,9 +401,7 @@ def _hide(conn: Connection, report: Any, note: str | None) -> None:
         # The lock first: held until `apply` writes the hold, so a writer reads that hold.
         # No project lock is held yet here (a project hide locks its project above and takes
         # no profile row), so the order stays account, then project, then this row.
-        from maity_hub import avatars
-
-        avatars.lock_owner(conn, report.target_id)
+        principal_locks.lock_principal(conn, report.target_id)
 
 
 def _reset_profile(conn: Connection, report: Any) -> None:
@@ -411,7 +411,7 @@ def _reset_profile(conn: Connection, report: Any) -> None:
     table = t.agent_profile if owner.startswith("agt-") else t.human
     # The lock first: the name and the handle are read under it, so a name committed
     # after this reset started is reset too, and the hold is written after that.
-    avatars.lock_owner(conn, owner)
+    principal_locks.lock_principal(conn, owner)
     row = conn.execute(select(table).where(table.c.id == owner)).first()
     if row is None:
         return

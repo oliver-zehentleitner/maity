@@ -26,6 +26,7 @@ from maity_hub.cards import CLOSED as CARD_CLOSED
 from maity_hub.errors import ApiError, forbidden, invalid
 from maity_hub.events import Actor, emit, lock_project, transaction
 from maity_hub.ids import new_id
+from maity_hub.principals import principal_id, principal_ids
 from maity_hub.scopes import in_admin_team
 
 log = logging.getLogger(__name__)
@@ -38,8 +39,6 @@ CLOSED = ("transferred", "withdrawn", "refused", "cancelled")
 
 
 def view(conn: Connection, row: Any) -> dict[str, Any]:
-    from maity_hub.views import principal_ids  # views reads this module's table only
-
     members = conn.execute(
         select(t.membership.c.id, t.membership.c.agent_id, t.membership.c.human_id).where(
             t.membership.c.id.in_(
@@ -91,8 +90,6 @@ def _row(conn: Connection, membership_id: int) -> Any:
 
 
 def _principal(conn: Connection, membership_id: int | None) -> str | None:
-    from maity_hub.views import principal_id
-
     return principal_id(conn, membership_id)
 
 

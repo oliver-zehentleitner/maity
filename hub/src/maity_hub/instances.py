@@ -289,7 +289,8 @@ def active_count(conn: Connection, membership_id: int) -> int:
 def max_instances_limit(conn: Connection, member: Any, project: Any | None = None) -> Any:
     """`max_instances` in effect for the agent membership `member` (§6.31): its stored value,
     or its ceiling when that is lower, the agent profile owner's account override counting."""
-    from maity_hub import agent_owners, ceilings  # agent_owners: views -> instances -> views
+    # agent_owners: member_views -> instances -> member_views
+    from maity_hub import agent_owners, ceilings
 
     if project is None:
         project = conn.execute(select(t.project).where(t.project.c.id == member.project_id)).one()
@@ -402,15 +403,18 @@ def resolve(
     raise invalid({field: "instance_required"}, "name the instance: the team has several")
 
 
-def presence(last_used_at: datetime | None, live: bool, listening: bool) -> str:
+def presence(
+    last_used_at: datetime | None, live: bool, listening: bool, *, now: datetime | None = None
+) -> str:
     """One instance's presence by the table of §5.3; the membership's pause is applied
     by the caller. `last_used_at` is written at most once every `SEEN_EVERY` (§2.4), so the
-    instance's latest call is read from `latest_call`: never away or offline early."""
+    instance's latest call is read from `latest_call`: never away or offline early. `now` is
+    the caller's one reading of the clock for all its rows, when it has one."""
     if listening:
         return "online"
     if not live or last_used_at is None:
         return "offline"
-    return presence_by_age(clock.now() - latest_call(last_used_at))
+    return presence_by_age((now or clock.now()) - latest_call(last_used_at))
 
 
 def views(
@@ -421,16 +425,19 @@ def views(
     details: bool | Container[int] = False,
     names: dict[str, str] | None = None,
     projects: dict[str, Any] | None = None,
+    now: datetime | None = None,
 ) -> dict[int, list[dict[str, Any]]]:
     """Per agent membership its active instances as the instance view (§6.17), oldest
     first. `details` adds `credential_id`, for the agent's owner and `members:admin`: for
     every membership, or for the membership ids it holds; `names` (agent id -> global
     name, §6.3) adds the instance's `name`. `projects` (id -> row) is the caller's read of
-    the members' projects, when it has made it."""
+    the members' projects, when it has made it. Every instance's presence is taken at one
+    `now`: the caller's, or one reading of the clock here."""
 
     rows = {m.id: m for m in members if m.agent_id is not None}
     if not rows:
         return {}
+    now = now or clock.now()
     wanted = {m.project_id for m in rows.values()}
     if projects is None or not wanted <= projects.keys():
         projects = {
@@ -481,7 +488,7 @@ def views(
                 "presence": (
                     "paused"
                     if member.paused_since is not None or c.paused_since is not None
-                    else presence(c.last_used_at, session is not None, is_listening)
+                    else presence(c.last_used_at, session is not None, is_listening, now=now)
                 ),
                 "last_seen_at": clock.rfc3339_or_none(c.last_used_at),
                 # This instance's own, in this project: on its attachment (§6.2, §6.17).
@@ -534,10 +541,14 @@ def _shared_workspaces(
             ]
 
 
-def unpaused_presences(conn: Connection, membership_ids: Iterable[int]) -> dict[int, list[str]]:
+def unpaused_presences(
+    conn: Connection, membership_ids: Iterable[int], *, now: datetime | None = None
+) -> dict[int, list[str]]:
     """Per agent membership the presence of each active instance nobody paused (§5.3), for a
-    reader that needs no instance view; a membership without instances is absent."""
+    reader that needs no instance view; a membership without instances is absent, one whose
+    every instance is paused has `[]`. All at one `now`, as in `views`."""
 
+    now = now or clock.now()
     credentials = conn.execute(
         credential_rows().where(
             t.instance_attachment.c.membership_id.in_(list(membership_ids)), attached_now()
@@ -555,6 +566,7 @@ def unpaused_presences(conn: Connection, membership_ids: Iterable[int]) -> dict[
                 c.last_used_at,
                 session is not None,
                 session is not None and session.id in heard,
+                now=now,
             )
         )
     return found
@@ -921,7 +933,8 @@ def owned_target(
 def owns_agent(conn: Connection, caller: Caller, target: Any) -> bool:
     if caller.kind != "human" or target.agent_id is None:
         return False
-    from maity_hub import agent_owners  # views -> instances -> agent_owners -> views
+    # member_views -> instances -> agent_owners -> member_views
+    from maity_hub import agent_owners
 
     return agent_owners.owns(conn, caller.human_id, target.agent_id)
 
@@ -940,7 +953,7 @@ def _require_profile_owner(conn: Connection, caller: Caller, target: Any) -> Non
 def _set_team(conn: Connection, target: Any, team: TeamIn, caller: Caller) -> None:
     """Apply a subset of the rulebook and emit `member_updated` with `changed: ["team"]`.
     Lowering `max_instances` below the count revokes nothing (§6.18)."""
-    from maity_hub import views  # views builds the instance views from this module
+    from maity_hub import member_views  # it builds the instance views from this module
 
     given = team.model_fields_set
     values: dict[str, Any] = {}
@@ -993,7 +1006,7 @@ def _set_team(conn: Connection, target: Any, team: TeamIn, caller: Caller) -> No
         row.project_id,
         "member_updated",
         ["all"],
-        {**views.member_view(conn, row), "changed": ["team"]},
+        {**member_views.member_view(conn, row), "changed": ["team"]},
         actor=_human_actor(conn, caller, row.project_id),
         subject=("member", row.agent_id),
     )
@@ -1013,7 +1026,7 @@ def set_dormant(
     cannot rest (`dormant: lead`). `member_updated` with `changed: ["dormant"]` and the
     instance; when anyone but the instance itself made the change the event also carries
     the instance's own token, which wakes it, resting or waking alike."""
-    from maity_hub import availability, views
+    from maity_hub import availability, member_views
 
     if (credential.dormant_since is not None) == value:
         return False
@@ -1036,7 +1049,11 @@ def set_dormant(
         row.project_id,
         "member_updated",
         audience,
-        {**views.member_view(conn, row), "changed": ["dormant"], "instance": credential.instance},
+        {
+            **member_views.member_view(conn, row),
+            "changed": ["dormant"],
+            "instance": credential.instance,
+        },
         actor=actor,
         subject=("member", row.agent_id),
     )

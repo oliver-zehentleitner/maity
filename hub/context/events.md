@@ -534,7 +534,7 @@ instead of one problem per attempt.
 `events.emit` adds `watchers:<card>` to a `task_updated` with `status` among its fields and to an
 `update` message, whether anyone watches or not, and writes the memberships watching then into
 `event_watcher`. A read turns the rows of its batch into `watching:<seq>` beside the batch's other
-hidden facts, and `wakes` takes the set as an argument. `_wakes` in `views.py` serves only the
+hidden facts, and `wakes` takes the set as an argument. `_wakes` in `event_views.py` serves only the
 reader's own entries of such an event, and nothing to a view without a reader. A claim, a release, a
 report, a request that blocks or unblocks the card, and a holder's isolation or removal write a `task_updated` when they move the
 status, after their own event, which never carries the token: a reader takes one event at a time
@@ -649,7 +649,7 @@ appears only on the return, which carries the cover that ran (a return within th
 **See:** events.md#member_updated-is-read-by-everyone-and-wakes-the-member-and-the-coordinators — 67c594b0-ca9e-4ef6-a3d7-e684c38a1085 — as of 2026-12-10
 **See:** https://github.com/oliver-zehentleitner/maity — 3b9d5cda-fd2f-4ff2-aca5-fe3b73b3bc0a — as of 2026-12-10
 
-`views.member_views` puts `last_delivered` in every agent's member view and in each entry of its
+`member_views.member_views` puts `last_delivered` in every agent's member view and in each entry of its
 `instances`. For `member_joined` and `member_updated`, `events.emit` removes the key from a copy of
 the payload, at both levels, before the row is written. The caller's view keeps it, so a member
 `PATCH` still answers as `GET` does (76f27814).

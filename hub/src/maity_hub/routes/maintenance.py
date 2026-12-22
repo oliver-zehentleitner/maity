@@ -11,10 +11,10 @@ from sqlalchemy import Connection, or_, select, update
 from maity_hub import clock, events, maintenance, paging
 from maity_hub import tables as t
 from maity_hub.admin import require_instance_admin
+from maity_hub.clock import ts
 from maity_hub.deps import HumanCaller, engine_of
 from maity_hub.errors import ApiError, invalid
 from maity_hub.models import InRange
-from maity_hub.views import ts
 
 router = APIRouter()
 

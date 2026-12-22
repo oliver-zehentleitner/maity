@@ -30,11 +30,13 @@ from maity_hub import (
 from maity_hub import tables as t
 from maity_hub.access import Membership
 from maity_hub.auth.caller import Caller
+from maity_hub.clock import ts
 from maity_hub.errors import ApiError, invalid
 from maity_hub.events import Actor, emit, lock_project, on_commit
 from maity_hub.ids import new_id
+from maity_hub.member_views import member_view
 from maity_hub.plain_text import plain_line
-from maity_hub.views import member_view, principal_id, ts
+from maity_hub.principals import principal_id
 
 OWNER_KIND = "bridge_owner"  # the personal consent of the bridge's owner
 PROJECT_KIND = "bridge_project"  # the project's consent, any human with members:admin

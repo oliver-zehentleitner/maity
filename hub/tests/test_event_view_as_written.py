@@ -13,8 +13,8 @@ from sqlalchemy import Connection, Engine, select
 
 from maity_hub import attachments, events
 from maity_hub import tables as t
+from maity_hub.event_views import event_views
 from maity_hub.routes import events as event_routes
-from maity_hub.views import event_views
 from tests import factory, flow
 from tests.conftest import ClientFactory
 from tests.test_attachments import put

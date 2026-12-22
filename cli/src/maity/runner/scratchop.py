@@ -17,7 +17,8 @@ there (`python -I -m maity.runner.scratchop`, `maity runner scratchop`), which p
 answer as one JSON line.
 
 Imports only the standard library and maity modules that do the same (today `maity.clonecheck`,
-for the placement id pattern, and `maity.names`): the module runs with `-I` on the agents' side.
+for the placement id pattern, `maity.names` and `maity.fdwalk`): the module runs with `-I` on the
+agents' side.
 """
 
 from __future__ import annotations
@@ -33,7 +34,7 @@ import sys
 from collections.abc import Callable, Iterator, Sequence
 from pathlib import PurePath
 
-from maity import clonecheck
+from maity import clonecheck, fdwalk
 from maity.names import TOKEN as TOKEN
 
 OPS = ("make", "size", "remove", "holder")
@@ -85,15 +86,12 @@ class Unsupported(OSError):
 
 
 def supported() -> bool:
-    """Whether this system opens a directory from another without following a link, removes a
-    tree from a descriptor, and writes and links a name relative to one (not Windows)."""
-    return (
-        hasattr(os, "O_NOFOLLOW") and os.open in os.supports_dir_fd
-        and os.rmdir in os.supports_dir_fd and hasattr(os, "fwalk")
-        # os.replace shares renameat with os.rename, which is the member listed for it.
-        and os.rename in os.supports_dir_fd and os.symlink in os.supports_dir_fd
-        and os.unlink in os.supports_dir_fd
-    )  # fmt: skip
+    """Whether this system opens a directory from another without following a link
+    (fdwalk.supported), removes a tree from a descriptor, and writes and links a name relative
+    to one (not Windows)."""
+    # os.replace shares renameat with os.rename, which is the member listed for it.
+    calls = (os.rmdir, os.rename, os.symlink, os.unlink)
+    return fdwalk.supported(calls) and hasattr(os, "fwalk")
 
 
 def _below(path: str, under: str, former: bool = False) -> list[str]:
@@ -147,34 +145,39 @@ def holder(under: str, path: str) -> dict[str, object]:
     return {"result": "made"}
 
 
+def _down(fd: int, names: Sequence[str], make: fdwalk.Make = None) -> int:
+    """The directory `names` lead to from the open `fd`, each opened from the one before
+    without following a link (fdwalk.descend, `make` as it takes it): OnTheWay for a link or
+    a non-directory; any other failure, a missing name (FileNotFoundError) included, is raised
+    as the open raised it."""
+    try:
+        return fdwalk.descend(fd, names, make)
+    except fdwalk.StepError as exc:
+        if exc.kind in ("link", "not_dir"):
+            raise OnTheWay(f"{exc.name} is a link or not a directory; nothing done") from None
+        raise exc.original from None
+
+
 def _step(fd: int, name: str, make: int | None) -> int:
     """The directory `name` in `fd`, opened without following a link; created with mode
     `make` first when missing."""
-    if make is not None:
-        with contextlib.suppress(FileExistsError):
-            os.mkdir(name, make, dir_fd=fd)
-    try:
-        return os.open(name, _FOLDER | os.O_NOFOLLOW, dir_fd=fd)
-    except OSError as exc:
-        if exc.errno in (errno.ELOOP, errno.ENOTDIR, errno.EMLINK):
-            raise OnTheWay(f"{name} is a link or not a directory; nothing done") from None
-        raise
+    return _down(fd, [name], make)
 
 
 @contextlib.contextmanager
 def _opened(under: str, names: Sequence[str], make: bool) -> Iterator[int]:
     """The descriptor of the directory `names` lead to from `under`, each opened from the one
     before (`make`: created when missing, the innermost one 0700)."""
-    fd = os.open(under, _FOLDER)  # the root the runner was configured with
+    last = len(names) - 1
+    fd = os.open(under, _FOLDER)  # the root the runner was configured with, as it stands
     try:
-        for index, name in enumerate(names):
-            mode = (0o700 if index == len(names) - 1 else 0o777) if make else None
-            inner = _step(fd, name, mode)
-            os.close(fd)
-            fd = inner
-        yield fd
+        inner = _down(fd, names, (lambda i, _: 0o700 if i == last else 0o777) if make else None)
+    finally:  # `inner` is held by now: a failing close of the root cannot leave it unowned
+        fdwalk.release(fd)
+    try:
+        yield inner
     finally:
-        os.close(fd)
+        os.close(inner)
 
 
 def _size(fd: int) -> int:
@@ -197,16 +200,9 @@ def make(under: str, path: str) -> dict[str, object]:
     names = _below(path, under)
     with _opened(under, [], make=False) as root:
         holder_fd = _holder(root, make=True)  # checked at every make: this user's, no link
-        fd = holder_fd
-        try:
-            for name in [*names[1:], "tmp"]:
-                inner = _step(fd, name, 0o700)
-                if fd != holder_fd:
-                    os.close(fd)
-                fd = inner
-        finally:  # the one opened last too, when a step on the way fails (A2045)
-            if fd != holder_fd:
-                os.close(fd)
+        try:  # every descriptor of the walk closed, when a step on the way fails too (A2045)
+            os.close(_down(holder_fd, [*names[1:], "tmp"], 0o700))
+        finally:
             os.close(holder_fd)
     with _opened(under, names, make=False) as scratch:
         # The scratch itself private too, not only its `tmp`: mkdir left it to the umask.
@@ -364,7 +360,7 @@ def remove(under: str, path: str) -> dict[str, object]:
                 try:
                     project = _step(holder_fd, names[1], None)
                 finally:
-                    os.close(holder_fd)
+                    fdwalk.release(holder_fd)
                 try:
                     return _remove_in(project, names[-1])
                 finally:
@@ -689,7 +685,7 @@ def _tmp_parent(root: str, parent: str, uid: int) -> Iterator[int | None]:
             yield None
             return
     finally:
-        os.close(base_fd)
+        fdwalk.release(base_fd)
     try:
         _verify_dir(fd, parent, uid)
         yield fd
@@ -747,7 +743,7 @@ def tmp_make(path: str, uid: int | None = None) -> dict[str, object]:
     try:
         parent_fd = _tmp_dir(base_fd, parent, uid, TMP_PARENT_MODE, fresh=False)
     finally:
-        os.close(base_fd)
+        fdwalk.release(base_fd)
     try:
         leaf_fd = _tmp_dir(parent_fd, leaf, uid, TMP_LEAF_MODE, fresh=True)
         try:

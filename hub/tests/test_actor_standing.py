@@ -12,8 +12,8 @@ from sqlalchemy import Engine, insert, select, update
 from maity_hub import clock, events
 from maity_hub import tables as t
 from maity_hub.access import member_row
+from maity_hub.event_views import event_views
 from maity_hub.routes.conversations import Outsider
-from maity_hub.views import event_views
 from tests import flow
 from tests.conftest import ClientFactory
 from tests.test_mentions import second_owners_agent

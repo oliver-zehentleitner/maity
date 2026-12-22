@@ -152,9 +152,14 @@ def test_the_owner_circle_reads_the_owner_s_agents(migrated: Engine, world: Worl
     not; any other circle is read by all."""
     rnd = _round(world.owner)
 
+    def caller(kind: str, principal_id: str) -> SimpleNamespace:
+        """A caller as `access.Membership` carries it: `reads` reads its row."""
+        agent_id, human_id = (principal_id, None) if kind == "agent" else (None, principal_id)
+        row = SimpleNamespace(agent_id=agent_id, human_id=human_id, id=0)
+        return SimpleNamespace(kind=kind, principal_id=principal_id, id=0, row=row)
+
     def reads(agent_id: str) -> bool:
-        mine = SimpleNamespace(kind="agent", principal_id=agent_id, id=0)
-        return circle.reads(conn, rnd, mine)
+        return circle.reads(conn, rnd, caller("agent", agent_id))
 
     def reads_member(agent_id: str) -> bool:
         return circle.reads_member(conn, rnd, SimpleNamespace(agent_id=agent_id, human_id=None))
@@ -164,9 +169,8 @@ def test_the_owner_circle_reads_the_owner_s_agents(migrated: Engine, world: Worl
             assert check(world.live) and check(world.deleted)
             assert not check(world.theirs)
             assert not check(UNKNOWN)
-        assert circle.reads(conn, _round(None), SimpleNamespace(kind="agent", principal_id=UNKNOWN))
-        stranger = SimpleNamespace(kind="human", principal_id=world.other, id=0)
-        assert not circle.reads(conn, rnd, stranger)
+        assert circle.reads(conn, _round(None), caller("agent", UNKNOWN))
+        assert not circle.reads(conn, rnd, caller("human", world.other))
 
 
 def test_members_owner_from_outside_keeps_its_bridge_check(migrated: Engine, world: World) -> None:

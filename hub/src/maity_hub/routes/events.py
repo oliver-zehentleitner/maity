@@ -54,11 +54,12 @@ from maity_hub.auth.caller import Caller, still_holds
 from maity_hub.config import Settings
 from maity_hub.deps import AnyCaller, EventsCaller, engine_of, settings_of, wait_of
 from maity_hub.errors import ApiError, forbidden, humans_only, invalid, not_found
+from maity_hub.event_views import event_views
 from maity_hub.ids import INSTANCE_PATTERN
 from maity_hub.models import Strict, Written, markdown
 from maity_hub.namespace import ProjectRoute
+from maity_hub.principals import member_id
 from maity_hub.scopes import OUTSIDE
-from maity_hub.views import event_views, member_id
 
 router = APIRouter(route_class=ProjectRoute)
 log = logging.getLogger(__name__)

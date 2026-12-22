@@ -19,14 +19,13 @@ from maity_hub.access import Membership
 from maity_hub.cards import CLOSED, done_scopes, open_claims
 from maity_hub.errors import ApiError
 from maity_hub.events import Actor, emit
+from maity_hub.principals import member_id, principal_id
 from maity_hub.scopes import counts_as, has_scope, in_admin_team
 
 HELD = ("in_progress", "blocked", "review")  # the cards a member holds that cover moves
 
 
 def _principal(row: Any) -> str:
-    from maity_hub.views import member_id  # views reads this module for its fields
-
     return str(member_id(row))
 
 
@@ -104,7 +103,7 @@ def may_substitute(member: Any) -> bool:
     """Whether this membership may be a cover's substitute, as it stands now (§6.12): it
     takes cards, and is no outsider's agent, no proxy and no steward. The one rule of the
     cover order when a cover starts and of area routing while it runs (`routed`)."""
-    from maity_hub import outsiders  # its imports reach the views this module is read by
+    from maity_hub import outsiders  # its imports reach member_views, which reads this module
 
     return (
         takes_cards(member)
@@ -372,7 +371,6 @@ def _move_card(
 
 def _announce_card(conn: Connection, project: Any, card_id: str, actor: Actor | None) -> None:
     from maity_hub.routes.tasks import audience  # tasks reads availability for its gate
-    from maity_hub.views import principal_id
 
     card = conn.execute(select(t.card).where(t.card.c.id == card_id)).one()
     emit(

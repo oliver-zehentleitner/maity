@@ -885,6 +885,53 @@ c6768529 left one revalidation per file: after #1518, a warm load of a signed-in
 - Session affinity during a deploy, to keep a browser on one pod: an ingress setting for a once-per-deploy case that `no-cache` already covers.
 - Taking the version from the request without comparing it with the body: a stale or foreign version would be cached for good with the wrong file.
 
+**Updated 2026-12-21 (tsk-581bcbm72g95):** the shell's "fresh reading" is now a look at the change time and size of `index.html` and of every file under `/assets/` on each answer; the document is composed again only when one of them moved, see fa790965-f01d-49ae-9d2a-4936b3f8dccb below. A page loaded just after a deploy still names the new dashboard.
+
+## The composed shell is kept while the change time and size of every dashboard file stay the same
+
+**Id:** fa790965-f01d-49ae-9d2a-4936b3f8dccb
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-581bcbm72g95, item 1 (from the clean-up audit tsk-hgnbapyw7hnh), which proposed a key of `index.html`'s change time and size plus a signature of the asset directories, or once per process; which of them, and the signature's shape, is the implementer's, 2026-12-21; `hub/tests/test_shell_cache.py`
+**Revisit when:** the stats' `loop_late` or thread numbers show the shell's file look-ups as a cost (about 170 `stat` calls an answer, in a worker thread), the dashboard gets a build step that names its files itself, or the dashboard directory is served from a file system whose change times are coarser than a deploy
+**See:** serving.md#the-shell-names-the-dashboards-files-by-version-and-that-request-is-cached-for-good — d427747e-e7f1-4226-a624-5284f8d61103 — as of 2026-12-21
+
+Every shell answer used to read `index.html`, rewrite it (`shell_document`, `versioned`),
+serialise the versions block and digest the dashboard's version again, on the event loop in
+`ShellRoute.handle`, and a stored public page built the same document a second time.
+`shell.composed_shell` now keeps the finished document per dashboard directory and public URL.
+Each answer still walks the asset directories and takes one `stat` per file and one of
+`index.html` (`shell._signature`: path, change time in nanoseconds, size), in a worker thread;
+it composes again only when that signature differs from the kept one. The shell's answer, the
+`/` route and a stored page's shell share the kept document. A kept answer refreshes the kept
+`Maity-Web-Version` (`_WEB_VERSIONS`) as composing did.
+
+**Reason:** d427747e holds that the shell is versioned from a fresh reading, so that a page
+loaded just after the files changed names the new dashboard and shows no refresh band
+(`test_web_version`, "a shell served just after a change names the new version"). Change time
+and size per file are exactly what `asset_form` already keeps a file's bytes and version by,
+so an equal signature means every `?v=` and the dashboard's version would come out the same:
+the kept document is the document a fresh composition would give. The signature is taken
+before the files are read, so a kept document is never older than its signature. What is
+saved is the read, the regular expressions, the JSON and the digest; what is left is the
+`stat` calls, which no longer run on the event loop. The one case that differs from before:
+`index.html` rewritten with the same size inside one tick of the file system's clock is not
+seen, as was already true of every file under `/assets/`.
+
+**Rejected alternatives:**
+- **Composing once per process** (the card's second option): the cheapest, and right for an
+  image whose files never change, but a file changed under a running hub (a checkout, a
+  mounted directory) would keep the old shell until a restart, against d427747e.
+- **A signature of the directories' own change times:** a handful of `stat` calls instead of
+  one per file, but a file rewritten in place does not move its directory's time, so an edit
+  would go unseen while the API's `Maity-Web-Version` moved on, and the page would show the
+  refresh band on every load.
+- **A time to live, as for `Maity-Web-Version`:** a shell served inside the window after a
+  deploy names the old dashboard, the case d427747e rules out.
+- **Only moving the composition to a worker thread** (the card's minimum): the loop is free,
+  but every answer still pays the read, the rewrite and the digest.
+
 ## A signed-in credential's reads have a limit per minute, and a project may cap open claims per member; both settings
 
 **Id:** aaf47866-499a-46f5-be4c-51319a781dd9

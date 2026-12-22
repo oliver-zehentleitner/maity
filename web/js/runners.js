@@ -767,7 +767,6 @@ window.Maity = window.Maity || {};
     // not (§15.6); a `foreign` one was placed by someone else before only the owner could.
     const linesOf = new Map();
     const projectPath = (full) => "/projects/" + M.api.projectPath(full);
-    const placementPath = (line) => projectPath(line.project) + "/placements/" + encodeURIComponent(line.id);
     function agentsOn(r) {
       const lines = linesOf.get(r.id);
       if (!lines) return null;
@@ -775,6 +774,17 @@ window.Maity = window.Maity || {};
         h("h4", null, M.t("runners.placements.title", { name: r.name })),
         lines.length ? h("ul", null, lines.map((line) => {
           const words = { agent: line.agent.handle, project: line.project };
+          // Stop and Remove as Managed agents builds them (M.placements.controls), in this page's
+          // words, small, through this page's act: each press sends its call, a refusal is said
+          // without reading again. Stop is offered on a line waiting for consent too: the
+          // owner's stop withdraws it (§15.6). The path is read when a call is sent.
+          const ctl = M.placements.controls(() => M.placements.placementPath(line.project, line.id), {
+            stop: { button: () => M.t("runners.placements.stop"), label: () => M.t("runners.placements.stop.label", words),
+              busy: () => M.t("runners.busy.stopping_agent"), failed: () => M.t("runners.failed.stopping_agent") },
+            remove: { button: () => M.t("runners.placements.remove"), label: () => M.t("runners.placements.remove.label", words),
+              busy: () => M.t("runners.busy.removing_agent"), failed: () => M.t("runners.failed.removing_agent"),
+              ask: () => M.t("runners.placements.remove.ask", words) },
+          }, act, { small: true });
           return h("li", null,
             // The instance as `handle#id` (§15.3): two of one agent on this runner told apart;
             // the owner's line carries no clone. None before the first pickup.
@@ -785,15 +795,9 @@ window.Maity = window.Maity || {};
               line.state ? [" · ", M.t("runners.placements.reported", { state: line.state })] : null,
               line.foreign ? [" · ", M.t("runners.placements.foreign")] : null),
             " ",
-            line.desired === "running" ? h("button", { type: "button", class: "small", "aria-label": M.t("runners.placements.stop.label", words),
-              onclick: () => act(M.t("runners.busy.stopping_agent"), M.t("runners.failed.stopping_agent"),
-                () => M.api.patch(placementPath(line), { desired: "stopped" })) }, M.t("runners.placements.stop")) : null,
+            line.desired === "running" ? ctl.stop() : null,
             " ",
-            h("button", { type: "button", class: "small danger", "aria-label": M.t("runners.placements.remove.label", words),
-              onclick: () => {
-                if (!window.confirm(M.t("runners.placements.remove.ask", words))) return;
-                act(M.t("runners.busy.removing_agent"), M.t("runners.failed.removing_agent"), () => M.api.del(placementPath(line)));
-              } }, M.t("runners.placements.remove")));
+            ctl.remove());
         })) : h("p", { class: "muted" }, M.t("runners.placements.empty")));
     }
     // Read, not kept: the caller keeps it (keepLines) only when its read is still the newest, so

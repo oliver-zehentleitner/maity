@@ -30,12 +30,11 @@ from maity import clonecheck, gitfacts, inclone, proc, repourl, textsafe
 # the repository (`host/<path>`, `repourl.recorded`) and the runner's PATH, where `maity gh` looks
 # gh up at each call (an older runner wrote the gh it found), one per line. Empty: not granted.
 # A record of the runner's, in its directory for the agent (`clonecheck.runner_record`); only
-# for Codex, which is never granted pull requests, at PULL_REQUESTS_PATH in the clone.
+# for Codex, which is never granted pull requests, at `.git/maity/pull_requests` in the clone.
 PULL_REQUESTS = "pull_requests"
 # The record's size limit, the runner's PATH included: a long PATH (Nix, module systems) is
 # cut to whole entries that fit when the runner writes it (adapters.pull_requests_record).
 RECORD_MAX = 65536
-PULL_REQUESTS_PATH = Path(".git", "maity", PULL_REQUESTS)
 BODY_MAX = 65536  # bytes; the forge's own limit for a pull request's body
 JSON_FIELDS = re.compile(r"[A-Za-z]+(,[A-Za-z]+)*")
 # A pull request named by its number or its head branch; never a URL or `owner:branch`.
@@ -60,8 +59,6 @@ ENV_PASSED = (
     "HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "NO_PROXY", "no_proxy",
 )  # fmt: skip
 ENV_SET = {"GH_PROMPT_DISABLED": "1", "GH_NO_UPDATE_NOTIFIER": "1", "NO_COLOR": "1"}
-# Whether the body file's walk (inclone) runs here; on Windows maity takes no body file.
-WALKS = inclone.WALKS
 
 ALLOWED = (
     "maity gh pr create --title <title> (--body <text> | --body-file <file in this clone or"
@@ -539,7 +536,7 @@ def body_file(root: Path, given: str, opened: clonecheck.Opened | None = None) -
         inclone.located(root, given, "--body-file", scratch)
     except inclone.Refused as exc:
         raise Refused(str(exc)) from None
-    if not WALKS:  # Windows
+    if not inclone.WALKS:  # Windows: the walk below (fdwalk.supported, as inclone took it)
         raise Refused(
             f"--body-file {given}: this system cannot open a file without following links;"
             " give the text with --body"

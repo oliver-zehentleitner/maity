@@ -9,7 +9,7 @@ from sqlalchemy import Engine, insert
 from maity_hub import clock
 from maity_hub import tables as t
 from maity_hub.ids import new_id
-from maity_hub.views import meat_proxy_note
+from maity_hub.member_views import meat_proxy_note
 from tests import factory
 from tests.conftest import ClientFactory
 

@@ -11,6 +11,7 @@ import re
 import subprocess
 import sys
 import time
+from contextlib import ExitStack
 from pathlib import Path
 from typing import Any
 
@@ -147,17 +148,15 @@ def cmd_approve(cfg: config.Config, args: argparse.Namespace) -> int:
 def cmd_stop_all(cfg: config.Config, args: argparse.Namespace) -> int:
     """Ends every agent session of this runner without the hub. The service must be stopped
     first: it would start every placement whose desired state is still `running` again."""
-    try:
-        lock = serve.hold_lock(cfg.state_dir)  # held to the end: no restart in between
-    except serve.Fatal:
-        raise Refused(
-            "the runner service is running and would start the agents again; stop it first "
-            "(systemctl stop maity-runner, or end `maity-runner serve`)"
-        ) from None
-    try:
+    with ExitStack() as lock:  # held to the end: no restart in between
+        try:
+            lock.enter_context(serve.one_service(cfg.state_dir))
+        except serve.Fatal:
+            raise Refused(
+                "the runner service is running and would start the agents again; stop it first "
+                "(systemctl stop maity-runner, or end `maity-runner serve`)"
+            ) from None
         return _stop_all(cfg, args)
-    finally:
-        lock.close()
 
 
 def _stop_all(cfg: config.Config, args: argparse.Namespace) -> int:
@@ -311,13 +310,19 @@ def cmd_gc(cfg: config.Config, args: argparse.Namespace) -> int:
     if cfg.local is None:
         raise Refused("gc is for the local backend in this version")
     # Removing holds the service's lock: nothing starts in a clone while it goes.
-    try:
-        lock = serve.hold_lock(cfg.state_dir) if args.yes else None
-    except serve.Fatal:
-        raise Refused(
-            "the runner service is running; stop it before removing workspaces, or run gc "
-            "without --yes to list them"
-        ) from None
+    with ExitStack() as lock:
+        if args.yes:
+            try:
+                lock.enter_context(serve.one_service(cfg.state_dir))
+            except serve.Fatal:
+                raise Refused(
+                    "the runner service is running; stop it before removing workspaces, or run "
+                    "gc without --yes to list them"
+                ) from None
+        return _gc(cfg, args, with_skills)
+
+
+def _gc(cfg: config.Config, args: argparse.Namespace, with_skills: bool) -> int:
     try:
         pairs, agents, ids, keys = _active_with_skills(cfg)
         if args.revoked:
@@ -340,9 +345,6 @@ def cmd_gc(cfg: config.Config, args: argparse.Namespace) -> int:
             print("nothing removed; pass --yes to remove what is listed as removable")
     except serve.Fatal as exc:
         raise Refused(str(exc)) from None
-    finally:
-        if lock is not None:
-            lock.close()
     return 0
 
 

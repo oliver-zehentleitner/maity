@@ -32,6 +32,7 @@ from maity_hub.errors import ApiError, invalid, not_found, rate_limited, require
 from maity_hub.events import Actor, emit, lock_project, newest_seq
 from maity_hub.plain_text import plain_line
 from maity_hub.policy import CLOSED_STATES
+from maity_hub.principals import handles_of
 from maity_hub.ratelimit import Limiter
 from maity_hub.scopes import has_scope, joined_expert_fields
 
@@ -121,8 +122,6 @@ def view(
 
 def handles_now(conn: Connection, rows: Sequence[Any]) -> dict[str, str]:
     """Per invitation by handle, the bound account's current handle: a rename shows."""
-    from maity_hub.views import handles_of
-
     current = handles_of(conn, (row.invitee_id for row in rows))
     return {row.id: current[row.invitee_id] for row in rows if row.invitee_id in current}
 
@@ -295,7 +294,7 @@ def admit(
     (§3.4). Their other open invitations by handle to this project end with it. Returns the
     new member's view."""
     from maity_hub import project_roles, restricted, start_tabs
-    from maity_hub.views import member_view
+    from maity_hub.member_views import member_view
 
     now = clock.now()
     project = conn.execute(select(t.project).where(t.project.c.id == row.project_id)).one()

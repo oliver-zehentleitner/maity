@@ -1382,3 +1382,164 @@ def test_the_worktree_prune_calls_no_private_name_of_the_clone_check() -> None:
 
     source = Path(worktree.__file__).read_text(encoding="utf-8")
     assert re.findall(r"clonecheck\._\w+", source) == []
+
+
+# --- the bounded reads: a ref copied, a runner's record, the clone's root ----------------------
+
+walks = pytest.mark.skipif(not clonecheck._walks(), reason="POSIX: the descriptor walk")
+
+
+@walks
+def test_a_ref_is_read_up_to_its_limit_and_only_as_a_regular_file(tmp_path: Path) -> None:
+    (tmp_path / "HEAD").write_bytes(b"ref: refs/heads/work\n")  # 21 bytes
+    (tmp_path / "refs").mkdir()
+    (tmp_path / "linked").symlink_to(tmp_path / "HEAD")
+    top = os.open(tmp_path, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        assert clonecheck._read_regular("HEAD", top, 21) == b"ref: refs/heads/work\n"
+        with pytest.raises(clonecheck.Refused, match=r"^\.git/HEAD is larger than maity copies$"):
+            clonecheck._read_regular("HEAD", top, 20)
+        with pytest.raises(clonecheck.Refused, match=r"^\.git/refs is not a regular file$"):
+            clonecheck._read_regular("refs", top, 100)
+        with pytest.raises(OSError):  # the open itself refuses a link; _copy_refs names it
+            clonecheck._read_regular("linked", top, 100)
+    finally:
+        os.close(top)
+
+
+@walks
+def test_a_fifo_where_a_ref_is_read_is_refused_instead_of_read(tmp_path: Path) -> None:
+    """A FIFO in `.git` where a ref is copied (HEAD, packed-refs, a loose ref) is refused as not
+    a regular file, before anything is read from it, as a directory there is."""
+    os.mkfifo(tmp_path / "HEAD")
+    top = os.open(tmp_path, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        with pytest.raises(clonecheck.Refused, match=r"^\.git/HEAD is not a regular file$"):
+            clonecheck._read_regular("HEAD", top, clonecheck.REF_MAX)
+    finally:
+        os.close(top)
+    dot_git = _git_dir(tmp_path / "clone")
+    (dot_git / "refs" / "heads" / "work").unlink()
+    os.mkfifo(dot_git / "refs" / "heads" / "work")
+    private = tmp_path / "private"
+    private.mkdir()
+    top = os.open(dot_git, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        with pytest.raises(clonecheck.Refused, match=r"^\.git/work is not a regular file$"):
+            clonecheck._copy_refs(dot_git, private, top)
+    finally:
+        os.close(top)
+
+
+def _git_dir(tmp_path: Path) -> Path:
+    dot_git = tmp_path / ".git"
+    (dot_git / "refs" / "heads").mkdir(parents=True)
+    (dot_git / "refs" / "tags").mkdir()
+    (dot_git / "HEAD").write_text("ref: refs/heads/work\n")
+    (dot_git / "packed-refs").write_text("# pack-refs with: peeled\n" + "1" * 40 + " refs/x\n")
+    (dot_git / "refs" / "heads" / "work").write_text("2" * 40 + "\n")
+    return dot_git
+
+
+@walks
+def test_the_refs_of_a_plain_git_are_copied_as_they_are(tmp_path: Path) -> None:
+    dot_git = _git_dir(tmp_path)
+    private = tmp_path / "private"
+    private.mkdir()
+    top = os.open(dot_git, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        clonecheck._copy_refs(dot_git, private, top)
+    finally:
+        os.close(top)
+    for name in ("HEAD", "packed-refs", "refs/heads/work"):
+        assert (private / name).read_bytes() == (dot_git / name).read_bytes(), name
+    assert (private / "refs" / "tags").is_dir() and not (private / "shallow").exists()
+
+
+@walks
+@pytest.mark.parametrize(
+    "name, limit", [("HEAD", clonecheck.REF_MAX), ("packed-refs", clonecheck.PACKED_REFS_MAX)]
+)
+def test_an_oversize_head_or_packed_refs_is_not_copied(
+    tmp_path: Path, name: str, limit: int
+) -> None:
+    dot_git = _git_dir(tmp_path)
+    with (dot_git / name).open("wb") as fh:
+        fh.truncate(limit + 1)
+    private = tmp_path / "private"
+    private.mkdir()
+    top = os.open(dot_git, os.O_RDONLY | os.O_DIRECTORY)
+    said = rf"^\.git/{name} is larger than maity copies$"
+    try:
+        with pytest.raises(clonecheck.Refused, match=said):
+            clonecheck._copy_refs(dot_git, private, top)
+    finally:
+        os.close(top)
+
+
+@walks
+def test_a_runners_record_is_read_up_to_its_limit_and_only_as_a_regular_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """In the runner's directory for the agent: the bytes up to the limit, FileNotFoundError
+    when there is none (`ghpr.granted` and `lead_granted` read that as not granted), and an
+    OSError naming why for anything else."""
+    root = tmp_path / "clone"
+    root.mkdir()
+    private = tmp_path / "agent" / "git"
+    private.mkdir(parents=True)
+    monkeypatch.setenv(clonecheck.GIT_PRIVATE_ENV, str(private))
+    (private / "lead").write_bytes(b"lead\n")
+    assert clonecheck.runner_record(root, None, "lead", 5) == b"lead\n"
+    with pytest.raises(OSError, match="^lead: larger than the runner writes$"):
+        clonecheck.runner_record(root, None, "lead", 4)
+    with pytest.raises(FileNotFoundError):
+        clonecheck.runner_record(root, None, "absent", 64)
+    (private / "folder").mkdir()
+    os.mkfifo(private / "pipe")
+    for name in ("folder", "pipe"):  # the FIFO returns at once
+        with pytest.raises(OSError, match=f"^{name}: not a regular file$"):
+            clonecheck.runner_record(root, None, name, 64)
+    (private / "linked").symlink_to(private / "lead")
+    with pytest.raises(OSError) as linked:
+        clonecheck.runner_record(root, None, "linked", 64)
+    assert not isinstance(linked.value, FileNotFoundError)
+
+
+@walks
+def test_codexs_record_in_the_clone_is_read_through_the_checked_git(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "clone"
+    (root / ".git" / "maity").mkdir(parents=True)
+    (root / ".git" / "maity" / "git").write_bytes(b"/usr/bin/git\n")
+    monkeypatch.setenv(clonecheck.GIT_PRIVATE_ENV, clonecheck.IN_CLONE)
+    top = os.open(root / ".git", os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        assert clonecheck.runner_record(root, top, "git", 64) == b"/usr/bin/git\n"
+        with pytest.raises(OSError, match="^git: larger than the runner writes$"):
+            clonecheck.runner_record(root, top, "git", 4)
+        with pytest.raises(FileNotFoundError):
+            clonecheck.runner_record(root, top, "absent", 64)
+    finally:
+        os.close(top)
+
+
+@walks
+def test_a_clone_root_reached_through_a_link_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Unlike the runner's own anchors, the clone's root is the agent's to change: it is opened
+    without following a link, even one that names the recorded clone."""
+    real = tmp_path / "real"
+    (real / ".git").mkdir(parents=True)
+    linked = tmp_path / "linked"
+    linked.symlink_to(real, target_is_directory=True)
+    found = os.lstat(real / ".git")
+    monkeypatch.setenv(clonecheck.GIT_DEVICE_ENV, str(found.st_dev))
+    monkeypatch.setenv(clonecheck.GIT_INODE_ENV, str(found.st_ino))
+    with pytest.raises(clonecheck.Refused, match="cannot be opened as a directory"):
+        with clonecheck.opened_clone(linked):
+            pass
+    with clonecheck.opened_clone(real) as opened:
+        assert opened is not None

@@ -31,7 +31,7 @@ from typing import Any
 
 from sqlalchemy import Connection, Engine, and_, insert, select, update
 
-from maity_hub import clock, maintenance, worker_runs, write_guard
+from maity_hub import clock, maintenance, own_settings, worker_runs, write_guard
 from maity_hub import tables as t
 from maity_hub.cards import SOME_INSTANCE, open_claims
 from maity_hub.events import transaction
@@ -231,26 +231,6 @@ def _reason(
     return "silent"
 
 
-def _thresholds(conn: Connection, owner_id: str, project_ids: set[str]) -> dict[str, int]:
-    """Minutes per project for this owner: their override there, else their personal
-    default (§6.2), whether or not they are a member of the project."""
-    personal = int(preferences.preferences(conn, owner_id)["not_listening"]["minutes"])
-    found = dict.fromkeys(project_ids, personal)
-    if not project_ids:
-        return found
-    for project_id, own in conn.execute(
-        select(t.membership.c.project_id, t.membership.c.own_settings).where(
-            t.membership.c.human_id == owner_id,
-            t.membership.c.active.is_(True),
-            t.membership.c.project_id.in_(project_ids),
-        )
-    ):
-        minutes = ((own or {}).get("not_listening") or {}).get("minutes")
-        if minutes is not None:
-            found[project_id] = int(minutes)
-    return found
-
-
 def away_of(conn: Connection, owner_id: str, now: datetime | None = None) -> list[Away]:
     """The owner's instances that are away now: the episodes, oldest first, then the stalled
     holders, longest silent first. An instance that is both is listed once, as a stalled
@@ -258,7 +238,7 @@ def away_of(conn: Connection, owner_id: str, now: datetime | None = None) -> lis
     now = now or clock.now()
     episodes = _episodes(conn, owner_id)
     holders = _holders(conn, owner_id, now)
-    minutes = _thresholds(
+    minutes = own_settings.thresholds(
         conn,
         owner_id,
         {r.project_id for r in episodes} | {h[0].project_id for h in holders},

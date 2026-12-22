@@ -39,8 +39,8 @@ from maity_hub.auth.caller import Caller
 from maity_hub.errors import ApiError, invalid
 from maity_hub.events import Actor, lock_project
 from maity_hub.plain_text import plain_line
+from maity_hub.principals import principal_id
 from maity_hub.scopes import has_scope, in_admin_team
-from maity_hub.views import principal_id
 
 KIND = "foreign_agent_change"
 # `role_base` goes with `role` (a role change sets both, §2.3): it waits for the owner too, but

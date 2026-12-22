@@ -14,16 +14,16 @@ from typing import Any
 
 from sqlalchemy import and_, func, insert, or_, select, update
 
-from maity_hub import clock, mentions, namespace, paging
+from maity_hub import clock, mentions, namespace, paging, principal_locks
 from maity_hub import tables as t
 from maity_hub.auth.caller import Caller, attachment_in, in_attachment
+from maity_hub.clock import ts
 from maity_hub.errors import ApiError, invalid, not_found
 from maity_hub.events import Actor, emit
 from maity_hub.ids import new_id
 from maity_hub.mentions import PING_WINDOW, PINGS_PER_WINDOW, global_name
 from maity_hub.policy import CLOSED_STATES
 from maity_hub.ratelimit import Limiter
-from maity_hub.views import ts
 
 PREFIX = "xch-"
 MIN_AGENTS = 2  # besides the owner (§9.5)
@@ -39,11 +39,6 @@ OWNER_PINGS = Limiter(PINGS_PER_WINDOW, PING_WINDOW, name="cross_chats.OWNER_PIN
 def _activity_of(row: Any) -> datetime:
     found: datetime = row.last_message_at or row.created_at
     return found
-
-
-def lock_owner(conn: Any, owner_id: str) -> None:
-    """One owner's creates and quota, serialised on the account row."""
-    conn.execute(select(t.human.c.id).where(t.human.c.id == owner_id).with_for_update()).one()
 
 
 def find(conn: Any, chat_id: str) -> Any:
@@ -244,7 +239,8 @@ def _join(conn: Any, chat_id: str, member_id: str, by: str | None, after: int) -
 def create(conn: Any, owner_id: str, title: str | None, participants: list[str]) -> str:
     """Create a chat the owner holds; returns its id. The owner is a participant whether
     or not `participants` names them."""
-    lock_owner(conn, owner_id)
+    # One owner's creates and quota, serialised on the account row; no such account raises.
+    principal_locks.lock_human(conn, owner_id, must_exist=True)
     agents = _checked_agents(conn, owner_id, participants, minimum=True, room=MAX_PARTICIPANTS - 1)
     if _shares_project(conn, owner_id, agents):
         raise invalid(

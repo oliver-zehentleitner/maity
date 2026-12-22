@@ -35,7 +35,14 @@ from typing import Any, NamedTuple
 from sqlalchemy import Connection, Engine, Select, delete, insert, or_, select, update
 from sqlalchemy.exc import IntegrityError
 
-from maity_hub import avatar_decode, avatar_generated, clock, image_tools, motifs
+from maity_hub import (
+    avatar_decode,
+    avatar_generated,
+    clock,
+    image_tools,
+    motifs,
+    principal_locks,
+)
 from maity_hub import tables as t
 from maity_hub.avatar_decode import NO_PRIVS, REFUSED
 from maity_hub.chunks import chunks
@@ -584,18 +591,6 @@ def at_size(
         return png, keep_size(conn, owner_id, source, etag, side, png), True
 
 
-def lock_owner(conn: Connection, owner_id: str) -> None:
-    """Serialise changes of one picture: two uploads must not both find no row and
-    both insert one. An organisation's is the row its deletion locks too (§6.26), so a picture
-    is not stored after the deletion removed the old one."""
-    table = (
-        t.org
-        if owner_id.startswith("org-")
-        else t.agent_profile if owner_id.startswith("agt-") else t.human
-    )
-    conn.execute(select(table.c.id).where(table.c.id == owner_id).with_for_update()).first()
-
-
 def drop_sizes(conn: Connection, owner_id: str, source: str | None = None) -> None:
     """The kept sizes go with the image they were made from (§6.10, Sizes); with no
     `source`, those of every source."""
@@ -639,7 +634,7 @@ def choose_motif(conn: Connection, agent_id: str, name: Any, caller: Any) -> Non
     if name is not None and (not isinstance(name, str) or motifs.current().named(name) is None):
         raise invalid({"avatar_motif": "unknown"}, "the hub ships no motif of that name")
     # The lock first: a reset holds it until its hold is written, so the check reads that hold.
-    lock_owner(conn, agent_id)
+    principal_locks.lock_principal(conn, agent_id)
     if name is not None:  # a motif restores a reset picture: not while its hold stands (§16.8)
         moderation.refuse_held(conn, "profile", agent_id, "remove")
     count_change(conn, agent_id)  # given back if this transaction rolls back
@@ -752,7 +747,8 @@ def readable(conn: Connection, caller: Any, owner_ids: Iterable[str]) -> set[str
     rest = wanted - found - orgs
     agents = {i for i in rest if i.startswith("agt-")}
     if agents:
-        from maity_hub import agent_owners  # views -> avatars -> agent_owners -> views
+        # member_views -> avatars -> agent_owners -> member_views
+        from maity_hub import agent_owners
 
         owners = agent_owners.owners_of(conn, agents)
         found |= {a for a in agents if owners.get(a) == me}

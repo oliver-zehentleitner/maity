@@ -38,6 +38,7 @@ from maity_hub import (
     inbox,
     maintenance,
     namespace,
+    own_settings,
     reports,
     restricted,
     stars,
@@ -46,9 +47,11 @@ from maity_hub import tables as t
 from maity_hub.access import Membership
 from maity_hub.auth import second_factor
 from maity_hub.chunks import chunks
+from maity_hub.clock import ts
+from maity_hub.member_views import git_identity
 from maity_hub.notifications import preferences as notification_preferences
 from maity_hub.notifications import records, security_events
-from maity_hub.views import git_identity, principal_ids, ts
+from maity_hub.principals import principal_ids
 
 FORMAT = 1
 
@@ -915,11 +918,7 @@ def _membership_view(row: Any, names: dict[str, str], member_ids: dict[int, str]
         "reports_to": member_ids.get(row.reports_to) if row.reports_to is not None else None,
         "areas": list(row.areas or []),
         # The person's own settings in this project, `null` for the personal default (§6.2).
-        "own_settings": {
-            "not_listening": {
-                "minutes": ((row.own_settings or {}).get("not_listening") or {}).get("minutes")
-            }
-        },
+        "own_settings": own_settings.own(row.own_settings),
         # An agent membership's "discuss first" override, set by its owner (§19.4); null for a
         # human's membership and where it follows the preference.
         "discuss_first": row.discuss_first,

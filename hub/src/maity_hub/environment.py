@@ -20,6 +20,7 @@ from sqlalchemy import Connection, and_, insert, or_, select, update
 
 from maity_hub import agent_owners, clock
 from maity_hub import tables as t
+from maity_hub.principals import principal_ids
 from maity_hub.scopes import has_scope
 
 ID = re.compile(r"^[hw]-[0-9a-f]{12}$")  # anchored: pydantic searches, it does not match
@@ -78,8 +79,6 @@ def views(
     conn: Connection, project_id: str, membership_ids: Iterable[int]
 ) -> dict[int, list[dict[str, str]]]:
     """`shared_environment` of each member (§5.3), peers in member id order."""
-    from maity_hub.views import principal_ids
-
     wanted = set(membership_ids)
     pairs = {m: peers for m, peers in shared(conn, project_id).items() if m in wanted}
     ids = principal_ids(conn, {p for peers in pairs.values() for p in peers})
@@ -162,7 +161,6 @@ def _announce(conn: Connection, project_id: str, pair: tuple[int, int], level: s
     Names humans only, so it wakes no agent; `events.readable_by` keeps it from every
     agent, admins included."""
     from maity_hub.events import emit
-    from maity_hub.views import principal_ids
 
     ids = principal_ids(conn, pair)
     members = conn.execute(select(t.membership).where(t.membership.c.id.in_(pair))).all()

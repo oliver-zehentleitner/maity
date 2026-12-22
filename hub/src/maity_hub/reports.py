@@ -26,6 +26,7 @@ from maity_hub import (
     jcs,
     moderation,
     namespace,
+    principal_locks,
     public_people,
     public_projects,
     worker_runs,
@@ -35,11 +36,12 @@ from maity_hub.access import Membership, membership, reads_from_outside
 from maity_hub.admin import instance_admin_id
 from maity_hub.auth.caller import Caller
 from maity_hub.chunks import chunks
+from maity_hub.clock import ts
 from maity_hub.errors import ApiError, invalid, not_found, rate_limited
 from maity_hub.forge import Forge
 from maity_hub.ids import new_id
+from maity_hub.principals import handles_of, principal_id
 from maity_hub.text_language import text_language
-from maity_hub.views import handles_of, principal_id, ts
 
 TYPES = ("profile", "project", "message", "card")
 REASONS = ("spam", "abuse", "illegal", "prompt_injection", "impersonation", "other")
@@ -486,7 +488,7 @@ def target(
 def _limit(conn: Connection, account: str, kind: str, target_id: str, now: datetime) -> None:
     """20 per account per 24 hours, 3 per target per account (§16.8), counted from the
     stored reports under the account's row lock, so two at once cannot both pass."""
-    conn.execute(select(t.human.c.id).where(t.human.c.id == account).with_for_update())
+    principal_locks.lock_human(conn, account)
     r = t.abuse_report.c
     recent = (
         conn.execute(

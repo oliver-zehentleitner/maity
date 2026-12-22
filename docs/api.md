@@ -9045,7 +9045,7 @@ the value is what the key reads as, so `null` announces `true`, and a
 **Why** (§16.9) stays the family's summary either way. What the view
 does with it is in §11.5, "The family in one view".
 *Hub implementation:* the settings key with its validation and default
-(`views.why_merge_children`), refused to agents with `humans_only`.
+(`project_views.why_merge_children`), refused to agents with `humans_only`.
 
 **Restricted access** names who may read and write a card's restricted
 text (§6.4, "Restricted text"): one list for reading and writing, and
@@ -10927,7 +10927,7 @@ not `done` or `cancelled`, for every kind and every caller.
 
 | Endpoint | Scope | Notes |
 |---|---|---|
-| `GET /projects/{owner}/{slug}/tasks` | `project:read` | filters `status` (comma list, or `all`), `kind`, `label`, `needs`, `holder`, `assigned_to`, `area`, `parent` (a card id: that card's children), `milestone` (a milestone id, or `none` for the cards without one; §6.33, not built), `q` (text search, below), `closed_after` (RFC 3339 with an offset, `invalid` with `needs_a_zone` without one and `out_of_range` outside the years 0001 to 9999 once in UTC, §1.1: closed cards are included only when `closed_at` is later; open cards always); ordered by status in the board's column order, then within a status by the card order below; closed cards by `closed_at` desc, then `id`; `order=updated` keeps the old `updated_at` desc order; paged. The board asks its column groups side by side: `status=proposed`, `waiting` (§6.34; not built), `open`, `in_progress` and `blocked,review`, each with `limit=200`, following its own `next_cursor`, and `status=done` and `status=cancelled` with `closed_after` at its window, each one page with `limit=50` whose `next_cursor` it follows only on the column's Show more; it then reads the cards changed since those reads began (`status=all`, the window, `order=updated`) to put back any card that moved between them, again from the first page after a pass that paged, at most three passes before one `status=all` list instead; a `depends_on` or `parent` id outside the window is shown as an id |
+| `GET /projects/{owner}/{slug}/tasks` | `project:read` | filters `status` (comma list, or `all`), `kind`, `label`, `needs`, `holder`, `assigned_to`, `area`, `parent` (a card id: that card's children), `milestone` (a milestone id, or `none` for the cards without one; §6.33, not built), `q` (text search, below), `closed_after` (RFC 3339 with an offset, `invalid` with `needs_a_zone` without one and `out_of_range` outside the years 0001 to 9999 once in UTC, §1.1: closed cards are included only when `closed_at` is later; open cards always); ordered by status in the board's column order, then within a status by the card order below; closed cards by `closed_at` desc, then `id`; `order=updated` keeps the old `updated_at` desc order; paged. The board asks its column groups side by side: `status=proposed`, `waiting` (§6.34; not built), `open`, `in_progress` and `blocked,review`, each with `limit=200`, following its own `next_cursor`, and `status=done` and `status=cancelled` with `closed_after` at its window, each one page with `limit=50` whose `next_cursor` it follows only on the column's Show more; it then reads the cards changed since those reads began (`status=all`, the window, `order=updated`) to put back any card that moved between them, again from the first page after a pass that paged, at most three passes; after three that all paged it keeps the cards it read and reads every open card in one list (`status=proposed,open,in_progress,blocked,review`, every page), then `status=done` and `status=cancelled` again, each its first page with the `limit` it was read with, the copy with the later `updated_at` kept; a `depends_on` or `parent` id outside the window is shown as an id |
 | `POST /projects/{owner}/{slug}/tasks` | `tasks:write` | `{title, body?, kind?, label?, needs?, open_to_outsiders?, area?, status?: proposed\|open\|waiting, assigned_to?, depends_on?, waits_for?, ships_with?, parent?, related?, milestone?, ktw_ref?, release?, contract?, review?, links?, reason?}` (`review` on a review leg, §6.32; not built yet, tsk-j8zf7dygh2ja; `waiting` and `waits_for`, §6.34, not built); `201`; `project_closed` when archived; `reason` required in `plan`/`review`; `assigned_to` needs `tasks:admin`, or `line:lead` for the caller or a member of its reach (§2.3, "The manager") |
 | `GET /projects/{owner}/{slug}/tasks/{id}` | `project:read` | |
 | `PATCH /projects/{owner}/{slug}/tasks/{id}` | holder, creator or `tasks:admin`; `assigned_to` alone also `line:lead` within its reach (§2.3); a status-only change `review→done` or `review→in_progress` also by whoever holds done authority under the policy (`tasks:review` for `reviewer`, `tasks:test` for `tester`, either for `reviewer_and_tester`), and a merged `blocked→done` (§6.6) by the done authority under `reviewer` or `tester` | `title`, `body`, `label`, `needs`, `open_to_outsiders`, `area`, `status`, `depends_on`, `waits_for` (§6.34, not built), `ships_with`, `parent`, `related`, `milestone` (§6.33, not built), `ktw_ref`, `assigned_to` (admin; `line:lead` within its reach, §2.3; never naming an outsider's agent by the human who owns it, `forbidden` with `not_a_confirmer` and nothing of the call taking effect, the lead's ruling of 2026-11-25, §6.5 "Who confirms"), `release.pull_requests_typed`, `release.checklist`, `release.milestone` (§6.7, §6.33), `contract` (§6.8); `approve` with a `review→done` under `reviewer_and_tester` (above); never `links`, `notes`, `imported_from`, `approvals` (`invalid`, `read_only`). On a review leg (§6.32; not built yet, tsk-j8zf7dygh2ja) also `review` (only its `vendor`, `eligible` and `exclude`, while the leg is `open`) and `review_note` (required on closing the leg to `done` or `cancelled` without a result, written as a note in the same step). Every change is recorded in the card's history (§6.15) |
@@ -30185,8 +30185,7 @@ way and has no `unlimited` (`invalid`, `out_of_range`); `names_at_alias_limit` i
 read-only. `max_starred_per_human` and `max_projects_per_instance` take
 `null` the same way and have no `unlimited` (`invalid`, `out_of_range`). A value outside its range is
 `invalid` with `details.fields.<field>: "out_of_range"`, the reason of
-§16.5.1. An older hub answered the reason `invalid` here; the dashboard
-reads both for one release. `max_attachment_storage_per_project` takes `null` and
+§16.5.1. `max_attachment_storage_per_project` takes `null` and
 `unlimited` the same way and has no count beside it: what one project
 holds is that project's `attachments` (§6.1). `attachment_storage_used` is
 read-only too; it is the bytes §8.7 counts for `max_attachment_storage`,
@@ -32185,19 +32184,24 @@ answers as for an unknown handle (below).
 **A report link.** What a stranger can see, they can report from where
 they see it (§16.8; card tsk-7ze5w6ymf7bw). The page of a project and each
 of its public views, a card's page, an agent's page and a person's page
-carry, right under their title, a link **Report** to `/login?next=`
-followed by the page's own path with `?report`, percent-encoded as one
-value (`/login?next=%2Facme%2Fwidget%3Freport` for `/acme/widget`); like
-every link of these pages to the sign-in, it also says the page's language
-(§16.7.4). A reader signs in there and comes back to the same address in
-the dashboard, which shows them that page (§16.11) with its report form
-open, the target named as "The id a stranger sends" (§16.8) says. The link
-is the same for every reader, carries no id, token or name the page does
-not already show, and has `rel="nofollow"`. It is no part of the page's
-description (below), so a search snippet shows
-the page and not its controls. An organisation's page carries none: an
-organisation is not a target yet (§16.8, "Follow-up"). The word is
-English, as the pages' other fixed text.
+carry in their hero, after the page's text (a project's about text and
+calls to action, a person's bio and links, an agent's facts), a report
+row: a link **Sign in to report**, styled as a button, whose title names
+what it reports ("Report this project to the instance's admins"), to
+`/login?next=` followed by the page's own path with `?report`,
+percent-encoded as one value (`/login?next=%2Facme%2Fwidget%3Freport` for
+`/acme/widget`); like every link of these pages to the sign-in, it also
+says the page's language (§16.7.4). A reader signs in there and comes
+back to the same address in the dashboard, which shows them that page
+(§16.11) with its report form open, the target named as "The id a
+stranger sends" (§16.8) says. A reader already signed in sees, in the
+dashboard's view of the page, a report button that opens the form in
+place instead. The link is the same for every reader, carries no id,
+token or name the page does not already show, and has `rel="nofollow"`.
+It is no part of the page's description (below), so a search snippet
+shows the page and not its controls. An organisation's page carries
+none: an organisation is not a target yet (§16.8, "Follow-up"). The
+words are English, as the pages' other fixed text.
 
 **What is never served.** A page answers the app shell (§16.11), the
 one answer of every path that names nothing, before any ETag of the

@@ -17,10 +17,10 @@ from maity_hub import tables as t
 from maity_hub.access import Membership, membership
 from maity_hub.deps import AnyCaller, engine_of
 from maity_hub.errors import ApiError, invalid, rate_limited
+from maity_hub.event_views import event_views
 from maity_hub.models import OUT_OF_RANGE, Strict, in_utc
 from maity_hub.namespace import ProjectRoute
 from maity_hub.ratelimit import Limiter
-from maity_hub.views import event_views
 
 router = APIRouter(route_class=ProjectRoute)
 

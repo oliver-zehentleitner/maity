@@ -301,7 +301,7 @@ window.Maity = window.Maity || {};
 
   // The project's settings in sub-tabs, each at an address of its own (tsk-chtvqs62cd10,
   // web/context/settings.md): General at settings itself, the others at settings/<tab>. Mine is
-  // one's own (js/notify-settings.js) and takes the owner's absence here.
+  // one's own (js/project-mine.js) and takes the owner's absence here.
   const SETTINGS_TABS = [
     ["general", () => M.t("settings.tab.general")],
     ["members", () => M.t("settings.tab.members")],
@@ -776,7 +776,8 @@ window.Maity = window.Maity || {};
     // The project's own roles on a base that works may be offered too (§2.3, §6.1); without them the built-in ones stay.
     // Added beside the others, so that what was ticked or typed meanwhile stays. A failed read
     // is said in the hint line: else a custom role missing from the list looks like none offered.
-    M.api.get(ctx.base + "/roles").then((r) => {
+    // The view's one read (M.trust.rolesRead), which the Roles section on this tab shares.
+    M.trust.rolesRead(ctx).then((r) => {
       ((r && r.custom) || []).filter((x) => OUTSIDE_BASES.includes(x.base) && !M.trust.ROLES.includes(x.name)).map((x) => x.name)
         .filter((name) => !offered.includes(name)).forEach((name) => {
           offered.push(name);
@@ -1094,9 +1095,9 @@ window.Maity = window.Maity || {};
   // together; the start dialog's placement_quota links here. A human with project:admin, with a
   // reason, as every policy field; the hub refuses it to every agent (tsk-6s5n7egy4e5r). n is the
   // project's active placements as GET …/placements lists them.
-  const PLACEMENTS_DEFAULT = 8, PLACEMENTS_MAX = 1000;
+  const PLACEMENTS_MAX = 1000;
   function maxPlacementsForm(ctx, save) {
-    const current = ctx.project.policy.max_placements === undefined ? PLACEMENTS_DEFAULT : ctx.project.policy.max_placements;
+    const current = ctx.project.policy.max_placements;
     const max = h("input", { id: "max-placements", type: "number", min: "0", max: String(PLACEMENTS_MAX), step: "1", "aria-describedby": "max-placements-count" });
     max.value = String(current);
     const count = h("p", { class: "hint", id: "max-placements-count", "aria-live": "polite" });
@@ -1114,7 +1115,15 @@ window.Maity = window.Maity || {};
         if (max.value.trim() === "" || !Number.isInteger(n) || n < 0 || n > PLACEMENTS_MAX) { error.textContent = M.t("settings.max_placements.bad_max"); max.focus(); return; }
         if (n === current) return;
         if (!reason.value.trim()) { reason.focus(); return; }
-        save({ policy: { max_placements: n }, reason: reason.value.trim() }, { saved: M.t("settings.max_placements.saved"), notSaved: M.t("settings.max_placements.not_saved") });
+        save({ policy: { max_placements: n }, reason: reason.value.trim() },
+          { saved: M.t("settings.max_placements.saved"), notSaved: M.t("settings.max_placements.not_saved") },
+          (err) => {
+            const d = err.details || {};
+            if ((d.fields || {})["policy.max_placements"] !== "above_ceiling" || !Number.isInteger(d.ceiling) || d.ceiling < 0) return false;
+            error.textContent = M.t("settings.max_placements.above_ceiling", { ceiling: d.ceiling });
+            max.focus();
+            return true;
+          });
       },
     },
     h("h2", { class: "panel-title" }, M.t("settings.max_placements.title")),

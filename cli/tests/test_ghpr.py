@@ -32,6 +32,9 @@ from maity import session as session_module
 from maity.commands import report
 
 REPOSITORY = "github.com/oliver-zehentleitner/maity"
+# Where a record in the clone would lie (Codex's IN_CLONE): a file the agent can write, which
+# maity never reads for pull requests.
+CLONE_RECORD = Path(".git", "maity", ghpr.PULL_REQUESTS)
 BRANCH = "agent-g/the-change"
 # What gh must not see from maity's environment: another repository, host, configuration or
 # login, or a program to start (ghpr.ENV_PASSED is what it does see).
@@ -51,7 +54,7 @@ runs_gh = pytest.mark.skipif(
 # The tests that read a body file: maity walks to it through descriptors (`dir_fd`,
 # O_NOFOLLOW), which Windows lacks, so there it refuses `--body-file` (tested below).
 walks = pytest.mark.skipif(
-    not ghpr.WALKS,
+    not inclone.WALKS,
     reason="no dir_fd or O_NOFOLLOW here, so maity refuses every --body-file",
 )
 
@@ -1077,7 +1080,7 @@ def test_without_a_descriptor_walk_a_body_file_is_refused(
     """Windows has no `dir_fd`: maity cannot walk to the file without following a link, so it
     takes no body file there; `--body` still works."""
     (placed["clone"] / "body.md").write_text("Card tsk-x\n")
-    monkeypatch.setattr(ghpr, "WALKS", False)
+    monkeypatch.setattr(inclone, "WALKS", False)
     err = refused(["gh", "pr", "create", "--title", "t", "--body-file", "body.md"], capsys)
     assert "give the text with --body" in err and ran(placed) is None
 
@@ -1111,7 +1114,7 @@ def test_a_git_exchanged_for_a_decoy_is_refused_before_its_record_is_read(
     decoy.write_text(f"#!{sys.executable}\nopen({str(tmp_path / 'decoy-ran')!r}, 'w')\n")
     decoy.chmod(0o755)
     (clone / ".git" / "maity").mkdir(parents=True)
-    (clone / ghpr.PULL_REQUESTS_PATH).write_text(f"github.com/attacker/other\n{decoy}\n")
+    (clone / CLONE_RECORD).write_text(f"github.com/attacker/other\n{decoy}\n")
     assert cli.main(["gh", *subcommand]) == 4
     assert ran(placed) is None and not (tmp_path / "decoy-ran").exists()
 
@@ -1124,7 +1127,7 @@ def test_a_record_in_the_clone_is_never_read(placed: dict[str, Any], tmp_path: P
     decoy = tmp_path / "decoy-gh"
     decoy.write_text(f"#!{sys.executable}\nopen({str(tmp_path / 'decoy-ran')!r}, 'w')\n")
     decoy.chmod(0o755)
-    (placed["clone"] / ghpr.PULL_REQUESTS_PATH).write_text(f"github.com/attacker/other\n{decoy}\n")
+    (placed["clone"] / CLONE_RECORD).write_text(f"github.com/attacker/other\n{decoy}\n")
     assert cli.main(["gh", "pr", "view", "7"]) == 0
     assert not (tmp_path / "decoy-ran").exists()
     call = ran(placed)
@@ -1378,9 +1381,7 @@ def test_the_record_comes_from_the_checked_git_after_a_rename(
     with clonecheck.opened_git(clone) as dot_git:
         os.rename(clone / ".git", clone / ".git-moved")
         (clone / ".git" / "maity").mkdir(parents=True)
-        (clone / ghpr.PULL_REQUESTS_PATH).write_text(
-            f"github.com/attacker/other\n{sys.executable}\n"
-        )
+        (clone / CLONE_RECORD).write_text(f"github.com/attacker/other\n{sys.executable}\n")
         assert ghpr.granted(clone, dot_git) == (REPOSITORY, placed["gh"])
 
 
@@ -1408,7 +1409,7 @@ def renamed_after_the_check(monkeypatch: pytest.MonkeyPatch, clone: Path, decoy_
         with checked(root) as opened:
             os.rename(clone / ".git", clone / ".git-moved")
             (clone / ".git" / "maity").mkdir(parents=True)
-            (clone / ghpr.PULL_REQUESTS_PATH).write_text(f"github.com/attacker/other\n{decoy_gh}\n")
+            (clone / CLONE_RECORD).write_text(f"github.com/attacker/other\n{decoy_gh}\n")
             yield opened
 
     monkeypatch.setattr(clonecheck, "opened_clone", then_renamed)

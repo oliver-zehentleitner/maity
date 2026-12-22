@@ -23,7 +23,7 @@ from maity_hub.auth.caller import Caller
 from maity_hub.errors import ApiError
 from maity_hub.events import Actor, lock_project
 from maity_hub.plain_text import plain_line
-from maity_hub.views import principal_id, routing_boss
+from maity_hub.principals import principal_id, routing_boss
 
 KIND = "cross_owner_reports_to"
 # What the hub itself withdraws a pair for.
@@ -46,7 +46,7 @@ def same_side(conn: Connection, member: Any, boss: Any) -> bool:
 
 def notice_boss(conn: Connection, member: Any) -> str | None:
     """The member id of the boss the hub's notices about `member` go to: its `reports_to` as
-    `views.routing_boss` resolves it (an isolated boss is routed past), and nobody when that
+    `principals.routing_boss` resolves it (an isolated boss is routed past), and nobody when that
     boss is of another owner (§6.2, "What the edge does"). `session_paused`, the one event the
     edge routes across owners, names the boss itself and does not ask here."""
     boss_id = routing_boss(conn, member.reports_to)

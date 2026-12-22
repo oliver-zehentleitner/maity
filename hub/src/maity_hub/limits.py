@@ -20,7 +20,7 @@ from typing import Any
 
 from sqlalchemy import Connection, Select, func, or_, select
 
-from maity_hub import attachments
+from maity_hub import attachments, principal_locks
 from maity_hub import instance_settings as store
 from maity_hub import tables as t
 from maity_hub.config import CAP_RANGES, Settings
@@ -210,7 +210,7 @@ PROJECTS = Cap("max_projects_per_owner", lambda: select(t.project.c.owner_id), p
 def lock_owner(conn: Connection, owner_id: str) -> None:
     """`SELECT … FOR UPDATE` on the owner's row, the human's or the organisation's."""
     table = t.human if owner_id.startswith("hum-") else t.org
-    conn.execute(select(table.c.id).where(table.c.id == owner_id).with_for_update())
+    principal_locks.lock_row(conn, table, owner_id)
 
 
 def refuse_over(

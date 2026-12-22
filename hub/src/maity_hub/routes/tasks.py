@@ -62,18 +62,14 @@ from maity_hub.errors import ApiError, forbidden, humans_only, invalid, not_foun
 from maity_hub.events import Actor, emit, lock_project
 from maity_hub.forge import Forge
 from maity_hub.ids import new_id
+from maity_hub.member_views import human_paused, paused
 from maity_hub.models import OUT_OF_RANGE, Strict, Written, in_utc, markdown, title
 from maity_hub.namespace import ProjectRoute
 from maity_hub.policy import REASON_STATES, keep_the_why_effective
+from maity_hub.principals import principal_id
 from maity_hub.routes.members import AREA
 from maity_hub.scopes import OUTSIDE, in_admin_team, role_tokens
-from maity_hub.views import (
-    human_paused,
-    paused,
-    principal_id,
-    task_view,
-    task_views,
-)
+from maity_hub.task_views import task_view, task_views
 
 router = APIRouter(route_class=ProjectRoute)
 

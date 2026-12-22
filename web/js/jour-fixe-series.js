@@ -100,8 +100,7 @@ window.Maity = window.Maity || {};
     monthWeekday.value = (r.month_weekday || {}).weekday || "mon";
     const time = h("input", { id: id("time"), type: "time" });
     time.value = s.time || "";
-    const zones = typeof Intl.supportedValuesOf === "function" ? Intl.supportedValuesOf("timeZone") : [];
-    const zoneList = h("datalist", { id: id("zones") }, zones.map((z) => h("option", { value: z })));
+    const zoneList = M.dom.zoneList(id("zones"));
     const zone = h("input", { id: id("timezone"), list: id("zones"), autocomplete: "off", spellcheck: "false" });
     // A new series proposes the reader's zone: the account's (#1530), the browser's while none is set.
     zone.value = s.timezone || (M.i18n.accountZone && M.i18n.accountZone()) || (Intl.DateTimeFormat().resolvedOptions().timeZone || "");
