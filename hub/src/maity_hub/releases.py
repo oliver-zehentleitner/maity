@@ -291,6 +291,15 @@ def close(conn: Connection, card_id: str, fg: forge.Forge) -> None:
     conn.execute(update(t.card).where(t.card.c.id == card.id).values(release_data=data))
 
 
+def open_release(conn: Connection, project_id: str) -> Any:
+    """The project's open release card (`release_in_flight`, at most one), or None."""
+    return conn.execute(
+        select(t.card).where(
+            t.card.c.project_id == project_id, t.card.c.release_in_flight.is_(True)
+        )
+    ).first()
+
+
 def _announce(conn: Connection, card: Any, version: str) -> None:
     emit(
         conn,
@@ -308,11 +317,7 @@ def recheck(conn: Connection, project_id: str, fg: forge.Forge) -> None:
     Called after anything readiness reads changed. The announcement is kept on
     the card, so it fires once per turn to ready, and again only after a turn back.
     """
-    card = conn.execute(
-        select(t.card).where(
-            t.card.c.project_id == project_id, t.card.c.release_in_flight.is_(True)
-        )
-    ).first()
+    card = open_release(conn, project_id)
     if card is None:
         return
     view = release_view(conn, card, fg)

@@ -342,11 +342,7 @@ def _new_release(conn: Connection, mine: Membership, body: ReleaseIn | None) -> 
         raise ApiError(
             409, "version_exists", f"a release {body.version} exists", {"release": taken.id}
         )
-    open_release = conn.execute(
-        select(t.card.c.id).where(
-            t.card.c.project_id == mine.project.id, t.card.c.release_in_flight.is_(True)
-        )
-    ).first()
+    open_release = releases.open_release(conn, mine.project.id)
     if open_release is not None:
         raise ApiError(
             409,
