@@ -2051,3 +2051,113 @@ def test_a_merge_scans_recheck_ends_only_its_own_projects_turn(
             select(t.ticker_source.c.scanned_until).where(t.ticker_source.c.project_id == first)
         ).scalar()
     assert cursor is None, "the first project's scan did not move its cursor"
+
+
+# --- pins for the G2 clean-up (tsk-j4000xbasxty): behaviour that the helpers below keep -----
+
+
+def test_the_release_round_reads_reported_and_typed_pull_requests_in_number_order(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine, github: FakeGitHub
+) -> None:
+    """`observe_release` reads the shipped cards' reported pull requests and the typed ones,
+    each once and by number, then the tag; a pull request the release does not name is
+    announced on no release."""
+    _, shipped = _reported_card(owner, make_client)  # reports pull request 7
+    release = owner.post(
+        "/projects/maintainer/maity/tasks",
+        {
+            "title": "0.1.0",
+            "kind": "release",
+            "release": {"version": "0.1.0"},
+            "depends_on": [shipped],
+        },
+    ).json()
+    path = f"/projects/maintainer/maity/tasks/{release['id']}"
+    typed = [{"number": 9}, {"number": 3}, {"number": 7}]
+    assert owner.patch(path, {"release": {"pull_requests_typed": typed}}).status_code == 200
+    for number in (3, 7, 9, 12):
+        github.pull(number)
+    github.tag("v0.1.0")
+    github.calls.clear()
+    assert probe.observe_release(migrated, READER, _project(migrated).id) is True
+    reads = [c for c in github.calls if "/pulls/" in c or "/git/ref/" in c]
+    assert reads == [
+        "/repos/acme/maity/pulls/3",
+        "/repos/acme/maity/pulls/7",
+        "/repos/acme/maity/pulls/9",
+        "/repos/acme/maity/git/ref/tags/v0.1.0",
+    ]
+    told = [set(e.payload["observations"]) for e in _events(migrated, "probe_observed")]
+    assert {"pr:3"} in told and {"pr:7"} in told and {"pr:9"} in told
+    before = len(_events(migrated, "probe_observed"))
+    project = _project(migrated)
+    probe.observe(migrated, READER, project, "pr", "12", max_age=0)  # not the release's
+    assert all(
+        "observations" not in e.payload for e in _events(migrated, "probe_observed")[before:]
+    )
+
+
+def test_a_release_tag_is_shown_with_its_stored_data_and_observed_at(
+    owner: flow.Human, migrated: Engine, github: FakeGitHub
+) -> None:
+    """`release.tag` is the stored row's data as it is plus `observed_at`; the probe's own
+    `stamped` shape leaves out the keys the hub keeps for itself (`_…`). Both as today."""
+    release = owner.post(
+        "/projects/maintainer/maity/tasks",
+        {"title": "0.1.0", "kind": "release", "release": {"version": "0.1.0"}},
+    ).json()
+    at, project_id = clock.now(), _project(migrated).id
+    with migrated.begin() as conn:
+        conn.execute(
+            insert(t.forge_observation).values(
+                project_id=project_id,
+                kind="tag",
+                ref="v0.1.0",
+                observed_at=at,
+                data={"found": True, "sha": SHA, "_kept": 1},
+            )
+        )
+    stamped = {"found": True, "sha": SHA, "_kept": 1, "observed_at": clock.rfc3339(at)}
+    one = owner.get(f"/projects/maintainer/maity/tasks/{release['id']}").json()
+    assert one["release"]["tag"] == stamped
+    listed = owner.get("/projects/maintainer/maity/tasks?kind=release").json()["items"]
+    assert [item["release"]["tag"] for item in listed] == [stamped]
+    shown = probe.Observation({"found": True, "sha": SHA, "_kept": 1}, at, fresh=False)
+    assert shown.stamped() == {"found": True, "sha": SHA, "observed_at": clock.rfc3339(at)}
+
+
+def test_guarded_and_covered_keep_their_outcomes_and_log_lines(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    def raising(error: BaseException) -> Any:
+        def work() -> None:
+            raise error
+
+        return work
+
+    def done() -> None:
+        return None
+
+    caplog.set_level("WARNING", logger=probe.log.name)
+    cases = [
+        (forge.NotCoveredError("no_grant"), False, None, None),
+        (forge.ForgeUnavailableError("down"), False, False, None),
+        (RuntimeError("boom"), True, True, "probe: work failed"),
+    ]
+    for error, guarded, covered, given in cases:
+        line = given or f"probe: {error}"
+        caplog.clear()
+        assert probe._guarded(raising(error)) is guarded
+        assert [r.getMessage() for r in caplog.records] == [line]
+        not_covered: set[str] = set()
+        failed: list[forge.ForgeUnavailableError] = []
+        caplog.clear()
+        assert probe._covered(not_covered, "prj-1", raising(error), failed=failed) is covered
+        if covered is None:
+            assert not_covered == {"prj-1"} and failed == []
+            assert [r.getMessage() for r in caplog.records] == [f"probe: project prj-1: {error}"]
+        else:
+            assert not_covered == set() and failed == ([error] if covered is False else [])
+            assert [r.getMessage() for r in caplog.records] == [line]
+    assert probe._guarded(done) is True
+    assert probe._covered(set(), "prj-1", done) is True
