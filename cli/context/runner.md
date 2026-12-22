@@ -10916,7 +10916,7 @@ advertised unavailable with its reason, the same answer as here.
   local probe says `version_failed` for it, and the hub's reasons are the
   same for both host kinds.
 
-## A sandboxed Claude Code placement of a GitHub repository pushes through `maity git push`, and a public GitHub repository's placement starts without gh's login directory
+## A sandboxed Claude Code placement of a GitHub repository pushes through `maity git push`, and a public GitHub repository's placement and every GitLab repository's start without gh's login directory
 
 **Id:** b791cf1a-2c28-484e-9553-ddf042a1c7be
 **Type:** decision
