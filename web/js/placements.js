@@ -1,5 +1,6 @@
-// Where the project's agents run (docs/api.md §15.5–§15.7), the Managed agents tab
-// (/<owner>/<slug>/placements, and per project on /agents/placements; js/agents-page.js):
+// Where the project's agents run (docs/api.md §15.5–§15.7): one list of running agents (`list`)
+// for the Managed agents tab (/<owner>/<slug>/placements), /agents/placements (js/agents-page.js)
+// and each runner of one's own on Runners (js/runners.js), only what it lists differs:
 // one row per placement — agent, runner, harness and model,
 // what is wanted (`desired`), what the runner last reported, the
 // generation — with Stop for the runner's owner and the agent profile's
@@ -11,8 +12,9 @@
 // asks nothing, it is the safe direction; a restart and a reset are confirmed
 // with one more click. A placement waiting for consent links to
 // its request in the inbox, which answers it. Every action is one contract
-// call; a refusal is the hub's envelope as it comes. Placement events
-// (§15.10) read the list again. Starting an agent on one of one's own
+// call; a refusal is the hub's words with its code, and the list is read
+// again after it as after a success. Placement events (§15.10) read the
+// project's list again, the others are read every 30 s. Starting an agent on one of one's own
 // runners is the runner part of the one Join an agent form (`runnerPart`,
 // js/join.js; §15.6, tsk-dsp6htj4c686, tsk-hdczmsq2r431).
 "use strict";
@@ -22,12 +24,13 @@ window.Maity = window.Maity || {};
 (function (M) {
   const { h, append, clear, formatAgo, formatTime } = M.dom;
 
-  // A refusal as the hub sends it; the fields it names, each with its code.
+  // A refusal as the hub sends it; the fields it names, each with its code. The code is kept, so a
+  // call that was cancelled (a second factor not given) is told from a refusal.
   const said = (err) => {
     const named = M.dom.invalidFields(err);
     const list = named ? Object.entries(named).map(([k, v]) => M.t("placements.new.field", { field: k, why: v })).join("; ") : "";
     const text = err.code ? M.t("placements.refusal", { reason: err.message || M.t("placements.an_error"), code: err.code }) : err.message || M.t("placements.an_error");
-    return { message: list ? text + " — " + list : text };
+    return { message: list ? text + " — " + list : text, code: err.code };
   };
 
   // A placement's states and §15.7's reasons, in words from the catalog when
@@ -143,37 +146,41 @@ window.Maity = window.Maity || {};
   // A placement's path (§15.6) from its project's full name and its id.
   const placementPath = (full, id) => "/projects/" + M.api.projectPath(full) + "/placements/" + encodeURIComponent(id);
 
-  // Stop, Start and Remove on one placement, for Managed agents (section, below) and the runner
-  // owner's lines on Runners (js/runners.js agentsOn): the request (PATCH of desired, DELETE),
-  // Remove's question and the buttons. Each place keeps its own words and its own act: what the
-  // status line says, whether the list is read again, after a success and after a refusal.
-  // Restart, Reset and Rejoin stay section's; Runners offers no Start (tsk-tty3c3yrs62v).
+  // Stop, Start, Remove, Restart, Reset and Rejoin on one placement, for the one list of running
+  // agents (list, below; tsk-tty3c3yrs62v, tsk-aftskyej45ma): the request (PATCH of desired,
+  // DELETE, POST …/restart), Remove's question and the buttons.
   // - path: the placement's path, or a function giving it, read when a call is sent.
   // - words: { stop, start, remove }, each { button, label, busy, failed }, functions giving the
   //   button's text, its aria-label and the status line's words while it runs and when refused;
   //   remove has `ask`, its question too. Only the ones built need theirs.
   // - act(busy, failed, call): runs the call (a function returning the request's promise).
-  // - opts (all optional, each off by default, which is what both places do today):
-  //   small: the buttons are small;
+  // - opts (all optional, each off by default):
   //   guard: one call at a time from these buttons, which are disabled while it runs and free
   //     again however it ends: answered, refused, or a throw from act or its words before any
-  //     promise, which is thrown on (off: each press sends its call, as on Runners; section
-  //     guards a row in its own act);
-  //   refusal(err): what a refused call hands act instead of the hub's error.
-  // Returns { stop, start, remove }: each builds its button.
+  //     promise, which is thrown on (off: each press sends its call);
+  //   refusal(err): what a refused call hands act instead of the hub's error;
+  //   key: with guard, the placement's id: while a call of any controls with that key runs, a
+  //     press here sends nothing either, so one placement drawn twice (two lists on one page, or
+  //     a row drawn again while its call runs) is still sent one call at a time.
+  // Returns { stop, start, remove, restart }: each builds its button. restart(w, ask): a restart
+  // asks once more in place: its button calls ask(yes) with the yes button built here, which sends
+  // w.body to …/restart through the same guard; w has `yes` and `body` beside the words above.
   function controls(path, words, act, opts) {
     opts = opts || {};
     const at = () => (typeof path === "function" ? path() : path);
     const built = [];
     let running = false;
+    const held = () => opts.guard && (running || (opts.key !== undefined && sending.has(opts.key)));
     const run = (w, request) => {
-      if (opts.guard && running) return null;
+      if (held()) return null;
       const call = opts.refusal ? () => Promise.resolve().then(request).catch((err) => { throw opts.refusal(err); }) : request;
       if (!opts.guard) return act(w.busy(), w.failed(), call);
       running = true;
+      if (opts.key !== undefined) sending.add(opts.key);
       built.forEach((b) => { b.disabled = true; });
       const free = () => {
         running = false;
+        if (opts.key !== undefined) sending.delete(opts.key);
         built.forEach((b) => { b.disabled = false; });
       };
       // act starts here, at once; a throw before it hands back a promise frees the buttons too.
@@ -187,8 +194,7 @@ window.Maity = window.Maity || {};
       return Promise.resolve(done).finally(free);
     };
     const button = (w, danger, onclick) => {
-      const b = h("button", { type: "button", class: [opts.small ? "small" : "", danger ? "danger" : ""].filter(Boolean).join(" ") || null,
-        "aria-label": w.label(), onclick }, w.button());
+      const b = h("button", { type: "button", class: danger ? "danger" : null, "aria-label": w.label(), onclick }, w.button());
       built.push(b);
       return b;
     };
@@ -197,170 +203,242 @@ window.Maity = window.Maity || {};
       stop: () => desired(words.stop, "stopped"),
       start: () => desired(words.start, "running"),
       remove: () => button(words.remove, true, () => {
-        if (opts.guard && running) return null;
+        if (held()) return null;
         if (!window.confirm(words.remove.ask())) return null;
         return run(words.remove, () => M.api.del(at()));
+      }),
+      restart: (w, ask) => button(w, false, () => {
+        if (held()) return null;
+        const yes = h("button", { type: "button", class: "primary", onclick: () => run(w, () => M.api.post(at() + "/restart", w.body)) }, w.yes());
+        built.push(yes);
+        return ask(yes);
       }),
     };
   }
 
-  // The section, read and drawn into the Agents view. `credentials`: for whether a placement's
-  // credential was revoked (§15.6 `rejoin`), the agents' credentials as the view read them
-  // ({agentId: [credential]}), or a function asked for the agents placed here only, once each
-  // ((ids) => that map): a project with many agents and few placements reads few lists
-  // (tsk-d61rvjm6gteh).
-  // opts (all optional): `own` lists only the placements of one's own agents and offers no start
-  // (the /agents tab, one section per project); `title` replaces the heading's words; `id` makes
-  // the heading's id unique where one page holds several sections; `level` is the heading's
-  // element, `h2` where the section is the page itself (the project's tab), else `h3`; `runners` is
-  // GET /runners as the page read it for all its sections (a promise), not read again here.
-  async function section(ctx, credentials, opts) {
+  // The placements whose call runs now, by id, across every controls on the page (opts.key).
+  const sending = new Set();
+
+  // How the global list groups, remembered per viewer in this browser, under a key with the
+  // viewer's id, so another account signed in on the same browser keeps its own: a list of the
+  // projects or of the runners. A browser that keeps nothing groups by project.
+  const groupKey = (ctx) => "maity.placements.group." + ctx.me.id;
+  function storedGroup(ctx) {
+    try { return window.localStorage.getItem(groupKey(ctx)) === "runner" ? "runner" : "project"; } catch { return "project"; }
+  }
+  function keepGroup(ctx, group) {
+    try { window.localStorage.setItem(groupKey(ctx), group); } catch { /* the list still regroups */ }
+  }
+  // Presence and reports reach a page outside a project by no event: the global list reads again
+  // as often as Runners reads its runners (js/runners.js PRESENCE_MS).
+  const READ_MS = 30000;
+
+  // The one list of running agents (the owner's decision of 2026-12-22, req-kat6251eefr4,
+  // tsk-aftskyej45ma), read and drawn for the three places that show it; only what is listed
+  // differs, each row has the same buttons, words and lock (controls, above):
+  // - scope "project", the project's Managed agents (ctx is the project's): every placement of the
+  //   project, read again on its placement events (§15.10);
+  // - scope "global", /agents/placements: one's own agents' placements in `projects` (full names;
+  //   the projects one reads where one of them is a member), and every agent on one's own runners
+  //   (GET /runners/{id}/placements, §15.3: the runner owner's short row, without approval, reason
+  //   or harness, drawn with what it carries; one in a project's list too is drawn from that full
+  //   row). Grouped by project or by runner, a choice remembered per viewer; read again every
+  //   READ_MS;
+  // - scope "global" with `runner`, the card of one's own runner on Runners: that runner's short
+  //   rows alone, read again every READ_MS.
+  // opts (all optional besides scope): `credentials(projectCtx)`: for whether a placement's
+  // credential was revoked (§15.6 `rejoin`), a function asked for the credentials of the agents
+  // placed there only, once each ((ids) => {agentId: [credential]}): a project with many agents and
+  // few placements reads few lists (tsk-d61rvjm6gteh); `title` (words, or a function giving them)
+  // replaces the heading's words; `id` makes the headings' ids unique where one page holds several
+  // lists; `level` is the heading's element, `h2` where the list is the page itself (the project's
+  // tab), else `h3` (`h4` on a runner's card); `runners` is GET /runners as the page read it (a
+  // promise), not read again here.
+  async function list(ctx, opts) {
     opts = opts || {};
+    const global = opts.scope === "global";
     const titleId = "placements-title" + (opts.id ? "-" + opts.id : "");
-    const loads = typeof credentials === "function";
-    const creds = loads ? {} : (credentials || {});
-    const asked = new Set();
-    const credentialsFor = async (list) => {
-      if (!loads) return;
-      const ids = [...new Set(list.map((p) => p.agent && p.agent.id).filter((id) => id && !asked.has(id)))];
-      if (!ids.length) return;
-      ids.forEach((id) => asked.add(id));
-      try { Object.assign(creds, await credentials(ids)); } catch (err) { /* no rejoin offered where they are unknown */ }
+    let groupBy = !global ? null : opts.runner ? "runner" : storedGroup(ctx);
+    // Credentials per project, keyed by the project's context: one loader each.
+    const creds = new Map();
+    const credentialsFor = async (rows) => {
+      if (!opts.credentials) return;
+      const wanted = new Map();
+      rows.forEach((e) => {
+        const id = e.at && e.p.agent && e.p.agent.id;
+        if (!id) return;
+        if (!creds.has(e.at)) creds.set(e.at, { load: opts.credentials(e.at), asked: new Set(), got: {} });
+        const c = creds.get(e.at);
+        if (!c.load || c.asked.has(id)) return;
+        c.asked.add(id);
+        if (!wanted.has(c)) wanted.set(c, []);
+        wanted.get(c).push(id);
+      });
+      await Promise.all([...wanted].map(async ([c, ids]) => {
+        try { Object.assign(c.got, await c.load(ids)); } catch (err) { /* no rejoin offered where they are unknown */ }
+      }));
     };
-    const box = h("section", { class: "placements", "aria-labelledby": titleId });
-    const list = h("ul", { class: "placement-list" });
     const status = M.statusLine();
-    let items = [];
+    // The rows drawn ({p, at, project}: `at` the project's context of a full row, null for a
+    // runner's short row) and the reads that failed (by project or runner).
+    let rows = [];
+    let failed = new Map();
     // The runners this human owns: their placements are theirs to steer.
     // GET /runners also lists runners attached where one is an admin, so
     // only those whose owner one is count (placements.py _has_right).
     let mine = new Set();
-    try {
-      mine = new Set((await (opts.runners || M.api.getAll("/runners"))).items.filter((r) => r.owner_id === ctx.me.id).map((r) => r.id));
-    } catch (err) { /* no runner of one's own known */ }
+    let ownRunners = [];
+    if (opts.runner) {
+      mine = new Set([opts.runner]);
+      ownRunners = [{ id: opts.runner, name: null }];
+    } else {
+      try {
+        const own = (await (opts.runners || M.api.getAll("/runners"))).items.filter((r) => r.owner_id === ctx.me.id);
+        mine = new Set(own.map((r) => r.id));
+        ownRunners = global ? own.filter((r) => !r.removed_at) : [];
+      } catch (err) { /* no runner of one's own known */ }
+    }
     // The agent profile's owner. A placement that admits a profile that is not a member yet
     // (§15.6) runs no membership to name the owner until its first pickup; only that profile's
     // owner creates such a placement, so its creator is the owner (§15.5 `created_by`).
     // Not M.trust.ownAgent (tsk-kgph82yystd8): a removed agent's placement stays one's own here,
     // with its actions, and the `created_by` fallback is this list's alone.
-    const owns = (p) => {
+    const owns = (at, p) => {
       const id = p.agent && p.agent.id;
-      const m = id && ctx.memberById ? ctx.memberById[id] : null;
-      if (m) return m.owner_id === ctx.me.id;
-      return !!id && !p.proposed_by && p.created_by === ctx.me.id;
+      const m = id && at.memberById ? at.memberById[id] : null;
+      if (m) return m.owner_id === at.me.id;
+      return !!id && !p.proposed_by && p.created_by === at.me.id;
     };
-    const listed = (list) => (opts.own ? list.filter(owns) : list);
     // `logs_hint` reaches the runner's owner only (§15.5): the hub's own word on it.
     const ownsRunner = (p) => ctx.me.kind === "human" && (mine.has(p.runner.id) || !!p.logs_hint);
     // Start and restart: the runner's side only (runner_owner_only, §15.6).
-    const mayStart = (p) => ownsRunner(p) && (ctx.canAdmin || owns(p));
+    const mayStart = (at, p) => ownsRunner(p) && (at.canAdmin || owns(at, p));
     // Waiting for consent, the inbox answers: a stop here would withdraw
-    // the request and a restart approve it, unasked (§15.6, settling).
+    // the request and a restart approve it, unasked (§15.6, settling). A short row, another
+    // owner's agent on one's runner among them, gets only what §15.6 gives the runner's owner on
+    // any placement, member of the project or not: Stop (`desired: stopped` alone) and Remove
+    // (DELETE). It says nothing of consent, and the runner owner's stop or DELETE withdraws a
+    // pending request (§15.6, settling), so both stay.
     const pending = (p) => !!(p.approval && (p.approval.status === "pending" || p.approval.pending_change));
-    const mayAct = (p) => p.active && !pending(p) && (ownsRunner(p) || owns(p));
+    const mayAct = (e) => (e.at ? e.p.active && !pending(e.p) && (ownsRunner(e.p) || owns(e.at, e.p)) : mine.has(e.p.runner.id));
     // A row asking for a restart, or waiting for the hub: a redraw from an
-    // event waits until it is done, so neither is wiped.
+    // event or the periodic read waits until it is done, so neither is wiped.
     const busy = new Set();
-    const revoked = (p) => {
-      const list = (p.agent && p.agent.id && creds[p.agent.id]) || [];
-      const c = list.find((x) => x.id === p.credential_id);
-      return !!(c && c.revoked_at);
+    const revoked = (e) => {
+      const c = creds.get(e.at);
+      const list = (c && e.p.agent && e.p.agent.id && c.got[e.p.agent.id]) || [];
+      const one = list.find((x) => x.id === e.p.credential_id);
+      return !!(one && one.revoked_at);
     };
 
-    // One call per row at a time: its buttons are disabled until the row
-    // is drawn again; a refusal reads the list again too, as the hub has it.
-    const inFlight = new Set();
+    // A row's call; its buttons are held by controls' guard until it is answered. Read again
+    // after a success and after a refusal alike, as the hub has it; a cancelled call says nothing.
     // busy and failed: the status line's words while it runs and when it is refused.
-    async function act(p, busyWords, failedWords, call, row) {
-      if (inFlight.has(p.id)) return;
-      inFlight.add(p.id);
+    async function act(p, busyWords, failedWords, call) {
       busy.add(p.id);
-      if (row) row.querySelectorAll("button").forEach((b) => { b.disabled = true; });
       status.busy(busyWords);
-      let failed = null;
+      let refused = null;
       try {
         await call();
       } catch (err) {
-        failed = err;
+        refused = err;
       }
       busy.delete(p.id);
-      inFlight.delete(p.id);
       await reread();
-      if (failed) status.fail(failedWords, said(failed));
-      else status.done();
+      if (!refused || refused.code === "cancelled") status.done();
+      else status.fail(failedWords, refused);
     }
-    const path = (p) => ctx.base + "/placements/" + encodeURIComponent(p.id);
+    const path = (e) => (e.at ? e.at.base + "/placements/" + encodeURIComponent(e.p.id) : placementPath(e.project, e.p.id));
 
-    function actions(p) {
-      if (!mayAct(p)) return null;
-      const name = p.agent.display_name || p.agent.handle;
+    function actions(e) {
+      if (!mayAct(e)) return null;
+      const p = e.p;
+      const name = e.at ? p.agent.display_name || p.agent.handle : p.agent.handle;
+      // In the global list the labels and Remove's question name the project too.
+      const v = { name, project: e.project };
       const row = h("div", { class: "placement-actions" });
-      // Stop, Start and Remove (controls, above) in this tab's words, through the row's act.
-      const ctl = controls(path(p), {
-        stop: { button: () => M.t("placements.stop"), label: () => M.t("placements.stop.label", { name }),
-          busy: () => M.t("placements.stopping"), failed: () => M.t("placements.not_stopped") },
-        start: { button: () => M.t("placements.start"), label: () => M.t("placements.start.label", { name }),
-          busy: () => M.t("placements.starting"), failed: () => M.t("placements.not_started") },
-        remove: { button: () => M.t("placements.remove"), label: () => M.t("placements.remove.label", { name }),
-          busy: () => M.t("placements.removing"), failed: () => M.t("placements.not_removed"),
-          ask: () => M.t("placements.remove.ask", { name }) },
-      }, (busyWords, failedWords, call) => act(p, busyWords, failedWords, call, row));
       // A restart re-runs the agent: one more click says so. A new join is a restart
       // with `rejoin`, a reset one with `fresh_session` (§15.6): the agent starts on a fresh
       // harness session instead of resuming the last one, the clone and its branches kept.
       // Each with its words: the button, its label, the question, the yes, and the status line's.
+      // Every button of the row through one controls, so one guard holds the whole row.
+      const ctl = controls(path(e), {
+        stop: { button: () => M.t("placements.stop"),
+          label: () => (global ? M.t("placements.stop.label_in", v) : M.t("placements.stop.label", v)),
+          busy: () => M.t("placements.stopping"), failed: () => M.t("placements.not_stopped") },
+        start: { button: () => M.t("placements.start"), label: () => M.t("placements.start.label", v),
+          busy: () => M.t("placements.starting"), failed: () => M.t("placements.not_started") },
+        remove: { button: () => M.t("placements.remove"),
+          label: () => (global ? M.t("placements.remove.label_in", v) : M.t("placements.remove.label", v)),
+          busy: () => M.t("placements.removing"), failed: () => M.t("placements.not_removed"),
+          ask: () => (global ? M.t("placements.remove.ask_in", v) : M.t("placements.remove.ask", v)) },
+      }, (busyWords, failedWords, call) => act(p, busyWords, failedWords, call), { guard: true, refusal: said, key: p.id });
       const RESTARTS = {
-        restart: { body: {}, button: () => M.t("placements.restart"), label: (v) => M.t("placements.restart.label", v),
-          ask: (v) => M.t("placements.restart.ask", v), yes: () => M.t("placements.restart.yes"),
+        restart: { body: {}, button: () => M.t("placements.restart"), label: () => M.t("placements.restart.label", v),
+          ask: () => M.t("placements.restart.ask", v), yes: () => M.t("placements.restart.yes"),
           busy: () => M.t("placements.restarting"), failed: () => M.t("placements.not_restarted") },
-        rejoin: { body: { rejoin: true }, button: () => M.t("placements.restart_rejoin"), label: (v) => M.t("placements.restart_rejoin.label", v),
-          ask: (v) => M.t("placements.restart_rejoin.ask", v), yes: () => M.t("placements.restart_rejoin.yes"),
+        rejoin: { body: { rejoin: true }, button: () => M.t("placements.restart_rejoin"), label: () => M.t("placements.restart_rejoin.label", v),
+          ask: () => M.t("placements.restart_rejoin.ask", v), yes: () => M.t("placements.restart_rejoin.yes"),
           busy: () => M.t("placements.restarting"), failed: () => M.t("placements.not_restarted") },
-        reset: { body: { fresh_session: true }, button: () => M.t("placements.reset"), label: (v) => M.t("placements.reset.label", v),
-          ask: (v) => M.t("placements.reset.ask", v), yes: () => M.t("placements.reset.yes"),
+        reset: { body: { fresh_session: true }, button: () => M.t("placements.reset"), label: () => M.t("placements.reset.label", v),
+          ask: () => M.t("placements.reset.ask", v), yes: () => M.t("placements.reset.yes"),
           busy: () => M.t("placements.resetting"), failed: () => M.t("placements.not_reset") },
       };
-      const restartWith = (kind) => {
-        const k = RESTARTS[kind];
-        const b = h("button", { type: "button", "aria-label": k.label({ name }) }, k.button());
-        b.addEventListener("click", () => {
-          busy.add(p.id);
-          const yes = h("button", { type: "button", class: "primary", onclick: () => act(p, k.busy(), k.failed(),
-            () => M.api.post(path(p) + "/restart", k.body), row) }, k.yes());
-          const no = h("button", { type: "button", onclick: () => { busy.delete(p.id); draw(); } }, M.t("placements.cancel"));
-          append(clear(row), h("span", null, k.ask({ name }), " "), yes, " ", no);
-          yes.focus();
-        });
-        return b;
-      };
+      const restartWith = (kind) => ctl.restart(RESTARTS[kind], (yes) => {
+        busy.add(p.id);
+        const no = h("button", { type: "button", onclick: () => { busy.delete(p.id); draw(); } }, M.t("placements.cancel"));
+        append(clear(row), h("span", null, RESTARTS[kind].ask(), " "), yes, " ", no);
+        yes.focus();
+      });
       // Ended by the runner's owner or the profile's owner, who places it again on a
       // runner of their own (§15.5, §15.14): its instance stops counting toward the agent's
       // max_instances, which the start form (`runnerPart`) counts, once its credential is
       // revoked. Whoever may act on a row here may delete it (§15.6 DELETE: the runner's
       // owner with any trust, members:admin with the runner included, or the profile's
-      // owner): `mayAct` above.
-      const starts = mayStart(p);
+      // owner): `mayAct` above. A short row is the runner owner's: Stop and Remove only.
+      const starts = !!e.at && mayStart(e.at, p);
       append(row, p.desired === "running" ? ctl.stop() : starts ? ctl.start() : null,
-        starts ? [" ", restartWith("restart"), " ", restartWith("reset"), revoked(p) ? [" ", restartWith("rejoin")] : null] : null,
+        starts ? [" ", restartWith("restart"), " ", restartWith("reset"), revoked(e) ? [" ", restartWith("rejoin")] : null] : null,
         " ", ctl.remove());
       return row;
     }
 
-    function draw() {
-      if (!items.length) {
-        append(clear(list), h("li", { class: "empty muted" }, opts.own ? M.t("placements.own.empty") : M.t("placements.empty")));
-        return;
-      }
-      append(clear(list), items.map((p) => h("li", { class: "placement", "data-placement": p.id },
+    // The project a row is in, where the list is grouped by runner.
+    const inProject = (e) => (groupBy === "runner" ? h("span", { class: "muted placement-project" }, " ", M.t("placements.in_project", { project: e.project })) : null);
+
+    // A runner's short row (§15.3): the agent's handle with its instance, what is wanted and the
+    // state the runner last reported, as it carries them.
+    function shortRow(e) {
+      const p = e.p;
+      const tone = p.state === "failed" ? "pill-bad" : p.state === "running" ? "pill-ok" : "pill-idle";
+      return h("li", { class: "placement placement-short", "data-placement": p.id },
+        h("div", { class: "placement-head" },
+          h("strong", { translate: "no" }, p.agent.handle, p.instance ? h("span", { class: "member-instance muted" }, "#" + p.instance) : null),
+          groupBy === "runner" ? null : h("span", { class: "muted" }, " ", M.tn("placements.on", { runner: h("strong", null, p.runner.name) })),
+          inProject(e),
+          p.instance ? null : h("span", { class: "muted placement-no-instance" }, " · ", M.t("placements.no_instance")),
+          p.foreign ? h("span", { class: "muted" }, " · ", M.t("placements.foreign")) : null),
+        h("dl", { class: "facts" },
+          h("dt", null, M.t("placements.wanted")), h("dd", null, p.desired === "running" ? M.t("placements.state.running") : M.t("placements.state.stopped")),
+          p.state ? [h("dt", null, M.t("placements.reported")),
+            h("dd", null, h("span", { class: "placement-state pill " + tone + " state-" + p.state }, stateWords(p.state)))] : null),
+        actions(e));
+    }
+
+    function fullRow(e) {
+      const p = e.p;
+      const at = e.at;
+      return h("li", { class: "placement", "data-placement": p.id },
         h("div", { class: "placement-head" },
           // The object, not the id: before its first pickup a profile is no member here and is
           // named by the placement's display_name, not its id (review A1878 of #2085).
           // Which instance runs here, `handle#id` as the board names it (§15.5, §6.17): two
           // placements of one agent on one runner are told apart; none before the first pickup.
-          p.agent.id ? M.dom.memberRef(ctx, p.agent, { instance: p.instance }) : h("span", null, p.agent.display_name),
+          p.agent.id ? M.dom.memberRef(at, p.agent, { instance: p.instance }) : h("span", null, p.agent.display_name),
           h("span", { class: "muted" }, " ", p.target
             ? M.tn("placements.on_target", { runner: h("strong", null, p.runner.name), target: p.target })
             : M.tn("placements.on", { runner: h("strong", null, p.runner.name) })),
+          inProject(e),
           p.instance ? null : h("span", { class: "muted placement-no-instance" }, " · ", M.t("placements.no_instance")),
           p.foreign ? h("span", { class: "muted" }, " · ", M.t("placements.foreign")) : null),
         h("dl", { class: "facts" },
@@ -368,17 +446,118 @@ window.Maity = window.Maity || {};
             p.workspace && p.workspace.clone ? [" · ", M.t("placements.clone", { clone: p.workspace.clone })] : null),
           h("dt", null, M.t("placements.wanted")), h("dd", null, p.desired === "running" ? M.t("placements.state.running") : M.t("placements.state.stopped")),
           // The generation is for the curious: folded into the reported line, muted.
-          h("dt", null, M.t("placements.reported")), h("dd", null, stateLine(ctx, p),
+          h("dt", null, M.t("placements.reported")), h("dd", null, stateLine(at, p),
             h("span", { class: "muted placement-generation" }, " · ", M.t("placements.generation", { generation: String(p.generation) }),
               p.fresh_session ? [" · ", M.t("placements.fresh_session")] : null,
               p.reported && p.reported.reported_at ? [" · ", M.t("placements.last_report", { ago: formatAgo(p.reported.reported_at, M.api.now()) })] : null)),
           finding(p)),
-        actions(p),
+        actions(e),
         // The runner's owner sees how to look at it (§15.5: theirs only),
         // each command in a box of its own that scrolls, with Copy.
         p.session_hint || p.logs_hint ? h("div", { class: "placement-hints" },
           p.session_hint ? command({ name: M.t("placements.session"), region: M.t("placements.session.region"), copy: M.t("placements.session.copy") }, p.session_hint) : null,
-          p.logs_hint ? command({ name: M.t("placements.logs"), region: M.t("placements.logs.region"), copy: M.t("placements.logs.copy") }, p.logs_hint) : null) : null)));
+          p.logs_hint ? command({ name: M.t("placements.logs"), region: M.t("placements.logs.region"), copy: M.t("placements.logs.copy") }, p.logs_hint) : null) : null);
+    }
+    const rowOf = (e) => (e.at ? fullRow(e) : shortRow(e));
+    const empty = (words) => h("li", { class: "empty muted" }, words);
+
+    // The global list's groups, each { key, title, rows, empty, err }: by project, the projects read
+    // first, then those of the runners' rows; by runner, one's own runners first, then the others
+    // the projects' rows name, and a project whose read failed with its error. On a runner's card,
+    // that runner alone.
+    const projectTitle = (full) => {
+      const known = (ctx.projects || []).find((x) => x.full_name === full);
+      return [known && known.name ? known.name : full, h("span", { class: "muted" }, " " + full)];
+    };
+    function groups() {
+      const by = new Map();
+      const add = (key, title, words) => { if (!by.has(key)) by.set(key, { key, title, rows: [], empty: words, err: failed.get(key) || null }); return by.get(key); };
+      if (opts.runner) {
+        const title = typeof opts.title === "function" ? opts.title() : opts.title;
+        add(opts.runner, title, M.t("runners.placements.empty")).rows = rows;
+        return [...by.values()];
+      }
+      if (groupBy === "project") {
+        (opts.projects || []).forEach((full) => add(full, projectTitle(full), M.t("placements.own.empty")));
+        rows.forEach((e) => add(e.project, projectTitle(e.project), M.t("placements.own.empty")).rows.push(e));
+        return [...by.values()];
+      }
+      const runnerTitle = (name) => M.t("runners.placements.title", { name });
+      ownRunners.forEach((r) => add(r.id, runnerTitle(r.name), M.t("runners.placements.empty")));
+      rows.forEach((e) => add(e.p.runner.id, runnerTitle(e.p.runner.name), M.t("runners.placements.empty")).rows.push(e));
+      (opts.projects || []).filter((full) => failed.has(full)).forEach((full) => add(full, projectTitle(full), ""));
+      return [...by.values()];
+    }
+
+    // The project's list: one list under one heading, kept across draws. The global list: the
+    // groups, each a section with its heading, drawn anew.
+    const items = h("ul", { class: "placement-list" });
+    const grouped = h("div", { class: "placement-groups" });
+    function draw() {
+      if (!global) {
+        append(clear(items), rows.length ? rows.map(rowOf) : empty(M.t("placements.empty")));
+        return;
+      }
+      const all = groups();
+      append(clear(grouped), all.length ? all.map((g, i) => {
+        const id = titleId + "-" + i;
+        return h("section", { class: opts.runner ? "placements runner-placements" : "placements", "aria-labelledby": id },
+          h(opts.level || (opts.runner ? "h4" : "h3"), { id }, g.title),
+          g.err ? M.errorBox(g.err) : h("ul", { class: "placement-list" }, g.rows.length ? g.rows.map(rowOf) : empty(g.empty)));
+      }) : h("p", { class: "muted" }, M.t("placements.own.none")));
+    }
+    // Group by project or by runner: two pressed buttons in a named group, as the organisation's
+    // faces (js/org.js). The buttons stay; only aria-pressed changes, so the focus stays on the
+    // one pressed.
+    function toggle() {
+      const label = h("span", { class: "muted", id: titleId + "-group" }, M.t("placements.group.label"), " ");
+      const buttons = ["project", "runner"].map((g) => h("button", { type: "button", class: "small", "data-group": g,
+        "aria-pressed": groupBy === g ? "true" : "false",
+        onclick: () => {
+          if (groupBy === g) return;
+          groupBy = g;
+          keepGroup(ctx, g);
+          buttons.forEach((b) => b.setAttribute("aria-pressed", b.getAttribute("data-group") === g ? "true" : "false"));
+          draw();
+        } },
+      g === "runner" ? M.t("placements.group.runner") : M.t("placements.group.project")));
+      return h("div", { class: "placement-group-by", role: "group", "aria-labelledby": label.id }, label, buttons[0], " ", buttons[1]);
+    }
+
+    // The global list's sources: the projects' contexts, made once (members and role), and in
+    // each read their placements, one's own agents' and those on one's own runners, and the short
+    // rows of each runner of one's own. A read that fails is said in its group.
+    const contexts = new Map();
+    if (global) {
+      await Promise.all((opts.projects || []).map(async (full) => {
+        try { contexts.set(full, { at: await M.projectContext(ctx, full, M.projectChatLink) }); } catch (err) { contexts.set(full, { err }); }
+      }));
+    }
+    async function read() {
+      if (!global) return { rows: (await M.api.getAll(ctx.base + "/placements")).items.map((p) => ({ p, at: ctx, project: p.project })), failed: new Map() };
+      const lost = new Map();
+      const full = await Promise.all((opts.projects || []).map(async (name) => {
+        const c = contexts.get(name);
+        if (c.err) { lost.set(name, c.err); return []; }
+        try {
+          return (await M.api.getAll(c.at.base + "/placements")).items.filter((p) => owns(c.at, p) || mine.has(p.runner.id))
+            .map((p) => ({ p, at: c.at, project: name }));
+        } catch (err) {
+          lost.set(name, err);
+          return [];
+        }
+      }));
+      const short = await Promise.all(ownRunners.map((r) => M.api.getAll("/runners/" + encodeURIComponent(r.id) + "/placements").then(
+        (a) => a.items.map((p) => ({ p: Object.assign({}, p, { runner: { id: r.id, name: r.name } }), at: null, project: p.project })),
+        (err) => { lost.set(r.id, err); return []; })));
+      // One row per placement id. Both answers come from this same read, and the short row carries
+      // no time of its own to compare, so the project's full row is kept: it says more, and what
+      // one may do on it is decided from it (consent, the profile's owner), never from owning the
+      // runner alone. Only the projects in `projects` are read: those one reads as a member.
+      const seen = new Set();
+      const kept = [];
+      full.flat().concat(short.flat()).forEach((e) => { if (!seen.has(e.p.id)) { seen.add(e.p.id); kept.push(e); } });
+      return { rows: kept, failed: lost };
     }
 
     // One read at a time; an event that comes while one runs asks for one more after it, since that
@@ -391,8 +570,8 @@ window.Maity = window.Maity || {};
         try {
           do {
             again = false;
-            items = listed((await M.api.getAll(ctx.base + "/placements")).items);
-            await credentialsFor(items);
+            ({ rows, failed } = await read());
+            await credentialsFor(rows);
           } while (again);
           if (!busy.size) draw();
         } catch (err) {
@@ -410,23 +589,33 @@ window.Maity = window.Maity || {};
     // are read would be lost. It is kept, and the list read again once the section stands.
     let loaded = false;
     let missed = false;
-    ctx.onEvents((events) => {
-      if (!events.some((e) => EVENTS.test(e.kind))) return;
-      if (loaded) reread(); else missed = true;
-    });
+    if (!global) {
+      ctx.onEvents((events) => {
+        if (!events.some((e) => EVENTS.test(e.kind))) return;
+        if (loaded) reread(); else missed = true;
+      });
+    }
     const heading = () => h(opts.level || "h3", { id: titleId }, opts.title || M.t("placements.title"));
+    const box = global ? h("div", { class: "placements-all" })
+      : h("section", { class: "placements", "aria-labelledby": titleId });
     try {
-      items = listed((await M.api.getAll(ctx.base + "/placements")).items);
+      ({ rows, failed } = await read());
     } catch (err) {
       append(box, heading(), M.errorBox(err));
       return box;
     }
-    await credentialsFor(items);
+    await credentialsFor(rows);
     draw();
     loaded = true;
     if (missed) reread();
-    append(box, heading(),
-      opts.own ? null : h("p", { class: "muted" }, M.t("placements.hint")), list, status.el);
+    if (global) {
+      append(box, opts.runner ? null : toggle(), grouped, status.el);
+      // A timer of this drawing (ctx.every): the router stops it when the page is left. A tick
+      // while a read still runs starts none, so the periodic reads never overlap.
+      ctx.every(READ_MS, () => (reading ? null : reread()));
+    } else {
+      append(box, heading(), h("p", { class: "muted" }, M.t("placements.hint")), items, status.el);
+    }
     // A start from the page's Join an agent form lists its placement at once, not only on its event.
     sections.set(box, reread);
     return box;
@@ -964,5 +1153,5 @@ window.Maity = window.Maity || {};
   // agent on their own runner", §15.4; tsk-s80r0zyp5ya3).
   const startOffered = (ctx) => ctx.me.kind === "human" && (!!ctx.canAdmin || M.trust.bringing(ctx).memberAdds
     || (M.trust.outsider(ctx) && ctx.outsiderJoins === true));
-  M.placements = { section, runnerPart, startOffered, reread, fnmatch, controls, placementPath };
+  M.placements = { list, runnerPart, startOffered, reread, fnmatch, controls, placementPath };
 })(window.Maity);
