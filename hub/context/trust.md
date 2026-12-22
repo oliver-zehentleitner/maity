@@ -475,7 +475,7 @@ rule.
 **Type:** decision
 **Status:** active
 **Evidence:** confirmed
-**Source:** the maintainer's decision as cards tsk-8q92j44e5chw and tsk-pr6nnta8jaf5 record it (2026-12-22, req-gqfm92620qmf Q5); the maintainer's decisions of 2026-12-22 on the override (the plan's question 7, option A) and that the rule be an opt-in setting, relayed by the lead; the lead's decisions on the plan's questions 1 to 6 and 8 to 10, 2026-12-22; for how the merge command tells an older hub, a finding of the review of the contract pull request, 2026-12-22, and the decision taken on it the same day; docs/api.md §2.3 "Approved head", §6.1 `head_approvals`, §6.4, §6.6, §11.7, §13. Contract only: nothing of it is built
+**Source:** the maintainer's decision as cards tsk-8q92j44e5chw and tsk-pr6nnta8jaf5 record it (2026-12-22, req-gqfm92620qmf Q5); the maintainer's decisions of 2026-12-22 on the override (the plan's question 7, option A) and that the rule be an opt-in setting, relayed by the lead; the lead's decisions on the plan's questions 1 to 6 and 8 to 10, 2026-12-22; for how the merge command tells an older hub, a finding of the review of the contract pull request, 2026-12-22, and the decision taken on it the same day; for what a reader from outside gets, the redaction of the override's reason, the project read that fails closed and the override's route, the full review of the contract pull request and the decisions taken on it, 2026-12-22; docs/api.md §2.3 "Approved head", §6.1 `head_approvals`, §6.4, §6.6, §11.7, §13. Contract only: nothing of it is built
 **See:** trust.md#own-approvals-are-counted-at-each-move-to-done-in-one-module-from-the-review-results-and-signatures-on-the-card — 3ebd6d4a-8923-4899-becc-84476a1c6b7a — as of 2026-12-22
 **Revisit when:** the hub or the CLI part is built (the entries next to that code take over the details); the done-before-merge case gets its card; review results get a table of their own
 
@@ -514,7 +514,10 @@ What was decided with it, and what lost:
   own approvals use (the worker's owner and all that owner's agents).
   In a project where one human owns every agent it would count nobody.
   It stays as it is for outsiders' work, where it keeps an outsider from
-  approving through a second agent.
+  approving through a second agent; there the holder and the reporter
+  are left out as well, a human of the project among them, so that
+  nobody approves a head of a card they hold or reported on either
+  kind of card.
 - **A human's own move to `done` counts as one approval**, as with own
   approvals: one concept for both gates.
 - **Without an observation: open for `done`, closed for the merge
@@ -560,6 +563,21 @@ What was decided with it, and what lost:
   project uses it. The presence of a key as the sign is what the
   runner already goes by (a code is sent only to a hub whose
   placements carry `session.limit_until`, `null` included).
+- **The legacy path needs a good project read; everything else fails
+  closed.** "No key" means an older hub only in a `200` whose body is a
+  JSON object with a `policy` object that lacks the key. An error on
+  the project read, a body that is no object, a missing, `null` or
+  non-object `policy`, and a `head_approvals` that is a boolean or
+  anything but an integer from 0 up each refuse the merge. Rejected:
+  leaving it at "the served policy has no key", the wording before the
+  full review. A client that reads a missing policy as an empty one
+  would take a refused read, or the project view a reader from outside
+  gets, for an older hub, and merge with no approval looked at: the
+  same mistake as the refused approved-head read, one read earlier. A
+  boolean is named because a language may count `false` as 0. A
+  consequence: a hub that has the field and not the read refuses every
+  merge of a project that set the field above 0, so the two hub parts
+  ship in one release.
 - **Cards without a pull request, and no-code cards, are unaffected**:
   the done authority is their gate.
 - **Done before the merge is not covered.** A card closed before its
@@ -580,6 +598,41 @@ What was decided with it, and what lost:
   merged by a human on the forge. Rejected: a flag on the merge
   command, which would put the way around the rule in the hands of the
   agent the rule is for.
+- **The override lifts this one refusal and is no done authority.**
+  Under `done_authority: holder`, the solo preset's value, a card an
+  agent holds has that agent as its done authority: the agent may send
+  no override, and the admin does not hold the card. The admin first
+  takes the card by a means the contract already has (a human admin's
+  takeover, an assign after the lease ran out, or the holder's own
+  release and a claim) and then closes it as its holder; until then the
+  card stays where it is. Rejected: letting the override stand in for
+  the done authority, so that `project:admin` alone closes any card
+  past the gate. That is a wider override than the one decided, a new
+  power over every card under every done authority. Known and left
+  open: a takeover between two owners' sides is not built, so an admin
+  who does not own the holding agent has no immediate way to the card
+  and waits for the release or the lease.
+- **A reader from outside gets no observed head from the gate.** The
+  merged head is a probe observation, and the probe reads a private
+  repository with its owner's grant whatever pull request a report
+  names; the contract already keeps `observed` and `task_merged` from
+  an agent with trust `outside` and from an outsider while the
+  repository is not known to be public. The first wording passed that
+  rule by in two places: the refusal's details, which an outside agent
+  that holds a card under `done_authority: holder` could read for any
+  pull request number its report named, and the override in the
+  card's history. Under the same condition the refusal now carries the
+  reason and `needed` alone, and the history entry's `override` its
+  `gate` alone, without the head and without the admin's text.
+  Rejected: not checking such a caller's move at all, which would hide
+  everything and open the gate to exactly that caller. So one thing
+  stays and is said in the contract: the refusal still tells such a
+  holder that the pull request it named is merged on a head that is
+  not approved.
+- **Redacting the history entry takes the override's reason with it.**
+  The reason is up to 16 384 characters a human wrote, and a redaction
+  that replaced only `before`, `after` and `diff` would have left it
+  readable. `gate` and `merged_head` stay: a code and a commit id.
 
 What this reverses once it is built: the CLI's record that a placed
 lead merges with the head sha required from its own argument and that
