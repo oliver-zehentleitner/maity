@@ -43,6 +43,7 @@ from maity_hub import (
     onboarding,
     person_links,
     preferences,
+    principal_locks,
     public_agents,
     public_pages,
     public_people,
@@ -1097,7 +1098,7 @@ def patch_me(body: MePatch, request: Request, caller: AnyCaller) -> JSONResponse
             if body.public_profile:
                 # The owner's row first: a hide or a reset holds it until its hold is written,
                 # so this read waits and then sees that hold (§16.8).
-                avatars.lock_owner(conn, caller.human_id)
+                principal_locks.lock_principal(conn, caller.human_id)
                 moderation.refuse_held(conn, "profile", caller.human_id)
         if "public_presence" in given:
             if body.public_presence is None:

@@ -26,6 +26,7 @@ import re
 import shlex
 import subprocess
 import sys
+import tempfile
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -58,6 +59,13 @@ GIT_PROMPT = (
     "origin/<default branch>`, push it with `git push origin <branch>` and pull with `git pull "
     "origin <branch>`; never `push -u`, `--set-upstream`, `--track` or `branch -m`, which "
     "store an upstream or rename one and print an error. `maity report` needs no upstream."
+)
+# The same, where push goes through the runner, pinned to the project repository
+# (pushes_through_maity): `git push` itself is denied there (GIT_PUSH_DENIED).
+GIT_PUSH_PROMPT = GIT_PROMPT.replace(
+    "push it with `git push origin <branch>`",
+    "push it with `maity git push origin <branch>` (`git push` itself is denied here; the "
+    "default branch and tags are refused, merges go through the pull request)",
 )
 # Claude Code's sandbox hides the clone's credential; `maity` runs outside it, and only as
 # one plain call: the runner's hook (plaincall) refuses anything else on its line
@@ -128,6 +136,12 @@ GH_DENIED = ("gh", "gh *")
 # is on the host git reaches, so a glab login is an API credential to whoever runs it there
 # (cli/context/runner.md). One agent can have repositories on several forges: both are denied.
 GLAB_DENIED = ("glab", "glab *")
+# A sandboxed Claude Code placement with a GitHub push record (pushes_through_maity; not a
+# GitLab repository's) pushes through `maity git push` only: push goes through the runner,
+# pinned to the project repository.
+# `push` leaves the allow list there, and these denies hold over any allow a repository's grant
+# adds; mirrored as `git -C <clone> push …` (claude_settings).
+GIT_PUSH_DENIED = ("git push", "git push *")
 # Where a repository's grant has `pull_requests = true`.
 PULL_REQUEST_PROMPT = (
     " Open your pull request with `maity gh pr create --title <title> --body-file <file>` "
@@ -137,11 +151,16 @@ PULL_REQUEST_PROMPT = (
 )
 # The same grant on a repository the runner's `[forges]` lists as GitLab: maity has no GitLab
 # commands yet (cli/context/runner.md), so the prompt names none and says what refuses; merge
-# requests and pushes on this project go through the lead.
+# requests go through the lead. The push is the session's own `git push`, which stays allowed
+# on GitLab (pushes_through_maity): the prompt names it itself, because GIT_PROMPT stands
+# beside it only under Claude Code's sandbox (_sandbox_prompt), and promises no login, since
+# the runner sets none up for a GitLab host.
 GITLAB_PROMPT = (
     " This clone's repository is on GitLab: `maity gh` and `maity git push` work on GitHub "
-    "only and refuse here, and neither `gh` nor `glab` runs here. Merge requests and pushes "
-    "on this project go through your lead: tell your lead which branch is ready."
+    "only and refuse here, and neither `gh` nor `glab` runs here. Push your branch yourself "
+    "with `git push origin <branch>`; `maity` sets up no GitLab login, so if the push is "
+    "refused for lack of one, tell your lead. Merge requests on this project go through your "
+    "lead: tell your lead which branch is ready."
 )
 
 # `maity runner` is the operator's and the runner's; no agent runs it from its shell. Its
@@ -338,6 +357,9 @@ class Context:
     # <key>`), on the runner's machine whatever the target: the bytes a Codex placement's own
     # skills directory gets (codex_skill). None with `skill`.
     skill_source: Path | None = None
+    # The runner's state directory, which holds its record of that copy (skills.ANCHORS): what
+    # the copy is checked against before those bytes are sent (codex_skill). None with `skill`.
+    skill_state: Path | None = None
     # The dev venvs the runner built for this clone (`clone_venvs`, venvs.py), each under the
     # runner's venvs directory: read and run by the session, never written (claude_settings).
     venvs: tuple[Path, ...] = ()
@@ -859,15 +881,17 @@ def claude_settings(ctx: Context) -> dict[str, Any]:
     Code's rules. The clone's credential is neither readable nor writable through the file
     tools."""
     ws = str(ctx.clone)
-    allow = ["Bash(maity *)", *(f"Bash(git {sub})" for sub in GIT_SUBCOMMANDS)]
-    allow += [f"Bash(git {sub} *)" for sub in GIT_SUBCOMMANDS]
+    through_maity = pushes_through_maity(ctx)
+    subs = [sub for sub in GIT_SUBCOMMANDS if not (through_maity and sub == "push")]
+    allow = ["Bash(maity *)", *(f"Bash(git {sub})" for sub in subs)]
+    allow += [f"Bash(git {sub} *)" for sub in subs]
     # The same subcommands through `git -C <clone>`, which agents working from a sibling
     # directory (a package subfolder, another clone's path) need. Scoped to this clone's exact
     # path, never `git -C *`: a free `-C` would point git at any repository. The `-C` form
     # carries the same denies as plain git (mirrored below), so it is gated no more and no less
     # than `git <sub>` (tsk-66zyvc4xnhtv).
-    allow += [f"Bash(git -C {ws} {sub})" for sub in GIT_SUBCOMMANDS]
-    allow += [f"Bash(git -C {ws} {sub} *)" for sub in GIT_SUBCOMMANDS]
+    allow += [f"Bash(git -C {ws} {sub})" for sub in subs]
+    allow += [f"Bash(git -C {ws} {sub} *)" for sub in subs]
     allow += [f"Bash({cmd})" for cmd in ctx.grant.allow if config.plain_command(cmd)]
     # The repository's own Python tools (`python_tools`): `python3 <dir>/<name>.py …` from the
     # clone's root. Claude Code's `*` also matches `..` or a second command, so the runner's
@@ -897,14 +921,15 @@ def claude_settings(ctx: Context) -> dict[str, Any]:
     # A venv the runner built is never written from the session: the runner builds the next one
     # beside it and runs nothing from a venv the session could have reached (venvs.py).
     deny += [f"Edit(/{venv}/**)" for venv in ctx.venvs]
+    pushes = GIT_PUSH_DENIED if through_maity else ()
     deny += [f"Bash({rule})" for rule in
-             (*GIT_DENIED, *GIT_WORKTREE_DENIED, *GH_DENIED, *GLAB_DENIED,
+             (*GIT_DENIED, *GIT_WORKTREE_DENIED, *pushes, *GH_DENIED, *GLAB_DENIED,
               *MAITY_RUNNER_DENIED)]  # fmt: skip
     # The same git escapes through `git -C <clone>` (the allow forms above), mirrored so a deny
     # wins over the `git -C <clone> <sub> *` allow: every git deny begins `git `, replaced here by
     # `git -C <clone> ` (tsk-66zyvc4xnhtv).
     deny += [f"Bash(git -C {ws} {rule[len('git '):]})" for rule in
-             (*GIT_DENIED, *GIT_WORKTREE_DENIED)]  # fmt: skip
+             (*GIT_DENIED, *GIT_WORKTREE_DENIED, *pushes)]  # fmt: skip
     deny += list(CLAUDE_WORKTREE_DENIED)  # every placement, with or without the sandbox
     if headless(ctx):
         # Nobody answers a headless run. `dontAsk` already denies the question tool, but it
@@ -1123,13 +1148,77 @@ def push_record(ctx: Context) -> str:
     launch left. Codex's `maity` runs inside its sandbox, opencode and agy have none. Only a
     plain `host/<path>` (`gitpush.plain_repository`: no port, the hub's segment rule, no `.`,
     `..` or `-` segment): the push goes to `https://<host>/<path>.git`."""
-    if ctx.harness.id != "claude-code":
+    repository = pushed_repository(ctx.harness.id, ctx.placement)
+    return _with_path(ctx.forge, repository) if repository else ""
+
+
+def pushed_repository(harness_id: str, placement: dict[str, Any]) -> str:
+    """The repository a placement of `harness_id` pushes to through the runner (`push_record`),
+    as a plain `host/<path>`, or empty: one predicate for the push record and for the
+    forge login (supervisor `_forge_login`), so no placement has its login hidden without
+    a push record."""
+    if harness_id != "claude-code":
         return ""
-    workspace = ctx.placement.get("workspace") or {}
+    workspace = placement.get("workspace") or {}
     repository = config.normalise_repository(workspace.get("repository") or "")
-    if not gitpush.plain_repository(repository):
-        return ""
-    return _with_path(ctx.forge, repository)
+    return repository if gitpush.plain_repository(repository) else ""
+
+
+def pushes_through_maity(ctx: Context) -> bool:
+    """A sandboxed Claude Code placement with a push record: push goes through the runner,
+    pinned to the project repository (`maity git push`), and `git push` is denied
+    (GIT_PUSH_DENIED). Other placements: unchanged, a GitLab repository's too (`Context.forge`):
+    `maity git push` refuses its record, so its `git push` stays as it was."""
+    return ctx.sandbox and ctx.forge != ghpr.GITLAB and bool(push_record(ctx))
+
+
+# What the runner logs at a placement's start about the forge login (supervisor `_forge_login`):
+# a state only. A GitHub repository that answers without a login has gh's login directory
+# hidden from the sandbox (verified on Linux; a login in the macOS Keychain is not covered);
+# any other is unchanged until `maity git fetch` or a per-repository token. A GitLab
+# repository's start does not ask and logs neither: its placement is unchanged, public or not.
+LOGIN_PUBLIC = "public, login directory hidden"
+LOGIN_PRIVATE = "private, unchanged"
+LS_REMOTE_TIMEOUT = 10.0  # seconds; no answer in time counts as private
+# What the runner's environment gives that git: the basics and the runner's network
+# (skills._GIT_ENV), less HOME: no login of the runner's user, `.netrc` included, is read.
+_ANONYMOUS_ENV = tuple(name for name in skills._GIT_ENV if name != "HOME")
+
+
+def answers_anonymously(repository: str, timeout: float = LS_REMOTE_TIMEOUT) -> bool:
+    """Whether `repository` (`host/owner/name`) answers `git ls-remote` over https with no
+    login: no credential helper, no user or system configuration, no repository's
+    configuration, an empty HOME, no prompt, no redirect. A failure, a timeout or no git reads
+    as no (private), a failure to create or remove the empty temporary directory included."""
+    program = proc.program("git")
+    if program is None:
+        return False
+    try:
+        with tempfile.TemporaryDirectory(prefix="maity-ls-remote-") as empty:
+            # git looks for a repository from its working directory upwards and reads the
+            # configuration of one it finds; GIT_CEILING_DIRECTORIES stops that search at
+            # `empty` itself (both spellings of its parent, for a temp root behind a symlink).
+            parents = [os.path.dirname(empty), os.path.dirname(os.path.realpath(empty))]
+            above = os.pathsep.join(dict.fromkeys(parents))
+            env = {
+                **{k: v for k, v in os.environ.items() if k in _ANONYMOUS_ENV},
+                **proc.NO_PROMPT,
+                "HOME": empty,
+                "GIT_ALLOW_PROTOCOL": proc.allowed("https"),
+                "GIT_CONFIG_NOSYSTEM": "1",
+                "GIT_CONFIG_GLOBAL": os.devnull,
+                "GIT_CEILING_DIRECTORIES": above,
+            }
+            command = [program, "-c", f"core.hooksPath={os.devnull}", "-c", "credential.helper=",
+                       "-c", "http.followRedirects=false", "ls-remote", "--",
+                       gitpush.url_of(repository), "HEAD"]  # fmt: skip
+            done = subprocess.run(
+                command, cwd=empty, env=env, stdin=subprocess.DEVNULL, capture_output=True,
+                timeout=timeout, check=False,
+            )  # fmt: skip
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return done.returncode == 0
 
 
 def lead_record(ctx: Context) -> str:
@@ -1145,7 +1234,8 @@ def _sandbox_prompt(ctx: Context) -> str:
     (claude_settings), sandbox or not, so a claude-code session always gets the command-phrasing
     guidance; the git-config notice and the `maity`-alone hint are only about the sandbox (the
     unwritable `.git/config`, the plaincall hook); with the grant's pull requests, `maity gh`, or
-    on a repository the runner lists as GitLab, what is not there yet (GITLAB_PROMPT)."""
+    on a repository the runner lists as GitLab, what is not there yet and how to push
+    (GITLAB_PROMPT)."""
     pulls = ""
     if pull_requests_record(ctx):
         pulls = GITLAB_PROMPT if ctx.forge == ghpr.GITLAB else PULL_REQUEST_PROMPT
@@ -1154,7 +1244,8 @@ def _sandbox_prompt(ctx: Context) -> str:
     if not writes_denied(ctx):
         return command + pulls
     maity = CLAUDE_MAITY_PROMPT if is_claude else ""
-    return GIT_PROMPT + maity + command + pulls
+    git = GIT_PUSH_PROMPT if pushes_through_maity(ctx) else GIT_PROMPT
+    return git + maity + command + pulls
 
 
 def hide_placeholders(ctx: Context) -> None:
@@ -1380,7 +1471,8 @@ def codex_config(ctx: Context) -> str:
 def codex_skill(ctx: Context, home: Path) -> bool:
     """The delivered Keep the Why skill as `<CODEX_HOME>/skills/keep-the-why/`, which Codex
     loads as its own skill `keep-the-why` with no setting (ops, nte-nqs227hnpqzz, Codex 0.171.0),
-    written from the runner's checked copy by skillop on the agents' side at every launch. The
+    written from the runner's checked copy by skillop on the agents' side at every launch, the
+    copy checked against the runner's record as a start checks it (skills.recorded_payload). The
     home is read-only to the session (codex_config), so the skill is too; Codex's own `.system/`
     beside it is left alone. Only with a scratch: without one the home lies in the runner's own
     directory, which the sandbox hides. Whether it was written: a failure leaves the session
@@ -1398,7 +1490,10 @@ def codex_skill(ctx: Context, home: Path) -> bool:
     )  # fmt: skip
     if ctx.skill_source is not None:
         try:
-            payload = skills.payload(ctx.skill_source)
+            wanted = skills.named(ctx.placement)
+            if wanted is None or ctx.skill_state is None:
+                raise skills.Unavailable("no record to check the skill's copy against")
+            payload = skills.recorded_payload(ctx.skill_source, ctx.skill_state, *wanted)
             scratch.write_codex_skill(home, payload, ctx.as_user)
             return True
         except errors:

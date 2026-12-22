@@ -19,6 +19,7 @@ from maity import (
     onboarding,
     state,
     textsafe,
+    waitmark,
 )
 from maity.commands.common import (
     FETCHABLE_ID,
@@ -457,6 +458,12 @@ WAIT_AGAIN_TIMEOUT = (
     "this wait has ended at its timeout, nothing new: start maity wait again the way you "
     "started this one. Do not poll on a timer instead."
 )
+# Before a wait starts, when the marker beside the credential names another wait that still
+# runs (`waitmark`): the accident this names ended waits unnoticed (tsk-7xmh5117ntb5).
+ALREADY_WAITING = (
+    "a wait is already running for this credential, PID {pid}: the hub lets only one wait per "
+    "credential run, so starting this one ends that one with exit 6"
+)
 NOTE_RESERVE = 5.0  # seconds of --timeout kept for the unread-chats note
 POLL_SLACK = 10.0  # seconds a long-poll leaves the hub to answer before the read gives up
 OUTAGE_AFTER = 60  # seconds without an answer before `wait` says the hub is unreachable
@@ -669,6 +676,19 @@ def cmd_wait(args: argparse.Namespace) -> int:
                 f"{flag} reads past other events, which acknowledges them at the hub; "
                 "it does not go with --keep-cursor"
             )
+    # A warning, never a lock (tsk-7xmh5117ntb5): the wait starts whatever the marker says and
+    # writes its own over it. Nothing is done to the marker when the wait ends: a removal
+    # there could take the marker of a wait that started meanwhile (`waitmark`).
+    mark = waitmark.Mark(session.dir, session.fingerprint)
+    other = mark.running()
+    if other is not None:
+        _err(ALREADY_WAITING.format(pid=other))
+    mark.claim(timeout)
+    return _poll(args, session, timeout)
+
+
+def _poll(args: argparse.Namespace, session: Session, timeout: int) -> int:
+    """The long-poll loop of `cmd_wait`, until its events, its timeout or a takeover."""
     end = time.monotonic() + timeout
     # The last seconds are kept for the unread-chats note, so it never runs past --timeout.
     deadline = end - min(NOTE_RESERVE, timeout / 4)

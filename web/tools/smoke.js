@@ -2553,8 +2553,8 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     expect(byId("members-mine").checked && shownAgents() === mineIds, "members: a browser that keeps nothing still filters");
     win.localStorage = mineLs;
   }
-  // A removed agent of one's own stays counted on Team (tsk-kgph82yystd8, no behaviour change): its row keeps
-  // Manage and Only my agents keeps it, as before M.trust.managesOwn.
+  // A removed agent of one's own is a look back on Team (tsk-7q3epb5b70ww; kept until then by tsk-kgph82yystd8): an
+  // admin's row keeps Manage by members:admin, but Only my agents leaves it out, as Agents lists active agents only.
   {
     const rmStore = {};
     const rmLs = win.localStorage;
@@ -2570,8 +2570,112 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     const rmManage = () => rmRow() && rmRow().querySelectorAll("button").some((x) => /^Manage /.test(x.getAttribute("aria-label") || ""));
     const rmBefore = !!rmRow() && rmManage();
     byId("members-mine").checked = true; byId("members-mine").dispatch("change"); await tick();
-    expect(rmBefore && rmRow() && rmManage() && !byId("members-human"),
-      "members: a removed agent of one's own keeps its row and Manage, and Only my agents keeps it");
+    const rmShown = main.querySelectorAll(".members-agents tr.member").map((tr) => tr.attrs["data-member"]).join();
+    expect(rmBefore && !rmRow() && rmShown === "agt-s1" && !byId("members-human"),
+      "members: an admin keeps Manage on a removed agent of their own, and Only my agents leaves it out " + JSON.stringify([rmBefore, rmShown]));
+    // The admin's row reads each open row's profile by itself (GET /agents/{id}, the owner's, a deleted one included),
+    // one request per row; a profile gone (here the removed agent's, which the fixture hub does not hold) is an error
+    // box, not an empty editor whose deletion would be sent without cascade (tsk-7q3epb5b70ww).
+    delete rmStore["maity.members.mine.hum-maintainer"];
+    const rmReads = [];
+    const rmAllRead = win.Maity.api.getAll, rmGetRead = win.Maity.api.get;
+    win.Maity.api.getAll = (p, ...a) => { if (/^\/agents(\/|$)/.test(p)) rmReads.push("getAll " + p); return rmAllRead(p, ...a); };
+    win.Maity.api.get = (p, ...a) => { if (/^\/agents(\/|$)/.test(p)) rmReads.push("get " + p); return rmGetRead(p, ...a); };
+    await go("#/maintainer/sample/inbox"); await go("#/maintainer/sample/team"); for (let k = 0; k < 4; k++) await tick();
+    rmReads.length = 0; // the inbox reads GET /agents of its own (js/inbox.js)
+    await agOpen("agt-gone"); await agOpen("agt-s1"); for (let k = 0; k < 6; k++) await tick();
+    const rmPic = (id) => { const tr = main.querySelectorAll("tr.member-manage").find((r) => r.id === "member-manage-" + id); return tr ? tr.querySelector(".member-picture") : null; };
+    expect(JSON.stringify(rmReads) === JSON.stringify(["get /agents/agt-gone", "get /agents/agt-s1"]),
+      "members: the admin's rows read each profile by itself, one GET /agents/{id} per open row " + JSON.stringify(rmReads));
+    const rmGonePic = rmPic("agt-gone");
+    expect(rmGonePic && rmGonePic.querySelector(".member-picture-title") && rmGonePic.querySelector(".error") && !byId("avatar-file-agt-gone")
+      && !rmGonePic.querySelector(".profile-delete-box"),
+      "members: a profile gone shows the admin's row an error box, no picture editor and no deletion");
+    const rmS1Pic = rmPic("agt-s1");
+    expect(rmS1Pic && byId("avatar-file-agt-s1") && !rmS1Pic.querySelector(".error") && rmS1Pic.querySelector(".profile-delete-box")
+      && text(rmS1Pic).includes("It is a member of maintainer/sample"),
+      "members: a profile read by itself fills the picture editor and the deletion as before");
+    // A deleted profile (§6.3: GET /agents/{id} answers it with deleted_at) is said as deleted, with nothing to change.
+    win.Maity.api.get = (p, ...a) => (p === "/agents/agt-gone"
+      ? Promise.resolve({ id: "agt-gone", handle: "gone-bot", name: "maintainer/gone-bot", display_name: "Gone Bot", owner_id: "hum-maintainer",
+        avatar_url: null, avatar_source: null, avatar_motif: null, memberships: [], deleted_at: "2026-11-21T10:00:00Z" })
+      : rmGetRead(p, ...a));
+    await go("#/maintainer/sample/inbox"); await go("#/maintainer/sample/team"); for (let k = 0; k < 4; k++) await tick();
+    await agOpen("agt-gone"); for (let k = 0; k < 6; k++) await tick();
+    const rmDeletedPic = rmPic("agt-gone");
+    const rmDeletedNote = rmDeletedPic && rmDeletedPic.querySelector(".member-picture-deleted");
+    expect(rmDeletedNote && text(rmDeletedNote) === "The profile @gone-bot is deleted."
+      && !rmDeletedPic.querySelector(".error") && !byId("avatar-file-agt-gone") && !rmDeletedPic.querySelector(".profile-delete-box"),
+      "members: a deleted profile is said as deleted in the admin's row, without the picture editor or the deletion");
+    // The fixture hub answers as the hub does: one's own profile, anyone else's or an unknown one not_found.
+    let rmUnknown = null;
+    try { await rmGetRead("/agents/agt-nobody"); } catch (err) { rmUnknown = err; }
+    const rmS1 = await rmGetRead("/agents/agt-s1");
+    expect(rmS1 && rmS1.id === "agt-s1" && rmS1.deleted_at === null && rmUnknown && rmUnknown.status === 404 && rmUnknown.code === "not_found",
+      "members: the fixture hub's GET /agents/{id} answers one's own profile and not_found for another");
+    win.Maity.api.getAll = rmAllRead; win.Maity.api.get = rmGetRead;
+    // Without members:admin, and with the removed agent as one's only agent here: no Manage on its row, Only my agents
+    // leaves it out (and says one owns none here), and the members' hint offers adding an agent rather than naming
+    // one's own on Agents (tsk-7q3epb5b70ww).
+    const rmOnly = (r) => Object.assign({}, r, { items: r.items.filter((x) => x.id !== "agt-s1").concat([rmGone]), next_cursor: null });
+    const rmMember = (x) => Object.assign({}, x, { projects: x.projects.map((y) => (y.slug === "sample" ? Object.assign({}, y, { trust: "member", role: "coder" }) : y)) });
+    win.Maity.api.getAll = (p, ...a) => (p === "/projects/maintainer/sample/members" ? rmAll(p, ...a).then(rmOnly) : rmAll(p, ...a));
+    win.Maity.api.get = (p, ...a) => (p === "/me" ? rmGet(p, ...a).then(rmMember)
+      : p === "/projects/maintainer/sample/members" ? rmGet(p, ...a).then(rmOnly) : rmGet(p, ...a));
+    await go("#/maintainer/sample/inbox"); await go("#/maintainer/sample/team"); for (let k = 0; k < 4; k++) await tick();
+    const rmMemberRow = !!rmRow();
+    const rmMemberManage = rmManage();
+    const rmOwnLink = text(main).includes(win.Maity.t("members.agents_link.own"));
+    const rmAddLink = text(main).includes(win.Maity.t("members.agents_link.add"));
+    byId("members-mine").checked = true; byId("members-mine").dispatch("change"); await tick();
+    const rmMine = main.querySelectorAll(".members-agents tr.member").map((tr) => tr.attrs["data-member"]).join();
+    expect(rmMemberRow && !rmMemberManage && !rmOwnLink && rmAddLink && rmMine === "" && text(main).includes(win.Maity.t("members.filter.mine_none")),
+      "members: without members:admin a removed agent of one's own is listed without Manage, is no part of Only my agents and does not "
+      + "switch on the link to one's own agents " + JSON.stringify([rmMemberRow, rmMemberManage, rmOwnLink, rmAddLink, rmMine]));
+    delete rmStore["maity.members.mine.hum-maintainer"];
+    // Its member page: no Actions menu, as Agents lists active agents only and its owner has no members:admin; the
+    // Briefing tab and the credentials stay for its owner, a look back.
+    await go("#/maintainer/sample/inbox"); await go("#/maintainer/sample/team/agt-gone"); for (let k = 0; k < 6; k++) await tick();
+    const rmItems = main.querySelectorAll(".member-head .member-actions-menu a").map((x) => [text(x), x.getAttribute("href")]);
+    const rmTabs = main.querySelectorAll("nav.member-tabs a").map((a) => text(a)).join();
+    expect(main.querySelector(".member-head") && !main.querySelector(".member-head .member-actions-menu") && !rmItems.length
+      && rmTabs === "Activity,Cards,Briefing,Sessions & credentials",
+      "member page: a removed agent of one's own offers no Manage on Agents, but its Briefing tab and Sessions & credentials " + JSON.stringify([rmItems, rmTabs]));
+    await go("#/maintainer/sample/team/agt-gone/sessions"); for (let k = 0; k < 6; k++) await tick();
+    expect(main.querySelector(".member-section .member-credentials"), "member page: a removed agent of one's own still shows its owner its credentials");
+    // Removed while the page is open, its Manage panel open (round 1 of #2814's review): the refresh notices the removal
+    // although the member's id stays listed, and a non-admin owner's open panel closes with its Manage button, Only my
+    // agents leaves it out and the hint stops naming one's own agents. An admin's open panel stays.
+    let rmNowRemoved = false;
+    const rmLater = (r) => Object.assign({}, r, { items: r.items.map((x) => (x.id === "agt-s1" && rmNowRemoved ? Object.assign({}, x, { removed_at: "2026-11-22T10:00:00Z" }) : x))
+      .concat([rmGone]), next_cursor: null });
+    const rmManageOf = (id) => { const tr = main.querySelectorAll(".members-agents tr.member").find((x) => x.attrs["data-member"] === id); return !!tr && tr.querySelectorAll("button").some((b) => /^(Manage|Done managing) /.test(b.getAttribute("aria-label") || "")); };
+    const rmPanel = (id) => main.querySelectorAll("tr.member-manage").some((r) => r.id === "member-manage-" + id);
+    const rmLaterRefresh = async () => { rmNowRemoved = true; await fireIntervals(); for (let k = 0; k < 4; k++) await tick(); };
+    win.Maity.api.getAll = (p, ...a) => (p === "/projects/maintainer/sample/members" ? rmAll(p, ...a).then(rmLater) : rmAll(p, ...a));
+    win.Maity.api.get = (p, ...a) => (p === "/me" ? rmGet(p, ...a).then(rmMember)
+      : p === "/projects/maintainer/sample/members" ? rmGet(p, ...a).then(rmLater) : rmGet(p, ...a));
+    delete rmStore["maity.members.mine.hum-maintainer"];
+    await go("#/maintainer/sample/inbox"); await go("#/maintainer/sample/team"); for (let k = 0; k < 4; k++) await tick();
+    await agOpen("agt-s1");
+    const rmOpenBefore = rmPanel("agt-s1") && text(main).includes(win.Maity.t("members.agents_link.own"));
+    await rmLaterRefresh();
+    const rmAfter = [main.querySelectorAll(".members-agents tr.member").some((tr) => tr.attrs["data-member"] === "agt-s1"), rmPanel("agt-s1"), rmManageOf("agt-s1"), text(main).includes(win.Maity.t("members.agents_link.own")), text(main).includes(win.Maity.t("members.agents_link.add"))];
+    byId("members-mine").checked = true; byId("members-mine").dispatch("change"); await tick();
+    const rmMineAfter = main.querySelectorAll(".members-agents tr.member").map((tr) => tr.attrs["data-member"]).join();
+    expect(rmOpenBefore && JSON.stringify(rmAfter) === JSON.stringify([true, false, false, false, true]) && rmMineAfter === "",
+      "members: an own agent removed while its panel is open loses the panel, Manage, its place under Only my agents and the link to one's own agents "
+      + JSON.stringify([rmOpenBefore, rmAfter, rmMineAfter]));
+    delete rmStore["maity.members.mine.hum-maintainer"];
+    // The admin: the same removal leaves the open panel and its Done, by members:admin.
+    rmNowRemoved = false;
+    win.Maity.api.get = (p, ...a) => (p === "/projects/maintainer/sample/members" ? rmGet(p, ...a).then(rmLater) : rmGet(p, ...a));
+    await go("#/maintainer/sample/inbox"); await go("#/maintainer/sample/team"); for (let k = 0; k < 4; k++) await tick();
+    await agOpen("agt-s1");
+    const rmAdminBefore = rmPanel("agt-s1");
+    await rmLaterRefresh();
+    expect(rmAdminBefore && rmPanel("agt-s1") && rmManageOf("agt-s1"),
+      "members: an admin's open panel of an own agent removed meanwhile stays, with its Done " + JSON.stringify([rmAdminBefore, rmPanel("agt-s1"), rmManageOf("agt-s1")]));
     win.Maity.api.getAll = rmAll; win.Maity.api.get = rmGet;
     win.localStorage = rmLs;
     await go("#/maintainer/sample/inbox");
@@ -2621,25 +2725,39 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       "manage: an admin's Manage row of an agent, its parts in order, the role picker focused " + JSON.stringify([mbAdminFocus, mbAdminC]));
     expect(mbAdminA === "member-edit,briefing,owner-preferences,member-picture,member-team,member-credentials,member-bridges,member-pause,member-isolate,member-remove",
       "manage: an admin's Manage row of an agent with the preferences switch, after the briefing; no rest without an instance " + JSON.stringify(mbAdminA));
-    // The same agent's card on a project's Agents, for the owner: boss, rulebook, credentials, rest, bridges, pause and
-    // removal; no edit form, briefing, picture (the card's own) or isolation.
+    // The same agent's card on a project's Agents, for the owner: boss, rulebook, credentials, bridges, pause, rest and
+    // removal, the bridges, pause and rest in the Members row's order (tsk-3y3p7k819gs9); no edit form, briefing,
+    // picture (the card's own) or isolation.
     await go("#/maintainer/maity/inbox"); await go("#/maintainer/maity/agents/agt-c"); for (let k = 0; k < 8; k++) await tick();
     const mbAgentsAdmin = mbOf(mbHere("agt-c"), true);
-    expect(mbAgentsAdmin === "owner-reports,member-team,member-credentials,member-dormant-part,member-bridges,member-pause,member-remove",
+    expect(mbAgentsAdmin === "owner-reports,member-team,member-credentials,member-bridges,member-pause,member-dormant-part,member-remove",
       "manage: an admin's Agents card of their agent, its parts in order " + JSON.stringify(mbAgentsAdmin));
-    // A member without members:admin: on Members the boss first and focused, the role, the rulebook, the rest and
-    // the bridges; on Agents the same with the credentials after the rulebook; neither pause nor removal.
+    // Agent A's card, where the hub sends the preferences switch: the switch after the boss, as on Members
+    // (tsk-3y3p7k819gs9), no longer before it; no rest without an instance.
+    await go("#/maintainer/maity/inbox"); await go("#/maintainer/maity/agents/agt-a"); for (let k = 0; k < 8; k++) await tick();
+    const mbAgentsAdminA = mbOf(mbHere("agt-a"), true);
+    expect(mbAgentsAdminA === "owner-reports,owner-preferences,member-team,member-credentials,member-bridges,member-pause,member-remove",
+      "manage: an admin's Agents card of their agent with the preferences switch, after the boss " + JSON.stringify(mbAgentsAdminA));
+    // A member without members:admin: on Members the boss first and focused, the role, the rulebook, the credentials
+    // (its owner's, as on its card; tsk-3y3p7k819gs9), the bridges and the rest; on Agents the same; neither pause
+    // nor removal.
     const mbGet = win.Maity.api.get;
     win.Maity.api.get = (p) => (p === "/me" ? mbGet(p).then((m) => { m.projects.find((x) => x.slug === "maity").trust = "member"; return m; }) : mbGet(p));
     await go("#/maintainer/maity/inbox"); await go("#/maintainer/maity/team"); for (let k = 0; k < 6; k++) await tick();
     await agOpen("agt-c");
     const mbMemberFocus = document.activeElement === byId("owner-reports-agt-c");
     const mbMember = mbOf(mbRow("agt-c"));
-    expect(mbMemberFocus && mbMember === "owner-reports,owner-role,member-team,member-dormant-part,member-bridges",
+    expect(mbMemberFocus && mbMember === "owner-reports,owner-role,member-team,member-credentials,member-bridges,member-dormant-part",
       "manage: a member's Manage row of their agent, its parts in order, the boss focused " + JSON.stringify([mbMemberFocus, mbMember]));
+    // The credentials there are its owner's list, read and drawn as on the card, with Revoke; nobody else's row opens
+    // without members:admin (a human's neither), so no one but the owner reaches them there.
+    const mbMemberCreds = mbRow("agt-c") && mbRow("agt-c").querySelector(".member-credentials .credentials");
+    expect(mbMemberCreds && btn(mbMemberCreds, "Revoke") && !main.querySelector(".member-credentials .error")
+      && !main.querySelectorAll("button").some((b) => (b.getAttribute("aria-label") || "") === "Manage Maintainer"),
+      "manage: a member's Manage row of their agent lists its credentials with Revoke; no Manage on another's row");
     await go("#/maintainer/maity/inbox"); await go("#/maintainer/maity/agents/agt-c"); for (let k = 0; k < 8; k++) await tick();
     const mbAgentsMember = mbOf(mbHere("agt-c"), true);
-    expect(mbAgentsMember === "owner-reports,owner-role,member-team,member-credentials,member-dormant-part,member-bridges",
+    expect(mbAgentsMember === "owner-reports,owner-role,member-team,member-credentials,member-bridges,member-dormant-part",
       "manage: a member's Agents card of their agent, its parts in order " + JSON.stringify(mbAgentsMember));
     win.Maity.api.get = mbGet;
     mbProto.focus = mbFocus; document.activeElement = undefined;
@@ -31468,26 +31586,23 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   win.Maity.api.patch = pfPatch;
 
   // The picture and the profile's deletion on Members and on a project's Agents (tsk-kgph82yystd8, pinned before one shared
-  // part). Members reads the profile from GET /agents; one the list lacks leaves the member's own fields: the picture with
-  // no Remove, the deletion naming no project and sent without cascade. Agents' card holds the profile: its memberships send
-  // ?cascade=true. Every DELETE here is refused, so no fixture profile ends.
+  // part). Members reads the profile by itself (GET /agents/{id}, tsk-7q3epb5b70ww); one gone between the reads is an error
+  // box, with neither a picture editor nor a deletion that would go without cascade (before: the member's own fields, the
+  // deletion sent without cascade). Agents' card holds the profile: its memberships send ?cascade=true. Every DELETE here
+  // is refused, so no fixture profile ends.
   {
-    const ppDel = win.Maity.api.del, ppAll = win.Maity.api.getAll, ppSent = [];
+    const ppDel = win.Maity.api.del, ppGet = win.Maity.api.get, ppSent = [];
     win.Maity.api.del = (p) => { ppSent.push(p); return Promise.reject(new win.Maity.api.ApiError("x", 403, p, "forbidden", {})); };
-    win.Maity.api.getAll = (p, ...rest) => (p === "/agents"
-      ? ppAll(p, ...rest).then((r) => Object.assign({}, r, { items: r.items.filter((a) => a.id !== "agt-c") })) : ppAll(p, ...rest));
+    win.Maity.api.get = (p, ...rest) => (p === "/agents/agt-c"
+      ? Promise.reject(new win.Maity.api.ApiError("Not found", 404, p, "not_found", {})) : ppGet(p, ...rest));
     await go("#/maintainer/maity/inbox"); await go("#/maintainer/maity/team"); for (let k = 0; k < 8; k++) await tick();
     await agOpen("agt-c"); for (let k = 0; k < 6; k++) await tick();
     const ppRow = () => main.querySelectorAll("tr.member-manage").find((r) => r.id === "member-manage-agt-c");
     const ppPic = ppRow() && ppRow().querySelector(".member-picture");
-    const ppBox = ppRow() && ppRow().querySelector(".profile-delete-box");
-    expect(ppPic && ppPic.querySelector(".member-picture-title") && byId("avatar-file-agt-c") && !btn(ppPic, win.Maity.t("picture.remove"))
-      && !ppPic.querySelector(".error") && ppBox && !text(ppBox).includes("It is a member of"),
-      "profile: on Members a profile GET /agents lacks keeps the picture without Remove and the deletion naming no project");
-    byId("profile-delete-agt-c").value = "@agent-c"; byId("profile-delete-agt-c").dispatch("input");
-    ppRow().querySelector("form.profile-delete").dispatch("submit"); for (let k = 0; k < 4; k++) await tick();
-    expect(ppSent.length === 1 && ppSent[0] === "/agents/agt-c", "profile: on Members such a profile is deleted without cascade " + JSON.stringify(ppSent));
-    win.Maity.api.getAll = ppAll;
+    expect(ppPic && ppPic.querySelector(".member-picture-title") && ppPic.querySelector(".error") && !byId("avatar-file-agt-c")
+      && !ppRow().querySelector(".profile-delete-box") && !byId("profile-delete-agt-c") && !ppSent.length,
+      "profile: on Members a profile gone since the list was read is an error box, no picture editor and no deletion");
+    win.Maity.api.get = ppGet;
     // A project's Agents: the card of the agent in the address, its picture and its deletion, with cascade.
     await go("#/maintainer/maity/inbox"); await go("#/maintainer/maity/agents/agt-c"); for (let k = 0; k < 8; k++) await tick();
     const ppCard = main.querySelectorAll("li.agent-card").find((li) => li.getAttribute("data-agent") === "agt-c");
@@ -31496,7 +31611,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       "profile: a project's Agents card offers the picture and the deletion, naming the projects");
     byId("profile-delete-agt-c").value = "@agent-c"; byId("profile-delete-agt-c").dispatch("input");
     ppCard.querySelector("form.profile-delete").dispatch("submit"); for (let k = 0; k < 4; k++) await tick();
-    expect(ppSent.length === 2 && ppSent[1] === "/agents/agt-c?cascade=true", "profile: on a project's Agents a member profile is deleted with cascade " + JSON.stringify(ppSent));
+    expect(ppSent.length === 1 && ppSent[0] === "/agents/agt-c?cascade=true", "profile: on a project's Agents a member profile is deleted with cascade " + JSON.stringify(ppSent));
     // Your agents: the same card, picture and deletion.
     await go("#/agents/agt-c"); for (let k = 0; k < 6; k++) await tick();
     const ppYours = main.querySelectorAll("li.agent-card").find((li) => li.getAttribute("data-agent") === "agt-c");
@@ -31550,6 +31665,10 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   expect(pdSent[0] === "/agents/agt-d?cascade=true" && !main.querySelectorAll("tr.member").some((tr) => tr.getAttribute("data-member") === "agt-d")
     && text(main).includes("The profile @agent-d was deleted; its memberships ended.") && !pdAgents.some((a) => a.id === "agt-d"),
     "profile: deleted with its memberships, the row gone, the profile no longer listed");
+  // The mock as the hub (§6.3): GET /agents/{id} still answers the owner a deleted profile, with deleted_at and no memberships.
+  const pdTomb = await win.Maity.api.get("/agents/agt-d");
+  expect(pdTomb && pdTomb.id === "agt-d" && pdTomb.deleted_at && Array.isArray(pdTomb.memberships) && !pdTomb.memberships.length,
+    "profile: the mock answers GET /agents/{id} of a deleted profile with deleted_at (tsk-7q3epb5b70ww)");
   // The mock as the hub: a profile still in use without cascade is refused, naming where (§6.3).
   let pdInUse = null;
   try { await pdDel("/agents/agt-c"); } catch (err) { pdInUse = err; }
