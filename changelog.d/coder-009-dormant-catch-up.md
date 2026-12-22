@@ -1,0 +1,26 @@
+### Added
+
+- docs: contract for what a dormant instance slept through (docs/api.md §6.17 "What it
+  slept through" and "Shared state while it rests", §5.2 `catch_up`, §5.3, §8.3, §8.3.1,
+  §13; not built yet, tsk-1ymkyq52na8z). The hub stores `dormant.since_seq`, the project's
+  head when the rest began, so the catch-up no longer depends on the cursor the instance's
+  own `wait` acknowledged meanwhile. The resume packet, per project, and the instance's own
+  `PATCH /me {"dormant": false}` carry `catch_up`: `for_you` (events addressed to the
+  instance or its member and events of its own or assigned cards, in full, instance-addressed
+  first, at most 50), `others` (counts per kind, at most 10, and per card, at most 20),
+  `agent_memory` (what siblings or humans wrote to the agent's memory since the rest began)
+  and a paging link. It stays after the rest until acknowledged after a delivery to the
+  instance. A wake by the instance's own address gets only a pointer (`catch_up: {from, to}`
+  on the events answer, one line in `maity wait`); `maity dormant --off` and `maity resume`
+  print the block. Shared state of an agent with several instances stays in agent memory.
+  The catch-up is per project, so the one wait over every membership shows each as it is.
+  An open catch-up is a hint, never a gate: the header `Maity-Catch-Up` on every answer to
+  the instance's writes (§1.1) and one CLI line from it (§13); nothing is refused. Additive
+  within `v1` (§1.6).
+
+### Changed
+
+- docs: a ticker `decision` item names the asking instance (with the card's holding instance)
+  in `instances` on an agent asker's `reasons` entry, so it wakes only that instance and not
+  every awake sibling; the agent's `wake` rule does not apply to an entry that names
+  instances (docs/api.md §17.1, §17.3, §17.5, §8.2; not built yet, tsk-1ymkyq52na8z).
