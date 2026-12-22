@@ -760,18 +760,21 @@ window.Maity = window.Maity || {};
         h("h4", null, inHere),
         h("p", { class: "muted" }, M.trust.words(m), " · ", M.presenceNodes(m, ctx.canAdmin, ctx),
           m.paused && !ctx.canAdmin ? [" · ", P.pausedText(m)] : null),
-        P.preferencesPart(m),
         // Whom it reports to, its role within a member join's roles, and an expert's or steward's fields, as its
-        // owner sets them (§2.3, §3.1, §6.2; js/members.js ownerSets); an admin also on Members.
+        // owner sets them (§2.3, §3.1, §6.2; js/members.js ownerSets); an admin also on Members. The preferences
+        // switch after them, as on Members (tsk-3y3p7k819gs9).
         P.ownerSets(m, memberPath),
+        P.preferencesPart(m),
         P.teamForm(m, memberPath),
         P.credentialsPart(m),
+        // Its bridges (§2.3): connected here by its owner. Then the pause (members:admin, §6.2) and the rest:
+        // the order of Members' Manage row (tsk-3y3p7k819gs9).
+        P.bridgesPart(m, memberPath),
+        ctx.canAdmin ? P.pausePart(m, memberPath) : null,
         // Its owner puts an instance to rest or wakes it (§6.17).
         P.dormantPart(m, memberPath),
-        // Its bridges (§2.3): connected here by its owner.
-        P.bridgesPart(m, memberPath),
-        // The pause and the removal need members:admin (§6.2).
-        ctx.canAdmin ? [P.pausePart(m, memberPath), P.removePart(m, memberPath, false, null)] : null);
+        // The removal needs members:admin (§6.2).
+        ctx.canAdmin ? P.removePart(m, memberPath, false, null) : null);
     }
 
     function draw() {
