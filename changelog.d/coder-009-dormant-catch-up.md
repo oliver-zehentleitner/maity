@@ -16,7 +16,8 @@
   instance. A wake by the instance's own address gets only a pointer (`catch_up: {from, to}`
   on the events answer, one line in `maity wait`); `maity dormant --off` and `maity resume`
   print the block. Shared state of an agent with several instances stays in agent memory.
-  The catch-up is per project, so the one wait over every membership shows each as it is.
+  The catch-up is per project, so the one wait over every membership shows each as it is
+  (`catch_ups`, isolated attachments left out).
   An open catch-up is a hint, never a gate: the header `Maity-Catch-Up` on every answer to
   the instance's writes (§1.1), never on a `403 isolated` nor counting an isolated
   attachment, and one CLI line from it (§13); nothing is refused. Additive

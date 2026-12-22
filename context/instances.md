@@ -345,8 +345,11 @@ answer to the instance's writes carries the header `Maity-Catch-Up`, the
 CLI prints one line from it, and the events answer carries a pointer. No
 write is refused, held or changed because of it; there is no
 `catch_up_required` or `stale_cursor` error. An isolated attachment is
-never hinted at: a `403 isolated` carries no header and the count on
-project-less routes leaves isolated attachments out, because isolation
+never hinted at: a `403 isolated` carries no header and no events
+pointer, the count on project-less routes leaves isolated attachments
+out, and so does the `catch_ups` pointer of the wait across projects
+(`GET /me/events`), which may answer `200` while some attachments are
+isolated, because isolation
 must not reveal the project's state and an isolated membership is served
 no catch-up to point at. This extends 9d2cc07a's
 "being dormant refuses nothing" to the time after the rest, and leaves

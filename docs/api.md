@@ -15054,7 +15054,7 @@ its owner adds a project with a join's `attach` (§3.1), at most
   project's events in one long-poll, each judged by its own project's
   rules and carrying its project; the resume packet has one entry per
   project (§5.2, "Several projects"), each with that project's
-  `catch_up`.
+  `catch_up`, none on an isolated membership's entry (§6.2).
 - **The generated rules** of an instance with more than one membership
   carry the hub's projects line (§6.9).
 - **A replacement takes every attachment.** A `replaces` join (above,
@@ -19388,7 +19388,9 @@ the callers and gets `not_found`. Returns events with
   the instance's own address costs one line and not the digest. The
   digest itself is the packet's `catch_up` (§5.2). The `after` of such a
   call acknowledges as always, and closes the catch-up only as §6.17
-  says. The answer carries no `catch_up` otherwise.
+  says. The answer carries no `catch_up` otherwise, and a `403 isolated`
+  never carries one: isolation reveals nothing of the project's state
+  (§6.2, "Isolation"), as the catch-up header says (§1.1).
 - One open long-poll per session: a second call with `wait > 0` from the
   same credential ends the first (by when each started, on the database's
   clock where it has one, not by arrival), which returns `items: []` and
@@ -19553,15 +19555,18 @@ GET /me/events?after=prj-7k2m9q:4188,prj-3h8w2c:5120&wait=55&limit=50
   listening set follows the attachments that are not isolated (above,
   "One long-poll per credential").
 - **Dormancy and the catch-up stay per project** (§6.17). An attached
-  project where the instance has a catch-up open adds its pointer to
-  `catch_ups`, `{"<project id>": {from, to}}`, the `catch_up` of §8.3
-  for that project (not built yet, tsk-1ymkyq52na8z); the resume
-  packet's entry of each project carries that project's `catch_up`
-  (§5.2, "Several projects"). There is no combined catch-up over
-  projects: the one wait and the root resume over every membership
-  (tsk-npgk1z1pcghj) show each project's catch-up as it is, the root
-  resume's short list as `catch-up: <n> for you` per project, rather
-  than a summary of their own.
+  project that is not isolated where the instance has a catch-up open
+  adds its pointer to `catch_ups`, `{"<project id>": {from, to}}`, the
+  `catch_up` of §8.3 for that project (not built yet, tsk-1ymkyq52na8z);
+  isolated memberships are left out, as for events and the catch-up
+  header (§1.1). The resume packet's entry of each project that is not
+  isolated carries that project's `catch_up` (§5.2, "Several
+  projects"); an isolated membership's small packet carries none (§6.2).
+  There is no combined catch-up over projects: the one wait and the
+  root resume over every membership (tsk-npgk1z1pcghj) show each
+  project's catch-up as it is, the root resume's short list as
+  `catch-up: <n> for you` per project that is not isolated, rather than
+  a summary of their own.
 - **Answer:** `{items, cursor, left, server_time, superseded,
   cli_version}`, and `catch_ups` while one is open. Every other rule of §8.3 — `wait`, `limit`, the end of
   a long-poll with its credential, the answer before a proxy's idle
