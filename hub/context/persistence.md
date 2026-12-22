@@ -2161,7 +2161,7 @@ after the UPDATE: it no longer does.
 **Type:** decision
 **Status:** active
 **Evidence:** confirmed
-**Source:** card tsk-ca78d2xnvqkr (from the audit tsk-hgnbapyw7hnh, round 3b); the lead's go on its plan and the review lead's conditions on that go, 2026-12-22; the twelve sites read on `main` at `d95e52df1`; `tests/test_principal_locks.py`
+**Source:** card tsk-ca78d2xnvqkr (from the audit tsk-hgnbapyw7hnh, round 3b); the lead's go on its plan and the review lead's conditions on that go, 2026-12-22; the twelve sites read on `main` at `d95e52df1`; `tests/test_principal_locks.py`; the lead's order after review round 1 of the pull request (the path rule must not be passed by a direct or an aliased import, by resolving them or by one enforced spelling), 2026-12-22
 **Revisit when:** a caller needs another lock mode on one of these rows, or `limits.lock_owner` and `namespace.taken` are given one mapping from id to table
 **See:** orgs.md#an-organisations-picture-locks-the-organisations-row — 7bb0ac1e-8d8e-400c-b408-ac0bbcaba9df — as of 2026-12-22
 **See:** reports.md#a-profile-writer-takes-the-owners-row-before-it-reads-the-hold — d4ba888f-22ba-4a5c-b262-13dab0dedff8 — as of 2026-12-22
@@ -2198,6 +2198,15 @@ The MariaDB-on-PR path rule (`LOCK_CALL` in `tools/test_mariadb_pr_workflow.py`)
 whose only `.with_for_update(` moved into the module stay in the run; the module itself, the three
 callers of the former `avatars.lock_owner` and the new test file joined the workflow's list.
 
+Hub source reaches a helper only as `principal_locks.<helper>(`, with the module under its own
+name. The path rule is a search of the source text, so a module that wrote
+`from maity_hub.principal_locks import lock_human` or `from maity_hub import principal_locks as pl`
+would take the lock and stay out of the list with the rule still green. The same tools test
+(`spelling_problems`) reads each module's syntax tree and refuses such an import, the module bound
+or passed under another name, a helper taken without a call, and the module named by a string
+constant. It does not see a name put together at run time, and a module's own wrapper stays
+allowed, its callers not counted, as above.
+
 **Reason:** a lock moderation depends on lived in the picture module, and the copies ended three
 ways (`.one()`, `.first()`, no fetch), which read as differences in behaviour where only two sites
 differ. The table is not folded into one mapping because the copies did not agree on it: a single
@@ -2215,3 +2224,8 @@ that nothing changes.
 - **Counting every `lock_human(` or `lock_owner(` call, whichever module's:** callers of
   `records.lock_human` were not in the list before either; the rule counts the module that takes
   the lock, as it does for `ensure_row`.
+- **Resolving direct and aliased imports in the path rule itself, instead of one spelling:** the
+  rule would need a name resolution per file for this one module while its other patterns stay a
+  text search, and a bare `lock_human(` would then have to be told apart from a call to
+  `records.lock_human` or `single_use.lock_human` imported by name. One spelling keeps the rule a
+  search, and a reader finds every caller with the same search.
