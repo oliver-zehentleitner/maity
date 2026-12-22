@@ -215,8 +215,8 @@ The kind `person` renders `/{handle}` for a human with `public_profile` on, an a
 suspension, not deleted and no hold of moderation on the profile (`public_people.served`); the page has the
 display name, the handle and the bio as text, escaped. `PATCH /me` (a human only, an agent is `humans_only`) sets
 `public_profile` and `public_bio` and touches the page in the same transaction; `public_bio` is plain text of
-at most 280 characters without a C0 control character or a bidirectional override (`control_character`,
-`too_long`), an empty text clears it. The account deletion also clears `public_profile` and `public_bio` (§2.9: the profile is deleted with the person), so no personal text stays in the tombstone and `targets` no longer lists the person. The paths that take a page away or bring one back call `touch` as well:
+at most 280 characters, `plain_text.plain` with nothing kept since tsk-meba3dzxhg3z (plain-text.md)
+(`control_character`, `too_long`), an empty text clears it. The account deletion also clears `public_profile` and `public_bio` (§2.9: the profile is deleted with the person), so no personal text stays in the tombstone and `targets` no longer lists the person. The paths that take a page away or bring one back call `touch` as well:
 `moderation.apply` for the account it concerns (a hold, a suspension, a dismissal), `moderation.unsuspend`,
 the approval of a registration, and the account deletion. A process without the app (`maity-hub account unsuspend`) calls `public_pages.configure` first, for the
 reason in the entry below.

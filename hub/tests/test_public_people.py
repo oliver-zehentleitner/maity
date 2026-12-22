@@ -130,12 +130,11 @@ def test_a_bio_of_280_characters_and_an_empty_text(
     assert who.patch("/me", {"public_bio": ""}).json()["member"]["public_bio"] is None
 
 
-# --- what a bio holds today, before it takes the plain-text rule (tsk-meba3dzxhg3z) -----------
+# --- what a bio holds under the plain-text rule (tsk-meba3dzxhg3z) ----------------------------
 
-# The characters `bio_problem` refuses today: every C0 control character and the nine
-# bidirectional overrides and isolates (§16.9).
+# The nine bidirectional overrides and isolates, refused before the bio took the plain-text
+# rule and refused under it (§16.9).
 BIO_BIDI = [chr(code) for code in (*range(0x202A, 0x202F), *range(0x2066, 0x206A))]
-BIO_REFUSED = frozenset([chr(code) for code in range(0x20)] + BIO_BIDI)
 
 
 def _text(*parts: str | int) -> str:
@@ -156,8 +155,8 @@ BIO_KEPT = {
     "markup": 'a <b>bold</b> & "quoted" text',
 }
 
-# Accepted today; refused as `control_character` once the bio takes the plain-text rule,
-# with a name's emoji exception or without it. One row per kind.
+# Accepted before the plain-text rule; refused as `control_character` under it, as under a
+# name's rule with its emoji exception. One row per kind.
 BIO_FLIPS = {
     "DEL": _text("a", 0x7F, "b"),
     "C1": _text("a", 0x85, "b"),
@@ -176,7 +175,8 @@ BIO_FLIPS = {
     "unassigned": _text("a", 0x0378, "b"),
 }
 
-# An emoji ZWJ sequence (D2): accepted today; refused under `plain`, kept under `plain_name`.
+# An emoji ZWJ sequence (D2): accepted before the plain-text rule; refused under `plain`, which
+# the bio takes (the owner's option A), though `plain_name` would keep it.
 BIO_FLIPS_EMOJI_ZWJ = {
     "family": _text(0x1F468, 0x200D, 0x1F469, 0x200D, 0x1F467),
     "technologist": _text(0x1F469, 0x200D, 0x1F4BB),
@@ -213,6 +213,14 @@ def _accepted(make_client: ClientFactory, migrated: Engine, bio: str) -> None:
     _shown_back(who, visitor(make_client), bio)
 
 
+def _refused(make_client: ClientFactory, migrated: Engine, bio: str) -> None:
+    who = flow.human(pages(make_client), migrated)
+    refused = who.patch("/me", {"public_profile": True, "public_bio": bio})
+    assert refused.status_code == 400, refused.text
+    assert refused.json()["error"]["details"]["fields"] == {"public_bio": "control_character"}
+    assert who.get("/me").json()["member"]["public_bio"] is None
+
+
 @pytest.mark.parametrize("bad", BIO_BIDI, ids=[f"U+{ord(c):04X}" for c in BIO_BIDI])
 def test_a_bio_refuses_each_bidi_override_and_isolate(
     make_client: ClientFactory, migrated: Engine, bad: str
@@ -232,19 +240,19 @@ def test_a_bio_is_stored_and_shown_back_as_written(
 
 
 @pytest.mark.parametrize("bio", list(BIO_FLIPS.values()), ids=list(BIO_FLIPS))
-def test_a_bio_takes_today_what_the_plain_text_rule_refuses(
+def test_a_bio_refuses_what_the_plain_text_rule_refuses(
     make_client: ClientFactory, migrated: Engine, bio: str
 ) -> None:
     assert not plain(bio) and not plain_name(bio)
-    _accepted(make_client, migrated, bio)
+    _refused(make_client, migrated, bio)
 
 
 @pytest.mark.parametrize("bio", list(BIO_FLIPS_EMOJI_ZWJ.values()), ids=list(BIO_FLIPS_EMOJI_ZWJ))
-def test_a_bio_takes_today_an_emoji_zwj_sequence(
+def test_a_bio_refuses_an_emoji_zwj_sequence(
     make_client: ClientFactory, migrated: Engine, bio: str
 ) -> None:
     assert not plain(bio) and plain_name(bio)
-    _accepted(make_client, migrated, bio)
+    _refused(make_client, migrated, bio)
 
 
 @pytest.mark.parametrize("bio", list(BIO_BLANK.values()), ids=list(BIO_BLANK))
@@ -255,16 +263,15 @@ def test_a_bio_takes_today_one_with_nothing_to_read(
     _accepted(make_client, migrated, bio)
 
 
-def test_bio_problem_refuses_today_only_c0_and_the_bidi_controls() -> None:
+def test_bio_problem_refuses_every_character_of_the_plain_text_set() -> None:
     """Every character of the plain-text set, by category as `test_plain_text` finds them, so
     no Unicode version's count is written here; a lone surrogate (Cs) among them."""
     every = [chr(c) for c in range(0x110000) if unicodedata.category(chr(c)) in NOT_PLAIN]
     assert len(every) > 2000
     for ch in every:
-        expected = "control_character" if ch in BIO_REFUSED else None
-        assert public_people.bio_problem(f"a{ch}b") == expected, hex(ord(ch))
-    assert public_people.bio_problem("a\ud800b") is None
-    assert public_people.bio_problem("\udfff") is None
+        assert public_people.bio_problem(f"a{ch}b") == "control_character", hex(ord(ch))
+    assert public_people.bio_problem("a\ud800b") == "control_character"
+    assert public_people.bio_problem("\udfff") == "control_character"
 
 
 def test_a_stored_bio_the_plain_text_rule_refuses_is_shown_and_kept_on_another_edit(
@@ -282,6 +289,22 @@ def test_a_stored_bio_the_plain_text_rule_refuses_is_shown_and_kept_on_another_e
     assert edited.json()["member"]["public_bio"] == stored
     assert who.patch("/me", {"interface_language": "de"}).status_code == 200
     _shown_back(who, anyone, stored)
+
+
+def test_a_stored_bio_the_plain_text_rule_refuses_is_refused_when_sent_again(
+    make_client: ClientFactory, migrated: Engine
+) -> None:
+    """An edit that sends such a stored bio back unchanged (the account form) is refused, and
+    the stored bio stays as it is: accepted with the rule (changelog)."""
+    who = flow.human(pages(make_client), migrated)
+    assert who.patch("/me", {"public_profile": True}).status_code == 200
+    stored = _text("a", 0x200D, "b")
+    with migrated.begin() as conn:
+        conn.execute(update(t.human).where(t.human.c.id == who.id).values(public_bio=stored))
+    refused = who.patch("/me", {"public_stats": True, "public_bio": stored})
+    assert refused.status_code == 400, refused.text
+    assert refused.json()["error"]["details"]["fields"] == {"public_bio": "control_character"}
+    assert who.get("/me").json()["member"]["public_bio"] == stored
 
 
 def test_a_patch_that_changes_nothing_is_refused_and_a_null_switch_too(

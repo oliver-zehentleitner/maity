@@ -3790,12 +3790,13 @@ window.Maity = window.Maity || {};
         renameSelf(mm, body.handle, path);
         if (Object.keys(body).length === 1) return meView();
       }
-      // The person's public page (§16.9): at most 280 characters, no control character.
+      // The person's public page (§16.9): plain text as §1.7.1 has it, nothing kept (Cc, Cf,
+      // Cs, Co, Cn, Zl, Zp; with the u flag a lone surrogate is Cs, a pair is not), named
+      // before the length of at most 280 characters.
       if ("public_bio" in body && body.public_bio) {
         const bio = String(body.public_bio);
+        if (/[\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Cn}\p{Zl}\p{Zp}]/u.test(bio)) fail(400, "invalid", "the request does not validate", path, { fields: { public_bio: "control_character" } });
         if (bio.length > 280) fail(400, "invalid", "the request does not validate", path, { fields: { public_bio: "too_long" } });
-        // eslint-disable-next-line no-control-regex
-        if (/[\x00-\x1f\u202a-\u202e\u2066-\u2069]/.test(bio)) fail(400, "invalid", "the request does not validate", path, { fields: { public_bio: "control_character" } });
       }
       if ("public_profile" in body) mm.public_profile = !!body.public_profile;
       if ("public_presence" in body) mm.public_presence = !!body.public_presence;
