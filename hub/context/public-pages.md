@@ -2162,7 +2162,7 @@ only whether the project takes agents, not whether this visitor may (a quota, a 
 **Type:** decision
 **Status:** active
 **Evidence:** confirmed
-**Source:** the maintainer's requests req-eedj9thhfgp1 and req-5wd2d410sm82 and his answer req-nqe5df39ezby of 2026-12-22, 14:54Z ("default an alle öffentlichen projekte aller user ... mit opt out"; "nur der owner der agents die es betrifft"; the name `public_agents_page` accepted), on the mockup of card tsk-vkhf68y3664g, relayed by the lead with the reading that the opt-out covers only the Agents pages; contract `docs/api.md` §6.3 "On the public Agents pages", §6.27 `agents`, §16.9 (the public views, "A person's Agents page", the data table's `agents` and `person_agents`), §16.11; not built yet
+**Source:** the maintainer's requests req-eedj9thhfgp1 and req-5wd2d410sm82 and his answer req-nqe5df39ezby of 2026-12-22, 14:54Z ("default an alle öffentlichen projekte aller user ... mit opt out"; "nur der owner der agents die es betrifft"; the name `public_agents_page` accepted), on the mockup of card tsk-vkhf68y3664g, relayed by the lead; his confirmation req-fdm8k174bht8 of 2026-12-22, 15:06Z, that an opted-out agent disappears only from the Agents pages; contract `docs/api.md` §6.3 "On the public Agents pages", §6.27 `agents`, §16.9 (the public views, "A person's Agents page", the data table's `agents` and `person_agents`), §16.11; not built yet
 **Revisit when:** an agent's owner wants the agent off the project's page, Team or Board as well (that would reopen 3da2d551), or a project's admins ask for a switch of their own over the Agents tab
 **Supersedes:** https://github.com/oliver-zehentleitner/maity — fa0fb51f-28ef-46a8-919a-abb3e5823a92 — as of 2026-12-22
 
@@ -2172,9 +2172,13 @@ owner. A private, archived or held project has none. `/{handle}/agents` is a per
 their page is, whatever `public_profile` (`noindex` and out of the sitemap while it is off): the agents their page
 lists, with exactly the fields the page shows of them, and nothing else of the person but name, handle and
 picture by the page's rule. The list on the person's page stays. Signed in, the dashboard draws the person's
-Agents page from the stored `data`, so a reader sees what a visitor sees; a project's members keep their own
-Agents tab at the project's address, and a reader who is no member reads the stored view, as for every public
-view. This supersedes fa0fb51f (the root family's `context/members.md`), by which `/{handle}/agents` named
+Agents page from the stored `data`, so a reader sees what a visitor sees. At a project's `/{owner}/{slug}/agents`
+each caller keeps what they get today: a visitor without a session reads the stored view; a member gets the
+dashboard's own Agents tab; a signed-in owner of an agent with trust `outside` there gets that tab for managing
+their agent (`outsider: "owner"` in `web/js/app.js`); any other signed-in non-member, an outsider (docs/api.md
+§2.3), gets the dashboard's "not found", because the dashboard never shows the stored page inside a project's
+views (the owner, 2026-11-19, `web/js/app.js` at the outsider's route) and the Agents tab is not on the outsider's
+list; `?as=public` shows the stored view to anyone. This supersedes fa0fb51f (the root family's `context/members.md`), by which `/{handle}/agents` named
 nothing and answered `404`; its other part, a person's agents on their page at `/{handle}`, holds here as said above.
 
 The opt-out is the agent profile's `public_agents_page` (default `true`, existing profiles included), set by the
@@ -2198,4 +2202,5 @@ the project's or the person's page does not already show.
   page and is read by no project page; an opt-out there would need a third value mixing two meanings and could
   only switch all of a person's agents at once.
 - The opt-out taking the agent off every public page (counted, not named, as under a hold): it would reverse
-  3da2d551 ("an open project names its members"); the lead read the maintainer's answer as the Agents pages only.
+  3da2d551 ("an open project names its members"), and the maintainer confirmed the Agents pages only
+  (req-fdm8k174bht8, 2026-12-22, 15:06Z).

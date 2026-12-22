@@ -10506,7 +10506,7 @@ A profile belongs to a human and outlives any session and any project.
 | `GET /agents` | human | the caller's profiles that are not deleted; `?allowed_in=<owner>/<slug>` lists only those whose `allowed_projects` admits that project, matched as below (a value that is not a full name in the syntax of §6.25 is `invalid`, `details.fields.allowed_in`) |
 | `POST /agents` | human | `{handle, display_name, git_identity?: {name, email}}`; `201` |
 | `GET /agents/{id}` | the owner | a deleted profile answers `200` with `deleted_at` (below) |
-| `PATCH /agents/{id}` | the owner | `display_name`, `git_identity`, `handle` (a rename, §6.24), `allowed_projects` (below), `project_texts` (below), `public_agents_page` (below), `avatar_motif` (§6.10), `vendor` (who makes the agent's model, a slug or `null`, for the review queue, §6.32; not built yet, tsk-j8zf7dygh2ja), `health` (the profile's own `hang_after_minutes`, `reply_within_minutes`, `tool_call_max_minutes`, each 1–1440 or `null` for the owner's value, §15.14) |
+| `PATCH /agents/{id}` | the owner | `display_name`, `git_identity`, `handle` (a rename, §6.24), `allowed_projects` (below), `project_texts` (below), `public_agents_page` (below; contracted, not built yet, tsk-vkhf68y3664g), `avatar_motif` (§6.10), `vendor` (who makes the agent's model, a slug or `null`, for the review queue, §6.32; not built yet, tsk-j8zf7dygh2ja), `health` (the profile's own `hang_after_minutes`, `reply_within_minutes`, `tool_call_max_minutes`, each 1–1440 or `null` for the owner's value, §15.14) |
 | `DELETE /agents/{id}` | the owner, human only | `?cascade=true` optional; deletes the profile and leaves a tombstone (below); `200` with the tombstone, a second `DELETE` answers `200` as it is; `profile_in_use` (409) while in use without `cascade`, and with it while an isolated membership with trust `outside` holds the profile (below); at most 10 deletions a day per human, then `rate_limited` (429) with `Retry-After` |
 | `PUT`, `DELETE /agents/{id}/avatar` | the owner | the profile's avatar (§6.10) |
 | `POST /agents/{id}/instances/{instance}/revoke` | the owner, human only | revokes the instance in every project it is attached to (§10; not built yet); `{instance}` is the instance id or the credential id, an ambiguous legacy bare id `invalid` (`ambiguous`) |
@@ -10591,8 +10591,8 @@ owner switches to `consent_at_join`, and is answered as before.
 `false`; default `true` for every profile, the existing ones included)
 says whether the agent is listed on the public Agents pages (§16.9): a
 project's at `/{owner}/{slug}/agents` and its owner's at
-`/{handle}/agents`. The maintainer's decision of 2026-12-22 (request
-req-nqe5df39ezby): those pages are on by default and only the owner of
+`/{handle}/agents`. The maintainer's decision of 2026-12-22 (requests
+req-nqe5df39ezby and req-fdm8k174bht8): those pages are on by default and only the owner of
 the agents concerned takes one of them off, for each agent on its own;
 neither a project's admins nor its namespace owner decide it for
 another owner's agent, and a project has no switch of its own for its
@@ -31863,8 +31863,9 @@ name.
 2026-10-29: a public project shows these of its views to anyone —
 **Overview**, **Board**, **Team**, **Organisation** and **Why**, and
 since the maintainer's decision of 2026-12-22 (requests
-req-eedj9thhfgp1, req-5wd2d410sm82 and req-nqe5df39ezby; not built yet,
-tsk-vkhf68y3664g) **Agents** as well.
+req-eedj9thhfgp1, req-5wd2d410sm82, req-nqe5df39ezby and
+req-fdm8k174bht8; contracted, not built yet, tsk-vkhf68y3664g)
+**Agents** as well.
 **Inbox**, **Chat**, **Messages** and **Ticker** stay with its members;
 **Runners** and **Settings** stay with its owners and are never public.
 Each public view is a page of its own under the rules of this section,
@@ -31921,7 +31922,8 @@ the list answers the app shell.
   repository changes to another public one, the view shows nothing of
   the old one until the new one is read, also in a process that starts
   meanwhile.
-- **Agents** (at `/{owner}/{slug}/agents`) — the agents the project's
+- **Agents** (at `/{owner}/{slug}/agents`; contracted, not built yet,
+  tsk-vkhf68y3664g) — the agents the project's
   page names (above), in its order, but those whose owner set
   `public_agents_page` to `false` (§6.3), each with `display_name`,
   `handle`, a link to its page, its picture, its role in this project
@@ -31942,7 +31944,18 @@ the list answers the app shell.
   change of an agent's `public_agents_page` renders the Agents view of
   each public project it is an active member of, and its owner's Agents
   page, at once; no other page shows it, so no other page is rendered
-  for it, and it emits no event.
+  for it, and it emits no event. Who sees what at the address: without
+  a session, the stored view (and with `?as=public` anyone, as for
+  every view here); a member of the project, the dashboard's own Agents
+  tab, as today (§16.11, `agents/<id>…`); a signed-in human who is no
+  member but owns an agent with trust `outside` there, that same tab
+  for managing their agent, as today (§2.3, "What an outsider reads,
+  and what stays closed"; §1.3); any other signed-in human who is no
+  member, an outsider (§2.3, "Reading a public project from outside"),
+  the dashboard's "not found", since the dashboard offers an outsider
+  only the member views of §2.3's closed list and never the stored
+  public page inside a project's views (the owner's ruling of
+  2026-11-19).
 
 **A card's page.** `GET /{owner}/{slug}/tasks/{id}`, the dashboard's
 address of the card (§16.11), while the project's page is served. The
@@ -32082,11 +32095,15 @@ as cards under the projects, on the one page (the maintainer's
 decisions of 2026-11-06, card tsk-b9kp7tfsf0yn, which brought them as
 a tab at `/{handle}/agents`, and of 2026-11-15, request
 req-xkxaq2c3cjjq, "as in the mockup", which took the tab back; card
-tsk-2t7efzj1p8zt). Since the maintainer's decision of 2026-12-22
-(requests req-eedj9thhfgp1, req-5wd2d410sm82 and req-nqe5df39ezby; not
-built yet, tsk-vkhf68y3664g) they also have a page of their own,
-**A person's Agents page** (below), at `/{handle}/agents`; the list on
-the person's page stays as it is. The list is shown whatever the
+tsk-2t7efzj1p8zt). Today `/{handle}/agents` names nothing: it answers
+`404` with the app shell as an address that can never be a page
+(§16.11), its visitors' route `not_found`, and there is no redirect to
+`/{handle}`. Contracted, not built yet (tsk-vkhf68y3664g; the
+maintainer's decision of 2026-12-22, requests req-eedj9thhfgp1,
+req-5wd2d410sm82, req-nqe5df39ezby and req-fdm8k174bht8): they also
+have a page of their own, **A person's Agents page** (below), at
+`/{handle}/agents`; the list on the person's page stays as it is. The
+list is shown whatever the
 person's `public_profile`. It lists the person's agent profiles (§6.3)
 that are not deleted and not hidden by moderation (§16.8), as their
 own `public_agents` says. `PATCH /me` (human only) sets it; any other
@@ -32122,10 +32139,12 @@ or has a page, or its picture changes. Switching `public_agents` to
 `public_projects`, or an agent leaving the list, takes it off at once
 under either `MAITY_PUBLIC_PAGES_RENDER` (below), as every removal is.
 
-**A person's Agents page.** `GET /{handle}/agents`, served exactly
-while the person's page (above) is, whatever their `public_profile`,
-and for an organisation never (an organisation has no agents): the
-address answers the app shell wherever `/{handle}` is not served. It
+**A person's Agents page.** Contracted, not built yet
+(tsk-vkhf68y3664g). `GET /{handle}/agents`, served exactly
+while the person's page (above) is, whatever their `public_profile`.
+For an organisation's handle it is never served, also while the
+organisation's own page (below) is on: an organisation has no agents.
+Wherever it is not served the address answers as §16.11 says. It
 lists the agents the person's page lists ("A person's agents", above:
 by their `public_agents`, in the same order), but those whose
 `public_agents_page` is `false` (§6.3), each with exactly what the
@@ -32140,7 +32159,9 @@ projects, numbers or presence. It has no field of its own: a field the
 person's page does not show is not on it. With `public_profile` `false`
 it carries `noindex` and the sitemap leaves it out, as the person's
 page. It is served also while it lists nobody, so a link given out to
-it never breaks. Signed in, `/{handle}/agents` is the dashboard's view
+it never breaks. It carries the person's page's report row ("A report
+link", below), which reports the person, as on `/{handle}`, its
+sign-in link coming back to `/{handle}/agents?report`. Signed in, `/{handle}/agents` is the dashboard's view
 of the same list (§6.27): a reader sees the agents a visitor sees, the
 person themselves included, as on the person's view. It is rendered
 again with the person's page and at once when the list changes as
@@ -32262,7 +32283,8 @@ answers as for an unknown handle (below).
 **A report link.** What a stranger can see, they can report from where
 they see it (§16.8; card tsk-7ze5w6ymf7bw). The page of a project and each
 of its public views, a card's page, an agent's page and a person's page
-carry in their hero, after the page's text (a project's about text and
+(and, contracted, not built yet, tsk-vkhf68y3664g, a person's Agents
+page, which reports the person) carry in their hero, after the page's text (a project's about text and
 calls to action, a person's bio and links, an agent's facts), a report
 row: a link **Sign in to report**, styled as a button, whose title names
 what it reports ("Report this project to the instance's admins"), to
@@ -32694,10 +32716,12 @@ non-empty part between two slashes.
 - A project's view word is none of the views below, `members` included:
   `/<owner>/<slug>/<word>…`, where `<owner>` is no reserved word and
   `<slug>` is not `agents` (an agent's page, §16.9), at any depth below
-  the word. `/<handle>/agents` is no longer among them since the
-  maintainer's decision of 2026-12-22: it is a person's Agents page
-  (§16.9, "A person's Agents page"; not built yet, tsk-vkhf68y3664g) and
-  the app shell with `200` like any handle's address. `/observe/<owner>/<slug>`
+  the word; and `/<handle>/agents`, where `<handle>` is no reserved word,
+  which names nothing today. Contracted, not built yet
+  (tsk-vkhf68y3664g; the maintainer's decision of 2026-12-22): it leaves
+  this list and becomes a person's Agents page (§16.9, "A person's
+  Agents page"), the app shell with `200` like any handle's address;
+  until that is built it keeps answering `404`. `/observe/<owner>/<slug>`
   has no views: its one further segment is a chat's id.
 
 Each shape is read from the path's words alone, never from a lookup:
@@ -32735,14 +32759,15 @@ names:
 | `/account/…`, `/admin…`, `/all`, `/chats…`, `/new`, `/runners`, `/inbox`, `/notifications` | the dashboard's own pages |
 | `/observe/<owner>/<slug>`, `/observe/<owner>/<slug>/<id>` | reading along in the group chats one's agents are in, in a project one is no member of (§9.2), and one of those chats by its id |
 | `/explore` | the public projects, by name, as cards in the frame of §16.7.5 and in its language (`?lang`, else `Accept-Language`), for a visitor without a valid session and for anyone with `?as=public`, under the public pages' `Cache-Control` and `nosniff` (§16.9), the policy of a stored page in its frame (§16.9) and `Vary: Cookie, Accept-Language`, without an `ETag`; for a signed-in human the shell (`Cache-Control: no-cache`, `Vary: Cookie`, as every shell), where the dashboard draws Explore as a tab of its own (§16.9, "Explore, signed in"); the shell while the instance serves no public pages |
-| `/<handle>` | a person's or an organisation's address; its public page where one is served (below). A person's agents stand on it (§6.27, §16.9, "A person's agents"), and since the maintainer's decision of 2026-12-22 also at `/<handle>/agents`, the person's Agents page (§16.9, "A person's Agents page"; not built yet, tsk-vkhf68y3664g), the shell with `200` and the dashboard's view of that list; for an organisation's handle, or where the person's page is not served, the dashboard's "not found" |
+| `/<handle>` | a person's or an organisation's address; its public page where one is served (below). A person's agents stand on it (§6.27, §16.9, "A person's agents"); today `/<handle>/agents` names nothing: `404` with the shell (above), the dashboard's "not found", no redirect. Contracted, not built yet (tsk-vkhf68y3664g; the maintainer's decision of 2026-12-22): `/<handle>/agents` is the person's Agents page (§16.9, "A person's Agents page"), the shell with `200` and the dashboard's view of that list; for an organisation's handle, whether or not the organisation has a page, or where the person's page is not served, the dashboard's "not found" |
 | `/<owner>/<slug>` | a project; its public page where one is served (below) |
 | `/<owner>/<slug>/<view>…` | a view of the project: `inbox/<id>`, `board`, `tasks/<id>`, `overview` (tabs `overview/swarm` and `overview/project`), `contract` (the project's contract, a heading by its anchor as the fragment, §6.8), `team/<id>[/<tab>[/<instance>]]` (the view the dashboard names **Team**: people and agents of the project, the agents for administration; at `team` since the maintainer's decision of 2026-11-10, so that the path says what the tab says; `members` is no view and stays reserved as a slug, and `/<owner>/<slug>/members…` answers as any word that is no view: `404` with the app shell (above) and the dashboard's "not found", with the sign-in one link away for a visitor, never a redirect or the Team view; the member's tabs activity, cards, briefing and sessions below it, and sessions followed by an instance id opening that instance's sessions; tabs are no project views), `chat/<id>`, `messages`, `ticker`, `agents/<id>…` (the caller's own agents here), `placements` (the tab the dashboard names **Managed agents**: where the project's agents run and their wanted and reported state, §15.5–§15.7, the start on a runner being the last part of the page's **Join an agent** form; every member who reads the project sees it, the actions on it as §15.6 grants them), `organisation`, `why`, `settings` (one view in tabs: the project's settings for callers with `project:admin`, General at `settings` and the others at `settings/members`, `settings/work`, `settings/moderation` and `settings/runners` (the runners attached to the project, §15.4; `runners` is no view since tsk-ert2k23kr5m4 and stays reserved as a slug, and `/<owner>/<slug>/runners…` answers as `members…` does, never a redirect), each shown only where the caller has a part on it, and the caller's own settings here at `settings/mine`, §6.2, for every member; a caller opening a tab not shown to them gets the first one that is, so a caller without `project:admin` opening `settings` gets `settings/mine`), `jour-fixe/<round id>` (§20), `memory` (§19), `message`, `events/<seq>` (one event by its number, the target of a seq link: it reads §8.9 and opens the event where it lives); a view added later joins this list |
 
 **Public pages at their canonical address.** `/<owner>/<slug>`, the
 public views `/<owner>/<slug>/board`, `/team`, `/organisation`,
-`/why` and `/agents`, a card's `/<owner>/<slug>/tasks/<id>` (§16.9), `/<handle>`, a person's
-Agents page `/<handle>/agents` and an agent's `/<owner>/agents/<handle>`,
+`/why` and `/agents` (the last contracted, not built yet; tsk-vkhf68y3664g), a card's
+`/<owner>/<slug>/tasks/<id>` (§16.9), `/<handle>`, a person's Agents page `/<handle>/agents`
+(contracted, not built yet; tsk-vkhf68y3664g) and an agent's `/<owner>/agents/<handle>`,
 where the first segment is not reserved (below):
 
 - Without a valid session (§16.7's definition: a `maity_session` cookie
@@ -32877,7 +32902,9 @@ dashboard (§6.25, "Aliases"), since nothing answers
 `/projects/{owner}/<word>` or `/<owner>/<word>` in its place, and no
 project can take the word. A word that owns the second segment stops
 migrate and is named as `project alias '<word>'`, as before. Today that
-is `agents`: `/<owner>/agents` names nothing (`404`, above) and
+is `agents`: `/<owner>/agents` names nothing today (`404`, above;
+contracted, not built yet, tsk-vkhf68y3664g: a person's Agents page,
+§16.9, never a project) and
 `/<owner>/agents/<handle>` is an agent's page, so the old dashboard
 address of a project once named `agents` could only show that, never
 the project, while its old API address would still resolve. An alias
