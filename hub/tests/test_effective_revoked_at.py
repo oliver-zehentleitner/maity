@@ -1,8 +1,8 @@
 """`runner_revoke.effective_revoked_at`: since when a credential counts as revoked (§15.3).
 
-The one rule the credential counts and the credential view read (`views._credential_counts`,
-`views._revocation`) and `runner_revoke.due` asks: a written revocation, else a
-`revoke_due_at` that is now or earlier.
+The one rule the credential counts and the credential view read
+(`member_views._credential_counts`, `member_views._revocation`) and `runner_revoke.due` asks: a
+written revocation, else a `revoke_due_at` that is now or earlier.
 """
 
 from __future__ import annotations

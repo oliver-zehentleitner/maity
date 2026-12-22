@@ -12,7 +12,7 @@ from sqlalchemy import Engine, select, update
 
 from maity_hub import cards, events, guide, project_roles, scopes
 from maity_hub import tables as t
-from maity_hub.views import principal_id
+from maity_hub.principals import principal_id
 from tests import flow
 from tests.conftest import ClientFactory
 

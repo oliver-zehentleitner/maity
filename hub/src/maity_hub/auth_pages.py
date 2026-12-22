@@ -13,9 +13,9 @@ from sqlalchemy import Connection, select
 from maity_hub import instance_settings as store
 from maity_hub import jcs, site_values, visitor_language
 from maity_hub import tables as t
+from maity_hub.clock import ts
 from maity_hub.errors import invalid
 from maity_hub.landing import CONTROL, LANGUAGES, Problems, markdown_problem
-from maity_hub.views import ts
 
 SETTING = "auth_pages.setting"
 PAGES = ("sign_in", "sign_up")

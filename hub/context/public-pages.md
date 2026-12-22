@@ -804,7 +804,7 @@ for the outsider by closing every list instead of filtering it (tsk-kqn8zhptf06k
   (`public_cards.shown`, `shown_clause`): absent from `GET …/tasks`, `not_found` on the card, its history and its
   notes; a member reads it as before. A card under a moderation hold likewise (`unheld_clause`, the
   `moderation.hold` the Board and the card page read), and no hidden card's id is in another card's view
-  (`public_cards.outside_views`, called once by `views.task_views` for an `OutsideReader`: `depends_on`,
+  (`public_cards.outside_views`, called once by `task_views.task_views` for an `OutsideReader`: `depends_on`,
   `ships_with`, `related`, `parent` and the `children` counts, with one statement for a page; the lead's rulings
   6 and 7, 2026-11-19). A release card is read by no reader from outside at all since the lead's ruling of
   2026-11-28 (`outside_clause`; hub/context/probe.md, b2521c5d-9121-475e-95c4-ef69498f9e86), so a release's pull

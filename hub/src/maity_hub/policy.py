@@ -246,7 +246,7 @@ def own_agents_shown(conn: Any, value: Any) -> Any:
     ids = list(value.get(OWNERS_OF) or [])
     if not ids:
         return {OWNERS_OF: []}
-    from maity_hub.views import handles_of  # views imports this module
+    from maity_hub.principals import handles_of  # tables -> db -> errors -> this module
 
     found = handles_of(conn, ids)
     return {OWNERS_OF: [found[i] for i in ids if i in found]}

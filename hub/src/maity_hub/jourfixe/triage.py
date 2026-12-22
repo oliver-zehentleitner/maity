@@ -330,7 +330,7 @@ def open_card(
     if project.state in CLOSED_STATES:
         return None
     from maity_hub.routes.tasks import CREATED, audience
-    from maity_hub.views import task_view
+    from maity_hub.task_views import task_view
 
     now = clock.now()
     card_id = new_id("task")

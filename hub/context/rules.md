@@ -124,7 +124,7 @@ stays with each caller: the project row it holds (the route's, the locked one, t
 where `supervised` comes from (the session's supervisor, the resume's request, an active placement
 that is not interactive), and the packet's rule for when the text is sent at all.
 
-`arbiter_text` moved from the projects route module to rules.py. Its imports (`access`, `views`,
+`arbiter_text` moved from the projects route module to rules.py. Its imports (`access`, `principals`,
 `errors`, and `bridges` for `for_member`) are made inside the functions: `guide` and
 `briefing_layers` import `rules`, and the module stays a leaf at import time.
 

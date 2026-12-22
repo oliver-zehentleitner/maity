@@ -36,6 +36,7 @@ from maity_hub.board import history, importing, links, notes
 from maity_hub.card_events import emit_task_updated
 from maity_hub.cards import CLOSED
 from maity_hub.db import read_transaction
+from maity_hub.deleted_accounts import shape_deleted
 from maity_hub.deps import AnyCaller, engine_of, reader_of, settings_of
 from maity_hub.errors import (
     ApiError,
@@ -50,6 +51,7 @@ from maity_hub.events import emit, on_rollback, transaction
 from maity_hub.ids import new_id
 from maity_hub.models import Strict, Written, markdown
 from maity_hub.namespace import ProjectRoute
+from maity_hub.principals import principal_ids
 from maity_hub.routes.tasks import (
     TaskCreate,
     create_card,
@@ -57,7 +59,6 @@ from maity_hub.routes.tasks import (
     of_read_card,
     project_card,
 )
-from maity_hub.views import shape_deleted
 
 router = APIRouter(route_class=ProjectRoute)
 
@@ -515,8 +516,6 @@ def _task_ref(card: Any) -> dict[str, Any]:
 
 
 def _members(conn: Connection, *membership_ids: int | None) -> list[str]:
-    from maity_hub.views import principal_ids
-
     found = principal_ids(conn, membership_ids)
     return [f"member:{found[i]}" for i in membership_ids if i is not None]
 

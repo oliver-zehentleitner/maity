@@ -56,7 +56,7 @@ from maity_hub.chunks import chunks
 from maity_hub.errors import invalid
 from maity_hub.ids import derived_id
 from maity_hub.notifications import records
-from maity_hub.views import handles_of
+from maity_hub.principals import handles_of
 
 KIND = "chat_access"
 DECLINED = "declined"
@@ -217,7 +217,7 @@ def agents_of(conn: Connection, request: Any) -> list[str]:
 
 
 def _handles(conn: Connection, ids: set[str]) -> dict[str, str]:
-    """`views.handles_of`, each id that names no handle standing for itself."""
+    """`principals.handles_of`, each id that names no handle standing for itself."""
     found = handles_of(conn, ids)
     return {i: found.get(i) or i for i in sorted(i for i in ids if i)}
 

@@ -44,7 +44,7 @@ from maity_hub.access import Membership
 from maity_hub.errors import ApiError
 from maity_hub.events import emit
 from maity_hub.instances import token
-from maity_hub.views import principal_id
+from maity_hub.principals import principal_id
 
 # Where a merge is the step the project asks for, and `auto` may close (§6.6), and whether the
 # holder's own move to done is asked for there (`_holder_may_close`): under `holder` it is;

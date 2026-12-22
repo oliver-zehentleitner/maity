@@ -29,12 +29,13 @@ from maity_hub import (
 )
 from maity_hub import tables as t
 from maity_hub.auth import email_links, password_resets, revocation, sessions
+from maity_hub.clock import ts
 from maity_hub.errors import ApiError
 from maity_hub.events import Actor, lock_project
 from maity_hub.forge import Forge
 from maity_hub.notifications import records
+from maity_hub.principals import principal_id
 from maity_hub.runners import live_credential_id
-from maity_hub.views import principal_id, ts
 
 HOLDING = ("hide", "remove")
 ENDED_BY = REVOKED_REASON = "suspended"

@@ -19,10 +19,10 @@ from maity_hub import placements as pl
 from maity_hub import tables as t
 from maity_hub.access import Membership, membership
 from maity_hub.chunks import chunks
+from maity_hub.clock import ts
 from maity_hub.deps import AnyCaller, engine_of
 from maity_hub.member_agents import agents_held
 from maity_hub.namespace import ProjectRoute
-from maity_hub.views import ts
 
 router = APIRouter(route_class=ProjectRoute)
 

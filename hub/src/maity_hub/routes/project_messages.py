@@ -16,11 +16,14 @@ from sqlalchemy import Connection, select
 from maity_hub import attachments, events, instances, paging
 from maity_hub import tables as t
 from maity_hub.access import Membership, membership
+from maity_hub.clock import ts
+from maity_hub.deleted_accounts import shape_deleted
 from maity_hub.deps import AnyCaller, engine_of
 from maity_hub.errors import invalid
+from maity_hub.event_views import without_reason
 from maity_hub.namespace import ProjectRoute
+from maity_hub.principals import principal_ids
 from maity_hub.routes.events import MESSAGE_TYPES, PAGE_DEFAULT, PAGE_MAX
-from maity_hub.views import principal_ids, shape_deleted, ts, without_reason
 
 router = APIRouter(route_class=ProjectRoute)
 

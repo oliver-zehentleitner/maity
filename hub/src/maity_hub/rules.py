@@ -355,7 +355,7 @@ def arbiter_text(conn: Connection, project: Any) -> str:
     role, a member by its principal id, a former member by the id stored."""
     from maity_hub.access import member_row
     from maity_hub.errors import ApiError
-    from maity_hub.views import principal_id
+    from maity_hub.principals import principal_id
 
     if project.contract_arbiter == "trust:admin":
         return "the admin role"

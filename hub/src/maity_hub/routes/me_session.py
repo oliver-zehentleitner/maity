@@ -59,16 +59,34 @@ from maity_hub import tables as t
 from maity_hub.access import Membership
 from maity_hub.auth.caller import Caller, attachments, in_attachment
 from maity_hub.cards import open_claims
+from maity_hub.clock import ts
 from maity_hub.db import retrying
 from maity_hub.deps import AgentCaller, AnyCaller, engine_of, settings_of
 from maity_hub.errors import ApiError, forbidden, humans_only, invalid, unauthenticated
+from maity_hub.event_views import event_views
 from maity_hub.forge import Forge
 from maity_hub.ids import new_id
+from maity_hub.member_views import (
+    git_identity,
+    human_languages,
+    isolated,
+    meat_proxy_view,
+    member_views,
+    paused,
+)
 from maity_hub.models import Strict
 from maity_hub.namespace import ProjectRoute
 from maity_hub.policy import CLOSED_STATES
 from maity_hub.policy import of as policy_of
 from maity_hub.policy import shown as policy_shown
+from maity_hub.principals import member_id, principal_id
+from maity_hub.project_views import (
+    absence,
+    confirmed_by_of,
+    memory_of,
+    project_language,
+    repository,
+)
 from maity_hub.routes.conversations import conversation_packet
 from maity_hub.routes.me import human_body
 from maity_hub.routes.members import (
@@ -79,24 +97,7 @@ from maity_hub.routes.members import (
     set_paused,
 )
 from maity_hub.scopes import listed_scopes
-from maity_hub.views import (
-    absence,
-    confirmed_by_of,
-    event_views,
-    git_identity,
-    human_languages,
-    isolated,
-    meat_proxy_view,
-    member_id,
-    member_views,
-    memory_of,
-    paused,
-    principal_id,
-    project_language,
-    repository,
-    task_views,
-    ts,
-)
+from maity_hub.task_views import task_views
 
 router = APIRouter(route_class=ProjectRoute)
 

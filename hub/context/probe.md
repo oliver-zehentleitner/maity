@@ -787,7 +787,7 @@ the repository (`probe.observe_visibility`); `null`, never looked, counts as
 private. It is decided in `public_cards.outside_views`, in the statement that
 already decides which cards that reader reads, so every card read from
 outside (the card, the list, the resume packet, a notification) and the
-card-kind events it reads (`views.event_views`, a `task_reported` payload
+card-kind events it reads (`event_views.event_views`, a `task_reported` payload
 included) pass the same rule. The stored report keeps the observation;
 the merge, the own approvals and the release read it as before, and members
 read it unchanged. On the lead's later rulings of the same day, the rule

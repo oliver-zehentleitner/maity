@@ -37,6 +37,9 @@ def rfc3339_or_none(moment: datetime | None) -> str | None:
     return rfc3339(moment) if moment is not None else None
 
 
+ts = rfc3339_or_none  # the short name the views write a nullable time with
+
+
 def parse_rfc3339(value: str) -> datetime:
     """A written time as a datetime, naive when it names no offset; `ValueError` when it does not
     read. The hub's one reader of a stored, sent or forge time: a caller that wants strict

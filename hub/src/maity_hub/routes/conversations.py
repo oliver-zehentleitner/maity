@@ -38,10 +38,14 @@ from maity_hub import (
 from maity_hub import tables as t
 from maity_hub.access import Membership, membership
 from maity_hub.auth.caller import Caller
+from maity_hub.clock import ts
+from maity_hub.deleted_accounts import shape_deleted
 from maity_hub.deps import AnyCaller, ConversationsCaller, engine_of, settings_of
 from maity_hub.errors import ApiError, forbidden, humans_only, invalid, not_found
+from maity_hub.event_views import sees_chat_reasons
 from maity_hub.models import Name, Strict, Written, markdown, title
 from maity_hub.namespace import ProjectRoute
+from maity_hub.principals import principal_id, principal_ids
 from maity_hub.routes.events import (
     MessageIn,
     chat_parties,
@@ -49,7 +53,6 @@ from maity_hub.routes.events import (
     remember_read,
     writer,
 )
-from maity_hub.views import principal_id, principal_ids, sees_chat_reasons, shape_deleted, ts
 
 router = APIRouter(route_class=ProjectRoute)
 

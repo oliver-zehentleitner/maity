@@ -17,13 +17,13 @@ from sqlalchemy import and_, func, insert, or_, select, update
 from maity_hub import clock, mentions, namespace, paging, principal_locks
 from maity_hub import tables as t
 from maity_hub.auth.caller import Caller, attachment_in, in_attachment
+from maity_hub.clock import ts
 from maity_hub.errors import ApiError, invalid, not_found
 from maity_hub.events import Actor, emit
 from maity_hub.ids import new_id
 from maity_hub.mentions import PING_WINDOW, PINGS_PER_WINDOW, global_name
 from maity_hub.policy import CLOSED_STATES
 from maity_hub.ratelimit import Limiter
-from maity_hub.views import ts
 
 PREFIX = "xch-"
 MIN_AGENTS = 2  # besides the owner (§9.5)

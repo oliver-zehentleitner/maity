@@ -27,10 +27,10 @@ from maity_hub.auth.caller import (
     session_expires_at,
     session_id_hash,
 )
+from maity_hub.clock import ts
 from maity_hub.codes import digest
 from maity_hub.errors import ApiError, unauthenticated
 from maity_hub.notifications import records
-from maity_hub.views import ts
 
 # Ended sessions stay in the list for this long (`?ended=true`).
 ENDED_SHOWN = timedelta(days=30)

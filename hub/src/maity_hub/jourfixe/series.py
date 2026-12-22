@@ -21,8 +21,8 @@ from maity_hub.errors import ApiError, invalid, not_found
 from maity_hub.events import Actor
 from maity_hub.ids import new_id
 from maity_hub.jourfixe import schedule
+from maity_hub.principals import member_id
 from maity_hub.scopes import has_scope
-from maity_hub.views import member_id
 
 CIRCLES = ("owner", "humans", "all")
 EVERYONE = ["all"]

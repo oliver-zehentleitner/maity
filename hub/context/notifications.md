@@ -1258,12 +1258,12 @@ in one file (`items.WORDS`) and a missing key falls back to English, not to an e
 **Type:** constraint
 **Status:** active
 **Evidence:** inferred
-**Source:** docs/api.md §6.2 ("Language"), §18.4; `routes/members.py` (`MemberPatch._language_read_only`), `views.human_languages`; the review of #329, 2026-10-29
+**Source:** docs/api.md §6.2 ("Language"), §18.4; `routes/members.py` (`MemberPatch._language_read_only`), `member_views.human_languages`; the review of #329, 2026-10-29
 **Revisit when:** a second place may legitimately set a human's language, or agents get a language of their own (8cfe80ae says they do not)
 **See:** https://github.com/oliver-zehentleitner/maity — 8cfe80ae-02dd-4aef-818a-843126e23397 — as of 2026-10-29
 
 The member view of a human carries `language`, read from their notification settings on every
-read (`views.human_languages`); a human who never set it reads as `en`. Agents and removed
+read (`member_views.human_languages`); a human who never set it reads as `en`. Agents and removed
 members have none. A `PATCH` of a member that names `language` is refused as `read_only`
 (a field validator, so the answer is the same `422` shape as the other refusals): only the
 human sets it, in their own settings.

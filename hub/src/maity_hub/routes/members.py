@@ -59,9 +59,16 @@ from maity_hub.auth.revocation import revoke, revoke_and_tell
 from maity_hub.deps import AnyCaller, engine_of
 from maity_hub.errors import ApiError, forbidden, humans_only, invalid, not_found
 from maity_hub.events import Actor, emit, lock_project
+from maity_hub.member_views import (
+    credential_view,
+    human_paused,
+    member_view,
+    member_views,
+)
 from maity_hub.models import Strict, markdown
 from maity_hub.namespace import ProjectRoute
 from maity_hub.notifications import security_events
+from maity_hub.principals import member_id, principal_id
 from maity_hub.scopes import (
     EXPERT_FIELD_ROLES,
     MEMBER_RULE_ROLES,
@@ -69,14 +76,6 @@ from maity_hub.scopes import (
     ROLES,
     TRUSTS,
     in_admin_team,
-)
-from maity_hub.views import (
-    credential_view,
-    human_paused,
-    member_id,
-    member_view,
-    member_views,
-    principal_id,
 )
 
 router = APIRouter(route_class=ProjectRoute)

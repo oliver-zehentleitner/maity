@@ -32,7 +32,7 @@ from typing import Any
 from sqlalchemy import ColumnElement, select
 from sqlalchemy.engine import Connection
 
-from maity_hub import cards, cross_owner, instances, public_cards, restricted, views
+from maity_hub import cards, cross_owner, instances, principals, public_cards, restricted
 from maity_hub import tables as t
 from maity_hub.errors import ApiError
 
@@ -71,7 +71,7 @@ def _active(conn: Connection, project_id: str, member_id: str) -> Any:
 
 def _lead(conn: Connection, membership: Any) -> Recipient | None:
     """The member `membership` reports to, while that member is still in the project; an
-    isolated one is routed past as `views.routing_boss` does (§6.2). A boss of another owner,
+    isolated one is routed past as `principals.routing_boss` does (§6.2). A boss of another owner,
     or one whose owner or whose subordinate's owner cannot be resolved
     (`cross_owner.same_side`), is left out: it is never added, so it is no part of the card's
     own flow the gate leaves open, and a `to` or a mention naming it passes the gate like
@@ -85,7 +85,7 @@ def _lead(conn: Connection, membership: Any) -> Recipient | None:
         return None
     if not cross_owner.same_side(conn, membership, lead):
         return None  # a boss of another owner is left out, not gated (§8.4, §6.2)
-    member_id = views.member_id(lead)
+    member_id = principals.member_id(lead)
     return Recipient(member_id, instances.token(member_id, None))
 
 
@@ -131,7 +131,7 @@ def _author(conn: Connection, project_id: str, card: Any) -> tuple[Recipient, An
         ).first()
         if holder is None:
             return None
-        member_id = views.member_id(holder)
+        member_id = principals.member_id(holder)
         token = (
             _instance_token(conn, holder.id, member_id, card.claim_instance)
             if card.claim_instance
@@ -174,7 +174,7 @@ def _orderer(
     ).first()
     if row is None:
         return None
-    member_id = views.member_id(row)
+    member_id = principals.member_id(row)
     current = _active(conn, project.id, member_id)
     if current is None:
         return None  # left the project, or isolated (§6.2)
@@ -188,7 +188,7 @@ def _orderer(
         if instance
         else instances.token(member_id, None)
     )
-    me = views.member_id(sender)
+    me = principals.member_id(sender)
     if member_id == me and token in (
         instances.token(me, None),
         instances.token(me, sender_instance),
@@ -211,7 +211,7 @@ def _addressed_to(
     successor, as an address does; another instance of the sender's member is not the sender.
     Reached only through `all`, a role or a trust token, it was not: the orderer then passes
     the §9.6 gate only where the gate lets the sender reach it."""
-    me = views.member_id(sender)
+    me = principals.member_id(sender)
     payload = answered.payload or {}
     named = [
         (str(m.get("member_id")), m.get("instance"))
@@ -252,7 +252,7 @@ def recipients(
     found: list[Recipient] = []
     card = _card(conn, project.id, task_id, review, outside)
     author = _author(conn, project.id, card) if card is not None else None
-    me = views.member_id(sender)
+    me = principals.member_id(sender)
     if author is not None and author[0].member_id != me:
         found.append(author[0])
     if answered is not None:
