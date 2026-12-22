@@ -3211,11 +3211,11 @@ window.Maity = window.Maity || {};
   const PRESETS = {
     hierarchical: {
       claim_policy: "self-claim", done_authority: "reviewer", contract_arbiter: "trust:admin",
-      tag_authority: "human", steward_writes: "cards_only", lease_seconds: 7200,
+      tag_authority: "human", steward_writes: "cards_only", lease_seconds: 7200, max_placements: 8,
     },
     solo: {
       claim_policy: "self-claim", done_authority: "holder", contract_arbiter: null,
-      tag_authority: "human", steward_writes: "cards_only", lease_seconds: 7200,
+      tag_authority: "human", steward_writes: "cards_only", lease_seconds: 7200, max_placements: 8,
     },
   };
 

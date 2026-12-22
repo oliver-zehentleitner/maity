@@ -7604,17 +7604,43 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     "own agents on a runner: not_yours and member_agents_max are said at the form, which stays " + JSON.stringify([mrNotYours, mrMax]));
     // The project's placement limit: Settings, Members and agents is an admin's tab, so a member
     // is told to ask an admin, without its link (review A1878 of #2085).
-    mrAnswer = new win.Maity.api.ApiError("x", 409, "/projects/maintainer/maity/placements", "placement_quota", { max: 8 });
+    mrAnswer = new win.Maity.api.ApiError("x", 409, "/projects/maintainer/maity/placements", "placement_quota", { limit: 12, max: 5 });
     mrForm().dispatch("submit"); for (let k = 0; k < 8; k++) await tick();
     const mrQuota = mrSaid();
-    expect(mrQuota === "Not placed on the runner: the project's limit of 8 active placements on runners is reached. Ask a project admin to raise the limit."
+    expect(mrQuota === "Not placed on the runner: the project's limit of 12 active placements on runners is reached. Ask a project admin to raise the limit."
       && !mrForm().querySelector(".send-status a"),
-    "own agents on a runner: at the project's placement limit a member is told to ask an admin, with no link to an admin's tab " + JSON.stringify(mrQuota));
+    "own agents on a runner: placement_quota prefers details.limit over details.max and policy.max_placements " + JSON.stringify(mrQuota));
+    // Legacy details.max fallback (§6.31) when details.limit is absent.
+    mrAnswer = new win.Maity.api.ApiError("x", 409, "/projects/maintainer/maity/placements", "placement_quota", { max: 7 });
+    mrForm().dispatch("submit"); for (let k = 0; k < 8; k++) await tick();
+    const mrQuotaMax = mrSaid();
+    expect(mrQuotaMax === "Not placed on the runner: the project's limit of 7 active placements on runners is reached. Ask a project admin to raise the limit.",
+    "own agents on a runner: placement_quota falls back to legacy details.max when details.limit is missing " + JSON.stringify(mrQuotaMax));
+    // Zero is a valid limit, not missing.
+    mrAnswer = new win.Maity.api.ApiError("x", 409, "/projects/maintainer/maity/placements", "placement_quota", { limit: 0 });
+    mrForm().dispatch("submit"); for (let k = 0; k < 8; k++) await tick();
+    const mrQuotaZero = mrSaid();
+    expect(mrQuotaZero === "Not placed on the runner: the project's limit of 0 active placements on runners is reached. Ask a project admin to raise the limit.",
+    "own agents on a runner: placement_quota treats 0 as a valid limit " + JSON.stringify(mrQuotaZero));
+    // Without a valid details.limit or details.max (null/missing/invalid, even with policy.max_placements present), use numberless wording.
+    mrAnswer = new win.Maity.api.ApiError("x", 409, "/projects/maintainer/maity/placements", "placement_quota", { limit: null, max: "8" });
+    mrForm().dispatch("submit"); for (let k = 0; k < 8; k++) await tick();
+    const mrQuotaNull = mrSaid();
+    mrAnswer = new win.Maity.api.ApiError("x", 409, "/projects/maintainer/maity/placements", "placement_quota", {});
+    mrForm().dispatch("submit"); for (let k = 0; k < 8; k++) await tick();
+    const mrQuotaMissing = mrSaid();
+    expect(mrQuotaNull === "Not placed on the runner: the project's limit of active placements on runners is reached. Ask a project admin to raise the limit."
+      && mrQuotaMissing === mrQuotaNull
+      && !mrForm().querySelector(".send-status a"),
+    "own agents on a runner: placement_quota with null/missing/invalid limit uses numberless wording " + JSON.stringify([mrQuotaNull, mrQuotaMissing]));
+    // runnerPart keeps one module-level refusal helper and does not expose said on its return value.
+    const rpCheck = win.Maity.placements.runnerPart({ base: "/projects/maintainer/maity", me: { kind: "human" }, project: { id: "prj-1", policy: { max_placements: 8 } }, canAdmin: true, link: () => "#" }, { changed: () => {} });
+    expect(rpCheck && !("said" in rpCheck), "placements: runnerPart does not expose said");
     // Made: the panel closes and the line says where it runs.
     mrAnswer = mrPlacement;
     mrListed = true;
     mrForm().dispatch("submit"); for (let k = 0; k < 8; k++) await tick();
-    expect(mrSent.length === 5 && main.querySelector(".join-panel").hidden && text(main).includes("Nova is placed on my-box."),
+    expect(mrSent.length === 9 && main.querySelector(".join-panel").hidden && text(main).includes("Nova is placed on my-box."),
       "own agents on a runner: a start made closes the panel and says so " + mrSent.length);
     // Turned off again, the join line offers every profile of one's own and a new one.
     await joinAny(); for (let k = 0; k < 4; k++) await tick();
@@ -7728,6 +7754,32 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   expect(maPatches.length === 1 && JSON.stringify(maPatches[0][1]) === JSON.stringify({ policy: { max_placements: 16 }, reason: "two runners" })
     && byId("max-placements") && byId("max-placements").value === "16" && /^Placements on runners: \d+ of 16$/.test(text(byId("max-placements-count"))),
     "placements limit: the new value is sent alone with its reason and shown after the save " + JSON.stringify(maPatches[0] && maPatches[0][1]));
+  // above_ceiling refusal from the hub is shown at the field with details.ceiling; without details.ceiling it falls back to the status line.
+  win.Maity.api.patch = (p, b) => (p === "/projects/maintainer/maity"
+    ? Promise.reject(new win.Maity.api.ApiError("the value is above its ceiling", 400, p, "invalid", { fields: { "policy.max_placements": "above_ceiling" }, ceiling: 12 }))
+    : maPatch(p, b));
+  byId("max-placements").value = "20"; byId("max-placements-reason").value = "more runners";
+  main.querySelector("form.max-placements-form").dispatch("submit"); for (let k = 0; k < 6; k++) await tick();
+  expect(text(byId("max-placements-error")) === "Placements on runners: at most 12 here."
+    && text(byId("project-panel").querySelectorAll(".send-status").slice(-1)[0]) === "Limit of agents on runners not saved: see the fields marked below",
+    "placements limit: above_ceiling with details.ceiling is said at the field " + JSON.stringify([text(byId("max-placements-error")), text(byId("project-panel").querySelectorAll(".send-status").slice(-1)[0])]));
+  win.Maity.api.patch = (p, b) => (p === "/projects/maintainer/maity"
+    ? Promise.reject(new win.Maity.api.ApiError("the value is above its ceiling", 400, p, "invalid", { fields: { "policy.max_placements": "above_ceiling" } }))
+    : maPatch(p, b));
+  byId("max-placements").value = "21"; byId("max-placements-reason").value = "more runners";
+  main.querySelector("form.max-placements-form").dispatch("submit"); for (let k = 0; k < 6; k++) await tick();
+  expect(text(byId("max-placements-error")) === ""
+    && text(byId("project-panel").querySelectorAll(".send-status").slice(-1)[0]).includes("the value is above its ceiling"),
+    "placements limit: above_ceiling without details.ceiling falls back to status line " + JSON.stringify([text(byId("max-placements-error")), text(byId("project-panel").querySelectorAll(".send-status").slice(-1)[0])]));
+  win.Maity.api.patch = (p, b) => (p === "/projects/maintainer/maity"
+    ? Promise.reject(new win.Maity.api.ApiError("the value is above its ceiling", 400, p, "invalid", { fields: { "policy.max_placements": "above_ceiling" }, ceiling: -1 }))
+    : maPatch(p, b));
+  byId("max-placements").value = "22"; byId("max-placements-reason").value = "more runners";
+  main.querySelector("form.max-placements-form").dispatch("submit"); for (let k = 0; k < 6; k++) await tick();
+  expect(text(byId("max-placements-error")) === ""
+    && text(byId("project-panel").querySelectorAll(".send-status").slice(-1)[0]).includes("the value is above its ceiling"),
+    "placements limit: above_ceiling with a negative details.ceiling falls back to status line " + JSON.stringify([text(byId("max-placements-error")), text(byId("project-panel").querySelectorAll(".send-status").slice(-1)[0])]));
+  win.Maity.api.patch = maPatch;
   await maPatch("/projects/maintainer/maity", { policy: { max_placements: 8 }, reason: "back for the tests" });
   // An admin agent has no such field: the policy is a human's (§2.3).
   const mxGet = win.Maity.api.get;
@@ -7736,6 +7788,13 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   expect(!byId("max-placements") && !byId("member-agents-max"), "placements limit: not offered to an agent, as members' own agents");
   win.Maity.api.get = mxGet;
   win.Maity.api.patch = maPatch;
+  // The sample shop and a project made in fixture mode carry the limit, so the field shows a number (review of #2784).
+  await go("#/maintainer/sample/inbox"); await projectSettings("members"); for (let k = 0; k < 4; k++) await tick();
+  expect(byId("max-placements") && byId("max-placements").value === "8" && /^Placements on runners: \d+ of 8$/.test(text(byId("max-placements-count"))),
+    "placements limit: the sample shop's settings show a number " + text(byId("max-placements-count") || main));
+  const mpMade = await win.Maity.api.post("/projects", { slug: "quota-fresh", name: "Quota Fresh", preset: "solo" }).catch((x) => x);
+  expect(mpMade && mpMade.policy && mpMade.policy.max_placements === 8,
+    "placements limit: a project made in fixture mode carries max_placements " + JSON.stringify(mpMade && (mpMade.policy || mpMade.message)));
   await go("#/maintainer/maity/inbox");
 
   // The project's roles (§2.3, tsk-c2c24vxs5qj0): the built-in ones explained, the project's own

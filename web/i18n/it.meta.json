@@ -14879,6 +14879,10 @@
     "en": "6ab76ee09ea92814",
     "text": "1185256ee9a27508"
   },
+  "placements.new.quota_unknown": {
+    "en": "ba5a5671ab5deb20",
+    "text": "3e4e49bf7d7fdb8d"
+  },
   "placements.new.reading": {
     "en": "2070173fea584607",
     "text": "87fceb77ac40ad24"
@@ -19410,6 +19414,10 @@
   "settings.looking_for_coders.per_card": {
     "en": "3ba366910225690d",
     "text": "d25d94729cb6aa92"
+  },
+  "settings.max_placements.above_ceiling": {
+    "en": "8aaee80a0305f794",
+    "text": "920da82f8b0b6fd6"
   },
   "settings.max_placements.bad_max": {
     "en": "4b79f03c71f0b64d",
