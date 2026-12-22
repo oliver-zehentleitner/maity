@@ -542,7 +542,7 @@ confirm without an extra role.
 **Evidence:** inferred
 **Source:** the review of #1080, read from the code; no concurrency test reproduced it
 
-`avatars.lock_owner` takes the `org` row for an `org-…` id, and the route's check locks it before it reads the role. Before any picture exists there is no `avatar_image` row to lock, and the lock on `human` found nothing for such an id: two first uploads could both insert, one failing on the primary key, and an upload alongside `DELETE /orgs/{org}` could leave a picture of the deleted organisation behind, as that deletion removes the picture under the same row's lock.
+`principal_locks.lock_principal` (`avatars.lock_owner` until tsk-ca78d2xnvqkr) takes the `org` row for an `org-…` id, and the route's check locks it before it reads the role. Before any picture exists there is no `avatar_image` row to lock, and the lock on `human` found nothing for such an id: two first uploads could both insert, one failing on the primary key, and an upload alongside `DELETE /orgs/{org}` could leave a picture of the deleted organisation behind, as that deletion removes the picture under the same row's lock.
 
 An organisation's picture sends no `avatar_changed`: that event goes to the projects where the member holds a membership (§8.2), and an organisation is no member. A project of the organisation shows the new picture on the next load.
 

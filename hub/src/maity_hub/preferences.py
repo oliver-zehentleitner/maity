@@ -13,7 +13,7 @@ from typing import Any
 
 from sqlalchemy import Connection, func, insert, select, update
 
-from maity_hub import agent_owners, clock, events, handles, proposals
+from maity_hub import agent_owners, clock, events, handles, principal_locks, proposals
 from maity_hub import tables as t
 from maity_hub.errors import ApiError, invalid
 from maity_hub.plain_text import plain
@@ -117,7 +117,7 @@ def write(
     """The next version, under the human row's lock; `conflict` when `base_version` is
     given and not current (§19.4: never a silent overwrite)."""
     check(text)
-    conn.execute(select(t.human.c.id).where(t.human.c.id == human_id).with_for_update())
+    principal_locks.lock_human(conn, human_id)
     current = current_version(conn, human_id)
     if base_version is not None and base_version != current:
         raise conflict(current, base_version)
@@ -215,7 +215,7 @@ def set_discuss_first(conn: Connection, human_id: str, on: bool, actor_of: Any) 
     """`PATCH /me/preferences` `{discuss_first}`: no new version, since the text is unchanged;
     a change emits `preferences_changed` with `{human_id, discuss_first}`, to the audience of a
     change of the text."""
-    conn.execute(select(t.human.c.id).where(t.human.c.id == human_id).with_for_update())
+    principal_locks.lock_human(conn, human_id)
     if discuss_first_of(conn, human_id) == on:
         return
     conn.execute(update(t.human).where(t.human.c.id == human_id).values(discuss_first=on))

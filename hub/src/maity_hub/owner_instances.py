@@ -17,7 +17,7 @@ from typing import Any
 from sqlalchemy import Connection, Select, and_, func, not_, or_, select, union_all
 
 from maity_hub import instance_settings as store
-from maity_hub import limits
+from maity_hub import limits, principal_locks
 from maity_hub import tables as t
 from maity_hub.config import Settings
 from maity_hub.errors import ApiError
@@ -125,7 +125,7 @@ def refuse(
     if limit is None:
         return
     if adding if lock is None else lock:
-        conn.execute(select(t.human.c.id).where(t.human.c.id == owner_id).with_for_update())
+        principal_locks.lock_human(conn, owner_id)
     held = count(conn, owner_id)
     if held + adding > limit:
         raise quota(limit, held, source)

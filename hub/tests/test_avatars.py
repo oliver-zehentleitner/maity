@@ -14,7 +14,7 @@ import pytest
 from PIL import Image, PngImagePlugin
 from sqlalchemy import Engine, event, insert, select
 
-from maity_hub import avatars, clock, middleware
+from maity_hub import avatars, clock, middleware, principal_locks
 from maity_hub import tables as t
 from tests import factory, flow
 from tests.conftest import ClientFactory
@@ -1087,5 +1087,5 @@ def test_an_organisations_picture_is_locked_on_the_organisations_row(
     with migrated.begin() as conn:
         listen = lambda _c, _r, sql, *_rest: seen.append(sql)  # noqa: E731
         event.listen(conn, "before_cursor_execute", listen)
-        avatars.lock_owner(conn, org_id)
+        principal_locks.lock_principal(conn, org_id)
     assert any("FROM org" in sql for sql in seen), seen

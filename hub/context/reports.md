@@ -400,7 +400,8 @@ revoked all the others.
 **See:** reports.md#a-suspension-takes-the-account-lock-first-every-issue-waits-for-it — 525c4922-109b-418f-82e2-0b02b285b946 — as of 2026-11-11
 
 Every writer that asks `moderation.refuse_held` for a profile takes the
-owner's row lock first (`avatars.lock_owner`, or `owned(..., lock=True)`
+owner's row lock first (`principal_locks.lock_principal`, formerly
+`avatars.lock_owner`, or `owned(..., lock=True)`
 on the same `agent_profile` row). A `remove` (`_reset_profile`) and a
 `hide` of a profile take that same lock before the hold is written. The
 reset also reads the profile row (its display name and handle) only
