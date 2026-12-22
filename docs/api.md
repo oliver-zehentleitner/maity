@@ -10908,12 +10908,32 @@ in decides again whether it keeps it.
   ticker item is the receiver's member where they are one, else `null`.
   The move also writes the giver the account record `agent_transferred`
   with `outcome: moved` (above, "How an offer ends"; §18.1).
-- **Locks.** The `go` is the receiver's call, so the receiver's
-  account lock is taken shared first, as before every human
-  transaction's first lock (§2.9); the giver's is taken shared next.
-  Both are shared, which never waits on another shared holder; only an
-  account's deletion or suspension takes one exclusively, and only its
-  own, so this order cannot wait in a cycle with another `go`. Then,
+- **Locks.** The `go` takes both humans' account locks, shared, in
+  the order of the two humans' ids, as its transaction's first locks,
+  before any other locking statement. Every human call otherwise takes
+  only its own account lock, automatically, before its transaction's
+  first locking statement (§2.9). The `go` instead takes the pair
+  itself in that order and counts as having taken its own. It reads
+  the request without a lock first to learn the giver. It refuses a
+  deleted or suspended receiver as that automatic lock does. The
+  giver's account is checked by the `go`'s own re-checks (above,
+  `transfer_stale`). The sorted order matters because a database can
+  queue a shared request behind an exclusive one that is waiting:
+  MariaDB/InnoDB does. With each `go` taking its caller's lock first,
+  two `go`s that cross (each human offering the other an agent), facing
+  the deletions of both accounts, could wait in a cycle; taken in the
+  order of ids, every `go` takes the two in the same order. How the build does it
+  (with the move, not built yet): `write_guard.py` gets a helper that
+  takes two humans' account locks in the order of their ids. Each lock
+  is shared or exclusive as its caller asks. The helper marks the
+  transaction as holding its caller's lock, so the automatic hold does
+  not take it again. The `go` calls it at its start, after its plain
+  read of the request. A suspension (§16.8) holds two account locks too:
+  the suspending admin's own, shared, then the suspended account's,
+  exclusively. The build moves it onto the same helper, so it takes the
+  two in id order as well. A deletion takes only its own account's lock,
+  exclusively, as its first lock. This contract makes no further claim
+  about cycles. Then,
   before its first write, the `go` locks the profile row, as the
   profile's deletion and a join's exchange take it first (above,
   "Deleting a profile"), and then, each set in the order of its ids,
@@ -10926,8 +10946,8 @@ in decides again whether it keeps it.
   transfer. The one path that takes this profile row after a project's
   lock today, a soul proposal's `go` (§19.1, which locks its project
   and then writes the soul under the profile row), takes the profile row
-  before its project's lock from the move on, so the two cannot wait on
-  each other. A placement that reads the profile's owner before it locks
+  before its project's lock from the move on, so both take the profile
+  row before a project's. A placement that reads the profile's owner before it locks
   the row reads it again after the lock.
 - **The dashboard.** "Give this agent to…" on the agent's page, with the
   step-up, a preview of what the move ends (credentials, placements,
