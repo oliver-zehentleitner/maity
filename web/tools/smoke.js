@@ -31939,6 +31939,37 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     win.Maity.api.post = caPost; win.Maity.api.patch = caPatch; win.Maity.api.del = caDel; win.confirm = caConfirm;
   }
 
+  // One allow entry in the list and in the history: the same words for whom it admits, from the
+  // same helpers. An allow with a duration and no `until` (the hub computes one with every duration,
+  // §9.6) shows no time in the list, never a broken one (tsk-nyzyhh0c2wh1).
+  {
+    const cnGet = win.Maity.api.get;
+    const cnEntry = { id: "cha-0021", agents: ["agt-a"], owner_id: "hum-anna", handle: "anna", their_agents: "all", their_human: true, project: null,
+      duration: null, until: null, allowed: null, denied: null, by: "hum-maintainer", since: "2026-11-11T16:00:00Z" };
+    const cnNoEnd = Object.assign({}, cnEntry, { id: "cha-0022", duration: "day", until: null });
+    const cnItem = { id: "chh-9101", seq: 9101, at: "2026-11-18T10:00:00Z", kind: "entry", change: "created", list: "allow", entry_id: "cha-0021", entry_exists: true,
+      by: "hum-maintainer", cause: "list", request_id: null, deny_id: null, conversation: null, entry: cnEntry, before: null, fields: [],
+      names: { "agt-a": { handle: "agent-a", deleted: false }, "hum-anna": { handle: "anna", deleted: false } } };
+    win.Maity.api.get = (p) => {
+      if (p === "/me/chat-access") return Promise.resolve({ allow: [cnNoEnd, cnEntry], deny: [] });
+      if (p.startsWith("/me/chat-access/history")) return Promise.resolve({ items: [cnItem], next_cursor: null });
+      return cnGet(p);
+    };
+    await go("#/agents/chat-access"); await mtSettle();
+    const cnRow = (id) => main.querySelectorAll("ul.chat-access-list.allow li").find((li) => li.getAttribute("id") === "chat-access-entry-" + id);
+    const cnHistory = main.querySelectorAll("li.chat-access-event").find((li) => li.attrs["data-history"] === "chh-9101");
+    const cnListWhom = cnRow("cha-0021") ? text(cnRow("cha-0021").querySelector("p.chat-access-whom")) : "";
+    const cnHistoryWhom = cnHistory ? text(cnHistory.querySelectorAll("p.muted")[0]) : "";
+    expect(cnListWhom === "@anna's side · all their agents · @anna themselves too"
+      && cnHistoryWhom.startsWith(cnListWhom + " · for @agent-a · for good"),
+      "chat access: the list and the history name one allow entry's side in the same words " + JSON.stringify([cnListWhom, cnHistoryWhom]));
+    const cnNoEndTime = cnRow("cha-0022") ? text(cnRow("cha-0022").querySelectorAll("p.muted")[0]) : "";
+    expect(cnNoEndTime === "for @agent-a" && text(cnRow("cha-0021").querySelectorAll("p.muted")[0]) === "for @agent-a · for good",
+      "chat access: an allow with a duration and no until shows no time, not a broken one; one for good still says so " + JSON.stringify(cnNoEndTime));
+    win.Maity.api.get = cnGet;
+    await go("#/agents"); await mtSettle();
+  }
+
   // The history of one's own lists (§9.6, "History") under them: the seeded answer and its entry,
   // the entry shown from its item, a deleted account without a handle, the writes of the case above,
   // and further pages through Show more.
