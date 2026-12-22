@@ -881,10 +881,13 @@ def test_a_start_that_finishes_while_a_tick_runs_is_not_judged_by_that_ticks_rea
     tick_end(sup, during=lambda: started(sup, target, tools))  # read before the start: no session
     assert list(procs(tools)) == ["4242"] and (tools["where"] / "pid").exists()
     assert logged == [f"plc-0003: push key: offered ({FINGERPRINT})"]
+    assert tools["record"].read_text() == written(tools)  # the new record is not emptied either
     tick_end(sup, session())  # the tick after, its session live
     assert list(procs(tools)) == ["4242"] and len(logged) == 1
+    assert tools["record"].read_text() == written(tools)
     tick_end(sup, session(dead=True))  # and the one that sees it dead
     assert procs(tools) == {} and not tools["where"].exists() and sup.push_held == {}
+    assert tools["record"].read_text() == ""
 
 
 def test_a_start_that_spans_two_ticks_is_judged_by_neither(
@@ -1462,12 +1465,13 @@ def test_a_start_that_is_done_before_its_own_tick_looks_keeps_its_agent(
     where = where_of(living)
     assert SESSION in backend.live and not any(t.is_alive() for t in sup.tasks.values())
     assert list(procs(living)) == ["4242"] and (where / "pid").exists()
-    assert signals(living) == []
+    assert signals(living) == [] and record_of(living).read_text() == RECORDED
     sup.tick()  # the tick after, the session live
-    assert list(procs(living)) == ["4242"]
+    assert list(procs(living)) == ["4242"] and record_of(living).read_text() == RECORDED
     backend.exit(SESSION, 1)
     sup.tick()  # and the one that reads it dead
     assert procs(living) == {} and not where.exists() and signals(living) == ["-TERM"]
+    assert record_of(living).read_text() == ""
 
 
 def test_a_stop_from_the_hub_ends_the_agent_once_the_session_is_gone(
