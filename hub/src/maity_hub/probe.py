@@ -867,7 +867,6 @@ def sweep(engine: Engine, fg: forge.Forge, stop: worker_runs.Stopping | None = N
                 (t.card.c.closed_at.is_(None)) | (t.card.c.closed_at > since),
             )
         ).all()
-    with engine.connect() as conn:
         visible = list(
             conn.execute(
                 select(t.project.c.id, t.project.c.repository_url, t.project.c.repository_public)
