@@ -225,6 +225,11 @@ because the contract has no cross-project read (context/routing.md).
 
 Renamed 2026-11-12: the tab is **Managed agents** on both pages (79438329), at the same paths.
 
+Narrowed 2026-12-22 (be88f089): the tabs, their paths and the missing start form on `/agents`
+still hold; what `/agents/placements` lists changed, from one section per project with one's
+own agents' rows to the one list of running agents, one's own agents and every agent on one's
+own runners, grouped by project or by runner.
+
 **Rejected alternatives:**
 - A tab in the project's top row after Agents. That row has no
   Organisation for it to stand before, and a second agents tab there
@@ -1209,6 +1214,10 @@ runner's short list (`GET /runners/{id}/placements`) is drawn once, from the pro
 a short row is drawn with what it carries and offers what §15.6 gives the runner's owner on any
 placement, Stop and Remove. The runner's own controls (rename, re-pair, revoke, remove, its
 projects) stay on its card, outside the list.
+
+This narrows 8426bc5b and does not replace it: its tabs, their paths and the missing start form
+on `/agents` still hold; what changed is what `/agents/placements` lists, no longer one section
+of one's own agents per project.
 
 **Reason:** three codes had drifted apart: the #2771 review found the Runners lines without the
 error code, without a read after a refusal and without a double-click guard that Managed
