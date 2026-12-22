@@ -690,6 +690,11 @@ window.Maity = window.Maity || {};
 
   // args: ["pair"] (/runners/pair) opens the pairing form at once, its name field focused.
   M.views.runners = async function (ctx, root, args) {
+    // Gone once the router leaves the page: a save still running asks nothing more and draws nothing.
+    // Registered before the first read, so a page left while it runs draws no cards, starts no
+    // runner's list of agents and no timer under the next page (review of #2806).
+    let gone = false;
+    ctx.onDispose(() => { gone = true; });
     // The agents' profiles name the git identity a proposal's [git] offers; without them the
     // proposal leaves [git] as a comment, so a failed read costs only that.
     const [runners, enrollments, projects, agents] = await Promise.all([
@@ -698,6 +703,7 @@ window.Maity = window.Maity || {};
       M.api.get("/projects"),
       M.api.getAll("/agents").then((r) => r.items, () => []),
     ]);
+    if (gone) return;
     // A proposal for these projects (objects of GET /projects): a builder, the identities of
     // one's own agents in them, and what is picked, kept per way while the panel stays.
     const proposalFor = (hubUrl, chosen, from) => ({
@@ -712,9 +718,6 @@ window.Maity = window.Maity || {};
     // (ctx.projects), so a project joined, left or renamed, or a role changed, shows at the next
     // periodic redraw without leaving the page (review A3248).
     const adminProjects = () => (ctx.projects || []).filter((p) => M.trust.governs(p));
-    // Gone once the router leaves the page: a save still running asks nothing more and draws nothing.
-    let gone = false;
-    ctx.onDispose(() => { gone = true; });
     const status = M.statusLine();
     // Pairing mints a credential (§2.8.4): the second factor is asked for here when the hub wants it.
     const stepSlot = h("div", { class: "step-up-slot", hidden: true });

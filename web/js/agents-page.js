@@ -410,13 +410,18 @@ window.Maity = window.Maity || {};
   // the tab opens: no write on this tab changes the runners. Starting an agent stays on the
   // project's tab.
   async function placementsTab(ctx, root) {
+    // Left while the profiles are read: the list is not started, so it registers nothing on the
+    // next page's context (review of #2806).
+    let gone = false;
+    if (ctx.onDispose) ctx.onDispose(() => { gone = true; });
     const status = M.statusLine();
     const list = h("div", { class: "placements-projects" });
     append(root, pageTabs("placements"), h("h2", { id: "agents-heading", tabindex: "-1" }, M.t("placements.title")),
       h("p", { class: "hint" }, M.t("placements.own.hint")), status.el, list);
     if (!M.placements) return;
     let profiles;
-    try { profiles = await ownProfiles(); } catch (err) { status.fail(M.t("agents.reread_failed"), err); return; }
+    try { profiles = await ownProfiles(); } catch (err) { if (!gone) status.fail(M.t("agents.reread_failed"), err); return; }
+    if (gone) return;
     const where = new Set(profiles.flatMap((a) => (a.memberships || []).map((m) => m.project)));
     const projects = ctx.projects.filter((p) => where.has(p.full_name)).map((p) => p.full_name);
     try {

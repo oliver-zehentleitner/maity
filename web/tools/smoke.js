@@ -10307,6 +10307,34 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       win.Maity.api.getAll = lvGetAll;
     }
   }
+  // Left while the tab reads one's agent profiles (review of #2806): the list is never started, so
+  // after GET /agents answers there is no list, no timer and no read of the runners or placements.
+  {
+    await go("#/maintainer/maity/inbox"); for (let k = 0; k < 4; k++) await tick();
+    const lpGetAll = win.Maity.api.getAll;
+    let lpOpen = null, lpHeld = false, lpAfter = 0;
+    const lpGate = new Promise((r) => { lpOpen = r; });
+    win.Maity.api.getAll = (p, ...rest) => {
+      if (p === "/agents" && !lpHeld) { lpHeld = true; return lpGate.then(() => lpGetAll(p, ...rest)); }
+      if (lpHeld && (p === "/runners" || /\/placements$/.test(p))) lpAfter += 1;
+      return lpGetAll(p, ...rest);
+    };
+    try {
+      await go("#/agents/placements"); for (let k = 0; k < 4; k++) await tick();
+      await go("#/maintainer/maity/inbox"); for (let k = 0; k < 4; k++) await tick();
+      const timersBefore = intervals.size;
+      lpAfter = 0;
+      lpOpen(); for (let k = 0; k < 12; k++) await tick();
+      const timersAfter = intervals.size;
+      await fireIntervals(); for (let k = 0; k < 8; k++) await tick();
+      expect(lpHeld && timersAfter === timersBefore && lpAfter === 0 && !main.querySelector(".placements-all"),
+        "placements: /agents/placements left while its profiles are read starts no list, no timer and no read "
+          + JSON.stringify({ timersBefore, timersAfter, reads: lpAfter }));
+    } finally {
+      lpOpen();
+      win.Maity.api.getAll = lpGetAll;
+    }
+  }
   // An open restart question and a regroup (review of #2806): the regroup draws the list anew and the
   // question is gone; the next timer read draws what it read (the row stopped), never held back by the
   // question that is no longer there. A call that runs keeps its lock across the regroup: a press on the

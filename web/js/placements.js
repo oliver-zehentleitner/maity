@@ -267,7 +267,7 @@ window.Maity = window.Maity || {};
     // Credentials per project, keyed by the project's context: one loader each.
     const creds = new Map();
     const credentialsFor = async (rows) => {
-      if (!opts.credentials) return;
+      if (!opts.credentials || disposed) return;
       const wanted = new Map();
       rows.forEach((e) => {
         const id = e.at && e.p.agent && e.p.agent.id;
@@ -302,6 +302,8 @@ window.Maity = window.Maity || {};
         mine = new Set(own.map((r) => r.id));
         ownRunners = global ? own.filter((r) => !r.removed_at) : [];
       } catch (err) { /* no runner of one's own known */ }
+      // Left while GET /runners ran: no further read is sent (review of #2806).
+      if (disposed) return h("div");
     }
     // The agent profile's owner. A placement that admits a profile that is not a member yet
     // (§15.6) runs no membership to name the owner until its first pickup; only that profile's
@@ -553,6 +555,8 @@ window.Maity = window.Maity || {};
       const full = await Promise.all((opts.projects || []).map(async (name) => {
         try {
           const at = await contextOf(name);
+          // Left while the project's context was made: its placements are not read.
+          if (disposed) return [];
           return (await M.api.getAll(at.base + "/placements")).items.filter((p) => owns(at, p) || mine.has(p.runner.id))
             .map((p) => ({ p, at, project: name }));
         } catch (err) {
@@ -560,6 +564,8 @@ window.Maity = window.Maity || {};
           return [];
         }
       }));
+      // Left while the projects were read: the runners' lists are not read either.
+      if (disposed) return { rows: [], failed: lost };
       const short = await Promise.all(ownRunners.map((r) => M.api.getAll("/runners/" + encodeURIComponent(r.id) + "/placements").then(
         (a) => a.items.map((p) => ({ p: Object.assign({}, p, { runner: { id: r.id, name: r.name } }), at: null, project: p.project })),
         (err) => { lost.set(r.id, err); return []; })));
