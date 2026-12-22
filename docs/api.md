@@ -11308,7 +11308,10 @@ owners and admins outside the set.
 **When the set changes without the setting** — any of the five ways
 of §6.1 ("Every way into the set"), and an agent leaving the list
 under `nobody_except` when its owner changes ("An owner change under
-`nobody_except`") — the hub resolves the set before and after the
+`nobody_except`"; the owner change, as the fifth way and as this leave,
+with the `left` action and the `owner_changed` cause below, is not
+built yet: comes with the owner-change feature) — the hub resolves the
+set before and after the
 change and, when a member is in it afterwards that was not before, or,
 under `nobody_except`, an agent the owner change takes off the list was
 in it before, writes one `restricted_changed` to the
