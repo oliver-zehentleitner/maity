@@ -2649,7 +2649,7 @@ again; the entries by name stay beside it.) Codex keeps the clone's own
 credential readable, because its `maity` runs inside its sandbox. Claude
 Code's sandbox denies its commands the clone's own `.git/maity`, since
 its `maity` runs outside it. The forge login stays readable, because pushing
-needs it. (For a sandboxed Claude Code placement of a public repository,
+needs it. (For a sandboxed Claude Code placement of a public GitHub repository,
 superseded by b791cf1a-2c28-484e-9553-ddf042a1c7be: push goes through the runner, pinned
 to the project repository, and gh's login directory is hidden there; a macOS Keychain login is not covered.) opencode's `grep` and `glob` are off, since they cannot be
 scoped to a path. maity and the runner
@@ -10887,7 +10887,7 @@ advertised unavailable with its reason, the same answer as here.
   local probe says `version_failed` for it, and the hub's reasons are the
   same for both host kinds.
 
-## A sandboxed Claude Code placement pushes through `maity git push`, and a public repository's placement starts without gh's login directory
+## A sandboxed Claude Code placement of a GitHub repository pushes through `maity git push`, and a public GitHub repository's placement starts without gh's login directory
 
 **Id:** b791cf1a-2c28-484e-9553-ddf042a1c7be
 **Type:** decision

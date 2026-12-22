@@ -3485,7 +3485,8 @@ class Supervisor:
         (`adapters.push_record`'s repository) and whose repository answers without a login now
         (`adapters.answers_anonymously`). Only the directory: a login in the macOS Keychain is
         not covered. Logged per placement as a state only: public, login directory hidden, or
-        private, unchanged."""
+        private, unchanged. The caller (`_context`) does not ask for a GitLab repository: its
+        placement is unchanged, public or not, and gh's login directory stays readable there."""
         repository = adapters.pushed_repository(harness.id, p) if sandbox else ""
         if not repository:
             return False

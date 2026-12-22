@@ -136,8 +136,9 @@ GH_DENIED = ("gh", "gh *")
 # is on the host git reaches, so a glab login is an API credential to whoever runs it there
 # (cli/context/runner.md). One agent can have repositories on several forges: both are denied.
 GLAB_DENIED = ("glab", "glab *")
-# A sandboxed Claude Code placement with a push record (pushes_through_maity) pushes through
-# `maity git push` only: push goes through the runner, pinned to the project repository.
+# A sandboxed Claude Code placement with a GitHub push record (pushes_through_maity; not a
+# GitLab repository's) pushes through `maity git push` only: push goes through the runner,
+# pinned to the project repository.
 # `push` leaves the allow list there, and these denies hold over any allow a repository's grant
 # adds; mirrored as `git -C <clone> push …` (claude_settings).
 GIT_PUSH_DENIED = ("git push", "git push *")
@@ -1164,9 +1165,10 @@ def pushes_through_maity(ctx: Context) -> bool:
 
 
 # What the runner logs at a placement's start about the forge login (supervisor `_forge_login`):
-# a state only. A repository that answers without a login has gh's login directory hidden from
-# the sandbox (verified on Linux; a login in the macOS Keychain is not covered); any other is
-# unchanged until `maity git fetch` or a per-repository token.
+# a state only. A GitHub repository that answers without a login has gh's login directory
+# hidden from the sandbox (verified on Linux; a login in the macOS Keychain is not covered);
+# any other is unchanged until `maity git fetch` or a per-repository token. A GitLab
+# repository's start does not ask and logs neither: its placement is unchanged, public or not.
 LOGIN_PUBLIC = "public, login directory hidden"
 LOGIN_PRIVATE = "private, unchanged"
 LS_REMOTE_TIMEOUT = 10.0  # seconds; no answer in time counts as private

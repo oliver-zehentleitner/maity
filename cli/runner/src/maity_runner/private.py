@@ -12,7 +12,7 @@ from .asuser import REALPATHS, AsUser, present
 
 # In the agents' home: logins and keys a sandboxed command never needs. A list, so not every
 # secret a home can hold; the README says so. The forge login (gh) is not among them: it is
-# hidden where push goes through the runner and the repository answers without a login
+# hidden where push goes through the runner and the GitHub repository answers without a login
 # (FORGE_LOGIN). glab's is: no push in the sandbox needs it, and on GitLab the API is on the
 # host git reaches, so a glab login is an API credential to repository code
 # (cli/context/runner.md).
@@ -31,9 +31,10 @@ MAITY_HOME_STATE = (".local/state/maity",)
 MAITY_OUTSIDE_HARNESSES = ("claude-code",)
 # In the agents' home too: gh's login directory, which `maity gh` and `maity git push` use
 # outside the sandbox. Hidden from a sandboxed Claude Code placement whose push goes through
-# the runner and whose repository answers without a login (`Supervisor._forge_login`); a
-# private repository's placement is unchanged until `maity git fetch` or a per-repository
-# token. A directory only: a gh login kept in the macOS Keychain is not covered.
+# the runner and whose GitHub repository answers without a login (`Supervisor._forge_login`);
+# a private repository's placement is unchanged until `maity git fetch` or a per-repository
+# token, and a GitLab repository's, public or not, as well: its start does not ask.
+# A directory only: a gh login kept in the macOS Keychain is not covered.
 FORGE_LOGIN = (".config/gh",)
 
 

@@ -746,13 +746,17 @@ default, `gh` keep their logins: a sandboxed command may reach it
 `single` layout the agents' home is the operator's. The forge login
 (`gh`) is used by `maity gh` and `maity git push`, which run outside the
 sandbox and are pinned to the project repository. For a sandboxed Claude
-Code placement push goes through the runner (`maity git push`, gh login
+Code placement of a GitHub repository (a host `[forges]` does not list
+as GitLab) push goes through the runner (`maity git push`, gh login
 only) and `git push` is denied; where the repository answers without a
 login, the sandbox hides gh's login directory (`~/.config/gh`) from that
 placement, verified on Linux; a gh login in the macOS Keychain is not
 covered. The runner's log names the state per placement
 (`forge login: public, login directory hidden` or `private, unchanged`).
-Other placements: unchanged.
+Other placements: unchanged. A GitLab repository's placement is
+unchanged as well, public or not: its start does not ask, gh's login
+directory stays readable in its sandbox, and `git push` stays allowed
+and uses the machine's login as before.
 
 | Layout | What an agent can read or act as | What you must not do |
 |---|---|---|
