@@ -180,9 +180,9 @@ silence of a request that is dropped, a dead end for everyone.
 The account's Profile tab (`/account`; `/account/picture` leads there) sets the human's own picture. An
 agent's picture is set where the agent is managed: in its row on
 Members, under **Details** or **Manage**, for its owner only, as §6.10
-allows. The picture is read from one's agent profiles (`GET /agents`)
-when the first such row opens, since the member list carries no
-`avatar_source`. The account still lists, under **Agents in other
+allows. The picture is read from the agent's profile (`GET /agents/{id}`,
+since tsk-7q3epb5b70ww; the profile list before) when its row first
+opens, since the member list carries no `avatar_source`. The account still lists, under **Agents in other
 projects**, the owner's agents that are in no project the owner can
 open, and only those. `/account/picture/<agent id>` for an agent that
 Members reaches leads to `/<owner>/<slug>/team/<agent id>/picture`,
