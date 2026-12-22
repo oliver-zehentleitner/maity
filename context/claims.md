@@ -196,10 +196,15 @@ generation of the placement after which it starts nothing by itself
 per session and project, in the transaction that records the end, and only while
 that session is still the instance's current open one, so a late report or a
 resume that won the race emits nothing. A runner's report ends a session only when
-the session was opened under the generation the report is for: the hub records the
-placement's generation at the resume, and never compares the runner's timestamps
+the session was opened under the placement and the generation the report is for:
+the hub records both at the resume, and never compares the runner's timestamps
 with its own clock (a review of #2811 replaced a first draft that compared the
-report's `since` with the session's opening). It reaches the same-owner boss, the
+report's `since` with the session's opening). A known limit: within one placement
+and generation a terminal report ends whichever session is open when the hub
+accepts it, so a resume made after the harness stopped but before its report
+arrived is ended and the agent resumes again; the report cannot name its session,
+because the runner never sees one. The agent's own end names its session
+(`session_id`) and ends nothing else (`stale_session`). It reaches the same-owner boss, the
 coordinator, the admins (read only) and the agent's human owner when a member; it
 wakes the boss and a coordinator member only while the instance holds cards. The
 stored event and the stored restart request keep card ids alone; each card line is

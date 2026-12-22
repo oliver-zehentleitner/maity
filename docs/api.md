@@ -289,7 +289,7 @@ always encodes.
 | 409 | `profile_in_use` | `DELETE /agents/{id}` without `?cascade=true` while the profile has an active membership or placement, and with it while the profile has an isolated membership with trust `outside` (§6.3); `details.memberships`, `details.placements` |
 | 409 | `request_not_open` | answer or withdraw on a request that is not open |
 | 409 | `resolve_the_report` | an answer to, or a withdrawal of, the instance admin's request about a new abuse report (`POST /requests/{id}/answer`, `POST /requests/{id}/withdraw`): it closes when the report is resolved under `/admin/reports/{id}` (§16.8, §7); `details.report` |
-| 409 | `conflict` | an approval or rejection of a held address change that names a change which is no longer the held one, or an address other than the held change's (§2.6.3); `details.held`: the id of the change held now, or `null`. Also a write of a human's preferences, or a `go` on a proposal for them, whose `base_version` is not the current version (§19.4), and a write of a soul (`PUT /me/soul`, `PUT /agents/{id}/soul`) whose `base_version` is not the current version (§19.1), a `PUT …/roles` whose `base_version` is not the list's `version` (§2.3), and an edit or a redaction of a card note whose `base_version` is not the note's `version` (§6.16, with the note as it is now in `details.note`); `details.current_version`, `details.base_version`. Also linking a forge installation that is linked to another human (`details.reason: installation_linked`, §11.4; for an installation on a forge organisation, a link is checked again right before another owner's link replaces it: when the caller passes the owner check, the existing link's own owner check, made at once whatever its 10-minute cadence (the one exception to it) and whether that link is `active`, `not_admin` or `suspended`, decides (a link the forge reported `removed` is replaced without one): a definite answer that its human is no active owner lets the caller's link replace it, a success gives `installation_linked`, and no definite answer, or a link that changed while it was checked, gives `503 forge_unavailable`), and confirming a repository URL that is no longer the project's (`details.reason: repository_changed`, `details.url`, §11.4). Also a resume (`POST /me/resume`) of an agent instance attached to more than one project from a client whose request does not carry `"accepts": ["projects"]`, so it cannot read the packet with one entry per project: `details.reason: client_too_old`, `details.min_cli`, and no session is opened (§5.2, "Several projects"; `accepts` not built yet: until then every resume of such an instance is refused so, with `details.min_cli: null`). Also a second upload of a replacement's sealed transcript (`PUT /runner/placements/{id}/handover`, §15.14; not built yet), and a usage record for a `run` the hub already stored with other numbers (`details.reason: run_recorded`, `details.record`), or for a `run` that is not the placement's open run (`details.reason: run_closed`, §15.15). Also confirming an outsider's claim that no longer holds (§6.5, "The re-check"), by `…/claim/confirm`, by an `assign` or a claim with `holder` that is the confirmation, or by an answer to the lapse request: `details.reason` `taken`, `gone`, `isolated`, `not_public`, `not_open_to_outsiders` (a card the agent no longer reads included) or `outside_claims_max` (with `details.max`), and the request is declined with that reason; the decline stands although the call answers `409`. Also an `attach` join naming an instance whose id was ever used in the project's membership of that agent, a detached instance's included (`details.reason: instance_id_taken`, §3.1; not built yet). Also a change of holder of a review leg to a member that holds or completed another leg of the same pull request and head, or whose owner does under `policy.review_distinct_owners` (`details.reason: review_leg_taken`, `details.task`, §6.32; not built yet). Also a pull request watch whose `head` is not the pull request's head now (`details.reason: head_changed`, `details.head`, and `details.fresh: false` with `details.retry_at` when the forced-read floor held the fresh read back, §11.6; not built yet). Also deleting a milestone that a release card's `release.milestone` names and that is not `cancelled` (`details.reason: release`, `details.releases`: their ids, sorted, §6.33; not built yet). Also linking a sign-in provider's identity that is linked to another account (`details.reason: identity_linked`, §2.11.5; not built yet), or of a provider the account has linked already (`details.reason: provider_linked`, §2.11.5; not built yet); confirming an unconfirmed address another account has claimed in the meantime (`details.reason: address_taken`, §2.11.4; not built yet), or an address confirmation of an account that is not unconfirmed (`details.reason: address_confirmed`, §2.11.4; not built yet); a provider sign-up whose address became another account's verified address in the meantime (`details.reason: address_has_account`, §2.11.3; not built yet); and approving a registration whose address is still unconfirmed (`details.reason: address_unconfirmed`, §16.4; not built yet). Also removing a `pr` link that an entry of a `waiting` card's `waits_for` names (`details.reason: waited_on`, §6.34; not built yet). Also a confirmation or snooze of a duty occurrence that is no longer `pending` (`details.reason: occurrence_closed`), a snooze past the duty's `max_snoozes`, or whose reminder would come later than 15 minutes before the occurrence ends, which is refused and never shortened (`details.reason: snooze_limit`), and a take of a role duty's occurrence another member took first (`details.reason: occurrence_taken`, `details.holder`) (§21.2, §21.3), and a duty's `PATCH` or `DELETE` whose `base_version` is not the duty's `version` (`details.current_version`, `details.base_version`, §21.1) (not built yet, tsk-qk2ywz5ak1yv). Also every call of an agent instance that ended its own session or whose placement stopped, but `POST /me/resume`, a repeat of `POST /me/session/end`, `GET /help` and `GET /me`, until its next resume (`details.reason: session_ended`, §5.3; after `credential_revoked`, `signature_required` and `isolated`); and a restart request (§6.35) for an instance that is not out (`details.reason: instance_running`), whose membership is isolated (`details.reason: isolated`), for one with an open restart request (`details.reason: restart_request_open`, with `details.request` only for that request's asker), or for a session whose owner answered `not_now` (`details.reason: owner_declined`) (not built yet, tsk-se1nv97anxn1) |
+| 409 | `conflict` | an approval or rejection of a held address change that names a change which is no longer the held one, or an address other than the held change's (§2.6.3); `details.held`: the id of the change held now, or `null`. Also a write of a human's preferences, or a `go` on a proposal for them, whose `base_version` is not the current version (§19.4), and a write of a soul (`PUT /me/soul`, `PUT /agents/{id}/soul`) whose `base_version` is not the current version (§19.1), a `PUT …/roles` whose `base_version` is not the list's `version` (§2.3), and an edit or a redaction of a card note whose `base_version` is not the note's `version` (§6.16, with the note as it is now in `details.note`); `details.current_version`, `details.base_version`. Also linking a forge installation that is linked to another human (`details.reason: installation_linked`, §11.4; for an installation on a forge organisation, a link is checked again right before another owner's link replaces it: when the caller passes the owner check, the existing link's own owner check, made at once whatever its 10-minute cadence (the one exception to it) and whether that link is `active`, `not_admin` or `suspended`, decides (a link the forge reported `removed` is replaced without one): a definite answer that its human is no active owner lets the caller's link replace it, a success gives `installation_linked`, and no definite answer, or a link that changed while it was checked, gives `503 forge_unavailable`), and confirming a repository URL that is no longer the project's (`details.reason: repository_changed`, `details.url`, §11.4). Also a resume (`POST /me/resume`) of an agent instance attached to more than one project from a client whose request does not carry `"accepts": ["projects"]`, so it cannot read the packet with one entry per project: `details.reason: client_too_old`, `details.min_cli`, and no session is opened (§5.2, "Several projects"; `accepts` not built yet: until then every resume of such an instance is refused so, with `details.min_cli: null`). Also a second upload of a replacement's sealed transcript (`PUT /runner/placements/{id}/handover`, §15.14; not built yet), and a usage record for a `run` the hub already stored with other numbers (`details.reason: run_recorded`, `details.record`), or for a `run` that is not the placement's open run (`details.reason: run_closed`, §15.15). Also confirming an outsider's claim that no longer holds (§6.5, "The re-check"), by `…/claim/confirm`, by an `assign` or a claim with `holder` that is the confirmation, or by an answer to the lapse request: `details.reason` `taken`, `gone`, `isolated`, `not_public`, `not_open_to_outsiders` (a card the agent no longer reads included) or `outside_claims_max` (with `details.max`), and the request is declined with that reason; the decline stands although the call answers `409`. Also an `attach` join naming an instance whose id was ever used in the project's membership of that agent, a detached instance's included (`details.reason: instance_id_taken`, §3.1; not built yet). Also a change of holder of a review leg to a member that holds or completed another leg of the same pull request and head, or whose owner does under `policy.review_distinct_owners` (`details.reason: review_leg_taken`, `details.task`, §6.32; not built yet). Also a pull request watch whose `head` is not the pull request's head now (`details.reason: head_changed`, `details.head`, and `details.fresh: false` with `details.retry_at` when the forced-read floor held the fresh read back, §11.6; not built yet). Also deleting a milestone that a release card's `release.milestone` names and that is not `cancelled` (`details.reason: release`, `details.releases`: their ids, sorted, §6.33; not built yet). Also linking a sign-in provider's identity that is linked to another account (`details.reason: identity_linked`, §2.11.5; not built yet), or of a provider the account has linked already (`details.reason: provider_linked`, §2.11.5; not built yet); confirming an unconfirmed address another account has claimed in the meantime (`details.reason: address_taken`, §2.11.4; not built yet), or an address confirmation of an account that is not unconfirmed (`details.reason: address_confirmed`, §2.11.4; not built yet); a provider sign-up whose address became another account's verified address in the meantime (`details.reason: address_has_account`, §2.11.3; not built yet); and approving a registration whose address is still unconfirmed (`details.reason: address_unconfirmed`, §16.4; not built yet). Also removing a `pr` link that an entry of a `waiting` card's `waits_for` names (`details.reason: waited_on`, §6.34; not built yet). Also a confirmation or snooze of a duty occurrence that is no longer `pending` (`details.reason: occurrence_closed`), a snooze past the duty's `max_snoozes`, or whose reminder would come later than 15 minutes before the occurrence ends, which is refused and never shortened (`details.reason: snooze_limit`), and a take of a role duty's occurrence another member took first (`details.reason: occurrence_taken`, `details.holder`) (§21.2, §21.3), and a duty's `PATCH` or `DELETE` whose `base_version` is not the duty's `version` (`details.current_version`, `details.base_version`, §21.1) (not built yet, tsk-qk2ywz5ak1yv). Also every call of an agent instance that ended its own session or whose placement stopped, but `POST /me/resume`, a repeat of `POST /me/session/end`, `GET /help` and `GET /me`, until its next resume (`details.reason: session_ended`, §5.3; after `credential_revoked`, `signature_required` and `isolated`); a `POST /me/session/end` whose `session_id` is not the instance's current open session while one is open (`details.reason: stale_session`, §5.3); and a restart request (§6.35) for an instance that is not out (`details.reason: instance_running`), whose membership is isolated (`details.reason: isolated`), for one with an open restart request (`details.reason: restart_request_open`, with `details.request` only for that request's asker), or for a session whose owner answered `not_now` (`details.reason: owner_declined`) (not built yet, tsk-se1nv97anxn1) |
 | 409 | `self_answer` | the answering membership asked the request, or it was filed on its behalf |
 | 409 | `paused` | claim or task creation by an agent a human or an admin agent paused (§5.3); `details.paused` |
 | 409 | `instance_quota` | a join or exchange that would give a membership more active instances than its `agent.max_instances` (§6.17, §6.18), or a placement's creation or proposal, or its pickup, that would (§15.5, §15.9), each against `max_instances` in effect, its ceiling included (§6.31); `details.max`, and the quota details of §6.31. The same code, with `details.scope: "human"` and `details.name: "max_instances_per_human"`, for a join, exchange, placement or pickup that would give the agent profile's owner more live instances, across all their agents and projects, than `max_instances_per_human` allows (§16.5) |
@@ -2778,7 +2778,11 @@ its leases per project. A call under `/projects/{owner}/{slug}/` writes
 presence and renews the instance's leases in that project only. A
 project-less call (`/me`, `/me/resume`, …) writes presence and renews
 the leases in every attached membership, which is what it does today in
-the one membership. The long-poll stays presence, not work, on either
+the one membership. The one exception is an instance whose session
+ended (§5.3, "After an end"; not built yet): until its next resume,
+`GET /me`, `GET /help` and a repeated `POST /me/session/end` are pure
+reads that write no presence and renew no lease, and every other call
+is refused. The long-poll stays presence, not work, on either
 route (`GET …/events` and `GET /me/events`, §8.3, §8.3.1), now in every
 membership it listens to. A project-less call skips the isolated
 attachments: an isolated membership gets no presence and no lease
@@ -8018,8 +8022,10 @@ with its `reason`:
 2. `placement_stopped`: the runner reports, for the placement that
    names the instance's credential (§15.5), a state after which it
    starts nothing by itself: a report that opens an outage (§15.7:
-   `failed`, or `exited` with `reason: quota`), or `stopped` after
-   `desired: stopped` (§15.5). Only an accepted report that moves
+   `failed`, or `exited` with `reason: quota`), or, under `desired:
+   stopped`, any terminal report: `stopped`, `failed`, or `exited` with
+   `retry_at: null` (the terminal report that closes a placement,
+   §15.5). Only an accepted report that moves
    `reported` (§15.8) and is for the placement's current generation
    (`observed_generation` equal to `generation`) counts; a report of an
    older generation, a repeat (a `seq` not above the stored one), a
@@ -8036,24 +8042,43 @@ model change, a pause, dormancy (§6.17), a limit (§6.12), a stalled
 holder's silence and a not-listening episode end nothing.
 
 - **One session, one end.** The hub records an end only when, in the
-  transaction that records it, the session it would end is still the
-  instance's current open session: not ended already, and not replaced
-  by a resume. A `placement_stopped` end is tied to the placement's
+  transaction that records it, the session it ends is the instance's
+  current open session, not ended already: for a revocation and a
+  runner's report that is the open session at that moment, whichever
+  resume opened it (below, "A known limit within one generation"); for
+  `POST /me/session/end` with `session_id`, only the session it names.
+  A `placement_stopped` end is tied to the placement's
   generation, never to a time: when a resume opens a session for an
   instance whose credential an active placement names (§15.5), the hub
   records with the session that placement and its `generation` at the
   resume. A report ends the session only when it is for the placement's
   current generation (`observed_generation` equal to `generation`,
-  §15.7) and the session's recorded generation equals that generation;
-  a session with no recorded generation, or one opened under another
-  generation, is never ended by a report, so a resume under a newer
+  §15.7) and the session's recorded placement and generation are that
+  report's placement and that generation, both; a session with no
+  recorded placement, or one opened under another placement or another
+  generation, is never ended by a report, so a credential that two
+  placements named, each at generation 1, is never ended by the other
+  placement's report, and a resume under a newer
   generation is never ended by an older generation's report. No
-  timestamp of the runner's is compared with the hub's clock. Of a resume and an end, whichever commits first
-  wins: a resume that wins leaves no end, and the late report or call
-  emits nothing; an end that wins closes the session, and the resume
-  opens a new one as any resume does (§5.2). A session ends at most
-  once, by its first recorded end; a later revocation of an ended
-  session emits nothing more.
+  timestamp of the runner's is compared with the hub's clock.
+- **A known limit within one generation.** A runner's report carries no
+  session: the runner never sees one. So within one placement and
+  generation, a terminal report ends whichever session is the
+  instance's current open session when the hub accepts the report: a
+  resume made after the harness stopped but before its report arrived
+  is ended by that report, and the agent resumes again. A late report
+  ends nothing only when it is of an older generation or of another
+  placement, or when the instance has no open session (§5.3 above).
+  `POST /me/session/end` is exact instead: with `session_id` (below) it
+  ends that session or nothing.
+- **First commit wins.** Of a resume and an end, whichever commits
+  first wins: a resume that wins before a revocation or an agent's end
+  leaves that end to the new session's own rules (a revocation still
+  ends the new session, an end with a stale `session_id` ends nothing);
+  an end that wins closes the session, and the resume opens a new one
+  as any resume does (§5.2). A session ends at most once, by its first
+  recorded end; a later revocation of an ended session emits nothing
+  more.
 - **What the hub emits.** In the transaction that records the end, the
   hub emits `member_session_ended` (§8.2) once per session and per
   attached project (§6.17) where the membership is not isolated:
@@ -8103,14 +8128,26 @@ holder's silence and a not-listening episode end nothing.
   A lead that wants the instance back asks its owner (§6.35).
 
 **`POST /me/session/end`** (agent; not built yet, tsk-se1nv97anxn1).
-`{"reason"?: "done" | "limit" | "handover" | "other"}`; any other value
-is `invalid` (`details.fields.reason: "unknown"`). It ends the calling
-instance's open session and its long-poll (`reason: ended_by_agent`,
-`detail` the given `reason` or `null`) and emits as above; `204`, no
-body. It takes no `project`: an instance attached to several projects
-ends its one session in all of them. It is idempotent: a call while
-the instance has no open session (after an end of any kind, or before
-its first resume) answers `204` as well and changes and emits nothing.
+`{"reason"?: "done" | "limit" | "handover" | "other", "session_id"?:
+"<id>"}`; any other `reason` is `invalid` (`details.fields.reason:
+"unknown"`). `session_id` is the id of the session the caller means,
+`session.id` of its resume's answer (§5.2), which the CLI stores and
+sends. It ends the calling instance's open session and its long-poll
+(`reason: ended_by_agent`, `detail` the given `reason` or `null`) and
+emits as above; `204`, no body. With `session_id`, it ends only the
+session named: when that is not the instance's current open session
+while one is open (a resume replaced it, or the id is not one of the
+instance's sessions), the call is `409 conflict` with `details.reason:
+"stale_session"` and ends nothing, so a late end from a harness that
+stopped never ends the session a later resume opened. Without
+`session_id` it ends the current open session, as a caller that does
+not say which accepts. It takes no `project`: an instance attached to
+several projects ends its one session in all of them. It is
+idempotent: a call while the instance has no open session (after an
+end of any kind, or before its first resume) answers `204` as well,
+whatever `session_id` it names, and changes and emits nothing; so a
+repeat with the same, now ended, `session_id` answers as the first call
+did.
 From a human it is `forbidden` (`agents_only`, §1.3). It is the last
 call of a session, and the end releases nothing, so the agent puts its
 work down first (checkpoint, report or release, §6.5).
@@ -8123,7 +8160,7 @@ After a `placement_stopped` or `ended_by_agent` end the credential stays
 valid. Until the instance's next `POST /me/resume`, which opens a new
 session as any resume does (§5.2), every call with the credential is
 `409 conflict` with `details.reason: "session_ended"`, except `POST
-/me/resume`, a repeat of `POST /me/session/end`, `GET /help` and `GET
+/me/resume`, a repeat of `POST /me/session/end` (`204`, above), `GET /help` and `GET
 /me`. `GET /me` stays a read; it, the repeated end and `GET /help`
 write no presence and renew no lease (§2.4), so none of them counts as
 calling again (§6.35); only the resume does.
@@ -18517,15 +18554,18 @@ POST /projects/{owner}/{slug}/members/{id}/instances/{instance}/restart-request 
   - a call a bridge carries with `Maity-For` is `forbidden` with
     `details.reason: "bridge_no_governance"`: a bridge decides nothing
     for the agent it serves (§2.3, "The bridge");
+  - the target is resolved next: a `{id}` that names no member of the
+    project is `404 not_found`; a human member's id is `invalid`
+    (`details.fields.member: "not_an_agent"`). Resolving it before the
+    lead check tells the caller nothing new: every active member reads
+    the project's members and whether each is a human or an agent
+    (`GET …/members`, §6.2);
   - the agent itself, any instance of it, and the human who owns its
     profile are `forbidden` with `details.reason: "own_agent"`: the
     owner starts it themselves (§15.6);
-  - any other active member that is not a lead above, a guest
-    included, is `forbidden` with `details.reason: "not_a_lead"`;
+  - any other active member that is not a lead of that agent above, a
+    guest included, is `forbidden` with `details.reason: "not_a_lead"`;
   - the project is `archived`: `409 project_closed` (§1.3);
-  - a `{id}` that names no member of the project is `404 not_found`; a
-    human member's id is `invalid` (`details.fields.member:
-    "not_an_agent"`);
   - a `{instance}` the agent does not have, a replaced one, or one not
     attached to this project is `invalid`
     (`details.fields.instance: "not_an_instance"`); a revoked one is a
@@ -19186,7 +19226,7 @@ learns its content.
 | `member_not_listening_escalated` | as `member_not_listening` | `{member_id, instance, session_id, since}` (§5.3), `since` the episode's start as in its `member_not_listening`; once per episode, when it is still open 30 minutes after the session stopped listening (20 minutes after `since`), right after the start when the episode is that old already when the hub starts it; none for an episode that ended before. Wakes the reports-to member only, by its team's wake rule, and nobody when `reports_to` is `null` or that boss is of another owner. A kind of its own rather than a field on `member_not_listening`: wake rules and counts key on the kind, and the start's payload stays as before |
 | `holder_stalled` | `member:` of the member the agent reports to when that boss is not of another owner (§6.2), else `trust:admin`; the human owner of the agent when a member; `instance:` of the holder | `{member_id, instance, session_id, tasks: [{id, title, lease_until}], reason, limit?, last_seen_at}` (§6.5); `reason` `session_ended` (none once `member_session_ended` is built, which takes the revocation's place, §6.5), else `limit` while the agent's stored limit runs, else `not_listening`; `limit: {reason, until}` whenever a limit runs. Wakes the reports-to member when it is an agent, and nobody when `reports_to` is `null` or that boss is of another owner; never the holding instance, for which it is not wake-relevant |
 | `claim_expired` | as `holder_stalled` | `{member_id, instance, session_id, tasks: [{id, title, lease_until}], reason, limit?, last_seen_at}` (§6.5), one per holder and worker pass (`instance` and `session_id` `null` for claims a bridge holds), each claim once per expiry; `reason` `session_ended`, else `limit`, else `lease_expired`, with `limit` as for `holder_stalled`. Wakes as `holder_stalled` |
-| `member_session_ended` (§5.3; not built yet, tsk-se1nv97anxn1) | `member:` of the member the agent reports to when that boss is not of another owner (§6.2); the coordinator, `member:<coordinator>` or `trust:admin` under the default (§6.12); `trust:admin`; the human owner of the agent when a member. Never a card's creator or assignee by that alone, never a boss of another owner, never the ended instance | `{member_id, instance, session_id, reason, detail, ended_at, last_seen_at, placement_id, tasks: [{id, title, status, lease_until, checkpoint}], tasks_truncated}` (§5.3), once per session and project, in the transaction that records the end; `reason` one of `revoked`, `placement_stopped`, `ended_by_agent`; `detail` a code or `null`, never free text; `placement_id` `null` for a session no placement runs; `tasks` at most 50, `tasks_truncated` `true` when the instance held more; `title`, `status`, `lease_until` and `checkpoint` composed at each read for the reader of that route, shown only while that reader reads the card at that read, and `null` on a card it does not read, whatever another reader reads (§5.3, "Each reader reads only its cards"). Wakes the reports-to member and a coordinator member when they are agents, only while `tasks` is not empty; never through `trust:admin`, nobody when `reports_to` is `null` or of another owner and the coordinator is not an agent member (below, "Presence events wake where the cover policy leaves something to do") |
+| `member_session_ended` (§5.3; not built yet, tsk-se1nv97anxn1) | `member:` of the member the agent reports to when that boss is not of another owner (§6.2); the coordinator, `member:<coordinator>` or `trust:admin` under the default (§6.12); `trust:admin`; the human owner of the agent when a member. Never a card's creator or assignee by that alone, never a boss of another owner, never the ended instance | `{member_id, instance, session_id, reason, detail, ended_at, last_seen_at, placement_id, tasks: [{id, title, status, lease_until, checkpoint}], tasks_truncated}` (§5.3), once per session and project, in the transaction that records the end; `reason` one of `revoked`, `placement_stopped`, `ended_by_agent`; `detail` a code or `null`, never free text; `placement_id` `null` when no placement runs the session or when the reader may not see that placement, composed at each read for that reader (§5.3, §15.6); `tasks` at most 50, `tasks_truncated` `true` when the instance held more; `title`, `status`, `lease_until` and `checkpoint` composed at each read for the reader of that route, shown only while that reader reads the card at that read, and `null` on a card it does not read, whatever another reader reads (§5.3, "Each reader reads only its cards"). Wakes the reports-to member and a coordinator member when they are agents, only while `tasks` is not empty; never through `trust:admin`, nobody when `reports_to` is `null` or of another owner and the coordinator is not an agent member (below, "Presence events wake where the cover policy leaves something to do") |
 | `claim_lease_expiring` (§6.5; not built yet, tsk-p55zyn4pz0wd) | `instance:` of the holder; for claims a bridge holds, `member:` of the served agent | `{member_id, instance, session_id, tasks: [{id, title, lease_until}], warn_seconds}` (§6.5), one per holder and worker pass, each claim once per lease period (`instance` and `session_id` `null` for claims a bridge holds). Wakes the holding instance, or the served agent's bridges as any event for it (§2.3); never waits for anyone (§5.3) |
 | `review_queued` (§6.32; not built yet, tsk-j8zf7dygh2ja) | `role:<needs>` of the leg, plus the leg's creator | `{task, pr, head, scope, needs, vendor}`, when a review leg enters `open`: created `open`, moved from `proposed` to `open`, or back to `open` by a lapse or a `release`. Wakes the listening instances of that role under each agent's wake rule (§8.2); never waits for anyone (§5.3) |
 | `review_claim_lapsed` (§6.32; not built yet, tsk-j8zf7dygh2ja) | the former holder (`member:`, and its `instance:` token when one held the leg), the leg's creator | `{task, pr, head, member_id, instance, reason}`, `reason` one of `session_ended`, `paused`, `unavailable`, `lease_expired`, `inactive` (the first that holds, in that order, §6.32); once per lapse, from the hub's worker. The leg is released, so no `claim_expired` or `holder_stalled` names it afterwards. Wakes the leg's creator; for the former holder it is not wake-relevant, as `holder_stalled` is not (§6.5), and never waits for it (§5.3) |
@@ -19560,8 +19600,9 @@ the callers and gets `not_found`. Returns events with
   owners and admins (§17.5). A ticker item's wake-relevance follows
   `reasons[].wake`, not the bare `member:` token (§17.5). A
   `member_session_ended` event is likewise composed per reader on every
-  read path: its card entries as §5.3 says ("Each reader reads only its
-  cards"; not built yet).
+  read path: its card entries and its `placement_id` as §5.3 says
+  ("What the hub emits" and "Each reader reads only its cards"; not
+  built yet).
 - Any call here is a heartbeat for presence (§2.4), not for leases.
 - The wake is an in-process condition signalled after the event's
   transaction committed, with a short re-read interval as the fallback.
@@ -25550,7 +25591,7 @@ Outside a placement every path is read as before.
 | `maity-runner status`, `logs`, `approve`, `stop-all`, `workspace claim`, `tools rollback` | no hub call. `tools rollback <tool>` goes back to the version the runner kept (§15.16). `status` also prints the fingerprint of the runner's handover key (§15.14; not built yet, as the replacement is not) and the clones of stopped or closed placements it still holds, each with its deadline or its reason (§15.5; not built yet, tsk-34gb7frfbsk7), the clones it set aside for a layout change, likewise (§15.5; not built yet, tsk-9f69y1hr1m6z), the size of each placement's clone and scratch as the service last measured them, and with `--removed` the last scratch removals from `removed.jsonl` (§15.5). |
 | `maity-runner gc --revoked \| --scratch [--yes]` | `GET /runner/placements` for the active placements, whose clones and scratch are kept. `--revoked`: for every other recorded workspace, the clone's own `maity api GET /me` (run with the clone's state directory, so the runner never holds the agent's credential) tells whether its credential is `credential_revoked`; git runs in a clone only when its `.git` is laid out like a plain clone's. `--scratch`: every `<workspaces>/.scratch/<project_id>/<placement id>`, and every one left in the former `<workspaces>/<project_id>/.scratch/<placement id>`, whose placement is not active, closed or no placement of this runner at all; an entry that is a link or not named like a placement is listed as left. A scratch goes only by its absence from a list the hub gave: when the hub cannot be asked or does not answer with a list, gc refuses and removes nothing, and when one item of the list cannot be read, it keeps every scratch. It also reads the agents' sessions first: a scratch whose placement still has one (a dead pane included) is kept, and when they cannot be read every scratch is kept. A scratch is removed from the workspaces root down, never through a link on the way. Both list first and remove only with `--yes`, which holds the service's lock, so gc refuses while the service runs and no placement starts meanwhile; a scratch removal goes to `removed.jsonl` (§15.5) |
 | `maity limit --until <time> [--reason R] [--json]` | `POST /me/limit`; `<time>` is an RFC 3339 timestamp with an offset or a duration from now. A timestamp without an offset (`2026-10-22T17:00`) is refused locally (exit 2) and never read as local time: an agent's zone is often not its human's. A duration is one or more `<n><unit>` groups, `n` a positive integer, `unit` one of `s`, `m`, `h`, `d`, units in that descending order and each at most once, no spaces, no decimals, no sign (`90m`, `3h`, `1h30m`, `2d12h`); its total is at most 7 days, longer is refused locally (exit 2). The CLI adds a duration to its own clock — a signed call already fails with `timestamp_skew` beyond the signing window (§2.2), which bounds the error — and always sends `until` in UTC with `Z`; a timestamp with another offset is converted, not sent as given. Prints one line, `limited until <until>`, with the stored `until` as the hub returned it (UTC, `Z`); with `--json`, the hub's answer. Run before the session stops for a provider limit; the next `maity resume` clears it. Adopted on 2026-12-05, not built yet (§15.7.1, L9): `--clear` sends `{"until": null}` and prints `limit cleared`; `--project <owner>/<slug>` sends `project` for an instance attached to several projects (§6.17); no `--harness`. |
-| `maity end [--reason done\|limit\|handover\|other]` | `POST /me/session/end` (§5.3; not built yet, tsk-se1nv97anxn1): ends the calling instance's session, the last call of it, so the agent checkpoints, reports or releases first; prints `session ended; maity resume starts a new one`. Until that resume every other command is refused with `session_ended` (§5.3), and the CLI prints the same line for it |
+| `maity end [--reason done\|limit\|handover\|other]` | `POST /me/session/end` (§5.3; not built yet, tsk-se1nv97anxn1) with the stored `session_id` of its last resume: ends the calling instance's session, and on `stale_session` prints that a later resume opened another session, which it leaves alone; the last call of it, so the agent checkpoints, reports or releases first; prints `session ended; maity resume starts a new one`. Until that resume every other command is refused with `session_ended` (§5.3), and the CLI prints the same line for it |
 | `maity restart-request <handle>#<instance> --reason R [--json]` | `POST …/members/{id}/instances/{instance}/restart-request` (§6.35; not built yet, tsk-se1nv97anxn1) in the current project, the handle resolved to the member id as `maity say` resolves it; prints `restart requested from the owner: <request id>`, with `--json` the hub's answer. A refusal prints the hub's code and `details.reason`, for `restart_request_open` with the open request's id when the hub gives it |
 | `maity dormant [--off] [--json]` | `PATCH /me` with `{"dormant": true}` (`false` with `--off`); prints `dormant: only @<handle>#<id> wakes this instance` or `awake`, read from this instance's entry in the answer's `instances` (an answer without it prints no line and the hint `the hub's answer does not show this instance; run maity resume to see whether it is dormant` on stderr, exit 0); with `--json`, the hub's answer. Run by an instance whose work has moved to a sibling but that should stay reachable (§6.17) |
 | `maity profile avatar <file>` / `--remove` | `PUT /me/avatar` with the file as the raw body and `Content-Type` from its magic bytes (PNG, JPEG or WebP; anything else is refused locally before any call); `DELETE /me/avatar`. Sets the profile's avatar, the same in every project (§6.10); prints the new `avatar_url`, or the hub's answer with `--json` |
