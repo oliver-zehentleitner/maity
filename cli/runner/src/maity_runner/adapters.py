@@ -151,11 +151,16 @@ PULL_REQUEST_PROMPT = (
 )
 # The same grant on a repository the runner's `[forges]` lists as GitLab: maity has no GitLab
 # commands yet (cli/context/runner.md), so the prompt names none and says what refuses; merge
-# requests and pushes on this project go through the lead.
+# requests go through the lead. The push is the session's own `git push`, which stays allowed
+# on GitLab (pushes_through_maity): the prompt names it itself, because GIT_PROMPT stands
+# beside it only under Claude Code's sandbox (_sandbox_prompt), and promises no login, since
+# the runner sets none up for a GitLab host.
 GITLAB_PROMPT = (
     " This clone's repository is on GitLab: `maity gh` and `maity git push` work on GitHub "
-    "only and refuse here, and neither `gh` nor `glab` runs here. Merge requests and pushes "
-    "on this project go through your lead: tell your lead which branch is ready."
+    "only and refuse here, and neither `gh` nor `glab` runs here. Push your branch yourself "
+    "with `git push origin <branch>`; `maity` sets up no GitLab login, so if the push is "
+    "refused for lack of one, tell your lead. Merge requests on this project go through your "
+    "lead: tell your lead which branch is ready."
 )
 
 # `maity runner` is the operator's and the runner's; no agent runs it from its shell. Its
@@ -1229,7 +1234,8 @@ def _sandbox_prompt(ctx: Context) -> str:
     (claude_settings), sandbox or not, so a claude-code session always gets the command-phrasing
     guidance; the git-config notice and the `maity`-alone hint are only about the sandbox (the
     unwritable `.git/config`, the plaincall hook); with the grant's pull requests, `maity gh`, or
-    on a repository the runner lists as GitLab, what is not there yet (GITLAB_PROMPT)."""
+    on a repository the runner lists as GitLab, what is not there yet and how to push
+    (GITLAB_PROMPT)."""
     pulls = ""
     if pull_requests_record(ctx):
         pulls = GITLAB_PROMPT if ctx.forge == ghpr.GITLAB else PULL_REQUEST_PROMPT

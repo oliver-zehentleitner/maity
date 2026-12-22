@@ -4129,6 +4129,14 @@ window.Maity = window.Maity || {};
       return Object.assign({}, fixtures()["agents.json"], { items: fixtures()["agents.json"].items.filter((a) => !a.deleted_at && a.owner_id === me().member.id
         && (!inProject || !a.allowed_projects || a.allowed_projects.includes(inProject))) });
     }],
+    // §6.3: one profile, for its owner (a human: an agent's credential is refused, hub deps.py
+    // human_caller); a deleted one answers with deleted_at, anyone else's not_found.
+    ["GET", /^\/agents\/([^/]+)$/, (m, body, path) => {
+      if (me().member.kind !== "human") fail(403, "forbidden", "this endpoint is for humans", path);
+      const agent = (fixtures()["agents.json"] || { items: [] }).items.find((a) => a.id === m[1]);
+      if (!agent || agent.owner_id !== me().member.id) fail(404, "not_found", "Not found", path);
+      return Object.assign({ deleted_at: null }, agent);
+    }],
     // §6.3: a human's new profile; its handle unique among the owner's profiles.
     ["POST", /^\/agents$/, (m, body, path) => {
       if (me().member.kind !== "human") fail(403, "forbidden", "humans only", path, { reason: "humans_only" });

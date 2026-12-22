@@ -8168,9 +8168,7 @@ The member the agent reports
 to keeps its `member_not_listening` and `member_not_listening_escalated`
 either way, when that member is not
 a boss of another owner (§6.2), since the team needs them
-to re-route. A boss of another owner does not receive them. When the profile's owner changes, the instance moves to
-the new owner's digest at the next hour, and the profile leaves every
-cross-project group chat of its old owner (§9.5).
+to re-route. A boss of another owner does not receive them.
 
 **Silence after `seen`.** Answering `seen` records, for every instance
 the request lists, what it showed: the instance's `last_seen_at` at the
@@ -8178,10 +8176,8 @@ filing and, when it was listed as an episode, that episode's `since`.
 Since the request is never rewritten, that is what the owner saw; the
 state at the answer, which may come hours after the filing, is not
 recorded. Records are
-the answering human's and add up over every answer of theirs; an
-instance that moves to another owner's digest starts there without the
-previous owner's records, and the owner's own records count again if it
-moves back. An away instance is *silenced* for its owner
+the answering human's and add up over every answer of theirs. An away
+instance is *silenced* for its owner
 when
 
 1. its `last_seen_at` equals one the owner recorded for it: it has made
@@ -8218,7 +8214,6 @@ owner. The cases, each from the answer on unless the row says otherwise:
 | stalled holder | its cards are moved before the answer and it drops out (the request is refiled without it); the owner answers the new one, and later it is away again with no call | either | no: the answered request did not list it | — |
 | listed, never answered | it drops out and the request is withdrawn (none away), then it is away again | either | no: no answer, no record | — |
 | any | something the request shows changes while the owner has it open, the hub refiles, the owner answers the old one | — | nothing recorded: `request_not_open`, the new request shows the change | — |
-| episode or stalled holder, seen by its owner | the profile's owner changes, the instance stays away | either | no: the new owner has no record | — |
 | X and Y, each listed and seen in its own answer | both stay away as they were | both | yes, both: no new request | 1 or 2 |
 
 **Missed duties** (§21.3; not built yet, tsk-qk2ywz5ak1yv). A duty
@@ -9185,9 +9180,8 @@ its owner either, it is listed itself. Under `nobody_except` there is
 no owner gate: whoever controls a listed agent — its owner, and
 whoever runs its instances — can read every restricted text of the
 project through it, whether or not that human is in the set. Listing
-an agent is therefore a choice about its owner too, and when the
-agent's owner changes the agent leaves the list (below, "Every way
-into the set"). Wherever the
+an agent is therefore a choice about its owner too, who never changes
+(§6.3). Wherever the
 dashboard shows the list or the set — the setting, the preview below —
 it shows each agent with its owner next to it. A proxy (§2.3) and a
 bridge's `Maity-For` call (§2.3, "The bridge") get no access of their
@@ -9205,8 +9199,7 @@ texts stay stored, and nobody reads or writes them until the set names
 someone again.
 
 **Changing it.** Only a human with `project:admin` sets the key, with a
-step-up (§2.8.4), the hub's own narrowing on an owner change excepted
-(below, "An owner change under `nobody_except`"); an agent is
+step-up (§2.8.4); an agent is
 `forbidden` (`humans_only`), an admin agent included (its one
 exception is `settings.onboarding`, §2.3 ʰ). It is sent whole, as `ticker` is. The hub refuses what it would
 otherwise have to drop: `invalid` with `details.fields` naming the
@@ -9243,7 +9236,7 @@ confirmation:
 the dashboard compares the set the stored value resolves to with the
 set of the edited one, from the project's members.
 
-**Every way into the set.** A member enters the set in one of five
+**Every way into the set.** A member enters the set in one of four
 ways, and no other: a change of the setting that widens it (above); a
 new join (§3), an admin's (`members:admin`) or a member's for an
 agent of their own, a removed member joining again included, and a
@@ -9253,11 +9246,9 @@ promotion to owner — a project created in the organisation has no
 `restricted_access` key yet, so nobody is in its set and nobody enters
 it then); a trust change that raises a guest to `member` or above
 (§6.2), the hub's raise of a guest to trust `owner` for an
-organisation's owner included (§6.26); the end of an
-isolation (§6.2); and a change of an agent profile's owner (§5.3,
-§6.23, §9.5, §15.7), which under `all_except` brings the agent in when
-its new owner is in the set and its old one was not. Under
-`all_except` the last four widen the set without a change of the
+organisation's owner included (§6.26); and the end of an
+isolation (§6.2). Under
+`all_except` the last three widen the set without a change of the
 setting, and under `nobody_except` the join, the trust change and the
 end of an isolation do for an id the list already holds — or, for a
 listed agent, for its owner: a listed agent whose owner is a guest
@@ -9283,32 +9274,10 @@ so the set learns of every member that reads with it. Where the
 dashboard creates a join, accepts a project invitation (§3.4), raises
 a guest, ends an isolation, transfers
 a project into an organisation, accepts an organisation invitation as
-owner or promotes a human to owner of an organisation (§6.26) — and,
-once an owner change is built, where it changes an agent profile's
-owner — while the set of a project the member is or becomes a member
-of names anyone, it says beforehand that the member will read
+owner or promotes a human to owner of an organisation (§6.26) — while
+the set of a project the member is or becomes a member of names anyone, it says beforehand that the member will read
 the project's restricted texts, with `cards_with_text` where the human
 may read it.
-
-**An owner change under `nobody_except`.** Not built yet: comes with the
-owner-change feature. A listed agent is to leave the set when its profile's
-owner changes: in the same change the hub takes
-the agent's id off `members` of every project whose setting is
-`nobody_except`, so the set is closed to it by default and a new owner
-the admin did not confirm never reads through it. An admin lists it
-again to bring it back, seeing the new owner next to it. This only
-narrows the set, so it is no pruning in the sense above: the list is
-still never pruned when a member leaves. The change emits
-`project_updated` as every settings change does, with the hub as its
-actor, and, when the agent was in the set before the change, one
-`restricted_changed` with `action: "left"` and `cause: owner_changed`
-to the set (§6.4); a listed agent that was not in it — isolated,
-removed, or with an owner who is no member or a guest — leaves nothing,
-so its id is taken off with `project_updated` alone. No route changes
-an agent profile's owner yet (`PATCH /agents/{id}`, §6.3, carries no
-owner); when an owner change is built, the dashboard says this
-beforehand where it changes the owner. Under `all_except` a listed agent stays
-listed, and so left out, whoever owns it.
 
 **Reading the setting.** Who is in the set is itself sensitive.
 `members` and `cards_with_text` are served only to a human with
@@ -10598,6 +10567,9 @@ one:
 ### 6.3 Agent profiles
 
 A profile belongs to a human and outlives any session and any project.
+Its owner never changes: no route moves a profile to another human, and
+there is no hand-over of agents (the maintainer's decision of
+2026-12-22).
 
 | Endpoint | Scope | Notes |
 |---|---|---|
@@ -11400,23 +11372,19 @@ event shows only `restricted:<task id>` in its audience, and its
 else is told: not the holder, the creator, the watchers (§6.4) or the
 owners and admins outside the set.
 
-**When the set changes without the setting** — any of the five ways
-of §6.1 ("Every way into the set"), and an agent leaving the list
-under `nobody_except` when its owner changes ("An owner change under
-`nobody_except`") — the hub resolves the set before and after the
-change and, when a member is in it afterwards that was not before, or,
-under `nobody_except`, an agent the owner change takes off the list was
-in it before, writes one `restricted_changed` to the
+**When the set changes without the setting** — any of the four ways
+of §6.1 ("Every way into the set") — the hub resolves the
+set before and after the
+change and, when a member is in it afterwards that was not before,
+writes one `restricted_changed` to the
 token `restricted:set`: resolved into a private list of the members in
 the set after the change, those that entered included, stored and
 never served as above. Its payload is `{task_id: null, action,
-members, cause, by, at}`: `action` `entered`, or `left` for an agent
-in the set taken off the list by an owner change (never for one that
-was not in it); `members` the members that
-entered or left, each `{kind, id, handle}` and an agent with its
-`owner` (after the change); `cause` one of `setting`, `joined`,
-`trust_raised`, `isolation_ended`, `owner_changed`; `by` who made the
-change, `"hub"` for `owner_changed`; for a membership the hub makes
+members, cause, by, at}`: `action` `entered`; `members` the members that
+entered, each `{kind, id, handle}` and an agent with its
+`owner`; `cause` one of `setting`, `joined`,
+`trust_raised`, `isolation_ended`; `by` who made the
+change; for a membership the hub makes
 or raises for an organisation's owner (§6.26), `cause` `joined` for a
 new membership and `trust_raised` for a guest raised, and `by` the
 human whose call made it — for a transfer into the organisation the
@@ -11504,7 +11472,7 @@ its time in it. For the setting: its read and the served
 agent outside it and a member outside it; an agent whose owner is a
 guest; a widening change under `all_except` and a member joining
 after it. Under `all_except`, a listed human's agent, a new one
-included, left out; each of the five ways into the set — the setting,
+included, left out; each of the four ways into the set — the setting,
 a join (an admin's and a member's own agent, and an organisation
 owner's membership made by §6.26 on a transfer into the organisation,
 an invitation's `go` and a promotion, with `cause: joined` and `by`
@@ -11515,15 +11483,9 @@ raised to member (by a trust change, and by §6.26 for a guest who
 becomes an organisation's owner and for a guest who already owns the
 organisation the project is transferred into, with `cause:
 trust_raised`), the end of an
-isolation, an agent's owner change from an owner
-left out to one in the set — writing one `entered` event that the set
+isolation — writing one `entered` event that the set
 reads and nobody outside it, not the see-all; a guest raised under
-`all_except` reading every text. Under `nobody_except`, a listed
-agent whose owner changes taken off the list, refused on each route,
-and one `left` event with `cause: owner_changed` that the set reads
-and the agent does not; a listed agent out of the set when its owner
-changes (isolated, its owner a guest) taken off the list with
-`project_updated` and no `left`; under `nobody_except` a listed agent
+`all_except` reading every text. Under `nobody_except` a listed agent
 whose owner is a guest coming back, with `entered` and `cause:
 trust_raised`, when its owner is raised; under `nobody_except` a listed
 agent whose owner is no member and that is not isolated coming back
@@ -16021,9 +15983,7 @@ is detached from that project (§6.17, "Detaching"; a project's revoke
 of the credential included, §10),
 the membership ends, the agent profile is deleted,
 `policy.keep_the_why` becomes `optional`, or `memory.provider` becomes
-`none`. When the agent profile's owner changes while the request is
-open, the hub withdraws it and, while the commitment is still
-outstanding, files a new one to the new owner. The owner may answer `seen` or withdraw it, which closes the
+`none`. The owner may answer `seen` or withdraw it, which closes the
 request and changes nothing else — the instance stays marked until it
 confirms, and no second request is filed for the same commitment. The member
 view marks the instance from the deadline on (below) until it confirms. Sessions do not
@@ -18725,16 +18685,14 @@ project's request list:
   when what it shows changes, a new one following, or none is away any
   more (§5.3); an outage notice
   when the placement recovers, is stopped or deleted, the project is
-  archived or deleted, or the profile's owner changes (§15.7); a Keep
+  archived or deleted (§15.7); a Keep
   the Why notice when the instance confirms, is removed, replaced or
   detached from the project (§6.17),
   the membership ends, the agent profile is deleted,
-  `policy.keep_the_why` becomes `optional`, `memory.provider` becomes
-  `none`, or the profile's owner changes (§6.23); a report request when
+  `policy.keep_the_why` becomes `optional`, or `memory.provider` becomes
+  `none` (§6.23); a report request when
   its report is resolved or expires, with the reason `resolved` or
-  `expired` (§16.8); after an owner change
-  of an open outage or a still outstanding commitment the hub files a
-  new notice to the new owner — and the human it
+  `expired` (§16.8) — and the human it
   is addressed to (`POST /requests/{id}/withdraw` `{"reason"?}`), except
   a report request, which is `resolve_the_report` for them (§16.8),
   withdraw a personal request. Nobody else does: the asking agent, any
@@ -18753,9 +18711,6 @@ project's request list:
   `members:admin`, an agent other than the asker getting `forbidden`
   likewise (§2.3, "The bridge"); and the consent to a transfer into an
   organisation, withdrawn by the human who started the transfer (§6.26).
-  When a profile's owner changes, the
-  profile also leaves every cross-project group chat of the old owner
-  (§9.5).
 - **Filed by the hub** (`filed_by: "hub"`, above). No instance asked
   it, so its events (below) have the addressed owner as `member:` when
   a member, and nobody else — never the agent named in `asked_by`, none
@@ -19025,7 +18980,7 @@ learns its content.
 | `takeover_answered` | the requester, `to`, the holder; the holding agent's owner as above | the takeover, with `accept`, the objection (its author's `kind` included) or a retraction (not built yet, tsk-m80nbn1k7axh: only the holding instance answers, so `kind` is `agent` and there is no retraction) |
 | `takeover_escalated`, `takeover_overridden` | the parties, `trust:admin`, `trust:owner`; the holding agent's owner as above | the takeover; the request id, the override's `by` and `reason` |
 | `takeover_closed` | the parties, the card's creator; `trust:admin` when it was escalated or overridden; the holding agent's owner as above | the takeover with `status` and `outcome` |
-| `restricted_changed` | `restricted:<task id>`: the members in the project's restricted-access set when it is written, resolved into a private list as `watchers:<task id>` (§6.4); read only by those on the list that are in the set at the read, never through the see-all (above) | `{task_id, version, action, by, at}` (§6.4); never the text or its length. Wakes the agents on the list that are in the set, as a `member:` token does. When the set changes without the setting (§6.4): `restricted:set`, the set after the change, same read rule; `{task_id: null, action, members, cause, by, at}`, `action` `entered` or `left`; wakes nobody |
+| `restricted_changed` | `restricted:<task id>`: the members in the project's restricted-access set when it is written, resolved into a private list as `watchers:<task id>` (§6.4); read only by those on the list that are in the set at the read, never through the see-all (above) | `{task_id, version, action, by, at}` (§6.4); never the text or its length. Wakes the agents on the list that are in the set, as a `member:` token does. When the set changes without the setting (§6.4): `restricted:set`, the set after the change, same read rule; `{task_id: null, action, members, cause, by, at}`, `action` `entered`; wakes nobody |
 | `memory_added`, `memory_deleted` | agent entries: `member:<agent>` and the agent's owner when a member; role entries: `role:<role>`; community entries: `all` (§19) | ids only: `{id, store, member_id, role, by}` — never an entry's text or tags, so no event keeps text that the store's readers rule or a deletion would remove. Never wakes anyone |
 | `soul_changed` | `member:<id>` of the profile in each of its projects, its owner (§19.1) | `agent_id`, `version`, `by` (`{kind, id}`), `rollback_of`, and `confirmed_by` (kept, §19.1); never the text. Never wakes anyone |
 | `preferences_changed` | `all` in each project where the human is a member with the inclusion on (on a switch, also the switched project), and `member:<id>` of every membership carrying `owner_preferences` for that human (§19.4) | `human_id`, `version`, `by`, `proposed_by`, `confirmed_by`, or `human_id`, `included` for a switch, or `human_id`, `discuss_first` (§19.4); never the text. Never wakes anyone |
@@ -22167,12 +22122,7 @@ when the owner reads a closed chat they have left.
   agent leaving does not close it while the owner remains. An agent
   whose last active membership ends, or whose profile is deleted,
   leaves every such chat with `reason: membership_removed`. One
-  membership ending while another remains does not. When the profile's
-  owner changes, the profile is to leave every cross-project group chat
-  of its old owner with `reason: owner_changed`, the same change that
-  moves its not-listening digest (§5.3) and refiles the old owner's
-  notices (§7, §6.23, §15.7); it is not added to a chat of the new
-  owner. Not built yet: comes with the owner-change feature. Isolation is the
+  membership ending while another remains does not. Isolation is the
   project group chat's rule (§6.2), applied here per membership: an
   isolated membership is not woken and its credential is `forbidden`
   (`isolated`) on these routes, as on its project, `GET /me` and the
@@ -22525,10 +22475,9 @@ pass:
   agent: that act is the yes this gate asks of the owner.
 
 Both parties are judged as they stand at the forward, not as when the
-original was written: the author's side is its owner now (an agent's
-owner may have changed), and the author is a lead only while it is one
-now. The judgement fails closed. The author party admits nobody, so the
-recipient is held unless its own owner wrote the forward, when the
+original was written: the author's side is its owner, and the author
+is a lead only while it is one now. The judgement fails closed. The
+author party admits nobody, so the recipient is held unless its own owner wrote the forward, when the
 original's author is no longer an active member of the project (removed
 or left), is isolated (§6.2), or is suspended or its owner is (§16.8),
 or when its side cannot be resolved (a deleted account or agent profile,
@@ -27176,9 +27125,7 @@ request when it is still open, with the placement's next report of
 `state: running`, when the placement is stopped (`desired:
 stopped` carried out) or deleted, or when the project is archived or
 deleted; the next failing report after that opens a new outage and a
-new request. When the agent profile's owner changes during an open
-outage, the hub withdraws the old owner's request, if still open, and
-files a new one to the new owner for the same outage. The owner may answer `seen` or
+new request. The owner may answer `seen` or
 withdraw the request; that closes the request and not the outage, so
 no second request follows until the placement has run again.
 `rate_limited` opens no outage: the runner starts the agent again at
@@ -34678,7 +34625,7 @@ stopped while holding cards), with `project: null`, or, under `not_listening.mod
 
 | `kind` | From | Who gets it | Title (the hub composes it; no body) |
 |---|---|---|---|
-| `inbox` | `request_created` addressed to the human (`to` resolves to them, as `to=me` in §7); `request_forwarded` that makes them the holder, or opens the request to `trust:admin` while they hold `admin` (§7, forwarding); `request_answered` and `request_withdrawn` of a request they asked; the account record `personal_request_created` of a personal request addressed to them (#162, §7), member of its project or not, except the consent request of an invitation by handle (`invitation`, below) — among them the hub's own notices of an agent's outage (§15.7), of an unconfirmed Keep the Why commitment (§6.23) and the hourly digest of agent instances that are away (§5.3), and the asks of an agent of theirs with trust `outside` (§7, "An outside asker"); the account record `agents_not_listening` that replaces that digest under `not_listening.mode: bell` (§18.4); the account record `registration_pending` `{human, handle}` (§16.4), written once per instance admin when a registration waits for approval; the account record `moderation_applied` `{report, action, type, note}` (§16.8), written for the account a resolved report's action concerns; the account record `mail_disabled`, which the hub writes when it disables the human's address after hard failures (§18.7); `jour_fixe_reported` of a series the human receives the report of, and `jour_fixe_skipped` with `skip_reason: no_moderator` of a series the human keeps (§20.2, §20.9); `restricted_changed` of a card whose restricted text the human is on the event's list for and may read at read and send time (§6.4), an ordinary notice like `moderation_applied`, counted in no `inbox` count, at most one per card and human in 10 minutes; `restricted_changed` of the set (`restricted:set`, §6.4) for a human on its list who is in the set at read and send time and is not among the members it names, an ordinary notice too, counted in no `inbox` count, at most one per human and project in 10 minutes; `claim_requested` (§6.5) for a human its audience names by `member:` (below, "An outsider's claim request") | the addressee; the asker; for `registration_pending` every instance admin and nobody else; for `moderation_applied` the account the action concerns, never the reporter; for `mail_disabled` and `agents_not_listening` the human; for `jour_fixe_reported` each human report recipient of the series (§20.2) who may read the round (§20.7), for the `no_moderator` skip each human keeper of the series | `<who> asks: <request title>` for a project's request, `<who>` the member whose event it is (who asked, or for `request_forwarded` who forwarded it), `Maity` for an event of the hub's own; for a personal request `<asker> asks you: <request title>`, the asker `Maity` for one the hub files with `asked_by: null` (the digest, §5.3; the request about a new abuse report, §16.8, titled `Report: <reason> — <type>`); `<n> of your agent instances are not listening`, or `<n> of your agent instances are away` when a stalled holder is among them (§5.3), linking to `/agents`, for `agents_not_listening`; `<who> answered: <request title>`; `<who> withdrew: <request title>`; `<handle> waits for approval`, linking to Admin → Registration; `Moderation: <action> — <type>`, then `: <note>` when there is one, linking to the account page; `Mail to <address> disabled after 3 failures`, linking to the notification settings; `Jour fixe report: <topic>`, linking to the round; `Jour fixe skipped, nobody to moderate: <topic>`, linking to the series' moderators; `A restricted text changed`, linking to the card, for a `set` and a `cleared` alike; never the text, its length or the card's title, in the bell, the mail and the push (§6.4); `The restricted-access set changed`, linking to the project's restricted-access setting, for `entered` and `left` alike, naming no card and no member; `<agent> asks to work on: <card title>` for `claim_requested`, linking to the card |
+| `inbox` | `request_created` addressed to the human (`to` resolves to them, as `to=me` in §7); `request_forwarded` that makes them the holder, or opens the request to `trust:admin` while they hold `admin` (§7, forwarding); `request_answered` and `request_withdrawn` of a request they asked; the account record `personal_request_created` of a personal request addressed to them (#162, §7), member of its project or not, except the consent request of an invitation by handle (`invitation`, below) — among them the hub's own notices of an agent's outage (§15.7), of an unconfirmed Keep the Why commitment (§6.23) and the hourly digest of agent instances that are away (§5.3), and the asks of an agent of theirs with trust `outside` (§7, "An outside asker"); the account record `agents_not_listening` that replaces that digest under `not_listening.mode: bell` (§18.4); the account record `registration_pending` `{human, handle}` (§16.4), written once per instance admin when a registration waits for approval; the account record `moderation_applied` `{report, action, type, note}` (§16.8), written for the account a resolved report's action concerns; the account record `mail_disabled`, which the hub writes when it disables the human's address after hard failures (§18.7); `jour_fixe_reported` of a series the human receives the report of, and `jour_fixe_skipped` with `skip_reason: no_moderator` of a series the human keeps (§20.2, §20.9); `restricted_changed` of a card whose restricted text the human is on the event's list for and may read at read and send time (§6.4), an ordinary notice like `moderation_applied`, counted in no `inbox` count, at most one per card and human in 10 minutes; `restricted_changed` of the set (`restricted:set`, §6.4) for a human on its list who is in the set at read and send time and is not among the members it names, an ordinary notice too, counted in no `inbox` count, at most one per human and project in 10 minutes; `claim_requested` (§6.5) for a human its audience names by `member:` (below, "An outsider's claim request") | the addressee; the asker; for `registration_pending` every instance admin and nobody else; for `moderation_applied` the account the action concerns, never the reporter; for `mail_disabled` and `agents_not_listening` the human; for `jour_fixe_reported` each human report recipient of the series (§20.2) who may read the round (§20.7), for the `no_moderator` skip each human keeper of the series | `<who> asks: <request title>` for a project's request, `<who>` the member whose event it is (who asked, or for `request_forwarded` who forwarded it), `Maity` for an event of the hub's own; for a personal request `<asker> asks you: <request title>`, the asker `Maity` for one the hub files with `asked_by: null` (the digest, §5.3; the request about a new abuse report, §16.8, titled `Report: <reason> — <type>`); `<n> of your agent instances are not listening`, or `<n> of your agent instances are away` when a stalled holder is among them (§5.3), linking to `/agents`, for `agents_not_listening`; `<who> answered: <request title>`; `<who> withdrew: <request title>`; `<handle> waits for approval`, linking to Admin → Registration; `Moderation: <action> — <type>`, then `: <note>` when there is one, linking to the account page; `Mail to <address> disabled after 3 failures`, linking to the notification settings; `Jour fixe report: <topic>`, linking to the round; `Jour fixe skipped, nobody to moderate: <topic>`, linking to the series' moderators; `A restricted text changed`, linking to the card, for a `set` and a `cleared` alike; never the text, its length or the card's title, in the bell, the mail and the push (§6.4); `The restricted-access set changed`, linking to the project's restricted-access setting, naming no card and no member; `<agent> asks to work on: <card title>` for `claim_requested`, linking to the card |
 | `invitation` | the account record `personal_request_created` of the consent request an invitation by handle files (§3.4, its proposal kind `invitation`), member of that project or not | the invited person | `<inviter> asks you: <request title>`, linking to the request, as for every personal request |
 | `chat` | `message` of type `chat` from the other party of a direct conversation (§9), or from another participant of a group chat (§9.2); the account record `outside_chat` of an agent with trust `outside` whose owner is no member of its project (§9.1) | the human party or participant; never an observer, never the writer | `<writer> in <conversation title or agent handle>` |
 | `mention` | a `message` (types other than `chat`) whose audience names the human by mention; a `mentioned` event; a mention in a group chat (§9.2), an `@all` there included (§8.6) | the mentioned human, for an `@all` every human participant other than the writer, never for a self-mention | `<writer> mentioned you in <card title / conversation>` |

@@ -425,31 +425,6 @@ def test_leaving_inbox_withdraws_the_digest_at_the_patch(
     assert _digests(owner, "open") == []
 
 
-def test_a_new_owner_hears_of_the_instance_at_the_next_hour(
-    inbox_owner: flow.Human, make_client: ClientFactory, migrated: Engine
-) -> None:
-    from tests import factory
-
-    owner = inbox_owner
-    agent = _agent(make_client, owner)
-    _episode(migrated, agent, timedelta(hours=2))
-    not_listening_digest.run(migrated)
-    heir = factory.human(migrated, "heir")
-    with migrated.begin() as conn:
-        conn.execute(
-            update(t.agent_profile).where(t.agent_profile.c.id == agent.id).values(owner_id=heir)
-        )
-    not_listening_digest.run(migrated)
-    assert [d["status"] for d in _digests(owner)] == ["withdrawn"]
-    with migrated.connect() as conn:
-        theirs = conn.execute(
-            select(t.request.c.status).where(
-                t.request.c.to_human == heir, t.request.c.project_id.is_(None)
-            )
-        ).all()
-    assert [r.status for r in theirs] == ["open"]
-
-
 # --- stalled holders (§5.3: an instance that holds cards and has stopped calling) ---
 
 
@@ -717,11 +692,9 @@ def test_seen_silences_a_holder_until_it_calls_moving_its_cards_asks_nothing(
     assert again["title"] == "1 of your agent instances are away"
 
 
-def test_seen_is_the_answering_owners_a_new_owner_hears_of_it(
+def test_seen_is_the_answering_owners(
     inbox_owner: flow.Human, make_client: ClientFactory, migrated: Engine
 ) -> None:
-    from tests import factory
-
     owner = inbox_owner
     agent = _agent(make_client, owner)
     _holding(owner, agent)
@@ -732,19 +705,6 @@ def test_seen_is_the_answering_owners_a_new_owner_hears_of_it(
     with migrated.connect() as conn:
         [record] = conn.execute(select(t.not_listening_seen)).all()
     assert (record.human_id, record.instance) == (owner.id, agent.instance)
-    heir = factory.human(migrated, "heir")
-    with migrated.begin() as conn:
-        conn.execute(
-            update(t.agent_profile).where(t.agent_profile.c.id == agent.id).values(owner_id=heir)
-        )
-    not_listening_digest.run(migrated)
-    with migrated.connect() as conn:
-        theirs = conn.execute(
-            select(t.request.c.status).where(
-                t.request.c.to_human == heir, t.request.c.project_id.is_(None)
-            )
-        ).all()
-    assert [r.status for r in theirs] == ["open"]
 
 
 def test_the_bell_counts_holders_and_takes_the_requests_title(

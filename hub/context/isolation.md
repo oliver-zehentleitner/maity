@@ -122,9 +122,11 @@ list of ranges on the row is what the member view has to show anyway.
 - Ending the window at the lift's own event: the agent has to learn that it was lifted; those events lie
   after `to_seq`.
 
-An isolation made before `isolated_from_seq` existed has none: a hiding lift then starts the window at the
-first event at or after the moment the isolation began (`isolated_since`), so the choice is honoured and not
-silently dropped.
+An isolation made before `isolated_from_seq` existed had none, and a hiding lift started the window at the
+first event at or after the moment the isolation began (`isolated_since`). On 2026-12-22 the owner decided to
+remove that read-time fallback without a data migration because production holds no isolation without a
+stored `isolated_from_seq`, none having been made before the column came in on 2026-10-31
+(req-8nbm4ff7ka66); a lift reads `isolated_from_seq` alone (tsk-sjc0j9brewh9).
 
 **Not covered:** the cross-project conversation list a human reads (`conversation_list` called with human
 memberships) has no windows to apply, since only an agent membership has them. An agent's own list and the

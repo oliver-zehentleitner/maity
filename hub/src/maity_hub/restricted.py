@@ -157,7 +157,7 @@ KIND = "restricted_changed"
 # human and project for the set, in 10 minutes; read only while the human reads the event.
 NOTICE = "restricted_changed"
 NOTICE_GAP = timedelta(minutes=10)
-CAUSES = ("setting", "joined", "trust_raised", "isolation_ended", "owner_changed")
+CAUSES = ("setting", "joined", "trust_raised", "isolation_ended")
 
 
 def people(conn: Connection, membership_ids: set[int]) -> dict[int, dict[str, Any]]:

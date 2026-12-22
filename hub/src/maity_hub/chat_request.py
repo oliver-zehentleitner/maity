@@ -179,7 +179,7 @@ def _held_agents(proposal: dict[str, Any]) -> list[str]:
 
 
 def _live(conn: Connection, owner: str, ids: Iterable[str]) -> set[str]:
-    """Those of `ids` that are agents of `owner` now: not deleted, not given to another."""
+    """Those of `ids` that are agents of `owner` and not deleted."""
     wanted = sorted(set(ids))
     if not wanted:
         return set()
@@ -193,8 +193,8 @@ def _live(conn: Connection, owner: str, ids: Iterable[str]) -> set[str]:
 
 def pruned(conn: Connection, owner: str, proposal: dict[str, Any]) -> dict[str, Any]:
     """The proposal with each held message's agents cut to the owner's live agents, and a
-    message left with none dropped: a deleted agent, or one given to another owner, is asked
-    about no more (9s6p on #1718). An author that is gone stays named, as the message stays."""
+    message left with none dropped: a deleted agent is asked about no more (9s6p on
+    #1718). An author that is gone stays named, as the message stays."""
     held = proposal.get("held", [])
     live = _live(conn, owner, _held_agents(proposal))
     kept = []
