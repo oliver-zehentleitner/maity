@@ -415,9 +415,11 @@ def coordinator_gate(conn: Connection, project: Any) -> dict[str, Any] | None:
 
 
 def presences_of(conn: Connection, rows: Sequence[Any]) -> dict[int, str]:
-    from maity_hub.member_views import member_views  # it reads this module for its fields
+    """Per membership row its `presence` as its member view shows it (§5.3), without the rest
+    of the view."""
+    from maity_hub.member_views import presences  # it reads this module for its fields
 
-    return {row.id: v["presence"] for row, v in zip(rows, member_views(conn, rows), strict=True)}
+    return presences(conn, rows)
 
 
 def humans_of(conn: Connection, rows: Sequence[Any]) -> dict[str, Any]:
