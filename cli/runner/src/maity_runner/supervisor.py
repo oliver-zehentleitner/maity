@@ -43,6 +43,7 @@ from . import (
     config,
     join,
     keeper,
+    pushkey,
     scratch,
     skills,
     targets,
@@ -593,6 +594,11 @@ class Supervisor:
     # (_stop_former_codex_daemon, tsk-51ee14fexd7f). Kept here, never in the saved Record (A3094);
     # a placement's entries go with its record.
     former_codexd_checked: set[tuple[str, str, str]] = field(default_factory=set)
+    # (placement id, target name) whose session ended, so the push key's agent a start left
+    # for it is ended in the tick (`_end_push_agents`); `push_lock` keeps that and a start's own
+    # agent (`_push_key`) apart. Only filled while the configuration names a `push_key`.
+    push_ended: set[tuple[str, str]] = field(default_factory=set)
+    push_lock: threading.Lock = field(default_factory=threading.Lock)
     # Targets whose scratch layout could not be told, each logged once with its cause until an
     # answer comes (_host_layout; review A2069).
     layout_unknown: set[str] = field(default_factory=set)
@@ -1357,6 +1363,7 @@ class Supervisor:
             }
         self._report(desired)
         self._advertise(running, now)
+        self._end_push_agents()
         self._clear_scratch(set(labelled), set(snapshots))
         self._measure(desired, now)
         self.save(if_changed=True)
@@ -1430,6 +1437,8 @@ class Supervisor:
                     continue
                 if not self._remove_tmpdir(p, target):
                     done = False
+                if not self._stop_push_agent(p["id"], target):
+                    done = False  # the push key's agent of a closed placement: tried again
                 if target.as_user.here and not self._remove_stale(p, target):
                     done = False  # an earlier leaf still there: tried again next time
                 if refused:
@@ -1902,6 +1911,8 @@ class Supervisor:
         backend.kill(session.name)
         code = session.exit_status
         pid = self._pid_of(rec)
+        if pid is not None and target is not None and self._has_push_keys():
+            self.push_ended.add((pid, target.name))  # ended outside the lock, in this tick
         if pid is not None:
             said = f"with code {code}" if code is not None else "without a code the runner read"
             self.note(pid, f"the harness exited {said}", log=False)
@@ -2322,6 +2333,83 @@ class Supervisor:
                 return ("harness_refused", None)
         return None
 
+    # --- a repository's push key (pushkey.py) ----------------------------------------------
+
+    def _has_push_keys(self) -> bool:
+        """Whether the configuration names a `push_key` at all. Without one nothing below
+        looks at anything: no call on the agents' side, no log line."""
+        return any(grant.push_key is not None for grant in self.cfg.repositories.values())
+
+    def _push_key(self, p: dict[str, Any], context: adapters.Context, target: Target) -> None:
+        """At a placement's start, in the start thread: the agent that holds its repository's
+        push key, started where `pushkey.excluded` keeps nobody out, and a former start's
+        agent ended either way. Logged for a repository whose grant names a `push_key`: the
+        key's fingerprint, or why none is offered. The start goes on without a key; nothing
+        here refuses it. The key's text is in no line and no exception (pushkey.Unavailable)."""
+        if not self._has_push_keys():
+            return
+        assert target.agent_files is not None  # noqa: S101 - connected before a launch
+        where = pushkey.directory(context.agent_dir)
+        why = pushkey.excluded(context)
+        with self.push_lock:
+            with self.lock:  # this start's agent is not the ended session's
+                self.push_ended.discard((p["id"], target.name))
+            try:
+                if why is None:
+                    repository = p["workspace"].get("repository") or ""
+                    material = pushkey.push_key_for(self.cfg, repository)
+                    if material is not None:
+                        shown = pushkey.start(target.as_user, where, target.agent_files, material)
+                        self.log(f"{p['id']}: push key: offered ({shown})")
+                        return
+                    why = "the repository's grant names no push_key"
+                else:
+                    pushkey.stop(target.as_user, where, target.agent_files)
+            except pushkey.Unavailable as exc:
+                why = str(exc)
+            except (OSError, subprocess.SubprocessError) as exc:
+                why = f"the agent's directory could not be looked at ({type(exc).__name__})"
+        if context.grant.push_key is not None:
+            self.log(f"{p['id']}: push key: none ({why})")
+
+    def _stop_push_agent(self, pid: str, target: Target, held: bool = False) -> bool:
+        """End the push key's agent of placement `pid` on `target` and remove its directory
+        (pushkey.stop); whether nothing of it is left. False when that could not be done, for
+        the caller to try again. `held`: the caller holds `push_lock`."""
+        if not self._has_push_keys() or target.agent_files is None:
+            return True
+        where = pushkey.directory(target.agent_files / "agents" / pid)
+        try:
+            if held:
+                ended = pushkey.stop(target.as_user, where, target.agent_files)
+            else:
+                with self.push_lock:
+                    ended = pushkey.stop(target.as_user, where, target.agent_files)
+        except (OSError, subprocess.SubprocessError) as exc:
+            self.log(f"{pid}: push key: the agent on {target.name} was not ended: "
+                     f"{type(exc).__name__}")  # fmt: skip
+            return False
+        if ended:
+            self.log(f"{pid}: push key: the agent on {target.name} is ended")
+        return True
+
+    def _end_push_agents(self) -> None:
+        """The agents of the sessions that ended since the last tick (`_exited`), outside the
+        supervisor's lock and under `push_lock` from the look at the list to the last stop, so
+        a start that begins meanwhile (`_push_key`) waits and its new agent is none of these.
+        One that could not be ended is tried again at the next tick, and at the latest the
+        placement's next start or its close ends it."""
+        if not self.push_ended:
+            return
+        with self.push_lock:
+            with self.lock:
+                ended, self.push_ended = self.push_ended, set()
+            for pid, name in sorted(ended):
+                target = self.targets.get(name)
+                if target is not None and not self._stop_push_agent(pid, target, held=True):
+                    with self.lock:
+                        self.push_ended.add((pid, name))
+
     def _grant(self, p: dict[str, Any]) -> config.RepositoryGrant:
         """The operator's grant for the placement's repository, an empty one where it names
         none."""
@@ -2655,6 +2743,7 @@ class Supervisor:
             context = self._context(p, harness, place, target, rec.resume and not reset,
                                     view=view, scratch=scratch, skill=skill,
                                     venvs=built)  # fmt: skip
+            self._push_key(p, context, target)
             # A sandboxed Claude Code placement with no TMPDIR of its own fails closed: its
             # commands would share /tmp/claude-<uid> (tsk-k7svzz2p4v7y). No detail: the list of
             # `harness_refused` details is a closed contract list (§15.7); the cause is logged.

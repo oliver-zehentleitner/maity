@@ -37,6 +37,7 @@ collect_ignore = (
         "test_health_activity.py",
         "test_operate.py",
         "test_procstat.py",
+        "test_pushkey.py",
         "test_python_tools.py",
         "test_runner.py",
         "test_runner_install.py",
