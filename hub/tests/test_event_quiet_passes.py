@@ -31,7 +31,7 @@ from maity_hub import clock, events, longpoll, wakeups
 from maity_hub import tables as t
 from maity_hub.routes import events as events_route
 from tests import factory, flow
-from tests.conftest import ClientFactory
+from tests.conftest import ClientFactory, patch_method_of
 from tests.test_bridge_reads import PROJECT, _bridge_row, _get, _pair, _project, _tell
 
 FAST = 0.05  # the fallback between passes here: many passes in a short wait
@@ -278,7 +278,7 @@ def test_an_event_right_after_a_quiet_look_is_delivered(
         _tell(owner, reader.agent_id, "right after the look")
 
     if notice == "lost":
-        monkeypatch.setattr(events.notifier, "notify", lambda *_: None)
+        patch_method_of(monkeypatch, events.notifier, "notify", lambda *_: None)
     unhook, started = _right_after_the_look(migrated, then)
     try:
         got = _get(client, reader, f"{PROJECT}/events?after={after}&wait=20")
