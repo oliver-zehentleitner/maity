@@ -2251,7 +2251,7 @@ being routed to; it now matches §6.2.
 **Type:** decision
 **Status:** active
 **Evidence:** confirmed
-**Source:** the maintainer's decisions of 2026-12-22 on request req-f9tazrwf6sn4 (option B) and request req-thm1hnb5cb8z ("all as recommended" on the twelve questions of the plan); the plan on card tsk-d8ezd8sqe66m, note nte-n1smmfksjzd0, which put the questions with their recommendations and alternatives; card tsk-mzeertnfjd2j (slices: contract, consent flow, move, dashboard); `docs/api.md` §6.3 "Handing an agent to another owner"
+**Source:** the maintainer's decisions of 2026-12-22 on request req-f9tazrwf6sn4 (option B over option A, from point 8 of card tsk-hzqerzwemvhz) and request req-thm1hnb5cb8z ("all as recommended" on the twelve questions of the plan); the plan on card tsk-d8ezd8sqe66m, note nte-n1smmfksjzd0, which put the questions with their recommendations and alternatives; card tsk-mzeertnfjd2j (slices: contract, consent flow, move, dashboard); `docs/api.md` §6.3 "Handing an agent to another owner"
 **Revisit when:** the move is built (the "not built yet" markers of §5.3, §6.1, §6.4, §6.23, §7, §9.5, §15.7 and §6.3 then come off, and the entries named below that rely on an owner who never changes are re-checked), or an instance admin, a receiver's request or an organisation is to start a handover
 **See:** chat.md#the-owner-change-leave-is-not-kept-in-the-hub-before-the-feature — 016440b7-342b-497a-b5ef-4f474a2a79d2 — as of 2026-12-22
 **See:** members.md#deleting-an-agent-profile-owner-only-refused-while-in-use-unless-cascaded-a-tombstone-instead-of-a-hard-delete — 5fc7eb2e-cc21-46ab-be5c-f5d0963297b1 — as of 2026-12-22
@@ -2333,9 +2333,16 @@ says of a namespace; the old owner's machines hold the agent's
 credentials and run its placements, so a move that kept either would let
 the old owner go on acting as the agent; and the projects keep their own
 say through the rule that already decides whether an owner's agent may
-stay. Option B on req-f9tazrwf6sn4 is the option that builds the owner
-change with the reaction code; what the other option on that request
-said is not recorded here (unknown).
+stay.
+
+**Rejected alternative (req-f9tazrwf6sn4, option A):** delete the two
+functions that react to an agent's owner change (restricted access and
+the cross-project chats, about fifty lines that only tests called) and
+align the docs, until a route that changes an owner exists. The request
+put this against option B, keeping them and planning the owner change
+as a card of its own (card tsk-hzqerzwemvhz, point 8). B was chosen.
+The functions had already been removed on 2026-12-14 (016440b7), so B
+in effect means restoring them and building the owner change.
 
 **Consequences:** the contract now says the owner can change, while the
 hub has no route for it; three entries rely on an owner who never
