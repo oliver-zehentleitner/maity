@@ -18,7 +18,7 @@ from maity_hub import tables as t
 from maity_hub.auth import revocation, sessions
 from maity_hub.routes import events as events_route
 from tests import factory, flow
-from tests.conftest import ClientFactory
+from tests.conftest import ClientFactory, patch_method_of
 from tests.test_bridge_reads import PROJECT, _get
 from tests.test_event_quiet_passes import _agent, _latest, _until_waiting
 
@@ -170,7 +170,7 @@ def test_a_wait_that_started_before_the_revoke_reads_nothing_after_it(
             )
         real(waiter)
 
-    monkeypatch.setattr(longpoll.registry, "enter", revoked_meanwhile)
+    patch_method_of(monkeypatch, longpoll.registry, "enter", revoked_meanwhile)
     got = _get(make_client(), reader, f"{PROJECT}/events?after=0&wait=1")
     assert got.status_code == 200, got.text
     assert got.json()["items"] == []

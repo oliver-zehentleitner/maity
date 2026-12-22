@@ -19,7 +19,7 @@ from maity_hub import tables as t
 from maity_hub.events import lock_project
 from maity_hub.middleware import _TOKEN_PATHS
 from tests import factory, flow
-from tests.conftest import ClientFactory
+from tests.conftest import ClientFactory, patch_method_of
 from tests.test_address_step_up import confirm_link, enrol, given
 from tests.test_notification_address import S, mail_env, outbox_rows, signed_in
 from tests.test_orgs import add_member
@@ -1538,8 +1538,11 @@ def test_a_mail_link_pressed_second_waits_and_then_does_nothing(
 
 def paused(monkeypatch: pytest.MonkeyPatch, owner: Any, name: str) -> tuple[Any, Any]:
     """Stop `owner.name` at its call until `go` is set; `reached` says it got there. The
-    call runs on once `go` is set."""
+    call runs on once `go` is set. `owner` is a module or a class, or one object (a limiter),
+    whose method is then patched on its class for that object alone, so nothing of it stays on
+    the object."""
     import threading
+    from types import ModuleType
 
     from tests.concurrency import FINISH_WITHIN
 
@@ -1551,7 +1554,10 @@ def paused(monkeypatch: pytest.MonkeyPatch, owner: Any, name: str) -> tuple[Any,
         go.wait(FINISH_WITHIN)
         return original(*args, **kwargs)
 
-    monkeypatch.setattr(owner, name, held)
+    if isinstance(owner, (type, ModuleType)):
+        monkeypatch.setattr(owner, name, held)
+    else:
+        patch_method_of(monkeypatch, owner, name, held)
     return reached, go
 
 
