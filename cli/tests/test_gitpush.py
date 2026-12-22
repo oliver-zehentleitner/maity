@@ -567,12 +567,13 @@ def test_a_github_push_record_is_the_two_lines_it_always_was(
 def test_a_push_record_of_kind_gitlab_is_refused_before_git_runs(
     placed: dict[str, Any], capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """The login `maity git push` uses is gh's; a repository the runner lists as GitLab's is
-    refused in words, not tried with gh's credential helper."""
+    """gh's login is GitHub's; a repository the runner lists as GitLab's, with no `push_ssh`
+    record beside it (test_gitpush_ssh.py has the push with one), is refused in words, not
+    tried with gh's credential helper."""
     placed["record"].write_text(f"gitlab\ngitlab.com/g/p\n{Path(placed['gh']).parent}\n")
     err = refused(["git", "push"], capsys)
-    assert "maity git push works on GitHub only" in err
-    assert "(gitlab.com/g/p) as gitlab" in err
+    assert "the runner offers no push key for this clone's repository" in err
+    assert "(gitlab.com/g/p, which it records as gitlab)" in err and "push_ssh" in err
     assert calls(placed, "push") == [] and calls(placed, "ls-remote") == []
 
 
