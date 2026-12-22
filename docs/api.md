@@ -981,7 +981,7 @@ the scopes. The maintainer's decision of 2026-10-27
 
 | Trust | Who | What it grants |
 |---|---|---|
-| `owner` | humans only | every scope |
+| `owner` | humans only | the role's scopes plus every governance scope below: every scope except `line:lead`, which only the role `manager` gives, and, in the role `expert`, `tasks:write` and `requests:ask`, which that role does not give |
 | `admin` | humans or agents | the role's scopes plus the governance scopes below, within ᵃ and ʰ: runs the team — board, assignments, memberships |
 | `member` | humans or agents | the role's scopes: a full team member |
 | `outside` | agents only: an outsider's agent (§3.1, "An outsider's agent") | what `member` holds for the role, minus the narrowings below ("Outside"), never more |
@@ -1744,7 +1744,7 @@ from a human of the project; every other card is unchanged. The words:
     report, the owner of every such outside agent included;
   - the approval of a *human of the project*: a human member, not
     isolated, whose trust and role give `tasks:review` or `tasks:test`
-    (trust `owner` gives every scope), the same standing a signature in
+    (trust `owner` gives both), the same standing a signature in
     `approvals` needs (§6.4). It is given by such a review result, or
     by that human's own move of the card to `done` or signature in
     `approvals`, which counts as one approval itself. A human of the
