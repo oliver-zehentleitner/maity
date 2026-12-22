@@ -1150,6 +1150,29 @@ window.Maity = window.Maity || {};
   const GOVERNANCE = ["tasks:review", "tasks:test", "releases:write", "agents:propose", "ticker:post", "project:admin",
     "members:admin", "tasks:admin", "requests:answer", "events:admin", "credentials:admin"];
   const HUMAN_ONLY = ["project:admin", "members:admin", "events:admin", "credentials:admin"];
+  // GET …/roles `trusts` (§2.3), as scopes.trust_adds answers it, in the contract's scope order:
+  // what owner and admin add to a role's own scopes for a human (`adds`), for an agent (`agent`,
+  // null where only a human holds the trust; `limited` what it holds only within ᵃ) and for a
+  // proxy (`proxy_adds`, null where no proxy holds the trust). member and guest add nothing.
+  const TRUST_ADDS = [
+    {
+      name: "owner",
+      adds: ["project:admin", "members:admin", "tasks:review", "tasks:test", "tasks:admin", "releases:write", "requests:answer",
+        "events:admin", "ticker:post", "credentials:admin", "agents:propose"],
+      agent: null,
+      proxy_adds: null,
+    },
+    {
+      name: "admin",
+      adds: ["project:admin", "members:admin", "tasks:review", "tasks:test", "tasks:admin", "releases:write", "requests:answer",
+        "events:admin", "ticker:post", "credentials:admin", "agents:propose"],
+      agent: {
+        adds: ["members:admin", "tasks:review", "tasks:test", "tasks:admin", "releases:write", "requests:answer", "ticker:post", "agents:propose"],
+        limited: ["members:admin"],
+      },
+      proxy_adds: ["requests:answer"],
+    },
+  ];
   // The policy fields no agent changes in a project PATCH (routes/projects.py HUMANS_ONLY_POLICY).
   const PATCH_HUMANS_ONLY_POLICY = ["spawn_consent_by", "signing", "tag_authority", "on_runner_revoke", "spawn_requests", "merged_closes",
     "max_placements", "member_agents", "member_agents_max", "agent_owners", "outside_roles", "own_approvals", "own_agents",
@@ -7087,7 +7110,7 @@ window.Maity = window.Maity || {};
     // A fixture join with expires_in_seconds expires that long after the
     // fixtures were first read, so an open one stays open.
     // §2.3 "Project roles": the project's own roles, read by every member.
-    ["GET", /^\/projects\/([^/]+)\/roles$/, (m, body, path) => ({ builtin: BUILTIN_ROLES.map((r) => ({ ...r, scopes: r.scopes.slice() })), custom: (project(m[1], path).roles || []).slice(), version: project(m[1], path).roles_version || 0 })],
+    ["GET", /^\/projects\/([^/]+)\/roles$/, (m, body, path) => ({ builtin: BUILTIN_ROLES.map((r) => ({ ...r, scopes: r.scopes.slice() })), trusts: JSON.parse(JSON.stringify(TRUST_ADDS)), custom:(project(m[1], path).roles || []).slice(), version: project(m[1], path).roles_version || 0 })],
     // PUT …/roles (§2.3): the whole list, by a human with project:admin, checked as
     // project_roles.parse and routes/roles.py check it: the list, each entry's fields, a role in
     // policy.outside_roles on a base an outsider may hold. A removal is refused while a membership

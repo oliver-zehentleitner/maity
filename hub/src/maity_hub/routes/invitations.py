@@ -43,7 +43,7 @@ from maity_hub.namespace import ProjectRoute
 from maity_hub.plain_text import plain
 from maity_hub.policy import CLOSED_STATES
 from maity_hub.routes.joins import EXCHANGE_BY_ADDRESS
-from maity_hub.scopes import OUTSIDE
+from maity_hub.scopes import OUTSIDE, PROXY_TRUSTS
 
 router = APIRouter(route_class=ProjectRoute)
 
@@ -153,7 +153,7 @@ def create_invitation(
         project = events.lock_project(conn, mine.project.id)
         if project_roles.base_of(project, body.role) is None:
             raise invalid({"role": "unknown"}, "the project has no such role")
-        if body.role == "proxy" and body.trust != "admin":
+        if body.role == "proxy" and body.trust not in PROXY_TRUSTS:
             raise invalid({"role": "proxy_needs_admin"}, "a proxy holds trust admin")
         if not invitations.may_issue(body.trust, body.role, mine.trust, mine.role_base):
             raise ApiError(
