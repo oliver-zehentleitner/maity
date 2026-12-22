@@ -266,18 +266,6 @@ def owned_alone(conn: Connection, human_id: str) -> list[str]:
     )
 
 
-def lock_all_of(conn: Connection, human_id: str) -> None:
-    """The rows of every organisation the human belongs to, in the order of their ids: the
-    deletion of an account locks them all (§6.26, "One organisation, one lock")."""
-    ids = conn.execute(
-        select(t.org_member.c.org_id)
-        .where(t.org_member.c.human_id == human_id)
-        .order_by(t.org_member.c.org_id)
-    ).scalars()
-    for org_id in list(ids):
-        lock(conn, org_id)
-
-
 # --- creating and changing -----------------------------------------------------------------
 
 
