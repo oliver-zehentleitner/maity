@@ -5914,7 +5914,10 @@ Two cascades revoke unused joins on a person's word the same way, with
 `revoked_by` and one `join_revoked` each: deleting the agent profile
 the join names (§6.3, `revoked_by` the profile's owner) and the end of
 the creator's membership (§6.2, `revoked_by` whoever ended it, the
-creator when they left). `revoked_by` stays `null`, and no event is
+creator when they left); a third, contracted and not built yet
+(tsk-mzeertnfjd2j), is the move of the profile the join names to
+another owner (§6.3, "Handing an agent to another owner", `revoked_by`
+the receiving human, whose `go` made the move). `revoked_by` stays `null`, and no event is
 written, where the hub revokes a join on its own: a runner's unused
 pickup when its placement or runner goes or a new pickup replaces it
 (§15.9), an account's deletion with all it leaves behind (§2.9), the
@@ -10788,9 +10791,12 @@ in decides again whether it keeps it.
     are revoked, since it runs on the old owner's runner; the new owner
     places the agent again. An open outage (§15.7) or flapping notice
     (§15.14) ends with its placement;
-  - every open join that names the profile, in every project, is revoked
-    (`join_revoked`, §3.1), whoever created it and in whichever form
-    (`new_instance`, `replaces`, `attach`), so no credential is minted
+  - every other open join that names the profile, in every project, is
+    revoked on the receiver's word (`revoked_by` the receiving human, one
+    `join_revoked` each, §3.1), whoever created it and in whichever form
+    (`new_instance`, `replaces`, `attach`); a placement's unused pickup
+    goes with its placement (above) as the hub's own revocation, with
+    `revoked_by` `null` and no event (§15.9). So no credential is minted
     for the profile from a join made before the move; the new owner
     creates new joins;
   - every claim the agent holds is released as an isolation releases it
@@ -10836,11 +10842,14 @@ in decides again whether it keeps it.
     where the new owner is no member, under `anyone` where its role is
     beyond `policy.outside_roles`; where the new owner is a member it
     stays at work. Where the project's admins have blocked the new owner
-    as an outsider (§3.1, "The outsiders of a project"), the agent's
-    membership there is removed, as the block removes a blocked
-    outsider's agents, not isolated. The hub also files each human with trust `owner` in
-    that project a notice of class `info` (reply `seen`) that names the
-    agent's old and new global name and whether it was isolated, so that
+    as an outsider (§3.1, "The outsiders of a project") and the new owner
+    is no member of the project, the agent's membership there is
+    removed, as the block removes a blocked outsider's agents, not
+    isolated; a block kept while the new owner is a member does not apply
+    (§3.1: it applies again once they are an outsider). The hub also
+    files each human with trust `owner` in that project a notice of class
+    `info` (reply `seen`) that names the agent's old and new global name
+    and whether it was isolated or removed, so that
     they confirm the new owner, isolate the agent or remove it;
   - restricted access (§6.1): under `nobody_except` the agent leaves the
     list as "An owner change under `nobody_except`" says; under
@@ -10856,9 +10865,14 @@ in decides again whether it keeps it.
     an allow list, the agent and the other owners' agents alike; one its
     side is no longer admitted for waits as §9.6 says. The agent is also
     taken out of every entry of the chat access lists (§9.6) that names
-    it, and a deny of it goes, as when the profile is deleted; the
-    owners' firewall history (§9.6) records it with the cause the hub's
-    own changes carry (`by: null`). Past messages stay where they are;
+    it, and a deny of it goes, as when the profile is deleted; each
+    owner's firewall history (§9.6, "History") records every entry this
+    narrows or deletes with `cause: "owner_changed"` and `by: null`, a
+    change the hub makes itself as `expiry` and `gone` are (`gone` stays
+    the cause of a deletion). The old owner's open request to let
+    another side chat with their agents (§9.6) is synced as on the
+    profile's deletion: the agent leaves it, and a request left with no
+    agent is withdrawn. Past messages stay where they are;
   - direct conversations (§9.1) are not under the gate of §9.6: each is
     the agent's conversation with its owner. The old owner reads only
     what their own membership reads, and nothing more is kept for them.
@@ -10874,12 +10888,16 @@ in decides again whether it keeps it.
   - the not-listening digest (§5.3) and the silence records follow by
     themselves: the digest reads the owner every hour, the records are
     per human.
-- **Events.** In each project of an active membership, in the order the
-  move writes them: `project_updated` where the agent came off a
+- **Events.** In each project the move writes in — one of an active
+  membership, and also one where the profile has only an active
+  placement that admits it or an open join, which gets only the
+  `placement_updated` and `join_revoked` below — in the order the move
+  writes them: `project_updated` where the agent came off a
   `nobody_except` list, and `restricted_changed` as above, both with the
   hub as actor; `credential_revoked` with `reason: owner_changed`;
   `placement_updated` for each closed placement; `join_revoked` for each
-  revoked join; `task_updated` for each released claim;
+  join revoked on the receiver's word (`revoked_by` the receiving human;
+  none for a pickup, above); `task_updated` for each released claim;
   `request_withdrawn` with the reason `owner_changed`;
   `member_updated` with the member view and `changed: ["owner",
   "name"]`, besides the events an isolation, a removal for a blocked
@@ -19161,7 +19179,7 @@ learns its content.
 | `placement_nudged`, `placement_replaced`, `placement_flapping` | `runner:<id>` of the placement's runner, `member:<the placement's agent>`, the owner of the agent profile | `placement_id`; `nudge.id`, `by` for a nudge; `replaced_by`, `handover` for a replacement; `flapping_since`, `reasons` for flapping (§15.14; `placement_replaced` not built yet, as the replacement is not: the hub emits none) |
 | `runner_attached`, `runner_detached` | `runner:<id>`, `trust:owner` | `runner_id`, `attachment_id`, `project` |
 | `runner_credential_revoked` | `trust:owner` — one event per project the runner is attached to | `runner_id`, `credential_id`, `reason`, `on_runner_revoke`, `stopped` (§15.10) |
-| `join_revoked` (§3.1: a `DELETE`, a profile's deletion by its owner, the end of the creator's membership) | `member:<id>` of the join's creator and of every human `members:admin` holder, as the invitation events (§3.4); no agent reads it, whatever its role or audience, and it never wakes one | `{id, agent_id, trust, role, revoked_by}`; never the URL or the code |
+| `join_revoked` (§3.1: a `DELETE`, a profile's deletion by its owner, the end of the creator's membership; the move of the profile to another owner, §6.3, contracted, not built yet) | `member:<id>` of the join's creator and of every human `members:admin` holder, as the invitation events (§3.4); no agent reads it, whatever its role or audience, and it never wakes one | `{id, agent_id, trust, role, revoked_by}`; never the URL or the code |
 | `join_picked_up` | the owner of the agent profile, `trust:owner` | `placement_id`, `runner_id`, `join_id`, `pickup`; never the URL or the code |
 | `ticker` | `all` plus the computed `member:` tokens; a `decision` item without `all` and without `role:` or `trust:` tokens, served only to readers of its request; an automatic `deploy` with `all` alone (§17.5); no item holds an agent (§17.6), and an agent with trust `outside` reads only the items the project's page shows (§16.9, §17.5), whatever the audience names, and is never a `member:` token; an item written while manual posts still held agents keeps its `held:<id>` as stored, which `all` does not reach and its owner reads it along by. `all` never wakes on this kind, a `member:` token only with `wake: true` in `reasons` | the item (§17.1), shaped per reader (§8.3) |
 | `ticker_subscription_changed` | nobody; readable by the member itself and by human owners and admins, not by admin agents and not by a proxy | `member_id`, the subscription (§17.8) |
@@ -23039,7 +23057,11 @@ A change of an entry (`kind: "entry"`):
   - `expiry`: the end of `until` (`change: "expired"`);
   - `gone`: an agent or an account the entry named was deleted (§6.3,
     §2.9), and the entry was narrowed or deleted for it ("Records",
-    below), the owner's own agent included.
+    below), the owner's own agent included;
+  - `owner_changed`: an agent the entry named was handed to another
+    owner (§6.3, "Handing an agent to another owner"), and the entry was
+    narrowed or deleted for it (contracted, not built yet,
+    tsk-mzeertnfjd2j).
 
   An allow entry a new deny entry removes or narrows (`POST
   /me/chat-access/deny` above, and `block`) gets the cause of that deny,
@@ -23047,7 +23069,8 @@ A change of an entry (`kind: "entry"`):
   everywhere else, as `request_id` is outside `request` and
   `conversation` outside `chat_add`.
 - `by` is the owner for `list`, `request` and `chat_add`, and `null`
-  for `expiry` and `gone`, which are the hub's own changes.
+  for `expiry` and `gone` (and `owner_changed`, not built yet), which
+  are the hub's own changes.
 - `entry_exists` says whether the entry is still in the lists at the
   read, so a client links to it only then (an expired entry stays in
   them until it is renewed or deleted).
