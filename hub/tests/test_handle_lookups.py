@@ -1,4 +1,4 @@
-"""Every handle lookup that maps stored ids to handles goes through `views.handles_of`
+"""Every handle lookup that maps stored ids to handles goes through `principals.handles_of`
 (tsk-fed9tb4w4gjh), or `handles.of*` for one id (tsk-ee3z4rakddq9), and each shows the same
 handle it showed with its own query: the stored handle of the row, for a live member, a human
 who left the project, a deleted account and a deleted agent profile alike (their rows stay,
@@ -23,13 +23,13 @@ from maity_hub import (
     limit_overrides,
     outsiders,
     policy,
-    views,
+    principals,
 )
 from maity_hub import tables as t
 from maity_hub.ids import new_id
 from maity_hub.jourfixe import rounds
+from maity_hub.project_views import confirmed_by_of
 from maity_hub.routes import requests as request_routes
-from maity_hub.views import confirmed_by_of
 from tests import factory
 
 
@@ -189,7 +189,7 @@ def test_a_request_s_asker_is_named_by_its_handle(migrated: Engine, world: World
 def test_one_principal_s_handle_is_its_stored_handle(migrated: Engine, world: World) -> None:
     """`handles.of*` (tsk-ee3z4rakddq9) show the row's stored handle for a live human, one who
     left, a deleted account and a deleted agent profile alike, as the copies they replace did,
-    and agree with `views.handles_of` on a mixed batch."""
+    and agree with `principals.handles_of` on a mixed batch."""
     with migrated.connect() as conn:
         rows = {
             r.id: r
@@ -208,7 +208,7 @@ def test_one_principal_s_handle_is_its_stored_handle(migrated: Engine, world: Wo
             else:
                 assert handles.of_human(conn, principal) == stored
                 assert handles.of_human_required(conn, principal) == stored
-        assert views.handles_of(conn, _everyone(world)) == {
+        assert principals.handles_of(conn, _everyone(world)) == {
             p: handles.of(conn, p) for p in _everyone(world)
         }
 
@@ -262,7 +262,7 @@ def test_one_principal_s_handle_is_one_statement_and_a_batch_one_per_table(
             assert statement.startswith(
                 f"SELECT {table}.handle FROM {table} WHERE {table}.id ="
             ), statement
-        batch = sent(lambda: views.handles_of(conn, _everyone(world)))
+        batch = sent(lambda: principals.handles_of(conn, _everyone(world)))
         assert len(batch) == 2, batch
 
 
@@ -270,7 +270,7 @@ def test_one_principal_s_handle_is_one_statement_and_a_batch_one_per_table(
 def test_a_chat_access_listing_reads_the_handles_in_batches_of_500(
     migrated: Engine, humans: int, statements: int
 ) -> None:
-    """The chat access listing (`chat_access.render`) names each human by `views.handles_of`:
+    """The chat access listing (`chat_access.render`) names each human by `principals.handles_of`:
     up to `chunks.CHUNK` (500) distinct humans in one statement on the human table, as its own
     query did; above that one statement per 500 ids, on purpose, to keep each IN list far below
     the bound-parameter limits. The handles shown are those one statement over every id reads."""

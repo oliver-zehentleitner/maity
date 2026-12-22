@@ -53,7 +53,7 @@ from maity_hub import tables as t
 from maity_hub.cards import CLOSED
 from maity_hub.events import emit, lock_project, transaction
 from maity_hub.instances import token
-from maity_hub.views import principal_id
+from maity_hub.principals import principal_id
 
 log = logging.getLogger(__name__)
 

@@ -279,7 +279,7 @@ def test_a_removed_release_ends_it_in_flight(
     migrated: Engine, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # The release's view, its frozen data and the recheck read the forge; the columns do not.
-    # `views._task_views` imports `release_view` when it runs, so it gets this one.
+    # `task_views._task_views` imports `release_view` when it runs, so it gets this one.
     monkeypatch.setattr(releases, "release_view", lambda *_: None)
     monkeypatch.setattr(releases, "close", lambda *_: None)
     monkeypatch.setattr(releases, "recheck", lambda *_: None)

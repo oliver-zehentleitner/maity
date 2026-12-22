@@ -51,6 +51,7 @@ from maity_hub.errors import (
     not_found,
     runner_owner_only,
 )
+from maity_hub.event_views import event_views
 from maity_hub.models import HANDLE_PATTERN, Effort, Name, Strict, markdown, title
 from maity_hub.namespace import ProjectRoute
 from maity_hub.placement_access import Action
@@ -59,7 +60,6 @@ from maity_hub.routes import joins
 from maity_hub.routes.requests import file_to_runner_owner
 from maity_hub.runners import active_attachment
 from maity_hub.scopes import OUTSIDE
-from maity_hub.views import event_views
 
 router = APIRouter(route_class=ProjectRoute)
 

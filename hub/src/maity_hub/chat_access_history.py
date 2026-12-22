@@ -31,8 +31,8 @@ from sqlalchemy import Connection, delete, insert, select
 
 from maity_hub import clock, namespace, paging
 from maity_hub import tables as t
+from maity_hub.clock import ts
 from maity_hub.ids import new_id
-from maity_hub.views import ts
 
 KEPT = 10_000  # items per human; a write beyond deletes the oldest
 ENTRY, ANSWER = "entry", "answer"

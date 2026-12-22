@@ -22,9 +22,10 @@ from sqlalchemy import Connection, delete, func, insert, or_, select, update
 
 from maity_hub import chat_access_history, clock, namespace, write_guard
 from maity_hub import tables as t
+from maity_hub.clock import ts
 from maity_hub.errors import ApiError, invalid, not_found
 from maity_hub.ids import new_id
-from maity_hub.views import handles_of, ts
+from maity_hub.principals import handles_of
 
 MAX_ENTRIES = 1000  # allow and deny together, per human
 TEXT_MAX = 1000  # characters of `allowed` and `denied`

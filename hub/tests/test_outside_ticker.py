@@ -15,7 +15,7 @@ from sqlalchemy import Engine, func, select
 
 from maity_hub import cards, clock, events, not_listening, public_snapshot
 from maity_hub import tables as t
-from maity_hub.views import principal_id
+from maity_hub.principals import principal_id
 from tests import factory, flow
 from tests.conftest import ClientFactory
 from tests.test_bridge_calls import Calls

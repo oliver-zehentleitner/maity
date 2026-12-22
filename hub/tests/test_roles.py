@@ -11,7 +11,7 @@ from sqlalchemy import Engine, select
 
 from maity_hub import cards, events, scopes
 from maity_hub import tables as t
-from maity_hub.views import principal_id
+from maity_hub.principals import principal_id
 from tests import factory, flow
 from tests.conftest import ClientFactory
 

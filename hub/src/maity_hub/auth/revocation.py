@@ -191,7 +191,7 @@ def _lead_revoked(conn: Connection, attached: Sequence[Any], *, announce: bool) 
     every membership the instance leads and is attached to now (`attached`, from `_attached`;
     a detach clears its lead there, §6.17). Not announced when the whole member is being
     removed: `member_removed` says it."""
-    from maity_hub.views import member_view  # views reads the auth modules
+    from maity_hub.member_views import member_view  # member_views reads the auth modules
 
     rows = sorted(
         (row for row in attached if row.lead_instance == row.attachment_instance),

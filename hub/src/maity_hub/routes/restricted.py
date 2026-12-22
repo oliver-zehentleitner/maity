@@ -26,11 +26,12 @@ from maity_hub import tables as t
 from maity_hub.access import Membership, membership
 from maity_hub.auth import sessions
 from maity_hub.auth.caller import Caller
+from maity_hub.clock import ts
+from maity_hub.deleted_accounts import deleted
 from maity_hub.deps import AnyCaller, engine_of
 from maity_hub.errors import ApiError, invalid, rate_limited, require_open
 from maity_hub.namespace import ProjectRoute
 from maity_hub.routes.tasks import locked_membership, project_card
-from maity_hub.views import deleted, ts
 
 router = APIRouter(route_class=ProjectRoute)
 

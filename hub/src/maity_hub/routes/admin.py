@@ -14,10 +14,10 @@ from maity_hub import __version__, avatars, handles, settings_overview, statisti
 from maity_hub import tables as t
 from maity_hub.admin import require_instance_admin
 from maity_hub.auth import second_factor_reset
+from maity_hub.clock import ts
 from maity_hub.db import current_revision
 from maity_hub.deps import HumanCaller, engine_of, settings_of
 from maity_hub.errors import invalid
-from maity_hub.views import ts
 
 router = APIRouter()
 

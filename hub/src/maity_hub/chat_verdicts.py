@@ -17,7 +17,7 @@ from sqlalchemy import Connection, delete, insert, select, update
 
 from maity_hub import events
 from maity_hub import tables as t
-from maity_hub.views import ts
+from maity_hub.clock import ts
 
 KIND = "chat_verdict"
 VALUES = ("agree", "disagree")

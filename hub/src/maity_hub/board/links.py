@@ -24,6 +24,7 @@ from maity_hub.errors import ApiError, invalid
 from maity_hub.ids import new_id
 from maity_hub.models import Strict
 from maity_hub.plain_text import plain
+from maity_hub.principals import principal_id, principal_ids
 
 MAX_LINKS = 20
 URL_MAX = 2048
@@ -279,8 +280,6 @@ def rows_of(conn: Connection, card_ids: Iterable[str]) -> dict[str, list[Any]]:
 
 def views_of(conn: Connection, card_ids: Iterable[str]) -> dict[str, list[dict[str, Any]]]:
     """`links` of several cards: two queries whatever their number (the board reads 200)."""
-    from maity_hub.views import principal_ids  # views reads this module for task views
-
     rows = rows_of(conn, card_ids)
     members = principal_ids(conn, (r.added_by for found in rows.values() for r in found))
     return {card_id: [view(r, members) for r in found] for card_id, found in rows.items()}
@@ -335,8 +334,6 @@ def insert_link(conn: Connection, card_id: str, columns: dict[str, Any], added_b
 
 
 def link_view(conn: Connection, row: Any) -> dict[str, Any]:
-    from maity_hub.views import principal_ids  # views reads this module for task views
-
     return view(row, principal_ids(conn, [row.added_by]))
 
 
@@ -743,8 +740,6 @@ def _store(
         return
     audience = ["all"]
     if _wakes_holder(row.kind, current.observed, new_shown) and holder:
-        from maity_hub.views import principal_id
-
         audience.append(f"member:{principal_id(conn, holder)}")
     emit(
         conn,

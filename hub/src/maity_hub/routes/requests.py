@@ -48,7 +48,9 @@ from maity_hub.access import Membership, member_row, membership, reads_from_outs
 from maity_hub.auth import second_factor
 from maity_hub.auth.caller import Caller
 from maity_hub.cards import CLOSED
+from maity_hub.clock import ts
 from maity_hub.db import read_transaction
+from maity_hub.deleted_accounts import deleted, deleted_person, shape_deleted
 from maity_hub.deps import AnyCaller, HumanCaller, engine_of, reader_of, settings_of
 from maity_hub.errors import (
     ApiError,
@@ -66,18 +68,9 @@ from maity_hub.jourfixe import triage as jour_fixe_triage
 from maity_hub.models import Strict, Written, markdown, title
 from maity_hub.namespace import ProjectRoute
 from maity_hub.notifications import records
+from maity_hub.principals import handles_of, member_id, principal_id, principal_ids
 from maity_hub.replies import replies
 from maity_hub.scopes import tokens_of
-from maity_hub.views import (
-    deleted,
-    deleted_person,
-    handles_of,
-    member_id,
-    principal_id,
-    principal_ids,
-    shape_deleted,
-    ts,
-)
 
 log = logging.getLogger(__name__)
 router = APIRouter(route_class=ProjectRoute)

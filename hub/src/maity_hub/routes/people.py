@@ -26,9 +26,9 @@ from maity_hub import (
     public_people,
 )
 from maity_hub import tables as t
+from maity_hub.clock import ts
 from maity_hub.deps import AnyCaller, engine_of, settings_of
 from maity_hub.errors import forbidden, humans_only, invalid, not_found, rate_limited
-from maity_hub.views import ts
 
 router = APIRouter()
 

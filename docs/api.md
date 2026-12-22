@@ -9045,7 +9045,7 @@ the value is what the key reads as, so `null` announces `true`, and a
 **Why** (§16.9) stays the family's summary either way. What the view
 does with it is in §11.5, "The family in one view".
 *Hub implementation:* the settings key with its validation and default
-(`views.why_merge_children`), refused to agents with `humans_only`.
+(`project_views.why_merge_children`), refused to agents with `humans_only`.
 
 **Restricted access** names who may read and write a card's restricted
 text (§6.4, "Restricted text"): one list for reading and writing, and

@@ -25,8 +25,8 @@ from maity_hub.auth.caller import Caller
 from maity_hub.events import Actor, emit
 from maity_hub.ids import new_id
 from maity_hub.jourfixe import series as series_mod
+from maity_hub.principals import member_id
 from maity_hub.scopes import has_scope
-from maity_hub.views import member_id
 
 KIND = "jour_fixe_moderator"
 SIDES = ("owner", "keeper")
