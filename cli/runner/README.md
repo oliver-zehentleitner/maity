@@ -753,10 +753,16 @@ login, the sandbox hides gh's login directory (`~/.config/gh`) from that
 placement, verified on Linux; a gh login in the macOS Keychain is not
 covered. The runner's log names the state per placement
 (`forge login: public, login directory hidden` or `private, unchanged`).
-Other placements: unchanged. A GitLab repository's placement is
-unchanged as well, public or not: its start does not ask, gh's login
-directory stays readable in its sandbox, and `git push` stays allowed
-and uses the machine's login as before.
+A sandboxed Claude Code placement of a GitLab repository starts with
+gh's login directory hidden as well, public or not and without being
+asked (`forge login: gitlab, login directory hidden`): gh's login is
+GitHub's and serves no push or fetch of that placement. Other
+placements: unchanged. On a GitLab repository `git push` stays allowed
+in the session. `maity` sets up no GitLab login: that push works only
+where you gave the agents' user a git login for that host that the
+session can use, and none in the hidden paths above (`~/.ssh`,
+`~/.git-credentials`, `~/.netrc`, glab's login) serves a sandboxed
+session (`docs/runners.md`, GitLab repositories).
 
 | Layout | What an agent can read or act as | What you must not do |
 |---|---|---|

@@ -3141,8 +3141,8 @@ def test_a_refused_gh_or_glab_rule_names_the_remedy_of_the_hosts_forge() -> None
     commands._check_repositories(report, cfg)
     assert not report.failed
     gitlab_remedy = (
-        "remove it; merge requests and pushes on this GitLab repository go through the lead "
-        "(maity has no GitLab commands yet)"
+        "remove it; merge requests on this GitLab repository go through the lead, and a session "
+        "pushes with its own `git push` (maity has no GitLab commands yet)"
     )
     assert [text for level, text in report.lines if level == "warn"] == [
         "repositories.github.com/o/n: allow 'glab mr list' is not applied: no session runs gh or"

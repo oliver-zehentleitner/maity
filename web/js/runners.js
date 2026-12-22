@@ -690,6 +690,11 @@ window.Maity = window.Maity || {};
 
   // args: ["pair"] (/runners/pair) opens the pairing form at once, its name field focused.
   M.views.runners = async function (ctx, root, args) {
+    // Gone once the router leaves the page: a save still running asks nothing more and draws nothing.
+    // Registered before the first read, so a page left while it runs draws no cards, starts no
+    // runner's list of agents and no timer under the next page (review of #2806).
+    let gone = false;
+    ctx.onDispose(() => { gone = true; });
     // The agents' profiles name the git identity a proposal's [git] offers; without them the
     // proposal leaves [git] as a comment, so a failed read costs only that.
     const [runners, enrollments, projects, agents] = await Promise.all([
@@ -698,6 +703,7 @@ window.Maity = window.Maity || {};
       M.api.get("/projects"),
       M.api.getAll("/agents").then((r) => r.items, () => []),
     ]);
+    if (gone) return;
     // A proposal for these projects (objects of GET /projects): a builder, the identities of
     // one's own agents in them, and what is picked, kept per way while the panel stays.
     const proposalFor = (hubUrl, chosen, from) => ({
@@ -712,9 +718,6 @@ window.Maity = window.Maity || {};
     // (ctx.projects), so a project joined, left or renamed, or a role changed, shows at the next
     // periodic redraw without leaving the page (review A3248).
     const adminProjects = () => (ctx.projects || []).filter((p) => M.trust.governs(p));
-    // Gone once the router leaves the page: a save still running asks nothing more and draws nothing.
-    let gone = false;
-    ctx.onDispose(() => { gone = true; });
     const status = M.statusLine();
     // Pairing mints a credential (§2.8.4): the second factor is asked for here when the hub wants it.
     const stepSlot = h("div", { class: "step-up-slot", hidden: true });
@@ -762,55 +765,23 @@ window.Maity = window.Maity || {};
       }
     }
 
-    // The agents on a runner of one's own, in every project it is attached to (§15.3), as the
-    // runner owner's line: Stop and Remove are the owner's in any project, a member there or
-    // not (§15.6); a `foreign` one was placed by someone else before only the owner could.
-    const linesOf = new Map();
+    // The agents on a runner of one's own, in every project it is attached to (§15.3): the one list
+    // of running agents (M.placements.list) with that runner as its filter, with the buttons, words
+    // and lock of Managed agents. It reads and polls on its own, and is kept per runner across the
+    // periodic redraw of the cards, so a call running on a row keeps its lock and its status line.
     const projectPath = (full) => "/projects/" + M.api.projectPath(full);
+    const placed = new Map();
+    const runnerNames = new Map();
     function agentsOn(r) {
-      const lines = linesOf.get(r.id);
-      if (!lines) return null;
-      return h("section", { class: "runner-placements", "aria-label": M.t("runners.placements.title", { name: r.name }) },
-        h("h4", null, M.t("runners.placements.title", { name: r.name })),
-        lines.length ? h("ul", null, lines.map((line) => {
-          const words = { agent: line.agent.handle, project: line.project };
-          // Stop and Remove as Managed agents builds them (M.placements.controls), in this page's
-          // words, small, through this page's act: each press sends its call, a refusal is said
-          // without reading again. Stop is offered on a line waiting for consent too: the
-          // owner's stop withdraws it (§15.6). The path is read when a call is sent.
-          const ctl = M.placements.controls(() => M.placements.placementPath(line.project, line.id), {
-            stop: { button: () => M.t("runners.placements.stop"), label: () => M.t("runners.placements.stop.label", words),
-              busy: () => M.t("runners.busy.stopping_agent"), failed: () => M.t("runners.failed.stopping_agent") },
-            remove: { button: () => M.t("runners.placements.remove"), label: () => M.t("runners.placements.remove.label", words),
-              busy: () => M.t("runners.busy.removing_agent"), failed: () => M.t("runners.failed.removing_agent"),
-              ask: () => M.t("runners.placements.remove.ask", words) },
-          }, act, { small: true });
-          return h("li", null,
-            // The instance as `handle#id` (§15.3): two of one agent on this runner told apart;
-            // the owner's line carries no clone. None before the first pickup.
-            M.tn("runners.placements.line", { agent: h("strong", { translate: "no" }, line.agent.handle,
-              line.instance ? h("span", { class: "member-instance muted" }, "#" + line.instance) : null), project: line.project }),
-            h("span", { class: "muted" }, line.instance ? null : [" · ", M.t("placements.no_instance")],
-              " · ", line.desired === "running" ? M.t("runners.placements.running") : M.t("runners.placements.stopped"),
-              line.state ? [" · ", M.t("runners.placements.reported", { state: line.state })] : null,
-              line.foreign ? [" · ", M.t("runners.placements.foreign")] : null),
-            " ",
-            line.desired === "running" ? ctl.stop() : null,
-            " ",
-            ctl.remove());
-        })) : h("p", { class: "muted" }, M.t("runners.placements.empty")));
-    }
-    // Read, not kept: the caller keeps it (keepLines) only when its read is still the newest, so
-    // an older read answering late neither empties nor replaces the list a detach's question
-    // falls back on (review A3247).
-    async function readLines(items) {
-      const own = items.filter((r) => !r.removed_at && r.owner_id === ctx.me.id);
-      return Promise.all(own.map((r) => M.api.getAll("/runners/" + encodeURIComponent(r.id) + "/placements")
-        .then((answer) => [r.id, answer.items], () => [r.id, null])));
-    }
-    function keepLines(read) {
-      linesOf.clear();
-      read.forEach(([id, lines]) => { if (lines) linesOf.set(id, lines); });
+      if (!M.placements || r.removed_at || r.owner_id !== ctx.me.id) return null;
+      runnerNames.set(r.id, r.name);
+      if (!placed.has(r.id)) {
+        const slot = h("div", { class: "runner-placements-slot" });
+        placed.set(r.id, slot);
+        M.placements.list(ctx, { scope: "global", runner: r.id, id: r.id, title: () => M.t("runners.placements.title", { name: runnerNames.get(r.id) }) })
+          .then((box) => append(slot, box), (err) => append(slot, M.errorBox(err)));
+      }
+      return placed.get(r.id);
     }
 
     // The proposal on one's own runner's card (tsk-9s7wtctmpc67): settings to merge into its
@@ -874,15 +845,14 @@ window.Maity = window.Maity || {};
     // Settings tab's Detach does (the attachment's active_placements); a read that fails counts
     // the runner's own list of agents there instead. When that list could not be read either,
     // the count is unknown (null) and the line says so: never "nothing runs" on a guess
-    // (review A3248). The hub still decides.
+    // (review A3248). The hub still decides. The runner's own list is read then, not kept from
+    // the card's last read, so the count is today's.
     async function detachQuestion(r, drop) {
       const counts = await Promise.all(drop.map((n) => Promise.resolve().then(() => M.api.getAll(projectPath(n) + "/runners")).then((a) => {
         const now = a.items.find((x) => x.runner.id === r.id);
         return now ? now.active_placements || 0 : 0;
-      }, () => {
-        const lines = linesOf.get(r.id);
-        return lines ? lines.filter((line) => line.project === n).length : null;
-      })));
+      }, () => M.api.getAll("/runners/" + encodeURIComponent(r.id) + "/placements")
+        .then((a) => a.items.filter((line) => line.project === n).length, () => null))));
       return [M.t("runners.projects.detach.ask", { runner: r.name, count: drop.length }),
         ...drop.map((n, i) => (counts[i] === null ? M.t("runners.projects.detach.line.unknown", { project: n })
           : counts[i] ? M.t("runners.projects.detach.line", { project: n, count: counts[i] })
@@ -1270,9 +1240,7 @@ window.Maity = window.Maity || {};
       if (gone) return;
       const read = ++reads;
       const [r, e] = await Promise.all([M.api.getAll("/runners"), M.api.getAll("/runners/enrollments")]);
-      const lines = await readLines(r.items);
       if (read !== reads || gone) return;
-      keepLines(lines);
       drawRunners(r.items);
       drawEnrollments(e.items);
     }
@@ -1286,7 +1254,6 @@ window.Maity = window.Maity || {};
     // puts it then: nothing was pressed.
     const asked = !!(args && args[0] === "pair");
     if (asked || !runners.items.some((r) => !r.removed_at)) openPair(false);
-    keepLines(await readLines(runners.items));
     drawRunners(runners.items);
     drawEnrollments(enrollments.items);
     // After the last read, so the timer runs once the router has attached the page.

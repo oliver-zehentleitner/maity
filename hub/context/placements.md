@@ -527,7 +527,8 @@ text. It never grants a right, changes a scope or skips a check.
 **Status:** active
 **Evidence:** inferred
 **Source:** docs/api.md §15.7 ("The owner is asked when an agent stops", contract #409); implementation session, 2026-10-26
-**Revisit when:** a placement can have more than one outage at a time, or the hub gains a transfer of a profile's owner (the refiling to the new owner needs a trigger then)
+**Revisit when:** a placement can have more than one outage at a time
+**See:** https://github.com/oliver-zehentleitner/maity — 2543fb47-3b68-4b7c-9d61-af3fd1e9e19b — as of 2026-12-22
 
 The placement row keeps `outage_since` and `outage_request_id`. A
 current report of `failed`, or of `exited` with `quota`, opens an
@@ -553,9 +554,6 @@ not follow until the agent has run again.
   placement: wrong as soon as the owner answers `seen`.
 - A table of outages: a placement has at most one open outage, and the
   contract asks for no history of them beyond the requests.
-
-The refiling to a new owner during an outage has no trigger: the hub has
-no transfer of a profile's owner yet.
 
 ## `join_failed` takes any hub error code as its detail
 
@@ -940,8 +938,9 @@ placement and clone, where the owner wants the same clone and branches.
 **Status:** active
 **Evidence:** inferred
 **Source:** card tsk-swrhej87tp0c; the owner's decision req-emyp23q0fhmz (only the owner decides where their agent joins); the approved contract req-dbwaaxf20w1q (docs/api.md §15.6 "A profile that is not a member yet", §15.9, §6.2); the contract's ruling on `member_agents` and the added instance (§3.1, §15.9, commit cd3a12da); the lead's rulings on review A1796 (deletion, `PATCH`, isolation); the lead's and the review lead's ruling on review A1826 (the stored `reports_to`, the profile lock first); the review lead's ruling on review A1833 (the lock only on the caller's own profiles); `hub/tests/test_join_pickup.py`: `test_a_members_placement_reports_only_to_a_manager_still_theirs`, `test_an_admitting_placement_locks_the_profile_before_the_project`, `test_a_placement_naming_another_owners_profile_takes_no_lock_on_it`
-**Revisit when:** placements take `takes_over` or `handover`, an agent may admit a profile, the new-instance rule of §3.1 changes, a member's own join starts re-checking `reports_to` at its exchange, a profile's deletion stops taking the profile's lock before any project's, or a profile's owner can change
+**Revisit when:** placements take `takes_over` or `handover`, an agent may admit a profile, the new-instance rule of §3.1 changes, a member's own join starts re-checking `reports_to` at its exchange, a profile's deletion stops taking the profile's lock before any project's
 **See:** placements.md#a-new-profiles-placement-re-checks-its-creator-at-the-pickup-and-the-exchange — ac153895-7fbe-49a5-adad-6e5403d4fd6f — as of 2026-11-20
+**See:** https://github.com/oliver-zehentleitner/maity — 2543fb47-3b68-4b7c-9d61-af3fd1e9e19b — as of 2026-12-22
 
 A human who owns a profile with no active membership in the project
 places it by `{"agent":{"id"}}`, with the right they would need to create
