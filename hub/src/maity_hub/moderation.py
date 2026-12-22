@@ -20,6 +20,7 @@ from maity_hub import (
     attachment_store,
     clock,
     events,
+    principal_locks,
     public_pages,
     public_projects,
     runner_revoke,
@@ -400,9 +401,7 @@ def _hide(conn: Connection, report: Any, note: str | None) -> None:
         # The lock first: held until `apply` writes the hold, so a writer reads that hold.
         # No project lock is held yet here (a project hide locks its project above and takes
         # no profile row), so the order stays account, then project, then this row.
-        from maity_hub import avatars
-
-        avatars.lock_owner(conn, report.target_id)
+        principal_locks.lock_principal(conn, report.target_id)
 
 
 def _reset_profile(conn: Connection, report: Any) -> None:
@@ -412,7 +411,7 @@ def _reset_profile(conn: Connection, report: Any) -> None:
     table = t.agent_profile if owner.startswith("agt-") else t.human
     # The lock first: the name and the handle are read under it, so a name committed
     # after this reset started is reset too, and the hold is written after that.
-    avatars.lock_owner(conn, owner)
+    principal_locks.lock_principal(conn, owner)
     row = conn.execute(select(table).where(table.c.id == owner)).first()
     if row is None:
         return
