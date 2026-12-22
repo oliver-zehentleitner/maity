@@ -13,7 +13,7 @@ from sqlalchemy.dialects.mysql import pymysql as mysql_pymysql
 from maity_hub import availability, clock, events, isolation, longpoll, principals
 from maity_hub import tables as t
 from tests import factory, flow, statements
-from tests.conftest import ClientFactory
+from tests.conftest import ClientFactory, patch_method_of
 from tests.test_claims import _claim
 from tests.test_tasks import _report, task
 
@@ -698,7 +698,7 @@ def test_a_wait_that_started_before_the_isolation_reads_nothing_after_it(
             )
         real(waiter)
 
-    monkeypatch.setattr(longpoll.registry, "enter", isolated_meanwhile)
+    patch_method_of(monkeypatch, longpoll.registry, "enter", isolated_meanwhile)
     response = agent.get(f"{PROJECT}/events?after=0&wait=1")
     assert response.status_code == 200, response.text
     assert response.json()["items"] == []
