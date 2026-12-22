@@ -31,7 +31,7 @@ from collections.abc import Callable
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import Connection, Engine, delete, insert, select, update
+from sqlalchemy import Connection, Engine, select, update
 from sqlalchemy.exc import NoResultFound
 
 if TYPE_CHECKING:
@@ -43,6 +43,7 @@ from maity_hub import (
     forge,
     forge_access,
     merged,
+    observations,
     public_pages,
     releases,
     rules,
@@ -104,13 +105,7 @@ class Observation:
 
 
 def _cached(conn: Connection, project_id: str, kind: str, ref: str) -> Any:
-    return conn.execute(
-        select(t.forge_observation).where(
-            t.forge_observation.c.project_id == project_id,
-            t.forge_observation.c.kind == kind,
-            t.forge_observation.c.ref == ref,
-        )
-    ).first()
+    return observations.row(conn, project_id, kind, ref)
 
 
 def _read(fg: forge.Forge | Reader, repository: str, kind: str, ref: str) -> dict[str, Any]:
@@ -280,18 +275,7 @@ def _put(
         if stored is not None and stored.observed_at > observed_at:
             # A slower read that started earlier must not replace a newer one.
             return Observation(dict(stored.data), stored.observed_at, fresh=True)
-        conn.execute(
-            delete(t.forge_observation).where(
-                t.forge_observation.c.project_id == project.id,
-                t.forge_observation.c.kind == kind,
-                t.forge_observation.c.ref == ref,
-            )
-        )
-        conn.execute(
-            insert(t.forge_observation).values(
-                project_id=project.id, kind=kind, ref=ref, observed_at=observed_at, data=data
-            )
-        )
+        observations.replace(conn, project.id, kind, ref, observed_at, data)
         if kind == "tag" and data.get("found"):
             _mark_released(conn, project.id, ref, observed_at)
         observation = Observation(data, observed_at, fresh=True)
@@ -454,22 +438,7 @@ def _kept(engine: Engine, project: Any, sha: str, answer: CommitObservation) -> 
         stored = _cached(conn, project.id, COMMIT_ANSWER, sha)
         if stored is not None and stored.observed_at > answer.observed_at:
             return answer  # a slower read that started earlier keeps the newer answer
-        conn.execute(
-            delete(t.forge_observation).where(
-                t.forge_observation.c.project_id == project.id,
-                t.forge_observation.c.kind == COMMIT_ANSWER,
-                t.forge_observation.c.ref == sha,
-            )
-        )
-        conn.execute(
-            insert(t.forge_observation).values(
-                project_id=project.id,
-                kind=COMMIT_ANSWER,
-                ref=sha,
-                observed_at=answer.observed_at,
-                data=data,
-            )
-        )
+        observations.replace(conn, project.id, COMMIT_ANSWER, sha, answer.observed_at, data)
     return answer
 
 

@@ -17,7 +17,7 @@ from typing import Any
 
 from sqlalchemy import Connection, select, update
 
-from maity_hub import clock, forge, forge_access
+from maity_hub import forge, forge_access, observations
 from maity_hub import tables as t
 from maity_hub.cards import dependencies
 from maity_hub.events import emit
@@ -59,18 +59,8 @@ def seed_checklist(texts: list[str]) -> list[dict[str, Any]]:
 
 
 def _observation(conn: Connection, project_id: str, kind: str, ref: str) -> dict[str, Any] | None:
-    row = conn.execute(
-        select(t.forge_observation).where(
-            t.forge_observation.c.project_id == project_id,
-            t.forge_observation.c.kind == kind,
-            t.forge_observation.c.ref == ref,
-        )
-    ).first()
-    if row is None:
-        return None
-    data: dict[str, Any] = dict(row.data)
-    data["observed_at"] = clock.rfc3339(row.observed_at)
-    return data
+    found = observations.row(conn, project_id, kind, ref)
+    return None if found is None else observations.stamped(found)
 
 
 def _entry(
@@ -294,7 +284,7 @@ def tags(conn: Connection, cards: Sequence[Any]) -> dict[str, dict[str, Any] | N
     for row in rows:
         card_id = wanted.get((row.project_id, row.ref))
         if card_id is not None:
-            found[card_id] = {**row.data, "observed_at": clock.rfc3339(row.observed_at)}
+            found[card_id] = observations.stamped(row)
     return found
 
 
