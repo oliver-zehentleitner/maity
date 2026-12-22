@@ -46,13 +46,21 @@ def written(
     for key in given:
         if key not in FIELDS:
             raise invalid({f"first_steps.{key}": "extra_forbidden"})
-    state = visible(stored, start_tabs.memberships(conn, human_id)) or {
-        "project": None,
-        "step": STEPS[0],
-        "skipped": [],
-        "dismissed_at": None,
-        "completed_at": None,
-    }
+    # A stored project is checked against the memberships only when this write keeps it.
+    kept = stored.get("project") if stored is not None and "project" not in given else None
+    if kept is not None:
+        stored = visible(stored, start_tabs.memberships(conn, human_id, [kept]))
+    state = (
+        dict(stored)
+        if stored is not None
+        else {
+            "project": None,
+            "step": STEPS[0],
+            "skipped": [],
+            "dismissed_at": None,
+            "completed_at": None,
+        }
+    )
     if "project" in given:
         project = given["project"]
         if project is not None:
