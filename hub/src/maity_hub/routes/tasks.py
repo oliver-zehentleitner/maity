@@ -50,6 +50,7 @@ from maity_hub import (
 )
 from maity_hub import tables as t
 from maity_hub.access import Membership, member_row, membership
+from maity_hub.areas import area_ok
 from maity_hub.auth.caller import Caller
 from maity_hub.board import history
 from maity_hub.board import links as card_links
@@ -67,7 +68,6 @@ from maity_hub.models import OUT_OF_RANGE, Strict, Written, in_utc, markdown, ti
 from maity_hub.namespace import ProjectRoute
 from maity_hub.policy import REASON_STATES, keep_the_why_effective
 from maity_hub.principals import principal_id
-from maity_hub.routes.members import AREA
 from maity_hub.scopes import OUTSIDE, in_admin_team, role_tokens
 from maity_hub.task_views import task_view, task_views
 
@@ -533,7 +533,7 @@ def _patched_contract(
 
 
 def _check_area(area: str | None) -> None:
-    if area is not None and (not AREA.fullmatch(area) or "/../" in f"/{area}/"):
+    if area is not None and not area_ok(area):
         raise invalid({"area": "invalid_path"})
 
 
