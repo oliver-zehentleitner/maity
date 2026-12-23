@@ -10071,7 +10071,11 @@ while the role is `expert` or `steward` (§2.3, "The steward"): on any
 other member they are `invalid` (`expert_only`); a role change between
 `expert` and `steward` keeps both, and a change to any other role
 clears both. A
-path that is no repository path is `invalid_path`. Every member view
+path that is no repository path is `invalid_path`. No segment of such
+a path may start with `..` (`..`, `..x`, `a/..x`), for a card's `area`,
+a member's `areas` and an expert's `expert_sources` alike; the check is
+made when the path is written, and a stored one is read as it is.
+Every member view
 carries both, `null` and `[]` for a member that is neither an expert
 nor a steward.
 
