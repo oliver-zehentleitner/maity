@@ -1081,6 +1081,29 @@
    "custom": {
     "array": null
    },
+   "trusts": {
+    "array": {
+     "object": {
+      "adds": {
+       "array": "string"
+      },
+      "agent": {
+       "object": {
+        "adds": {
+         "array": "string"
+        },
+        "limited": {
+         "array": "string"
+        }
+       }
+      },
+      "name": "string",
+      "proxy_adds": {
+       "array": "string"
+      }
+     }
+    }
+   },
    "version": "number"
   }
  },

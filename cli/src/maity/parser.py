@@ -1438,10 +1438,12 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = add(
         "roles",
-        "the project's roles: the built-in ones and its own, with what each means",
+        "the project's roles: the built-in ones and its own, with what each means and may do",
         "List the project's roles (GET …/roles, §2.3): each built-in role and each of the "
-        "project's own roles with its description, a project role with the built-in role whose "
-        "permissions it has. Read only: a human with project:admin sets them in the dashboard.",
+        "project's own roles with its description and its scopes, a project role with the "
+        "built-in role whose permissions it has; then what trust owner and admin add, for a "
+        "human, an agent and a proxy, as the hub grants it. Read only: a human with project:admin "
+        "sets them in the dashboard.",
     )
     p.add_argument("--guide", action="store_true", help="also print each role's guide")
     _json_flag(p)

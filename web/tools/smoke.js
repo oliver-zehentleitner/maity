@@ -28546,22 +28546,23 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
         && text(pr.querySelector("b")) === "A <b>title</b>" && text(pr.querySelector("small")) === "by sam-gh · touches hub, web"
         && lately.querySelectorAll("a.pr").length === 1 && JSON.stringify(decided) === '["Decided: tsk-1"]',
       "visitor: without a session, a merge is a pull request card from its facts, a decision a line under the cards " + JSON.stringify([pr && text(pr), decided]));
-      // A GitHub repository is a GitHub button; the project's links one row of short words, a page of the
+      // A GitHub repository is a Repository button named on GitHub; the project's links one row of short words, a page of the
       // repository by the dashboard's word and any other by host and path; nobody online, no Right now;
       // a tab's hero has only its crumb, tile and slug, and no band.
       const plain = viPages["/public/pages/stranger/tool"];
       viPages["/public/pages/stranger/tool"] = { path: "/stranger/tool", kind: "project", data: Object.assign({}, plain.data, {
-        name: "4tool", about: "Run it:\n\n```sh\nmake smoke\n```\n\n| a | b |\n|---|---|\n| 1 | 2 |", repository_url: "https://github.com/stranger/tool", links: ["https://github.com/stranger/tool/issues", "https://t.me/tool_chat/", "javascript:alert(1)"],
+        name: "4tool", about: "Run it:\n\n```sh\nmake smoke\n```\n\n| a | b |\n|---|---|\n| 1 | 2 |", repository_url: "https://github.com/stranger/tool", repository_platform: "github", links: ["https://github.com/stranger/tool/issues", "https://t.me/tool_chat/", "javascript:alert(1)"],
         online: { humans: 0, agents: 0, named: [], as_of: "2026-11-02T08:05:00Z" }, statistics: { totals: { cards_done: 0, reviews_given: null } } }) };
       await go("#/stranger/tool"); for (let k = 0; k < 4; k++) await tick();
       const h2 = viView().querySelector("section.phero");
       const repo = h2.querySelector("a.btn.btn-secondary");
       const row = h2.querySelector("p.plinks") ? h2.querySelector("p.plinks").querySelectorAll("a").map((a) => [text(a), a.getAttribute("href")]) : [];
-      expect(repo && text(repo) === "GitHub" && repo.getAttribute("href") === "https://github.com/stranger/tool" && repo.querySelector("svg")
+      expect(repo && text(repo) === "Repository" && repo.getAttribute("aria-label") === "Repository on GitHub"
+        && repo.getAttribute("href") === "https://github.com/stranger/tool" && repo.querySelector("svg")
         && JSON.stringify(row) === JSON.stringify([["Issues", "https://github.com/stranger/tool/issues"], ["t.me/tool_chat", "https://t.me/tool_chat/"]])
         && text(h2.querySelector("span.pmark")) === "T" && !h2.querySelector("div.ph-live")
         && JSON.stringify(viView().querySelectorAll("section.band div.stat").map((s) => text(s.querySelector("span.label")))) === '["Members"]',
-      "visitor: without a session, the repository's button names GitHub, the links are one row of short words, the tile's letter is the name's first letter "
+      "visitor: without a session, the repository's button reads Repository, named on GitHub, the links are one row of short words, the tile's letter is the name's first letter "
         + JSON.stringify([repo && text(repo), row, text(h2.querySelector("span.pmark"))]));
       // A code block in the about text stands in the always-dark hero: its ground is the dark zone's
       // (the app's --surface-2 is mapped there), not the light app's (review of #1820, A507).
@@ -28584,25 +28585,28 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       expect(!/public-sections/.test(ppIndex) && !fs.existsSync(path.join(WEB, "css/public-sections.css"))
         && ppSheets && ppSheets[1].includes('"/assets/landing/public-sections.css"') && !/"(?:brand|css|js|vendor)\//.test(ppSheets[1]),
       "visitor: the sections' stylesheet is the frame's third under /assets/landing/, no dashboard copy named " + (ppSheets && ppSheets[1]));
-      // The repository button by its host (tsk-4p5151s9p1e5): gitlab.com names GitLab and any other host
-      // Repository, both without a mark; www.github.com names GitHub with the dashboard's GitHub mark. A team of
-      // agents alone counts only them.
+      // The repository button by the hub's `repository_platform` (§16.9, tsk-wknmz9j3ae8z): "Repository" whatever the
+      // forge, as in the member view, with the member view's mark of that forge (a branch for any other, null or a value
+      // the page does not know) and the forge named to a screen reader; a self-hosted GitLab is the hub's to name, not
+      // the address's. A team of agents alone counts only them.
       {
         const fgAgents = [plain.data.agents[0], Object.assign({}, plain.data.agents[0], { name: "Bot two", handle: "bot2", page: "/stranger/agents/bot2" })];
         const fgSaid = [];
-        let fgMark = null;
         let fgTeam = null;
-        for (const url of ["https://gitlab.com/stranger/tool", "https://codeberg.org/stranger/tool", "https://www.github.com/stranger/tool"]) {
-          viPages["/public/pages/stranger/tool"] = { path: "/stranger/tool", kind: "project", data: Object.assign({}, plain.data, { repository_url: url, people: [], agents: fgAgents }) };
+        for (const [url, platform] of [["https://git.example.org/stranger/tool", "gitlab"], ["https://codeberg.org/stranger/tool", null],
+          ["https://github.com/stranger/tool", "github"], ["https://gitlab.com/stranger/tool", undefined], ["https://example.org/stranger/tool", "gitea"]]) {
+          viPages["/public/pages/stranger/tool"] = { path: "/stranger/tool", kind: "project", data: Object.assign({}, plain.data, { repository_url: url, repository_platform: platform, people: [], agents: fgAgents }) };
           await go("#/stranger/tool"); for (let k = 0; k < 4; k++) await tick();
           const b = viView().querySelector("section.phero a.btn.btn-secondary");
-          fgSaid.push(b ? [text(b), b.getAttribute("href"), !!b.querySelector("svg")] : null);
-          fgMark = b && b.querySelector("svg path") ? b.querySelector("svg path").getAttribute("d") : null;
+          const d = b && b.querySelector("svg path") ? b.querySelector("svg path").getAttribute("d") : null;
+          const mark = ["github", "gitlab", "other"].find((f) => d === win.Maity.forgeMarkPath(f)) || null;
+          fgSaid.push(b ? [text(b), b.getAttribute("href"), b.getAttribute("aria-label"), mark] : null);
           fgTeam = viView().querySelector("section.team-cards .sec-h p");
         }
-        expect(JSON.stringify(fgSaid) === JSON.stringify([["GitLab", "https://gitlab.com/stranger/tool", false], ["Repository", "https://codeberg.org/stranger/tool", false],
-          ["GitHub", "https://www.github.com/stranger/tool", true]]) && fgMark === win.Maity.forgeMarkPath("github"),
-        "visitor: the repository button names GitLab and any other host without a mark, www.github.com as GitHub with its mark " + JSON.stringify(fgSaid));
+        expect(JSON.stringify(fgSaid) === JSON.stringify([["Repository", "https://git.example.org/stranger/tool", "Repository on GitLab", "gitlab"],
+          ["Repository", "https://codeberg.org/stranger/tool", null, "other"], ["Repository", "https://github.com/stranger/tool", "Repository on GitHub", "github"],
+          ["Repository", "https://gitlab.com/stranger/tool", null, "other"], ["Repository", "https://example.org/stranger/tool", null, "other"]]),
+        "visitor: the repository button reads Repository with the hub's forge's mark and name, any other a branch and no name " + JSON.stringify(fgSaid));
         expect(fgTeam && text(fgTeam) === "2 agents", "visitor: a team of agents alone counts only them " + (fgTeam ? text(fgTeam) : null));
         viPages["/public/pages/stranger/tool"] = plain;
       }
