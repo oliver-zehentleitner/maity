@@ -1922,14 +1922,45 @@ def test_a_close_while_a_start_is_in_flight_waits_and_no_agent_is_left(
     assert signals(living) == ["-TERM"] and agents_begun(living) == 1
 
 
+def key_after_look(sup: Any) -> None:
+    """The tick's look at the agents is over before a start of that tick gets to its key. The
+    run's first look lists the agents' files, where a start writes and renames from its key
+    on; a listing that meets a file as it is renamed leaves the target unread with a time to
+    try again (`_read_push_agents`). Which of the two threads is first there is nothing a
+    test may leave open that asserts on the whole state."""
+    looked, look, key = threading.Event(), sup._end_push_agents, sup._push_key
+
+    def looks(*args: Any) -> None:
+        try:
+            look(*args)
+        finally:
+            looked.set()
+
+    def keyed(*args: Any) -> bool:
+        assert looked.wait(20), "the tick never got to its look"
+        return bool(key(*args))
+
+    sup._end_push_agents, sup._push_key = looks, keyed
+
+
+@pytest.mark.parametrize("target", ["read", "unread"])
 def test_a_start_decided_in_a_tick_keeps_that_tick_from_ending_the_placements_former_agent(
-    living: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+    living: dict[str, Any], monkeypatch: pytest.MonkeyPatch, target: str
 ) -> None:
     """Review round 3 of #2819, 1B: a placement with a settled entry (its session read dead)
     gets a new generation, and the same tick decides its start. That tick's look at the agents
     comes before the start's thread reaches the key. It must not end the former agent then,
-    nor drop the entry: the start does both, in its own thread, and begins its own."""
+    nor drop the entry: the start does both, in its own thread, and begins its own.
+
+    Both states the run's one look for a former run's agents can leave: the target read, and
+    the target unread with a time to try again (no answer here; in a run, also a listing
+    beside a start's writes). The second failed this test once when it asked for an empty
+    `push_retry` and left the two threads' order open (tsk-h4fjmkhd0ghs)."""
     sup, backend = living["sup"], living["backend"]
+    unread = ("", "local")
+    if target == "unread":  # the look at `agents` itself is the one that gets no answer
+        unanswered(monkeypatch, {"record": where_of(living).parents[1]})
+    key_after_look(sup)
     where = begun(living)
     sup.tick()
     backend.exit(SESSION, 1)
@@ -1938,7 +1969,12 @@ def test_a_start_decided_in_a_tick_keeps_that_tick_from_ending_the_placements_fo
     sup.update([stub_placement(generation=2)])
     sup.tick()  # reads the session dead, decides the start, looks at the agents
     assert reached.wait(20)
-    assert sup.push_held == {HELD: None} and sup.push_retry == {}
+    assert sup.push_held == {HELD: None}  # and the claim took the failed end's time with it
+    if target == "read":
+        assert sup.push_retry == {} and sup.push_read == {"local"}
+    else:
+        assert sup.push_retry == {unread: living["clock"].now + supervisor.PUSH_RETRY}
+        assert sup.push_read == set()
     assert signals(living) == [] and list(procs(living)) == ["4242"] and where.is_dir()
     assert record_of(living).read_text() == RECORDED  # nor emptied by that tick
     go.set()
