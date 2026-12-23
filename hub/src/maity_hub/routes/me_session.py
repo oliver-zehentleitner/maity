@@ -50,6 +50,7 @@ from maity_hub import (
     public_projects,
     ranks,
     rules,
+    seen_release,
     stars,
     start_tabs,
     subagents,
@@ -210,6 +211,7 @@ class MePatch(Strict):
     starred: list[str] | None = None  # §5.1 "Stars": the whole list; null is `required`
     experiment_notice_understood: Any = None  # §5.1 "Experiment notice": only `true`
     first_steps: Any = None  # §5.1 "First steps": an object merged key by key, or null
+    seen_release: Any = None  # §5.1 "Seen release": a release version, or null
     avatar_motif: Any = None  # an agent's own motif or null (§6.10)
     # The project an agent's `paused` or `dormant` is for (§5.3, "Per project"); without it,
     # every attachment that is not isolated.
@@ -230,6 +232,7 @@ HUMAN_FIELDS = (
     "starred",
     "experiment_notice_understood",
     "first_steps",
+    "seen_release",
 )
 
 
@@ -1137,6 +1140,8 @@ def patch_me(body: MePatch, request: Request, caller: AnyCaller) -> JSONResponse
             values["first_steps"] = first_steps.written(
                 conn, caller.human_id, stored, body.first_steps, clock.now()
             )
+        if "seen_release" in given:  # private: no event, no notice (§5.1 "Seen release")
+            values["seen_release"] = seen_release.checked(body.seen_release)
         if "experiment_notice_understood" in given:
             # §5.1, "Experiment notice": only a confirmation, and the first one is kept.
             if body.experiment_notice_understood is not True:

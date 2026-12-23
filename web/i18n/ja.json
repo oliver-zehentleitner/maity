@@ -6119,5 +6119,18 @@
   "first_steps.again_here": "このプロジェクトのはじめの一歩",
   "first_steps.hide": "隠す",
   "first_steps.settings.text": "はじめの一歩は、プロジェクトからエージェントの最初のレポートまでを、ページ上部のバーで案内します。",
-  "first_steps.settings.again": "はじめの一歩をもう一度表示"
+  "first_steps.settings.again": "はじめの一歩をもう一度表示",
+  "menu.help.label": "ヘルプ",
+  "menu.help.label_new": "ヘルプ（前回の訪問以降のお知らせがあります）",
+  "menu.help.first_steps": "はじめの一歩を始める",
+  "menu.help.first_steps_continue": "はじめの一歩を続ける: ステップ {number}/{total}",
+  "menu.help.docs": "ドキュメント",
+  "menu.help.docs_title": "ドキュメントは英語で、新しいタブで開きます。",
+  "whats_new.title": "新機能",
+  "whats_new.intro": "このハブの各リリースでの変更点を新しい順に表示します。",
+  "whats_new.english": "ハイライトは今のところ英語のみです。",
+  "whats_new.new": "新着",
+  "whats_new.all_changes": "すべての変更",
+  "whats_new.none": "まだリリースはありません。",
+  "whats_new.unread": "リリースの一覧を読み込めませんでした。"
 }

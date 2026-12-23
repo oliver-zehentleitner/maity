@@ -91,6 +91,7 @@ def test_a_human_sees_every_membership_with_its_open_requests(
         "start_tabs": None,  # §5.1: every membership opens as a tab
         "starred": [],  # §5.1 "Stars": no public project kept without a membership
         "first_steps": None,  # §5.1 "First steps": not started, not dismissed
+        "seen_release": None,  # §5.1 "Seen release": no release marked seen
     }
     assert body["projects"] == [
         {

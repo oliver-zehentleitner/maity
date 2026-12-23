@@ -2106,9 +2106,9 @@ window.Maity = window.Maity || {};
     const now = Date.now();
     while (selfRenames.length && now - selfRenames[0] >= 86400000) selfRenames.shift();
     if (selfRenames.length >= 3) fail(429, "rate_limited", "too many renames", path);
-    selfRenames.push(now);
     mm.aliases = aliases.filter((a) => a !== wanted).concat([mm.handle]);
     mm.handle = wanted;
+    return true;  // the caller counts the rename (`selfRenames`) once its request is stored
   }
   // A profile's handle and git identity as §6.3 and §6.24 check them.
   function agentFields(body, agent, list) {
@@ -3821,13 +3821,22 @@ window.Maity = window.Maity || {};
     // parts the body names apply; it is on while one part is. The note names
     // the parts set while on, both while off (what switching on would send).
     ["PATCH", /^\/me$/, (m, body, path) => {
-      const mm = me().member;
-      if (mm.kind !== "human") fail(403, "forbidden", "a human's own change", path, { reason: "humans_only" });
+      // A refusal changes nothing (§5.1), as the hub's one transaction: every field is checked
+      // and written on a copy, which `stored` takes only once the whole request has passed.
+      const stored = me().member;
+      if (stored.kind !== "human") fail(403, "forbidden", "a human's own change", path, { reason: "humans_only" });
+      const mm = JSON.parse(JSON.stringify(stored));
+      let starred = null;
       // §6.24: a rename gives the handle up as an alias; a handle alone is a whole request.
-      if ("handle" in body) {
-        renameSelf(mm, body.handle, path);
-        if (Object.keys(body).length === 1) return meView();
-      }
+      const renamed = "handle" in body && renameSelf(mm, body.handle, path);
+      const done = () => {
+        Object.assign(stored, mm);
+        if (renamed) selfRenames.push(Date.now());
+        if ("interface_language" in body) fixtures()["auth-session.json"].member.interface_language = mm.interface_language;
+        if (starred) starredIds = starred;
+        return meView();
+      };
+      if ("handle" in body && Object.keys(body).length === 1) return done();
       // The person's public page (§16.9): plain text as §1.7.1 has it, nothing kept (Cc, Cf,
       // Cs, Co, Cn, Zl, Zp; with the u flag a lone surrogate is Cs, a pair is not), named
       // before the length of at most 280 characters, counted in code points as the hub does.
@@ -3873,7 +3882,6 @@ window.Maity = window.Maity || {};
           fail(400, "invalid", "the request does not validate", path, { fields: { interface_language: "unknown_language" } });
         }
         mm.interface_language = chosen;
-        fixtures()["auth-session.json"].member.interface_language = chosen;
       }
       // §5.1 "Start tabs": always the whole list, projects of one's own, each once; null resets.
       if ("start_tabs" in body) {
@@ -3886,7 +3894,7 @@ window.Maity = window.Maity || {};
       }
       // §5.1 "Stars", as hub/stars.py `checked`: always the whole list; a hidden entry (a project
       // not public now) keeps its place, a membership is `member`, an unknown id `not_public`.
-      if ("starred" in body) starredIds = starredChecked(body.starred, path);
+      if ("starred" in body) starred = starredChecked(body.starred, path);
       // §5.1 "Experiment notice": only `true`; the first confirmation's time is kept.
       if ("experiment_notice_understood" in body) {
         if (body.experiment_notice_understood !== true) fail(400, "invalid", "the request does not validate", path, { fields: { experiment_notice_understood: "must_be_true" } });
@@ -3926,8 +3934,18 @@ window.Maity = window.Maity || {};
           mm.first_steps = { project: state.project, step: state.step, skipped: state.skipped, dismissed_at: state.dismissed_at, completed_at: state.completed_at, updated_at: now };
         }
       }
-      const profileFields = ["public_profile", "public_presence", "public_stats", "public_agents", "public_bio", "website", "social", "links_visible", "handle", "interface_language", "start_tabs", "starred", "experiment_notice_understood", "first_steps"];
-      if (Object.keys(body).length && Object.keys(body).every((k) => profileFields.includes(k))) return meView();
+      // §5.1 "Seen release", as hub/seen_release.py `checked`: a release version replaces the
+      // stored one, `null` clears it; the hub orders nothing. A refusal changes nothing.
+      if ("seen_release" in body) {
+        const given = body.seen_release;
+        const refuse = (code) => fail(400, "invalid", "the request does not validate", path, { fields: { seen_release: code } });
+        if (given !== null && typeof given !== "string") refuse("string_type");
+        if (given !== null && [...given].length > 64) refuse("too_long");  // code points, as Python's len
+        if (given !== null && !/^[0-9]+\.[0-9]+\.[0-9]+(?:(?:a|b|rc)[0-9]+|[-+][0-9A-Za-z.+-]+)?$/.test(given)) refuse("format");
+        mm.seen_release = given;
+      }
+      const profileFields = ["public_profile", "public_presence", "public_stats", "public_agents", "public_bio", "website", "social", "links_visible", "handle", "interface_language", "start_tabs", "starred", "experiment_notice_understood", "first_steps", "seen_release"];
+      if (Object.keys(body).length && Object.keys(body).every((k) => profileFields.includes(k))) return done();
       const fields = {};
       const MEAT = ["meat_proxy", "meat_proxy_lead", "meat_proxy_hands"];
       if (!MEAT.some((k) => k in body && body[k] !== null)) fields.meat_proxy = "required";
@@ -3941,7 +3959,7 @@ window.Maity = window.Maity || {};
       mm.meat_proxy_note = ["This person says: I am a meat proxy."]
         .concat(parts[0] ? ["Lead me step by step rather than expecting me to explain."] : [])
         .concat(parts[1] ? ["When you need a human's hands, come to me first."] : []).join(" ");
-      return meView();
+      return done();
     }],
     // §6.26 Organisations: humans only; a caller who is not a member gets not_found,
     // one whose role does not allow the call forbidden (org_role).

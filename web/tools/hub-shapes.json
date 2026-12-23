@@ -248,6 +248,7 @@
      "public_presence": "boolean",
      "public_profile": "boolean",
      "public_stats": "boolean",
+     "seen_release": "null",
      "social": {
       "object": {}
      },

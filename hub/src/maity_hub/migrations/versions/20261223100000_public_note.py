@@ -10,7 +10,7 @@ itself, shown on its public page.
 The downgrade drops the table, and with it every note written since, and the column.
 
 Revision ID: 20261223100000_public_note
-Revises: 20261222123019_first_steps
+Revises: 20261223054728_seen_release
 Create Date: 2026-12-23
 """
 
@@ -21,7 +21,7 @@ from alembic import op
 from sqlalchemy.dialects import mysql
 
 revision: str = "20261223100000_public_note"
-down_revision: str | None = "20261222123019_first_steps"
+down_revision: str | None = "20261223054728_seen_release"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

@@ -125,6 +125,8 @@ def human_body(conn: Connection, human_id: str) -> dict[str, Any]:
             "starred": stars.visible(conn, human.starred, [p["id"] for p in projects]),
             # §5.1 "First steps": the dashboard's own state, null until started or dismissed.
             "first_steps": first_steps.visible(human.first_steps, (p["id"] for p in projects)),
+            # §5.1 "Seen release": the newest release seen in "What's new", null until marked.
+            "seen_release": human.seen_release,
             "terms": (
                 {
                     "version": human.terms_version,

@@ -859,6 +859,7 @@ def _remove_person(conn: Connection, human_id: str, secret_key: bytes | None) ->
             start_tabs=None,  # project ids only, but the person's choice (§5.1)
             starred=None,  # the public projects the person kept (§5.1 "Stars", §2.9)
             first_steps=None,  # where the person's first steps stood (§5.1 "First steps")
+            seen_release=None,  # the newest release the person had seen (§5.1 "Seen release")
             experiment_notice_understood_at=None,  # the person's own confirmation (§5.1)
             broadcasts=None,  # the owner's choice of hub broadcasts (§16.12)
             discuss_first=False,  # the person's "discuss first" switch (§19.4), its default

@@ -310,6 +310,7 @@ def _account(conn: Connection, human: Any) -> dict[str, Any]:
         "first_steps": first_steps.visible(
             human.first_steps, start_tabs.memberships(conn, human.id)
         ),
+        "seen_release": human.seen_release,  # §5.1 "Seen release", as `GET /me` shows it
         "preferences": (
             {
                 "markdown": prefs.markdown,

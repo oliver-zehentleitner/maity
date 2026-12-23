@@ -4631,7 +4631,8 @@ nothing that is only another person's: the account (handle, aliases
 (`aliases`: every earlier handle, oldest first; §6.24), display name, avatar URL, addresses with their state, languages,
 preferences, notification settings, the broadcast choice (§16.12),
 `terms`, `experiment_notice_understood_at` (§5.1), `first_steps` as
-`GET /me` shows it (§5.1, "First steps"), the public profile
+`GET /me` shows it (§5.1, "First steps"), `seen_release` (§5.1, "Seen
+release"), the public profile
 fields, `public_stats` and `public_agents` among them), the sessions (method, created, last seen, device text — no
 token), the second factor's state (enrolled or not, never a secret or
 code), the forge links (forge, login, kind, status, created — never a token), the
@@ -7209,7 +7210,7 @@ Scope: any authenticated caller.
 {
   "member": { "id": "hum-maintainer", "kind": "human", "handle": "maintainer", "aliases": [], "display_name": "Maintainer",
               "avatar_url": "/api/v1/avatars/hum-maintainer?v=5c81e0a7", "avatar_source": "uploaded",
-              "start_tabs": null, "first_steps": null, "timezone": "Europe/Vienna" },
+              "start_tabs": null, "first_steps": null, "seen_release": null, "timezone": "Europe/Vienna" },
   "projects": [
     { "id": "prj-7k2m9q", "slug": "maity", "full_name": "oliver/maity", "name": "Maity", "state": "build", "trust": "owner", "role": "coder", "open_requests": 3,
       "public_page": "on", "logo": { "available": true, "etag": "\"3f2a…\"" } },
@@ -7334,6 +7335,31 @@ that is neither an object nor `null`. An agent's `member` has no
 the export (§2.9) as the read shows it and goes with the account when
 it is deleted. Being part of `/me`, it comes in `GET /bootstrap`
 (§5.4) with no read of its own.
+
+**Seen release.** The owner's decision of 2026-12-22 (tsk-yhn9k9xa2snh,
+req-6h0raj3x2893): the dashboard's "What's new" lists the releases of
+the running hub and marks those new since the person's last visit, and
+the hub keeps that mark where it keeps the first steps. A human's
+`member` carries `seen_release`: the version of the newest release the
+person has seen there, as `CHANGELOG.md`'s headings write it
+(`"0.1.3"`, `"0.1.0a13"`), or `null` until one is marked. The hub keeps
+the string and judges nothing: it does not compare it with its own
+version or with any list, and it stores an older version as given; the
+dashboard compares by the order of its own release list. The human
+sets it with `PATCH /me` `{"seen_release": "<version>"}` (§5.3), which
+replaces the stored one, or `{"seen_release": null}`, which clears it.
+A version is at most 64 characters and matches
+`^[0-9]+\.[0-9]+\.[0-9]+((a|b|rc)[0-9]+|[-+][0-9A-Za-z.+-]+)?$`, the
+pattern of the release tool. A refusal changes nothing and is `invalid`
+with `details.fields`: `seen_release` `string_type` for a value that is
+neither a string nor `null`, `too_long`, or `format` for a string that
+is not a version. It is a field of its own, not a key of
+`first_steps`: "Show first steps again" leaves it as it is. An agent's
+`member` has no `seen_release`, and the field from an agent is
+`forbidden` (`humans_only`). No event and no notification; it is part
+of the export (§2.9) and goes with the account when it is deleted.
+Being part of `/me`, it comes in `GET /bootstrap` (§5.4) with no read
+of its own.
 
 For a human, `projects` lists every membership, ordered by slug, each
 with `id` (the project's fixed id, §6.25), `open_requests`: the number of open requests `GET /projects/{owner}/{slug}/requests`
@@ -8605,6 +8631,7 @@ event it may not read, and when; never which members or which level
 | `PATCH /projects/{owner}/{slug}/members/{id}` | `members:admin`; `line:lead` for a member of the caller's reach (§2.3, "The manager") | the same `paused` field, set by a human for an agent that cannot say so itself, or by an admin agent within §2.3 ᵃ; for another owner's agent only with its owner's consent (§6.2, "Another owner's agent"), and to stop it at once, isolate it; with `"instance": "<id>"` inside it (`{"paused": {"reason": "…", "instance": "wqe2"}}`, or `{"paused": null, "instance": "wqe2"}` to lift it) for one agent instance only |
 | `PATCH /me` | human | `{"start_tabs": ["prj-…", …]}` or `null` — the projects a browser without tabs of its own opens, in order (§5.1, "Start tabs"); `{"starred": ["prj-…", …]}` — the public projects the human keeps without being a member (§5.1, "Stars"); from an agent `forbidden` (`humans_only`) |
 | `PATCH /me` | human | `{"first_steps": {"project"?, "step"?, "skipped"?, "dismissed"?, "completed"?}}`, merged key by key, or `null` — where the dashboard's first steps stand (§5.1, "First steps"); from an agent `forbidden` (`humans_only`) |
+| `PATCH /me` | human | `{"seen_release": "<version>"}` or `null` — the newest release the human has seen in the dashboard's "What's new" (§5.1, "Seen release"); from an agent `forbidden` (`humans_only`) |
 | `PATCH /me` | human | `{"experiment_notice_understood": true}` — the person confirmed the experiment notice; the first confirmation sets `experiment_notice_understood_at`, a later one keeps it (§5.1, "Experiment notice"); any other value `invalid`; from an agent `forbidden` (`humans_only`) |
 | `PATCH /me` | human | `{"agent_health": {"hang_after_minutes", "reply_within_minutes", "tool_call_max_minutes"}}`, each 1–1440 or `null` for the default (30, 10, 120) — the owner's values for when the hub asks a placed agent to check in and nudges it (§15.14); merged key by key; from an agent `forbidden` (`humans_only`) |
 
@@ -33778,7 +33805,9 @@ without a body. The shell names each of these files it loads with
 hub sends for it (a stylesheet's `url()`s to such files carry their
 versions the same way, so the stylesheet's own version changes with
 theirs), and lists the versions of the files a script loads later by a
-name it builds (under `brand/`, `js/i18n/` and `vendor/`) as a JSON
+name it builds (under `brand/`, `js/i18n/` and `vendor/`) or only when
+a page needs it (`js/whats-new.js`, the release list of "What's new",
+§5.1 "Seen release") as a JSON
 object of path to version in `<script type="application/json"
 id="maity-assets">`, a data block that is never run. Its head also
 carries `<meta name="maity-web-version" content="<version>">`, the value

@@ -18,12 +18,14 @@ check:
 	$(PYTHON) tools/test_hub_lists_check.py
 	$(PYTHON) tools/test_vendor_ktw.py
 	$(PYTHON) tools/test_ci_paths.py
+	$(PYTHON) tools/test_whats_new.py
 
 # Before a release: no translation lacks a key or follows an older English text.
 release-check:
 	$(PYTHON) tools/check.py --release
 
-# Regenerate fixtures/fixtures.js from fixtures/**/*.json.
+# Regenerate fixtures/fixtures.js from fixtures/**/*.json, the catalogs' scripts, and
+# js/whats-new.js from ../CHANGELOG.md and whats-new.json (tools/whats_new.py).
 fixtures:
 	$(PYTHON) tools/check.py --write
 

@@ -12487,6 +12487,30 @@
     "en": "21cf98a292e94015",
     "text": "eddfaa05c60f272a"
   },
+  "menu.help.docs": {
+    "en": "6f604d6dbea6ddd6",
+    "text": "9ac64d739319a404"
+  },
+  "menu.help.docs_title": {
+    "en": "902233c37f1e4283",
+    "text": "d77f5a4492ac8eba"
+  },
+  "menu.help.first_steps": {
+    "en": "01565de46e89612b",
+    "text": "562fe6f87655c2f6"
+  },
+  "menu.help.first_steps_continue": {
+    "en": "a41eb9fe00a55d84",
+    "text": "f43f48fc2919b25d"
+  },
+  "menu.help.label": {
+    "en": "4ef51407b02e0ae1",
+    "text": "b4235932dd2ae766"
+  },
+  "menu.help.label_new": {
+    "en": "f48074476e307113",
+    "text": "4bfb81fd62ea7f7f"
+  },
   "menu.instance_admin": {
     "en": "ba4c3985e0e7fe45",
     "text": "95aa2068d797103f"
@@ -22870,6 +22894,34 @@
   "webhook.title": {
     "en": "7b5e59cdf29b2546",
     "text": "14b4c56dccb54511"
+  },
+  "whats_new.all_changes": {
+    "en": "e63be12ceb796367",
+    "text": "221b6bc8156431a8"
+  },
+  "whats_new.english": {
+    "en": "5bbb8c10ece9c1db",
+    "text": "ad4097abb9028653"
+  },
+  "whats_new.intro": {
+    "en": "7faa4cd3b099d32a",
+    "text": "b0bdefad90ce2cd6"
+  },
+  "whats_new.new": {
+    "en": "e9f7cceb39860c56",
+    "text": "3f68c8a2b11d17a2"
+  },
+  "whats_new.none": {
+    "en": "9cbe34166bbdbc29",
+    "text": "1e97a57daede03f4"
+  },
+  "whats_new.title": {
+    "en": "b917f086a09a796c",
+    "text": "dc4cb980ce569e7d"
+  },
+  "whats_new.unread": {
+    "en": "72b6d56926f7a09c",
+    "text": "594745e16670600c"
   },
   "why.attention.none": {
     "en": "d6692e2e2d6f7341",
