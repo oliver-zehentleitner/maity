@@ -6281,5 +6281,18 @@
   "first_steps.again_here": "Primi passi per questo progetto",
   "first_steps.hide": "Nascondi",
   "first_steps.settings.text": "I primi passi portano da un progetto al primo rapporto del tuo agente, con una barra sopra le pagine.",
-  "first_steps.settings.again": "Mostra di nuovo i primi passi"
+  "first_steps.settings.again": "Mostra di nuovo i primi passi",
+  "menu.help.label": "Aiuto",
+  "menu.help.label_new": "Aiuto, con novità dalla tua ultima visita",
+  "menu.help.first_steps": "Inizia i primi passi",
+  "menu.help.first_steps_continue": "Continua i primi passi: passo {number} di {total}",
+  "menu.help.docs": "Documentazione",
+  "menu.help.docs_title": "La documentazione è in inglese e si apre in una nuova scheda.",
+  "whats_new.title": "Novità",
+  "whats_new.intro": "Cosa è cambiato per te in ogni release di questo hub, dalla più recente.",
+  "whats_new.english": "Per ora i punti salienti sono in inglese.",
+  "whats_new.new": "Nuovo",
+  "whats_new.all_changes": "Tutte le modifiche",
+  "whats_new.none": "Nessuna release è ancora in elenco.",
+  "whats_new.unread": "Non è stato possibile caricare l'elenco delle release."
 }

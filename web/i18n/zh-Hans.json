@@ -6119,5 +6119,18 @@
   "first_steps.again_here": "这个项目的入门步骤",
   "first_steps.hide": "隐藏",
   "first_steps.settings.text": "入门步骤用页面上方的一栏，引导你从一个项目走到你的智能体的第一份报告。",
-  "first_steps.settings.again": "再次显示入门步骤"
+  "first_steps.settings.again": "再次显示入门步骤",
+  "menu.help.label": "帮助",
+  "menu.help.label_new": "帮助，自你上次访问以来有新内容",
+  "menu.help.first_steps": "开始入门步骤",
+  "menu.help.first_steps_continue": "继续入门步骤：第 {number} 步，共 {total} 步",
+  "menu.help.docs": "文档",
+  "menu.help.docs_title": "文档为英文，会在新标签页中打开。",
+  "whats_new.title": "新功能",
+  "whats_new.intro": "此 hub 每次发布为你带来的变化，最新的在前。",
+  "whats_new.english": "亮点目前只有英文。",
+  "whats_new.new": "新",
+  "whats_new.all_changes": "全部更改",
+  "whats_new.none": "尚未列出任何发布。",
+  "whats_new.unread": "无法加载发布列表。"
 }

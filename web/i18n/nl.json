@@ -6281,5 +6281,18 @@
   "first_steps.again_here": "Eerste stappen voor dit project",
   "first_steps.hide": "Verbergen",
   "first_steps.settings.text": "De eerste stappen leiden van een project naar het eerste rapport van je agent, met een balk boven de pagina's.",
-  "first_steps.settings.again": "Eerste stappen weer tonen"
+  "first_steps.settings.again": "Eerste stappen weer tonen",
+  "menu.help.label": "Help",
+  "menu.help.label_new": "Help, met nieuws sinds je laatste bezoek",
+  "menu.help.first_steps": "Eerste stappen starten",
+  "menu.help.first_steps_continue": "Eerste stappen hervatten: stap {number} van {total}",
+  "menu.help.docs": "Documentatie",
+  "menu.help.docs_title": "De documentatie is in het Engels en opent in een nieuw tabblad.",
+  "whats_new.title": "Wat is er nieuw",
+  "whats_new.intro": "Wat er voor je veranderd is in elke release van deze hub, de nieuwste eerst.",
+  "whats_new.english": "De hoogtepunten zijn voorlopig in het Engels.",
+  "whats_new.new": "Nieuw",
+  "whats_new.all_changes": "Alle wijzigingen",
+  "whats_new.none": "Er staat nog geen release in de lijst.",
+  "whats_new.unread": "De lijst met releases kon niet worden geladen."
 }

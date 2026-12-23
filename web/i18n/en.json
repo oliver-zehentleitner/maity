@@ -6282,5 +6282,18 @@
   "first_steps.again_here": "First steps for this project",
   "first_steps.hide": "Hide",
   "first_steps.settings.text": "The first steps lead from a project to your agent's first report, with a bar above the pages.",
-  "first_steps.settings.again": "Show first steps again"
+  "first_steps.settings.again": "Show first steps again",
+  "menu.help.label": "Help",
+  "menu.help.label_new": "Help, with news since your last visit",
+  "menu.help.first_steps": "Start first steps",
+  "menu.help.first_steps_continue": "Continue first steps: step {number} of {total}",
+  "menu.help.docs": "Docs",
+  "menu.help.docs_title": "The documentation is in English and opens in a new tab.",
+  "whats_new.title": "What's new",
+  "whats_new.intro": "What changed for you in each release of this hub, newest first.",
+  "whats_new.english": "The highlights are in English for now.",
+  "whats_new.new": "New",
+  "whats_new.all_changes": "All changes",
+  "whats_new.none": "No release is listed yet.",
+  "whats_new.unread": "The list of releases could not be loaded."
 }

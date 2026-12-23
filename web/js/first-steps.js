@@ -448,5 +448,24 @@ window.Maity = window.Maity || {};
       h("p", { class: "muted" }, M.t("first_steps.settings.text")), h("p", null, again), status.el) };
   }
 
-  M.firstSteps = { draw, created, section, STEPS };
+  // The help menu's door (tsk-42dgb3myqgmq): Start leads to the welcome on All projects, Continue to
+  // where the bar stands, and after done or dismissed it is Show first steps again (§5.1: `null`).
+  // An earlier Later goes; a write that fails leads to that button in Settings, which says why.
+  function menuItem(ctx) {
+    if (!ctx.me || ctx.me.kind !== "human") return null;
+    const state = ctx.me.first_steps || null;
+    const finished = !!state && !!(state.dismissed_at || state.completed_at);
+    const welcome = () => { store(LATER, null); [held, asked] = [null, true]; lead("/all"); };
+    if (finished) {
+      return { key: "first-steps", label: M.t("first_steps.settings.again"),
+        onSelect: () => save(ctx, null).then(welcome, () => M.route.go("/account/settings")) };
+    }
+    if (!state) return { key: "first-steps", label: M.t("menu.help.first_steps"), onSelect: welcome };
+    const entry = state.project ? ctx.projects.find((p) => p.id === state.project) || null : null;
+    const step = entry || state.step === "project" ? state.step : "project";
+    return { key: "first-steps", label: M.t("menu.help.first_steps_continue", { number: M.fmt.number(STEPS.indexOf(step) + 1), total: M.fmt.number(STEPS.length) }),
+      onSelect: () => { store(LATER, null); held = null; lead(stepLink(ctx, step, entry) || "/all"); } };
+  }
+
+  M.firstSteps = { draw, created, section, menuItem, STEPS };
 })(window.Maity);

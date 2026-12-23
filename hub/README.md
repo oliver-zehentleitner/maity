@@ -624,6 +624,14 @@ under the same version. Per deploy:
    The pull request also carries a docs pass: `docs/install/quickstart.md`,
    `docs/getting-started.md` and `docs/install/README.md` read against the
    release, with fixes in the same pull request.
+   It also writes the release's highlights for the dashboard's What's new:
+   2 to 4 short sentences in plain words for the people who use Maity, in
+   English, under the version in `web/whats-new.json` (a translation under
+   its language's tag, with as many sentences), then `make -C web fixtures`
+   rebuilds `web/js/whats-new.js` from that file and `CHANGELOG.md`. The web
+   job runs on a change of `CHANGELOG.md` and fails while that file is not
+   rebuilt; a release without highlights shows its version, date and "All
+   changes" only.
 2. ci passes on the push of that merge to main (`ci-ok`).
 3. The maintainer pushes the tag `v<version>` on that merge commit, and
    nobody else pushes a `v*` tag. The tag runs `release-hub.yml` (the package

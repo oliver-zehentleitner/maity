@@ -177,6 +177,7 @@ window.Maity = window.Maity || {};
     if (parts[0] === "login") return { scope: "login" };
     if (parts[0] === "all" && parts[1] === "jour-fixe") return { scope: "all-jour-fixe" };
     if (parts[0] === "all" && parts[1] === "why") return { scope: "all-why" };
+    if (parts[0] === "all" && parts[1] === "whats-new") return { scope: "all-whats-new" };
     if (parts[0] === "all") return { scope: "all" };
     if (parts[0] === "new") return { scope: "new" };
     // Signed in, /explore is the Explore tab (§16.9, "Explore, signed in"); signed out the hub's page.
@@ -1679,6 +1680,9 @@ window.Maity = window.Maity || {};
     chats: { title: () => M.t("view.chats"), view: (ctx, root, where) => M.views.chats(ctx, root, where.args || []) },
     "all-jour-fixe": { title: () => M.t("all.page.jour_fixe"), view: (ctx, root) => M.views.allJourFixe(ctx, root) },
     "all-why": { title: () => M.t("all.page.why"), view: (ctx, root) => M.views.allWhy(ctx, root) },
+    // Reached from the help menu, in the All projects frame without a tab of its own (tsk-42dgb3myqgmq).
+    "all-whats-new": { title: () => M.t("whats_new.title"), view: (ctx, root) => M.views.whatsNew(ctx, root),
+      shown: (ctx, root, here) => M.whatsNew.opened(ctx, root, here) },
     observe: { header: () => M.t("header.observe"), title: (where) => M.t("view.read_along", { slug: where.slug }),
       view: (ctx, root, where) => M.views.observe(ctx, root, where) },
     new: { header: () => M.t("header.new"), title: () => M.t("view.new_project"), view: (ctx, root) => M.views.newProject(ctx, root) },
@@ -1744,14 +1748,28 @@ window.Maity = window.Maity || {};
         { label: M.t("menu.add.project"), href: "/new", current: ctx.scope === "new" },
       ],
     }) : null;
+    // "?": first steps, What's new and the docs (tsk-42dgb3myqgmq, the owner's variant B). The dot
+    // says a release is new since the last visit (js/all-pages.js mark). On a narrow phone the
+    // entries move into the profile menu (css: .help-box).
+    const dot = () => { const d = h("span", { class: "help-dot", "aria-hidden": "true" }); d.hidden = true; return d; };
+    const helpItems = () => [
+      M.firstSteps.menuItem(ctx),
+      { key: "whats-new", label: [M.t("whats_new.title"), ctx.helpNew ? [" ", h("span", { class: "whats-new-mark" }, M.t("whats_new.new"))] : null],
+        href: "/all/whats-new", current: ctx.scope === "all-whats-new" },
+      { key: "docs", label: M.t("menu.help.docs"), title: M.t("menu.help.docs_title"), href: "https://maity.dev/docs/", target: "_blank" },
+    ].filter(Boolean);
+    const help = M.menuButton({ label: M.t("menu.help.label"), listLabel: M.t("menu.help.label"), class: "help-menu", face: [M.icons.help(18), dot()], items: helpItems });
+    help.el.className += " help-box";
+    const narrow = () => !!(window.matchMedia && window.matchMedia("(max-width: 400px)").matches);
     // The human: their picture, the account, signing out.
     const profile = M.menuButton({
       label: M.t("menu.profile.label", { name: ctx.me.display_name }),
       class: "profile-menu",
-      face: [M.avatar(ctx.me, 24), h("span", { class: "me-name" }, ctx.me.display_name)],
+      face: [M.avatar(ctx.me, 24), h("span", { class: "me-name" }, ctx.me.display_name), dot()],
       items: () => [
         // The account's tabs (js/account.js), then signing out.
         ...M.accountTabs.menuItems(ctx),
+        ...(narrow() ? [{ separator: true }, ...helpItems()] : []),
         { separator: true },
         { label: M.t("menu.sign_out"), onSelect: logout },
       ].filter(Boolean),
@@ -1767,9 +1785,9 @@ window.Maity = window.Maity || {};
         M.api.source === "fixtures"
           ? h("span", { class: "source", title: M.t("header.fixtures.title") }, M.t("header.fixtures"))
           : null,
-        // (Lead,) Chat, "+", the gear, Notifications, the profile: in one row on a phone too.
+        // (Lead,) Chat, "+", the gear, "?", Notifications, the profile: in one row on a phone too.
         // The Lead button goes in right before Chat once known (renderLead).
-        h("span", { class: "me" }, M.notify.chatButton(ctx), add ? add.el : null, settings.el, M.notify.bell(ctx, () => ctx.refreshCounts()), profile.el)),
+        h("span", { class: "me" }, M.notify.chatButton(ctx), add ? add.el : null, settings.el, help.el, M.notify.bell(ctx, () => ctx.refreshCounts()), profile.el)),
       // The projects and their tabs menu, and in a project at their right, apart, its links, its state
       // and the owner's absence, in one line (the maintainer, tsk-epkwyqrryhx7): the links keep their
       // full width and the tabs scroll in what is left. Where the links would not leave room for the
@@ -1801,7 +1819,7 @@ window.Maity = window.Maity || {};
               href: projectLink(ctx.slug, item.route),
               "aria-current": item.route === current ? "page" : null,
             }, item.label, tabCount(ctx, item.route)))))
-        : ALL_PAGES.some((page) => page.scope === ctx.scope)
+        : ALL_PAGES.some((page) => page.scope === ctx.scope) || ctx.scope === "all-whats-new"
           ? h("nav", { class: "views", "aria-label": M.t("all.pages") },
             ALL_PAGES.filter((page) => !page.when || page.when(ctx)).map((page) => h("a", { href: page.href, "aria-current": !ctx.visiting && ctx.scope === page.scope ? "page" : null }, page.label(), allCount(page))))
           : null);
@@ -1818,6 +1836,7 @@ window.Maity = window.Maity || {};
     // A failed lookup draws no button, as where it reaches no one: found() keeps a project it cannot
     // read as one without leads and names it (renderLead), so only a fault of its own is let go here.
     header.chatCtx = ctx;
+    if (M.whatsNew) M.whatsNew.mark(ctx);
     if (M.leadChat) {
       M.leadChat.found(ctx).then((f) => {
         if (document.getElementById("header").chatCtx !== ctx) return;
@@ -2770,6 +2789,7 @@ window.Maity = window.Maity || {};
     // The account's tabs (Organisations among them) and a project's Settings (Project and Mine)
     // are forms: one reading column (web/context/shell.md).
     const root = h("section", { class: "view view-" + viewName + (["account", "orgs", "settings"].includes(viewName) ? " form-column" : "") });
+    const here = () => seq === renderSeq && main.contains(root);
     const bannerReads = startBannerReads(ctx, countsRead);
     // The inbox reads its list after the page's own counts read answered, so that watch's count
     // starts from counts that are no newer than the list: a request that comes between the two is
@@ -2813,7 +2833,9 @@ window.Maity = window.Maity || {};
     renderBanner(ctx, bannerReads);
     renderFactorBanner(ctx);
     // The first steps (js/first-steps.js): the welcome box or the step bar, right above the view.
-    if (M.firstSteps) M.firstSteps.draw(ctx, { scope: where.scope, route: item ? item.route : null }, factorSession, root, () => seq === renderSeq && main.contains(root));
+    if (M.firstSteps) M.firstSteps.draw(ctx, { scope: where.scope, route: item ? item.route : null }, factorSession, root, here);
+    // A page that acts once it is shown (What's new: the newest seen), never for one left meanwhile.
+    if (scoped && scoped.shown) scoped.shown(ctx, root, here);
     // Any answer that moves `sessions_rev` builds the banner again, the long-poll's too where
     // it runs (the Notifications page), not only the count round (§2.6.5 "shows at once").
     ctx.onDispose(M.notify.onSessionsRev(() => { if (seq === renderSeq && !bannerWaits && sessionsRev() !== bannerFor) renderBanner(ctx); }));
