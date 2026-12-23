@@ -618,7 +618,8 @@ class Supervisor:
     #
     #   absent or settled -> starting   `_launch`, when the start is decided (`_push_claim`)
     #   starting -> settled at N        the start's thread, when it is over, however it ends
-    #                                   (`_run_start` -> `_push_settled`)
+    #                                   (`_run_start` -> `_push_settled`); or `_launch`
+    #                                   itself, when that thread could not be started
     #   starting -> absent              the start's thread, after its own stop saw nothing
     #                                   left (`_push_key` for a placement that gets no key,
     #                                   `_push_rollback`)
@@ -2766,8 +2767,6 @@ class Supervisor:
         rec.sandbox = view.sandbox
         if retrying:
             rec.restarts += 1
-        # The start is decided: its push state is "starting" from here, before its thread runs.
-        self._push_claim(p["id"], target)
         task = threading.Thread(
             target=self._run_start,
             args=(target, p, rec, place, name, harness, agent, join, rejoin, target, view),
@@ -2775,7 +2774,20 @@ class Supervisor:
             name=f"maity-start-{p['id']}",
         )  # fmt: skip
         self.tasks[p["id"]] = task
-        task.start()
+        # The start is decided: its push state is "starting" from here, before its thread runs.
+        # The claim is the last thing before `start()`. A thread that started settles the
+        # state itself, however it ends (`_run_start`). One that could not be started (no
+        # more threads) never will, so it is settled here, at this reading: the next reading
+        # judges what a former start left, as after any start that is over. The unstarted
+        # task is forgotten, and the error goes where it went before.
+        self._push_claim(p["id"], target)
+        try:
+            task.start()
+        except BaseException:
+            if self.tasks.get(p["id"]) is task:
+                del self.tasks[p["id"]]
+            self._push_settled(p["id"], target)
+            raise
         return 1
 
     def _clear_git_leftovers(

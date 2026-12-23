@@ -1706,6 +1706,62 @@ def test_one_placements_slow_end_does_not_hold_up_another_placements_start(
     assert set(sup.push_held) == {("plc-0009", "local")} and len(procs(tools)) == 1
 
 
+def no_new_threads(monkeypatch: pytest.MonkeyPatch) -> list[bool]:
+    """A start thread cannot be started while the answer's one flag is true (the system has
+    no more threads); every other thread starts as ever."""
+    refusing, start = [True], threading.Thread.start
+
+    def refused(self: threading.Thread) -> None:
+        if refusing[0] and self.name.startswith("maity-start-"):
+            raise RuntimeError("can't start new thread")
+        start(self)
+
+    monkeypatch.setattr(threading.Thread, "start", refused)
+    return refusing
+
+
+def test_a_start_whose_thread_cannot_be_started_does_not_stay_starting(
+    living: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review round 4 of #2819, as it was reproduced: a placement with a former agent, its
+    session read dead, a new generation, no thread for the start, and the placement removed.
+    The state is settled where the start failed, so the next reading ends the former agent,
+    and the close completes."""
+    sup, backend, logs = living["sup"], living["backend"], living["logs"]
+    where = begun(living)
+    backend.exit(SESSION, 1)
+    no_new_threads(monkeypatch)
+    sup.update([stub_placement(generation=2)])
+    sup.tick()
+    assert any("plc-0003: RuntimeError: can't start new thread" in line for line in logs)
+    assert sup.push_held == {HELD: sup.push_reading} and "plc-0003" not in sup.tasks
+    assert list(procs(living)) == ["4242"] and where.is_dir()  # this reading does not judge it
+    sup.update([])  # the placement goes away
+    sup.closed([stubbed.CLOSED])
+    for _ in range(3):
+        living["clock"].now += 1000.0
+        sup.tick()
+    assert procs(living) == {} and not where.exists() and sup.push_held == {}
+    assert "plc-0003" in sup.scratch_cleared
+    assert signals(living) == ["-TERM"] and agents_begun(living) == 1
+
+
+def test_a_placement_whose_thread_could_not_be_started_starts_at_a_later_tick(
+    living: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sup, backend = living["sup"], living["backend"]
+    refusing = no_new_threads(monkeypatch)
+    sup.update([stub_placement()])
+    sup.tick()
+    assert sup.tasks == {} and sup.push_held == {HELD: sup.push_reading}
+    assert calls(living) == [] and backend.started == []
+    refusing[0] = False
+    settle(sup)
+    settle(sup)
+    assert SESSION in backend.live and list(procs(living)) == ["4242"]
+    assert set(sup.push_held) == {HELD}
+
+
 # --- the probe: yes, no, or no answer ----------------------------------------------------------
 
 
