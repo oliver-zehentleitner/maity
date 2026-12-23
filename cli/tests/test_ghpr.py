@@ -1961,27 +1961,227 @@ def test_a_failed_edit_passes_gh_exit_code_through_with_both_streams_cleaned(
     assert "HTTP 422" in seen.err and "\x1b" not in seen.out + seen.err
 
 
+# --- reading CI needs the pull-request grant alone (tsk-rgeztsygayh0) --------------------------
+# `run list` and `run view` were lead commands until that card. They are reads of the pinned
+# repository, as `pr view` and `pr list`: the runner's pull_requests record, no `gh_lead`
+# record and no role from the hub.
+
+RUN_LIST = ["gh", "run", "list", "--commit", SHA]
+RUN_VIEW = ["gh", "run", "view", "44802593768"]
+# Real ids: an 11-digit run and a 12-digit job (lotse#ajwe's run on #2054).
+RUN_VIEW_JOB = [*RUN_VIEW, "--job", "136531499858"]
+RUN_VIEW_LOG = [*RUN_VIEW_JOB, "--log-failed"]
+# gh's argument list for each, after the program: the recorded repository, maity's own fields
+# and limit, and `--` before the run's id.
+RUN_ARGV = [
+    (RUN_LIST, ["run", "list", f"--repo={REPOSITORY}", f"--commit={SHA}",
+                f"--json={','.join(ghpr.RUN_FIELDS)}", "--limit=50"]),
+    (RUN_VIEW, ["run", "view", f"--repo={REPOSITORY}",
+                f"--json={','.join(ghpr.RUN_VIEW_FIELDS)}", "--", "44802593768"]),
+    (RUN_VIEW_JOB, ["run", "view", f"--repo={REPOSITORY}", "--job=136531499858",
+                    f"--json={','.join(ghpr.RUN_VIEW_FIELDS)}", "--", "44802593768"]),
+    (RUN_VIEW_LOG, ["run", "view", f"--repo={REPOSITORY}", "--job=136531499858",
+                    "--log-failed", "--", "44802593768"]),
+]  # fmt: skip
+
+
+def no_role(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A hub role read that fails the test: no call under it may ask for the role."""
+
+    def no_read(*_: Any) -> str:
+        raise AssertionError("reading CI reads no role")
+
+    monkeypatch.setattr(report, "_hub_role", no_read)
+
+
+@pytest.fixture
+def coder(placed: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
+    """`placed` as a coder's placement is: the pull-request record, no `gh_lead` record, the
+    runner's directory not even in the layout the lead commands ask for, and a role read that
+    fails the test."""
+    no_role(monkeypatch)
+    return placed
+
+
+def test_the_lead_commands_are_exactly_the_three_writes() -> None:
+    """An equality, so that another lead command, or a read moved back, is a change made on
+    purpose here too."""
+    assert ghpr.LEAD_COMMANDS == frozenset({("pr", "merge"), ("pr", "edit"), ("pr", "ready")})
+
+
 @runs_gh
-def test_run_list_and_view_read_the_heads_runs_and_jobs(lead: dict[str, Any]) -> None:
-    assert cli.main(["gh", "run", "list", "--commit", SHA]) == 0
-    call = ran(lead)
-    assert call is not None
-    assert call["argv"] == ["run", "list", f"--repo={REPOSITORY}", f"--commit={SHA}",
-                            f"--json={','.join(ghpr.RUN_FIELDS)}", "--limit=50"]  # fmt: skip
-    assert cli.main(["gh", "run", "view", "44802593768"]) == 0
-    call = ran(lead)
-    assert call is not None
-    assert call["argv"] == ["run", "view", f"--repo={REPOSITORY}",
-                            f"--json={','.join(ghpr.RUN_VIEW_FIELDS)}", "--",
-                            "44802593768"]  # fmt: skip
+@pytest.mark.parametrize(("argv", "gh_argv"), RUN_ARGV)
+def test_a_coder_placement_reads_the_runs_and_jobs_without_a_role_read(
+    coder: dict[str, Any], argv: list[str], gh_argv: list[str]
+) -> None:
+    assert cli.main(argv) == 0
+    call = ran(coder)
+    assert call is not None and call["argv"] == gh_argv
+    assert call["cwd"] != str(coder["clone"])  # gh's own empty directory, as for `pr view`
     assert "jobs" in ghpr.RUN_VIEW_FIELDS
-    # Real ids: an 11-digit run and a 12-digit job (lotse#ajwe's run on #2054).
-    argv = ["gh", "run", "view", "44802593768", "--job", "136531499858", "--log-failed"]
+
+
+@runs_gh
+@pytest.mark.parametrize(("argv", "gh_argv"), RUN_ARGV)
+def test_with_the_lead_record_and_a_coders_role_the_runs_are_read_without_a_role_read(
+    lead: dict[str, Any], argv: list[str], gh_argv: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The runner writes the lead record per repository, so a coder beside the lead holds it:
+    the reads neither look at it nor ask the hub who the member is."""
+    no_role(monkeypatch)
     assert cli.main(argv) == 0
     call = ran(lead)
-    assert call is not None
-    assert call["argv"] == ["run", "view", f"--repo={REPOSITORY}", "--job=136531499858",
-                            "--log-failed", "--", "44802593768"]  # fmt: skip
+    assert call is not None and call["argv"] == gh_argv
+    assert ROLE_READS == [] and merge_reads(lead) == []
+
+
+# The lead's writes, each in a shape the lead's own call takes.
+LEAD_WRITES = [
+    ["gh", "pr", "merge", "2045", "--match-head-commit", SHA, "--subject", "s", "--body", "b"],
+    ["gh", "pr", "ready", "2045"],
+    ["gh", "pr", "edit", "2045", "--title", "t", "--body", "b"],
+]
+
+
+@pytest.mark.parametrize("argv", LEAD_WRITES, ids=["merge", "ready", "edit"])
+def test_without_the_lead_record_a_coder_is_refused_every_lead_write(
+    lead: dict[str, Any], argv: list[str], monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:  # fmt: skip
+    """The grant's wording, no role read, and gh never started, not even for a read."""
+    lead["lead_record"].unlink()
+    no_role(monkeypatch)
+    err = refused(argv, capsys)
+    assert "grants no lead commands" in err and "lead = true" in err
+    assert ran(lead) is None and merge_reads(lead) == []
+
+
+@pytest.mark.parametrize("role", ["coder", "reviewer", None])
+@pytest.mark.parametrize("argv", LEAD_WRITES, ids=["merge", "ready", "edit"])
+def test_with_the_lead_record_a_member_who_is_no_manager_is_refused_every_lead_write(
+    lead: dict[str, Any], argv: list[str], role: str | None, monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:  # fmt: skip
+    """The role's wording, and gh never started, not even for a read."""
+    monkeypatch.setattr(report, "_hub_role", lambda *_: role)
+    err = refused(argv, capsys)
+    assert "manager or built on it" in err
+    assert ran(lead) is None and merge_reads(lead) == []
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        # gh's other run commands
+        ["gh", "run", "rerun", "1"],
+        ["gh", "run", "cancel", "1"],
+        ["gh", "run", "delete", "1"],
+        ["gh", "run", "watch", "1"],
+        ["gh", "run", "download", "1"],
+        ["gh", "run"],
+        # gh's other options of `run view`
+        [*RUN_VIEW, "--log"],
+        [*RUN_VIEW, "--web"],
+        [*RUN_VIEW, "-w"],
+        [*RUN_VIEW, "-R", "other/repo"],
+        [*RUN_VIEW, "--repo", "other/repo"],
+        [*RUN_VIEW, "--repo=other/repo"],
+        [*RUN_VIEW, "--exit-status"],
+        [*RUN_VIEW, "--attempt", "2"],
+        [*RUN_VIEW, "--json", "jobs"],
+        [*RUN_VIEW, "--verbose"],
+        [*RUN_VIEW, "--log-faile"],  # no abbreviation
+        # and of `run list`
+        [*RUN_LIST, "--limit", "500"],
+        [*RUN_LIST, "--json", "databaseId"],
+        [*RUN_LIST, "-R", "other/repo"],
+        [*RUN_LIST, "--repo", "other/repo"],
+        [*RUN_LIST, "--web"],
+        [*RUN_LIST, "--branch", "main"],
+        [*RUN_LIST, "--workflow", "ci.yml"],
+        ["gh", "run", "list"],  # the commit is required
+        # values that are not what each takes
+        ["gh", "run", "list", "--commit", SHA[:12]],
+        ["gh", "run", "list", "--commit", "main"],
+        ["gh", "run", "list", "--commit", f"{SHA} --web"],
+        ["gh", "run", "view", "x1"],
+        ["gh", "run", "view", "0123"],
+        ["gh", "run", "view", "https://github.com/other/repo/actions/runs/1"],
+        ["gh", "run", "view", "other/repo#1"],
+        ["gh", "run", "view", "1", "2"],
+        ["gh", "run", "view"],
+        ["gh", "run", "view", "--", "-R"],
+        [*RUN_VIEW, "--job", "x"],
+        [*RUN_VIEW, "--job", "https://github.com/other/repo/actions/runs/1/job/2"],
+        [*RUN_VIEW, "--job", "1 --web"],
+    ],
+)
+def test_a_plain_placement_reads_ci_in_these_shapes_only(
+    coder: dict[str, Any], argv: list[str], capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Without the lead's checks in front of them, the two reads take what they took: argparse
+    refuses every other command and option, maity every other value, before gh starts."""
+    refused(argv, capsys)
+    assert ran(coder) is None
+
+
+@runs_gh
+@pytest.mark.parametrize("before", [[], ["--for", "agt-other"]], ids=["plain", "for"])
+@pytest.mark.parametrize("state_dir", [False, True], ids=["no-state-dir", "state-dir"])
+def test_the_runs_are_read_wherever_a_pull_request_is(
+    coder: dict[str, Any], before: list[str], state_dir: bool, tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:  # fmt: skip
+    """What the lead's role read refused on the way (`--for`, MAITY_STATE_DIR under a
+    placement, `report._hub_role`) never stood before `pr view`, which reads no session. The
+    two reads of CI now do exactly what `pr view` does there: each call below ends as the
+    `pr view` beside it, and gh gets the pinned repository."""
+    if state_dir:
+        monkeypatch.setenv(state.STATE_DIR_ENV, str(tmp_path / "other-state"))
+    codes = []
+    for argv in (["gh", "pr", "view", "7"], RUN_LIST, RUN_VIEW, RUN_VIEW_LOG):
+        coder["log"].unlink(missing_ok=True)
+        codes.append(cli.main([*before, *argv]))
+        call = ran(coder)
+        assert call is not None and f"--repo={REPOSITORY}" in call["argv"]
+    assert codes == [0, 0, 0, 0]
+
+
+def _no_record(placed: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> None:
+    placed["record"].unlink()
+
+
+def _empty_record(placed: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> None:
+    placed["record"].write_text("")
+
+
+def _codex_record(placed: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> None:
+    """As the runner starts Codex (adapters.launch): the records in the clone's `.git/maity`,
+    the pull-request one always empty (adapters.pull_requests_record)."""
+    monkeypatch.setenv(clonecheck.GIT_PRIVATE_ENV, clonecheck.IN_CLONE)
+    (placed["clone"] / CLONE_RECORD).write_text("")
+
+
+@pytest.mark.parametrize("without", [_no_record, _empty_record, _codex_record])
+@pytest.mark.parametrize("argv", [RUN_LIST, RUN_VIEW, RUN_VIEW_LOG], ids=["list", "view", "log"])
+def test_without_the_pull_request_grant_the_runs_are_not_read(
+    coder: dict[str, Any], argv: list[str], without: Any, monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:  # fmt: skip
+    """The refusal names the grant that is missing, `pull_requests`, never the lead's."""
+    without(coder, monkeypatch)
+    err = refused(argv, capsys)
+    assert "grants no pull requests" in err and "pull_requests = true" in err
+    assert "lead" not in err and ran(coder) is None
+
+
+@pytest.mark.parametrize("argv", [RUN_LIST, RUN_VIEW, RUN_VIEW_LOG], ids=["list", "view", "log"])
+def test_a_gitlab_repository_s_runs_are_not_read(
+    coder: dict[str, Any], argv: list[str], capsys: pytest.CaptureFixture[str]
+) -> None:
+    coder["record"].write_text(f"gitlab\ngitlab.com/g/p\n{Path(coder['gh']).parent}\n")
+    err = refused(argv, capsys)
+    assert "maity gh works on GitHub only" in err and ran(coder) is None
 
 
 def test_run_and_job_ids_take_up_to_nineteen_digits_and_pr_numbers_ten() -> None:
@@ -1995,10 +2195,10 @@ def test_run_and_job_ids_take_up_to_nineteen_digits_and_pr_numbers_ten() -> None
 
 @runs_gh
 def test_a_failed_log_is_cleaned_and_cut_to_its_last_lines(
-    lead: dict[str, Any], capsys: pytest.CaptureFixture[str]
+    coder: dict[str, Any], capsys: pytest.CaptureFixture[str]
 ) -> None:
     lines = ghpr.LOG_TAIL + 5
-    Path(lead["gh"]).write_text(
+    Path(coder["gh"]).write_text(
         f"#!{sys.executable}\nimport sys\n"
         f"sys.stdout.write(''.join(f'line {{n}}\\x1b[31m\\n' for n in range({lines})))\n"
     )
@@ -2069,7 +2269,7 @@ def test_a_missing_lead_record_names_the_grant_and_reads_no_role(
     lead: dict[str, Any], capsys: pytest.CaptureFixture[str]
 ) -> None:
     lead["lead_record"].unlink()
-    err = refused(["gh", "run", "list", "--commit", SHA], capsys)
+    err = refused(["gh", "pr", "ready", "2045"], capsys)
     assert "lead = true" in err and ran(lead) is None and ROLE_READS == []
 
 
@@ -2084,6 +2284,9 @@ def test_create_and_view_need_no_lead_record_and_no_role(
     assert cli.main(["gh", "pr", "view", "7"]) == 0
     # tsk-m7vpf3b3zfss: `pr list` reads no more than `pr view`, so it is not a lead command.
     assert ("pr", "list") not in ghpr.LEAD_COMMANDS
+    # tsk-rgeztsygayh0: nor are the two reads of CI.
+    assert ("run", "list") not in ghpr.LEAD_COMMANDS
+    assert ("run", "view") not in ghpr.LEAD_COMMANDS
     Path(placed["gh"]).write_text(f"#!{sys.executable}\nprint('[]')\n")
     assert cli.main(["gh", "pr", "list"]) == 0
 

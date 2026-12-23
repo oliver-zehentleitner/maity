@@ -496,8 +496,14 @@ because the runner sets `maity gh` up only for a `maity` that runs
 outside the sandbox, so `maity gh` refuses there
 (`adapters.codex_left_out`;
 [`docs/runners.md`](runners.md#git-in-an-agents-session)). The
-[CLI README](../cli/README.md#maity-gh) lists the commands. After a
-review round, update your own pull request's body yourself with
+[CLI README](../cli/README.md#maity-gh) lists the commands. When CI on
+your pull request turns red, read it yourself instead of asking your
+lead: `maity gh run list --commit <full sha>` lists the commit's runs,
+`maity gh run view <run id>` a run's jobs with their ids, and
+`maity gh run view <run id> --job <job id> --log-failed` the last 400
+lines of that job's failed steps (`ghpr._run_command`, `ghpr._tail`).
+Both only read, need the same grant and no other, and reach your clone's
+repository only. After a review round, update your own pull request's body yourself with
 `maity gh pr edit <number> --body-file <file>`: it sets the body only,
 and only of a pull request whose head is your clone's current branch on
 your clone's own repository. Another branch's pull request, one from a

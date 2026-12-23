@@ -203,10 +203,11 @@ class Harness:
 class RepositoryGrant:
     allow: tuple[str, ...] = ()
     network: tuple[str, ...] = ()
-    # Agents open and read their pull requests through `maity gh` (cli/context/runner.md).
+    # Agents open and read their pull requests, and read the repository's CI runs and failed
+    # logs, through `maity gh` (cli/context/runner.md).
     pull_requests: bool = False
-    # A placed lead (role `manager`, read from the hub per call) also merges, edits, readies
-    # and reads CI through `maity gh`; only together with `pull_requests` (cli/context/runner.md).
+    # A placed lead (role `manager`, read from the hub per call) also merges, edits and readies
+    # through `maity gh`; only together with `pull_requests` (cli/context/runner.md).
     lead: bool = False
     # `allow` entries for gh or glab (FORGE_CLIS), which no session runs: left out of `allow`,
     # named by `maity-runner check`, never a reason to stop the runner or its other placements.

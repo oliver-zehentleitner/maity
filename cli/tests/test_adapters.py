@@ -2837,7 +2837,9 @@ def test_the_github_prompts_are_as_they_were() -> None:
         " Open your pull request with `maity gh pr create --title <title> --body-file <file>` "
         "(a file in this clone), update its body with `maity gh pr edit <number> --body-file "
         "<file>`, read one with `maity gh pr view [<number>]` and list the open ones with "
-        "`maity gh pr list`; `gh` itself does not run here."
+        "`maity gh pr list`; read a commit's CI runs with `maity gh run list --commit <sha>` and "
+        "a failed job's log with `maity gh run view <run id> --log-failed`; `gh` itself does not "
+        "run here."
     )
 
 
@@ -2849,6 +2851,28 @@ def test_a_github_placement_keeps_the_pull_request_prompt(tmp_path: Path) -> Non
     assert adapters.GITLAB_PROMPT not in adapters._sandbox_prompt(ctx)
     plain = context(tmp_path / "p", placement=placed, forge=ghpr.GITLAB)  # no pull requests
     assert adapters.GITLAB_PROMPT not in adapters._sandbox_prompt(plain)
+
+
+def test_only_a_github_grant_with_pull_requests_is_told_of_the_run_commands(
+    tmp_path: Path,
+) -> None:
+    """tsk-rgeztsygayh0: the two run commands need the pull-request grant alone, so the prompt
+    of that grant names them. A GitLab repository's prompts, a grant without pull requests and
+    Codex (whose record is empty) name none: `maity gh` refuses there."""
+    placed = {**PLACEMENT, "workspace": {"repository": REPOSITORY}}
+    told = adapters._sandbox_prompt(context(tmp_path, grant=PULLS, placement=placed))
+    assert "`maity gh run list --commit <sha>`" in told
+    assert "`maity gh run view <run id> --log-failed`" in told
+    silent = [
+        adapters.GITLAB_PROMPT,
+        adapters.GITLAB_KEY_PROMPT,
+        adapters._sandbox_prompt(context(tmp_path / "n", placement=placed)),
+        adapters._sandbox_prompt(context(tmp_path / "c", "codex", grant=PULLS, placement=placed)),
+        adapters._sandbox_prompt(
+            context(tmp_path / "g", grant=PULLS, placement=placed, forge=ghpr.GITLAB)
+        ),
+    ]
+    assert not any("gh run" in prompt for prompt in silent)
 
 
 def test_glab_is_denied_as_gh_in_each_harness_with_rules(tmp_path: Path) -> None:

@@ -6269,14 +6269,21 @@ took the plan; a warning that the operator fixes once stops by itself.
 **Evidence:** confirmed
 **Source:** the maintainer's decision on req-ynxe01x39drc (option A), 2026-11-20; card tsk-pvnj16k8d6m0 and the lead's approval of the plan with its decisions (edit lead-only, whole-line footer filter, 400-line log cut), 2026-11-20; the arbiter's go on req-mvdwmhwymgyb for the files list in docs/api.md; card tsk-bmknv06ps0c6 and the lead's approval of its plan (the edit through one REST PATCH), 2026-11-21; `cli/src/maity/ghpr.py`
 **See:** runner.md#placed-agents-open-and-read-their-pull-requests-through-maity-gh-pinned-to-the-clones-repository — 9f43804d-cfdc-4496-b07b-b01e65fc6410 — as of 2026-11-20
+**See:** runner.md#reading-ci-runs-and-failed-logs-through-maity-gh-needs-the-pull-request-grant-alone — 89b34464-e799-4f2f-9b3d-93999b84f29d — as of 2026-12-23
 **Revisit when:** the runner gets a forge credential per placement (tsk-anek9pkb5r82), the hub gives roles a right that names merging, or placed authors need `pr edit` on their own pull requests
 
 A lead that runs as a runner placement cannot run gh, by the same
 design as every placed session (9f43804d). `maity gh` therefore takes
-five more shapes for it: `pr merge <number> --match-head-commit <sha>
---subject <text>` with a body, a squash merge only; `pr edit` for the
-title and the body; `pr ready`; `run list --commit <sha>`; and `run view
-<run id> [--job <id>] [--log-failed]`. They are built like `pr create`:
+three more shapes for it, the lead commands: `pr merge <number>
+--match-head-commit <sha> --subject <text>` with a body, a squash merge
+only; `pr edit` for the title and the body; and `pr ready`. Until
+2026-12-23 there were five: `run list --commit <sha>` and `run view
+<run id> [--job <id>] [--log-failed]` came with this decision as lead
+commands too, behind the same two gates. They are reads, and since card
+tsk-rgeztsygayh0 they need the pull-request grant alone
+(89b34464-e799-4f2f-9b3d-93999b84f29d); their shapes, their checks and the 400-line cut
+of the log are unchanged and still described here. This heading keeps
+"reads CI" because other entries cite it by its anchor. They are built like `pr create`:
 strict options, every value as `--name=value` after maity checked it,
 the repository from the runner's record, gh in an empty directory with
 the same environment. Two gates come on top, both checked before a body
@@ -6403,6 +6410,89 @@ its end, and a whole log would flood the lead's context.
 - A `maity-runner check` warning for a lead placement whose member is
   not a manager: the check reads no member from the hub, so it cannot
   know. The role is checked at each call instead.
+
+## Reading CI runs and failed logs through `maity gh` needs the pull-request grant alone
+
+**Id:** 89b34464-e799-4f2f-9b3d-93999b84f29d
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** the maintainer's decision on req-b4mbntfcca8p (option A: coders may read CI logs themselves), 2026-12-23; card tsk-rgeztsygayh0, its scope note and the lead's go on the note's four questions, 2026-12-23; `cli/src/maity/ghpr.py` (`LEAD_COMMANDS`, `_run_command`, `_tail`, `run`), `cli/runner/src/maity_runner/adapters.py` (`PULL_REQUEST_PROMPT`)
+**See:** runner.md#a-placed-lead-merges-edits-readies-and-reads-ci-through-maity-gh-gated-by-a-grant-and-the-hubs-role — fada2113-3767-4eb2-a26a-c21e693a4e1a — as of 2026-12-23
+**See:** runner.md#placed-agents-open-and-read-their-pull-requests-through-maity-gh-pinned-to-the-clones-repository — 9f43804d-cfdc-4496-b07b-b01e65fc6410 — as of 2026-12-23
+**Revisit when:** a command that writes is added to the `run` group, an option for a whole log is added, gh starts to write on the forge during `run list` or `run view`, or the runner gets a forge credential per placement (tsk-anek9pkb5r82)
+
+`maity gh run list --commit <sha>` and `maity gh run view <run id>
+[--job <job id>] [--log-failed]` are no lead commands any more
+(fada2113, where they began as two of five). They need what `pr view`
+and `pr list` need: the runner's `pull_requests` record, so a grant with
+`pull_requests = true`, on a repository the runner takes as GitHub's,
+never for Codex. maity reads no `gh_lead` record and no role from the hub
+for them; `ghpr.LEAD_COMMANDS` holds the three writes only (`pr merge`,
+the wide `pr edit`, `pr ready`), and a test holds it to exactly those.
+Nothing else about the two commands changed: the full 40-character sha,
+digits for a run and a job, maity's own `--json` fields and `--limit=50`,
+`--repo` from the runner's record, `--` before the run's id, no standard
+input, gh in an empty directory with the environment of `pr view`, the
+log cut to its last 400 lines and cleaned. The runner's start prompt for
+a GitHub grant with pull requests names both commands; a GitLab
+repository's prompts and a Codex placement's name none.
+
+What the lead's role read refused on the way never stood before `pr
+view`, and does not stand before the two reads now: they run under
+`--for`, with `MAITY_STATE_DIR` set under a placement, for an isolated
+member and on Windows exactly as `pr view` does, because like it they
+read no session and ask the hub nothing.
+
+**The limit:** the grant gives every placement of a repository the runs
+and the failed steps' logs of that repository, any run of it by its id,
+not only the runs of the placement's own pull request, and of no other
+repository. A log holds whatever that repository's CI prints. This holds
+for a private repository as for a public one: whoever grants
+`pull_requests` on a private repository grants its workflow logs with it.
+`docs/runners.md` says so to the operator.
+
+**Reason:** a coder whose CI job turned red could not read the log, and
+often cannot run the failing part locally, so every red line went
+through the lead, twice on one pull request on the day of the decision,
+10 to 20 minutes each. The commands only read, and a placement with the
+grant already reads the repository's code and any of its pull requests
+with the same login, so the logs of that repository's own workflows are
+at the same trust level (the lead's ruling on the note's first
+question). The lead check was never argued for the reads: fada2113
+names reading CI among what a lead does daily and gives no reason to
+keep it from others.
+
+**What is confirmed and what is inferred:** the decision itself, its
+gate (`pull_requests` alone, private repositories included), the prompt
+and the two things left out below are confirmed by the request and the
+lead's go. That no write is reachable through the two commands is this
+change's own reading of maity's code, so the entry is graded `inferred`:
+argparse takes no other command or option of the `run` group, every
+value that reaches gh is checked or maity's own, and the call path
+shares nothing with the writes after `granted`. Not verified: what gh
+itself does during these calls (it was never started against the forge
+for this change), which token scopes the forge asks for, and that gh's
+`jobs` field carries each job's id, which the help text and the
+documents say. Windows was not run.
+
+**Rejected alternatives:**
+- Keeping the reads lead commands: every red line keeps going through
+  the lead, which is what the request was raised about.
+- A check that the repository is public before a read: it needs a
+  visibility lookup or a new record of the runner's, and it would keep
+  from a private repository's placement the logs of code and pull
+  requests it already reads.
+- A cap on the outputs that are not cut today (the run's JSON, the run
+  list of at most 50, the length of one log line): outside the card,
+  which keeps the existing limits; a card of its own if it is wanted.
+- A new grant field or record for reading CI: the card names
+  `pull_requests = true` as the gate, and a second switch would leave
+  most runners with coders that still cannot read their own red job.
+- Leaving the start prompt as it was: a coder would not learn of the
+  commands. The price is named in the changelog: a new runner with an
+  older `maity` names two commands that `maity` still refuses without
+  the lead's grant, in words that name that grant.
 
 ## `maity gh` refuses an attribution line in the body of `pr create` and of an agent's own `pr edit`
 
