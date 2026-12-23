@@ -212,10 +212,12 @@ def key_after_look(sup: Any) -> None:
     """The tick's look at the agents is over before a start of that tick gets to its key. The
     run's first look lists the agents' files, where a start writes and renames from its key
     on (its records under `agents/<placement>/git/`, with a push key the agent's pid file
-    too); before its key it only makes the directories. A listing that meets a file as it is
-    renamed leaves the target unread with a time to try again (`_read_push_agents`), and on
-    an unread target a close waits and comes again. Which of the two threads is first there
-    is nothing a test may leave open that asserts on what follows from it."""
+    too); before its key it only makes the directories. Until tsk-p5d5nza8vkt3 a listing that
+    met a file as it was renamed left the target unread with a time to try again
+    (`_read_push_agents`), and on an unread target a close waits and comes again. Since then
+    the runner's own listing leaves out a name that went, so which thread is first no longer
+    decides whether the target is read; a test that asserts on the whole state still does
+    not leave the order open."""
     looked, look, key = threading.Event(), sup._end_push_agents, sup._push_key
 
     def looks(*args: Any) -> None:
@@ -5009,7 +5011,8 @@ def test_a_scratch_that_is_a_link_is_neither_made_nor_removed(
         room.symlink_to(elsewhere / "plc-0003")
     # The start's records are written after the tick's first look at the agents' files, so the
     # target is read (tsk-h4fjmkhd0ghs: left open, the look met one of them being renamed
-    # once in CI, the target stayed unread, the close waited and said its line at each tick).
+    # once in CI, the target stayed unread, the close waited and said its line at each tick;
+    # the listing left no name out then, tsk-p5d5nza8vkt3).
     key_after_look(sup)
     sup.update([placement()])
     settle(sup)
@@ -5032,16 +5035,19 @@ def test_a_close_whose_push_part_waits_comes_again_whole_each_tick_and_completes
     world: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """What the runner does today, known and left as it is: on a target whose agents' files
-    are not read (here the look at `agents` gets no answer; in CI, tsk-h4fjmkhd0ghs, a listing
-    that met a start's rename), the push part of a close waits for the next look, PUSH_RETRY
-    later, and until then every tick does the whole close again: a scratch that is a link is
-    said to be left at each tick. Nothing is removed twice and nothing behind the link is
-    touched. The pass in which the look is answered completes the close, and then it is said
-    no more.
+    are not read (here the look at `agents` gets no answer, as a call on the agents' side
+    that failed), the push part of a close waits for the next look, PUSH_RETRY later, and
+    until then every tick does the whole close again: a scratch that is a link is said to be
+    left at each tick. Nothing is removed twice and nothing behind the link is touched. The
+    pass in which the look is answered completes the close, and then it is said no more. A
+    close waits the same way for PUSH_RETRY after an end of the agent that failed.
 
-    Doing the rest of the close once was tried on #2833 and taken back: its review found
-    ways in which that completed a close beside a start still running. That a start leaves
-    a target unread is ended by tsk-p5d5nza8vkt3; the repetition itself is tsk-g5rthx7se29f."""
+    In CI (tsk-h4fjmkhd0ghs) the target was unread because the listing met a start's rename.
+    That no longer leaves it unread: the runner's own listing leaves out a name that went,
+    and the one through sudo is made once more (tsk-p5d5nza8vkt3). Doing the rest of the
+    close once was tried on #2833 and taken back: its review found ways in which that
+    completed a close beside a start still running. The repetition itself is
+    tsk-g5rthx7se29f."""
     sup, backend, _, clock, logs = world
     recorded(sup.cfg)
     room = scratch_of(sup)

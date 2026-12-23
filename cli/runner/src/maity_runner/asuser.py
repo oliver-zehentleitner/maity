@@ -359,20 +359,43 @@ class AsUser:
         be closed to the runner (the scratch holder is the agents' user's, 0700): (path inside
         it, `d`/`l`/`f`/`?`). Links are listed, never followed, and nothing deeper is read.
         OSError when a directory on the way cannot be listed: an unlisted one would look empty
-        (gc's scratch listing, the review of #2112)."""
+        (gc's scratch listing, the review of #2112).
+
+        On the runner's own side a name below `path` that is gone when it is looked at, after
+        the listing of its directory named it, is not there and is left out: a file renamed
+        over its path meanwhile (every write there goes through a temporary name), a
+        directory removed or replaced by a file before it was gone into. The listing is of
+        things that come and go, and one name that went does not fail it
+        (tsk-p5d5nza8vkt3). Every other error fails the whole listing as before, and so does
+        `path` itself when it is not there.
+
+        Through sudo or ssh the listing is `find`'s, which exits non-zero for a name that
+        went as for any directory it could not read; its exit status does not tell the two
+        apart and its words are not read. So a listing that exits non-zero is made once
+        more, at once, and only the second one's answer counts: what the first printed is
+        never used. A second that fails too is the failure it always was, so a listing that
+        truly fails costs two calls. One that does not end in time is not made again."""
         if self.direct:
+            gone = (FileNotFoundError, NotADirectoryError)
             level = [(path, "")]
             for step in range(depth):
-                if step:  # only a real directory is gone into, never through a link
-                    level = [(p, r) for p, r in level if stat.S_ISDIR(p.lstat().st_mode)]
                 below: list[tuple[Path, str]] = []
                 for at, rel in level:
-                    with os.scandir(at) as listing:
-                        below += [(Path(item.path), rel + item.name) for item in listing]
+                    try:  # only a real directory is gone into, never through a link
+                        if step and not stat.S_ISDIR(at.lstat().st_mode):
+                            continue
+                        with os.scandir(at) as listing:
+                            below += [(Path(item.path), rel + item.name) for item in listing]
+                    except gone:
+                        if not step:
+                            raise  # `path` itself: not listed, as before
                 level = [(p, r + "/") if step < depth - 1 else (p, r) for p, r in below]
             found = []
             for full, rel in level:
-                mode = full.lstat().st_mode
+                try:
+                    mode = full.lstat().st_mode
+                except gone:
+                    continue
                 kind = ("l" if stat.S_ISLNK(mode) else "d" if stat.S_ISDIR(mode)
                         else "f" if stat.S_ISREG(mode) else "?")  # fmt: skip
                 found.append((rel, kind))
@@ -383,12 +406,15 @@ class AsUser:
         # have them; `-printf` only GNU has (_FIND_KINDS).
         start = str(path) if str(path).endswith("/") else f"{path}/"
         argv = ["find", start, "-mindepth", str(depth), "-maxdepth", str(depth), *_FIND_KINDS]
-        try:
-            done = self.run(argv)
-        except subprocess.TimeoutExpired:
-            raise OSError(f"listing {path} on the agents' side did not end in time") from None
-        if done.returncode != 0:
-            raise OSError(f"cannot list {path} on the agents' side")
+        for last in (False, True):  # once more after a non-zero exit, and only after that
+            try:
+                done = self.run(argv)
+            except subprocess.TimeoutExpired:
+                raise OSError(f"listing {path} on the agents' side did not end in time") from None
+            if done.returncode == 0:
+                break
+            if last:
+                raise OSError(f"cannot list {path} on the agents' side")
         listed = []
         for item in filter(None, done.stdout.split("\0")):
             kind, _, where = item.split(" ", 2)
