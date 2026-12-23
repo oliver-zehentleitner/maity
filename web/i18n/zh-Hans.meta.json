@@ -5347,6 +5347,230 @@
     "en": "5b757446e6b8144e",
     "text": "e37ab9c544945434"
   },
+  "first_steps.again_here": {
+    "en": "99586998c1891e07",
+    "text": "3da8fc4c72be3794"
+  },
+  "first_steps.at": {
+    "en": "3794fe389f8b08d7",
+    "text": "9c1736ef5c96503b"
+  },
+  "first_steps.back": {
+    "en": "7ceade8f25b58fe9",
+    "text": "c008f063456a7abe"
+  },
+  "first_steps.close": {
+    "en": "d7cf5045c01b2eb9",
+    "text": "a1e25e38896d730e"
+  },
+  "first_steps.complete.text": {
+    "en": "0ffc512cbd2d0aab",
+    "text": "94f16fcd78f7cfb5"
+  },
+  "first_steps.complete.title": {
+    "en": "a7deec8d9b40d96d",
+    "text": "8258b19de72de37e"
+  },
+  "first_steps.go": {
+    "en": "efc3881002193def",
+    "text": "97e6d42010b5184e"
+  },
+  "first_steps.hide": {
+    "en": "591087ea83a48ead",
+    "text": "c557ef35a5012b18"
+  },
+  "first_steps.label": {
+    "en": "c003a97ce44ed432",
+    "text": "3c4a7ce5bf5d2d15"
+  },
+  "first_steps.later": {
+    "en": "c19525e91f26d3c4",
+    "text": "828ee367072247ad"
+  },
+  "first_steps.more": {
+    "en": "4acfc5c1e60c23a9",
+    "text": "4d1644aaad0ba27d"
+  },
+  "first_steps.never": {
+    "en": "c41e19118961accb",
+    "text": "43ec03daea46d110"
+  },
+  "first_steps.never_confirm": {
+    "en": "ea184a4ed3e4d3f0",
+    "text": "09a26d34cd887d5c"
+  },
+  "first_steps.never_where": {
+    "en": "e7a3a42e37d7a484",
+    "text": "0d5301d3d1891430"
+  },
+  "first_steps.next": {
+    "en": "9a8bb238dc855a1c",
+    "text": "da960f6d8bf6e5eb"
+  },
+  "first_steps.not_saved": {
+    "en": "831641bc8e3a7e90",
+    "text": "c31a441132dec6cc"
+  },
+  "first_steps.onward.agents": {
+    "en": "fd67b2ae9cfd6a3a",
+    "text": "8884792369e76255"
+  },
+  "first_steps.onward.bring": {
+    "en": "87e3e491eb91e780",
+    "text": "1981d1e4010fa3db"
+  },
+  "first_steps.onward.dashboard": {
+    "en": "57ecccf5178ddbe4",
+    "text": "384296ed5275b45d"
+  },
+  "first_steps.onward.runners": {
+    "en": "9aa56c3dab3c6957",
+    "text": "f1e0d8bbdd499626"
+  },
+  "first_steps.page.agent.how": {
+    "en": "b5267ab95731166d",
+    "text": "2580f5247f5d6080"
+  },
+  "first_steps.page.agent.what": {
+    "en": "561b298ec4916047",
+    "text": "75d21adbc23175aa"
+  },
+  "first_steps.page.card.how": {
+    "en": "e40d5cfdbf5964a8",
+    "text": "dec3ce36586e09e0"
+  },
+  "first_steps.page.card.what": {
+    "en": "cb49bf1bf8611d70",
+    "text": "3f40d24af16b1375"
+  },
+  "first_steps.page.project.how": {
+    "en": "28268d255ae64a35",
+    "text": "bb396d09e0b50ae8"
+  },
+  "first_steps.page.project.what": {
+    "en": "b7aa89b2c01f7dbe",
+    "text": "2238b58874a9497c"
+  },
+  "first_steps.page.repository.how": {
+    "en": "1778a54d90ab6830",
+    "text": "65a0961e02444d21"
+  },
+  "first_steps.page.repository.what": {
+    "en": "549163a3a5d9c8e5",
+    "text": "62babbfcbad58fc2"
+  },
+  "first_steps.page.review.how": {
+    "en": "3ec8e0cdc3563c4c",
+    "text": "14f0a7d8f9994efd"
+  },
+  "first_steps.page.review.what": {
+    "en": "d657ec04feadf775",
+    "text": "9676f2935d502633"
+  },
+  "first_steps.read_more": {
+    "en": "8ccdd6d829758a88",
+    "text": "2af875fd68d8af86"
+  },
+  "first_steps.runner.how": {
+    "en": "4c28a552b7ebd0c1",
+    "text": "b344a429b4c3658d"
+  },
+  "first_steps.runner.link": {
+    "en": "0806d2edfb126ee5",
+    "text": "31b1dfd638e34a0c"
+  },
+  "first_steps.runner.what": {
+    "en": "0640b238b18d94a6",
+    "text": "c4d0d3745b2ee4f8"
+  },
+  "first_steps.settings.again": {
+    "en": "584ce1cfb5881af3",
+    "text": "0102933ad4f897c4"
+  },
+  "first_steps.settings.text": {
+    "en": "cd2a5a2db2e7f0e8",
+    "text": "d6099a04ebc51090"
+  },
+  "first_steps.skip": {
+    "en": "9d5e4440db18e477",
+    "text": "2475aef541a2d31a"
+  },
+  "first_steps.start": {
+    "en": "0a26a1e61c825660",
+    "text": "681e46d6d4999b5f"
+  },
+  "first_steps.state.done": {
+    "en": "58bf5b5478e5d1fb",
+    "text": "cd008a306777a18a"
+  },
+  "first_steps.state.open": {
+    "en": "54e477c4cb0bffd7",
+    "text": "e06e9ce8437c57cb"
+  },
+  "first_steps.state.skipped": {
+    "en": "20cab521396d8cd7",
+    "text": "721390faba53c53d"
+  },
+  "first_steps.step.agent": {
+    "en": "aa7e6ee1e235416d",
+    "text": "7ca84dc4f04aac65"
+  },
+  "first_steps.step.card": {
+    "en": "34253c970444ae36",
+    "text": "6c56bbed72be6084"
+  },
+  "first_steps.step.project": {
+    "en": "6c6b7df3070f112f",
+    "text": "2c925658d1f8c37f"
+  },
+  "first_steps.step.repository": {
+    "en": "2627351c4b99cc68",
+    "text": "9f7603b44b14d25b"
+  },
+  "first_steps.step.review": {
+    "en": "552e425de43e12fc",
+    "text": "4c8adff27b8293d7"
+  },
+  "first_steps.title.agent": {
+    "en": "fcabf74d411347ee",
+    "text": "79e2798b15c1ed80"
+  },
+  "first_steps.title.card": {
+    "en": "ec46ddd98a86386b",
+    "text": "26e2ba41acaf7daa"
+  },
+  "first_steps.title.project": {
+    "en": "9bee73b78666bc3b",
+    "text": "f839d19c625450e0"
+  },
+  "first_steps.title.repository": {
+    "en": "23f713d80bb85c21",
+    "text": "516ac7d0f68e1de3"
+  },
+  "first_steps.title.review": {
+    "en": "9282132207b4de84",
+    "text": "6553d207c7ffc907"
+  },
+  "first_steps.welcome.invited": {
+    "en": "bea75801d6070a37",
+    "text": "118be1eaa977de2e"
+  },
+  "first_steps.welcome.invited_steps": {
+    "en": "689306015f0844b2",
+    "text": "ba010ce82f59f101"
+  },
+  "first_steps.welcome.text": {
+    "en": "ec51b0355b2e7356",
+    "text": "e8ca6decf8dac6fc"
+  },
+  "first_steps.welcome.title": {
+    "en": "8c3a941d613cfa1c",
+    "text": "e8a662c37c288d4c"
+  },
+  "first_steps.what": {
+    "en": "605df5f3d72b7a8b",
+    "text": "8a34d9975f1815d1"
+  },
   "forge.app.hint": {
     "en": "16d605cfdddcfdbf",
     "text": "94537ca4fb0839cc"

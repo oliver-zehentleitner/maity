@@ -1764,6 +1764,14 @@ window.Maity = window.Maity || {};
       searchStatus, formBox, status.el, intro, wantedNote, closedStatus, openStatus, boardBody);
     sayClosed();
     sayOpen();
+    // `?new` opens New card (the first steps' card step, js/first-steps.js), taken once: the
+    // address is the board's own again, so a redraw opens nothing.
+    const newAsked = M.route.current();
+    if (newAsked.query.has("new")) {
+      newAsked.query.delete("new");
+      M.route.go(newAsked.path + (newAsked.query.toString() ? "?" + newAsked.query.toString() : ""), { quiet: true });
+      if (newButton) newButton.click();
+    }
     let markedCard = draw();
     // The closed group in, while the rest of the view goes on: the board drawn again with it (a local
     // search filters it too; a hub search keeps its own results), and the focus put back on the
@@ -1858,9 +1866,11 @@ window.Maity = window.Maity || {};
     // A card opened or closed on this board is followed here: the panel changes and that card is
     // read, never the list, the members or the project again (tsk-d61rvjm6gteh: a full render per
     // card read all of them, so clicking through cards read the members every second). Any other
-    // address, another project's included, renders as before.
+    // address, another project's included, renders as before; so does ?new (New card opened by
+    // the first steps' Go, which the board drawn afresh takes, and the bar over it with it).
     ctx.followRoute((where) => {
       if (where.scope !== "project" || where.slug !== ctx.slug || (where.route !== "tasks" && where.route !== "board")) return false;
+      if (M.route.current().query.has("new")) return false;
       // A card the filters hide, or one outside the board's window, is a link from elsewhere: drawn
       // afresh as before (the check just below), which shows it whatever the filters say.
       const id = where.args[0] || null;
