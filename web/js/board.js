@@ -1866,9 +1866,11 @@ window.Maity = window.Maity || {};
     // A card opened or closed on this board is followed here: the panel changes and that card is
     // read, never the list, the members or the project again (tsk-d61rvjm6gteh: a full render per
     // card read all of them, so clicking through cards read the members every second). Any other
-    // address, another project's included, renders as before.
+    // address, another project's included, renders as before; so does ?new (New card opened by
+    // the first steps' Go, which the board drawn afresh takes, and the bar over it with it).
     ctx.followRoute((where) => {
       if (where.scope !== "project" || where.slug !== ctx.slug || (where.route !== "tasks" && where.route !== "board")) return false;
+      if (M.route.current().query.has("new")) return false;
       // A card the filters hide, or one outside the board's window, is a link from elsewhere: drawn
       // afresh as before (the check just below), which shows it whatever the filters say.
       const id = where.args[0] || null;
