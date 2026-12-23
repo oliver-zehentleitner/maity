@@ -9,13 +9,17 @@
   when a start fails after the offer, the record is emptied before the agent is ended. A
   start that gets no key withdraws what an earlier start left first, and where the runner
   cannot make sure that an earlier record is empty, the start fails and is tried again
-  instead of beginning a session beside it. The runner's log
+  instead of beginning a session beside it. Every start on the local backend makes that one
+  look at its placement's record, also where the configuration names no `push_key` (it may
+  have before a restart). The runner's log
   says `push key: offered (SHA256:…)` with the key's public fingerprint, or
   `push key: none (…)` with the reason.
 - runner: `maity-runner check` says, for a configuration with a `push_key`, who gets a push
   key and who does not yet (Codex, opencode, agy, an ssh host, each with its reason), whether
   `ssh` is on the runner's PATH and `ssh-agent` and `ssh-add` on the agents', and the path the
-  agent's socket gets, or why that path gets no key.
+  agent's socket gets, or why that path gets no key. It builds the record a start would write
+  and reports as an error a repository whose host keys make it longer than the 16384 bytes
+  `maity git push` reads.
 - docs: `docs/runners.md` step 7 has how to make a push key and the `known_hosts` file for a
   GitLab repository.
 

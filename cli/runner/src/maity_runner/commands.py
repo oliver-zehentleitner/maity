@@ -400,9 +400,20 @@ def _check_push_keys(report: Report, cfg: config.Config) -> None:
     keyed = [(n, g) for n, g in sorted(cfg.repositories.items()) if g.push_key is not None]
     if not keyed:
         return
+    # The record a start would write, built and read back with maity's own reader as a start
+    # does (pushkey.record), with the socket's path of a placement id of the usual length:
+    # what maity would refuse (its size among it) is an error here, not at the first push.
+    ssh = proc.program("ssh")
+    sample = None
+    if cfg.local is not None:
+        sample = pushkey.directory(cfg.local.agent_files / "agents" / PUSH_KEY_SAMPLE)
+        sample = sample / pushkey.SOCKET
     for name, grant in keyed:
         try:
             material = pushkey.push_key_for(cfg, name)
+            if (material is not None and ssh is not None and sample is not None
+                    and pushkey.path_problem(sample) is None):  # fmt: skip
+                pushkey.record(ssh, sample, material, name)
         except pushkey.Unavailable as exc:
             report.error(f"repositories.{name}: push_key: {exc}")
             continue
@@ -427,7 +438,7 @@ def _check_push_keys(report: Report, cfg: config.Config) -> None:
     local = cfg.local
     if local is None:
         return
-    if proc.program("ssh") is None:
+    if ssh is None:
         report.error(
             "push_key: ssh is not on the runner's PATH; `maity git push` starts the ssh the "
             "runner found, so no push key is offered without it"
@@ -440,11 +451,8 @@ def _check_push_keys(report: Report, cfg: config.Config) -> None:
         except (OSError, subprocess.TimeoutExpired):
             continue
         if where is None:
-            report.error(
-                f"push_key: `{tool}` is not on agent_path ({agent_path}); the runner starts "
-                "it as the agents' user, so no push key is offered without it"
-            )
-    sample = pushkey.directory(local.agent_files / "agents" / PUSH_KEY_SAMPLE) / pushkey.SOCKET
+            report.error(f"push_key: {pushkey.missing_tool(tool, agent_path)}")
+    assert sample is not None  # noqa: S101 - set above where there is a local backend
     wrong = pushkey.path_problem(sample)
     if wrong is not None:
         report.error(f"push_key: no push key is offered: {wrong}")

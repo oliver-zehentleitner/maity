@@ -301,6 +301,20 @@ be seen to end keeps its directory (its record is empty by then), gets
 no second agent beside it, is named in the log and is tried again a
 minute later.
 
+No session starts beside a record that is not known to be empty. Every
+start on the local backend looks at its placement's record path first,
+also on a runner whose configuration names no `push_key` (it may have
+named one before a restart): one look per start, an `lstat` where the
+agents run as the runner's user, one call through sudo where they have a
+user of their own. A start that gets no key empties what an earlier
+start left; if the look gets no answer or the record cannot be emptied,
+the start fails, with the reason in the log, and is tried again as any
+start that fails. Host key lines that are each valid can still make the
+record longer than the 16384 bytes maity reads; `check` reports that as
+an error for the repository. `ssh-agent` and `ssh-add` are looked up on
+`agent_path` at each start, as `check` looks them up, and run by the
+paths found.
+
 A repository whose URL carries a port gets no push key: write the entry,
 and the project's repository URL on the hub, without one, and give the
 ssh port in `[forge_ssh]`. Other harnesses (Codex, opencode, agy), Claude

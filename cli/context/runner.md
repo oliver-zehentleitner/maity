@@ -11033,7 +11033,7 @@ where the grant's `network` lets it reach GitHub, no longer gets it.
 **Type:** decision
 **Status:** active
 **Evidence:** inferred
-**Source:** the owner's decision of 2026-12-22 on card tsk-qdcg3ecg11kw (an SSH key or deploy key per repository grant, held by the runner's stock ssh-agent, the key fed on standard input; every runner and harness in the end; the key's source later the hub) and the lead's answers of 2026-12-22 on the part-2 plan (one agent per placement; a path the record does not take is refused and said, not moved; 2a in two pull requests, sandboxed Claude Code on a local target first; Codex and ssh hosts with the owner) (confirmed); the module's shape, the file checks, the host key selection, the order of record and agent, the configurations that get a key and the cleanup are the two pull requests' own (inferred; cards tsk-4vsyqe7r28bq and tsk-8y6f60znbr6c, the second on the lead's go of 2026-12-22 for slice 2a-B), read against ssh-agent(1), ssh-add(1), sshd(8), ssh_config(5) and sudoers(5) on the build machine; the review round 1 of the first pull request, #2819 (the host key rule, the tick's end of agents, the end's waits, the loader's own session; the review ran the start and the stop against OpenSSH 10.0p2, where `ssh-add -` took the key on standard input: reported by the review, not run here) and its round 2 (which reading of the sessions judges an agent; local targets only) and round 3 (one state per placement under one lock; the probe that answers yes, no or nothing) and round 4 (a start whose thread cannot be started); `cli/runner/src/maity_runner/pushkey.py`, `config.py` (`push_key`, `[forge_ssh]`), `supervisor.py` (`_push_key`, `_end_push_agents`, `_read_push_agents`, `_stop_push_agent`, `_private`), `adapters.py` (`Context.push_key`, `pushes_through_maity`), `commands.py` (`_check_push_keys`); tests in `cli/tests/test_pushkey.py` and `cli/tests/test_pushkey_push.py`
+**Source:** the owner's decision of 2026-12-22 on card tsk-qdcg3ecg11kw (an SSH key or deploy key per repository grant, held by the runner's stock ssh-agent, the key fed on standard input; every runner and harness in the end; the key's source later the hub) and the lead's answers of 2026-12-22 on the part-2 plan (one agent per placement; a path the record does not take is refused and said, not moved; 2a in two pull requests, sandboxed Claude Code on a local target first; Codex and ssh hosts with the owner) (confirmed); the module's shape, the file checks, the host key selection, the order of record and agent, the configurations that get a key and the cleanup are the two pull requests' own (inferred; cards tsk-4vsyqe7r28bq and tsk-8y6f60znbr6c, the second on the lead's go of 2026-12-22 for slice 2a-B), read against ssh-agent(1), ssh-add(1), sshd(8), ssh_config(5) and sudoers(5) on the build machine; the review round 1 of the first pull request, #2819 (the host key rule, the tick's end of agents, the end's waits, the loader's own session; the review ran the start and the stop against OpenSSH 10.0p2, where `ssh-add -` took the key on standard input: reported by the review, not run here) and its round 2 (which reading of the sessions judges an agent; local targets only) and round 3 (one state per placement under one lock; the probe that answers yes, no or nothing) and round 4 (a start whose thread cannot be started); the review round 1 of the second pull request, #2822 (the record read from the disk at every start; the record's size) and its second review (the tools of a start found as `check` finds them); `cli/runner/src/maity_runner/pushkey.py`, `config.py` (`push_key`, `[forge_ssh]`), `supervisor.py` (`_push_key`, `_end_push_agents`, `_read_push_agents`, `_stop_push_agent`, `_private`), `adapters.py` (`Context.push_key`, `pushes_through_maity`), `commands.py` (`_check_push_keys`); tests in `cli/tests/test_pushkey.py` and `cli/tests/test_pushkey_push.py`
 **See:** runner.md#maity-git-push-pushes-to-a-gitlab-repository-over-ssh-with-what-the-runners-push_ssh-record-names-the-key-stays-behind-an-ssh-agent — 5ce144b1-b282-471c-8bda-8e7d492d3ce4 — as of 2026-12-22
 **Revisit when:** the hub hands out the keys (`push_key_for` gets a second source); the owner decides Codex or ssh hosts (their lines in `pushkey.excluded`); other harnesses get a key; an `ssh-add` older than the one the review ran turns out not to take a private key on standard input (`load_key` is the one function to replace, and how is the owner's to say); agents are to be shared by a repository's placements; ssh turns out to match a host name otherwise than `pushkey._matches` (the case of letters is this code's reading, not the manuals'); a record or an agent is to be gone sooner than the tick after its session; a start loses its agent's pid before the pid file is written (then nothing finds that agent)
 
@@ -11251,6 +11251,54 @@ Built in two pull requests, in shapes of their own (inferred):
   host's name in the record's key lines is the runner's lower-case name
   for it, whatever case the operator's `known_hosts` or the project's
   URL use, which is what maity's reader compares with.
+- **No session starts unless its placement's record is known empty or
+  was written by this very start, and that is read from the disk**
+  (review round 1 of the second pull request, #2822). The record lies
+  at `agents/<placement>/git/push_ssh` in the agents' files. Every start
+  on a local target looks at it before its session begins, whatever the
+  configuration names, whatever forge the repository is on, and
+  whatever this run remembers: a start that offers no key empties it, or
+  fails (`RecordUnknown`); a start that offers one empties it first and
+  writes it last. Before, a start returned without a look when the
+  configuration named no `push_key` and the run held no entry for the
+  placement, which is exactly the state after a restart with the key
+  taken out of the configuration: the first tick decides starts before
+  it reads what the former run left. The tick's order no longer matters
+  for this. The cost, kept on every local start by the lead's decision
+  (no marker that would spare it): one look at one path per start, an
+  `lstat` in the `single` layout and one call through sudo in the
+  agents'-user layout (stated, not measured), on every runner, also one
+  that never had a push key; a second look, at the agent's directory, only where the run
+  has not read the target's directories yet or holds an entry for the
+  placement (`push_fresh` says which starts need none). The one look of
+  a run for what a former run left takes a record file as it takes an
+  agent's directory, whatever lies at that name (a link is replaced by
+  an empty record, a directory cannot be emptied and keeps the placement
+  held), so a record whose agent's directory is gone, and one of a
+  placement that never starts again, is emptied by the tick: three calls
+  per such placement and run (the look, the write, the look at the
+  agent's directory).
+  What remains: for a placement removed while the runner was down, its
+  record stands until the first tick that reads the target, with no
+  session of it and, once its agent is ended, a socket nobody serves.
+- **The tools a start runs are the tools `check` found** (the second
+  review of #2822). `check` looked `ssh-agent` and `ssh-add` up on
+  `agent_path`; a start ran them by name on whatever PATH the call had
+  (the service's own, or sudo's), so the two could disagree. A start now
+  finds both with the same lookup (`capabilities.which` on the target's
+  `agent_path`), before anything is made, runs them by the paths found
+  and gives them that PATH, as the runner's other tools on the agents'
+  side are run; a missing one is said in `check`'s own sentence. `ps`
+  and `kill`, for an agent's end, stay by name on the call's own PATH,
+  like `test`, `find`, `rm` and `sh` in every other call there.
+- **The record's size is the reader's limit, on the bytes to be
+  written** (the same review). `gitpush.ssh_record_fields` holds the
+  16384-byte limit the cli reads the file with, so the runner's
+  read-back refuses a record of valid lines that is too long as a whole,
+  before any agent starts, in words of its own; `check` builds the
+  record a start would write and reports it as an error for the
+  repository. The first version checked the lines and left the size to
+  the reader of the file.
 - **Which configurations get a key.** The repository entry and the
   project's repository URL on the hub are without a port (the push
   record takes none, and maity compares the clone's origin with it); the

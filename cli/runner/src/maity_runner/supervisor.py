@@ -639,7 +639,13 @@ class Supervisor:
     # leaves the placement uncleared and comes back next tick). An entry is dropped only by
     # the three arrows into "absent". `push_reading`: the number of the tick's reading of the
     # sessions, counted before they are read.
+    #
+    # None of this decides whether a session may start: that is read from the disk at each
+    # start, by the start itself (`_push_key`). A start that offers no key looks at its
+    # placement's record and empties it, or fails; `push_fresh` only says which starts need
+    # no second look, at an agent's directory the state knows is not there.
     push_held: dict[tuple[str, str], int | None] = field(default_factory=dict)
+    push_fresh: set[tuple[str, str]] = field(default_factory=set)
     push_ending: set[tuple[str, str]] = field(default_factory=set)
     push_reading: int = 0
     push_read: set[str] = field(default_factory=set)
@@ -2369,15 +2375,23 @@ class Supervisor:
         """A start of placement `pid` on `target` is decided (`_launch`, on the tick's thread):
         its push state becomes "starting" here, before the start's thread exists, so no end by
         the tick or the close runs beside that start, from its first moment to its last.
-        Only where the start can touch a push key at all: a local target, and a configuration
-        with a `push_key` or an entry left from before."""
+        For every start on a local target, whatever the configuration names: each of them
+        looks at its placement's record before its session starts (`_push_key`).
+
+        `push_fresh`: the claim was made from "absent" on a target whose directories were
+        read, so by the state no agent's directory is there, and the start has touched
+        nothing yet. Such a start needs one look, at the record; one that never gets to it
+        goes back to "absent" (`_push_settled`)."""
         held = (pid, target.name)
         with self.lock:
             if target.remote or held in self.push_ending:
                 return  # (an end is never under way here: it runs on this same thread)
-            if held in self.push_held or self._has_push_keys():
-                self.push_held[held] = None
-                self.push_retry.pop(held, None)
+            if held not in self.push_held and target.name in self.push_read:
+                self.push_fresh.add(held)
+            else:
+                self.push_fresh.discard(held)
+            self.push_held[held] = None
+            self.push_retry.pop(held, None)
 
     def _run_start(self, target: Target, *args: Any) -> None:
         """A start thread's whole run: `_start`, and however that ends (its session begun, a
@@ -2415,15 +2429,12 @@ class Supervisor:
                 self.log(f"{p['id']}: push key: none ({why})")
             return False
         with self.lock:
-            ending = held in self.push_ending
-            if not ending:
-                if not self._has_push_keys() and held not in self.push_held:
-                    return False  # no key to offer, and no former agent to end
-                self.push_held[held] = None
-                self.push_retry.pop(held, None)
-        if ending:  # not this thread's to touch; `_launch` lets no start begin beside an end
-            self.log(f"{p['id']}: push key: none (its former agent is being ended)")
-            return False
+            if held in self.push_ending:  # not this thread's to touch; never so from `_launch`
+                raise pushkey.RecordUnknown("the tick is withdrawing the placement's push key")
+            if self.push_held.get(held, 0) is not None:  # a start that did not come from there
+                self._push_claim(p["id"], target)
+            fresh = held in self.push_fresh
+            self.push_fresh.discard(held)  # from here on this start touches the record
         assert target.agent_files is not None  # noqa: S101 - connected before a launch
         as_user, under = target.as_user, target.agent_files
         failed = False  # a former agent that stays is said whatever the grant names
@@ -2438,12 +2449,19 @@ class Supervisor:
                 except pushkey.Unavailable as exc:  # the key's files fail their checks
                     why, failed = str(exc), True
             if material is not None:
-                shown = pushkey.offer(as_user, context.agent_dir, under, material, repository)
+                shown = pushkey.offer(as_user, context.agent_dir, under, material, repository,
+                                      path=target.agent_path)  # fmt: skip
                 self.log(f"{p['id']}: push key: offered ({shown})")
                 return True
-            # No key for this start, whatever the reason: what a former start left goes, the
-            # record first. This start's session finds no record and no agent of another's.
-            pushkey.withdraw(as_user, context.agent_dir, under)
+            # No key for this start, whatever the reason, and whatever the configuration or
+            # this run's memory say: what a former start, of this run or an earlier one, left
+            # goes, the record first. This start's session finds no record and no agent of
+            # another's. Where the state knows there is no agent's directory (`fresh`), the
+            # record is the one thing to look at.
+            if fresh:
+                pushkey.clear_record(as_user, context.agent_dir)
+            else:
+                pushkey.withdraw(as_user, context.agent_dir, under)
             with self.lock:  # seen gone, or seen never there: starting -> absent
                 self.push_held.pop(held, None)
         except pushkey.Unavailable as exc:  # an offer that failed, or an agent that stays:
@@ -2488,10 +2506,16 @@ class Supervisor:
         """The start of placement `pid` is over (`_run_start`), its session begun or not:
         "starting" becomes "settled" at the reading current now. From the next reading of the
         sessions on, the tick judges its agent; the reading under way now may have been taken
-        before the session began, so it does not. An entry the start dropped stays dropped."""
+        before the session began, so it does not. An entry the start dropped stays dropped.
+        A start that never got as far as its look at the record (`push_fresh` still holds it)
+        touched nothing and began no session: its state goes back to "absent"."""
         held = (pid, target.name)
         with self.lock:
-            if held in self.push_held and self.push_held[held] is None:
+            if held in self.push_fresh:
+                self.push_fresh.discard(held)
+                if held in self.push_held and self.push_held[held] is None:
+                    del self.push_held[held]
+            elif held in self.push_held and self.push_held[held] is None:
                 self.push_held[held] = self.push_reading
 
     def _stop_push_agent(self, pid: str, target: Target) -> bool:
@@ -2546,8 +2570,10 @@ class Supervisor:
 
     def _read_push_agents(self, target: Target, now: float) -> None:
         """Once per target and run: the placements a former run left a push key's directory
-        for (`agents/<placement>/push` in the agents' files), into `push_held`, so their
-        agents end like this run's own. Whether or not the configuration still names a
+        (`agents/<placement>/push` in the agents' files) or a record file
+        (`agents/<placement>/git/push_ssh`) for, into `push_held`, so their records are
+        emptied and their agents end like this run's own. No start waits for this: each looks
+        at its own placement's record itself. Whether or not the configuration still names a
         `push_key`: an agent of an earlier configuration is ended as any. An ssh host holds
         none (pushkey.excluded). Whether the directory is there is asked with the probe that
         answers yes, no or nothing (`AsUser.there`); no answer, like a listing that fails,
@@ -2566,6 +2592,7 @@ class Supervisor:
             if there is None:
                 raise OSError("no answer whether the directory is there")
             listed = target.as_user.entries(base, 2) if there else []
+            records = target.as_user.entries(base, 3) if there else []
         except (OSError, subprocess.SubprocessError) as exc:
             self.log(f"push key: the agents' files on {target.name} could not be listed for "
                      f"agents of an earlier run: {type(exc).__name__}")  # fmt: skip
@@ -2576,6 +2603,14 @@ class Supervisor:
             (inside.split("/")[0], target.name)
             for inside, kind in listed
             if kind == "d" and inside.split("/")[1:] == [pushkey.DIRECTORY]
+        }
+        # And every placement with a record file, whatever it holds and whether or not an
+        # agent's directory is left beside it: a withdrawal that emptied neither, or only the
+        # directory, before the runner ended is finished by the tick like any other.
+        left |= {
+            (inside.split("/")[0], target.name)
+            for inside, _ in records
+            if inside.split("/")[1:] == [pushkey.RECORDS, pushkey.RECORD]
         }
         with self.lock:
             for one in left:  # a former run's: any reading of this run may judge it

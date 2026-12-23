@@ -28,7 +28,7 @@ from pathlib import Path
 
 from maity import ghpr, gitpush, proc, repourl
 
-from . import adapters, config
+from . import adapters, capabilities, config
 from .asuser import AsUser
 
 KEY_MAX = 16 * 1024  # bytes of a private key file; an RSA key of 8192 bits is under 7 KiB
@@ -38,6 +38,7 @@ SSH_PORT = 22
 DIRECTORY = "push"  # in the placement's own directory of the agents' files
 SOCKET, PID = "agent.sock", "pid"
 RECORDS = "git"  # the placement's records for maity, beside `push` (adapters.launch)
+RECORD = gitpush.PUSH_SSH  # the record's file there: agents/<placement>/git/push_ssh
 TIMEOUT = 20.0  # seconds for each call on the agents' side
 # An agent's end (`_end`): looked at every POLL seconds, TERM_WAIT seconds after its TERM and
 # KILL_WAIT seconds after its KILL at most. An ssh-agent goes on its TERM at once; the waits
@@ -322,6 +323,13 @@ def record(ssh: str, socket: Path, material: KeyMaterial, repository: str) -> st
     from."""
     lines = (gitpush.SSH_FORM, ssh, str(socket), str(material.port), *material.host_keys)
     text = "".join(f"{line}\n" for line in lines)
+    size = len(text.encode("utf-8", "replace"))
+    if size > gitpush.SSH_RECORD_MAX:  # in words of its own: the operator's file decides it
+        raise Unavailable(
+            f"the host keys of {repository.partition('/')[0]} make a {gitpush.PUSH_SSH} record "
+            f"of {size} bytes, over the limit of {gitpush.SSH_RECORD_MAX}: keep fewer or "
+            "shorter host key lines for it in known_hosts"
+        )
     try:
         gitpush.ssh_record_fields(text.encode("ascii"), repository)
     except (gitpush.Refused, UnicodeEncodeError):
@@ -358,11 +366,12 @@ def clear_record(as_user: AsUser, agent_dir: Path) -> None:
 
 def offer(
     as_user: AsUser, agent_dir: Path, under: Path, material: KeyMaterial, repository: str,
-    loader: Callable[[AsUser, Path, str], None] | None = None,
+    loader: Callable[[AsUser, Path, str], None] | None = None, path: str | None = None,
 ) -> str:  # fmt: skip
     """A push key offered to one placement: the former record emptied, the record built and
-    read back, the agent started with the key loaded (`start`), and the record written last,
-    so it never names a socket nobody listens on yet. The key's fingerprint.
+    read back, the agent started with the key loaded (`start`, with the agents' PATH `path`),
+    and the record written last, so it never names a socket nobody listens on yet. The key's
+    fingerprint.
 
     On a failure no agent is left and Unavailable says the step, never the key; the record is
     then empty for certain (it was emptied first, and after a last write that failed or did
@@ -372,7 +381,7 @@ def offer(
     clear_record(as_user, agent_dir)
     try:
         text = record(ssh_program(), where / SOCKET, material, repository)
-        shown = start(as_user, where, under, material, loader or load_key)
+        shown = start(as_user, where, under, material, loader or load_key, path)
     except Unavailable:
         _forget(as_user, where, under, None)
         raise
@@ -436,7 +445,38 @@ def _run(
         return None
 
 
-def load_key(as_user: AsUser, socket: Path, key: str) -> None:
+def missing_tool(tool: str, path: str) -> str:
+    """What a start and `maity-runner check` both say when `tool` is not on the agents' PATH."""
+    return (
+        f"`{tool}` is not on agent_path ({path}); the runner starts it as the agents' user, so "
+        "no push key is offered without it"
+    )
+
+
+def tools(as_user: AsUser, path: str | None) -> tuple[str, str, str]:
+    """`ssh-agent` and `ssh-add` as the agents' user finds them on `path`, the agents' PATH
+    (None: the PATH this process has), and that PATH: found by the lookup `maity-runner check`
+    uses (`capabilities.which`) and then run by their absolute paths with that PATH, as the
+    runner's other tools on the agents' side are, so a tool `check` finds is the tool a start
+    runs. Unavailable, in `check`'s own words, when one is not there."""
+    where = path if path is not None else os.environ.get("PATH", "")
+    found: list[str] = []
+    for tool in ("ssh-agent", "ssh-add"):
+        try:
+            at = capabilities.which(tool, where, as_user)
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise Unavailable(
+                f"`{tool}` could not be looked for on agent_path ({type(exc).__name__})"
+            ) from None
+        if at is None:
+            raise Unavailable(missing_tool(tool, where))
+        found.append(at)
+    return found[0], found[1], where
+
+
+def load_key(
+    as_user: AsUser, socket: Path, key: str, add: str = "ssh-add", path: str | None = None
+) -> None:
     """The key handed to the agent at `socket`: on `ssh-add`'s standard input, the one way
     the key's text leaves the runner. Nothing of it is an argument or in the environment, and
     nothing the call prints is kept. The one function to replace if a key is ever handed over
@@ -445,9 +485,12 @@ def load_key(as_user: AsUser, socket: Path, key: str) -> None:
     `ssh-add` leads a session of its own, so it has no terminal to ask for a passphrase on,
     whatever terminal the runner was started from; with SSH_ASKPASS_REQUIRE=never it starts no
     asking program either. A key with a passphrase is then a load that fails. Nothing looks
-    for a passphrase before the load: the manuals name no mark of an encrypted key to go by."""
+    for a passphrase before the load: the manuals name no mark of an encrypted key to go by.
+    `add`, `path`: the `ssh-add` a start found and the PATH it found it on (`tools`)."""
     env = {"SSH_AUTH_SOCK": str(socket), "SSH_ASKPASS_REQUIRE": "never"}
-    done = _run(as_user, ["ssh-add", "-q", "-"], env, key, own_session=True)
+    if path is not None:
+        env["PATH"] = path
+    done = _run(as_user, [add, "-q", "-"], env, key, own_session=True)
     if done is None or done.returncode != 0:
         code = "no answer" if done is None else f"exit {done.returncode}"
         raise Unavailable(
@@ -456,11 +499,16 @@ def load_key(as_user: AsUser, socket: Path, key: str) -> None:
         )
 
 
-def fingerprint(as_user: AsUser, socket: Path) -> str:
+def fingerprint(
+    as_user: AsUser, socket: Path, add: str = "ssh-add", path: str | None = None
+) -> str:
     """The fingerprint of the one key the agent at `socket` holds, as the agent itself lists
     it (`ssh-add -l`): public, so `serve` logs it for the operator to compare with the forge's.
     Unavailable unless the agent holds exactly one key."""
-    done = _run(as_user, ["ssh-add", "-l"], {"SSH_AUTH_SOCK": str(socket)})
+    env = {"SSH_AUTH_SOCK": str(socket)}
+    if path is not None:
+        env["PATH"] = path
+    done = _run(as_user, [add, "-l"], env)
     lines = done.stdout.splitlines() if done is not None and done.returncode == 0 else []
     found = [m.group(1) for m in map(_FINGERPRINT.search, lines) if m is not None]
     if len(lines) != 1 or len(found) != 1:
@@ -586,12 +634,14 @@ def _recorded_pid(as_user: AsUser, where: Path, under: Path) -> int | None:
 
 def start(
     as_user: AsUser, where: Path, under: Path, material: KeyMaterial,
-    loader: Callable[[AsUser, Path, str], None] = load_key,
+    loader: Callable[[AsUser, Path, str], None] = load_key, path: str | None = None,
 ) -> str:  # fmt: skip
     """An agent for one placement in `where`, holding `material`'s key: the fingerprint of
     that key. A former start's agent is ended first; while one cannot be seen to end, no new
     one is started (`stop`'s Unavailable). On any failure the agent is ended, the directory
-    removed and Unavailable raised with the step that failed, never the key."""
+    removed and Unavailable raised with the step that failed, never the key. `path`: the
+    agents' PATH (`agent_path`), on which `ssh-agent` and `ssh-add` are looked for before
+    anything is made (`tools`)."""
     socket = where / SOCKET
     wrong = path_problem(socket)
     if wrong is not None:
@@ -606,19 +656,23 @@ def start(
         raise Unavailable(
             f"a former agent's directory could not be removed ({type(exc).__name__})"
         ) from None
+    agent, add, on = tools(as_user, path)  # Unavailable before anything is made
     pid: int | None = None
     try:
         as_user.mkdir(where)
         as_user.tighten(where)
-        begun = _run(as_user, ["ssh-agent", "-s", "-a", str(socket)])
+        begun = _run(as_user, [agent, "-s", "-a", str(socket)], {"PATH": on})
         found = _AGENT_PID.search(begun.stdout) if begun is not None else None
         if begun is None or begun.returncode != 0 or found is None:
             code = "no answer" if begun is None else f"exit {begun.returncode}"
             raise Unavailable(f"ssh-agent did not start ({code})")
         pid = int(found.group(1))
         as_user.write(where / PID, f"{pid}\n")
-        loader(as_user, socket, material.key)
-        return fingerprint(as_user, socket)
+        if loader is load_key:
+            load_key(as_user, socket, material.key, add, on)
+        else:
+            loader(as_user, socket, material.key)
+        return fingerprint(as_user, socket, add, on)
     except Unavailable:
         _forget(as_user, where, under, pid)
         raise
