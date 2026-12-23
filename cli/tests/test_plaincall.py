@@ -594,6 +594,12 @@ RUNNER_TRUSTED = (
     # Where the runner put the Keep the Why skill for this session (tsk-172s8y208whg), named by
     # `maity resume`: an agent's own value before `maity` would point the resume elsewhere.
     "MAITY_KTW_SKILL_DIR",
+    # Where a Codex placement's maity reads the two push records (tsk-5q42s9vjf25v), a sibling
+    # of MAITY_GIT_PRIVATE: set by the runner, never documented for agents. maity reads it
+    # under Codex only, where no hook judges a line and the value is no boundary
+    # (gitpush.codex_records); under this hook it is read nowhere, and a line that sets it
+    # before `maity` is refused like any other.
+    "MAITY_PUSH_RECORDS",
 )
 # The `MAITY_` names documented for agents in docs/agents.md and read by maity. None may stand
 # before `maity` either: `MAITY_WAIT_TIMEOUT` was allowed until the S200 re-check showed such a

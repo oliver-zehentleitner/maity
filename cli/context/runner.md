@@ -11613,7 +11613,12 @@ same order, the same argument list, the same look at the socket. It
 takes no gh route under Codex: a GitHub record there is refused with the
 sentence of before. Without the variable the refusal is word for word
 the one of before, so nothing changes until a runner sets it. The
-variable is read under Codex only.
+variable is read under Codex only. It is one of the names the runner
+sets and no agent is told of, a sibling of `MAITY_GIT_PRIVATE`: the
+plain-call hook of a Claude Code session refuses a line that sets it
+before `maity`, as it refuses every name off its list
+(63492c65-e6bf-4fd8-9a73-5a599f11707e), though maity reads it nowhere
+under that hook.
 
 The directory must be the placement's own in the runner's layout: an
 absolute path of the characters maity hands to ssh, ending in
