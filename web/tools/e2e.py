@@ -5444,11 +5444,13 @@ def account_tabs_layout(run: Run, browser) -> None:
             page.go_back()
             expect(page.locator("main h3", has_text="Your data")).to_be_visible()
             assert page.url.endswith("#/account/security/data"), f"back at {width}: {page.url}"
-            # The profile menu, folded and opened: the tabs, Linked accounts to come, then Sign out.
+            # The profile menu, folded and opened: the tabs, Linked accounts to come, then Sign out; below
+            # 400 px the help menu's entries before Sign out, as "?" leaves the row (tsk-42dgb3myqgmq).
             menu = page.locator("#header .profile-menu")
             menu.click()
             items = page.locator("#header ul.menu:visible .menu-item")
-            expect(items).to_have_text(["Profile", "Settings", "Notifications", "Security", "Organisations", "Reports", "Linked accounts · later", "Sign out"])
+            narrow = ["Start first steps", "What's new", "Docs"] if width <= 400 else []
+            expect(items).to_have_text(["Profile", "Settings", "Notifications", "Security", "Organisations", "Reports", "Linked accounts · later", *narrow, "Sign out"])
             m = page.evaluate(LINES_MEASURE, "#header ul.menu:not([hidden])")
             assert not m["problems"] and not errors, f"the profile menu at {width}: {m['problems'] + errors}"
             run.shot(page, f"fixtures-account-menu-{width}")
@@ -7781,11 +7783,25 @@ def notifications_step(run: Run, page: Page, alpha: Path) -> None:
     expect(page.locator("main section.view-inbox")).to_be_visible()
     bell = page.locator("header button.bell")
     # The header's right block (the maintainer, 2026-10-31, 2026-11-01): the Lead button where there
-    # is a lead to reach, Chat, "+", the gear, Notifications, the profile, in one row also on a phone.
+    # is a lead to reach, Chat, "+", the gear, the help menu "?" (tsk-42dgb3myqgmq), Notifications, the
+    # profile, in one row also on a phone.
     order = page.evaluate("Array.from(document.querySelectorAll('header .me > *')).map((e) => e.className + (e.querySelector('.add-menu') ? ' add' : '') + (e.querySelector('.profile-menu') ? ' profile' : ''))")
     lead = 1 if "lead-button" in order[0] else 0
-    assert (len(order) == 5 + lead and "chat-button" in order[lead] and "add" in order[1 + lead]
-            and "bell-box" in order[3 + lead] and "profile" in order[4 + lead]), f"header order: {order}"
+    assert (len(order) == 6 + lead and "chat-button" in order[lead] and "add" in order[1 + lead]
+            and "help-box" in order[3 + lead] and "bell-box" in order[4 + lead] and "profile" in order[5 + lead]), f"header order: {order}"
+    # "?" holds First steps (a human's), What's new and Docs, in that order; Escape closes it onto "?".
+    help_button = page.locator("header button.help-menu")
+    expect(help_button).to_have_attribute("aria-label", re.compile(r"^Help"))
+    help_button.click()
+    help_list = page.locator("header .help-box ul.menu")
+    expect(help_list).to_be_visible()
+    keys = help_list.locator(".menu-item").evaluate_all("(els) => els.map((e) => e.getAttribute('data-key'))")
+    assert keys == ["first-steps", "whats-new", "docs"], f"the help menu's entries: {keys}"
+    expect(help_list.locator("[data-key=docs]")).to_have_attribute("href", "https://maity.dev/docs/")
+    expect(help_list.locator("[data-key=whats-new]")).to_have_attribute("href", "/all/whats-new")
+    page.keyboard.press("Escape")
+    expect(help_list).to_be_hidden()
+    expect(help_button).to_be_focused()
     # One row with the logo: every shown button's vertical middle within the others' height and the
     # logo's (a pixel of alignment is no wrap). The Lead is hidden there; the Chats page carries it
     # (the maintainer, tsk-m9ew7v609fq0). 360 px as well, where a wrap shows whatever the fonts
@@ -7796,6 +7812,15 @@ def notifications_step(run: Run, page: Page, alpha: Path) -> None:
         middles = [(top + bottom) / 2 for top, bottom in boxes]
         assert all(top <= m <= bottom for top, bottom in boxes for m in middles), f"the header's buttons wrap under the logo at {phone_width} px: {boxes}"
         assert page.evaluate("!Array.from(document.querySelectorAll('header .me > *')).some((e) => e.offsetParent && /lead-button/.test(e.className))"), f"the Lead is hidden in the header at {phone_width} px"
+        # Below 400 px "?" leaves the row; its entries stand in the profile menu, above Sign out.
+        expect(page.locator("header .help-box")).to_be_hidden()
+        page.locator("header button.profile-menu").click()
+        profile_list = page.locator("header .menu-box:has(> button.profile-menu) ul.menu")
+        expect(profile_list).to_be_visible()
+        keys = profile_list.locator(".menu-item").evaluate_all("(els) => els.map((e) => e.getAttribute('data-key') || e.textContent)")
+        assert keys[-4:] == ["first-steps", "whats-new", "docs", "Sign out"], f"the profile menu at {phone_width} px: {keys}"
+        page.keyboard.press("Escape")
+        expect(profile_list).to_be_hidden()
     page.set_viewport_size({"width": 1280, "height": 900})
     run.step("chats: the Chat button opens every chat across the projects")
     page.locator("header a.chat-button").click()
@@ -10454,7 +10479,7 @@ def tabs_menu_edge_layout(run: Run, browser) -> None:
                 run.shot(page, f"fixtures-tabs-menu-single-tab-{width}" + ("" if waiting else "-nothing-waiting"))
                 page.keyboard.press("Escape")
                 expect(menu).to_be_hidden()
-            for name in ("add-menu", "settings-menu", "profile-menu"):
+            for name in ("add-menu", "settings-menu", "help-menu", "profile-menu"):
                 header = page.locator(f"#header .menu-box:has(> .menu-button.{name})")
                 if width >= 1280:
                     # Required at desktop width: a renamed control fails here instead of skipping the check.
