@@ -14,6 +14,14 @@ ssh agent that holds the repository's push key, the port and the host's keys. ma
 nothing else about the key, so whoever fills the agent (a key file of the runner's today) can
 change without a change here. ssh gets a fixed argument list (`ssh_command`): no configuration
 file, no identity file, no other agent, the record's host keys only, no forwarding, no prompt.
+
+Under Codex maity runs inside the harness's sandbox, and the runner's records lie in the
+clone, which the session writes: `maity git push` does not run there, with one exception. Where
+the runner names a directory of its own with the two records (`codex_records`), a GitLab
+repository is pushed to over ssh as above, by the same checks and the same argument list. None
+of that is a boundary there: every command in that sandbox reaches what maity reaches. What
+bounds the push is the sandbox, which holds the key's agent and never the key, and the forge,
+which decides what the key may write.
 """
 
 from __future__ import annotations
@@ -88,6 +96,14 @@ class Refused(Exception):
     """The call is not one `maity git push` makes; the text says what it takes."""
 
 
+# Under Codex the runner's records lie in the clone, which the session writes: no push record
+# is read from there, for any forge. The one case that runs is `codex_records`.
+NOT_UNDER_CODEX = (
+    "maity git push runs only where the runner keeps its records outside the clone"
+    " (not under Codex); push with git itself there"
+)
+
+
 class Ssh(NamedTuple):
     """A `push_ssh` record as `ssh_record` checked it: how a GitLab repository is pushed to."""
 
@@ -146,10 +162,7 @@ def _push_lines(root: Path, dot_git: int | None) -> list[str]:
     says; Refused when there is none."""
     where = clonecheck.runner_dir(root)
     if where is None:
-        raise Refused(
-            "maity git push runs only where the runner keeps its records outside the clone"
-            " (not under Codex); push with git itself there"
-        )
+        raise Refused(NOT_UNDER_CODEX)
     try:
         ghpr.placement_layout(where)
     except ghpr.Refused as exc:
@@ -197,14 +210,34 @@ def route(root: Path, dot_git: int | None = None) -> tuple[str, str | Ssh]:
     """The repository the runner recorded and how it is pushed to: gh, whose login a GitHub
     repository's push uses (`granted`, unchanged), or the `push_ssh` record of a repository
     the runner records as GitLab's. A GitLab record without a `push_ssh` record, from a runner
-    that writes none or for a placement it offers no push key, is refused in words."""
-    text = _push_lines(root, dot_git)
+    that writes none or for a placement it offers no push key, is refused in words.
+
+    Under Codex (`clonecheck.IN_CLONE`) only the second, and only from the directory the
+    runner names (`codex_records`): a GitHub repository's push stays git's own there."""
+    where = None
+    if clonecheck.runner_dir(root) is None:
+        where = codex_records(root, dot_git)
+        try:
+            text = clonecheck.record_in(where, PUSH, RECORD_MAX).decode("utf-8").splitlines()
+        except FileNotFoundError:
+            text = []
+        except (OSError, UnicodeDecodeError):
+            raise Refused(f"the runner's record {PUSH} is not readable") from None
+        if not text:
+            raise Refused(
+                f"the runner recorded no repository to push to for this placement in {where}"
+                " (it writes one there where it offers a Codex placement a push key)"
+            )
+    else:
+        text = _push_lines(root, dot_git)
     kind, rest = ghpr.record_kind(text)
     if kind != ghpr.GITLAB:
+        if where is not None:  # no gh route under Codex, whatever the record says
+            raise Refused(NOT_UNDER_CODEX)
         return _gh_route(text, root, dot_git)
     if not plain_repository(rest[0]):
         raise Refused(f"the runner's record {PUSH} is not one it writes")
-    ssh = ssh_record(root, dot_git, rest[0])
+    ssh = ssh_record(root, dot_git, rest[0], where)
     if ssh is None:
         raise Refused(
             f"the runner offers no push key for this clone's repository ({rest[0]}, which it"
@@ -214,15 +247,72 @@ def route(root: Path, dot_git: int | None = None) -> tuple[str, str | Ssh]:
     return rest[0], ssh
 
 
-def ssh_record(root: Path, dot_git: int | None, repository: str) -> Ssh | None:
+def codex_records(root: Path, dot_git: int | None) -> Path:
+    """Under Codex: the directory `clonecheck.PUSH_RECORDS_ENV` names, where the runner keeps
+    the PUSH and PUSH_SSH records of a placement it offers a push key. Refused with
+    NOT_UNDER_CODEX, as before there was such a directory, when the variable is not set.
+
+    maity runs inside Codex's sandbox there, as the session's own user, and the variable is
+    the session's to set: nothing read from this directory is a boundary. What a command in
+    that sandbox can push is bounded by the sandbox (it reaches the key's agent, never the
+    key) and by what the forge lets the key do. The checks below keep a well-behaved session
+    on the runner's record and refuse what the runner never writes; where one of them cannot
+    be made from inside the sandbox, the push is refused with the check's own sentence:
+    - the value is an absolute path of the characters maity hands to ssh (SSH_PATH), ending
+      in `agents/<this placement's id>/git`, the runner's layout;
+    - it is reached through no link, and lies neither in the clone nor in the placement's
+      scratch, which the session writes;
+    - `agents/`, `<placement>/` and `git/` are each a directory of this user's that group and
+      others cannot write (`ghpr.owned_layout`, the rule for the runner's own layout)."""
+    name = clonecheck.PUSH_RECORDS_ENV
+    value = os.environ.get(name, "")
+    if not value:
+        raise Refused(NOT_UNDER_CODEX)
+    if sys.platform == "win32":
+        raise Refused("maity git push pushes over ssh on POSIX systems only")
+    where = Path(value)
+    placement = clonecheck.placement_id()
+    if (not _record_path(value) or placement is None or where.name != "git"
+            or where.parent.name != placement or where.parent.parent.name != "agents"):  # fmt: skip
+        raise Refused(
+            f"{name} names no directory of the runner's for this placement: an absolute path"
+            " of letters, digits, `.`, `_`, `-` and `/` that ends in agents/<placement id>/git"
+        )
+    if os.path.realpath(where) != value:
+        raise Refused(f"{name} is reached through a link ({where})")
+    try:
+        scratch = inclone.recorded_scratch(root, dot_git)
+        given = [Path(os.path.abspath(p)) for p in (root, scratch) if p]
+        places = [*given, *(p.resolve(strict=True) for p in given)]
+    except (OSError, RuntimeError):
+        raise Refused(f"{name}: the clone and its scratch cannot be resolved") from None
+    for place in places:
+        if where.is_relative_to(place):
+            raise Refused(f"{name} names a directory in {place}, which this session can write")
+    try:
+        ghpr.owned_layout(where)
+    except ghpr.Refused as exc:
+        raise Refused(
+            f"{exc}: {name} is taken only where this can be seen from where this maity runs"
+        ) from None
+    return where
+
+
+def ssh_record(
+    root: Path, dot_git: int | None, repository: str, where: Path | None = None
+) -> Ssh | None:
     """The runner's PUSH_SSH record for the clone at `root`, checked line by line against the
     form above for `repository` (the PUSH record's); None when the runner wrote none or an
     empty one. Refused for anything else: a form this maity does not know, by its name, and a
-    record the runner does not write. Not on Windows, where placements do not run."""
+    record the runner does not write. Not on Windows, where placements do not run. `where`:
+    the directory it lies in under Codex (`codex_records`), else the runner's for the agent."""
     if sys.platform == "win32":
         raise Refused("maity git push pushes over ssh on POSIX systems only")
     try:
-        data = clonecheck.runner_record(root, dot_git, PUSH_SSH, SSH_RECORD_MAX)
+        if where is not None:
+            data = clonecheck.record_in(where, PUSH_SSH, SSH_RECORD_MAX)
+        else:
+            data = clonecheck.runner_record(root, dot_git, PUSH_SSH, SSH_RECORD_MAX)
     except FileNotFoundError:
         return None
     except OSError:
@@ -355,9 +445,20 @@ def check_agent(agent: str) -> None:
 def known_hosts(root: Path, ssh: Ssh) -> Iterator[str]:
     """A file of the record's host keys for one run, in the runner's directory for the agent
     (`clonecheck.runner_dir`, which the sandbox hides), removed afterwards: ssh reads its host
-    keys from a file, and this one holds exactly the lines `ssh_record` checked."""
+    keys from a file, and this one holds exactly the lines `ssh_record` checked. Under Codex,
+    whose maity cannot write the runner's directory, in the clone's `.git/maity`, where maity
+    keeps what it makes there (`clonecheck._private_dir`)."""
     where = clonecheck.runner_dir(root)
-    if where is None or not _record_path(str(where)):
+    if where is None:
+        where = root / ".git" / "maity"
+        if where.is_symlink() or not where.is_dir():
+            raise Refused(f"the clone {root} has no .git/maity directory of maity's own")
+        if not _record_path(str(where)):
+            raise Refused(
+                f"the clone's directory of maity's own ({where}) is no path maity hands to ssh"
+                " (letters, digits, `.`, `_`, `-` and `/` only)"
+            )
+    if not _record_path(str(where)):
         raise Refused(
             f"the runner's directory for this placement ({where}) is no path maity hands to"
             " ssh (letters, digits, `.`, `_`, `-` and `/` only)"

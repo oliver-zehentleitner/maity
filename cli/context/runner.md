@@ -11490,11 +11490,12 @@ writing what maity refuses, whichever of the two changes.
 **Type:** decision
 **Status:** active
 **Evidence:** inferred
-**Source:** the owner's decision of 2026-12-22 on card tsk-qdcg3ecg11kw (variant B, an SSH key or deploy key per repository grant through the runner's ssh-agent; every runner and harness qualifies; the HTTPS token and `maity git fetch` later cards), the lead's answers on that card (config names, fetch its own card) (confirmed); the record's form, ssh's argument list and the look at the socket are this pull request's own (inferred), read against the manual pages ssh(1), ssh_config(5) (dated March 3, 2025), sshd(8), git-config(1) and git-push(1) on the build machine, 2026-12-22, and run against no forge; `cli/src/maity/gitpush.py` (`route`, `ssh_record`, `ssh_command`, `ssh_options`, `check_agent`, `known_hosts`); tests in `cli/tests/test_gitpush_ssh.py`
+**Source:** the owner's decision of 2026-12-22 on card tsk-qdcg3ecg11kw (variant B, an SSH key or deploy key per repository grant through the runner's ssh-agent; every runner and harness qualifies; the HTTPS token and `maity git fetch` later cards), the lead's answers on that card (config names, fetch its own card) (confirmed); the record's form, ssh's argument list and the look at the socket are this pull request's own (inferred), read against the manual pages ssh(1), ssh_config(5) (dated March 3, 2025), sshd(8), git-config(1) and git-push(1) on the build machine, 2026-12-22, and run against no forge; `cli/src/maity/gitpush.py` (`route`, `ssh_record`, `ssh_command`, `ssh_options`, `check_agent`, `known_hosts`); tests in `cli/tests/test_gitpush_ssh.py`; card tsk-5q42s9vjf25v, part 1, 2026-12-23 (where a Codex placement's maity reads the two records: `codex_records`)
+**See:** runner.md#a-codex-placement-pushes-to-a-gitlab-repository-from-inside-its-sandbox-maity-git-push-reads-the-two-records-from-a-directory-the-runner-names-and-the-forge-bounds-what-the-key-may-write — 01c34188-b66b-4535-bfd9-d3089bad7e33 — as of 2026-12-23
 **See:** runner.md#a-sandboxed-claude-code-placement-of-a-github-repository-pushes-through-maity-git-push-and-a-public-github-repositorys-placement-and-every-gitlab-repositorys-start-without-ghs-login-directory — b791cf1a-2c28-484e-9553-ddf042a1c7be — as of 2026-12-22
 **See:** runner.md#which-forge-a-repository-is-on-is-the-runners-own-forges-list-only-gitlabs-records-carry-a-first-line — ad67c871-730e-4cb8-bdfb-ab4af39b9d3f — as of 2026-12-22
 **See:** runner.md#a-gitlab-repositorys-push-key-comes-from-one-key-source-and-is-held-by-one-ssh-agent-per-placement-started-before-the-push_ssh-record-is-written-and-ended-after-it-is-emptied — 26db5b7b-b1aa-48f6-bc01-77c1d955483c — as of 2026-12-22
-**Revisit when:** the record's form changes (the runner reads back what it writes with `ssh_record_fields`); the hub hands out the keys instead of a file on the runner; a Codex placement is to push through maity (its maity runs inside its sandbox and its records lie in the clone); `maity git fetch` or the HTTPS token is built; a forge takes git over ssh under another account than `git`; an ssh older than the options here is to be supported, or one that reads them differently
+**Revisit when:** the record's form changes (the runner reads back what it writes with `ssh_record_fields`); the hub hands out the keys instead of a file on the runner; a Codex placement's maity is to read a push record from the clone, or to take the gh route (today it reads the two records only from the directory the runner names, and only for the ssh route); `maity git fetch` or the HTTPS token is built; a forge takes git over ssh under another account than `git`; an ssh older than the options here is to be supported, or one that reads them differently
 
 Decided by the owner and the lead (confirmed): a push to a GitLab
 repository uses an SSH key or deploy key, one per repository grant, that
@@ -11530,9 +11531,20 @@ Every check of the GitHub push runs first, in the same order.
 Before git starts, maity opens and closes a connection to the socket and
 refuses in words when that fails. It does not ask which harness it runs
 under: where the socket cannot be reached from where maity runs, it says
-so. Under Codex, whose records lie in the clone, `maity git push` still
-does not run, for any forge; how a Codex placement pushes is not
-decided.
+so.
+
+Who reads the record where (since tsk-5q42s9vjf25v, part 1). Where the
+runner keeps its records outside the clone, maity reads `push` and
+`push_ssh` from the runner's directory for the agent, as above, and
+makes the host keys' file there. Under Codex, whose records lie in the
+clone, `maity git push` reads no push record from the clone and refuses
+for every forge, as it did, with one case that runs: where
+`MAITY_PUSH_RECORDS` names the runner's directory for the placement,
+maity reads the two records from it, takes the ssh route only, and makes
+the host keys' file in the clone's `.git/maity`. Why, and what bounds a
+push there, is the entry "A Codex placement pushes to a GitLab
+repository from inside its sandbox" below. Until 2026-12-23 this entry
+said that how a Codex placement pushes was not decided.
 
 **Reason:** the owner wants the push pinned as on GitHub, with a key the
 session cannot read and that reaches one repository only. An ssh agent
@@ -11570,3 +11582,94 @@ is what the forge lets the key write: hence one key per repository.
 - Extending the `push` record with these lines: every maity in use reads
   three lines there, and the key's record would then change with the
   forge kind's.
+
+## A Codex placement pushes to a GitLab repository from inside its sandbox: `maity git push` reads the two records from a directory the runner names, and the forge bounds what the key may write
+
+**Id:** 01c34188-b66b-4535-bfd9-d3089bad7e33
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** the owner's decision of 2026-12-23, as the lead relayed it on card tsk-5q42s9vjf25v (variant B now, the narrow way out later as card tsk-29975smwcx49; the reach accepted) and the lead's answers on the plan of that card, 2026-12-23 (Codex is told `maity git push`, plain `git push` not denied; a probe of Codex's sandbox before the runner offers a key; two pull requests, the cli first) (confirmed); the four options as the part-2 plan of card tsk-qdcg3ecg11kw put them to the owner (confirmed that they were the options; that plan is a card note, not a file here); how Codex pushes to GitHub today, read from `cli/runner/src/maity_runner/adapters.py`, `supervisor.py` and `private.py` and run nowhere (inferred); the variable, the checks on the directory and where the host keys' file lies are this pull request's own (inferred); `cli/src/maity/gitpush.py` (`codex_records`, `route`, `known_hosts`), `cli/src/maity/clonecheck.py` (`PUSH_RECORDS_ENV`, `record_in`); tests in `cli/tests/test_gitpush_ssh.py`
+**See:** runner.md#maity-git-push-pushes-to-a-gitlab-repository-over-ssh-with-what-the-runners-push_ssh-record-names-the-key-stays-behind-an-ssh-agent — 5ce144b1-b282-471c-8bda-8e7d492d3ce4 — as of 2026-12-23
+**See:** runner.md#a-gitlab-repositorys-push-key-comes-from-one-key-source-and-is-held-by-one-ssh-agent-per-placement-started-before-the-push_ssh-record-is-written-and-ended-after-it-is-emptied — 26db5b7b-b1aa-48f6-bc01-77c1d955483c — as of 2026-12-23
+**See:** runner.md#codex-starts-without-the-grant-parts-it-cannot-enforce — 79837674-493a-43dd-8670-e8b163309bca — as of 2026-12-23
+**Revisit when:** card tsk-29975smwcx49 lands (a narrow way out of Codex's sandbox for the push); the probe of Codex's sandbox fails (no Unix socket, or no connection to the forge's ssh port from inside it); a forge offers more than git to a deploy key over ssh; Codex's sandbox model or the runner's profile for it changes; the runner's pull request for this card lands (this entry then names what it builds)
+
+Decided by the owner (confirmed): a Codex placement on a GitLab project
+pushes with the repository's push key from inside its sandbox, now; the
+narrow way out through the runner, as Claude Code has it, is a later
+card. The accepted reach: every command in that Codex sandbox can have
+the key's agent sign, so what such a command can push is what the forge
+lets the key write. With a deploy key of the one repository and a
+protected default branch that is other branches of the same repository
+and no other repository. The key's text never enters the sandbox.
+
+What this pull request builds of it is maity's side, in a shape of its
+own (inferred). Under Codex `maity git push` still reads no push record
+from the clone. Where `MAITY_PUSH_RECORDS` names a directory, it reads
+`push` and `push_ssh` from there and takes the ssh route of
+5ce144b1-b282-471c-8bda-8e7d492d3ce4 unchanged: the same checks in the
+same order, the same argument list, the same look at the socket. It
+takes no gh route under Codex: a GitHub record there is refused with the
+sentence of before. Without the variable the refusal is word for word
+the one of before, so nothing changes until a runner sets it. The
+variable is read under Codex only.
+
+The directory must be the placement's own in the runner's layout: an
+absolute path of the characters maity hands to ssh, ending in
+`agents/<placement id>/git`, reached through no link, outside the clone
+and the placement's scratch, its last three directories the session's
+user's own and not writable by group or others (`ghpr.owned_layout`, the
+rule of the runner's own layout, unchanged). A check that cannot be made
+from inside the sandbox refuses the push with its own sentence; whether
+the look at the two directories above works inside Codex's sandbox is
+not known and is for the test bed. The host keys' file of one run lies
+in the clone's `.git/maity`, since maity cannot write the runner's
+directory there.
+
+None of these checks is a boundary under Codex, and the entry does not
+claim one. maity runs inside the sandbox as the session's own user, and
+the variable is the session's to set. A record the session wrote itself
+could make maity start a program or name a socket, but only as that
+user, inside that sandbox, where the session starts programs and opens
+sockets anyway; nothing outside the sandbox reads the variable or trusts
+what maity did. The boundary is the sandbox, which holds the agent and
+never the key, and the forge. The checks keep a well-behaved session on
+the runner's record and refuse what the runner never writes.
+
+A correction that belongs here: the card took `maity git push` inside
+the sandbox to be how Codex pushes to GitHub. Read from the code
+(inferred), it is not: under Codex `maity git push` refuses for every
+forge, and a Codex session pushes to GitHub with plain `git push` and
+the account's gh login, which its sandbox can read and which reaches
+every repository of that account (the known gap of
+9f43804d-cfdc-4496-b07b-b01e65fc6410). The GitLab reach decided here is
+narrower than that, not equal to it.
+
+**Reason:** Codex has no way for one command to leave its sandbox
+(79837674-493a-43dd-8670-e8b163309bca), so a push pinned by maity
+outside it needs a channel to the runner, which is the later card. Until
+then the agent as built gives a Codex placement a push without the key
+ever being readable, and a deploy key of one repository keeps the reach
+to that repository whatever runs in the sandbox. Keeping the records in
+the runner's directory, read-only to the session, leaves the runner's
+order of record and agent as it is and lets a well-behaved session read
+what the runner wrote.
+
+**Rejected alternatives:**
+- No GitLab push for Codex until the narrow way out exists: the owner
+  wants Codex placements to push now.
+- The key file readable in the sandbox: its text could be copied and
+  used after the session and elsewhere.
+- The two records in the clone, beside Codex's other records: the
+  session could rewrite them, and every withdrawal by the runner would
+  need the clone's path.
+- Plain `git push` with ssh settings the runner hands the session
+  (option D of the plan): no command of maity's on the way, so not even
+  a guard against the default branch or a tag, and a second place that
+  builds ssh's options. Rejected by the owner.
+- A configuration switch for the Codex case: a lasting surface for a
+  question one probe of the sandbox answers.
+- Sending ssh through a proxy of the sandbox on maity's own account, if
+  ssh cannot leave it directly: that changes the fixed argument list and
+  goes back to the owner.

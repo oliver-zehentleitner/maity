@@ -52,6 +52,13 @@ GIT_DEVICE_ENV = "MAITY_GIT_DEVICE"
 # `.git/maity` is used. Unset under the runner, maity runs no git.
 GIT_PRIVATE_ENV = "MAITY_GIT_PRIVATE"
 IN_CLONE = "clone"
+# Under IN_CLONE only (Codex): the runner's directory for the agent that holds the two records
+# of `maity git push` to a GitLab repository, `push` and `push_ssh`, where the runner offers
+# the placement a push key (gitpush.codex_records). The runner's place, which the session
+# reads and does not write; maity runs inside that sandbox and cannot make sure of that, so
+# what it reads there is no boundary: the sandbox and the forge are (cli/context/runner.md).
+# Unset, `maity git push` does not run under Codex. Read nowhere else.
+PUSH_RECORDS_ENV = "MAITY_PUSH_RECORDS"
 # The placement's scratch (§15.5) as the runner made it: a record of the runner's
 # (runner_record), so maity reads a file there only in the directory the runner named, never
 # in one an environment variable of the agent's names. Empty: the session has none.
@@ -907,6 +914,23 @@ def runner_record(root: Path, top: int | None, name: str, limit: int) -> bytes:
         if not stat.S_ISREG(mode.st_mode) or mode.st_size > limit:
             raise OSError(f"{name}: not a plain file")
         return path.read_bytes()
+    return _record_from(folder, name, limit)
+
+
+def record_in(where: Path, name: str, limit: int) -> bytes:
+    """A record of the runner's in the directory `where`, read as `runner_record` reads one in
+    the runner's directory for the agent: the directory opened once without following a link,
+    the record a regular file of at most `limit` bytes. For the one caller that is told the
+    directory another way than by GIT_PRIVATE_ENV (gitpush.codex_records). OSError when the
+    directory or the record is missing or not such a file, also where directories cannot be
+    opened (Windows)."""
+    if not _walks():
+        raise OSError(f"{name}: no directory can be opened here")
+    return _record_from(os.open(where, os.O_RDONLY | NOFOLLOW | os.O_DIRECTORY), name, limit)
+
+
+def _record_from(folder: int, name: str, limit: int) -> bytes:
+    """The record `name` in the open directory `folder`, which is closed here."""
     try:
         # Without blocking (security A1806 of #2054): a FIFO planted as a record would hold
         # the open before the S_ISREG check could refuse it (fdwalk.read_regular). The open's

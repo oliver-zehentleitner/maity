@@ -1195,7 +1195,8 @@ only force is `--force-with-lease` with the full sha of the remote head
 you read. The default branch is read from the repository at each call,
 and when it cannot be read nothing is pushed. It runs only in a session a
 runner placed, and only where the runner keeps its records outside the
-clone (not under Codex). Which sessions the runner sets it up for, and
+clone (not under Codex, with the one case under "Under Codex" below).
+Which sessions the runner sets it up for, and
 where `git push` itself is denied, is in
 [`docs/runners.md`](https://github.com/oliver-zehentleitner/maity/blob/main/docs/runners.md#git-in-an-agents-session).
 
@@ -1220,6 +1221,29 @@ How the push is made follows the runner's `push` record:
   has a push key and the placement is a sandboxed Claude Code one on the
   local backend; every other GitLab placement is refused this way. Not
   on Windows.
+
+**Under Codex** maity runs inside the harness's sandbox, and the runner's
+records lie in the clone, which the session can write. So `maity git push`
+reads no push record there and refuses, for every forge, with "push with
+git itself there". One case runs: when `MAITY_PUSH_RECORDS` names the
+runner's own directory for the placement, maity reads the `push` and
+`push_ssh` records from it and pushes to a GitLab repository over ssh, with
+the same checks and the same ssh argument list as above. A GitHub
+repository stays refused there, with or without the variable. The variable
+is read under Codex only. Its value must be an absolute path of letters,
+digits, `.`, `_`, `-` and `/` that ends in `agents/<placement id>/git`, is
+reached through no link, lies neither in the clone nor in the placement's
+scratch, and whose last three directories are the session's user's own and
+not writable by group or others; anything else is refused in words, and so
+is a directory maity cannot look at from where it runs. The host keys' file
+of one run is made in the clone's `.git/maity` and removed afterwards.
+
+No runner sets `MAITY_PUSH_RECORDS` yet: the runner's side follows. None of
+these checks is a boundary under Codex, where every command of the session
+runs in the same sandbox as maity and can reach what maity reaches. What
+bounds a push there is the sandbox, which holds the push key's agent and
+never the key, and the forge, which decides what that key may write: give
+the repository a deploy key of its own and protect its default branch.
 
 ## Exit codes
 

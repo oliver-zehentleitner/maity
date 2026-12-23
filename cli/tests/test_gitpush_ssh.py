@@ -556,3 +556,213 @@ def test_the_real_ssh_takes_every_option_and_reads_them_as_meant(tmp_path: Path)
     for absent in ("identityfile", "proxycommand", "proxyjump", "controlpath", "pkcs11provider",
                    "localcommand", "certificatefile"):  # fmt: skip
         assert read.get(absent) in (None, "none"), (absent, read.get(absent))
+
+
+# --- under Codex: the two records from the directory the runner names ------------------------
+
+# Word for word what `maity git push` said under Codex before there was such a directory.
+NOT_UNDER_CODEX = (
+    "maity git push runs only where the runner keeps its records outside the clone (not under"
+    " Codex); push with git itself there"
+)
+
+
+def codex(placed: dict[str, Any], monkeypatch: pytest.MonkeyPatch, named: bool = True) -> Path:
+    """The fixture's placement as a Codex one: maity's own records in the clone's `.git/maity`
+    (the git it starts), and, with `named`, the runner's directory with the two push records
+    in PUSH_RECORDS_ENV. The clone's `.git/maity`."""
+    own: Path = placed["clone"] / ".git" / "maity"
+    shutil.copy(placed["private"] / clonecheck.GIT_PATH.name, own / clonecheck.GIT_PATH.name)
+    monkeypatch.setenv(clonecheck.GIT_PRIVATE_ENV, clonecheck.IN_CLONE)
+    if named:
+        monkeypatch.setenv(clonecheck.PUSH_RECORDS_ENV, str(placed["private"]))
+    return own
+
+
+def test_under_codex_the_branch_is_pushed_with_the_records_of_the_named_directory(
+    placed: dict[str, Any], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    own = codex(placed, monkeypatch)
+    # Records in the clone, which the session writes, are not read: these name no program.
+    (own / gitpush.PUSH).write_text(f"gitlab\n{HOST}/g/sub/other\n/usr/bin\n")
+    (own / gitpush.PUSH_SSH).write_text(record_of(placed, ssh="/nowhere/ssh"))
+    for name in DROPPED:
+        monkeypatch.setenv(name, "set-by-the-session")
+    assert cli.main(["git", "push"]) == 0
+    assert f"pushed {BRANCH} to {REPOSITORY}" in capsys.readouterr().out
+    assert remote_refs(placed) == {
+        "refs/heads/main": head_of(placed, "main"),
+        f"refs/heads/{BRANCH}": head_of(placed, BRANCH),
+    }
+    asked, pushed = calls(placed)
+    for call, service in ((asked, "git-upload-pack"), (pushed, "git-receive-pack")):
+        argv = call["argv"]
+        (hosts_file,) = [a.split("=", 1)[1] for a in argv if a.startswith("UserKnownHostsFile=")]
+        fixed = options(placed["agent"], hosts_file)
+        assert argv[: len(fixed)] == fixed
+        assert argv[-2:] == [f"git@{HOST}", f"{service} '/g/sub/name.git'"]
+        assert set(argv[len(fixed) : -2]) <= GITS_OWN and "-p" not in argv
+        # The host keys' file of the run: in the clone's `.git/maity`, gone afterwards; the
+        # runner's directory is only read.
+        assert call["hosts"] == f"{HOST_KEY}\n"
+        assert Path(hosts_file).parent == own and not Path(hosts_file).exists()
+        assert call["env"]["GIT_ALLOW_PROTOCOL"] == "ssh"
+        assert {name: call["env"][name] for name in DROPPED} == dict.fromkeys(DROPPED)
+    assert sorted(p.name for p in placed["private"].iterdir()) == ["git", "push", "push_ssh"]
+
+
+def test_under_codex_without_the_variable_the_refusal_is_the_one_of_before(
+    placed: dict[str, Any], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    codex(placed, monkeypatch, named=False)
+    for value in (None, ""):
+        if value is not None:
+            monkeypatch.setenv(clonecheck.PUSH_RECORDS_ENV, value)
+        with pytest.raises(gitpush.Refused) as exc:
+            gitpush.route(placed["clone"])
+        assert str(exc.value) == NOT_UNDER_CODEX
+        assert NOT_UNDER_CODEX in refused(["git", "push"], capsys)
+    with pytest.raises(gitpush.Refused) as exc:  # the gh route's reader, variable or not
+        gitpush.granted(placed["clone"])
+    assert str(exc.value) == NOT_UNDER_CODEX
+    assert calls(placed) == []
+
+
+def test_under_codex_a_github_record_is_pushed_by_git_itself_variable_or_not(
+    placed: dict[str, Any], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """No gh route under Codex and no ssh route for a GitHub repository, whatever lies there."""
+    codex(placed, monkeypatch)
+    ran = placed["ssh"].parent / "gh-ran"
+    gh = placed["ssh"].parent / "gh"
+    gh.write_text(f"#!/bin/sh\ntouch {ran}\nexit 1\n")
+    gh.chmod(0o755)
+    (placed["private"] / gitpush.PUSH).write_text(f"github.com/o/n\n{gh.parent}\n")
+    with pytest.raises(gitpush.Refused) as exc:
+        gitpush.route(placed["clone"])
+    assert str(exc.value) == NOT_UNDER_CODEX
+    assert NOT_UNDER_CODEX in refused(["git", "push"], capsys)
+    with pytest.raises(gitpush.Refused) as exc:
+        gitpush.granted(placed["clone"])
+    assert str(exc.value) == NOT_UNDER_CODEX
+    assert calls(placed) == [] and not ran.exists()
+
+
+@pytest.mark.parametrize(
+    ("value", "said"),
+    [
+        ("st/agents/plc-0003/git", "names no directory of the runner's for this placement"),
+        ("{private}/", "names no directory of the runner's for this placement"),
+        ("{private}/../git", "names no directory of the runner's for this placement"),
+        ("{base}/my files/agents/plc-0003/git", "names no directory of the runner's"),
+        ("{base}/$HOME/agents/plc-0003/git", "names no directory of the runner's"),
+        ("{base}/st/agents/plc-0004/git", "names no directory of the runner's"),
+        ("{base}/st/agents/plc-0003/push", "names no directory of the runner's"),
+        ("{base}/st/plc-0003/git", "names no directory of the runner's"),
+        ("{clone}/.git/maity", "names no directory of the runner's"),
+        ("clone", "names no directory of the runner's"),
+        ("{base}/gone/agents/plc-0003/git", "cannot be read"),
+        ("{base}/linked/agents/plc-0003/git", "is reached through a link"),
+        ("{clone}/agents/plc-0003/git", "which this session can write"),
+        ("{base}/scratch/agents/plc-0003/git", "which this session can write"),
+        ("{base}/open/agents/plc-0003/git", "is writable by group or others"),
+    ],
+)
+def test_under_codex_a_variable_that_names_no_directory_of_the_runners_is_refused(
+    placed: dict[str, Any], tmp_path: Path, value: str, said: str,
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+) -> None:  # fmt: skip
+    own = codex(placed, monkeypatch)
+    base = tmp_path.resolve()
+    (base / "linked").symlink_to(base / "st")
+    (own / clonecheck.SCRATCH_RECORD).write_text(f"{base / 'scratch'}\n")
+    for inside in (placed["clone"], base / "scratch", base / "open"):
+        made = inside / "agents" / "plc-0003" / "git"
+        made.mkdir(parents=True)
+        for step in (made.parent.parent, made.parent, made):
+            step.chmod(0o700)
+        for record in (gitpush.PUSH, gitpush.PUSH_SSH):
+            shutil.copy(placed["private"] / record, made / record)
+    (base / "open" / "agents").chmod(0o770)
+    named = value.format(private=placed["private"], base=base, clone=placed["clone"].resolve())
+    monkeypatch.setenv(clonecheck.PUSH_RECORDS_ENV, named)
+    err = refused(["git", "push"], capsys)
+    assert said in err and clonecheck.PUSH_RECORDS_ENV in err
+    assert calls(placed) == []
+
+
+def test_under_codex_a_directory_that_cannot_be_looked_at_refuses_with_the_check(
+    placed: dict[str, Any], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Inside a sandbox that hides the directories above the named one, the look at them
+    fails: the push is refused with that check's sentence, never taken without it."""
+    codex(placed, monkeypatch)
+    real, hidden = os.lstat, str(placed["private"].parent.parent)
+
+    def lstat(path: Any, *args: Any, **kwargs: Any) -> os.stat_result:
+        if str(path) == hidden:
+            raise PermissionError(13, "Permission denied")
+        return real(path, *args, **kwargs)
+
+    monkeypatch.setattr(os, "lstat", lstat)
+    err = refused(["git", "push"], capsys)
+    assert f"the runner's directory {hidden} cannot be read" in err
+    assert f"{clonecheck.PUSH_RECORDS_ENV} is taken only where this can be seen" in err
+    assert calls(placed) == []
+
+
+@pytest.mark.parametrize(
+    ("kept", "said"),
+    [
+        ((), "the runner recorded no repository to push to for this placement in"),
+        (("push_ssh",), "the runner recorded no repository to push to for this placement in"),
+        (("push",), "the runner offers no push key for this clone's repository"),
+    ],
+)
+def test_under_codex_a_directory_without_both_records_is_refused_in_words(
+    placed: dict[str, Any], kept: tuple[str, ...], said: str,
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+) -> None:  # fmt: skip
+    codex(placed, monkeypatch)
+    for record in (gitpush.PUSH, gitpush.PUSH_SSH):
+        if record not in kept:
+            (placed["private"] / record).unlink()
+    assert said in refused(["git", "push"], capsys)
+    for record in kept:  # an empty record reads as none
+        (placed["private"] / record).write_text("")
+    assert "push" in refused(["git", "push"], capsys)
+    assert calls(placed) == []
+
+
+def test_under_codex_the_default_branch_a_tag_and_a_refspec_are_refused_as_everywhere(
+    placed: dict[str, Any], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    codex(placed, monkeypatch)
+    before = remote_refs(placed)
+    for words in (["refs/tags/v1"], ["v1:v1"], [f"{BRANCH}:main"], [f"+{BRANCH}"], ["--tags"]):
+        refused(["git", "push", *words], capsys)
+        assert calls(placed) == []
+    git("-C", str(placed["clone"]), "branch", "-f", "main", BRANCH)
+    err = refused(["git", "push", "origin", "main"], capsys)
+    assert "default branch" in err and "merge request" in err
+    (asked,) = calls(placed)  # read, never pushed
+    assert asked["argv"][-1].startswith("git-upload-pack ")
+    assert remote_refs(placed) == before
+
+
+def test_outside_codex_the_variable_is_not_read(
+    placed: dict[str, Any], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Where the runner keeps its records outside the clone (Claude Code), they are read from
+    its directory for the agent as before, whatever the variable names."""
+    other = tmp_path.resolve() / "other" / "agents" / "plc-0003" / "git"
+    other.mkdir(parents=True)
+    (other / gitpush.PUSH).write_text(f"gitlab\n{HOST}/g/sub/other\n/usr/bin\n")
+    (other / gitpush.PUSH_SSH).write_text(record_of(placed, ssh="/nowhere/ssh"))
+    for value in (str(other), "not a path", ""):
+        monkeypatch.setenv(clonecheck.PUSH_RECORDS_ENV, value)
+        repository, how = gitpush.route(placed["clone"])
+        assert repository == REPOSITORY
+        assert how == gitpush.Ssh(str(placed["ssh"]), str(placed["agent"]), 22, (HOST_KEY,))
+    assert cli.main(["git", "push"]) == 0
+    assert len(calls(placed)) == 2
