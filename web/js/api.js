@@ -4221,7 +4221,7 @@ window.Maity = window.Maity || {};
       const agent = { id: localId("agt"), handle: body.handle, name: me().member.handle + "/" + body.handle, display_name: String(body.display_name).trim(),
         owner_id: me().member.id, git_identity: body.git_identity || null, memberships: [], aliases: [], created_at: nowIso() };
       list.push(agent);
-      return agent;
+      return Object.assign({}, agent, noteOwnerFields(agent));
     }],
     // §6.3, §6.24: the owner changes its name, git identity or handle; an old handle stays an alias.
     ["PATCH", /^\/agents\/([^/]+)$/, (m, body, path) => {
@@ -4282,7 +4282,7 @@ window.Maity = window.Maity || {};
     ["DELETE", /^\/agents\/([^/]+)$/, (m, body, path, query) => {
       const agent = (fixtures()["agents.json"] || { items: [] }).items.find((a) => a.id === m[1]);
       if (!agent || agent.owner_id !== me().member.id || me().member.kind !== "human") fail(404, "not_found", "Not found", path);
-      if (agent.deleted_at) return agent;
+      if (agent.deleted_at) return Object.assign({}, agent, noteOwnerFields(agent));
       const memberships = (agent.memberships || []).map((x) => {
         const key = fixtureSlugs().find((k) => fullOf(k) === x.project);
         return { key, project: x.project, member_id: agent.id, trust: x.trust, role: x.role };
@@ -4305,7 +4305,8 @@ window.Maity = window.Maity || {};
         list.removed = (list.removed || []).concat(Object.assign({}, target, { removed_at: at }));
       });
       Object.assign(agent, { deleted_at: at, memberships: [], avatar_url: null, avatar_source: null, avatar_motif: null });
-      return agent;
+      delete mockNotes[agent.id]; // a tombstone keeps no note, as hub delete_profile
+      return Object.assign({}, agent, noteOwnerFields(agent));
     }],
     // §16.8 A report by whoever is signed in: a target of the four types, one of the six reasons, a
     // text of at most 2 KiB; 3 per target per account for good (`rate_limited`, no Retry-After). Read

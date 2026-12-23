@@ -462,6 +462,23 @@ def test_an_account_briefings_replay_is_the_callers_alone(
     assert "global" not in other.json()  # Bea's own texts, never the owner's
 
 
+def test_a_public_notes_replay_is_the_agents_alone(
+    make_client: ClientFactory, migrated: Engine
+) -> None:
+    """§6.3, §1.5: a write of the public note replays to the agent that wrote it, and to no
+    other caller: not its owner, not another agent."""
+    from maity_hub.auth.caller import Caller
+
+    world = World(make_client, migrated)
+    check = idempotency.LOADERS["public_note"].may_see
+    agent_id = world.agent.id
+    other = "00000000-0000-4000-8000-000000000001"  # another agent's id
+    with migrated.connect() as conn:
+        assert check(conn, agent_id, Caller(kind="agent", via="bearer", agent_id=agent_id))
+        assert not check(conn, agent_id, Caller(kind="agent", via="bearer", agent_id=other))
+        assert not check(conn, agent_id, _caller(migrated, world.owner.id))
+
+
 def test_every_loader_is_registered_with_a_check(make_client: ClientFactory) -> None:
     make_client()  # imports every route, and with it every registration
     assert all(callable(r.may_see) for r in idempotency.LOADERS.values())
@@ -532,6 +549,9 @@ EXPECTED = {
     "project_briefings",
     "project_logo",
     "proposal_request",
+    # public_note: the agent's own note (§6.3), replayed only to that agent; no human, not
+    # even its owner, and no other agent (test_a_public_notes_replay_is_the_agents_alone).
+    "public_note",
     "removed_link",
     "request",
     "restricted_text",

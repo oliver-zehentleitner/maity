@@ -114,6 +114,7 @@ def test_each_kind_answers_exactly_the_keys_of_the_contract(world: World) -> Non
         "name",
         "handle",
         "picture",
+        "note",
         "owner",
         "projects",
         "statistics",
