@@ -33,8 +33,8 @@ import test_supervisor as stubbed
 from maity_runner import adapters, capabilities, commands, config, pushkey, supervisor, tmux
 from maity_runner.asuser import AsUser, Ssh
 from test_adapters import PLACEMENT, context
+from test_supervisor import key_after_look, recorded, settle
 from test_supervisor import placement as stub_placement
-from test_supervisor import recorded, settle
 
 from maity import clonecheck, ghpr, gitpush
 
@@ -1922,27 +1922,6 @@ def test_a_close_while_a_start_is_in_flight_waits_and_no_agent_is_left(
     assert signals(living) == ["-TERM"] and agents_begun(living) == 1
 
 
-def key_after_look(sup: Any) -> None:
-    """The tick's look at the agents is over before a start of that tick gets to its key. The
-    run's first look lists the agents' files, where a start writes and renames from its key
-    on; a listing that meets a file as it is renamed leaves the target unread with a time to
-    try again (`_read_push_agents`). Which of the two threads is first there is nothing a
-    test may leave open that asserts on the whole state."""
-    looked, look, key = threading.Event(), sup._end_push_agents, sup._push_key
-
-    def looks(*args: Any) -> None:
-        try:
-            look(*args)
-        finally:
-            looked.set()
-
-    def keyed(*args: Any) -> bool:
-        assert looked.wait(20), "the tick never got to its look"
-        return bool(key(*args))
-
-    sup._end_push_agents, sup._push_key = looks, keyed
-
-
 @pytest.mark.parametrize("target", ["read", "unread"])
 def test_a_start_decided_in_a_tick_keeps_that_tick_from_ending_the_placements_former_agent(
     living: dict[str, Any], monkeypatch: pytest.MonkeyPatch, target: str
@@ -2161,7 +2140,7 @@ def test_a_placement_whose_thread_could_not_be_started_starts_at_a_later_tick(
     assert set(sup.push_held) == {HELD}
 
 
-# --- a close whose push part waits (tsk-h4fjmkhd0ghs) ------------------------------------------
+# --- a close beside a start in flight (tsk-h4fjmkhd0ghs) ---------------------------------------
 
 
 def passes(sup: Any) -> list[str]:
@@ -2177,61 +2156,16 @@ def passes(sup: Any) -> list[str]:
     return seen
 
 
-@pytest.mark.parametrize(
-    "cause", ["an end that failed", "settled at this reading", "the target not read"]
-)
-def test_a_close_whose_push_part_waits_does_everything_else_once(
-    living: dict[str, Any], monkeypatch: pytest.MonkeyPatch, cause: str
-) -> None:
-    """The push part of a close says "not now" for a reason that is no failure of the rest:
-    the rest (the scratch, the TMPDIR leaf, the venvs, their lines) is done in that pass and
-    not again, each later tick asks the push part alone, and the close completes with it."""
-    sup, backend, clock = living["sup"], living["backend"], living["clock"]
-    key_after_look(sup)
-    silent, failing, withdraw = [False], [cause == "an end that failed"], pushkey.withdraw
-    if cause == "the target not read":
-        silent = unanswered(monkeypatch, {"record": where_of(living).parents[1]})
-
-    def stays(*args: Any) -> bool:
-        if failing[0]:
-            raise pushkey.Unavailable("the agent stays")
-        return withdraw(*args)
-
-    monkeypatch.setattr(pushkey, "withdraw", stays)
-    where = begun(living)
-    seen = passes(sup)
-    backend.kill(SESSION)
-    if cause == "settled at this reading":  # a start decided and over within the close's tick
-        no_new_threads(monkeypatch)
-        sup.update([stub_placement(generation=2)])
-    else:
-        sup.update([])
-    sup.closed([stubbed.CLOSED])
-    sup.tick()
-    assert seen == ["plc-0003"] and sup.close_waits == {"plc-0003"}
-    assert "plc-0003" not in sup.scratch_cleared
-    if cause == "settled at this reading":
-        assert sup.push_held == {HELD: sup.push_reading} and list(procs(living)) == ["4242"]
-        sup.update([])
-    else:
-        sup.tick()  # asked again, and still "not now": nothing else is done again
-        assert seen == ["plc-0003"] and sup.close_waits == {"plc-0003"}
-        assert (HELD in sup.push_retry) is (cause == "an end that failed")
-        silent[0] = failing[0] = False
-        clock.now += supervisor.PUSH_RETRY
-    sup.tick()
-    assert seen == ["plc-0003"] and sup.close_waits == set()
-    assert "plc-0003" in sup.scratch_cleared and sup.push_held == {}
-    assert procs(living) == {} and not where.exists() and record_of(living).read_text() == ""
-
-
 def test_a_close_beside_a_start_in_flight_comes_again_whole_until_the_start_is_over(
     living: dict[str, Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The one cause for which the rest of the close is not remembered as done: a start of the
-    placement is in flight. It may make its scratch after a pass of the close (here it is held
-    just before it does), so the whole close comes again while it runs, and the pass that
-    counts is one after the start is over."""
+    """While the push part of a close waits, the whole close comes again at each tick. That
+    repetition is what removes what a start in flight makes late: here the start is held just
+    before it makes its scratch, two passes of the close find nothing, the start makes the
+    scratch and stops, and the pass after it removes the scratch. A close that remembered
+    its first pass as done would leave it (tried on #2833 and taken back: its review found
+    ways to complete a close beside a running start). How the close should wait for a start
+    is tsk-g5rthx7se29f."""
     sup = living["sup"]
     seen = passes(sup)
     reached, go = held_back(monkeypatch, supervisor.Supervisor, "_scratch")
@@ -2242,7 +2176,7 @@ def test_a_close_beside_a_start_in_flight_comes_again_whole_until_the_start_is_o
     sup.closed([stubbed.CLOSED])
     sup.tick()
     sup.tick()
-    assert seen == ["plc-0003"] * 2 and sup.close_waits == set() and sup.scratch_cleared == set()
+    assert seen == ["plc-0003"] * 2 and sup.scratch_cleared == set()
     room = stubbed.scratch_of(sup)
     assert not room.exists()
     go.set()

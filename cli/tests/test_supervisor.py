@@ -208,6 +208,29 @@ def settle(sup: supervisor.Supervisor) -> None:
     sup.tick()
 
 
+def key_after_look(sup: Any) -> None:
+    """The tick's look at the agents is over before a start of that tick gets to its key. The
+    run's first look lists the agents' files, where a start writes and renames from its key
+    on (its records under `agents/<placement>/git/`, with a push key the agent's pid file
+    too); before its key it only makes the directories. A listing that meets a file as it is
+    renamed leaves the target unread with a time to try again (`_read_push_agents`), and on
+    an unread target a close waits and comes again. Which of the two threads is first there
+    is nothing a test may leave open that asserts on what follows from it."""
+    looked, look, key = threading.Event(), sup._end_push_agents, sup._push_key
+
+    def looks(*args: Any) -> None:
+        try:
+            look(*args)
+        finally:
+            looked.set()
+
+    def keyed(*args: Any) -> bool:
+        assert looked.wait(20), "the tick never got to its look"
+        return bool(key(*args))
+
+    sup._end_push_agents, sup._push_key = looks, keyed
+
+
 def states(reports: Reports) -> list[tuple[Any, ...]]:
     return [(b["state"], b["reason"], b["detail"]) for _, b in reports.sent]
 
@@ -4984,35 +5007,49 @@ def test_a_scratch_that_is_a_link_is_neither_made_nor_removed(
     else:
         room.parent.mkdir(parents=True)
         room.symlink_to(elsewhere / "plc-0003")
+    # The start's records are written after the tick's first look at the agents' files, so the
+    # target is read (tsk-h4fjmkhd0ghs: left open, the look met one of them being renamed
+    # once in CI, the target stayed unread, the close waited and said its line at each tick).
+    key_after_look(sup)
     sup.update([placement()])
     settle(sup)
     ((_, _, env),) = backend.started
     assert "MAITY_SCRATCH" not in env and "TMPDIR" not in env  # started without one
     assert any("no scratch" in line for line in logs)
+    assert sup.push_read == {"local"} and sup.push_retry == {}
     backend.kill("maity_maity_agent-3")
     sup.update([])
     sup.closed([CLOSED])
     sup.tick()
+    assert sup.scratch_cleared == {"plc-0003"}  # the close is complete in its first tick
     sup.tick()
     assert (elsewhere / "plc-0003" / "keep").exists()
     assert scratch.removals(sup.cfg.state_dir, 10) == []
     assert sum("scratch left on local" in line for line in logs) == 1  # said once
 
 
-def test_a_close_on_a_target_whose_agents_files_are_not_read_yet_says_its_scratch_once(
+def test_a_close_whose_push_part_waits_comes_again_whole_each_tick_and_completes_after(
     world: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The test above as it failed once in CI (tsk-h4fjmkhd0ghs), on a runner without any push
-    key: the run's one look at the agents' files got no answer (there, a listing beside the
-    start's own writes), so the target is not read and the push part of every close waits
-    for the next look, PUSH_RETRY later. The rest of the close is done once meanwhile, not at
-    every tick: the line is said once, and the close completes when the look is answered."""
+    """What the runner does today, known and left as it is: on a target whose agents' files
+    are not read (here the look at `agents` gets no answer; in CI, tsk-h4fjmkhd0ghs, a listing
+    that met a start's rename), the push part of a close waits for the next look, PUSH_RETRY
+    later, and until then every tick does the whole close again: a scratch that is a link is
+    said to be left at each tick. Nothing is removed twice and nothing behind the link is
+    touched. The pass in which the look is answered completes the close, and then it is said
+    no more.
+
+    Doing the rest of the close once was tried on #2833 and taken back: its review found
+    ways in which that completed a close beside a start still running. That a start leaves
+    a target unread is ended by tsk-p5d5nza8vkt3; the repetition itself is tsk-g5rthx7se29f."""
     sup, backend, _, clock, logs = world
     recorded(sup.cfg)
     room = scratch_of(sup)
-    (tmp_path / "elsewhere").mkdir()
+    elsewhere = tmp_path / "elsewhere"
+    (elsewhere / "plc-0003").mkdir(parents=True)
+    (elsewhere / "plc-0003" / "keep").write_text("not the agents' to lose")
     room.parent.mkdir(parents=True)
-    room.symlink_to(tmp_path / "elsewhere")
+    room.symlink_to(elsewhere / "plc-0003")
     (target,) = sup.targets.values()
     assert target.agent_files is not None
     silent, there = [True], AsUser.there
@@ -5022,6 +5059,9 @@ def test_a_close_on_a_target_whose_agents_files_are_not_read_yet_says_its_scratc
             return None
         return there(self, path, name_only)
 
+    def said() -> int:
+        return sum("scratch left on local" in line for line in logs)
+
     monkeypatch.setattr(AsUser, "there", asked)
     sup.update([placement()])
     settle(sup)
@@ -5029,16 +5069,18 @@ def test_a_close_on_a_target_whose_agents_files_are_not_read_yet_says_its_scratc
     backend.kill("maity_maity_agent-3")
     sup.update([])
     sup.closed([CLOSED])
-    for _ in range(3):
+    for tick in (1, 2, 3):
         sup.tick()
-    assert sum("scratch left on local" in line for line in logs) == 1
-    assert sup.scratch_cleared == set() and sup.close_waits == {"plc-0003"}
+        assert said() == tick and sup.scratch_cleared == set()  # the whole close, each tick
     silent[0] = False
     clock.now += supervisor.PUSH_RETRY
+    sup.tick()  # the look is answered: this pass, the fourth, is the last
+    assert said() == 4 and sup.scratch_cleared == {"plc-0003"}
     sup.tick()
-    assert sup.scratch_cleared == {"plc-0003"} and sup.close_waits == set()
-    assert sum("scratch left on local" in line for line in logs) == 1
-    assert sum("could not be listed" in line for line in logs) == 1
+    assert said() == 4
+    assert (elsewhere / "plc-0003" / "keep").exists()
+    assert scratch.removals(sup.cfg.state_dir, 10) == []
+    assert sum("could not be listed" in line for line in logs) == 1  # the look: said once
 
 
 def test_only_the_harnesses_the_runner_opens_it_for_get_a_scratch(
