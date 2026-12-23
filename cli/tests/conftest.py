@@ -38,6 +38,7 @@ collect_ignore = (
         "test_operate.py",
         "test_procstat.py",
         "test_pushkey.py",
+        "test_pushkey_push.py",
         "test_python_tools.py",
         "test_runner.py",
         "test_runner_install.py",

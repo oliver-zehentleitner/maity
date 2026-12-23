@@ -142,6 +142,12 @@ GLAB_DENIED = ("glab", "glab *")
 # `push` leaves the allow list there, and these denies hold over any allow a repository's grant
 # adds; mirrored as `git -C <clone> push …` (claude_settings).
 GIT_PUSH_DENIED = ("git push", "git push *")
+# The same on a GitLab repository whose placement the runner offered a push key
+# (`Context.push_key`): there the push is `maity git push` over ssh, and merges go through a
+# merge request, which the lead opens.
+GITLAB_PUSH_PROMPT = GIT_PUSH_PROMPT.replace(
+    "merges go through the pull request", "merges go through a merge request"
+)
 # Where a repository's grant has `pull_requests = true`.
 PULL_REQUEST_PROMPT = (
     " Open your pull request with `maity gh pr create --title <title> --body-file <file>` "
@@ -161,6 +167,14 @@ GITLAB_PROMPT = (
     "with `git push origin <branch>`; `maity` sets up no GitLab login, so if the push is "
     "refused for lack of one, tell your lead. Merge requests on this project go through your "
     "lead: tell your lead which branch is ready."
+)
+# The same grant where the runner offered the placement a push key: the push is named beside
+# the git notice (GITLAB_PUSH_PROMPT), so this part says only what does not run and where merge
+# requests go.
+GITLAB_KEY_PROMPT = (
+    " This clone's repository is on GitLab: `maity gh` works on GitHub only and refuses here, "
+    "and neither `gh` nor `glab` runs here. Merge requests on this project go through your "
+    "lead: tell your lead which branch you pushed."
 )
 
 # `maity runner` is the operator's and the runner's; no agent runs it from its shell. Its
@@ -371,6 +385,11 @@ class Context:
     # never the hub's word: a GitLab repository's `pull_requests` and `push` records get the
     # first line `gitlab` (_with_path); GitHub's stay as they were.
     forge: str = ghpr.GITHUB
+    # Whether the runner offered this placement its repository's push key at this start: an
+    # ssh agent holds the key and the `push_ssh` record names its socket (supervisor
+    # `_push_key`, pushkey.offer). Only then does a GitLab repository's push go through
+    # `maity git push` (pushes_through_maity).
+    push_key: bool = False
 
 
 def skill_env(ctx: Context) -> dict[str, str]:
@@ -1168,10 +1187,13 @@ def pushed_repository(harness_id: str, placement: dict[str, Any]) -> str:
 def pushes_through_maity(ctx: Context) -> bool:
     """A sandboxed Claude Code placement with a push record: push goes through the runner,
     pinned to the project repository (`maity git push`), and `git push` is denied
-    (GIT_PUSH_DENIED). Other placements: unchanged, a GitLab repository's too (`Context.forge`):
-    `maity git push` refuses its record, so its `git push` stays as it was (only gh's login
-    directory is hidden there, supervisor `_forge_login`)."""
-    return ctx.sandbox and ctx.forge != ghpr.GITLAB and bool(push_record(ctx))
+    (GIT_PUSH_DENIED). On a GitLab repository (`Context.forge`) only where the runner offered
+    the placement a push key (`Context.push_key`): without one `maity git push` refuses its
+    record, so its `git push` stays as it was (only gh's login directory is hidden there,
+    supervisor `_forge_login`). Other placements: unchanged."""
+    if not ctx.sandbox or not push_record(ctx):
+        return False
+    return ctx.forge != ghpr.GITLAB or ctx.push_key
 
 
 # What the runner logs at a placement's start about the forge login (supervisor `_forge_login`):
@@ -1239,16 +1261,24 @@ def _sandbox_prompt(ctx: Context) -> str:
     guidance; the git-config notice and the `maity`-alone hint are only about the sandbox (the
     unwritable `.git/config`, the plaincall hook); with the grant's pull requests, `maity gh`, or
     on a repository the runner lists as GitLab, what is not there yet and how to push
-    (GITLAB_PROMPT)."""
+    (GITLAB_PROMPT). Where the runner offered a GitLab placement a push key, the push is named
+    in the git notice (GITLAB_PUSH_PROMPT), with or without the grant's pull requests, and the
+    grant's part says only where merge requests go (GITLAB_KEY_PROMPT)."""
+    gitlab = ctx.forge == ghpr.GITLAB
+    through = pushes_through_maity(ctx)
     pulls = ""
     if pull_requests_record(ctx):
-        pulls = GITLAB_PROMPT if ctx.forge == ghpr.GITLAB else PULL_REQUEST_PROMPT
+        pulls = PULL_REQUEST_PROMPT
+        if gitlab:
+            pulls = GITLAB_KEY_PROMPT if through else GITLAB_PROMPT
     is_claude = ctx.harness.id == "claude-code"
     command = CLAUDE_COMMAND_PROMPT if is_claude else ""
     if not writes_denied(ctx):
         return command + pulls
     maity = CLAUDE_MAITY_PROMPT if is_claude else ""
-    git = GIT_PUSH_PROMPT if pushes_through_maity(ctx) else GIT_PROMPT
+    git = GIT_PROMPT
+    if through:
+        git = GITLAB_PUSH_PROMPT if gitlab else GIT_PUSH_PROMPT
     return git + maity + command + pulls
 
 

@@ -2,8 +2,10 @@
 
 **Status: proposal, not adopted, except Q1 and Q3; Q2 is decided in
 another form than this file describes.** Card tsk-3557n384pvqd
-("design first"). Of gaps 1 and 2 nothing is built; gaps 3 and 4 are
-(cards 1, 2 and 2b). Three questions went to the owner
+("design first"). Of gap 1 nothing is built; gaps 3 and 4 are
+(cards 1, 2 and 2b); gap 2, the push, is built in the form Q2 was decided
+in, for sandboxed Claude Code placements on a local target
+(`docs/runners.md`, "GitLab repositories"). Three questions went to the owner
 (section 4, Q1 to Q3). **Q3 is decided: option (A)**: the owner
 referred Q3 to the operator of the GitLab test bed, who chose (A) on
 2026-12-15 (card tsk-v450cfjm0d2q). **Q1 is decided: option (A)**, by
@@ -1109,7 +1111,10 @@ where it touches them, and records its decision in `cli/context/runner.md`.
    - The hub half needs nothing else and can start now; only the runner
      half depends on 2.
 3. **runner: a GitLab credential per host or grant, into the agent's
-   `forge` record** (Q2 B).
+   `forge` record** (Q2 B). *Replaced for the SSH path by card
+   tsk-qdcg3ecg11kw: `push_key` per repository grant, an ssh-agent per
+   placement, no credential in any record (`cli/context/runner.md`,
+   26db5b7b). What follows is the proposal as written.*
    - Scope: config key, file checks (owner, 0600, no link, no CR, LF or
      NUL in the token), the record written as the agents' user and
      **emptied when there is no credential** (which also clears a former
@@ -1169,7 +1174,10 @@ where it touches them, and records its decision in `cli/context/runner.md`.
      so that B fills the same record.
    - Depends on 2.
 4. **cli: `maity git push` to a GitLab remote with maity's own credential
-   helper.**
+   helper.** *Replaced for the SSH path by card tsk-qdcg3ecg11kw: the push
+   goes over ssh with what the `push_ssh` record names
+   (`cli/context/runner.md`, 5ce144b1). What follows is the proposal as
+   written.*
    - Scope: the helper (host-bound, `oauth2` + token over stdout, a token
      with CR, LF or NUL refused), push and `ls-remote` through it, and the
      GitLab prompt line for `maity git push` (Claude Code with its sandbox

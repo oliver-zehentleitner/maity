@@ -8,9 +8,11 @@ standard input: the session can then have a signature made, and never reads the 
 text exists in `KeyMaterial`, between the source and the one `load_key` call, and nowhere else:
 no record, no log line, no exception, no argument, no file on the agents' side.
 
-Who gets an agent is `excluded`'s to say, with the reason for everyone who does not. One of
-its reasons is this version's own (`RECORD_WRITTEN`): the runner does not write the record yet
-through which `maity git push` would use the agent, so no agent is started at all.
+Who gets an agent is `excluded`'s to say, with the reason for everyone who does not. For the
+one who does, `offer` starts the agent and then, last, writes the `push_ssh` record through
+which `maity git push` finds the agent's socket (`gitpush.ssh_record`); `withdraw` empties the
+record first and then ends the agent. What the runner writes it has read back with maity's own
+reader before any agent starts (`record`).
 """
 
 from __future__ import annotations
@@ -24,35 +26,27 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-from maity import ghpr, repourl
+from maity import ghpr, gitpush, proc, repourl
 
-from . import adapters, config
+from . import adapters, capabilities, config
 from .asuser import AsUser
 
-# Whether this runner writes the `push_ssh` record `maity git push` reads the agent's socket
-# from. Not yet: until it does, an agent would hold a key that nothing can use, so none is
-# started, and `serve` and `check` say so for every repository with a `push_key`. The step
-# that writes the record sets this.
-RECORD_WRITTEN = False
-NOT_BUILT = (
-    "this version checks the key and the host's keys but starts no agent yet: maity git push "
-    "cannot use one before the runner writes its push_ssh record, which it does not do yet"
-)
 KEY_MAX = 16 * 1024  # bytes of a private key file; an RSA key of 8192 bits is under 7 KiB
 KNOWN_HOSTS_MAX = 1024 * 1024
 HOST_KEYS_MAX = 16  # lines for one host, as many as the cli's record holds
 SSH_PORT = 22
 DIRECTORY = "push"  # in the placement's own directory of the agents' files
 SOCKET, PID = "agent.sock", "pid"
+RECORDS = "git"  # the placement's records for maity, beside `push` (adapters.launch)
+RECORD = gitpush.PUSH_SSH  # the record's file there: agents/<placement>/git/push_ssh
 TIMEOUT = 20.0  # seconds for each call on the agents' side
 # An agent's end (`_end`): looked at every POLL seconds, TERM_WAIT seconds after its TERM and
 # KILL_WAIT seconds after its KILL at most. An ssh-agent goes on its TERM at once; the waits
 # bound what one end can cost the supervisor's tick.
 TERM_WAIT, KILL_WAIT, POLL = 2.0, 2.0, 0.1
-# A path maity hands to ssh: letters, digits, `.`, `_`, `-` and `/`, no `.` or `..` segment.
-# ssh expands `%`, `~` and `${…}` in a file option and splits a list of files at spaces, and
-# git hands the ssh command to a shell (the cli's record takes no other path).
-RECORD_PATH = re.compile(r"(?:/[A-Za-z0-9._-]+)+")
+# A path maity hands to ssh: letters, digits, `.`, `_`, `-` and `/`, no `.` or `..` segment
+# (the cli's own rule for the record's paths, gitpush.SSH_PATH).
+RECORD_PATH = gitpush.SSH_PATH
 _KEY_TYPE = re.compile(r"[a-z0-9][a-z0-9@.-]{0,63}")
 _KEY_BLOB = re.compile(r"[A-Za-z0-9+/]{16,8192}={0,2}")
 _AGENT_PID = re.compile(r"\bSSH_AGENT_PID=([0-9]{1,10});")
@@ -61,6 +55,16 @@ _FINGERPRINT = re.compile(r"\b(SHA256:[A-Za-z0-9+/]{43})(?:\s|$)")
 
 class Unavailable(Exception):
     """No push key is offered; the text says why. It never holds a key's text."""
+
+
+class RecordUnknown(Exception):
+    """Whether the placement's `push_ssh` record is empty could not be made sure: the look for
+    it got no answer, or the write that empties it failed or did not end. Never taken for
+    "empty": a start does not go on past it, and an end is not counted as done."""
+
+
+# The two whose text says, in words safe for a log, what could not be done.
+SAID = (Unavailable, RecordUnknown)
 
 
 @dataclass(frozen=True)
@@ -253,42 +257,162 @@ def path_problem(socket: Path) -> str | None:
 
 
 def excluded(ctx: adapters.Context) -> str | None:
-    """Why the placement of `ctx` gets no agent, or None. In this order: no `push_key`; then
-    the placements nothing is decided or built for yet, each kept out by its own line, so a
-    later step lifts one line; then what the placement's own paths refuse; last, what this
-    version does not do for anyone (NOT_BUILT)."""
+    """Why the placement of `ctx` gets no push key, or None. In this order: no `push_key`;
+    then the placements nothing is decided or built for yet, each kept out by its own line,
+    so a later step lifts one line; then what the placement's own repository and paths
+    refuse."""
     if ctx.grant.push_key is None:
         return "the repository's grant names no push_key"
     if ctx.forge != ghpr.GITLAB:
         return "the repository is not on a host [forges] lists as GitLab"
-    if ctx.harness.id == "codex":
-        return (
-            "Codex: its maity runs inside its sandbox and its records lie in the clone; how "
-            "a Codex placement pushes is not decided"
-        )
-    if ctx.harness.id != "claude-code":
-        return (
-            f"{ctx.harness.id}: a push key is offered to sandboxed Claude Code placements "
-            "only so far; other harnesses follow in a later step"
-        )
+    kept_out = harness_excluded(ctx.harness.id)
+    if kept_out is not None:
+        return kept_out
     if not ctx.sandbox:
         return (
             "Claude Code runs without its sandbox here: a push key is offered to sandboxed "
             "Claude Code placements only so far"
         )
     if not ctx.as_user.here:
-        return (
-            "an ssh host: whether a push key may be held on a target host is not decided, so "
-            "none is offered there"
-        )
+        return SSH_HOST_EXCLUDED
     if not adapters.pushed_repository(ctx.harness.id, ctx.placement):
         return "the placement's repository is none the push record takes (a port, or its path)"
-    wrong = path_problem(directory(ctx.agent_dir) / SOCKET)
-    if wrong is not None:
-        return wrong
-    if not RECORD_WRITTEN:
-        return NOT_BUILT
-    return None
+    return path_problem(directory(ctx.agent_dir) / SOCKET)
+
+
+def harness_excluded(harness_id: str) -> str | None:
+    """Why no placement of this harness gets a push key yet, or None for Claude Code: the
+    words `excluded` gives at a start and `maity-runner check` gives for each configured
+    harness."""
+    if harness_id == "claude-code":
+        return None
+    if harness_id == "codex":
+        return (
+            "Codex: its maity runs inside its sandbox and its records lie in the clone; how "
+            "a Codex placement pushes is not decided"
+        )
+    return (
+        f"{harness_id}: a push key is offered to sandboxed Claude Code placements only so "
+        "far; other harnesses follow in a later step"
+    )
+
+
+SSH_HOST_EXCLUDED = (
+    "an ssh host: whether a push key may be held on a target host is not decided, so none is "
+    "offered there"
+)
+
+
+# --- the record maity reads -------------------------------------------------------------------
+
+
+def ssh_program() -> str:
+    """The ssh `maity git push` starts: the one on the runner's PATH, by its absolute path, as
+    the runner records the git it found (adapters.launch)."""
+    found = proc.program("ssh")
+    if found is None:
+        raise Unavailable("ssh is not installed on the runner's PATH")
+    return found
+
+
+def record(ssh: str, socket: Path, material: KeyMaterial, repository: str) -> str:
+    """The `push_ssh` record for `repository` (a plain `host/<path>`): the form, the ssh
+    program, the agent's socket, the port and the host's key lines, read back with maity's
+    own reader (`gitpush.ssh_record_fields`) before it is returned, so the runner writes
+    nothing maity refuses. It holds no key: the key's text is not among what it is built
+    from."""
+    lines = (gitpush.SSH_FORM, ssh, str(socket), str(material.port), *material.host_keys)
+    text = "".join(f"{line}\n" for line in lines)
+    size = len(text.encode("utf-8", "replace"))
+    if size > gitpush.SSH_RECORD_MAX:  # in words of its own: the operator's file decides it
+        raise Unavailable(
+            f"the host keys of {repository.partition('/')[0]} make a {gitpush.PUSH_SSH} record "
+            f"of {size} bytes, over the limit of {gitpush.SSH_RECORD_MAX}: keep fewer or "
+            "shorter host key lines for it in known_hosts"
+        )
+    try:
+        gitpush.ssh_record_fields(text.encode("ascii"), repository)
+    except (gitpush.Refused, UnicodeEncodeError):
+        raise Unavailable(
+            f"the {gitpush.PUSH_SSH} record for {repository} would not be one maity reads (the "
+            f"ssh program {ssh}, the socket {socket}, port {material.port}, "
+            f"{len(material.host_keys)} host key line(s))"
+        ) from None
+    return text
+
+
+def _record_file(agent_dir: Path) -> Path:
+    return agent_dir / RECORDS / gitpush.PUSH_SSH
+
+
+def clear_record(as_user: AsUser, agent_dir: Path) -> None:
+    """The placement's `push_ssh` record emptied where there is one: `maity git push` then
+    refuses in words instead of looking for an agent. Whether there is one is asked with the
+    probe that answers yes, no or nothing (`AsUser.there`). No answer, and a write that fails
+    or does not end, are RecordUnknown, never "no record": a record is not left standing, and
+    not taken for empty, because a call failed."""
+    path = _record_file(agent_dir)
+    there = as_user.there(path, name_only=True)
+    if there is None:
+        raise RecordUnknown(f"the agents' side gave no answer about the record {path}")
+    if there:
+        try:
+            as_user.write(path, "")
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise RecordUnknown(
+                f"the record {path} could not be emptied ({type(exc).__name__})"
+            ) from None
+
+
+def offer(
+    as_user: AsUser, agent_dir: Path, under: Path, material: KeyMaterial, repository: str,
+    loader: Callable[[AsUser, Path, str], None] | None = None, path: str | None = None,
+) -> str:  # fmt: skip
+    """A push key offered to one placement: the former record emptied, the record built and
+    read back, the agent started with the key loaded (`start`, with the agents' PATH `path`),
+    and the record written last, so it never names a socket nobody listens on yet. The key's
+    fingerprint.
+
+    On a failure no agent is left and Unavailable says the step, never the key; the record is
+    then empty for certain (it was emptied first, and after a last write that failed or did
+    not end it is emptied again). Where that cannot be made sure, RecordUnknown: the caller
+    must not go on as if no key were offered."""
+    where = directory(agent_dir)
+    clear_record(as_user, agent_dir)
+    try:
+        text = record(ssh_program(), where / SOCKET, material, repository)
+        shown = start(as_user, where, under, material, loader or load_key, path)
+    except Unavailable:
+        _forget(as_user, where, under, None)
+        raise
+    try:
+        as_user.write(_record_file(agent_dir), text)
+    except (OSError, subprocess.SubprocessError) as exc:
+        try:  # the write may have landed all the same: emptied first, as in a withdrawal
+            clear_record(as_user, agent_dir)
+        finally:  # and the agent ended whether or not the record could be made sure of
+            _forget(as_user, where, under, None)
+        raise Unavailable(
+            f"the placement's records could not be written ({type(exc).__name__})"
+        ) from None
+    return shown
+
+
+def withdraw(as_user: AsUser, agent_dir: Path, under: Path) -> bool:
+    """The record emptied first, then the agent ended and its directory removed (`stop`);
+    whether an agent's directory was there. RecordUnknown when the record could not be made
+    sure of. The agent is ended all the same then, as far as it can be: a record that stands
+    names a socket nobody serves, which `maity git push` looks at before it starts git and
+    refuses in words. The withdrawal is still not done, and the caller tries it again."""
+    try:
+        clear_record(as_user, agent_dir)
+    except RecordUnknown:
+        try:
+            stop(as_user, directory(agent_dir), under)
+        except (Unavailable, OSError, subprocess.SubprocessError):
+            pass
+        raise
+    return stop(as_user, directory(agent_dir), under)
 
 
 # --- the agent --------------------------------------------------------------------------------
@@ -321,7 +445,38 @@ def _run(
         return None
 
 
-def load_key(as_user: AsUser, socket: Path, key: str) -> None:
+def missing_tool(tool: str, path: str) -> str:
+    """What a start and `maity-runner check` both say when `tool` is not on the agents' PATH."""
+    return (
+        f"`{tool}` is not on agent_path ({path}); the runner starts it as the agents' user, so "
+        "no push key is offered without it"
+    )
+
+
+def tools(as_user: AsUser, path: str | None) -> tuple[str, str, str]:
+    """`ssh-agent` and `ssh-add` as the agents' user finds them on `path`, the agents' PATH
+    (None: the PATH this process has), and that PATH: found by the lookup `maity-runner check`
+    uses (`capabilities.which`) and then run by their absolute paths with that PATH, as the
+    runner's other tools on the agents' side are, so a tool `check` finds is the tool a start
+    runs. Unavailable, in `check`'s own words, when one is not there."""
+    where = path if path is not None else os.environ.get("PATH", "")
+    found: list[str] = []
+    for tool in ("ssh-agent", "ssh-add"):
+        try:
+            at = capabilities.which(tool, where, as_user)
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise Unavailable(
+                f"`{tool}` could not be looked for on agent_path ({type(exc).__name__})"
+            ) from None
+        if at is None:
+            raise Unavailable(missing_tool(tool, where))
+        found.append(at)
+    return found[0], found[1], where
+
+
+def load_key(
+    as_user: AsUser, socket: Path, key: str, add: str = "ssh-add", path: str | None = None
+) -> None:
     """The key handed to the agent at `socket`: on `ssh-add`'s standard input, the one way
     the key's text leaves the runner. Nothing of it is an argument or in the environment, and
     nothing the call prints is kept. The one function to replace if a key is ever handed over
@@ -330,9 +485,12 @@ def load_key(as_user: AsUser, socket: Path, key: str) -> None:
     `ssh-add` leads a session of its own, so it has no terminal to ask for a passphrase on,
     whatever terminal the runner was started from; with SSH_ASKPASS_REQUIRE=never it starts no
     asking program either. A key with a passphrase is then a load that fails. Nothing looks
-    for a passphrase before the load: the manuals name no mark of an encrypted key to go by."""
+    for a passphrase before the load: the manuals name no mark of an encrypted key to go by.
+    `add`, `path`: the `ssh-add` a start found and the PATH it found it on (`tools`)."""
     env = {"SSH_AUTH_SOCK": str(socket), "SSH_ASKPASS_REQUIRE": "never"}
-    done = _run(as_user, ["ssh-add", "-q", "-"], env, key, own_session=True)
+    if path is not None:
+        env["PATH"] = path
+    done = _run(as_user, [add, "-q", "-"], env, key, own_session=True)
     if done is None or done.returncode != 0:
         code = "no answer" if done is None else f"exit {done.returncode}"
         raise Unavailable(
@@ -341,11 +499,16 @@ def load_key(as_user: AsUser, socket: Path, key: str) -> None:
         )
 
 
-def fingerprint(as_user: AsUser, socket: Path) -> str:
+def fingerprint(
+    as_user: AsUser, socket: Path, add: str = "ssh-add", path: str | None = None
+) -> str:
     """The fingerprint of the one key the agent at `socket` holds, as the agent itself lists
     it (`ssh-add -l`): public, so `serve` logs it for the operator to compare with the forge's.
     Unavailable unless the agent holds exactly one key."""
-    done = _run(as_user, ["ssh-add", "-l"], {"SSH_AUTH_SOCK": str(socket)})
+    env = {"SSH_AUTH_SOCK": str(socket)}
+    if path is not None:
+        env["PATH"] = path
+    done = _run(as_user, [add, "-l"], env)
     lines = done.stdout.splitlines() if done is not None and done.returncode == 0 else []
     found = [m.group(1) for m in map(_FINGERPRINT.search, lines) if m is not None]
     if len(lines) != 1 or len(found) != 1:
@@ -471,12 +634,14 @@ def _recorded_pid(as_user: AsUser, where: Path, under: Path) -> int | None:
 
 def start(
     as_user: AsUser, where: Path, under: Path, material: KeyMaterial,
-    loader: Callable[[AsUser, Path, str], None] = load_key,
+    loader: Callable[[AsUser, Path, str], None] = load_key, path: str | None = None,
 ) -> str:  # fmt: skip
     """An agent for one placement in `where`, holding `material`'s key: the fingerprint of
     that key. A former start's agent is ended first; while one cannot be seen to end, no new
     one is started (`stop`'s Unavailable). On any failure the agent is ended, the directory
-    removed and Unavailable raised with the step that failed, never the key."""
+    removed and Unavailable raised with the step that failed, never the key. `path`: the
+    agents' PATH (`agent_path`), on which `ssh-agent` and `ssh-add` are looked for before
+    anything is made (`tools`)."""
     socket = where / SOCKET
     wrong = path_problem(socket)
     if wrong is not None:
@@ -491,19 +656,23 @@ def start(
         raise Unavailable(
             f"a former agent's directory could not be removed ({type(exc).__name__})"
         ) from None
+    agent, add, on = tools(as_user, path)  # Unavailable before anything is made
     pid: int | None = None
     try:
         as_user.mkdir(where)
         as_user.tighten(where)
-        begun = _run(as_user, ["ssh-agent", "-s", "-a", str(socket)])
+        begun = _run(as_user, [agent, "-s", "-a", str(socket)], {"PATH": on})
         found = _AGENT_PID.search(begun.stdout) if begun is not None else None
         if begun is None or begun.returncode != 0 or found is None:
             code = "no answer" if begun is None else f"exit {begun.returncode}"
             raise Unavailable(f"ssh-agent did not start ({code})")
         pid = int(found.group(1))
         as_user.write(where / PID, f"{pid}\n")
-        loader(as_user, socket, material.key)
-        return fingerprint(as_user, socket)
+        if loader is load_key:
+            load_key(as_user, socket, material.key, add, on)
+        else:
+            loader(as_user, socket, material.key)
+        return fingerprint(as_user, socket, add, on)
     except Unavailable:
         _forget(as_user, where, under, pid)
         raise

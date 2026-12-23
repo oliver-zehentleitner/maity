@@ -1211,8 +1211,10 @@ How the push is made follows the runner's `push` record:
   whether the agent's socket takes a connection from where it runs, and
   says so in words when it does not (a sandbox that blocks Unix sockets,
   or an agent that has ended). Without a `push_ssh` record the push is
-  refused in words: no runner writes that record yet, so today every
-  GitLab repository is refused this way. Not on Windows.
+  refused in words. The runner writes that record where the repository
+  has a push key and the placement is a sandboxed Claude Code one on the
+  local backend; every other GitLab placement is refused this way. Not
+  on Windows.
 
 ## Exit codes
 

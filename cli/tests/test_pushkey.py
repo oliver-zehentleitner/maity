@@ -10,6 +10,7 @@ there and `ssh-add` does not take the key on standard input.
 
 from __future__ import annotations
 
+import dataclasses
 import functools
 import hashlib
 import json
@@ -35,7 +36,7 @@ from test_adapters import PLACEMENT, context
 from test_supervisor import placement as stub_placement
 from test_supervisor import recorded, settle
 
-from maity import ghpr
+from maity import clonecheck, ghpr, gitpush
 
 HOST = "gitlab.example.org"
 REPOSITORY = f"{HOST}/g/sub/name"
@@ -436,16 +437,9 @@ def roomy(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(adapters, "SOCKET_PATH_MAX", 4096)
 
 
-def test_this_version_starts_no_agent_and_says_so(tmp_path: Path, roomy: None) -> None:
-    assert pushkey.RECORD_WRITTEN is False
-    assert pushkey.excluded(placed(tmp_path)) == pushkey.NOT_BUILT
-    assert "starts no agent yet" in pushkey.NOT_BUILT and "push_ssh" in pushkey.NOT_BUILT
-
-
 def test_a_sandboxed_claude_code_placement_on_gitlab_with_a_key_is_the_one_case(
-    tmp_path: Path, roomy: None, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, roomy: None
 ) -> None:
-    monkeypatch.setattr(pushkey, "RECORD_WRITTEN", True)
     assert pushkey.excluded(placed(tmp_path)) is None
 
 
@@ -467,10 +461,8 @@ def test_a_sandboxed_claude_code_placement_on_gitlab_with_a_key_is_the_one_case(
     ],
 )
 def test_every_other_placement_gets_no_agent_with_its_reason(
-    tmp_path: Path, roomy: None, monkeypatch: pytest.MonkeyPatch, harness_id: str,
-    overrides: dict[str, Any], said: str,
-) -> None:  # fmt: skip
-    monkeypatch.setattr(pushkey, "RECORD_WRITTEN", True)  # none of these is the gate's doing
+    tmp_path: Path, roomy: None, harness_id: str, overrides: dict[str, Any], said: str
+) -> None:
     why = pushkey.excluded(placed(tmp_path, harness_id, **overrides))
     assert why is not None and said in why
 
@@ -478,7 +470,6 @@ def test_every_other_placement_gets_no_agent_with_its_reason(
 def test_a_path_the_record_does_not_take_keeps_the_placement_out(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(pushkey, "RECORD_WRITTEN", True)
     spaced = tmp_path / "my state"
     spaced.mkdir()
     why = pushkey.excluded(placed(spaced))
@@ -539,15 +530,22 @@ def tools(tmp_path: Path, roomy: None, monkeypatch: pytest.MonkeyPatch) -> dict[
     room.mkdir()
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
-    for name in ("ssh-agent", "ssh-add", "ps", "kill"):
-        tool = bin_dir / name
-        tool.write_text(STAND_IN.format(python=sys.executable, room=str(room), listed=LISTED))
-        tool.chmod(0o755)
+    stand_ins(bin_dir, room, ("ssh-agent", "ssh-add", "ps", "kill", "ssh"))
     monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.defpath}")
     under = tmp_path / "files"
     where = under / "agents" / "plc-0003" / "push"
     where.parent.mkdir(parents=True, mode=0o700)
-    return {"room": room, "under": under, "where": where, "socket": where / "agent.sock"}
+    return {"room": room, "under": under, "where": where, "socket": where / "agent.sock",
+            "agent_dir": where.parent, "ssh": bin_dir / "ssh",
+            "record": where.parent / "git" / "push_ssh"}  # fmt: skip
+
+
+def stand_ins(bin_dir: Path, room: Path, names: tuple[str, ...]) -> None:
+    """The stand-in written under each of `names` in `bin_dir`, keeping its notes in `room`."""
+    for name in names:
+        tool = bin_dir / name
+        tool.write_text(STAND_IN.format(python=sys.executable, room=str(room), listed=LISTED))
+        tool.chmod(0o755)
 
 
 def calls(tools: dict[str, Any]) -> list[dict[str, Any]]:
@@ -869,8 +867,62 @@ def test_a_tool_that_is_missing_is_a_reason_not_a_crash(
     tools: dict[str, Any], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("PATH", str(tmp_path / "empty"))
-    with pytest.raises(pushkey.Unavailable, match="ssh-agent did not start"):
+    with pytest.raises(pushkey.Unavailable, match="`ssh-agent` is not on agent_path"):
         begin(tools)
+    assert not tools["where"].exists()  # said before anything was made
+
+
+def test_the_agents_tools_are_found_on_agent_path_as_check_finds_them(
+    tools: dict[str, Any], files: dict[str, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review round 1 of #2822: `check` looks `ssh-agent` and `ssh-add` up on `agent_path`; a
+    start must run those very files. They are found with the same lookup, run by their
+    absolute paths, and given that PATH, so a tool that is on `agent_path` alone works, and
+    one that is missing is said in `check`'s words before anything is made."""
+    own = tmp_path / "agents-bin"  # on agent_path only, not on the service's PATH
+    own.mkdir()
+    stand_ins(own, tools["room"], ("ssh-agent", "ssh-add"))
+    service = tmp_path / "service-bin"
+    service.mkdir()
+    stand_ins(service, tools["room"], ("ps", "kill", "ssh"))
+    monkeypatch.setenv("PATH", str(service))  # (no system directory: it may hold the real ones)
+    agent_path = f"{own}{os.pathsep}{service}"
+    with pytest.raises(pushkey.Unavailable, match="`ssh-agent` is not on agent_path"):
+        begin(tools)  # the service's own PATH does not have them
+    assert calls(tools) == [] and not tools["where"].exists()
+    found = pushkey.start(AsUser(), tools["where"], tools["under"], MATERIAL, path=agent_path)
+    assert found == FINGERPRINT
+    agent, load, listing = calls(tools)
+    assert [c["env"]["PATH"] for c in (agent, load, listing)] == [agent_path] * 3
+    assert pushkey.tools(AsUser(), agent_path) == (
+        str(own / "ssh-agent"), str(own / "ssh-add"), agent_path,
+    )  # fmt: skip
+    assert pushkey.stop(AsUser(), tools["where"], tools["under"]) is True
+    # The supervisor hands a start its target's agent_path.
+    sup, target, logged = stand_in(configured(files, tmp_path), tools["under"])
+    target.agent_path = agent_path
+    assert started(sup, target, tools) is True
+    target.agent_path = str(service)  # and without the tools there: check's sentence, no agent
+    before = len(calls(tools))
+    assert started(sup, target, tools) is False
+    said = pushkey.missing_tool("ssh-agent", str(service))
+    assert logged[-1] == f"plc-0003: push key: none ({said})"
+    assert "ssh-agent" not in [c["name"] for c in calls(tools)[before:]]
+    assert tools["record"].read_text() == "" and procs(tools) == {}  # the former start's: gone
+
+
+def test_check_and_a_start_say_a_missing_tool_in_the_same_words(
+    tools: dict[str, Any], files: dict[str, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    bare = tmp_path / "bare"
+    bare.mkdir()
+    stand_ins(bare, tools["room"], ("ssh", "ssh-add"))
+    monkeypatch.setenv("PATH", str(bare))
+    errors = [line for level, line in checked(configured(files, tmp_path)) if level == "error"]
+    assert errors == [f"push_key: {pushkey.missing_tool('ssh-agent', str(bare))}"]
+    with pytest.raises(pushkey.Unavailable) as info:
+        begin(tools)
+    assert str(info.value) == pushkey.missing_tool("ssh-agent", str(bare))
 
 
 def test_the_key_is_handed_over_by_one_function_that_can_be_replaced(
@@ -893,13 +945,15 @@ def stand_in(cfg: config.Config, under: Path) -> tuple[Any, Any, list[str]]:
     """A supervisor reduced to what the push key's methods use, its target and its log."""
     logged: list[str] = []
     clock = [1_800_000_000.0]
-    target = types.SimpleNamespace(as_user=AsUser(), agent_files=under, name="local", remote=False)
+    target = types.SimpleNamespace(
+        as_user=AsUser(), agent_files=under, name="local", remote=False, agent_path=None
+    )
     sup: Any = types.SimpleNamespace(
-        log=logged.append, cfg=cfg, lock=threading.RLock(), push_ending=set(),
+        log=logged.append, cfg=cfg, lock=threading.RLock(), push_ending=set(), push_fresh=set(),
         push_held={}, push_reading=0, push_read=set(), push_retry={},
         targets={"local": target}, clock=clock, now=lambda: clock[0],
     )  # fmt: skip
-    for name in ("_has_push_keys", "_stop_push_agent", "_read_push_agents"):
+    for name in ("_has_push_keys", "_stop_push_agent", "_read_push_agents", "_push_claim"):
         setattr(sup, name, functools.partial(getattr(supervisor.Supervisor, name), sup))
     return sup, target, logged
 
@@ -929,42 +983,48 @@ def settled(sup: Any, target: Any) -> None:
 
 
 def started(sup: Any, target: Any, tools: dict[str, Any], over: bool = True,
-            **overrides: Any) -> adapters.Context:  # fmt: skip
+            **overrides: Any) -> bool:  # fmt: skip
     """One placement's start as the supervisor's `_push_key` sees it, with the configuration's
-    own grant unless a test gives another. `over`: the start has finished too."""
+    own grant unless a test gives another: whether the key was offered. `over`: the start
+    has finished too."""
     overrides.setdefault("grant", sup.cfg.repositories.get(REPOSITORY, config.RepositoryGrant()))
     fresh = Path(tempfile.mkdtemp(dir=tools["room"].parent))
-    ctx = placed(fresh, agent_dir=tools["where"].parent, **overrides)
-    supervisor.Supervisor._push_key(sup, {**PLACED, "id": "plc-0003"}, ctx, target)
+    ctx = placed(fresh, agent_dir=tools["agent_dir"], **overrides)
+    placement = {**ctx.placement, "id": "plc-0003"}
+    offered = supervisor.Supervisor._push_key(sup, placement, ctx, target)
     if over:
         settled(sup, target)
-    return ctx
+    return offered
 
 
-def test_with_a_push_key_set_a_start_says_that_no_agent_is_started_yet(
+def written(tools: dict[str, Any]) -> str:
+    """The record `maity git push` would read for the stand-in placement."""
+    return f"v1\n{tools['ssh']}\n{tools['socket']}\n22\n{HOST} ssh-ed25519 {BLOB}\n"
+
+
+def test_a_start_offers_the_key_writes_the_record_last_and_logs_the_fingerprint(
     tools: dict[str, Any], files: dict[str, Path], tmp_path: Path
 ) -> None:
     sup, target, logged = stand_in(configured(files, tmp_path), tools["under"])
-    started(sup, target, tools)
-    assert logged == [f"plc-0003: push key: none ({pushkey.NOT_BUILT})"]
-    assert calls(tools) == [] and not tools["where"].exists()
-
-
-def test_once_the_record_is_written_a_start_offers_the_key_and_logs_its_fingerprint(
-    tools: dict[str, Any], files: dict[str, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(pushkey, "RECORD_WRITTEN", True)
-    sup, target, logged = stand_in(configured(files, tmp_path), tools["under"])
-    started(sup, target, tools)
+    assert started(sup, target, tools) is True
     assert logged == [f"plc-0003: push key: offered ({FINGERPRINT})"]
     assert set(sup.push_held) == {HELD} and list(procs(tools)) == ["4242"]
-    # While its session runs, the tick leaves the agent alone and asks nothing about it.
+    record: Path = tools["record"]
+    assert record.read_text() == written(tools)
+    assert oct(record.stat().st_mode & 0o777) == "0o600"
+    # maity's own reader takes what the runner wrote.
+    assert gitpush.ssh_record_fields(record.read_bytes(), REPOSITORY) == (
+        str(tools["ssh"]), str(tools["socket"]), 22, (f"{HOST} ssh-ed25519 {BLOB}",),
+    )  # fmt: skip
+    # While its session runs, the tick leaves record and agent alone and asks nothing.
     before = len(calls(tools))
     tick_end(sup, session())
     assert len(calls(tools)) == before and list(procs(tools)) == ["4242"]
-    # The session gone: the agent ended in the tick, its directory gone, said once.
+    assert record.read_text() == written(tools)
+    # The session gone: the record emptied, the agent ended in the tick, said once.
     tick_end(sup)
     assert logged[1:] == ["plc-0003: push key: the agent on local is ended"]
+    assert record.read_text() == ""
     assert procs(tools) == {} and not tools["where"].exists() and sup.push_held == {}
     before = len(calls(tools))
     tick_end(sup)  # nothing to end, nothing asked, nothing said
@@ -987,12 +1047,12 @@ def test_each_tick_a_placement_without_a_live_session_has_no_agent(
     tools: dict[str, Any], files: dict[str, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
     live: tuple[tmux.Session, ...], over: bool, reached: bool, ended: bool,
 ) -> None:  # fmt: skip
-    monkeypatch.setattr(pushkey, "RECORD_WRITTEN", True)
     sup, target, _ = stand_in(configured(files, tmp_path), tools["under"])
     started(sup, target, tools, over=over)
     tick_end(sup, *live, reached=reached)
     assert (procs(tools) == {}) is ended and tools["where"].exists() is not ended
     assert (sup.push_held == {}) is ended
+    assert tools["record"].read_text() == ("" if ended else written(tools))
 
 
 def test_a_start_that_finishes_while_a_tick_runs_is_not_judged_by_that_ticks_reading(
@@ -1001,15 +1061,17 @@ def test_a_start_that_finishes_while_a_tick_runs_is_not_judged_by_that_ticks_rea
     """Review round 2 of #2819: the tick reads the sessions, then launches a start, then talks
     to the hub, then looks at the agents. A start that begins its agent and its session in
     that time is in no session the tick read. Its agent stays; the next reading judges it."""
-    monkeypatch.setattr(pushkey, "RECORD_WRITTEN", True)
     sup, target, logged = stand_in(configured(files, tmp_path), tools["under"])
     tick_end(sup, during=lambda: started(sup, target, tools))  # read before the start: no session
     assert list(procs(tools)) == ["4242"] and (tools["where"] / "pid").exists()
     assert logged == [f"plc-0003: push key: offered ({FINGERPRINT})"]
+    assert tools["record"].read_text() == written(tools)  # the new record is not emptied either
     tick_end(sup, session())  # the tick after, its session live
     assert list(procs(tools)) == ["4242"] and len(logged) == 1
+    assert tools["record"].read_text() == written(tools)
     tick_end(sup, session(dead=True))  # and the one that sees it dead
     assert procs(tools) == {} and not tools["where"].exists() and sup.push_held == {}
+    assert tools["record"].read_text() == ""
 
 
 def test_a_start_that_spans_two_ticks_is_judged_by_neither(
@@ -1017,7 +1079,6 @@ def test_a_start_that_spans_two_ticks_is_judged_by_neither(
 ) -> None:
     """The neighbouring window: launched in one tick, still running when the next reads the
     sessions, finished before that tick looks at the agents."""
-    monkeypatch.setattr(pushkey, "RECORD_WRITTEN", True)
     sup, target, _ = stand_in(configured(files, tmp_path), tools["under"])
     tick_end(sup, during=lambda: started(sup, target, tools, over=False))
     assert list(procs(tools)) == ["4242"]  # under way: no reading judges it
@@ -1040,7 +1101,6 @@ def test_a_start_on_an_ssh_host_holds_nothing_and_asks_nothing(
         def __getattr__(self, name: str) -> Any:
             raise AssertionError(f"the ssh host was asked for {name}")
 
-    monkeypatch.setattr(pushkey, "RECORD_WRITTEN", True)
     host = Ssh(name="h", address="h", login="u")
     for cfg, said in ((configured(files, tmp_path), 1), (parse(base(str(tmp_path / "st"))), 0)):
         sup, target, logged = stand_in(cfg, tools["under"])
@@ -1060,7 +1120,6 @@ def test_an_excluded_placement_whose_former_agent_is_gone_is_looked_at_no_more(
     tools: dict[str, Any], files: dict[str, Path], tmp_path: Path, brief: None,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:  # fmt: skip
-    monkeypatch.setattr(pushkey, "RECORD_WRITTEN", True)
     sup, target, logged = stand_in(configured(files, tmp_path), tools["under"])
     started(sup, target, tools)
     started(sup, target, tools, sandbox=False)  # no key for this start: the former agent ended
@@ -1088,7 +1147,6 @@ def test_an_excluded_placement_whose_former_agent_is_gone_is_looked_at_no_more(
 def test_a_pid_file_the_tick_cannot_read_is_said_and_tried_again(
     tools: dict[str, Any], files: dict[str, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(pushkey, "RECORD_WRITTEN", True)
     sup, target, logged = stand_in(configured(files, tmp_path), tools["under"])
     started(sup, target, tools)
     failing, read_whole = [True], AsUser.read_whole
@@ -1103,6 +1161,7 @@ def test_a_pid_file_the_tick_cannot_read_is_said_and_tried_again(
     assert "was not ended: the pid file of the agent's directory" in logged[1]
     assert "could not be read (OSError)" in logged[1] and set(sup.push_held) == {HELD}
     assert list(procs(tools)) == ["4242"] and (tools["where"] / "pid").exists()
+    assert tools["record"].read_text() == ""  # emptied first, whatever the pid file does
     started(sup, target, tools)  # a start meanwhile begins no second agent
     assert "push key: none (the pid file" in logged[2] and list(procs(tools)) == ["4242"]
     failing[0] = False
@@ -1116,7 +1175,6 @@ def test_the_agents_of_an_earlier_run_are_read_once_and_ended_like_this_runs_own
     """A runner that was restarted: the agent of a session that ended meanwhile goes at the
     first tick, the agent of a session that still runs stays until that session ends. Whether
     or not the configuration still names a `push_key`."""
-    monkeypatch.setattr(pushkey, "RECORD_WRITTEN", True)
     sup, target, _ = stand_in(configured(files, tmp_path), tools["under"])
     started(sup, target, tools)
     other = tools["under"] / "agents" / "plc-0007"
@@ -1129,60 +1187,325 @@ def test_the_agents_of_an_earlier_run_are_read_once_and_ended_like_this_runs_own
         assert logged == ["plc-0007: push key: the agent on local is ended"]
         assert set(again.push_held) == {HELD} and not (other / "push").exists()
         assert again.push_read == {"local"} and list(procs(tools)) == ["4242"]
+        assert tools["record"].read_text() == written(tools)
         (other / "push").mkdir()
     tick_end(again)  # read once: what appeared since is none of this run's
     assert procs(tools) == {} and not tools["where"].exists() and again.push_held == {}
+    assert tools["record"].read_text() == ""
     assert logged[1:] == ["plc-0003: push key: the agent on local is ended"]
     assert (other / "git").is_dir() and (other / "push").is_dir()
 
 
-def test_a_placement_that_gets_no_agent_has_a_former_one_ended_and_the_reason_logged(
-    tools: dict[str, Any], files: dict[str, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+def test_a_placement_that_gets_no_key_has_a_former_record_emptied_and_agent_ended(
+    tools: dict[str, Any], files: dict[str, Path], tmp_path: Path
 ) -> None:
-    monkeypatch.setattr(pushkey, "RECORD_WRITTEN", True)
     sup, target, logged = stand_in(configured(files, tmp_path), tools["under"])
-    started(sup, target, tools)
-    grant = sup.cfg.repositories[REPOSITORY]
-    started(sup, target, tools, sandbox=False, grant=grant)
+    assert started(sup, target, tools) is True
+    assert started(sup, target, tools, sandbox=False) is False
     assert "push key: none (Claude Code runs without its sandbox here" in logged[1]
+    assert tools["record"].read_text() == ""
     assert procs(tools) == {} and not tools["where"].exists()
 
 
+@pytest.mark.parametrize(
+    ("harness_id", "overrides", "said"),
+    [
+        ("codex", {}, "Codex: its maity runs inside its sandbox"),
+        ("opencode", {}, "opencode: a push key is offered to sandboxed Claude Code"),
+        ("antigravity", {}, "antigravity: a push key is offered to sandboxed Claude Code"),
+        ("claude-code", {"sandbox": False}, "without its sandbox"),
+        ("claude-code", {"as_user": Ssh(name="h", address="h", login="u")}, "an ssh host"),
+        ("claude-code", {"forge": ghpr.GITHUB}, "not on a host [forges] lists as GitLab"),
+    ],
+)
+def test_an_excluded_placement_gets_no_agent_no_record_and_the_prompt_it_had(
+    tools: dict[str, Any], files: dict[str, Path], tmp_path: Path, harness_id: str,
+    overrides: dict[str, Any], said: str,
+) -> None:  # fmt: skip
+    sup, target, logged = stand_in(configured(files, tmp_path), tools["under"])
+    grant = sup.cfg.repositories[REPOSITORY]
+    ctx = placed(tmp_path / "ctx", harness_id, agent_dir=tools["agent_dir"], grant=grant,
+                 **overrides)  # fmt: skip
+    offered = supervisor.Supervisor._push_key(sup, {**PLACED, "id": "plc-0003"}, ctx, target)
+    assert offered is False and len(logged) == 1 and said in logged[0]
+    assert calls(tools) == [] and not tools["where"].exists() and not tools["record"].exists()
+    # Without the offer the context stays as built: the prompt and the rules of before.
+    assert ctx.push_key is False
+    if ctx.forge == ghpr.GITLAB:
+        assert adapters.pushes_through_maity(ctx) is False
+        assert "maity git push origin" not in adapters._sandbox_prompt(ctx)
+
+
 def test_a_key_that_cannot_be_used_is_logged_with_its_reason_and_the_start_goes_on(
-    tools: dict[str, Any], files: dict[str, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tools: dict[str, Any], files: dict[str, Path], tmp_path: Path
 ) -> None:
-    monkeypatch.setattr(pushkey, "RECORD_WRITTEN", True)
     sup, target, logged = stand_in(configured(files, tmp_path), tools["under"])
     files["key"].chmod(0o640)
-    started(sup, target, tools)
+    assert started(sup, target, tools) is False
     assert len(logged) == 1 and "push key: none (push_key" in logged[0]
     assert "group or others" in logged[0] and calls(tools) == []
+    assert not tools["record"].exists()
 
 
-def test_a_configuration_without_a_push_key_looks_at_nothing(tmp_path: Path) -> None:
-    class Untouched:
-        here = True
+# --- the record, written last and emptied first -------------------------------------------------
 
-        def __getattr__(self, name: str) -> Any:
-            raise AssertionError(f"the agents' side was asked for {name}")
 
-    cfg = parse(base(str(tmp_path / "st")))
-    sup, target, logged = stand_in(cfg, tmp_path / "files")
-    tick_end(sup)  # the one look of a run, for the agents of an earlier configuration: none
+def offered(tools: dict[str, Any], **given: Any) -> str:
+    return pushkey.offer(AsUser(), tools["agent_dir"], tools["under"], MATERIAL, REPOSITORY,
+                         **given)  # fmt: skip
+
+
+def test_the_record_is_what_maitys_reader_takes(tools: dict[str, Any]) -> None:
+    text = pushkey.record(str(tools["ssh"]), tools["socket"], MATERIAL, REPOSITORY)
+    assert text == written(tools) and BODY not in text
+    moved = pushkey.KeyMaterial(KEY, 2222, (f"[{HOST}]:2222 ssh-ed25519 {BLOB}",))
+    text = pushkey.record("/usr/bin/ssh", Path("/a/agent.sock"), moved, REPOSITORY)
+    assert text == f"v1\n/usr/bin/ssh\n/a/agent.sock\n2222\n[{HOST}]:2222 ssh-ed25519 {BLOB}\n"
+
+
+@pytest.mark.parametrize(
+    ("ssh", "socket", "material"),
+    [
+        ("/usr/bin/ssh", "/my files/agent.sock", MATERIAL),
+        ("/opt/my tools/ssh", "/a/agent.sock", MATERIAL),
+        ("ssh", "/a/agent.sock", MATERIAL),
+        ("/usr/bin/ssh", "/a/agent.sock",
+         pushkey.KeyMaterial(KEY, 22, (f"other.example ssh-ed25519 {BLOB}",))),
+        ("/usr/bin/ssh", "/a/agent.sock",
+         pushkey.KeyMaterial(KEY, 2222, (f"{HOST} ssh-ed25519 {BLOB}",))),
+        ("/usr/bin/ssh", "/a/agent.sock", pushkey.KeyMaterial(KEY, 22, ())),
+        ("/usr/bin/ssh", "/a/agent.sock", pushkey.KeyMaterial(KEY, 0, MATERIAL.host_keys)),
+        ("/usr/bin/ssh", "/a/agent.sock",
+         pushkey.KeyMaterial(KEY, 22, (f"{HOST} ssh-ed25519 {BLOB} höst",))),
+    ],
+)  # fmt: skip
+def test_a_record_maity_would_refuse_is_never_written(
+    ssh: str, socket: str, material: pushkey.KeyMaterial
+) -> None:
+    with pytest.raises(pushkey.Unavailable) as info:
+        pushkey.record(ssh, Path(socket), material, REPOSITORY)
+    assert "would not be one maity reads" in str(info.value) and BODY not in str(info.value)
+
+
+def test_an_offer_writes_the_record_after_the_agent_holds_the_key(
+    tools: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen: list[tuple[str, bool]] = []
+    real_start, real_write = pushkey.start, AsUser.write
+
+    def start(*args: Any) -> str:
+        seen.append(("agent", tools["record"].exists() and tools["record"].read_text() != ""))
+        return real_start(*args)
+
+    def write(self: AsUser, path: Path, text: str) -> Path:
+        if path == tools["record"] and text:
+            seen.append(("record", [c["argv"] for c in calls(tools)][-1] == ["-l"]))
+        return real_write(self, path, text)
+
+    monkeypatch.setattr(pushkey, "start", start)
+    monkeypatch.setattr(AsUser, "write", write)
+    tools["record"].parent.mkdir()
+    tools["record"].write_text("v1\n/former\n")  # a former start's record
+    assert offered(tools) == FINGERPRINT
+    # No record while the agent starts; the record only once the agent has listed the key.
+    assert seen == [("agent", False), ("record", True)]
+    assert tools["record"].read_text() == written(tools)
+
+
+@pytest.mark.parametrize("flag", ["agent-fails", "load-fails", "listed"])
+def test_a_failed_offer_leaves_the_record_empty_and_no_agent(
+    tools: dict[str, Any], flag: str
+) -> None:
+    assert offered(tools) == FINGERPRINT  # a former start's agent and record
+    (tools["room"] / flag).write_text(LISTED * 2 if flag == "listed" else "")
+    with pytest.raises(pushkey.Unavailable):
+        offered(tools)
+    assert tools["record"].read_text() == ""
+    assert procs(tools) == {} and not tools["where"].exists()
+
+
+def test_a_record_that_cannot_be_written_or_built_ends_the_agent(
+    tools: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert offered(tools) == FINGERPRINT
+    real_write = AsUser.write
+
+    def write(self: AsUser, path: Path, text: str) -> Path:
+        if path == tools["record"] and text:
+            raise OSError("no room")
+        return real_write(self, path, text)
+
+    monkeypatch.setattr(AsUser, "write", write)
+    with pytest.raises(pushkey.Unavailable, match="records could not be written"):
+        offered(tools)
+    assert tools["record"].read_text() == ""
+    assert procs(tools) == {} and not tools["where"].exists()
+    monkeypatch.setattr(AsUser, "write", real_write)
+    assert offered(tools) == FINGERPRINT
+    bare = tools["room"].parent / "bare"  # no ssh for the record to name; an end is still seen
+    bare.mkdir()
+    stand_ins(bare, tools["room"], ("ps", "kill"))
+    monkeypatch.setenv("PATH", str(bare))
+    with pytest.raises(pushkey.Unavailable, match="ssh is not installed on the runner's PATH"):
+        offered(tools)
+    assert tools["record"].read_text() == ""
+    assert not tools["where"].exists()  # the former agent's directory went with it
+
+
+def test_a_withdrawal_empties_the_record_before_it_ends_the_agent(
+    tools: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert pushkey.withdraw(AsUser(), tools["agent_dir"], tools["under"]) is False
+    assert not tools["record"].exists() and calls(tools) == []
+    assert offered(tools) == FINGERPRINT
+    real_stop = pushkey.stop
+    seen: list[str] = []
+
+    def stop(*args: Any) -> bool:
+        seen.append(tools["record"].read_text())
+        return real_stop(*args)
+
+    monkeypatch.setattr(pushkey, "stop", stop)
+    assert pushkey.withdraw(AsUser(), tools["agent_dir"], tools["under"]) is True
+    assert seen == [""] and procs(tools) == {} and not tools["where"].exists()
+
+
+# --- the session's side: the deny and the prompt ----------------------------------------------
+
+PUSH_RULES = ("git push", "git push *")
+
+
+def test_with_a_key_git_push_is_denied_and_the_prompt_names_maity_git_push(
+    tmp_path: Path,
+) -> None:
+    grant = config.RepositoryGrant(push_key=Path("/etc/runner/key"))
+    ctx = placed(tmp_path, grant=grant, push_key=True)
+    assert adapters.pushes_through_maity(ctx) is True
+    found = adapters.claude_settings(ctx)["permissions"]
+    ws = str(ctx.clone)
+    for rule in PUSH_RULES:
+        assert f"Bash({rule})" in found["deny"]
+        assert f"Bash(git -C {ws} {rule[len('git '):]})" in found["deny"]
+    assert "Bash(git push *)" not in found["allow"]
+    assert f"Bash(git -C {ws} push *)" not in found["allow"]
+    prompt = adapters._sandbox_prompt(ctx)
+    # The push does not hang on `pull_requests`: this grant has none.
+    assert prompt.startswith(adapters.GITLAB_PUSH_PROMPT)
+    assert "push it with `maity git push origin <branch>`" in prompt
+    assert "`git push` itself is denied here" in prompt
+    assert "the default branch and tags are refused" in prompt
+    assert "merges go through a merge request" in prompt and "pull request" not in prompt
+    assert adapters.GITLAB_PROMPT not in prompt and adapters.GITLAB_KEY_PROMPT not in prompt
+    with_requests = placed(
+        tmp_path / "r", push_key=True,
+        grant=config.RepositoryGrant(push_key=Path("/etc/runner/key"), pull_requests=True),
+    )  # fmt: skip
+    prompt = adapters._sandbox_prompt(with_requests)
+    assert prompt.startswith(adapters.GITLAB_PUSH_PROMPT)
+    assert prompt.endswith(adapters.GITLAB_KEY_PROMPT)
+    assert "Merge requests on this project go through your lead" in prompt
+    assert "Push your branch yourself" not in prompt and "sets up no GitLab login" not in prompt
+
+
+def test_without_a_key_a_gitlab_placement_keeps_its_push_and_its_prompt(tmp_path: Path) -> None:
+    grant = config.RepositoryGrant(push_key=Path("/etc/runner/key"), pull_requests=True)
+    ctx = placed(tmp_path, grant=grant)  # a key configured, none offered at this start
+    assert ctx.push_key is False and adapters.pushes_through_maity(ctx) is False
+    found = adapters.claude_settings(ctx)["permissions"]
+    assert "Bash(git push *)" in found["allow"]
+    assert not {f"Bash({rule})" for rule in PUSH_RULES} & set(found["deny"])
+    prompt = adapters._sandbox_prompt(ctx)
+    assert prompt.startswith(adapters.GIT_PROMPT) and prompt.endswith(adapters.GITLAB_PROMPT)
+
+
+def test_a_github_placement_is_as_before_whatever_push_key_says(tmp_path: Path) -> None:
+    hub = {**PLACEMENT, "workspace": {"repository": "https://github.com/acme/widget.git"}}
+    grant = config.RepositoryGrant(pull_requests=True)
+    plain = context(tmp_path / "a", sandbox=True, placement=hub, grant=grant)
+    odd = context(tmp_path / "b", sandbox=True, placement=hub, grant=grant, push_key=True)
+    assert adapters._sandbox_prompt(plain) == adapters._sandbox_prompt(odd)
+    assert adapters._sandbox_prompt(plain).startswith(adapters.GIT_PUSH_PROMPT)
+    assert adapters._sandbox_prompt(plain).endswith(adapters.PULL_REQUEST_PROMPT)
+    assert "merges go through the pull request" in adapters.GIT_PUSH_PROMPT
+    first = adapters.claude_settings(plain)["permissions"]
+    second = adapters.claude_settings(odd)["permissions"]
+    assert first["deny"] == [r.replace("/b/", "/a/") for r in second["deny"]]
+    assert adapters.push_record(plain) == adapters.push_record(odd)
+
+
+def test_the_key_files_are_among_what_no_sandbox_reads(
+    files: dict[str, Path], tmp_path: Path
+) -> None:
+    cfg = configured(files, tmp_path)
+    workspaces = tmp_path / "ws"
+    clone = workspaces / "prj" / "agent-3"
+    clone.mkdir(parents=True)
+    under = tmp_path / "files"
+    under.mkdir()
+    target: Any = types.SimpleNamespace(as_user=AsUser(), agent_files=under, name="local",
+                                        workspaces=workspaces, host="")  # fmt: skip
+    place: Any = types.SimpleNamespace(repo=clone, path=clone)
+    sup: Any = types.SimpleNamespace(cfg=cfg, log=lambda line: None)
+    hidden = supervisor.Supervisor._private(sup, target, place, None, "claude-code")
+    assert files["key"].resolve() in hidden
+    settings = adapters.claude_settings(placed(tmp_path / "c", private=hidden))
+    fs = settings["sandbox"]["filesystem"]
+    assert str(files["key"].resolve()) in fs["denyRead"]
+    assert str(files["key"].resolve()) in fs["denyWrite"]
+
+
+class Counted(AsUser):
+    """The runner's own side with every call on it written down: what a start costs."""
+
+    asked: list[tuple[str, str]] = []
+
+    def __getattribute__(self, name: str) -> Any:
+        found = object.__getattribute__(self, name)
+        if name.startswith("_") or name in ("direct", "here", "user") or not callable(found):
+            return found
+
+        def counted(*args: Any, **kwargs: Any) -> Any:
+            Counted.asked.append((name, str(args[0]) if args else ""))
+            return found(*args, **kwargs)
+
+        return counted
+
+
+@pytest.mark.parametrize("forge", [ghpr.GITLAB, ghpr.GITHUB])
+def test_a_start_that_never_had_a_push_key_costs_one_look_at_its_record(
+    tools: dict[str, Any], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, forge: str
+) -> None:
+    """Review round 1 of #2822: whether a session may start beside what an earlier run left is
+    read from the disk at every start on a local target, whatever the configuration names and
+    whatever forge the repository is on. For a placement that never had a key that is one
+    look at its record, which is not there: no other call, no log line, no state kept."""
+    monkeypatch.setattr(Counted, "asked", [])
+    sup, target, logged = stand_in(parse(base(str(tmp_path / "st"))), tools["under"])
+    tick_end(sup)  # the one look of a run for what an earlier one left: nothing
     assert sup.push_read == {"local"} and sup.push_held == {}
-    target.as_user = Untouched()
-    ctx = placed(tmp_path, grant=config.RepositoryGrant())
-    supervisor.Supervisor._push_key(sup, {**PLACED, "id": "plc-0003"}, ctx, target)
-    assert supervisor.Supervisor._stop_push_agent(sup, "plc-0003", target) is True
-    tick_end(sup, session())
-    tick_end(sup)
-    assert logged == [] and sup.push_held == {}
+    target.as_user = Counted()
+    supervisor.Supervisor._push_claim(sup, "plc-0003", target)  # the tick decides the start
+    assert started(sup, target, tools, forge=forge) is False
+    assert Counted.asked == [("there", str(tools["record"]))]
+    assert logged == [] and sup.push_held == {} and sup.push_fresh == set()
+    assert calls(tools) == [] and not tools["record"].exists()
+    # A start that never gets as far as that look began no session: back to "absent".
+    supervisor.Supervisor._push_claim(sup, "plc-0003", target)
+    settled(sup, target)
+    assert sup.push_held == {} and len(Counted.asked) == 1
+    # Before the run has read the target's directories, the agent's directory is looked at too.
+    fresh, target, _ = stand_in(parse(base(str(tmp_path / "st"))), tools["under"])
+    target.as_user = Counted()
+    monkeypatch.setattr(Counted, "asked", [])
+    supervisor.Supervisor._push_claim(fresh, "plc-0003", target)
+    assert started(fresh, target, tools, forge=forge) is False
+    assert Counted.asked == [("there", str(tools["record"])), ("there", str(tools["where"]))]
+    assert fresh.push_held == {}
 
 
 def test_a_start_without_a_push_key_ends_the_agent_an_earlier_configuration_left(
     tools: dict[str, Any], files: dict[str, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(pushkey, "RECORD_WRITTEN", True)
     sup, target, _ = stand_in(configured(files, tmp_path), tools["under"])
     started(sup, target, tools)
     again, target, logged = stand_in(parse(base(str(tmp_path / "st"))), tools["under"])
@@ -1195,7 +1518,6 @@ def test_a_start_without_a_push_key_ends_the_agent_an_earlier_configuration_left
 def test_an_agent_that_cannot_be_ended_is_tried_again(
     tools: dict[str, Any], files: dict[str, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(pushkey, "RECORD_WRITTEN", True)
     sup, target, logged = stand_in(configured(files, tmp_path), tools["under"])
     started(sup, target, tools)
 
@@ -1227,7 +1549,6 @@ def test_an_agent_that_stays_is_said_with_its_pid_and_blocks_the_next_start(
     tools: dict[str, Any], files: dict[str, Path], tmp_path: Path, brief: None,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:  # fmt: skip
-    monkeypatch.setattr(pushkey, "RECORD_WRITTEN", True)
     sup, target, logged = stand_in(configured(files, tmp_path), tools["under"])
     started(sup, target, tools)
     for flag in ("ignores-TERM", "ignores-KILL"):
@@ -1235,6 +1556,7 @@ def test_an_agent_that_stays_is_said_with_its_pid_and_blocks_the_next_start(
     tick_end(sup)
     assert "was not ended: the ssh-agent 4242 of" in logged[1]
     assert "could not be seen to end" in logged[1] and set(sup.push_held) == {HELD}
+    assert tools["record"].read_text() == ""  # emptied first, whatever the agent does
     started(sup, target, tools)  # the next start: no second agent, and the reason said
     assert "push key: none (the ssh-agent 4242 of" in logged[2]
     assert list(procs(tools)) == ["4242"] and (tools["where"] / "pid").read_text() == "4242\n"
@@ -1247,7 +1569,6 @@ def test_the_keys_text_is_in_no_log_line_no_refusal_and_no_file(
     one that never starts: every log line, every refusal's text and every file written, the
     stand-ins' records of their arguments and whole environments among them, searched for the
     key's body. Only the operator's own file holds it."""
-    monkeypatch.setattr(pushkey, "RECORD_WRITTEN", True)
     cfg = configured(files, tmp_path)
     sup, target, logged = stand_in(cfg, tools["under"])
     said: list[str] = []
@@ -1258,9 +1579,11 @@ def test_the_keys_text_is_in_no_log_line_no_refusal_and_no_file(
         material = pushkey.push_key_for(cfg, REPOSITORY)
         assert material is not None
         try:
-            pushkey.start(AsUser(), tools["where"], tools["under"], material)
+            pushkey.offer(AsUser(), tools["agent_dir"], tools["under"], material, REPOSITORY)
         except pushkey.Unavailable as exc:
             said += [str(exc), repr(exc), repr(exc.__context__), repr(exc.__cause__)]
+        if flag is None:  # the record of the start that offered the key names no key
+            assert tools["record"].read_text() == written(tools)
         if flag is not None:
             (tools["room"] / flag).unlink()
     report = commands.Report()
@@ -1300,14 +1623,25 @@ def living(
     )  # fmt: skip
     monkeypatch.setattr(pushkey, "excluded", lambda ctx: None)
     monkeypatch.setattr(pushkey, "push_key_for", lambda cfg, repository: MATERIAL)
+    # The record's form has its own tests; a stub placement has no GitLab repository to
+    # build one for, so a text that names the socket stands in for it.
+    monkeypatch.setattr(pushkey, "record", lambda ssh, sock, material, repository: RECORDED)
     monkeypatch.setattr(supervisor.Supervisor, "_has_push_keys", lambda self: True)
     recorded(sup.cfg)
     return {**tools, "sup": sup, "backend": backend, "clock": clock, "logs": logs}
 
 
+RECORDED = "v1\nthe record of a start that offered the key\n"
+
+
 def where_of(living: dict[str, Any]) -> Path:
     (target,) = living["sup"].targets.values()
     return pushkey.directory(target.agent_files / "agents" / "plc-0003")
+
+
+def record_of(living: dict[str, Any]) -> Path:
+    (target,) = living["sup"].targets.values()
+    return Path(target.agent_files) / "agents" / "plc-0003" / "git" / "push_ssh"
 
 
 def begun(living: dict[str, Any]) -> Path:
@@ -1318,6 +1652,7 @@ def begun(living: dict[str, Any]) -> Path:
     assert SESSION in living["backend"].live and list(procs(living)) == ["4242"]
     assert (where / "pid").read_text() == "4242\n"
     assert f"plc-0003: push key: offered ({FINGERPRINT})" in living["logs"]
+    assert record_of(living).read_text() == RECORDED
     return where
 
 
@@ -1340,10 +1675,12 @@ def test_a_session_that_exits_has_its_agent_ended_in_the_tick_that_sees_it(
 ) -> None:
     where = begun(living)
     living["sup"].tick()
-    assert list(procs(living)) == ["4242"]  # a live session keeps its agent
+    assert list(procs(living)) == ["4242"]  # a live session keeps its agent and its record
+    assert record_of(living).read_text() == RECORDED
     living["backend"].exit(SESSION, 1)
     living["sup"].tick()
     assert procs(living) == {} and not where.exists() and signals(living) == ["-TERM"]
+    assert record_of(living).read_text() == ""
 
 
 def test_a_start_that_is_done_before_its_own_tick_looks_keeps_its_agent(
@@ -1366,12 +1703,13 @@ def test_a_start_that_is_done_before_its_own_tick_looks_keeps_its_agent(
     where = where_of(living)
     assert SESSION in backend.live and not any(t.is_alive() for t in sup.tasks.values())
     assert list(procs(living)) == ["4242"] and (where / "pid").exists()
-    assert signals(living) == []
+    assert signals(living) == [] and record_of(living).read_text() == RECORDED
     sup.tick()  # the tick after, the session live
-    assert list(procs(living)) == ["4242"]
+    assert list(procs(living)) == ["4242"] and record_of(living).read_text() == RECORDED
     backend.exit(SESSION, 1)
     sup.tick()  # and the one that reads it dead
     assert procs(living) == {} and not where.exists() and signals(living) == ["-TERM"]
+    assert record_of(living).read_text() == ""
 
 
 def test_a_stop_from_the_hub_ends_the_agent_once_the_session_is_gone(
@@ -1384,6 +1722,7 @@ def test_a_stop_from_the_hub_ends_the_agent_once_the_session_is_gone(
     later(living)
     assert SESSION not in living["backend"].live and living["backend"].killed == [SESSION]
     assert procs(living) == {} and not where.exists() and agents_begun(living) == 1
+    assert record_of(living).read_text() == ""
 
 
 def test_a_session_killed_under_a_stopped_placement_ends_the_agent(living: dict[str, Any]) -> None:
@@ -1394,6 +1733,7 @@ def test_a_session_killed_under_a_stopped_placement_ends_the_agent(living: dict[
     living["backend"].kill(SESSION)
     living["sup"].tick()
     assert procs(living) == {} and not where.exists()
+    assert record_of(living).read_text() == ""
 
 
 def test_a_placement_that_is_gone_has_its_orphaned_session_and_then_its_agent_ended(
@@ -1405,6 +1745,7 @@ def test_a_placement_that_is_gone_has_its_orphaned_session_and_then_its_agent_en
     assert list(procs(living)) == ["4242"]  # the orphan still runs
     later(living)
     assert living["backend"].live == {} and procs(living) == {} and not where.exists()
+    assert record_of(living).read_text() == ""
 
 
 def test_a_session_that_is_started_again_gets_a_new_agent_and_the_former_one_is_ended(
@@ -1435,17 +1776,19 @@ def test_a_start_whose_session_does_not_begin_leaves_no_agent(living: dict[str, 
     # Ended by the start itself, before any tick looks.
     assert agents_begun(living) == 1 and signals(living) == ["-TERM"]
     assert procs(living) == {} and not where_of(living).exists()
+    assert record_of(living).read_text() == ""
     assert any("start failed: RuntimeError" in line for line in living["logs"])
 
 
-def test_the_agent_is_the_last_thing_before_the_sessions_start(
+def test_the_key_is_offered_after_every_refusal_and_before_the_settings_are_built(
     living: dict[str, Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A start that fails or is refused at any earlier step has begun no agent; between the
-    agent and the session's start lies nothing that can fail."""
+    """The settings and the prompt are built from whether the key was offered, so the offer
+    comes before them; a start refused before that has begun no agent."""
     order: list[str] = []
-    sup, backend = living["sup"], living["backend"]
-    real = {"save": sup.save, "key": supervisor.Supervisor._push_key, "start": backend.start}
+    backend = living["backend"]
+    real = {"key": supervisor.Supervisor._push_key, "launch": adapters.launch,
+            "start": backend.start}  # fmt: skip
 
     def noted(name: str) -> Any:
         def call(*args: Any, **kwargs: Any) -> Any:
@@ -1454,16 +1797,27 @@ def test_the_agent_is_the_last_thing_before_the_sessions_start(
 
         return call
 
-    monkeypatch.setattr(sup, "save", noted("save"))
     monkeypatch.setattr(supervisor.Supervisor, "_push_key", noted("key"))
+    monkeypatch.setattr(adapters, "launch", noted("launch"))
     backend.start = noted("start")
     begun(living)
-    at = order.index("key")
-    assert order[at - 1 : at + 2] == ["save", "key", "start"] and order.count("key") == 1
+    assert order == ["key", "launch", "start"]
+
+
+def test_a_start_that_is_refused_begins_no_agent(
+    living: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(adapters, "root_refusal", lambda ctx: "no")
+    living["sup"].update([stub_placement()])
+    living["sup"].tick()
+    for task in list(living["sup"].tasks.values()):
+        task.join(5)
+    assert calls(living) == [] and not where_of(living).exists()
+    assert living["backend"].started == []
 
 
 @pytest.mark.parametrize("step", ["launch", "limit file"])
-def test_a_start_that_fails_before_its_last_step_begins_no_agent(
+def test_a_start_that_fails_after_the_offer_withdraws_it(
     living: dict[str, Any], monkeypatch: pytest.MonkeyPatch, step: str
 ) -> None:
     def fails(*args: Any, **kwargs: Any) -> None:
@@ -1477,7 +1831,9 @@ def test_a_start_that_fails_before_its_last_step_begins_no_agent(
     living["sup"].tick()
     for task in list(living["sup"].tasks.values()):
         task.join(5)
-    assert calls(living) == [] and not where_of(living).exists()
+    assert agents_begun(living) == 1 and signals(living) == ["-TERM"]
+    assert procs(living) == {} and not where_of(living).exists()
+    assert record_of(living).read_text() == ""
     assert living["backend"].started == []
 
 
@@ -1530,8 +1886,8 @@ def test_a_close_while_a_start_is_in_flight_waits_and_no_agent_is_left(
     goes on, and what the start began is ended, by the start itself when it fails, else by
     the tick once the closed placement's session is gone. Then the close completes."""
     sup, backend = living["sup"], living["backend"]
-    if at == "before the key":
-        reached, go = held_back(monkeypatch, adapters, "launch")
+    if at == "before the key":  # the last step before the offer here
+        reached, go = held_back(monkeypatch, adapters, "root_refusal")
     else:
         reached, go = held_back(monkeypatch, pushkey, "start")
 
@@ -1555,10 +1911,13 @@ def test_a_close_while_a_start_is_in_flight_waits_and_no_agent_is_left(
     assert agents_begun(living) == 1
     if fails:  # ended by the start itself; the entry dropped by the stop that saw it gone
         assert procs(living) == {} and signals(living) == ["-TERM"] and sup.push_held == {}
+        assert record_of(living).read_text() == ""
     else:  # a live agent of a closed placement: held, so it is not forgotten
         assert list(procs(living)) == ["4242"] and set(sup.push_held) == {HELD}
+        assert record_of(living).read_text() == RECORDED
     later(living)
     assert backend.live == {} and procs(living) == {} and not where_of(living).exists()
+    assert record_of(living).read_text() == ""
     assert sup.push_held == {} and "plc-0003" in sup.scratch_cleared
     assert signals(living) == ["-TERM"] and agents_begun(living) == 1
 
@@ -1581,9 +1940,11 @@ def test_a_start_decided_in_a_tick_keeps_that_tick_from_ending_the_placements_fo
     assert reached.wait(20)
     assert sup.push_held == {HELD: None} and sup.push_retry == {}
     assert signals(living) == [] and list(procs(living)) == ["4242"] and where.is_dir()
+    assert record_of(living).read_text() == RECORDED  # nor emptied by that tick
     go.set()
     joined(living)
     assert signals(living) == ["-TERM"] and agents_begun(living) == 2  # the start's own doing
+    assert record_of(living).read_text() == RECORDED  # the new start's own record
     assert list(procs(living)) == ["4242"] and (where / "pid").exists()
     assert backend.live[SESSION].generation == 2
     sup.tick()
@@ -1596,7 +1957,6 @@ def test_the_agent_of_a_former_run_is_not_ended_by_the_tick_that_decides_its_pla
 ) -> None:
     """1B with an entry read from a former run (settled at 0): the tick that reads it and
     decides the placement's start in one go leaves it to that start."""
-    monkeypatch.setattr(pushkey, "RECORD_WRITTEN", True)
     cfg = configured(files, tmp_path)
     sup, target, _ = stand_in(cfg, tools["under"])
     started(sup, target, tools)
@@ -1609,6 +1969,7 @@ def test_the_agent_of_a_former_run_is_not_ended_by_the_tick_that_decides_its_pla
     assert supervisor.Supervisor._stop_push_agent(again, "plc-0003", target) is False
     tick_end(again)
     assert again.push_held == {HELD: None} and len(calls(tools)) == before
+    assert tools["record"].read_text() == written(tools)  # and the record stands
     started(again, target, tools)  # the start: the former agent ended, its own begun
     assert [c["argv"][0] for c in calls(tools)[before:] if c["name"] == "kill"] == ["-TERM"]
     assert list(procs(tools)) == ["4242"] and again.push_held == {HELD: again.push_reading}
@@ -1619,7 +1980,6 @@ def test_an_end_under_way_and_a_start_of_the_same_placement_never_meet(
 ) -> None:
     """The other direction: while the tick's end holds the entry ("ending"), nothing claims it
     for a start, and a `_push_key` that came by anyway touches nothing."""
-    monkeypatch.setattr(pushkey, "RECORD_WRITTEN", True)
     sup, target, logged = stand_in(configured(files, tmp_path), tools["under"])
     started(sup, target, tools)
     seen: list[Any] = []
@@ -1630,14 +1990,15 @@ def test_an_end_under_way_and_a_start_of_the_same_placement_never_meet(
         supervisor.Supervisor._push_claim(sup, "plc-0003", target)
         seen.append(dict(sup.push_held))
         before = len(calls(tools))
-        started(sup, target, tools, over=False)
+        with pytest.raises(pushkey.RecordUnknown, match="the tick is withdrawing"):
+            started(sup, target, tools, over=False)  # no session beside an end under way
         seen.append(calls(tools)[before:])
         return stop(*args)
 
     monkeypatch.setattr(pushkey, "stop", meanwhile)
     tick_end(sup)
     assert seen == [{HELD}, {HELD: 0}, []]
-    assert "push key: none (its former agent is being ended)" in logged[1]
+    assert logged[1:] == ["plc-0003: push key: the agent on local is ended"]
     assert procs(tools) == {} and sup.push_held == {} and sup.push_ending == set()
 
 
@@ -1645,13 +2006,14 @@ def test_a_start_that_fails_ends_the_agent_it_began_whatever_the_state_says(
     tools: dict[str, Any], files: dict[str, Path], tmp_path: Path, brief: None,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:  # fmt: skip
-    monkeypatch.setattr(pushkey, "RECORD_WRITTEN", True)
     sup, target, logged = stand_in(configured(files, tmp_path), tools["under"])
     rollback = functools.partial(supervisor.Supervisor._push_rollback, sup, "plc-0003", target)
     started(sup, target, tools, over=False)
     del sup.push_held[HELD]  # nothing in the runner does this; the start does not rely on it
+    assert tools["record"].read_text() == written(tools)
     rollback(True)
     assert procs(tools) == {} and not tools["where"].exists() and sup.push_held == {}
+    assert tools["record"].read_text() == ""  # the offer withdrawn whole, record first
     assert logged[-1] == "plc-0003: push key: the agent on local is ended"
     # An agent that does not go is not forgotten: held again, for the tick to try.
     started(sup, target, tools, over=False)
@@ -1679,7 +2041,6 @@ def test_one_placements_slow_end_does_not_hold_up_another_placements_start(
 ) -> None:
     """No lock is held across a call on the agents' side: while the tick's end of one
     placement's agent is stuck there, another placement's start gets its key."""
-    monkeypatch.setattr(pushkey, "RECORD_WRITTEN", True)
     sup, target, logged = stand_in(configured(files, tmp_path), tools["under"])
     started(sup, target, tools)
     stuck, go, stop = threading.Event(), threading.Event(), pushkey.stop
@@ -1698,7 +2059,7 @@ def test_one_placements_slow_end_does_not_hold_up_another_placements_start(
     other.mkdir(mode=0o700)
     fresh = Path(tempfile.mkdtemp(dir=tmp_path))
     ctx = placed(fresh, agent_dir=other, grant=sup.cfg.repositories[REPOSITORY])
-    assert supervisor.Supervisor._push_key(sup, {**PLACED, "id": "plc-0009"}, ctx, target)
+    assert supervisor.Supervisor._push_key(sup, {**ctx.placement, "id": "plc-0009"}, ctx, target)
     assert logged[-1] == f"plc-0009: push key: offered ({FINGERPRINT})" and ending.is_alive()
     assert sup.push_ending == {HELD} and sup.push_held[("plc-0009", "local")] is None
     go.set()
@@ -1736,12 +2097,14 @@ def test_a_start_whose_thread_cannot_be_started_does_not_stay_starting(
     assert any("plc-0003: RuntimeError: can't start new thread" in line for line in logs)
     assert sup.push_held == {HELD: sup.push_reading} and "plc-0003" not in sup.tasks
     assert list(procs(living)) == ["4242"] and where.is_dir()  # this reading does not judge it
+    assert record_of(living).read_text() == RECORDED  # nor its record
     sup.update([])  # the placement goes away
     sup.closed([stubbed.CLOSED])
     for _ in range(3):
         living["clock"].now += 1000.0
         sup.tick()
     assert procs(living) == {} and not where.exists() and sup.push_held == {}
+    assert record_of(living).read_text() == ""  # emptied with the former agent's end
     assert "plc-0003" in sup.scratch_cleared
     assert signals(living) == ["-TERM"] and agents_begun(living) == 1
 
@@ -1813,7 +2176,6 @@ def test_a_target_whose_agents_files_give_no_answer_is_not_taken_for_read(
 ) -> None:
     """Review round 3 of #2819, 2B: the one look for a former run's agents. A sudo call that
     fails is no "nothing there": the target stays unread, said once, and is read later."""
-    monkeypatch.setattr(pushkey, "RECORD_WRITTEN", True)
     cfg = configured(files, tmp_path)
     sup, target, _ = stand_in(cfg, tools["under"])
     started(sup, target, tools)
@@ -1863,28 +2225,576 @@ def test_a_call_that_does_not_end_while_the_agent_is_set_up_ends_the_agent_again
         begin(tools)
 
 
+def test_a_record_is_not_left_standing_because_a_call_gave_no_answer(
+    tools: dict[str, Any], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The record follows the agent's rule (review round 3 of #2819): whether there is one to
+    empty is asked with the probe; no answer is not "no record", and nothing after it runs."""
+    agents = Sudo(user="agents")
+    removed: list[Path] = []
+    monkeypatch.setattr(Sudo, "remove_tree", lambda self, path: removed.append(path))
+    for answers in ({}, {"sh": (0, "unknown\n")}, {"sh": (0, "")}):
+        monkeypatch.setattr(Sudo, "answers", answers)
+        with pytest.raises(pushkey.RecordUnknown, match="gave no answer about .*push_ssh"):
+            pushkey.withdraw(agents, tools["agent_dir"], tools["under"])
+    monkeypatch.setattr(Sudo, "answers", {"sh": (0, "no\n")})
+    assert pushkey.withdraw(agents, tools["agent_dir"], tools["under"]) is False
+    assert removed == []
+    # And the runner's own side, where the record is a file: emptied, then the agent ended.
+    assert offered(tools) == FINGERPRINT
+    assert pushkey.withdraw(AsUser(), tools["agent_dir"], tools["under"]) is True
+    assert tools["record"].read_text() == "" and procs(tools) == {}
+
+
+def test_a_record_write_that_does_not_end_withdraws_the_offer(
+    tools: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    write = AsUser.write
+
+    def no_answer(self: AsUser, path: Path, text: str) -> Path:
+        if path == tools["record"] and text:
+            write(self, path, text)  # it landed, and the call never came back
+            raise subprocess.TimeoutExpired(["sudo", "-n", "-u", "agents", "--", "sh"], 60)
+        return write(self, path, text)
+
+    monkeypatch.setattr(AsUser, "write", no_answer)
+    with pytest.raises(pushkey.Unavailable, match="could not be written \\(TimeoutExpired\\)"):
+        offered(tools)
+    assert tools["record"].read_text() == "" and procs(tools) == {}
+    assert not tools["where"].exists()
+
+
+def unanswered(monkeypatch: pytest.MonkeyPatch, tools: dict[str, Any]) -> list[bool]:
+    """The look for the placement's record gets no answer while the answer's one flag is
+    true; every other look is as ever."""
+    silent, there = [True], AsUser.there
+
+    def asked(self: AsUser, path: Path, name_only: bool = False) -> bool | None:
+        if silent[0] and path == tools["record"]:
+            return None
+        return there(self, path, name_only)
+
+    monkeypatch.setattr(AsUser, "there", asked)
+    return silent
+
+
+def test_a_record_that_cannot_be_made_sure_of_is_never_taken_for_empty(
+    tools: dict[str, Any], files: dict[str, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A start that gets no key must find no record of a former start. Where the look for it
+    gets no answer, the start does not go on (RecordUnknown leaves `_push_key`); the former
+    agent is ended all the same, so the record that stands names a socket nobody serves, and
+    maity's own look at that socket refuses. The tick's end is not done either, and is tried
+    again until the record is seen empty."""
+    sup, target, logged = stand_in(configured(files, tmp_path), tools["under"])
+    assert started(sup, target, tools) is True
+    silent = unanswered(monkeypatch, tools)
+    with pytest.raises(pushkey.RecordUnknown, match="gave no answer about the record"):
+        started(sup, target, tools, sandbox=False)
+    assert tools["record"].read_text() == written(tools)  # it stands
+    assert procs(tools) == {} and not tools["socket"].exists()  # its agent does not
+    with pytest.raises(gitpush.Refused):
+        gitpush.check_agent(str(tools["socket"]))
+    assert sup.push_held == {HELD: None}  # held: never taken for done
+    with pytest.raises(pushkey.RecordUnknown):  # a start that would offer the key: the same
+        started(sup, target, tools)
+    assert "ssh-agent" not in [c["name"] for c in calls(tools)[3:]]
+    settled(sup, target)
+    tick_end(sup)
+    assert "was not ended: the agents' side gave no answer about the record" in logged[-1]
+    assert set(sup.push_held) == {HELD} and tools["record"].read_text() == written(tools)
+    silent[0] = False
+    sup.clock[0] += supervisor.PUSH_RETRY
+    tick_end(sup)
+    assert tools["record"].read_text() == "" and sup.push_held == {}
+
+
+def test_no_session_starts_beside_a_record_that_could_not_be_made_sure_of(
+    living: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The same in a whole start: the start fails as any start that fails, no session is
+    begun, and the start is tried again; once the look answers, it offers the key anew."""
+    sup, backend, logs = living["sup"], living["backend"], living["logs"]
+    begun(living)
+    backend.exit(SESSION, 1)
+    silent = unanswered(monkeypatch, {"record": record_of(living)})
+    sup.update([stub_placement(generation=2)])
+    sup.tick()
+    joined(living)
+    assert len(backend.started) == 1 and SESSION not in backend.live  # no second session
+    assert any("start failed: RecordUnknown" in line for line in logs)
+    assert procs(living) == {} and set(sup.push_held) == {HELD}
+    silent[0] = False
+    later(living)
+    assert backend.live[SESSION].generation == 2 and list(procs(living)) == ["4242"]
+    assert record_of(living).read_text() == RECORDED
+
+
+def test_a_start_whose_key_fails_its_checks_withdraws_what_a_former_start_left(
+    tools: dict[str, Any], files: dict[str, Path], tmp_path: Path
+) -> None:
+    """No key for this start, whatever the reason: the former start's record and agent go
+    before the session starts, so its prompt (no key) and its record (none) agree."""
+    sup, target, logged = stand_in(configured(files, tmp_path), tools["under"])
+    assert started(sup, target, tools) is True
+    files["key"].chmod(0o640)  # the operator's file no longer passes
+    assert started(sup, target, tools) is False
+    assert "push key: none (push_key" in logged[-1] and "group or others" in logged[-1]
+    assert tools["record"].read_text() == "" and procs(tools) == {}
+    assert not tools["where"].exists() and sup.push_held == {}
+
+
+def test_an_offer_whose_record_cannot_be_written_nor_emptied_ends_its_agent_and_says_so(
+    tools: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    write = AsUser.write
+
+    def fails(self: AsUser, path: Path, text: str) -> Path:
+        if path == tools["record"]:
+            if text:
+                write(self, path, text)  # it landed, and the call failed all the same
+            raise OSError(5, "Input/output error")
+        return write(self, path, text)
+
+    tools["record"].parent.mkdir()
+    monkeypatch.setattr(AsUser, "write", fails)
+    with pytest.raises(pushkey.RecordUnknown, match="could not be emptied"):
+        offered(tools)
+    assert procs(tools) == {} and not tools["where"].exists()  # the agent is ended all the same
+
+
+def test_a_host_written_in_capitals_gives_a_record_maity_reads(
+    files: dict[str, Path], tmp_path: Path
+) -> None:
+    """Case, end to end: the operator's `known_hosts` and the project's repository URL may
+    write the host in any case; the runner's name for it is lower-case on both sides (the key
+    lines it hands on, the repository of the push record), and maity's reader, which wants
+    the first field of a key line to be exactly its own name for the host, takes the record."""
+    placement = {"workspace": {"repository": "https://GitLab.Example.ORG/g/sub/name.git"}}
+    repository = adapters.pushed_repository("claude-code", placement)
+    assert repository == REPOSITORY
+    for port, name in ((22, HOST), (2222, f"[{HOST}]:2222")):
+        shown = "GitLab.Example.ORG" if port == 22 else "[GITLAB.example.org]:2222"
+        files["known"].write_text(f"{shown} ssh-ed25519 {BLOB} as the operator wrote it\n")
+        other = "" if port == 22 else f"port = {port}"
+        cfg = parse(keyed(str(files["key"]), str(files["known"]), other, state=str(tmp_path)))
+        material = pushkey.push_key_for(cfg, repository)
+        assert material is not None and material.host_keys == (f"{name} ssh-ed25519 {BLOB}",)
+        text = pushkey.record("/usr/bin/ssh", tmp_path / "agent.sock", material, repository)
+        assert gitpush.ssh_record_fields(text.encode(), repository) == (
+            "/usr/bin/ssh", str(tmp_path / "agent.sock"), port, material.host_keys,
+        )  # fmt: skip
+
+
+# --- from the disk alone: a runner that was restarted (review round 1 of #2822) ----------------
+
+
+def restarted(living: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
+    """A new run of the runner over the same files, with nothing in memory and a configuration
+    that names no `push_key` any more: no placement is offered one."""
+    said = "the repository's grant names no push_key"
+    monkeypatch.setattr(pushkey, "excluded", lambda ctx: said)
+    monkeypatch.setattr(supervisor.Supervisor, "_has_push_keys", lambda self: False)
+    logs: list[str] = []
+    sup = supervisor.Supervisor(
+        stubbed.load(living["room"].parent), living["backend"], stubbed.Reports(),  # type: ignore[arg-type]
+        logs.append, {"stub": capabilities.Probe(None, None, None)}, now=living["clock"],
+        rand=lambda: 0.5,
+    )  # fmt: skip
+    return {**living, "sup": sup, "logs": logs}
+
+
+def at_the_sessions_start(again: dict[str, Any]) -> list[Any]:
+    """What is on disk at the moment the session is begun, and whether the run had read the
+    target's directories when the start was decided."""
+    seen: list[Any] = []
+    sup, backend = again["sup"], again["backend"]
+    start, claim = backend.start, supervisor.Supervisor._push_claim
+
+    def decided(self: Any, pid: str, target: Any) -> None:
+        seen.append(set(self.push_read))
+        claim(self, pid, target)
+
+    def begins(*args: Any) -> None:
+        seen.append((record_of(again).read_text(), dict(procs(again)), where_of(again).exists()))
+        start(*args)
+
+    sup._push_claim = functools.partial(decided, sup)
+    backend.start = begins
+    return seen
+
+
+@pytest.mark.parametrize("left", ["record and agent", "record alone"])
+def test_a_restarted_runner_without_a_push_key_empties_a_former_runs_record_before_the_session(
+    living: dict[str, Any], monkeypatch: pytest.MonkeyPatch, left: str
+) -> None:
+    """The first tick of a new run decides a start before it has read what the former run
+    left, and the configuration names no key any more. The start reads its placement's record
+    from the disk all the same: emptied, and the agent ended, before the session begins. A
+    record whose agent's directory is gone (a withdrawal that got only that far) as well."""
+    where = begun(living)
+    living["backend"].kill(SESSION)  # the session is gone; nothing of this run remembers it
+    if left == "record alone":
+        assert pushkey.stop(AsUser(), where, where.parent.parent.parent) is True
+    assert record_of(living).read_text() == RECORDED
+    again = restarted(living, monkeypatch)
+    seen = at_the_sessions_start(again)
+    again["sup"].update([stub_placement()])
+    settle(again["sup"])
+    assert seen == [set(), ("", {}, False)]  # decided unread; begun beside nothing
+    assert SESSION in again["backend"].live
+    assert not any("start failed" in line for line in again["logs"])
+    assert not any("push key" in line and "offered" in line for line in again["logs"])
+    assert again["sup"].push_held == {}
+
+
+@pytest.mark.parametrize("ends", ["before the tick reports", "after the tick's look"])
+def test_a_restarted_runner_start_and_the_first_ticks_look_in_either_order(
+    living: dict[str, Any], monkeypatch: pytest.MonkeyPatch, ends: str
+) -> None:
+    """The second review's sequence on #2822, step by step: a former run left agent and
+    record, the configuration names no key any more, and the first tick launches the start
+    before it reports, advertises and only then reads what the former run left. With the whole
+    start run between the launch and the report, and with the start held until the tick's
+    look is over: the session begins beside an empty record and no agent both times."""
+    begun(living)
+    living["backend"].kill(SESSION)
+    again = restarted(living, monkeypatch)
+    sup = again["sup"]
+    seen = at_the_sessions_start(again)
+    order: list[str] = []
+    report, look, key = sup._report, sup._end_push_agents, sup._push_key
+    go = threading.Event()
+
+    def reports(*args: Any) -> None:
+        if ends == "before the tick reports":
+            joined(again)  # the whole start, session and all, before the tick goes on
+        order.append(f"report, read {sorted(sup.push_read)}")
+        report(*args)
+
+    def looks(*args: Any) -> None:
+        look(*args)
+        order.append(f"look, read {sorted(sup.push_read)}")
+        go.set()
+
+    def keyed_start(*args: Any) -> bool:
+        if ends == "after the tick's look":
+            assert go.wait(20), "the tick never got to its look"
+        order.append("start")
+        return bool(key(*args))
+
+    sup._report, sup._end_push_agents, sup._push_key = reports, looks, keyed_start
+    sup.update([stub_placement()])
+    sup.tick()
+    joined(again)
+    (target,) = sup.targets
+    if ends == "before the tick reports":
+        assert order == ["start", "report, read []", f"look, read ['{target}']"]
+    else:
+        assert order == ["report, read []", f"look, read ['{target}']", "start"]
+    assert seen == [set(), ("", {}, False)]  # decided unread; begun beside nothing
+    assert SESSION in again["backend"].live and procs(again) == {}
+    assert record_of(again).read_text() == ""
+    later(again)
+    assert sup.push_held == {} and SESSION in again["backend"].live
+    assert not any("start failed" in line for line in again["logs"])
+
+
+def test_no_end_is_under_way_for_a_placement_whose_start_is_in_flight(
+    living: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Every start on a local target is claimed when it is decided, also on a runner without
+    any push key and on a target not read yet, so the tick's end never takes a placement
+    whose start is under way: it is "starting", which no end claims. (And a start that found
+    an end under way all the same would stop: `test_an_end_under_way_and_a_start...`.)"""
+    begun(living)
+    living["backend"].kill(SESSION)
+    again = restarted(living, monkeypatch)
+    sup = again["sup"]
+    reached, go = held_back(monkeypatch, supervisor.Supervisor, "_start")
+    ended: list[Any] = []
+
+    def withdrawn(*args: Any) -> bool:
+        ended.append(args)
+        return True
+
+    monkeypatch.setattr(pushkey, "withdraw", withdrawn)
+    sup.update([stub_placement()])
+    sup.tick()  # decides the start; its own look for former agents runs in this very tick
+    assert reached.wait(20)
+    (target,) = sup.targets.values()
+    held = ("plc-0003", target.name)
+    assert sup.push_held == {held: None} and target.name in sup.push_read
+    for _ in range(3):
+        again["clock"].now += 1000.0
+        sup.tick()
+        assert sup._stop_push_agent("plc-0003", target) is False
+    assert ended == [] and sup.push_ending == set() and sup.push_held == {held: None}
+    go.set()
+    joined(again)
+
+
+def test_a_restarted_runner_starts_no_session_beside_a_record_it_cannot_read(
+    living: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    begun(living)
+    living["backend"].kill(SESSION)
+    again = restarted(living, monkeypatch)
+    seen = at_the_sessions_start(again)
+    silent = unanswered(monkeypatch, {"record": record_of(living)})
+    again["sup"].update([stub_placement()])
+    settle(again["sup"])
+    assert seen == [set()] and SESSION not in again["backend"].live  # decided, never begun
+    assert any("start failed: RecordUnknown" in line for line in again["logs"])
+    assert procs(again) == {}  # the former agent is ended all the same
+    silent[0] = False
+    later(again)
+    assert SESSION in again["backend"].live and seen[-1] == ("", {}, False)
+    assert record_of(again).read_text() == "" and again["sup"].push_held == {}
+
+
+def test_a_restarted_runner_finds_a_record_without_an_agents_directory(
+    tools: dict[str, Any], files: dict[str, Path], tmp_path: Path
+) -> None:
+    """The one look of a run for what an earlier one left takes a record file as it takes an
+    agent's directory, so a placement that never starts again has its record emptied too."""
+    sup, target, _ = stand_in(configured(files, tmp_path), tools["under"])
+    assert started(sup, target, tools) is True
+    assert pushkey.stop(AsUser(), tools["where"], tools["under"]) is True  # only that far
+    assert tools["record"].read_text() == written(tools)
+    again, _, logged = stand_in(parse(base(str(tmp_path / "st"))), tools["under"])
+    tick_end(again, session())  # a session of it runs: held, and left alone
+    assert again.push_held == {HELD: 0} and tools["record"].read_text() == written(tools)
+    tick_end(again)
+    assert tools["record"].read_text() == "" and again.push_held == {} and logged == []
+
+
+@pytest.mark.parametrize("what", ["a link", "a directory"])
+def test_a_former_runs_record_that_is_no_plain_file_is_found_and_never_taken_for_empty(
+    tools: dict[str, Any], tmp_path: Path, what: str
+) -> None:
+    """What lies at a record's path is taken by its name, whatever it is. A link is replaced
+    by an empty record, not followed; a directory cannot be emptied, so the withdrawal is not
+    done: said, kept, tried again, and no start of the placement goes on past it."""
+    record: Path = tools["record"]
+    record.parent.mkdir()
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.write_text("not the runner's to change\n")
+    if what == "a link":
+        record.symlink_to(elsewhere)
+    else:
+        record.mkdir()
+    sup, target, logged = stand_in(parse(base(str(tmp_path / "st"))), tools["under"])
+    tick_end(sup, session())
+    assert sup.push_held == {HELD: 0}  # found by the one look of the run
+    tick_end(sup)
+    if what == "a link":
+        assert record.is_file() and not record.is_symlink() and record.read_text() == ""
+        assert elsewhere.read_text() == "not the runner's to change\n"
+        assert sup.push_held == {} and logged == []
+        return
+    assert "was not ended: the record" in logged[-1] and "could not be emptied" in logged[-1]
+    assert sup.push_held == {HELD: 0} and HELD in sup.push_retry
+    with pytest.raises(pushkey.RecordUnknown, match="could not be emptied"):
+        started(sup, target, tools)
+
+
+def test_no_bytes_are_no_record_for_the_shared_reader_and_no_key_for_the_cli(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The shared reading rule refuses empty bytes in its own words (it indexed past them
+    before); the cli still reads an empty record file as "no key offered", before the rule."""
+    with pytest.raises(gitpush.Refused, match="is not one it writes$"):
+        gitpush.ssh_record_fields(b"", REPOSITORY)
+    monkeypatch.setattr(clonecheck, "runner_record", lambda *args: b"")
+    assert gitpush.ssh_record(tmp_path, None, REPOSITORY) is None
+
+
+# --- the record's bounds, on both sides --------------------------------------------------------
+
+
+def sized(tools: dict[str, Any], size: int) -> pushkey.KeyMaterial:
+    """Key material whose record for the stand-in placement has exactly `size` bytes: two
+    host key lines, the second as long as it takes."""
+    first = f"{HOST} ssh-rsa {'A' * 8000}"
+    fixed = f"v1\n{tools['ssh']}\n{tools['socket']}\n22\n{first}\n{HOST} ssh-rsa \n"
+    return pushkey.KeyMaterial(KEY, 22, (first, f"{HOST} ssh-rsa {'A' * (size - len(fixed))}"))
+
+
+def test_a_record_of_exactly_the_readers_limit_is_written_and_read(tools: dict[str, Any]) -> None:
+    material = sized(tools, gitpush.SSH_RECORD_MAX)
+    text = pushkey.record(str(tools["ssh"]), tools["socket"], material, REPOSITORY)
+    assert len(text.encode()) == gitpush.SSH_RECORD_MAX
+    assert gitpush.ssh_record_fields(text.encode(), REPOSITORY)[3] == material.host_keys
+    assert pushkey.offer(AsUser(), tools["agent_dir"], tools["under"], material, REPOSITORY)
+    assert tools["record"].read_bytes() == text.encode()
+
+
+def test_a_record_one_byte_over_the_readers_limit_is_refused_before_any_agent(
+    tools: dict[str, Any], files: dict[str, Path], tmp_path: Path
+) -> None:
+    """Review round 1 of #2822: host key lines that are each valid can make a record the cli
+    does not read as a file. The same limit, on the bytes to be written, before any agent."""
+    material = sized(tools, gitpush.SSH_RECORD_MAX + 1)
+    said = f"record of {gitpush.SSH_RECORD_MAX + 1} bytes, over the limit of 16384"
+    with pytest.raises(pushkey.Unavailable, match=said):
+        pushkey.record(str(tools["ssh"]), tools["socket"], material, REPOSITORY)
+    with pytest.raises(gitpush.Refused, match="at most 16384 bytes"):  # the reader's own word
+        text = "".join(f"{line}\n" for line in ("v1", tools["ssh"], tools["socket"], "22",
+                                                *material.host_keys))  # fmt: skip
+        gitpush.ssh_record_fields(text.encode(), REPOSITORY)
+    with pytest.raises(pushkey.Unavailable, match=said):
+        pushkey.offer(AsUser(), tools["agent_dir"], tools["under"], material, REPOSITORY)
+    assert calls(tools) == [] and not tools["where"].exists()  # no agent was asked for
+    # With what an earlier start left: withdrawn, the record first, and the reason logged.
+    assert offered(tools) == FINGERPRINT
+    with pytest.raises(pushkey.Unavailable, match=said):
+        pushkey.offer(AsUser(), tools["agent_dir"], tools["under"], material, REPOSITORY)
+    assert tools["record"].read_text() == "" and procs(tools) == {}
+    assert "ssh-agent" not in [c["name"] for c in calls(tools)[3:]]
+
+
+def test_host_keys_that_make_the_record_too_long_are_an_error_of_check_and_no_key_at_a_start(
+    tools: dict[str, Any], files: dict[str, Path], tmp_path: Path
+) -> None:
+    blob = "A" * 1400
+    files["known"].write_text("".join(f"{HOST} ssh-rsa {blob}{i:02d}\n" for i in range(12)))
+    cfg = configured(files, tmp_path)
+    assert len(pushkey.host_keys(files["known"], HOST, 22)) == 12  # each line is a valid one
+    errors = [line for level, line in checked(cfg) if level == "error"]
+    (error,) = errors
+    assert f"repositories.{REPOSITORY}: push_key: the host keys of {HOST} make a" in error
+    assert "push_ssh record of" in error and "over the limit of 16384" in error
+    sup, target, logged = stand_in(cfg, tools["under"])
+    assert started(sup, target, tools) is False
+    assert "push key: none (the host keys of gitlab.example.org make a push_ssh record" in logged[0]
+    assert calls(tools) == [] and not tools["record"].exists()
+
+
+def test_the_writers_bounds_are_the_readers() -> None:
+    """One rule on each side, kept the same: what the runner takes from the operator's files
+    is what maity's reader takes from the record."""
+    assert pushkey.HOST_KEYS_MAX == gitpush.SSH_HOST_KEYS_MAX
+    assert pushkey.SSH_PORT == gitpush.SSH_PORT_DEFAULT
+    assert pushkey.RECORD_PATH is gitpush.SSH_PATH
+    assert pushkey._KEY_TYPE.pattern == gitpush._KEY_TYPE.pattern
+    assert pushkey._KEY_BLOB.pattern == gitpush._KEY_BLOB.pattern
+
+
+@pytest.mark.parametrize(
+    ("ssh", "port", "lines", "taken"),
+    [
+        ("/usr/bin/ssh", 22, 1, True), ("/usr/bin/ssh", 22, 16, True),
+        ("/usr/bin/ssh", 65535, 1, True), ("/usr/bin/ssh", 1, 1, True),
+        ("/usr/bin/ssh", 22, 17, False), ("/usr/bin/ssh", 22, 0, False),
+        ("/usr/bin/ssh", 65536, 1, False), ("/usr/bin/ssh", 0, 1, False),
+        ("/opt/my tools/ssh", 22, 1, False), ("/opt/tools+/ssh", 22, 1, False),
+        ("/opt/töols/ssh", 22, 1, False), ("ssh", 22, 1, False),
+        ("/usr/bin/../bin/ssh", 22, 1, False), ("/usr/bin/ssh\r", 22, 1, False),
+    ],
+)  # fmt: skip
+def test_what_the_reader_would_refuse_the_writer_does_not_hand_out(
+    tmp_path: Path, ssh: str, port: int, lines: int, taken: bool
+) -> None:
+    """Each bound of the record, tried through the writer: a record comes out only where
+    maity's reader takes it (the read-back in `pushkey.record`), with one line feed after
+    every line and nothing else between them."""
+    name = HOST if port == 22 else f"[{HOST}]:{port}"
+    keys = tuple(f"{name} ssh-ed25519 {BLOB[:-2]}{i:02d}" for i in range(lines))
+    material = pushkey.KeyMaterial(KEY, port, keys)
+    socket_path = Path("/srv/state/agents/plc-0003/push/agent.sock")
+    if not taken:
+        with pytest.raises(pushkey.Unavailable, match="would not be one maity reads"):
+            pushkey.record(ssh, socket_path, material, REPOSITORY)
+        return
+    text = pushkey.record(ssh, socket_path, material, REPOSITORY)
+    assert text.endswith("\n") and "\r" not in text and text.count("\n") == 4 + lines
+    assert gitpush.ssh_record_fields(text.encode(), REPOSITORY) == (
+        ssh, str(socket_path), port, keys,
+    )  # fmt: skip
+
+
 # --- check -------------------------------------------------------------------------------------
 
 
-def test_check_reads_the_key_as_a_start_would_and_says_what_is_not_built(
+def checked(cfg: config.Config) -> list[tuple[str, str]]:
+    report = commands.Report()
+    commands._check_push_keys(report, cfg)
+    return report.lines
+
+
+def test_check_reads_the_key_as_a_start_would_and_says_who_gets_it(
+    tools: dict[str, Any], files: dict[str, Path], tmp_path: Path
+) -> None:
+    cfg = configured(files, tmp_path)
+    lines = checked(cfg)
+    passes = f"push_key {files['key']} and 1 host key(s) pass the checks"
+    assert lines[0] == ("ok", f"repositories.{REPOSITORY}: {passes}")
+    (level, who), (_, where) = lines[1:]
+    assert level == "ok"
+    assert "offered to Claude Code placements that start with their sandbox" in who
+    assert "only `maity git push` reaches the key's agent" in who
+    assert "a Claude Code placement that starts without its sandbox gets none" in who
+    sample = cfg.state_dir / "agents" / "plc-000000000000" / "push" / "agent.sock"
+    assert where == f"push_key: the agent's socket gets a path like {sample}"
+    files["known"].write_text(f"other.example ssh-ed25519 {BLOB}\n")
+    level, text = checked(cfg)[0]
+    assert level == "error" and f"holds no key for {HOST}" in text
+    assert checked(parse(base())) == []
+
+
+def test_check_says_in_plain_words_who_gets_no_push_key_yet(
+    tools: dict[str, Any], files: dict[str, Path], tmp_path: Path
+) -> None:
+    text = keyed(str(files["key"]), str(files["known"]), state=str(tmp_path / "st"))
+    cfg = parse(text + "[harness.codex]\n[harness.opencode]\n[harness.antigravity]\n")
+    warned = [line for level, line in checked(cfg) if level == "warn"]
+    assert warned == [
+        "push_key: no push key for antigravity: a push key is offered to sandboxed Claude Code "
+        "placements only so far; other harnesses follow in a later step",
+        "push_key: no push key for Codex: its maity runs inside its sandbox and its records "
+        "lie in the clone; how a Codex placement pushes is not decided",
+        "push_key: no push key for opencode: a push key is offered to sandboxed Claude Code "
+        "placements only so far; other harnesses follow in a later step",
+    ]
+    assert not any("can ask the agent to sign" in line for _, line in checked(cfg))
+    offered_line = "push_key: offered to Claude Code placements that start with their sandbox"
+    assert any(line.startswith(offered_line) for _, line in checked(cfg))
+    # Without a local backend there is no machine to keep that promise on: it is not made.
+    remote_only = dataclasses.replace(cfg, local=None)
+    assert not any(line.startswith(offered_line) for _, line in checked(remote_only))
+
+
+def test_checks_remedy_for_a_glab_rule_follows_the_push_key(
     files: dict[str, Path], tmp_path: Path
 ) -> None:
     cfg = configured(files, tmp_path)
-    report = commands.Report()
-    commands._check_push_keys(report, cfg)
-    passes = f"push_key {files['key']} and 1 host key(s) pass the checks"
-    assert report.lines == [
-        ("ok", f"repositories.{REPOSITORY}: {passes}"),
-        ("warn", f"repositories.{REPOSITORY}: push_key: {pushkey.NOT_BUILT}"),
+    for push_key, said in ((files["key"], "pushes with `maity git push`"),
+                           (None, "pushes with its own `git push`")):  # fmt: skip
+        grant = config.RepositoryGrant(refused=("glab mr list",), push_key=push_key)
+        report = commands.Report()
+        commands._check_repositories(
+            report, dataclasses.replace(cfg, repositories={REPOSITORY: grant})
+        )
+        ((level, text),) = report.lines
+        assert level == "warn" and said in text and "go through the lead" in text
+
+
+def test_check_names_a_missing_tool_and_a_path_the_record_does_not_take(
+    tools: dict[str, Any], files: dict[str, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    spaced = tmp_path / "my state"
+    cfg = parse(keyed(str(files["key"]), str(files["known"]), state=str(spaced)))
+    errors = [line for level, line in checked(cfg) if level == "error"]
+    assert len(errors) == 1 and "push_key: no push key is offered:" in errors[0]
+    assert "a character maity does not hand to ssh" in errors[0]
+    monkeypatch.setenv("PATH", str(tools["room"]))  # none of the tools there
+    errors = [line for level, line in checked(configured(files, tmp_path)) if level == "error"]
+    assert [line.split(";")[0] for line in errors] == [
+        "push_key: ssh is not on the runner's PATH",
+        f"push_key: `ssh-agent` is not on agent_path ({tools['room']})",
+        f"push_key: `ssh-add` is not on agent_path ({tools['room']})",
     ]
-    files["known"].write_text(f"other.example ssh-ed25519 {BLOB}\n")
-    report = commands.Report()
-    commands._check_push_keys(report, cfg)
-    ((level, text),) = report.lines
-    assert level == "error" and f"holds no key for {HOST}" in text
-    report = commands.Report()
-    commands._check_push_keys(report, parse(base()))
-    assert report.lines == []
 
 
 # --- the real tools ----------------------------------------------------------------------------

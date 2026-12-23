@@ -218,8 +218,8 @@ Which forge a repository is on is this file's to say, never the hub's:
 Every host not listed is GitHub's. `github.com` cannot be listed and
 `gitlab.com` cannot be given another kind. A GitLab repository's
 `pull_requests` and `push` records get a first line `gitlab` (GitHub's
-records stay as they were); `maity gh` and `maity git push` refuse a
-GitLab repository, and `check` warns about a host that is GitLab by its
+records stay as they were); `maity gh` refuses a GitLab repository, and
+`maity git push` refuses one that has no push key (below), and `check` warns about a host that is GitLab by its
 name but not listed, and about a glab login in the agents' home. Update
 `maity` on every target first or together with the runner, then list a
 GitLab host: an older `maity` refuses the GitLab records
@@ -234,18 +234,24 @@ runner's user, and the host's ssh keys in a `known_hosts` file:
 
 ```toml
 [repositories."gitlab.example.org/group/sub/name"]
-push_key = "/etc/maity-runner/keys/group-sub-name"
+push_key = "/var/lib/maity-runner/push-keys/group-sub-name"
 
 [forge_ssh."gitlab.example.org"]
 known_hosts = "/etc/maity-runner/gitlab.known_hosts"   # required
 port = 22                                              # the default
 ```
 
-**Built so far: the keys are read and checked; no agent is started and
-no session pushes with the key yet.** `maity-runner check` reads both
-files as a start would and says so in a warning for each repository with
-a `push_key`, and `serve` logs `push key: none (…)` with the same reason
-at each start of such a placement. What the checks ask:
+A Claude Code placement of that repository that starts with its sandbox
+on, on the local backend, then pushes with `maity git push`: the runner
+starts one `ssh-agent` per placement as the agents' user, hands it the
+key on standard input, and writes the `push_ssh` record that names the
+agent's socket; `git push` itself is denied in that session.
+[`docs/runners.md`](https://github.com/oliver-zehentleitner/maity/blob/main/docs/runners.md#as-a-service-on-linux)
+(step 7) has how to make the key and the `known_hosts` file. `maity-runner
+check` reads both files as a start would, a failure an error, and says
+who gets a push key; `serve` logs `push key: offered (SHA256:…)` or
+`push key: none (…)` with the reason at each start of such a placement.
+What the checks ask:
 
 - `push_key`: an absolute path; a regular file, the path itself no link,
   the runner user's own, mode 0600 (nothing for group or others), at most
@@ -271,30 +277,49 @@ at each start of such a placement. What the checks ask:
   hold only letters, digits, `.`, `_`, `-` and `/`. A state directory
   with a space in its path, or one too deep, gets no push key; the socket
   is not moved elsewhere.
+- The tools: `ssh` on the runner's `PATH` (the record names the one the
+  runner found), `ssh-agent` and `ssh-add` on the agents' `PATH`.
 
-What is in the code and not switched on: for a sandboxed Claude Code
-placement on the local backend, the runner would start one `ssh-agent`
-per placement as the agents' user, as the last step before the session's
-own start, and hand it the key on standard input, with the key's text in
-no file on the agents' side, no record, no log line and no argument, and
-the key named in the log by its public fingerprint. The loading program
+The key's text is in no file on the agents' side, no record, no log line
+and no argument; the log names the key by its public fingerprint, and
+the key file is among the paths the sandbox denies. The loading program
 gets no terminal and no asking program, so a key with a passphrase fails
-to load and nothing waits for one. Each tick, a placement without a live
-session has no agent: whatever ended the session, and also after a
-runner restart or with the `push_key` taken out of the configuration,
-the agent is ended in the tick that sees the session gone. A tick judges
-an agent only by a reading of the sessions it took after that agent's
-start had finished, so a start that is done while a tick runs keeps its
-agent. Agents exist on the local backend only: on an ssh host the runner
-starts none and asks for none. An end is a
-SIGTERM, up to 2 s of looking, then a SIGKILL and 2 s more; the agent's
-directory goes only once the agent is seen gone. One that cannot be seen
-to end keeps its directory, gets no second agent beside it, is named in
-the log and is tried again a minute later. All of this stays off until
-the runner also writes
-the record through which `maity git push` uses that agent. Other
-harnesses, Claude Code without its sandbox, and ssh hosts are kept out
-by their own conditions, each with its reason in the log.
+to load and nothing waits for one. The record is written last, after the
+agent holds the key, and emptied first, before the agent is ended.
+
+Each tick, a placement without a live session has neither record nor
+agent: whatever ended the session, and also after a runner restart or
+with the `push_key` taken out of the configuration, the record is
+emptied and the agent ended in the tick that sees the session gone. A
+tick judges a record and its agent only by a reading of the sessions it
+took after their start had finished, so a start that is done while a
+tick runs keeps both. Records and agents exist on the local backend
+only: on an ssh host the runner starts none and asks for none. An
+end is a SIGTERM, up to 2 s of looking, then a SIGKILL and 2 s more; the
+agent's directory goes only once the agent is seen gone. One that cannot
+be seen to end keeps its directory (its record is empty by then), gets
+no second agent beside it, is named in the log and is tried again a
+minute later.
+
+No session starts beside a record that is not known to be empty. Every
+start on the local backend looks at its placement's record path first,
+also on a runner whose configuration names no `push_key` (it may have
+named one before a restart): one look per start, an `lstat` where the
+agents run as the runner's user, one call through sudo where they have a
+user of their own. A start that gets no key empties what an earlier
+start left; if the look gets no answer or the record cannot be emptied,
+the start fails, with the reason in the log, and is tried again as any
+start that fails. Host key lines that are each valid can still make the
+record longer than the 16384 bytes maity reads; `check` reports that as
+an error for the repository. `ssh-agent` and `ssh-add` are looked up on
+`agent_path` at each start, as `check` looks them up, and run by the
+paths found.
+
+A repository whose URL carries a port gets no push key: write the entry,
+and the project's repository URL on the hub, without one, and give the
+ssh port in `[forge_ssh]`. Other harnesses (Codex, opencode, agy), Claude
+Code without its sandbox, and ssh hosts get no push key yet; `check` and
+the log say so for each.
 
 For agents that open their pull requests themselves, set `pull_requests`:
 
@@ -787,7 +812,8 @@ own `.claude/worktrees/`. What you configure for git in a placement:
 - **`[forges]`**: which hosts are GitLab (above); `gh` and `glab` are
   denied in Claude Code's, opencode's and agy's rules whatever the forge.
 - **`push_key`** and **`[forge_ssh]`**: a GitLab repository's push key
-  and its host's ssh keys (above). Checked; no session uses the key yet.
+  and its host's ssh keys (above): a sandboxed Claude Code placement on
+  the local backend pushes with it through `maity git push`.
 
 Claude Code's sandbox leaves empty placeholders in a clone it ran in, to
 guard the paths it protects. In `.git` these are the files
@@ -827,8 +853,10 @@ A sandboxed Claude Code placement of a GitLab repository starts with
 gh's login directory hidden as well, public or not and without being
 asked (`forge login: gitlab, login directory hidden`): gh's login is
 GitHub's and serves no push or fetch of that placement. Other
-placements: unchanged. On a GitLab repository `git push` stays allowed
-in the session. `maity` sets up no GitLab login: that push works only
+placements: unchanged. On a GitLab repository with a push key (above),
+that placement pushes with `maity git push` and `git push` is denied.
+Without one, `git push` stays allowed in the session, and `maity` sets
+up no GitLab login: that push works only
 where you gave the agents' user a git login for that host that the
 session can use, and none in the hidden paths above (`~/.ssh`,
 `~/.git-credentials`, `~/.netrc`, glab's login) serves a sandboxed
