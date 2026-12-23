@@ -457,11 +457,14 @@ window.Maity = window.Maity || {};
         input.addEventListener("change", () => { if (input.checked) M.theme.set(t); });
         return h("label", { class: "check", for: "theme-" + t }, input, " " + ((M.THEME_WORDS || {})[t] || t));
       })) : null;
+    // "Show first steps again" (js/first-steps.js, docs/api.md §5.1).
+    const firstSteps = M.firstSteps ? M.firstSteps.section(ctx) : null;
     append(root,
       preferences ? preferences.el : null,
       language ? language.el : null,
-      themeBox ? [themeHeading, h("p", { class: "muted" }, M.t("account.theme_hint")), themeBox] : null);
-    return { preferences: preferences && preferences.heading, theme: themeBox && themeHeading };
+      themeBox ? [themeHeading, h("p", { class: "muted" }, M.t("account.theme_hint")), themeBox] : null,
+      firstSteps ? firstSteps.el : null);
+    return { preferences: preferences && preferences.heading, theme: themeBox && themeHeading, firstSteps: firstSteps && firstSteps.heading };
   }
 
   // Notifications: mail, when it goes out, agents that stop listening, the browser's.

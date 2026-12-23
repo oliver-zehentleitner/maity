@@ -25722,6 +25722,140 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     win.Maity.api.get = fbGet;
   }
 
+  // The first steps (tsk-cj3v4hfens94, docs/api.md §5.1 "First steps"): the welcome box with
+  // Start, the step bar over the existing views, done-ness read here, the state on the hub.
+  {
+    const fsGet = win.Maity.api.get, fsAll = win.Maity.api.getAll, fsPatch = win.Maity.api.patch, fsLs = win.localStorage, fsConfirm = win.confirm;
+    const fsStore = {};
+    win.localStorage = { getItem: (k) => (k in fsStore ? fsStore[k] : null), setItem: (k, v) => { fsStore[k] = String(v); }, removeItem: (k) => { delete fsStore[k]; } };
+    const fsSent = [];
+    win.Maity.api.patch = (p, b) => { if (p === "/me" && b && "first_steps" in b) fsSent.push(JSON.stringify(b.first_steps)); return fsPatch(p, b); };
+    // The project's overview as the steps read it: no card, no report, until a case says otherwise.
+    let fsCounts = { proposed: 0, open: 0, in_progress: 0, blocked: 0, review: 0, done: 0, cancelled: 0 }, fsReports = [], fsNone = false;
+    win.Maity.api.get = (p, o) => {
+      if (/^\/projects\/[^?]+\/overview$/.test(p)) return Promise.resolve({ server_time: "2026-10-21T13:42:00Z", board: { counts: fsCounts, closed_after: null }, requests: { open: 0, to_me: 0, by_priority: {}, oldest_open_at: null }, reports: fsReports, merges: [] });
+      if (p === "/me" && fsNone) return fsGet(p, o).then((m) => Object.assign({}, m, { projects: [] }));
+      return fsGet(p, o);
+    };
+    win.Maity.api.getAll = (p) => (p === "/requests" && fsNone ? Promise.resolve({ items: [], next_cursor: null }) : fsAll(p));
+    const fsGo = async (route) => { await go(route); for (let k = 0; k < 10; k++) await tick(); };
+    const fsBar = () => main.querySelector(".first-steps");
+    const fsWelcome = () => main.querySelector(".first-steps-welcome");
+    const fsState = (s) => fsPatch("/me", { first_steps: null }).then(() => (s ? fsPatch("/me", { first_steps: s }) : null));
+    await fsState(null);
+    // The fixture hub checks the values as the hub does, and changes nothing on a refusal.
+    const fsBad = await fsPatch("/me", { first_steps: { step: "nope", skipped: ["card", "card"], dismissed: "yes", project: "prj-nowhere" } }).catch((err) => err);
+    expect(fsBad.code === "invalid" && JSON.stringify(fsBad.details.fields) === JSON.stringify({ "first_steps.step": "unknown", "first_steps.skipped": "duplicate",
+      "first_steps.project": "not_a_member", "first_steps.dismissed": "bool_type" }) && (await fsGet("/me")).member.first_steps === null,
+    "first steps: the fixture hub refuses values outside the contract, naming each, and keeps nothing " + JSON.stringify(fsBad.details));
+    const fsFresh = (await fsPatch("/me", { first_steps: {} })).member.first_steps;
+    expect(fsFresh.project === null && fsFresh.step === "project" && JSON.stringify(fsFresh.skipped) === "[]" && fsFresh.dismissed_at === null && fsFresh.completed_at === null && !!fsFresh.updated_at,
+      "first steps: {} starts them fresh " + JSON.stringify(fsFresh));
+    await fsState(null);
+    // An owner of projects who never started them sees neither box nor bar.
+    await fsGo("#/all");
+    const fsOwnerAll = !fsWelcome() && !fsBar();
+    await fsGo("#/maintainer/maity/inbox");
+    expect(fsOwnerAll && !fsWelcome() && !fsBar(), "first steps: nothing for an owner of projects who never started them");
+    // A new account: the welcome box above the empty state, the cover and the five pictures in both themes.
+    fsNone = true;
+    await fsGo("#/all");
+    const fsW = fsWelcome();
+    expect(fsW && btn(fsW, "Start") && btn(fsW, "Later") && btn(fsW, "Don't show again") && text(fsW).includes("Welcome to Maity")
+      && fsW.querySelectorAll("img").length === 12 && fsW.querySelectorAll("img").every((i) => i.getAttribute("alt") === "")
+      && fsW.querySelectorAll("img.brand-dark").length === 6 && text(main).includes("No projects yet"),
+    "first steps: a new account gets the welcome box with Start over the empty state, its pictures light and dark, decorative");
+    // Later: gone until the next sign-in.
+    btn(fsW, "Later").click(); await tick();
+    const fsLaterGone = !fsWelcome();
+    await fsGo("#/all");
+    const fsLaterHeld = !fsWelcome();
+    Object.keys(fsStore).forEach((k) => { delete fsStore[k]; });
+    await fsGo("#/all");
+    expect(fsLaterGone && fsLaterHeld && fsWelcome(), "first steps: Later hides the welcome for this session, back with another");
+    // Start: the state begins on the hub, and the create form is the first step's page.
+    fsSent.length = 0;
+    btn(fsWelcome(), "Start").click(); for (let k = 0; k < 10; k++) await tick();
+    expect(JSON.stringify(fsSent) === JSON.stringify(["{}"]) && win.location.hash === "#/new" && fsBar()
+      && text(fsBar()).includes("Step 1 of 5: Create your project") && !fsBar().querySelectorAll("a").some((a) => text(a) === "Go to this step") && byId("project-name"),
+    "first steps: Start writes {} and opens New project under the bar at step 1, no link to the page one is on " + JSON.stringify(fsSent));
+    // What happens: the step's page of the picture book, folded until asked.
+    const fsWhat = btn(fsBar(), "What happens");
+    const fsPage = fsBar().querySelector(".first-steps-page");
+    const fsFolded = fsPage.hidden && fsWhat.getAttribute("aria-expanded") === "false";
+    fsWhat.click(); await tick();
+    expect(fsFolded && !fsPage.hidden && fsWhat.getAttribute("aria-expanded") === "true" && fsPage.querySelectorAll("img").length === 2
+      && fsPage.querySelectorAll("a").some((a) => text(a) === "Read more"), "first steps: What happens unfolds the step's picture and words");
+    fsNone = false;
+    // The steps' project: the bar over its views, the step read from what the page reads. No
+    // card yet: the card step, its link the board with New card open.
+    await fsState({ project: "prj-maity0000001", step: "card" });
+    fsSent.length = 0;
+    await fsGo("#/maintainer/maity/inbox");
+    const fsCardGo = fsBar() && fsBar().querySelectorAll("a").find((a) => text(a) === "Go to this step");
+    expect(fsBar() && text(fsBar()).includes("Step 4 of 5: Give it a first card") && fsCardGo && fsCardGo.getAttribute("href") === "#/maintainer/maity/board?new"
+      && fsBar().querySelectorAll("li.first-steps-dot").length === 5 && fsBar().querySelector("li.current").getAttribute("aria-current") === "step" && !fsSent.length,
+    "first steps: in the steps' project the bar stands over the view at the card, leading to the board's New card " + JSON.stringify(fsSent));
+    expect(!fsBar().querySelectorAll("button").some((b) => text(b) === "Skip") && btn(fsBar(), "Back"), "first steps: the card is not skipped by one who may write cards; Back is offered");
+    // The board takes ?new once: New card open, the address the board's own again.
+    await fsGo("#/maintainer/maity/board?new");
+    const fsNew = main.querySelectorAll("button").find((b) => b.getAttribute("aria-controls") === "new-card-box");
+    expect(fsNew && fsNew.getAttribute("aria-expanded") === "true" && win.location.hash === "#/maintainer/maity/board",
+      "first steps: the board opens New card for ?new and drops it from the address " + win.location.hash);
+    // A card made: the bar moves on by itself to the review, and writes where it stands.
+    fsCounts = Object.assign({}, fsCounts, { open: 1 });
+    fsSent.length = 0;
+    await fsGo("#/maintainer/maity/inbox");
+    expect(fsBar() && text(fsBar()).includes("Step 5 of 5: Read its first report") && JSON.stringify(fsSent) === JSON.stringify([JSON.stringify({ step: "review" })]),
+      "first steps: a card counted moves the bar on to the review " + JSON.stringify(fsSent));
+    // Another project of one's own shows no bar meanwhile.
+    await fsGo("#/maintainer/sample/inbox");
+    expect(!fsBar() && !fsWelcome(), "first steps: no bar in another project than the steps'");
+    // The first report ends the steps: completed on the hub, one closing box with where to go next.
+    fsReports = [{ task: { id: "tsk-1", title: "x", status: "review", kind: "task", label: null } }];
+    fsSent.length = 0;
+    await fsGo("#/maintainer/maity/inbox");
+    const fsClosing = main.querySelector(".first-steps-closing");
+    expect(fsClosing && text(fsClosing).includes("First steps done") && fsClosing.querySelectorAll("a").length === 4
+      && JSON.stringify(fsSent) === JSON.stringify([JSON.stringify({ completed: true })]) && !!(await fsGet("/me")).member.first_steps.completed_at,
+    "first steps: the first report completes them, with a closing box " + JSON.stringify(fsSent));
+    await fsGo("#/maintainer/maity/board");
+    expect(!fsBar(), "first steps: once completed, the bar is gone");
+    // Back from the card step: the step before, kept on the hub.
+    fsReports = []; fsCounts = Object.assign({}, fsCounts, { open: 0 });
+    await fsState({ project: "prj-maity0000001", step: "card" });
+    await fsGo("#/maintainer/maity/inbox");
+    fsSent.length = 0;
+    btn(fsBar(), "Back").click(); for (let k = 0; k < 10; k++) await tick();
+    expect(fsSent[0] === JSON.stringify({ step: "agent", skipped: [] }) && win.location.hash === "#/maintainer/maity/agents/join",
+      "first steps: Back writes the step before and opens its page, Join an agent " + JSON.stringify(fsSent) + " " + win.location.hash);
+    // Don't show again: asked once, kept on the hub, the bar gone.
+    await fsState({ project: "prj-maity0000001", step: "card" });
+    await fsGo("#/maintainer/maity/inbox");
+    let fsAsked = 0;
+    win.confirm = () => { fsAsked += 1; return false; };
+    fsSent.length = 0;
+    btn(fsBar(), "Don't show again").click(); for (let k = 0; k < 4; k++) await tick();
+    const fsKept = fsBar() && !fsSent.length;
+    win.confirm = () => { fsAsked += 1; return true; };
+    btn(fsBar(), "Don't show again").click(); for (let k = 0; k < 4; k++) await tick();
+    expect(fsKept && fsAsked === 2 && !fsBar() && JSON.stringify(fsSent) === JSON.stringify([JSON.stringify({ dismissed: true })]) && !!(await fsGet("/me")).member.first_steps.dismissed_at,
+      "first steps: Don't show again asks first, then writes dismissed and takes the bar away " + JSON.stringify(fsSent));
+    await fsGo("#/maintainer/maity/inbox");
+    expect(!fsBar(), "first steps: dismissed, no bar on the next page");
+    // Show first steps again (Your account, Settings): null on the hub, the welcome on All projects.
+    await fsGo("#/account/settings");
+    fsSent.length = 0;
+    btn(main, "Show first steps again").click(); for (let k = 0; k < 10; k++) await tick();
+    expect(JSON.stringify(fsSent) === JSON.stringify(["null"]) && win.location.hash === "#/all" && fsWelcome() && (await fsGet("/me")).member.first_steps === null,
+      "first steps: Show first steps again resets them and shows the welcome on All projects " + JSON.stringify(fsSent));
+    await fsGo("#/maintainer/maity/inbox");
+    await fsGo("#/all");
+    expect(!fsWelcome(), "first steps: the welcome after Show first steps again stands until another page, then an owner of projects has none again");
+    await fsState(null);
+    win.Maity.api.get = fsGet; win.Maity.api.getAll = fsAll; win.Maity.api.patch = fsPatch; win.localStorage = fsLs; win.confirm = fsConfirm;
+  }
+
   // Ctrl+Enter (Cmd+Enter on a Mac) sends every multi-line form; plain Enter never does, nor a disabled submit button.
   const ceCalls = [];
   const cePost = win.Maity.api.post, cePatch = win.Maity.api.patch;

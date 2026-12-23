@@ -1764,6 +1764,14 @@ window.Maity = window.Maity || {};
       searchStatus, formBox, status.el, intro, wantedNote, closedStatus, openStatus, boardBody);
     sayClosed();
     sayOpen();
+    // `?new` opens New card (the first steps' card step, js/first-steps.js), taken once: the
+    // address is the board's own again, so a redraw opens nothing.
+    const newAsked = M.route.current();
+    if (newAsked.query.has("new")) {
+      newAsked.query.delete("new");
+      M.route.go(newAsked.path + (newAsked.query.toString() ? "?" + newAsked.query.toString() : ""), { quiet: true });
+      if (newButton) newButton.click();
+    }
     let markedCard = draw();
     // The closed group in, while the rest of the view goes on: the board drawn again with it (a local
     // search filters it too; a hub search keeps its own results), and the focus put back on the

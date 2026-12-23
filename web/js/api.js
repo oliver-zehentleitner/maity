@@ -3877,7 +3877,40 @@ window.Maity = window.Maity || {};
         if (body.experiment_notice_understood !== true) fail(400, "invalid", "the request does not validate", path, { fields: { experiment_notice_understood: "must_be_true" } });
         if (!mm.experiment_notice_understood_at) mm.experiment_notice_understood_at = nowIso();
       }
-      const profileFields = ["public_profile", "public_presence", "public_stats", "public_agents", "public_bio", "website", "social", "links_visible", "handle", "interface_language", "start_tabs", "starred", "experiment_notice_understood"];
+      // §5.1 "First steps": merged key by key into the state (a fresh one when it is null), `null`
+      // resets it; the hub judges nothing, it checks only the values. A refusal changes nothing.
+      if ("first_steps" in body) {
+        const given = body.first_steps;
+        const STEPS = ["project", "repository", "agent", "card", "review"];
+        const invalid = (fields) => fail(400, "invalid", "the request does not validate", path, { fields });
+        if (given !== null && (typeof given !== "object" || Array.isArray(given))) invalid({ first_steps: "dict_type" });
+        const fields = {};
+        Object.keys(given || {}).forEach((k) => { if (!["project", "step", "skipped", "dismissed", "completed"].includes(k)) fields["first_steps." + k] = "extra_forbidden"; });
+        if (given && "step" in given && !STEPS.includes(given.step)) fields["first_steps.step"] = "unknown";
+        if (given && "skipped" in given) {
+          if (!Array.isArray(given.skipped)) fields["first_steps.skipped"] = "list_type";
+          else if (given.skipped.some((s) => !STEPS.includes(s))) fields["first_steps.skipped"] = "unknown";
+          else if (new Set(given.skipped).size !== given.skipped.length) fields["first_steps.skipped"] = "duplicate";
+        }
+        if (given && "project" in given && given.project !== null) {
+          if (typeof given.project !== "string") fields["first_steps.project"] = "string_type";
+          else if (!me().projects.some((p) => p.id === given.project)) fields["first_steps.project"] = "not_a_member";
+        }
+        ["dismissed", "completed"].forEach((k) => { if (given && k in given && typeof given[k] !== "boolean") fields["first_steps." + k] = "bool_type"; });
+        if (Object.keys(fields).length) invalid(fields);
+        if (given === null) mm.first_steps = null;
+        else {
+          const now = nowIso();
+          const state = Object.assign({ project: null, step: "project", skipped: [], dismissed_at: null, completed_at: null }, mm.first_steps || {});
+          if ("project" in given) state.project = given.project;
+          if ("step" in given) state.step = given.step;
+          if ("skipped" in given) state.skipped = given.skipped.slice();
+          if ("dismissed" in given) state.dismissed_at = given.dismissed ? state.dismissed_at || now : null;
+          if ("completed" in given) state.completed_at = given.completed ? state.completed_at || now : null;
+          mm.first_steps = { project: state.project, step: state.step, skipped: state.skipped, dismissed_at: state.dismissed_at, completed_at: state.completed_at, updated_at: now };
+        }
+      }
+      const profileFields = ["public_profile", "public_presence", "public_stats", "public_agents", "public_bio", "website", "social", "links_visible", "handle", "interface_language", "start_tabs", "starred", "experiment_notice_understood", "first_steps"];
       if (Object.keys(body).length && Object.keys(body).every((k) => profileFields.includes(k))) return meView();
       const fields = {};
       const MEAT = ["meat_proxy", "meat_proxy_lead", "meat_proxy_hands"];
