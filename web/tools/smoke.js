@@ -25795,6 +25795,19 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     const fsFresh = (await fsPatch("/me", { first_steps: {} })).member.first_steps;
     expect(fsFresh.project === null && fsFresh.step === "project" && JSON.stringify(fsFresh.skipped) === "[]" && fsFresh.dismissed_at === null && fsFresh.completed_at === null && !!fsFresh.updated_at,
       "first steps: {} starts them fresh " + JSON.stringify(fsFresh));
+    // §5.1 "Seen release" in the fixture hub (review of #2825): the length in code points, as the
+    // hub's len, and a refusal of PATCH /me changes nothing, whichever field of it fails.
+    const srWhy = (b) => fsPatch("/me", b).then(() => null, (err) => err.details && err.details.fields);
+    const srAstral = await srWhy({ seen_release: "\u{1F600}".repeat(33) });
+    expect(JSON.stringify(srAstral) === JSON.stringify({ seen_release: "format" }),
+      "seen release: 33 astral characters are 33 code points, format and not too_long " + JSON.stringify(srAstral));
+    const srLang0 = (await fsGet("/me")).member.interface_language, srSeen0 = (await fsGet("/me")).member.seen_release;
+    const srLang = await srWhy({ interface_language: srLang0 === "fr" ? "de" : "fr", seen_release: "nope" });
+    expect(JSON.stringify(srLang) === JSON.stringify({ seen_release: "format" }) && (await fsGet("/me")).member.interface_language === srLang0
+      && (await fsGet("/me")).member.seen_release === srSeen0, "seen release: refused, the language given beside it is not saved " + JSON.stringify(srLang));
+    const srMeat = await srWhy({ seen_release: "9.9.9", meat_proxy: "yes" });
+    expect(JSON.stringify(srMeat) === JSON.stringify({ meat_proxy: "bool_type" }) && (await fsGet("/me")).member.seen_release === srSeen0,
+      "seen release: a valid one is not saved when a later field is refused " + JSON.stringify(srMeat));
     await fsState(null);
     // An owner of projects who never started them sees neither box nor bar.
     await fsGo("#/all");
