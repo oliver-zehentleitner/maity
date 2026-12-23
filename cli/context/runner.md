@@ -11033,7 +11033,7 @@ where the grant's `network` lets it reach GitHub, no longer gets it.
 **Type:** decision
 **Status:** active
 **Evidence:** inferred
-**Source:** the owner's decision of 2026-12-22 on card tsk-qdcg3ecg11kw (an SSH key or deploy key per repository grant, held by the runner's stock ssh-agent, the key fed on standard input; every runner and harness in the end; the key's source later the hub) and the lead's answers of 2026-12-22 on the part-2 plan (one agent per placement; a path the record does not take is refused and said, not moved; 2a in two pull requests, sandboxed Claude Code on a local target first; Codex and ssh hosts with the owner) (confirmed); the module's shape, the file checks, the host key selection, the order of record and agent, the configurations that get a key and the cleanup are the two pull requests' own (inferred; cards tsk-4vsyqe7r28bq and tsk-8y6f60znbr6c, the second on the lead's go of 2026-12-22 for slice 2a-B), read against ssh-agent(1), ssh-add(1), sshd(8), ssh_config(5) and sudoers(5) on the build machine; the review round 1 of the first pull request, #2819 (the host key rule, the tick's end of agents, the end's waits, the loader's own session; the review ran the start and the stop against OpenSSH 10.0p2, where `ssh-add -` took the key on standard input: reported by the review, not run here) and its round 2 (which reading of the sessions judges an agent; local targets only); `cli/runner/src/maity_runner/pushkey.py`, `config.py` (`push_key`, `[forge_ssh]`), `supervisor.py` (`_push_key`, `_end_push_agents`, `_read_push_agents`, `_stop_push_agent`, `_private`), `adapters.py` (`Context.push_key`, `pushes_through_maity`), `commands.py` (`_check_push_keys`); tests in `cli/tests/test_pushkey.py` and `cli/tests/test_pushkey_push.py`
+**Source:** the owner's decision of 2026-12-22 on card tsk-qdcg3ecg11kw (an SSH key or deploy key per repository grant, held by the runner's stock ssh-agent, the key fed on standard input; every runner and harness in the end; the key's source later the hub) and the lead's answers of 2026-12-22 on the part-2 plan (one agent per placement; a path the record does not take is refused and said, not moved; 2a in two pull requests, sandboxed Claude Code on a local target first; Codex and ssh hosts with the owner) (confirmed); the module's shape, the file checks, the host key selection, the order of record and agent, the configurations that get a key and the cleanup are the two pull requests' own (inferred; cards tsk-4vsyqe7r28bq and tsk-8y6f60znbr6c, the second on the lead's go of 2026-12-22 for slice 2a-B), read against ssh-agent(1), ssh-add(1), sshd(8), ssh_config(5) and sudoers(5) on the build machine; the review round 1 of the first pull request, #2819 (the host key rule, the tick's end of agents, the end's waits, the loader's own session; the review ran the start and the stop against OpenSSH 10.0p2, where `ssh-add -` took the key on standard input: reported by the review, not run here) and its round 2 (which reading of the sessions judges an agent; local targets only) and round 3 (one state per placement under one lock; the probe that answers yes, no or nothing); `cli/runner/src/maity_runner/pushkey.py`, `config.py` (`push_key`, `[forge_ssh]`), `supervisor.py` (`_push_key`, `_end_push_agents`, `_read_push_agents`, `_stop_push_agent`, `_private`), `adapters.py` (`Context.push_key`, `pushes_through_maity`), `commands.py` (`_check_push_keys`); tests in `cli/tests/test_pushkey.py` and `cli/tests/test_pushkey_push.py`
 **See:** runner.md#maity-git-push-pushes-to-a-gitlab-repository-over-ssh-with-what-the-runners-push_ssh-record-names-the-key-stays-behind-an-ssh-agent — 5ce144b1-b282-471c-8bda-8e7d492d3ce4 — as of 2026-12-22
 **Revisit when:** the hub hands out the keys (`push_key_for` gets a second source); the owner decides Codex or ssh hosts (their lines in `pushkey.excluded`); other harnesses get a key; an `ssh-add` older than the one the review ran turns out not to take a private key on standard input (`load_key` is the one function to replace, and how is the owner's to say); agents are to be shared by a repository's placements; ssh turns out to match a host name otherwise than `pushkey._matches` (the case of letters is this code's reading, not the manuals'); a record or an agent is to be gone sooner than the tick after its session; a start loses its agent's pid before the pid file is written (then nothing finds that agent)
 
@@ -11131,6 +11131,49 @@ Built in two pull requests, in shapes of their own (inferred):
   target, a start that offers no key and has seen the former agent end
   drops the placement from `push_held`; one that could not keeps it for
   the tick to try again.
+- **One state per placement, under one lock** (review round 3; the
+  comment at `Supervisor.push_held` is the same text in the code). For
+  each (placement, local target): *absent* (nothing there, by a look
+  that can be trusted); *starting* (a start was decided and is in
+  flight: only that start's thread touches the agent's directory);
+  *settled at reading N* (no start in flight, the directory may hold an
+  agent; only a reading above N judges it); *ending* (settled and
+  claimed by the tick's thread, which is ending the agent); beside
+  settled, *retry at T* after an end that failed. Who moves it:
+  `_launch` makes it starting when the tick decides the start, before
+  the start's thread exists (`_push_claim`); the start's thread makes it
+  settled when it is over, however it ends (`_run_start`), or absent
+  after its own stop saw nothing left (`_push_key` for a placement that
+  gets no key, `_push_rollback`); the tick's thread claims a settled
+  entry, stops outside the lock, and makes it absent only when the stop
+  saw nothing left, else settled with a retry time (`_stop_push_agent`,
+  for the sweep and the close alike); `_read_push_agents` adds a former
+  run's as settled at 0 and never changes an entry that is there. Every
+  read and change of the state is under the supervisor's `lock`; no call
+  on the agents' side is made under it, so there is no second lock and
+  no lock order, and no placement waits for another's stop. An end and a
+  start of one placement cannot meet: an end claims only a settled
+  entry, a start is claimed only by `_launch`, both under the lock and
+  both on the tick's thread; start threads exist one per placement at
+  most (`_step` launches none while one is in `tasks`). The close is put
+  off while the entry is starting or ending: `_clear_scratch` leaves the
+  placement uncleared and every tick comes back to it; the start's agent
+  is then ended by the start itself if it fails, else by the sweep once
+  the closed placement's session is gone, and the close completes after
+  that. A start that fails ends the agent it began without asking the
+  state. Rounds 1 and 2 set "starting" only when the thread reached the
+  key, and let the close and the sweep act from what they had seen
+  before; the review found a close and a same-tick start that slipped
+  between.
+- **Whether a directory is there is asked with one probe that answers
+  yes, no or nothing** (`AsUser.there`, the scratch layout's probe moved
+  to where both use it): one shell call that must exit 0 and say `yes`
+  or `no`; "no" only where the nearest existing parent can be searched.
+  A failed sudo call and an unsearchable directory on the way are no
+  answer: the agent's directory then stays as it is, and a target whose
+  agents' files give no answer is not taken for read (said once a
+  minute, read later). Round 2 asked `test -d` twice, which took both
+  for "not there".
 - **An end is seen, not assumed.** A TERM to the recorded pid only while
   its command line is an ssh-agent on that socket; looks every 0.1 s for
   2 s; if it is still that agent, a KILL and 2 s more. Only then does
@@ -11144,10 +11187,9 @@ Built in two pull requests, in shapes of their own (inferred):
   file that is no plain file, cannot be read (an error, a call on the
   agents' side that failed or did not end, more than 32 bytes) or holds
   no pid is "not known", with the same outcome as an end that was not
-  seen: the directory stays, no second agent, logged, tried again. On
-  the agents' side through sudo a "no" and a failed call look alike, so
-  "the directory is not there" counts only when the same call says the
-  agents' files are there right after. Round 1 read every such failure
+  seen: the directory stays, no second agent, logged, tried again.
+  Whether the directory itself is there is the probe's to say (the
+  bullet above). Round 1 read every such failure
   as an empty pid and removed the directory. Known limit, kept on
   purpose: a pid file that is there and holds no pid (a start that died
   while writing it) never mends itself. The placement gets no push key

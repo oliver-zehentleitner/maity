@@ -485,7 +485,7 @@ def stop(as_user: AsUser, where: Path, under: Path) -> bool:
     Only a directory that was listed and holds no pid file means "no agent recorded". A
     directory that cannot be listed, a pid file that cannot be read, and one that holds no
     pid are all "not known": Unavailable, and everything stays as it is."""
-    if not _directory_there(as_user, where, under):
+    if not _directory_there(as_user, where):
         return False
     pid = _recorded_pid(as_user, where, under)
     if pid is not None and not _end(as_user, pid, where / SOCKET):
@@ -497,15 +497,15 @@ def stop(as_user: AsUser, where: Path, under: Path) -> bool:
     return True
 
 
-def _directory_there(as_user: AsUser, where: Path, under: Path) -> bool:
-    """Whether the agent's directory `where` is there. On the agents' side a "no" and a call
-    that failed look alike (`test -d` through sudo), so a "no" counts only when the same call
-    says "yes" for `under`, the agents' files, right after; else OSError: not known."""
-    if as_user.exists(where, "-d"):
-        return True
-    if not as_user.direct and not as_user.exists(under, "-d"):
+def _directory_there(as_user: AsUser, where: Path) -> bool:
+    """Whether the agent's directory `where` is there, by the one probe that answers yes, no
+    or nothing (`AsUser.there`): a call on the agents' side that failed, and a directory on
+    the way that cannot be searched, are no answer, never "not there". OSError then: not
+    known."""
+    there = as_user.there(where)
+    if there is None:
         raise OSError(f"the agents' side gave no answer about {where}")
-    return False
+    return there
 
 
 def _recorded_pid(as_user: AsUser, where: Path, under: Path) -> int | None:
@@ -555,10 +555,16 @@ def start(
     wrong = path_problem(socket)
     if wrong is not None:
         raise Unavailable(wrong)
+    # What a call on the agents' side can raise: OSError, and subprocess's own errors (a
+    # call through sudo that does not end in time is a TimeoutExpired, no OSError).
     try:
         stop(as_user, where, under)  # its own Unavailable leaves here: nothing new to forget
     except OSError as exc:
         raise Unavailable(f"a former agent's directory could not be removed ({exc})") from None
+    except subprocess.SubprocessError as exc:
+        raise Unavailable(
+            f"a former agent's directory could not be removed ({type(exc).__name__})"
+        ) from None
     pid: int | None = None
     try:
         as_user.mkdir(where)
@@ -578,6 +584,11 @@ def start(
     except OSError as exc:
         _forget(as_user, where, under, pid)
         raise Unavailable(f"the agent's directory could not be set up ({exc})") from None
+    except subprocess.SubprocessError as exc:
+        _forget(as_user, where, under, pid)
+        raise Unavailable(
+            f"the agent's directory could not be set up ({type(exc).__name__})"
+        ) from None
 
 
 def _forget(as_user: AsUser, where: Path, under: Path, pid: int | None) -> None:
@@ -590,5 +601,5 @@ def _forget(as_user: AsUser, where: Path, under: Path, pid: int | None) -> None:
             as_user.write(where / PID, f"{pid}\n")
             return
         stop(as_user, where, under)
-    except (OSError, Unavailable):
+    except (OSError, subprocess.SubprocessError, Unavailable):
         pass

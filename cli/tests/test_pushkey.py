@@ -723,21 +723,23 @@ def test_a_call_on_the_agents_side_that_fails_is_not_known_never_nothing_there(
     agents = Sudo(user="agents")
     removed: list[Path] = []
     monkeypatch.setattr(Sudo, "remove_tree", lambda self, path: removed.append(path))
-    # sudo answers nothing: not known, for a stop and for a start.
-    monkeypatch.setattr(Sudo, "answers", {})
-    with pytest.raises(OSError, match="gave no answer"):
-        pushkey.stop(agents, where, under)
-    with pytest.raises(pushkey.Unavailable, match="could not be removed"):
-        pushkey.start(agents, where, under, MATERIAL)
-    # `test -d` says no for the directory and yes for the agents' files: really not there.
-    monkeypatch.setattr(Sudo, "exists", lambda self, path, kind="-e": path == under)
+    # sudo answers nothing, the probe exits 0 without a word, or says it cannot tell: not
+    # known, for a stop and for a start. Never "no directory".
+    for answers in ({}, {"sh": (0, "")}, {"sh": (0, "unknown\n")}, {"sh": (1, "no\n")}):
+        monkeypatch.setattr(Sudo, "answers", answers)
+        with pytest.raises(OSError, match="gave no answer"):
+            pushkey.stop(agents, where, under)
+        with pytest.raises(pushkey.Unavailable, match="could not be removed"):
+            pushkey.start(agents, where, under, MATERIAL)
+    # The probe says no: really not there.
+    monkeypatch.setattr(Sudo, "answers", {"sh": (0, "no\n")})
     assert pushkey.stop(agents, where, under) is False
     # The directory is there and the listing fails.
-    monkeypatch.setattr(Sudo, "exists", lambda self, path, kind="-e": True)
+    monkeypatch.setattr(Sudo, "answers", {"sh": (0, "yes\n")})
     with pytest.raises(pushkey.Unavailable, match="could not be listed"):
         pushkey.stop(agents, where, under)
     # Listed, with a pid file, and the read of it fails (the reader's call does not end).
-    monkeypatch.setattr(Sudo, "answers", {"find": (0, f"f 1 {where}/pid\0")})
+    monkeypatch.setattr(Sudo, "answers", {"sh": (0, "yes\n"), "find": (0, f"f 1 {where}/pid\0")})
 
     def no_answer(*args: Any, **kwargs: Any) -> Any:
         raise subprocess.TimeoutExpired("sudo", 1)
@@ -747,7 +749,8 @@ def test_a_call_on_the_agents_side_that_fails_is_not_known_never_nothing_there(
         pushkey.stop(agents, where, under)
     assert removed == []
     # Listed, and no pid file in it: no agent recorded.
-    monkeypatch.setattr(Sudo, "answers", {"find": (0, f"f 0 {where}/agent.sock\0")})
+    listed = {"sh": (0, "yes\n"), "find": (0, f"f 0 {where}/agent.sock\0")}
+    monkeypatch.setattr(Sudo, "answers", listed)
     assert pushkey.stop(agents, where, under) is True and removed == [where]
 
 
@@ -890,7 +893,7 @@ def stand_in(cfg: config.Config, under: Path) -> tuple[Any, Any, list[str]]:
     clock = [1_800_000_000.0]
     target = types.SimpleNamespace(as_user=AsUser(), agent_files=under, name="local", remote=False)
     sup: Any = types.SimpleNamespace(
-        log=logged.append, cfg=cfg, lock=threading.RLock(), push_lock=threading.Lock(),
+        log=logged.append, cfg=cfg, lock=threading.RLock(), push_ending=set(),
         push_held={}, push_reading=0, push_read=set(), push_retry={},
         targets={"local": target}, clock=clock, now=lambda: clock[0],
     )  # fmt: skip
@@ -1747,6 +1750,327 @@ def test_a_start_that_fails_after_the_offer_withdraws_it(
     assert procs(living) == {} and not where_of(living).exists()
     assert record_of(living).read_text() == ""
     assert living["backend"].started == []
+
+
+# --- the push state: who may touch a placement's agent, and when (review round 3) --------------
+
+
+def held_back(monkeypatch: pytest.MonkeyPatch, owner: Any, name: str) -> tuple[Any, Any]:
+    """`owner.name` made to wait: (an event set when a call reached it, an event that lets the
+    call go on). How the tests below hold a start thread at one exact place."""
+    reached, go, real = threading.Event(), threading.Event(), getattr(owner, name)
+
+    def waits(*args: Any, **kwargs: Any) -> Any:
+        reached.set()
+        assert go.wait(20), f"{name} was never let go"
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(owner, name, waits)
+    return reached, go
+
+
+def joined(living: dict[str, Any]) -> None:
+    for task in list(living["sup"].tasks.values()):
+        task.join(20)
+        assert not task.is_alive()
+
+
+def test_a_start_is_starting_from_the_moment_it_is_decided_until_its_thread_ends(
+    living: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The state is set by the tick when it decides the start (`_launch`), not when the thread
+    gets to the key: held at its first step, long before `_push_key`, it is "starting"."""
+    sup = living["sup"]
+    reached, go = held_back(monkeypatch, supervisor.Supervisor, "_start")
+    sup.update([stub_placement()])
+    sup.tick()
+    assert reached.wait(20)
+    assert sup.push_held == {HELD: None} and calls(living) == []
+    go.set()
+    joined(living)
+    assert sup.push_held == {HELD: sup.push_reading} and list(procs(living)) == ["4242"]
+
+
+@pytest.mark.parametrize("at", ["before the key", "at the key"])
+@pytest.mark.parametrize("fails", [False, True])
+def test_a_close_while_a_start_is_in_flight_waits_and_no_agent_is_left(
+    living: dict[str, Any], monkeypatch: pytest.MonkeyPatch, at: str, fails: bool
+) -> None:
+    """Review round 3 of #2819, 1A: the hub closes the placement while its start runs. The
+    close does not take the placement for one with nothing to end: it is put off, the start
+    goes on, and what the start began is ended, by the start itself when it fails, else by
+    the tick once the closed placement's session is gone. Then the close completes."""
+    sup, backend = living["sup"], living["backend"]
+    if at == "before the key":  # the last step before the offer here
+        reached, go = held_back(monkeypatch, adapters, "root_refusal")
+    else:
+        reached, go = held_back(monkeypatch, pushkey, "start")
+
+    def no_session(*args: Any) -> None:
+        raise RuntimeError("tmux: no server")
+
+    if fails:
+        backend.start = no_session
+    sup.update([stub_placement()])
+    sup.tick()
+    assert reached.wait(20) and sup.push_held == {HELD: None}
+    sup.update([])
+    sup.closed([stubbed.CLOSED])
+    target = sup.targets["local"]
+    assert supervisor.Supervisor._stop_push_agent(sup, "plc-0003", target) is False
+    sup._clear_scratch(set(), set(sup.targets))
+    assert "plc-0003" not in sup.scratch_cleared and sup.push_held == {HELD: None}
+    assert calls(living) == []  # nothing was asked of the agents' side for it
+    go.set()
+    joined(living)
+    assert agents_begun(living) == 1
+    if fails:  # ended by the start itself; the entry dropped by the stop that saw it gone
+        assert procs(living) == {} and signals(living) == ["-TERM"] and sup.push_held == {}
+    else:  # a live agent of a closed placement: held, so it is not forgotten
+        assert list(procs(living)) == ["4242"] and set(sup.push_held) == {HELD}
+    later(living)
+    assert backend.live == {} and procs(living) == {} and not where_of(living).exists()
+    assert sup.push_held == {} and "plc-0003" in sup.scratch_cleared
+    assert signals(living) == ["-TERM"] and agents_begun(living) == 1
+
+
+def test_a_start_decided_in_a_tick_keeps_that_tick_from_ending_the_placements_former_agent(
+    living: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review round 3 of #2819, 1B: a placement with a settled entry (its session read dead)
+    gets a new generation, and the same tick decides its start. That tick's look at the agents
+    comes before the start's thread reaches the key. It must not end the former agent then,
+    nor drop the entry: the start does both, in its own thread, and begins its own."""
+    sup, backend = living["sup"], living["backend"]
+    where = begun(living)
+    sup.tick()
+    backend.exit(SESSION, 1)
+    sup.push_retry[HELD] = living["clock"].now + 5.0  # and an end that failed a moment ago
+    reached, go = held_back(monkeypatch, supervisor.Supervisor, "_start")
+    sup.update([stub_placement(generation=2)])
+    sup.tick()  # reads the session dead, decides the start, looks at the agents
+    assert reached.wait(20)
+    assert sup.push_held == {HELD: None} and sup.push_retry == {}
+    assert signals(living) == [] and list(procs(living)) == ["4242"] and where.is_dir()
+    go.set()
+    joined(living)
+    assert signals(living) == ["-TERM"] and agents_begun(living) == 2  # the start's own doing
+    assert list(procs(living)) == ["4242"] and (where / "pid").exists()
+    assert backend.live[SESSION].generation == 2
+    sup.tick()
+    sup.tick()
+    assert list(procs(living)) == ["4242"] and signals(living) == ["-TERM"]
+
+
+def test_the_agent_of_a_former_run_is_not_ended_by_the_tick_that_decides_its_placements_start(
+    tools: dict[str, Any], files: dict[str, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """1B with an entry read from a former run (settled at 0): the tick that reads it and
+    decides the placement's start in one go leaves it to that start."""
+    cfg = configured(files, tmp_path)
+    sup, target, _ = stand_in(cfg, tools["under"])
+    started(sup, target, tools)
+    again, target, logged = stand_in(cfg, tools["under"])  # the runner restarted
+    claim = functools.partial(supervisor.Supervisor._push_claim, again, "plc-0003", target)
+    tick_end(again, during=claim)  # no session read, and its start decided in this tick
+    assert again.push_held == {HELD: None} and list(procs(tools)) == ["4242"] and logged == []
+    # Both outcomes the review saw are shut: the tick's end neither stops nor forgets it.
+    before = len(calls(tools))
+    assert supervisor.Supervisor._stop_push_agent(again, "plc-0003", target) is False
+    tick_end(again)
+    assert again.push_held == {HELD: None} and len(calls(tools)) == before
+    started(again, target, tools)  # the start: the former agent ended, its own begun
+    assert [c["argv"][0] for c in calls(tools)[before:] if c["name"] == "kill"] == ["-TERM"]
+    assert list(procs(tools)) == ["4242"] and again.push_held == {HELD: again.push_reading}
+
+
+def test_an_end_under_way_and_a_start_of_the_same_placement_never_meet(
+    tools: dict[str, Any], files: dict[str, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The other direction: while the tick's end holds the entry ("ending"), nothing claims it
+    for a start, and a `_push_key` that came by anyway touches nothing."""
+    sup, target, logged = stand_in(configured(files, tmp_path), tools["under"])
+    started(sup, target, tools)
+    seen: list[Any] = []
+    stop = pushkey.stop
+
+    def meanwhile(*args: Any) -> bool:
+        seen.append(set(sup.push_ending))
+        supervisor.Supervisor._push_claim(sup, "plc-0003", target)
+        seen.append(dict(sup.push_held))
+        before = len(calls(tools))
+        started(sup, target, tools, over=False)
+        seen.append(calls(tools)[before:])
+        return stop(*args)
+
+    monkeypatch.setattr(pushkey, "stop", meanwhile)
+    tick_end(sup)
+    assert seen == [{HELD}, {HELD: 0}, []]
+    assert "push key: none (its former agent is being ended)" in logged[1]
+    assert procs(tools) == {} and sup.push_held == {} and sup.push_ending == set()
+
+
+def test_a_start_that_fails_ends_the_agent_it_began_whatever_the_state_says(
+    tools: dict[str, Any], files: dict[str, Path], tmp_path: Path, brief: None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:  # fmt: skip
+    sup, target, logged = stand_in(configured(files, tmp_path), tools["under"])
+    rollback = functools.partial(supervisor.Supervisor._push_rollback, sup, "plc-0003", target)
+    started(sup, target, tools, over=False)
+    del sup.push_held[HELD]  # nothing in the runner does this; the start does not rely on it
+    rollback(True)
+    assert procs(tools) == {} and not tools["where"].exists() and sup.push_held == {}
+    assert logged[-1] == "plc-0003: push key: the agent on local is ended"
+    # An agent that does not go is not forgotten: held again, for the tick to try.
+    started(sup, target, tools, over=False)
+    del sup.push_held[HELD]
+    for flag in ("ignores-TERM", "ignores-KILL"):
+        (tools["room"] / flag).write_text("")
+    rollback(True)
+    assert "was not ended" in logged[-1] and sup.push_held == {HELD: None}
+    settled(sup, target)
+    for flag in ("ignores-TERM", "ignores-KILL"):
+        (tools["room"] / flag).unlink()
+    tick_end(sup)  # not before its time
+    assert list(procs(tools)) == ["4242"]
+    sup.clock[0] += supervisor.PUSH_RETRY
+    tick_end(sup)
+    assert procs(tools) == {} and sup.push_held == {} and sup.push_retry == {}
+    # A start that began nothing and holds nothing asks nothing.
+    before = len(calls(tools))
+    rollback(False)
+    assert len(calls(tools)) == before
+
+
+def test_one_placements_slow_end_does_not_hold_up_another_placements_start(
+    tools: dict[str, Any], files: dict[str, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No lock is held across a call on the agents' side: while the tick's end of one
+    placement's agent is stuck there, another placement's start gets its key."""
+    sup, target, logged = stand_in(configured(files, tmp_path), tools["under"])
+    started(sup, target, tools)
+    stuck, go, stop = threading.Event(), threading.Event(), pushkey.stop
+
+    def slow(as_user: AsUser, where: Path, under: Path) -> bool:
+        if where == tools["where"]:
+            stuck.set()
+            assert go.wait(20)
+        return stop(as_user, where, under)
+
+    monkeypatch.setattr(pushkey, "stop", slow)
+    ending = threading.Thread(target=tick_end, args=(sup,))
+    ending.start()
+    assert stuck.wait(20)
+    other = tools["under"] / "agents" / "plc-0009"
+    other.mkdir(mode=0o700)
+    fresh = Path(tempfile.mkdtemp(dir=tmp_path))
+    ctx = placed(fresh, agent_dir=other, grant=sup.cfg.repositories[REPOSITORY])
+    assert supervisor.Supervisor._push_key(sup, {**ctx.placement, "id": "plc-0009"}, ctx, target)
+    assert logged[-1] == f"plc-0009: push key: offered ({FINGERPRINT})" and ending.is_alive()
+    assert sup.push_ending == {HELD} and sup.push_held[("plc-0009", "local")] is None
+    go.set()
+    ending.join(20)
+    assert set(sup.push_held) == {("plc-0009", "local")} and len(procs(tools)) == 1
+
+
+# --- the probe: yes, no, or no answer ----------------------------------------------------------
+
+
+class Agents(AsUser):
+    """The agents' user's side run here: every look goes through the shell calls the
+    `agent_user` layout makes through sudo (as test_antigravity's stand-in of that side)."""
+
+    @property
+    def direct(self) -> bool:
+        return False
+
+    def run(self, argv: Any, env: Any = None, input: Any = None, cwd: Any = None,
+            timeout: float = 60) -> subprocess.CompletedProcess[str]:  # fmt: skip
+        return subprocess.run(list(argv), capture_output=True, text=True, input=input,
+                              timeout=timeout, check=False)  # fmt: skip
+
+
+@pytest.mark.parametrize("side", ["single", "agent_user"])
+def test_whether_an_agents_directory_is_there_is_yes_no_or_no_answer(
+    tmp_path: Path, side: str
+) -> None:
+    """Review round 3 of #2819, 2A: one look that says yes, no, or nothing. A directory on the
+    way that cannot be searched is no answer, on either side; it was a "no" through sudo."""
+    as_user = AsUser() if side == "single" else Agents("a")
+    under = tmp_path / "files"
+    where = under / "agents" / "plc-0003" / "push"
+    where.mkdir(parents=True)
+    assert pushkey._directory_there(as_user, where) is True
+    assert pushkey._directory_there(as_user, where.parent / "none") is False
+    assert pushkey._directory_there(as_user, under / "agents" / "plc-0009" / "push") is False
+    (where.parent / "a-file").write_text("")
+    assert pushkey._directory_there(as_user, where.parent / "a-file") is False
+    where.parent.chmod(0o000)
+    try:
+        if os.access(where.parent, os.X_OK):  # root searches a 0000 directory anyway
+            pytest.skip("running as a user that searches a 0000 directory")
+        with pytest.raises(OSError, match="gave no answer"):
+            pushkey._directory_there(as_user, where)
+        with pytest.raises(OSError, match="gave no answer"):
+            pushkey.stop(as_user, where, under)
+        with pytest.raises(OSError, match="gave no answer"):
+            pushkey._directory_there(as_user, where.parent / "none")
+    finally:
+        where.parent.chmod(0o700)
+
+
+def test_a_target_whose_agents_files_give_no_answer_is_not_taken_for_read(
+    tools: dict[str, Any], files: dict[str, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review round 3 of #2819, 2B: the one look for a former run's agents. A sudo call that
+    fails is no "nothing there": the target stays unread, said once, and is read later."""
+    cfg = configured(files, tmp_path)
+    sup, target, _ = stand_in(cfg, tools["under"])
+    started(sup, target, tools)
+    again, target, logged = stand_in(cfg, tools["under"])  # the runner restarted
+    target.as_user = Sudo(user="agents")
+    line = ("push key: the agents' files on local could not be listed for agents of an "
+            "earlier run: OSError")  # fmt: skip
+    for said, answers in enumerate(({}, {"sh": (0, "unknown\n")}, {"sh": (0, "")}), 1):
+        monkeypatch.setattr(Sudo, "answers", answers)  # sudo fails; cannot tell; says nothing
+        tick_end(again)
+        tick_end(again)  # the same minute: not asked again, not said again
+        assert again.push_read == set() and again.push_held == {}
+        assert supervisor.Supervisor._stop_push_agent(again, "plc-0003", target) is False
+        assert logged == [line] * said
+        again.clock[0] += supervisor.PUSH_RETRY
+    target.as_user = AsUser()
+    tick_end(again, session())
+    assert again.push_read == {"local"} and again.push_held == {HELD: 0}
+    tick_end(again)
+    assert procs(tools) == {} and again.push_held == {}
+
+
+def test_a_call_that_does_not_end_while_the_agent_is_set_up_ends_the_agent_again(
+    tools: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review round 3 of #2819: a call through sudo that does not end in time is no OSError
+    (subprocess.TimeoutExpired). After the agent began, it must not skip the agent's end."""
+    write = AsUser.write
+
+    def no_answer(self: AsUser, path: Path, text: str) -> Path:
+        if path.name == "pid":
+            raise subprocess.TimeoutExpired(["sudo", "-n", "-u", "agents", "--", "sh"], 60)
+        return write(self, path, text)
+
+    monkeypatch.setattr(AsUser, "write", no_answer)
+    with pytest.raises(pushkey.Unavailable, match="could not be set up \\(TimeoutExpired\\)"):
+        begin(tools)
+    assert [c["name"] for c in calls(tools)] == ["ssh-agent", "ps", "kill", "ps"]
+    assert procs(tools) == {} and not tools["where"].exists()
+
+    def hangs(self: AsUser, path: Path) -> None:
+        raise subprocess.TimeoutExpired(["sudo", "-n", "-u", "agents", "--", "rm"], 60)
+
+    tools["where"].mkdir()
+    monkeypatch.setattr(AsUser, "remove_tree", hangs)
+    with pytest.raises(pushkey.Unavailable, match="could not be removed \\(TimeoutExpired\\)"):
+        begin(tools)
 
 
 # --- check -------------------------------------------------------------------------------------
