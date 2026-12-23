@@ -479,9 +479,10 @@ def forget_texts(conn: Connection, agent_ids: list[str]) -> None:
 
 
 def _settle_consent(conn: Connection, settled: proposals.Settlement) -> None:
-    """`go` applies the text that waited, `by` the writing agent and `confirmed_by` the owner,
-    after the re-check of §6.3: a deleted profile or a suspended owner is `proposer_lost`, a
-    `remove` hold `moderation_hold`, and nothing is applied. The re-check reads under the
+    """`go` applies the text that waited for this request, `by` the writing agent and
+    `confirmed_by` the owner, after the re-check of §6.3: a deleted profile, a suspended owner
+    or no text waiting for this request is `proposer_lost`, a `remove` hold `moderation_hold`,
+    and nothing is applied. The re-check reads under the
     profile's row lock, which the answering route took before the project's (`_lock_profile`),
     so a deletion or a reset of the profile is either seen or waits. Every close, a `go` included,
     drops the text that waited for this request; the owner's `no` keeps the old note."""
@@ -510,17 +511,21 @@ def _settle_consent(conn: Connection, settled: proposals.Settlement) -> None:
         if moderation.suspended(conn, agent.owner_id):
             raise proposals.proposer_lost()
         moderation.refuse_held(conn, "profile", agent_id, "remove")
-        text = waiting.text if waiting is not None else settled.proposal.get("new")
-        if not isinstance(text, str):  # nothing left to apply (its text was forgotten)
+        # Only the text stored for this very request is applied, never the request's copy of
+        # it (`new`): only the stored row names the writing instance and session, and a
+        # request without one (its row dropped by a downgrade, or one that no longer stands
+        # for the text that waits) has nothing the owner was shown as waiting. Refused as a
+        # go on a proposal whose basis is gone; a `no` or a withdrawal still closes it.
+        if waiting is None:
             raise proposals.proposer_lost()
         by = Author(
             "agent",
             agent_id,
-            instance=None if waiting is None else waiting.by_instance,
-            project_id=None if waiting is None else waiting.by_project,
-            session_id=None if waiting is None else waiting.by_session,
+            instance=waiting.by_instance,
+            project_id=waiting.by_project,
+            session_id=waiting.by_session,
         )
-        write(conn, agent_id, text, by, confirmed_by=settled.approver)
+        write(conn, agent_id, str(waiting.text), by, confirmed_by=settled.approver)
     if waiting is not None:
         conn.execute(
             delete(t.public_note_pending).where(

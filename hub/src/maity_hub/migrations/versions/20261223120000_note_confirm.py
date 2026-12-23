@@ -8,7 +8,9 @@
   `by_*`). Empty, no backfill: nothing waited before.
 
 The downgrade drops the table, and with it every text that waits, and the column; the open
-requests stay open and a `go` on one then applies nothing.
+requests stay open (no downgrade closes requests). A `go` on one after the upgrade again
+finds no text waiting for it and is refused (`proposer_lost`,
+`public_note._settle_consent`); a `no` or the owner's withdrawal closes it.
 
 Revision ID: 20261223120000_note_confirm
 Revises: 20261223100000_public_note

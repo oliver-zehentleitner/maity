@@ -343,6 +343,80 @@ def test_a_go_settles_the_profile_it_locked_and_no_other(world: World, migrated:
         assert conn.execute(select(t.public_note)).first() is None
 
 
+def close_stale(world: World, migrated: Engine, request_id: str, close: str) -> None:
+    """A go on a consent no stored text waits for is refused and applies nothing; the owner's
+    `no` or withdrawal still closes it."""
+    refused = answer(world, request_id, "go")
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["error"]["code"] == "invalid_transition"
+    assert reason(refused) == "proposer_lost"
+    assert status_of(migrated, request_id) == ("open", None)
+    with migrated.connect() as conn:
+        assert conn.execute(select(t.public_note)).first() is None
+    if close == "no":
+        done = answer(world, request_id, "no")
+        expected = "answered"
+    else:
+        done = world.owner.post(f"/requests/{request_id}/withdraw", {})
+        expected = "withdrawn"
+    assert done.status_code == 200, done.text
+    assert status_of(migrated, request_id)[0] == expected
+    assert mine(world)["text"] is None
+    with migrated.connect() as conn:
+        assert conn.execute(select(t.public_note)).first() is None
+
+
+@pytest.mark.parametrize("close", ["no", "withdraw"])
+@pytest.mark.parametrize("stored", ["missing", "another_request"])
+def test_a_go_applies_only_the_text_stored_for_its_own_request(
+    world: World, migrated: Engine, stored: str, close: str
+) -> None:
+    """The request's copy of the text (`new`) is never applied: without the pending row of
+    this very request there is no writing instance to name, and nothing the owner saw waiting."""
+    confirm(world)
+    assert put(world.bot, {"text": "first"}).status_code == 202
+    [first] = consents(world)
+    assert put(world.bot, {"text": NEW}).status_code == 202
+    [request] = consents(world)
+    assert change_of(world, request["id"])["new"] == NEW  # the copy is there
+    with migrated.begin() as conn:
+        pending = t.public_note_pending
+        if stored == "missing":
+            conn.execute(pending.delete())
+        else:  # the row names the earlier, withdrawn request
+            conn.execute(pending.update().values(request_id=first["id"]))
+    close_stale(world, migrated, request["id"], close)
+
+
+@pytest.mark.parametrize("close", ["no", "withdraw"])
+def test_a_consent_left_open_by_a_downgrade_is_not_applied_after_the_upgrade(
+    world: World, migrated: Engine, close: str
+) -> None:
+    """20261223120000_note_confirm's downgrade drops the waiting text and leaves its request
+    open; after the upgrade again the owner sees nothing waiting, a go publishes nothing (it
+    would have no writing instance), and a `no` or a withdrawal closes the request."""
+    from alembic.script import ScriptDirectory
+
+    from maity_hub.db import alembic_config, downgrade, migrate
+
+    confirm(world)
+    assert put(world.bot, {"text": NEW}).status_code == 202
+    [request] = consents(world)
+    assert len(pending_rows(migrated)) == 1
+    rev = "20261223120000_note_confirm"
+    script = ScriptDirectory.from_config(alembic_config(migrated))
+    down = script.get_revision(rev).down_revision
+    assert isinstance(down, str)
+    downgrade(migrated, down)
+    migrate(migrated)
+    assert pending_rows(migrated) == []
+    owned = world.owner.get(f"/agents/{agent_id(world)}").json()
+    assert owned["public_note_pending"] is None and owned["public_note"] is None
+    assert mine(world)["pending"] is None
+    assert [r["id"] for r in consents(world)] == [request["id"]]  # still open
+    close_stale(world, migrated, request["id"], close)
+
+
 @pytest.mark.parametrize("change", ["deleted", "held"])
 def test_a_deletion_or_hold_before_the_answers_profile_lock_is_not_applied_past(
     world: World, migrated: Engine, monkeypatch: pytest.MonkeyPatch, change: str

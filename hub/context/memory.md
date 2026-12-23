@@ -349,7 +349,7 @@ for another narrowing of the same trust (`open_to_outsiders`, §6.4).
 **Type:** decision
 **Status:** active
 **Evidence:** inferred
-**Source:** card tsk-wt7rnkk4s1mp, slice 2 (the `confirm` flow); contract in `docs/api.md` §6.3 "The public note"; the design proposal of the card, section 1 ("Storage")
+**Source:** card tsk-wt7rnkk4s1mp, slice 2 (the `confirm` flow); contract in `docs/api.md` §6.3 "The public note"; the design proposal of the card, section 1 ("Storage"); the go only from the matching row: a review finding of the slice (a downgrade and upgrade again published a dropped text with no instance)
 **Revisit when:** a second text waits per profile (a queue of changes), or the note gains a version history
 **See:** https://github.com/oliver-zehentleitner/maity — f2ce28bd-e265-44a9-a4ef-23fff6ea5904 — as of 2026-12-23
 
@@ -359,9 +359,13 @@ request filed for it, the writer's instance, project and session, and
 when), and the live note stays in `public_note` until the owner's go.
 Every close of the request settles it (`public_note._settle_consent`):
 `go` writes the text into `public_note` and drops the row, any other
-close drops it. The primary key holds the contract's "at most one open
-per profile" in the schema as well: a new write withdraws the open
-request (`superseded`) before it stores its own text. A deletion of the
+close drops it. A `go` publishes only from the row of that very
+request, never from the request's copy (`new`): one without it (its row
+dropped by the revision's downgrade) is refused `proposer_lost`, as it
+would name no writing instance, and a `no` or a withdrawal closes it.
+The primary key holds the contract's "at most one open per profile" in
+the schema as well: a new write withdraws the open request
+(`superseded`) before it stores its own text. A deletion of the
 profile withdraws its open request and notice with the reason
 `profile_deleted` before its memberships are removed, so they do not
 close as a removed proposer's (`the proposer was removed`).

@@ -11124,10 +11124,13 @@ and every membership of the profile.
   characters`, the code points of the old and the new text, `0` for
   none) and `public_note_change: {agent_id, old, new}`, which
   only `GET /requests/{id}` shows (`has_proposal: true`). At most one is
-  open per profile. A `go` applies `new` with `by` the writing agent and
+  open per profile. A `go` applies the text that waits for this request
+  (`pending`, which `new` copies) with `by` the writing agent and
   `confirmed_by` the owner, after the re-check of §7 (a deleted profile,
-  a suspended owner or a `remove` hold: `409 invalid_transition`,
-  `details.reason: proposer_lost`, or `403 moderation_hold`); this
+  a suspended owner, or no text waiting for this request, as after a
+  rollback of the hub that dropped it: `409 invalid_transition`,
+  `details.reason: proposer_lost`, or a `remove` hold: `403
+  moderation_hold`); never `new` alone; this
   re-check replaces the proposer's standing of §7, so a note a guest's
   agent wrote is applied as any other; a `no`, and the owner's own
   withdrawal, drop the pending text; the owner's `answer.text` reaches the agent in
