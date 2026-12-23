@@ -691,9 +691,9 @@ Which forge a repository is on is the runner's own list, never a kind typed on t
 
 The key is the host as a lower-case DNS name, without a port or path; the value is `gitlab`, the only kind. A host the list does not name is GitHub's, as `maity gh` has always taken it (GitHub Enterprise included). `github.com` cannot be listed, `gitlab.com` cannot be given another kind, and any other value or host is an error. For a GitLab repository the runner writes a first line `gitlab` into two of the records it keeps for maity beside a placement, `pull_requests` and `push`; a GitHub repository's records, and `gh_lead` on every forge, stay byte for byte as before. maity reads two lines as GitHub's and three lines starting with `gitlab` as GitLab's, and refuses any other record.
 
-**Update order.** An older `maity` refuses the GitLab records ("not one it writes") and so never calls gh or git against a GitLab host; GitHub placements are not affected either way. So:
+**Update order.** An older `maity` (0.1.2 and earlier) refuses the GitLab records ("not one it writes") and so never calls gh or git against a GitLab host; GitHub placements are not affected either way. So:
 
-1. Update `maity` on every target first, or together with the runner: on the ssh backend that is each host's own `maity`.
+1. Update `maity` on every target first (0.1.3 and later), or together with the runner: on the ssh backend that is each host's own `maity`.
 2. Only then list a GitLab host in `[forges]`. `gitlab.com` is built in, so a gitlab.com grant takes the new form at its first start under the new runner.
 3. Records are written at each placement start, so a running placement keeps its old record until its next start; no migration runs. An older runner downgraded to writes only the GitHub form again.
 
