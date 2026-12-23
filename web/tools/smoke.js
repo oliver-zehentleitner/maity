@@ -17794,6 +17794,8 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   expect(byId("login-email"), "sign out shows the login");
   // Signed out, the theme is a menu in the header, beside nothing else.
   expect(thButton() && thButton().getAttribute("aria-label") === "Theme: System", "theme: signed out, a theme switch in the header, System by default");
+  // The help menu and its mark are for a session's header only (tsk-42dgb3myqgmq).
+  expect(!header.querySelector(".help-menu") && !header.querySelector(".help-dot"), "help: signed out, no help menu and no mark in the header");
   const thPick = async (label) => {
     thButton().click(); await tick();
     header.querySelectorAll(".menu-item").find((el) => el.textContent === label && el.getAttribute("role") === "menuitemradio").click(); await tick();
@@ -23287,9 +23289,10 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   expect(chatBtn() && chatBtn().getAttribute("href") === "#/chats" && chatBtn().getAttribute("aria-label") === "1 unread chat message"
     && text(chatBtn().querySelector(".count")) === "1" && chatBtn().querySelector(".count").getAttribute("aria-hidden") === "true"
     && /lead-button/.test(meOrder[0]) && /chat-button/.test(meOrder[1]) && /menu-box/.test(meOrder[2]) && header.querySelector(".me").childNodes[2].querySelector(".add-menu")
-    && header.querySelector(".me").childNodes[3].querySelector(".settings-menu") && /bell-box/.test(meOrder[4])
-    && header.querySelector(".me").childNodes[5].querySelector(".profile-menu") && header.querySelector(".me").childNodes.length === 6,
-    "header: Chat, Lead, \"+\", the gear, Notifications, the profile; the chat badge a number, its words in the label " + JSON.stringify(meOrder));
+    && header.querySelector(".me").childNodes[3].querySelector(".settings-menu") && header.querySelector(".me").childNodes[4].querySelector(".help-menu")
+    && /help-box/.test(meOrder[4]) && /bell-box/.test(meOrder[5])
+    && header.querySelector(".me").childNodes[6].querySelector(".profile-menu") && header.querySelector(".me").childNodes.length === 7,
+    "header: Chat, Lead, \"+\", the gear, \"?\", Notifications, the profile; the chat badge a number, its words in the label " + JSON.stringify(meOrder));
   // "+" offers an agent, a person, a runner and a project, in that order (tsk-45fhe2yrwzb7).
   const addBtn = header.querySelector(".add-menu");
   addBtn.click(); await tick();
@@ -26041,6 +26044,153 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     Object.keys(fsStore).forEach((k) => { delete fsStore[k]; });
     await fsState(null);
     win.Maity.api.get = fsGet; win.Maity.api.getAll = fsAll; win.Maity.api.patch = fsPatch; win.localStorage = fsLs; win.confirm = fsConfirm;
+  }
+
+  // The help menu (tsk-42dgb3myqgmq, the owner's variant B): "?" in the header with First steps,
+  // What's new and Docs. What's new lists the releases of js/whats-new.js, which no page names in
+  // the shell and the header asks for once; a dot on "?" while a release is newer than the
+  // human's seen_release (docs/api.md §5.1 "Seen release"), which opening What's new moves on.
+  {
+    const wnGet = win.Maity.api.get, wnPatch = win.Maity.api.patch;
+    const wnSent = [];
+    win.Maity.api.patch = (p, b) => { if (p === "/me" && b && "seen_release" in b) wnSent.push(JSON.stringify(b)); return wnPatch(p, b); };
+    const wnGo = async (route) => { await go(route); for (let k = 0; k < 10; k++) await tick(); };
+    const wnButton = () => header.querySelector("button.help-menu");
+    const wnDot = () => (wnButton() ? wnButton().querySelector(".help-dot") : null);
+    const wnList = () => header.querySelectorAll(".menu-box").find((b) => b.querySelector(".help-menu")).querySelector("ul.menu");
+    const wnItems = () => wnList().querySelectorAll(".menu-item");
+    const wnItem = (key) => wnItems().find((el) => el.getAttribute("data-key") === key);
+    const wnOpen = async () => { if (wnButton().getAttribute("aria-expanded") !== "true") wnButton().click(); await tick(); };
+    const wnClose = async () => { if (wnButton().getAttribute("aria-expanded") === "true") wnButton().click(); await tick(); };
+    // An item pressed; one that leads on changes the shim's hash, which fires no hashchange: drawn here.
+    const wnPress = async (key) => { await wnOpen(); const it = wnItem(key); if (it) it.click(); for (let k = 0; k < 10; k++) await tick(); return !!it; };
+    const wnFollow = async () => { win.onhashchange(); for (let k = 0; k < 10; k++) await tick(); };
+    const wnScripts = () => head.childNodes.filter((n) => n.tagName === "SCRIPT" && /^js\/whats-new\.js/.test(n.getAttribute("src") || ""));
+    // CHANGELOG.md's releases from the newest down to 0.1.0, as tools/whats_new.py reads them.
+    const wnAll = [...fs.readFileSync(path.join(WEB, "..", "CHANGELOG.md"), "utf8").matchAll(/^## \[([^\]]+)\] - (\d{4}-\d{2}-\d{2})$/gm)].map((m) => [m[1], m[2]]);
+    const wnHeads = wnAll.slice(0, wnAll.findIndex((x) => x[0] === "0.1.0") + 1);
+    await wnPatch("/me", { seen_release: null });
+    await wnGo("#/all");
+    expect(!html.includes("whats-new.js") && !win.MAITY_WHATS_NEW && wnScripts().length === 1 && wnDot() && wnDot().hidden
+      && wnButton().getAttribute("aria-label") === "Help" && wnButton().querySelector("svg"),
+    "help: the release list is no file of the shell; the header asks for js/whats-new.js once, however many pages it drew; no dot before it is there " + wnScripts().length);
+    // The file arrives, as a browser runs it. A human who has seen none yet (null, a new account
+    // after the hub's upgrade): everything up to now counts as seen, the newest stored once, no dot.
+    vm.runInContext(fs.readFileSync(path.join(WEB, "js/whats-new.js"), "utf8"), ctx, { filename: "js/whats-new.js" });
+    wnScripts().forEach((s) => s.dispatch("load"));
+    for (let k = 0; k < 10; k++) await tick();
+    const wnReleases = win.MAITY_WHATS_NEW || [];
+    const wnNewest = wnReleases.length ? wnReleases[0].version : null;
+    expect(JSON.stringify(wnReleases.map((r) => [r.version, r.date])) === JSON.stringify(wnHeads) && wnHeads.length >= 4
+      && wnReleases.every((r) => r.highlights.en && r.highlights.en.length >= 2 && r.highlights.en.length <= 4),
+    "help: js/whats-new.js lists CHANGELOG.md's releases newest first down to 0.1.0, each with its date and 2 to 4 highlights " + JSON.stringify(wnHeads));
+    expect(JSON.stringify(wnSent) === JSON.stringify([JSON.stringify({ seen_release: wnNewest })]) && wnDot().hidden
+      && (await wnGet("/me")).member.seen_release === wnNewest,
+    "help: a human with seen_release null gets no dot, and the newest release is stored once as seen " + JSON.stringify(wnSent));
+    wnSent.length = 0;
+    await wnGo("#/maintainer/maity/inbox");
+    expect(!wnSent.length && wnDot().hidden, "help: with the newest release seen, no dot and nothing written on the next page " + JSON.stringify(wnSent));
+    // An older release seen: the dot, and the menu's What's new marked New.
+    await wnPatch("/me", { seen_release: wnReleases[2].version });
+    await wnGo("#/all");
+    const wnMarked = !!wnDot() && !wnDot().hidden && wnButton().getAttribute("aria-label") === "Help, with news since your last visit"
+      && wnButton().getAttribute("title") === "Help, with news since your last visit";
+    await wnOpen();
+    const wnLabels = wnItems().map((el) => text(el));
+    const wnDocs = wnItem("docs"), wnWhat = wnItem("whats-new");
+    expect(wnMarked && wnButton().getAttribute("aria-expanded") === "true" && !wnList().hidden && wnList().getAttribute("aria-label") === "Help"
+      && JSON.stringify(wnLabels) === JSON.stringify(["Start first steps", "What's new New", "Docs"])
+      && wnWhat.tagName === "A" && wnWhat.getAttribute("href") === "#/all/whats-new" && !!wnWhat.querySelector(".whats-new-mark"),
+    "help: an older release seen puts a dot on ?, whose menu has First steps, What's new marked New, and Docs " + JSON.stringify(wnLabels));
+    expect(wnDocs.tagName === "A" && wnDocs.getAttribute("href") === "https://maity.dev/docs/" && wnDocs.getAttribute("target") === "_blank"
+      && wnDocs.getAttribute("rel") === "noopener noreferrer" && wnDocs.getAttribute("title") === "The documentation is in English and opens in a new tab.",
+    "help: Docs opens maity.dev/docs in a new tab, saying it is English");
+    wnButton().click(); await tick();
+    const wnClosed = wnList().hidden && wnButton().getAttribute("aria-expanded") === "false";
+    // The keyboard: down opens it at the first item, End and the arrows move, Escape closes it onto "?".
+    focusFollows = true; document.activeElement = undefined;
+    wnButton().dispatch("keydown", { key: "ArrowDown" }); await tick();
+    const wnFirst = document.activeElement === wnItems()[0];
+    wnList().dispatch("keydown", { key: "End" });
+    const wnEnd = document.activeElement === wnItems()[2];
+    wnList().dispatch("keydown", { key: "ArrowDown" });
+    const wnWrap = document.activeElement === wnItems()[0];
+    wnList().dispatch("keydown", { key: "Escape" }); await tick();
+    const wnBack = document.activeElement === wnButton() && wnList().hidden && wnButton().getAttribute("aria-expanded") === "false";
+    focusFollows = false; document.activeElement = undefined;
+    expect(wnClosed && wnFirst && wnEnd && wnWrap && wnBack, "help: a click closes the menu; the arrow keys, End and Escape move through it and close it, the focus back on ?");
+    // What's new: in the All projects frame, newest first, each with its date, its highlights and
+    // All changes; the releases after the one seen marked New; opening it stores the newest as seen.
+    wnSent.length = 0;
+    await wnGo("#/all/whats-new");
+    const wnView = main.querySelector("section.view");
+    const wnSections = main.querySelectorAll("section.whats-new-release");
+    const wnTop = wnSections[0];
+    const wnDay = new Intl.DateTimeFormat("en", { year: "numeric", month: "long", day: "numeric", timeZone: "UTC" }).format(new Date(wnHeads[0][1]));
+    const wnChanges = wnTop ? wnTop.querySelectorAll("a").find((a) => text(a) === "All changes") : null;
+    expect(wnView && wnView.className === "view view-all-whats-new" && plainTitle() === "What's new · Maity" && text(main.querySelector("h2")) === "What's new"
+      && JSON.stringify(wnSections.map((s) => s.getAttribute("data-version"))) === JSON.stringify(wnHeads.map((x) => x[0]))
+      && wnSections.every((s, k) => s.querySelector("time").getAttribute("datetime") === wnHeads[k][1]) && text(wnTop.querySelector("time")) === wnDay
+      && wnTop.querySelector("ul").getAttribute("lang") === "en" && wnTop.querySelectorAll("li").length === wnReleases[0].highlights.en.length
+      && text(wnTop.querySelectorAll("li")[0]) === wnReleases[0].highlights.en[0]
+      && wnChanges && wnChanges.getAttribute("href") === "https://github.com/oliver-zehentleitner/maity/blob/main/CHANGELOG.md#" + wnReleases[0].anchor
+      && wnChanges.getAttribute("target") === "_blank" && header.querySelector("nav.views") && !header.querySelectorAll("nav.views a").some((a) => a.getAttribute("aria-current") === "page"),
+    "help: What's new lists the releases newest first, each with its date, its highlights in English and All changes, in the All projects frame " + wnDay);
+    const wnFresh = wnSections.filter((s) => s.querySelector(".whats-new-mark")).map((s) => s.getAttribute("data-version"));
+    expect(JSON.stringify(wnFresh) === JSON.stringify(wnHeads.slice(0, 2).map((x) => x[0]))
+      && JSON.stringify(wnSent) === JSON.stringify([JSON.stringify({ seen_release: wnNewest })]) && (await wnGet("/me")).member.seen_release === wnNewest
+      && wnDot().hidden && wnButton().getAttribute("aria-label") === "Help",
+    "help: What's new marks the releases after the one seen New, stores the newest as seen, and the dot goes " + JSON.stringify([wnFresh, wnSent]));
+    wnSent.length = 0;
+    await wnGo("#/all/whats-new");
+    expect(!main.querySelector(".whats-new-mark") && !wnSent.length && wnDot().hidden, "help: opened again, nothing is new and nothing is written");
+    // First steps from the menu: Start shows the welcome on All projects; Continue leads where the
+    // bar stands; after Don't show again, Show first steps again resets them (null) and welcomes.
+    await wnPatch("/me", { first_steps: null });
+    await wnGo("#/all/whats-new");
+    const wnStart = await wnPress("first-steps");
+    const wnStartAt = win.location.hash;
+    await wnFollow();
+    expect(wnStart && wnStartAt === "#/all" && main.querySelector(".first-steps-welcome"), "help: Start first steps shows the welcome on All projects " + wnStartAt);
+    await wnPatch("/me", { first_steps: { project: "prj-maity0000001", step: "card" } });
+    await wnGo("#/all");
+    await wnOpen();
+    const wnContinue = text(wnItem("first-steps"));
+    await wnPress("first-steps");
+    const wnContinueAt = win.location.hash;
+    await wnFollow();
+    expect(wnContinue === "Continue first steps: step 4 of 5" && wnContinueAt === "#/maintainer/maity/board?new" && main.querySelector(".first-steps")
+      && text(main.querySelector(".first-steps")).includes("Step 4 of 5"),
+    "help: Continue first steps names the step and leads to it, under the bar " + wnContinue + " " + wnContinueAt);
+    await wnPatch("/me", { first_steps: { dismissed: true } });
+    await wnGo("#/all");
+    await wnOpen();
+    const wnAgain = text(wnItem("first-steps"));
+    await wnPress("first-steps");
+    expect(wnAgain === "Show first steps again" && (await wnGet("/me")).member.first_steps === null && win.location.hash === "#/all"
+      && main.querySelector(".first-steps-welcome"),
+    "help: once dismissed, Show first steps again resets them and shows the welcome " + wnAgain);
+    await wnPatch("/me", { first_steps: null });
+    // An agent: What's new and Docs, no First steps, no dot and nothing written, even with an
+    // older seen_release in the answer.
+    await wnPatch("/me", { seen_release: wnReleases[2].version });
+    win.Maity.api.get = (p, o) => (p === "/me" ? wnGet(p, o).then((x) => Object.assign({}, x, { member: Object.assign({}, x.member, { kind: "agent" }) })) : wnGet(p, o));
+    wnSent.length = 0;
+    await go("#/chats"); await wnGo("#/all");
+    await wnOpen();
+    const wnAgentItems = wnItems().map((el) => el.getAttribute("data-key"));
+    const wnAgentDot = !!wnDot() && wnDot().hidden;
+    await wnClose();
+    await wnGo("#/all/whats-new");
+    const wnAgentPage = main.querySelectorAll("section.whats-new-release").length === wnHeads.length && !main.querySelector(".whats-new-mark");
+    win.Maity.api.get = wnGet;
+    expect(JSON.stringify(wnAgentItems) === JSON.stringify(["whats-new", "docs"]) && wnAgentDot && wnAgentPage && !wnSent.length,
+      "help: an agent's menu has What's new and Docs; no dot, no New, and no seen_release written " + JSON.stringify([wnAgentItems, wnSent]));
+    // As the fixtures have it, for the cases after this one: seen_release null, and the newest
+    // already stored once on this page load, so no header writes it again.
+    await wnPatch("/me", { seen_release: null });
+    await wnGo("#/all");
+    win.Maity.api.patch = wnPatch;
   }
 
   // Ctrl+Enter (Cmd+Enter on a Mac) sends every multi-line form; plain Enter never does, nor a disabled submit button.

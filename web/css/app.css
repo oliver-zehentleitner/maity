@@ -2151,6 +2151,17 @@ pre.preferences-text { white-space: pre-wrap; overflow-wrap: anywhere; backgroun
   .me .bell, .me .menu-button { padding-inline: 5px; gap: 2px; }
   .me .bell .count { padding-inline: 3px; min-width: 1.4em; text-align: center; }
 }
+/* The help menu (js/app.js): a dot while a release is new since the last visit. Below 400 px the
+   row has no room for a sixth button: its entries and its dot move to the profile menu. */
+.help-menu, .profile-menu { position: relative; }
+.help-dot { position: absolute; top: 3px; inset-inline-end: 3px; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
+.help-dot[hidden], .profile-menu .help-dot { display: none; }
+@media (max-width: 400px) {
+  .me > .help-box { display: none; }
+  .profile-menu .help-dot:not([hidden]) { display: block; }
+}
+.whats-new-mark { padding: 0 6px; border-radius: var(--radius); background: var(--accent); color: var(--accent-text); font-size: 0.8rem; }
+.whats-new-release time { font-weight: normal; font-size: 0.9rem; }
 
 /* An opened card (js/card-panel.js): beside the columns on a wide screen,
    above them, full width, on a narrow one. */

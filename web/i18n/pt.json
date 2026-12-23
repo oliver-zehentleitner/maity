@@ -6281,5 +6281,18 @@
   "first_steps.again_here": "Primeiros passos para este projeto",
   "first_steps.hide": "Ocultar",
   "first_steps.settings.text": "Os primeiros passos levam de um projeto ao primeiro relatório do seu agente, com uma barra acima das páginas.",
-  "first_steps.settings.again": "Mostrar os primeiros passos de novo"
+  "first_steps.settings.again": "Mostrar os primeiros passos de novo",
+  "menu.help.label": "Ajuda",
+  "menu.help.label_new": "Ajuda, com novidades desde a sua última visita",
+  "menu.help.first_steps": "Começar os primeiros passos",
+  "menu.help.first_steps_continue": "Continuar os primeiros passos: passo {number} de {total}",
+  "menu.help.docs": "Documentação",
+  "menu.help.docs_title": "A documentação está em inglês e abre em uma nova aba.",
+  "whats_new.title": "Novidades",
+  "whats_new.intro": "O que mudou para você em cada lançamento deste hub, do mais recente ao mais antigo.",
+  "whats_new.english": "Por enquanto, os destaques estão em inglês.",
+  "whats_new.new": "Novo",
+  "whats_new.all_changes": "Todas as mudanças",
+  "whats_new.none": "Nenhum lançamento listado ainda.",
+  "whats_new.unread": "Não foi possível carregar a lista de lançamentos."
 }

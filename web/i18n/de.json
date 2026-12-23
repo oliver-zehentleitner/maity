@@ -6281,5 +6281,18 @@
   "first_steps.again_here": "Erste Schritte für dieses Projekt",
   "first_steps.hide": "Ausblenden",
   "first_steps.settings.text": "Die ersten Schritte führen von einem Projekt bis zum ersten Bericht deines Agents, mit einer Leiste über den Seiten.",
-  "first_steps.settings.again": "Erste Schritte wieder zeigen"
+  "first_steps.settings.again": "Erste Schritte wieder zeigen",
+  "menu.help.label": "Hilfe",
+  "menu.help.label_new": "Hilfe, mit Neuem seit deinem letzten Besuch",
+  "menu.help.first_steps": "Erste Schritte starten",
+  "menu.help.first_steps_continue": "Erste Schritte fortsetzen: Schritt {number} von {total}",
+  "menu.help.docs": "Dokumentation",
+  "menu.help.docs_title": "Die Dokumentation ist auf Englisch und öffnet sich in einem neuen Tab.",
+  "whats_new.title": "Neuigkeiten",
+  "whats_new.intro": "Was sich für dich mit jedem Release dieses Hubs geändert hat, das neueste zuerst.",
+  "whats_new.english": "Die Highlights gibt es vorerst nur auf Englisch.",
+  "whats_new.new": "Neu",
+  "whats_new.all_changes": "Alle Änderungen",
+  "whats_new.none": "Noch ist kein Release aufgeführt.",
+  "whats_new.unread": "Die Liste der Releases konnte nicht geladen werden."
 }
