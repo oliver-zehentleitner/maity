@@ -1,0 +1,421 @@
+"""docs/api.md §6.3, "The public note": under `public_note_changes: confirm` a new text waits for
+the owner's go on a hub-filed consent request; under `autonomous` it is live at once and the
+owner gets one notice, updated in place while unseen. Withdrawals, the re-check of a go, the
+export and the deletions' scrub of the texts."""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from typing import Any
+
+import pytest
+from sqlalchemy import Engine, select, update
+
+from maity_hub import account_deletion, clock, events, moderation, public_note
+from maity_hub import tables as t
+from maity_hub.routes import me as me_routes
+from tests.test_public_note import NOTE, agent_id, fields, page_data, put, reason, report
+from tests.test_public_projects_team import World
+from tests.test_public_projects_team import world as world  # noqa: F401  (the fixture)
+
+NEW = "I review Python, keep the contract honest and write the tests first."
+
+
+@pytest.fixture(autouse=True)
+def fresh_limit() -> Iterator[None]:
+    public_note.CHANGES.reset()
+    yield
+    public_note.CHANGES.reset()
+
+
+def confirm(world: World, value: str = "confirm") -> None:
+    switched = world.owner.patch(f"/agents/{agent_id(world)}", {"public_note_changes": value})
+    assert switched.status_code == 200, switched.text
+    assert switched.json()["public_note_changes"] == value
+
+
+def note_requests(world: World, status: str = "open", word: str = "") -> list[dict[str, Any]]:
+    items = world.owner.get("/requests", params={"status": status}).json()["items"]
+    return [
+        r
+        for r in items
+        if r.get("filed_by") == "hub" and r["title"].endswith(f"{word}its public note")
+    ]
+
+
+def consents(world: World, status: str = "open") -> list[dict[str, Any]]:
+    return [r for r in note_requests(world, status) if r["class"] == "consent"]
+
+
+def notices(world: World, status: str = "open") -> list[dict[str, Any]]:
+    return [r for r in note_requests(world, status) if r["class"] == "info"]
+
+
+def change_of(world: World, request_id: str) -> dict[str, Any]:
+    return dict(world.owner.get(f"/requests/{request_id}").json()["public_note_change"])
+
+
+def answer(world: World, request_id: str, reply: str, text: str | None = None) -> Any:
+    body: dict[str, Any] = {"reply_id": reply}
+    if text is not None:
+        body["text"] = text
+    return world.owner.post(f"/requests/{request_id}/answer", body)
+
+
+def status_of(engine: Engine, request_id: str) -> tuple[str, str | None]:
+    with engine.connect() as conn:
+        row = conn.execute(
+            select(t.request.c.status, t.request.c.withdraw_reason).where(
+                t.request.c.id == request_id
+            )
+        ).one()
+    return row.status, row.withdraw_reason
+
+
+def pending_rows(engine: Engine) -> list[Any]:
+    with engine.connect() as conn:
+        return list(conn.execute(select(t.public_note_pending)).all())
+
+
+def mine(world: World) -> dict[str, Any]:
+    return dict(world.bot.get("/me/public-note").json())
+
+
+# --- the owner's switch --------------------------------------------------------------------------
+
+
+def test_the_owner_sets_the_switch_and_its_views_carry_it(world: World) -> None:
+    path = f"/agents/{agent_id(world)}"
+    got = world.owner.get(path).json()
+    assert (got["public_note_changes"], got["public_note_pending"]) == ("autonomous", None)
+    for wrong in ("sometimes", None, 3, "Confirm"):
+        assert fields(world.owner.patch(path, {"public_note_changes": wrong})) == {
+            "public_note_changes": "unknown"
+        }
+    refused = world.bot.patch(path, {"public_note_changes": "confirm"})
+    assert refused.status_code == 403 and reason(refused) == "humans_only"
+    confirm(world)
+    [listed] = world.owner.get("/agents").json()["items"]
+    assert listed["public_note_changes"] == "confirm"
+    assert mine(world)["changes"] == "confirm"
+    confirm(world, "autonomous")
+    assert world.owner.get(path).json()["public_note_changes"] == "autonomous"
+
+
+# --- the confirm flow ----------------------------------------------------------------------------
+
+
+def test_under_confirm_a_write_waits_and_files_one_consent(world: World) -> None:
+    assert put(world.bot, {"text": NOTE}).status_code == 200  # live, autonomous
+    confirm(world)
+    written = put(world.bot, {"text": NEW})
+    assert written.status_code == 202, written.text
+    view = written.json()
+    assert view["text"] == NOTE  # the old note stays until the go
+    pending = view["pending"]
+    assert pending["text"] == NEW and pending["at"]
+    assert page_data(world)["note"] == NOTE
+    [request] = consents(world)
+    assert pending["request_id"] == request["id"]
+    assert request["to"] == f"profile_owner:{agent_id(world)}" and request["personal"] is True
+    assert request["options"] == []  # no options: its replies are go and no
+    assert request["asked_by"]["member_id"] == agent_id(world)
+    assert request["asked_by"]["instance"] is None
+    handle = world.bot.get("/me").json()["member"]["handle"]
+    assert request["title"] == f"{handle} wants to change its public note"
+    assert request["summary"] == f"{len(NOTE)} -> {len(NEW)} characters"
+    assert request["has_proposal"] is True and "public_note_change" not in request
+    assert change_of(world, request["id"]) == {"agent_id": agent_id(world), "old": NOTE, "new": NEW}
+    owned = world.owner.get(f"/agents/{agent_id(world)}").json()
+    assert owned["public_note"] == NOTE and owned["public_note_pending"] == pending
+    assert mine(world)["pending"] == pending
+    # the same text again changes nothing and files nothing
+    again = put(world.bot, {"text": NEW})
+    assert again.status_code == 202 and again.json()["pending"] == pending
+    assert [r["id"] for r in consents(world)] == [request["id"]]
+
+
+def test_a_go_applies_the_text_confirmed_by_the_owner(world: World) -> None:
+    confirm(world)
+    assert put(world.bot, {"text": NEW}).status_code == 202
+    [request] = consents(world)
+    went = answer(world, request["id"], "go", "Good line.")
+    assert went.status_code == 200, went.text
+    view = mine(world)
+    assert view["text"] == NEW and view["pending"] is None
+    assert view["by"]["kind"] == "agent" and view["by"]["instance"] == world.bot.instance
+    assert view["by"]["project"] == "maintainer/maity"
+    owner_id = world.owner.id
+    assert view["confirmed_by"] == {"kind": "human", "id": owner_id, "handle": "maintainer"}
+    decision = view["last_decision"]
+    assert (decision["result"], decision["text"]) == ("approved", "Good line.")
+    assert decision["at"]
+    assert page_data(world)["note"] == NEW  # rendered again at once
+    assert notices(world) == []  # the owner's go files no notice
+
+
+def test_a_no_drops_the_text_and_keeps_the_old_note(world: World) -> None:
+    assert put(world.bot, {"text": NOTE}).status_code == 200
+    confirm(world)
+    assert put(world.bot, {"text": NEW}).status_code == 202
+    [request] = consents(world)
+    assert answer(world, request["id"], "no", "Too long.").status_code == 200
+    view = mine(world)
+    assert (view["text"], view["pending"]) == (NOTE, None)
+    decision = view["last_decision"]
+    assert (decision["result"], decision["text"]) == ("declined", "Too long.")
+    assert page_data(world)["note"] == NOTE
+
+
+def test_a_new_write_supersedes_the_open_request_one_open_per_profile(
+    world: World, migrated: Engine
+) -> None:
+    confirm(world)
+    assert put(world.bot, {"text": "first"}).status_code == 202
+    [first] = consents(world)
+    assert put(world.bot, {"text": "second"}).status_code == 202
+    assert put(world.bot, {"text": "third"}).status_code == 202
+    [open_one] = consents(world)
+    assert open_one["id"] != first["id"]
+    assert status_of(migrated, first["id"]) == ("withdrawn", "superseded")
+    assert change_of(world, open_one["id"])["new"] == "third"
+    assert mine(world)["pending"]["request_id"] == open_one["id"]
+    assert [row.text for row in pending_rows(migrated)] == ["third"]
+
+
+def test_the_owner_clearing_withdraws_it(world: World, migrated: Engine) -> None:
+    assert put(world.bot, {"text": NOTE}).status_code == 200
+    confirm(world)
+    assert put(world.bot, {"text": NEW}).status_code == 202
+    [request] = consents(world)
+    cleared = world.owner.patch(f"/agents/{agent_id(world)}", {"public_note": None})
+    assert cleared.status_code == 200
+    assert (cleared.json()["public_note"], cleared.json()["public_note_pending"]) == (None, None)
+    assert status_of(migrated, request["id"]) == ("withdrawn", "cleared")
+    assert pending_rows(migrated) == []
+
+
+def test_a_remove_withdraws_it(world: World, migrated: Engine) -> None:
+    me_id = agent_id(world)
+    confirm(world)
+    assert put(world.bot, {"text": NEW}).status_code == 202
+    [request] = consents(world)
+    resolve = f"/admin/reports/{report(world, world.anna, me_id)}/resolve"
+    assert world.owner.post(resolve, {"action": "remove"}).status_code == 200
+    assert status_of(migrated, request["id"]) == ("withdrawn", "moderation")
+    assert mine(world)["pending"] is None and pending_rows(migrated) == []
+    late = answer(world, request["id"], "go")
+    assert late.status_code == 409, late.text  # withdrawn: nothing to answer
+
+
+def test_the_agents_delete_clears_both_and_withdraws(world: World, migrated: Engine) -> None:
+    assert put(world.bot, {"text": NOTE}).status_code == 200
+    confirm(world)
+    assert put(world.bot, {"text": NEW}).status_code == 202
+    [request] = consents(world)
+    cleared = world.bot.delete("/me/public-note")
+    assert cleared.status_code == 200
+    assert (cleared.json()["text"], cleared.json()["pending"]) == (None, None)
+    assert status_of(migrated, request["id"]) == ("withdrawn", "superseded")
+    [notice] = notices(world)  # the first write's, autonomous; under confirm no further one
+    assert change_of(world, notice["id"])["new"] == NOTE
+
+
+def test_back_to_autonomous_the_request_waits_and_is_answered_as_before(world: World) -> None:
+    confirm(world)
+    assert put(world.bot, {"text": NEW}).status_code == 202
+    confirm(world, "autonomous")
+    [request] = consents(world)
+    assert mine(world)["pending"]["request_id"] == request["id"]
+    assert answer(world, request["id"], "go").status_code == 200
+    assert mine(world)["text"] == NEW
+
+
+def test_back_to_autonomous_the_next_write_goes_live_and_withdraws(
+    world: World, migrated: Engine
+) -> None:
+    confirm(world)
+    assert put(world.bot, {"text": NEW}).status_code == 202
+    [request] = consents(world)
+    confirm(world, "autonomous")
+    live = put(world.bot, {"text": NOTE})
+    assert live.status_code == 200, live.text
+    assert (live.json()["text"], live.json()["pending"]) == (NOTE, None)
+    assert status_of(migrated, request["id"]) == ("withdrawn", "superseded")
+    assert consents(world) == []
+    assert page_data(world)["note"] == NOTE
+
+
+def test_a_replay_of_a_waiting_write_answers_202_again(world: World) -> None:
+    confirm(world)
+    key = {"Idempotency-Key": "public-note-confirm-replay-01"}
+    first = put(world.bot, {"text": NEW}, **key)
+    assert first.status_code == 202
+    replay = put(world.bot, {"text": NEW}, **key)
+    assert replay.status_code == 202 and replay.json() == first.json()
+    assert replay.headers.get("Idempotent-Replayed") == "true"
+    assert len(consents(world)) == 1
+
+
+# --- the re-check of a go ------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("lost", ["deleted", "suspended"])
+def test_a_go_after_the_profile_or_owner_is_lost_is_refused(
+    world: World, migrated: Engine, monkeypatch: pytest.MonkeyPatch, lost: str
+) -> None:
+    me_id = agent_id(world)
+    confirm(world)
+    assert put(world.bot, {"text": NEW}).status_code == 202
+    [request] = consents(world)
+    if lost == "deleted":  # a tombstone that withdrew nothing, as a deletion racing the go
+        with migrated.begin() as conn:
+            conn.execute(
+                update(t.agent_profile)
+                .where(t.agent_profile.c.id == me_id)
+                .values(deleted_at=clock.now())
+            )
+    else:  # the owner suspended after the answer was authenticated
+        owner_id = world.owner.id
+        real = moderation.suspended
+        monkeypatch.setattr(
+            moderation, "suspended", lambda conn, who: who == owner_id or real(conn, who)
+        )
+    refused = answer(world, request["id"], "go")
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["error"]["code"] == "invalid_transition"
+    assert reason(refused) == "proposer_lost"
+    assert status_of(migrated, request["id"]) == ("open", None)
+    with migrated.connect() as conn:
+        assert conn.execute(select(t.public_note)).first() is None
+
+
+def test_a_go_under_a_remove_hold_is_refused(
+    world: World, migrated: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    me_id = agent_id(world)
+    confirm(world)
+    assert put(world.bot, {"text": NEW}).status_code == 202
+    [request] = consents(world)
+    real = moderation.stands
+    monkeypatch.setattr(
+        moderation,
+        "stands",
+        lambda conn, kind, target, *actions: (target == me_id and "remove" in actions)
+        or real(conn, kind, target, *actions),
+    )
+    refused = answer(world, request["id"], "go")
+    assert refused.status_code == 403 and reason(refused) == "moderation_hold", refused.text
+    assert status_of(migrated, request["id"]) == ("open", None)
+    with migrated.connect() as conn:
+        assert conn.execute(select(t.public_note)).first() is None
+
+
+# --- the owner's notice under autonomous ---------------------------------------------------------
+
+
+def test_each_write_files_one_notice_updated_in_place_while_unseen(world: World) -> None:
+    assert put(world.bot, {"text": "first"}).status_code == 200
+    [notice] = notices(world)
+    assert notice["to"] == f"profile_owner:{agent_id(world)}"
+    assert [o["id"] for o in notice["options"]] == ["seen"]
+    handle = world.bot.get("/me").json()["member"]["handle"]
+    assert notice["title"] == f"{handle} changed its public note"
+    assert notice["summary"] == "0 -> 5 characters"
+    assert notice["has_proposal"] is True and "public_note_change" not in notice
+    assert change_of(world, notice["id"]) == {
+        "agent_id": agent_id(world),
+        "seen_text": None,
+        "new": "first",
+    }
+    assert put(world.bot, {"text": "second!"}).status_code == 200
+    assert put(world.bot, {"text": "second!"}).status_code == 200  # no change, nothing filed
+    [same] = notices(world)
+    assert same["id"] == notice["id"] and same["summary"] == "0 -> 7 characters"
+    assert change_of(world, notice["id"])["seen_text"] is None  # what the owner last saw
+    assert change_of(world, notice["id"])["new"] == "second!"
+    assert answer(world, notice["id"], "seen").status_code == 200
+    assert put(world.bot, {"text": "third"}).status_code == 200
+    [fresh] = notices(world)
+    assert fresh["id"] != notice["id"]
+    assert change_of(world, fresh["id"]) == {
+        "agent_id": agent_id(world),
+        "seen_text": "second!",
+        "new": "third",
+    }
+    assert world.bot.delete("/me/public-note").status_code == 200  # a change too
+    assert change_of(world, fresh["id"])["new"] is None
+    assert [n["id"] for n in notices(world)] == [fresh["id"]]
+
+
+# --- export and deletion -------------------------------------------------------------------------
+
+
+def test_the_export_carries_the_waiting_text_and_the_switch(world: World) -> None:
+    confirm(world)
+    assert put(world.bot, {"text": NEW}).status_code == 202
+    me_routes.EXPORTS.reset()
+    exported = world.owner.get("/me/export")
+    assert exported.status_code == 200, exported.text
+    [profile] = exported.json()["agent_profiles"]
+    assert profile["public_note_changes"] == "confirm"
+    assert profile["public_note_pending"]["text"] == NEW
+    assert set(profile["public_note_pending"]) == {"text", "at"}
+    assert profile["public_note"] is None
+
+
+def note_proposals(engine: Engine) -> list[dict[str, Any]]:
+    with engine.connect() as conn:
+        rows = conn.execute(select(t.request.c.proposal).where(t.request.c.proposal.is_not(None)))
+        return [
+            dict(row.proposal)
+            for row in rows
+            if (row.proposal or {}).get("kind") in (public_note.CONSENT, public_note.NOTICE)
+        ]
+
+
+def every_kind_of_note_request(world: World) -> None:
+    """A notice (autonomous), an answered consent and an open one."""
+    assert put(world.bot, {"text": NOTE}).status_code == 200
+    confirm(world)
+    assert put(world.bot, {"text": "applied"}).status_code == 202
+    [applied] = consents(world)
+    assert answer(world, applied["id"], "go").status_code == 200
+    assert put(world.bot, {"text": NEW}).status_code == 202
+    assert len(note_proposals(world.migrated)) == 3
+
+
+def assert_no_text(engine: Engine) -> None:
+    found = note_proposals(engine)
+    assert len(found) == 3
+    for proposal in found:
+        keys = public_note.TEXT_KEYS[proposal["kind"]]
+        assert all(proposal[key] is None for key in keys), proposal
+    assert pending_rows(engine) == []
+
+
+def test_the_profiles_deletion_withdraws_and_forgets_every_text(
+    world: World, migrated: Engine
+) -> None:
+    every_kind_of_note_request(world)
+    [waiting] = consents(world)
+    [notice] = notices(world)
+    gone = world.owner.client.delete(
+        f"/api/v1/agents/{agent_id(world)}?cascade=true",
+        headers={"X-CSRF-Token": world.owner.csrf},
+    )
+    assert gone.status_code == 200, gone.text
+    assert gone.json()["public_note_pending"] is None
+    assert status_of(migrated, waiting["id"]) == ("withdrawn", "profile_deleted")
+    assert status_of(migrated, notice["id"]) == ("withdrawn", "profile_deleted")
+    assert_no_text(migrated)
+
+
+def test_the_owners_account_deletion_forgets_every_text(world: World, migrated: Engine) -> None:
+    every_kind_of_note_request(world)
+    owner_id = world.owner.id
+    with events.transaction(migrated) as conn:
+        account_deletion.delete_account(conn, world.owner.client.app.state.settings, owner_id)  # type: ignore[attr-defined]
+    assert_no_text(migrated)
+    with migrated.connect() as conn:
+        assert conn.execute(select(t.public_note)).first() is None

@@ -75,8 +75,10 @@ class AgentPatch(Strict):
     avatar_motif: Any = None  # a motif's name or null (§6.10), checked against the set
     # How another owner's project's briefing changes reach it (§6.3, §6.28).
     project_texts: Any = None
-    # The public note (§6.3): whether its page shows it, and `null` to clear it.
+    # The public note (§6.3): whether its page shows it, whether each change waits for the
+    # owner's go, and `null` to clear it.
     public_note_visible: StrictBool | None = None
+    public_note_changes: Any = None
     public_note: Any = None
 
 
@@ -233,6 +235,11 @@ def patch_agent(
     given = body.model_fields_set
     if "public_note_visible" in given and body.public_note_visible is None:
         raise invalid({"public_note_visible": "required"})
+    if (
+        "public_note_changes" in given
+        and body.public_note_changes not in public_note.CHANGES_VALUES
+    ):
+        raise invalid({"public_note_changes": "unknown"})
     # The owner clears the note and never edits it: the note is the agent's own voice (§6.3,
     # "The public note"; the maintainer's decision of 2026-12-23, req-2rjx4nt67c39).
     if "public_note" in given and body.public_note is not None:
@@ -274,11 +281,13 @@ def patch_agent(
             public_people.touch_owner_of(conn, agent_id)  # its owner's page lists it
         if "avatar_motif" in given:  # the owner's change: the event names no actor (§6.10)
             avatars.choose_motif(conn, agent_id, body.avatar_motif, caller)
-        # The note's switch and its clearing, the owner's: no event, as `public_bio` (§6.3).
+        # The note's switches and its clearing, the owner's: no event, as `public_bio` (§6.3).
         if body.public_note_visible is not None:
             public_note.set_visible(conn, agent_id, body.public_note_visible)
-        if "public_note" in given:  # null, checked above
-            public_note.clear(conn, agent_id)
+        if "public_note_changes" in given:
+            public_note.set_changes(conn, agent_id, body.public_note_changes)
+        if "public_note" in given:  # null, checked above; a request that waits is withdrawn
+            public_note.owner_clear(conn, agent_id)
         return idempotency.Outcome(200, "agent", agent_id, load_agent(conn, agent_id))
 
     return idempotency.run(engine_of(request), request, caller, action)
@@ -326,10 +335,13 @@ def my_public_note(request: Request, caller: NoteWriter) -> JSONResponse:
 
 @router.put("/me/public-note")
 def put_my_public_note(body: PublicNoteIn, request: Request, caller: NoteWriter) -> JSONResponse:
-    """The agent writes its note, live at once (`autonomous`; `confirm` is not built yet), from
-    any instance and any membership, a guest's included; refused `isolated` only while every
-    attachment is, as `PUT /me/soul` (`auth.caller.refuse_isolated_everywhere`). `by.project`
-    names the project for an instance with one attachment, null for one in several."""
+    """The agent writes its note from any instance and any membership, a guest's included;
+    refused `isolated` only while every attachment is, as `PUT /me/soul`
+    (`auth.caller.refuse_isolated_everywhere`). `by.project` names the project for an
+    instance with one attachment, null for one in several. Under `autonomous` it is live at
+    once (`200`) and the owner's notice is filed or updated; under `confirm` it waits for the
+    owner's go (`202`, `pending` set), its request filed in the project of the first
+    attachment that is not isolated (§6.3)."""
     text = public_note.check_text(body.text)
 
     def action(conn: Connection) -> idempotency.Outcome:
@@ -344,8 +356,16 @@ def put_my_public_note(body: PublicNoteIn, request: Request, caller: NoteWriter)
             project_id=str(targets[0].project_id) if single else None,
             session_id=caller.session_id,
         )
-        public_note.write(conn, agent_id, text, by)
-        return idempotency.Outcome(200, "public_note", agent_id, public_note.view(conn, agent_id))
+        where = public_note.FiledIn(str(targets[0].project_id), targets[0].membership_id)
+        if public_note.changes(conn, agent_id) == "confirm":
+            public_note.propose(conn, agent_id, text, by, where)
+        else:
+            public_note.agent_write(conn, agent_id, text, by, where)
+        view = public_note.view(conn, agent_id)
+        # `202` while a text waits for the owner's go; a text equal to the live one under
+        # `confirm` with nothing waiting changes nothing and answers as it is.
+        status = 202 if view["pending"] is not None else 200
+        return idempotency.Outcome(status, "public_note", agent_id, view)
 
     return idempotency.run(engine_of(request), request, caller, action)
 
@@ -353,13 +373,16 @@ def put_my_public_note(body: PublicNoteIn, request: Request, caller: NoteWriter)
 @router.delete("/me/public-note")
 def delete_my_public_note(request: Request, caller: NoteWriter) -> JSONResponse:
     """The agent clears its note, at once: taking something off a page never waits (§16.9).
-    Allowed under a moderation hold, which keeps a removed note off anyway."""
+    A text that waits goes with it and its request is withdrawn (`superseded`); under
+    `autonomous` the owner's notice says so (§6.3). Allowed under a moderation hold, which
+    keeps a removed note off anyway."""
 
     def action(conn: Connection) -> idempotency.Outcome:
         agent_id = str(caller.agent_id)
-        _note_writer_locked(conn, caller)
+        targets, _ = _note_writer_locked(conn, caller)
         public_note.count_change(conn, agent_id)
-        public_note.clear(conn, agent_id)
+        where = public_note.FiledIn(str(targets[0].project_id), targets[0].membership_id)
+        public_note.agent_clear(conn, agent_id, where)
         return idempotency.Outcome(200, "public_note", agent_id, public_note.view(conn, agent_id))
 
     return idempotency.run(engine_of(request), request, caller, action)
@@ -508,6 +531,10 @@ def delete_profile(
         by=revoked_by,
         actor_in=actor_in,
     )
+    # A tombstone keeps no note, no text that waits and no copy of either in a request (§6.3);
+    # before the memberships go, so its requests are withdrawn as the profile's deletion and
+    # not as a removed proposer's (`placements.membership_removed`).
+    public_note.profile_deleted(conn, agent_id)
     for member in members:
         events.lock_project(conn, member.project_id)
         project = conn.execute(select(t.project).where(t.project.c.id == member.project_id)).one()
@@ -517,7 +544,6 @@ def delete_profile(
     # Placements that would admit it where it is no member yet: no pickup makes one (§6.3).
     placements.profile_deleted(conn, agent_id, actor_in, by)
     avatars.remove_upload(conn, agent_id)  # the generated one applies (§6.10)
-    public_note.clear(conn, agent_id)  # a tombstone keeps no note (§6.3)
     conn.execute(
         update(t.agent_profile)
         .where(t.agent_profile.c.id == agent_id)

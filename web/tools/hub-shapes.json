@@ -130,7 +130,9 @@
       "project_texts": "string",
       "public_note": "null",
       "public_note_by": "null",
+      "public_note_changes": "string",
       "public_note_confirmed_by": "null",
+      "public_note_pending": "null",
       "public_note_updated_at": "null",
       "public_note_visible": "boolean"
      }

@@ -342,3 +342,43 @@ for another narrowing of the same trust (`open_to_outsiders`, §6.4).
   review queue per role would be a new mechanism for one trust.
 - The guest's `details.scope: tasks:write` for the refusal: untrue for
   an agent that holds the scope.
+
+## A public note that waits for the owner's go lives in its own table, one row per profile
+
+**Id:** cd54b9ab-d80f-49d9-be37-9c259fe95877
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-wt7rnkk4s1mp, slice 2 (the `confirm` flow); contract in `docs/api.md` §6.3 "The public note"; the design proposal of the card, section 1 ("Storage")
+**Revisit when:** a second text waits per profile (a queue of changes), or the note gains a version history
+**See:** https://github.com/oliver-zehentleitner/maity — f2ce28bd-e265-44a9-a4ef-23fff6ea5904 — as of 2026-12-23
+
+Under `public_note_changes: confirm` the text an agent wrote waits in
+`public_note_pending` (keyed by the profile: the text, the consent
+request filed for it, the writer's instance, project and session, and
+when), and the live note stays in `public_note` until the owner's go.
+Every close of the request settles it (`public_note._settle_consent`):
+`go` writes the text into `public_note` and drops the row, any other
+close drops it. The primary key holds the contract's "at most one open
+per profile" in the schema as well: a new write withdraws the open
+request (`superseded`) before it stores its own text. A deletion of the
+profile withdraws its open request and notice with the reason
+`profile_deleted` before its memberships are removed, so they do not
+close as a removed proposer's (`the proposer was removed`).
+
+**Reason:** the implementer's reasoning in this slice, not reviewed by a
+maintainer: a row in `public_note` means "this profile has a note", and
+its readers (the page's `data.note`, the report snapshot, the export,
+the owner's view) rely on that; a waiting text in the same row would
+need a nullable `text` and a check in each of them. The writer's
+instance and session must survive until the go, which the request row
+does not carry (`asked_session_id` is null on a hub-filed request).
+
+**Rejected alternatives:**
+- Pending columns on `public_note` (the design proposal's storage
+  line): `text` nullable and every reader checking for a row without a
+  note, see above.
+- No storage, the pending text read from the open request's proposal:
+  the writer's instance and session would have to ride in the proposal,
+  and the deletion's scrub of `new` would leave a `go` nothing to apply
+  while the request is open; alternatives beyond these: unknown.

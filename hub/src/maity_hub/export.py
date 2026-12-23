@@ -959,6 +959,7 @@ def _agent_profiles(conn: Connection, human_id: str) -> Sequence[Any]:
             t.agent_profile.c.git_email,
             t.agent_profile.c.project_texts,
             t.agent_profile.c.public_note_visible,
+            t.agent_profile.c.public_note_changes,
             t.agent_profile.c.created_at,
             t.agent_profile.c.deleted_at,
         )
@@ -1034,6 +1035,20 @@ def _agent_views(
                 ).all()
             }
         )
+    waiting: dict[str, Any] = {}
+    for chunk in chunks(a.id for a in agents):
+        waiting.update(
+            {
+                row.agent_id: row
+                for row in conn.execute(
+                    select(
+                        t.public_note_pending.c.agent_id,
+                        t.public_note_pending.c.text,
+                        t.public_note_pending.c.created_at,
+                    ).where(t.public_note_pending.c.agent_id.in_(chunk))
+                ).all()
+            }
+        )
     by_agent: dict[str, list[Any]] = {}
     for row in memberships:
         by_agent.setdefault(row.agent_id, []).append(row)
@@ -1041,6 +1056,7 @@ def _agent_views(
     for agent in agents:
         soul = souls.get(agent.id)
         note = notes.get(agent.id)
+        pending = waiting.get(agent.id)
         views.append(
             {
                 "id": agent.id,
@@ -1073,6 +1089,13 @@ def _agent_views(
                     else None
                 ),
                 "public_note_visible": bool(agent.public_note_visible),
+                # The text that waits for the owner's go, and the owner's setting (§6.3).
+                "public_note_pending": (
+                    {"text": pending.text, "at": ts(pending.created_at)}
+                    if pending is not None
+                    else None
+                ),
+                "public_note_changes": agent.public_note_changes,
                 "memberships": [
                     _membership_view(row, names, member_ids) for row in by_agent.get(agent.id, [])
                 ],

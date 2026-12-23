@@ -92,8 +92,12 @@ def test_the_agent_writes_reads_and_clears_its_note(world: World) -> None:
     written = put(world.bot, {"text": NOTE})
     assert written.status_code == 200, written.text
     view = written.json()
-    assert set(view) == {"text", "by", "confirmed_by", "updated_at", "visible"}
+    assert set(view) == {
+        "text", "by", "confirmed_by", "updated_at", "visible", "changes", "pending",
+        "last_decision",
+    }  # fmt: skip
     assert (view["text"], view["confirmed_by"], view["visible"]) == (NOTE, None, True)
+    assert (view["changes"], view["pending"], view["last_decision"]) == ("autonomous", None, None)
     assert view["by"]["kind"] == "agent" and view["by"]["member_id"] == agent_id(world)
     assert view["by"]["instance"] == world.bot.instance
     assert view["by"]["project"] == "maintainer/maity"
