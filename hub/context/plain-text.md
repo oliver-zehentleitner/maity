@@ -27,7 +27,7 @@ the same rule.
 **Type:** decision
 **Status:** active
 **Evidence:** inferred
-**Source:** card tsk-zadkerpebgd5 (one plain-text rule for names, notes, URLs and subjects), 2026-11-14; `plain_text.py` `NOT_PLAIN`, `plain`, `plain_line`, which tsk-kpaye5hmyz39 started for a bridge's purpose; card tsk-381tbxvqydg3 (a checklist item and a restricted text take the rule), 2026-11-24
+**Source:** card tsk-zadkerpebgd5 (one plain-text rule for names, notes, URLs and subjects), 2026-11-14; `plain_text.py` `NOT_PLAIN`, `plain`, `plain_line`, which tsk-kpaye5hmyz39 started for a bridge's purpose; card tsk-381tbxvqydg3 (a checklist item and a restricted text take the rule), 2026-11-24; card tsk-meba3dzxhg3z (a public bio takes the rule, the owner's option A: `plain`, not `plain_name`), 2026-12-22
 **Revisit when:** Python's `unicodedata` gains Extended_Pictographic, an emoji sequence people use is refused in a name (one whose joiner stands after a symbol outside the emoji blocks, or one newer than the Python's Unicode data, whose code points are Cn there), or a field needs a character of the set (a name that must keep U+200D, a note that must keep a carriage return), or a migration touches the tables that hold these values anyway; also when names that look alike become a problem: the rule does not compare names, so a name of letters and spaces that reads as blank in some font, or one of Cyrillic letters that look Latin, passes; and when a ZWJ emoji in a display name shows split in a folded title (a notification title, the join page, the rules heading), which a name-aware fold would keep whole
 **See:** mail.md#one-row-never-stops-the-outbox-a-mail-that-cannot-be-built-is-failed-before-it-is-admitted-and-rows-left-in-sending-need-no-migration — 34e5cd71-12cb-4484-b03c-2c4309665605 — as of 2026-11-14
 
@@ -39,7 +39,12 @@ field the rule covers calls it: a project's name and every display name (`models
 project's links (`person_links.website_problem`), a review's subject, and a human's preferences
 (`preferences.check`); a bridge's purpose through `is_plain_line`, the same rule; a role
 rule's checklist item (`routes/projects.py` `_checklist_error`) and a card's restricted text
-(`routes/restricted.py` `_text`, keeping line feed and tab) since tsk-381tbxvqydg3. The answer keeps each field's existing reason (`control_character`,
+(`routes/restricted.py` `_text`, keeping line feed and tab) since tsk-381tbxvqydg3; a person's
+public bio (`public_people.bio_problem`, nothing kept) since tsk-meba3dzxhg3z. The bio had a set of
+its own before (C0 and the nine bidi overrides and isolates); the owner chose `plain` over
+`plain_name` for it, so an emoji ZWJ sequence is refused in a bio edit while a bio of spaces
+only stays accepted, and a bio stored before is shown unchanged and checked only when a
+`PATCH /me` sends `public_bio`. The answer keeps each field's existing reason (`control_character`,
 `not_a_url`, `format`, `multiline` for a checklist item, and `invalid` for a display name at registration and an organisation's), so a client that knew a field's reasons meets no new one there, except
 the invitation note, whose character refusal now says `control_character` rather than
 `invalid`.

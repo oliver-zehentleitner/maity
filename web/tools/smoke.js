@@ -22097,6 +22097,12 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     const refused = await win.Maity.api.patch("/me", { public_bio: "a\u0001b" }).catch((e) => e);
     await win.Maity.api.patch("/me", { public_profile: false, public_bio: null });
     expect(gone.member.public_profile === true && gone.member.public_bio === "Builds tools." && refused.details.fields.public_bio === "control_character", "public profile: the fixture takes both fields and refuses a control character");
+    // The length counts code points as the hub does: an emoji outside the BMP is one, not two.
+    const emojiBio = (n) => String.fromCodePoint(0x1F600).repeat(n);
+    const fullBio = await win.Maity.api.patch("/me", { public_bio: emojiBio(280) });
+    const longBio = await win.Maity.api.patch("/me", { public_bio: emojiBio(281) }).catch((e) => e);
+    await win.Maity.api.patch("/me", { public_bio: null });
+    expect(fullBio.member.public_bio === emojiBio(280) && longBio.details.fields.public_bio === "too_long", "public profile: a bio of 280 emoji is taken, 281 are too_long (code points, not UTF-16 units)");
     const hidden = await win.Maity.api.patch("/me", { public_presence: false });
     const shown = await win.Maity.api.patch("/me", { public_presence: true });
     expect(hidden.member.public_presence === false && shown.member.public_presence === true, "online switch: the fixture stores public_presence and answers it");

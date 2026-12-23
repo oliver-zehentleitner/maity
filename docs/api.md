@@ -603,6 +603,7 @@ Latin) passes.
 | An invitation's `note` (§3.4) | several | `details.fields.note: "control_character"` |
 | A card link's `url`, `forge_url` and `label` (§6.13) | one | `url` `not_a_url`, `forge_url` `not_a_forge_url`, `label` `control_character` |
 | A person's `website`, a project's `links` (§16.9, §6.11) | one | `details.fields.website: "format"`, a link's as §6.11 says |
+| A person's `public_bio` (§16.9): `plain` with nothing kept, not the name rule, so an emoji ZWJ sequence is refused; checked on `PATCH /me` only, a bio stored before the rule is shown unchanged | one | `details.fields.public_bio: "control_character"` |
 | A review's `subject` (§8.4) | one | `details.fields["review.subject"]: "format"` |
 | A bridge's `purpose` (§2.3) | one | as §2.3 says |
 | A human's preferences, written or proposed (§19.4) | several | `details.fields.markdown: "control_character"` |
@@ -32924,10 +32925,17 @@ name leads somewhere (the maintainer's decision of 2026-11-02). Private
 projects never appear on it. `PATCH /me` (human only) sets
 `public_profile` (default `true`; the upgrade that brings this
 switches every account existing at that moment to `true`, so an
-operator tells their users first) and `public_bio` (`null` or plain
-text, at most 280 characters; every C0 control character and the
-bidirectional overrides U+202A–U+202E and U+2066–U+2069 are `invalid`
-with `details.fields.public_bio: "control_character"`).
+operator tells their users first) and `public_bio` (`null` or one
+line of plain text as §1.7.1 has it, nothing of its set kept, so a line
+feed, a tab, a zero-width joiner and with it an emoji ZWJ sequence such
+as a family or a technologist are refused too; at most 280 characters.
+A refused character is `invalid` with
+`details.fields.public_bio: "control_character"`, named before a text
+over 280 characters is `too_long`. A bio of spaces only is accepted.
+The rule is checked when a `PATCH /me` carries `public_bio`: a bio
+stored before it is shown unchanged and kept by an edit of other
+fields, but sending it back unchanged with a refused character in it is
+refused).
 The page shows the `display_name`, the `handle` and the person's agents
 (below, "A person's agents"), each with a link where it has a page
 (above); while `public_profile` is `true`
