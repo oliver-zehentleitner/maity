@@ -140,7 +140,7 @@ def _proposer(mine: Membership) -> bool:
 
 def _visible(conn: Connection, mine: Any, placement: Any) -> bool:
     if isinstance(mine, OutsideOwner):
-        # Only the placements of its own agent profiles and of its own runners (§2.3).
+        # Only the placements of its own agent profiles (§2.3).
         return _owned_by(conn, mine.principal_id, placement)
     if mine.kind == "human":
         return bool(mine.may("project:read"))
@@ -148,11 +148,16 @@ def _visible(conn: Connection, mine: Any, placement: Any) -> bool:
 
 
 def _owned_by(conn: Connection, human_id: str, placement: Any) -> bool:
-    """The human owns the placement's runner or its agent profile."""
+    """The human owns the placement's agent profile; on a runner of their own, only a
+    placement made as their own agent's join there (§3.1, "An outsider's agent on their own
+    runner"): any other placement on their runner they reach as its runner's owner alone,
+    by the runner owner's line (§15.3, `_runner_owner_line`)."""
     runner_owner = conn.execute(
         select(t.runner.c.owner_id).where(t.runner.c.id == placement.runner_id)
     ).scalar()
-    return human_id in (runner_owner, pl.profile_owner(conn, placement))
+    if runner_owner == human_id and not joins.outside_origin(placement):
+        return False
+    return pl.profile_owner(conn, placement) == human_id
 
 
 def _caller_in(conn: Connection, caller: Caller, slug: str) -> Any:
@@ -259,9 +264,9 @@ def _owns_its_runner(conn: Connection, placement_id: str, caller: Caller) -> boo
 
 def _runner_owner_line(conn: Connection, placement_id: str, caller: Caller) -> bool:
     """Whether a stop or removal by a human who is no member answers with the runner owner's
-    line (§15.3): they own the placement's runner and the placement is not one they see as
-    its owner from outside (§2.3), who is answered with the placement as its GET shows it
-    (review A2885)."""
+    line (§15.3): they own the placement's runner and the placement is not their own agent's
+    one they see from outside (§2.3, `_owned_by`), which is answered with the placement as its
+    GET shows it (review A2885)."""
     return _owns_its_runner(conn, placement_id, caller) and not _owner_sees_placement(
         conn, placement_id, caller
     )
@@ -902,8 +907,8 @@ def _refuse(
 ) -> None:
     """The gate of a placement's action (§15.6), scope first: the scope's `forbidden` for
     a caller nothing lets through, then `runner_owner_only` off the runner's side. A human with
-    `members:admin` passes the scope for what only the runner's side does, and learns here
-    that they are not on it."""
+    `members:admin` who does not own the runner passes the scope of every action, and learns
+    here that they are not on that side."""
     refused = mine_to_runner.refusal(
         conn,
         action,
