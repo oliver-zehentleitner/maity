@@ -143,6 +143,90 @@ def test_an_isolated_agent_writes_no_note(world: World, migrated: Engine) -> Non
         assert conn.execute(select(t.public_note)).first() is None
 
 
+def note_text(engine: Engine) -> Any:
+    with engine.connect() as conn:
+        return conn.execute(select(t.public_note.c.text)).scalar_one_or_none()
+
+
+def send(world: World, method: str) -> Any:
+    if method == "PUT":
+        return put(world.bot, {"text": "the new line"})
+    return world.bot.delete("/me/public-note")
+
+
+@pytest.mark.parametrize("method", ["PUT", "DELETE"])
+@pytest.mark.parametrize("change", ["isolated", "detached"])
+def test_an_isolation_or_detach_before_the_locks_is_not_written_past(
+    world: World, migrated: Engine, monkeypatch: pytest.MonkeyPatch, method: str, change: str
+) -> None:
+    """The route reads the attachments, then locks their projects and reads them again
+    (`attached.every_locked`): an isolation or a detach that commits in between (each takes
+    the project lock) is seen there, and the note is neither written nor cleared."""
+    from maity_hub import events
+
+    assert put(world.bot, {"text": NOTE}).status_code == 200
+    me_id = agent_id(world)
+    real = events.lock_projects
+
+    def changing_first(conn: Any, project_ids: Any) -> None:
+        if change == "isolated":
+            conn.execute(
+                update(t.membership)
+                .where(t.membership.c.agent_id == me_id)
+                .values(isolated_since=clock.now(), isolated_reason="a rewrite")
+            )
+        else:
+            conn.execute(
+                update(t.instance_attachment)
+                .where(t.instance_attachment.c.credential_id == world.bot.credential_id)
+                .values(detached_at=clock.now(), detached_reason="detached")
+            )
+        real(conn, project_ids)
+
+    monkeypatch.setattr(events, "lock_projects", changing_first)
+    refused = send(world, method)
+    if change == "isolated":
+        assert refused.status_code == 403 and reason(refused) == "isolated", refused.text
+    else:  # attached nowhere any more, as `PUT /me/soul` answers it
+        assert refused.status_code == 401, refused.text
+        assert refused.json()["error"]["code"] == "unauthenticated"
+    assert note_text(migrated) == NOTE
+    with migrated.connect() as conn:  # the change in between rolled back with the refusal
+        member = conn.execute(
+            select(t.membership.c.isolated_since).where(t.membership.c.agent_id == me_id)
+        ).one()
+    assert member.isolated_since is None
+
+
+@pytest.mark.parametrize("method", ["PUT", "DELETE"])
+def test_a_deletion_of_the_profile_before_its_lock_is_not_written_past(
+    world: World, migrated: Engine, monkeypatch: pytest.MonkeyPatch, method: str
+) -> None:
+    """The profile row is locked before anything is read, as `DELETE /agents/{id}` locks it;
+    a deletion that commits before that lock leaves a tombstone, read under the lock: the
+    write refuses as the deleted profile's revoked credential would, and writes nothing."""
+    from maity_hub import principal_locks
+
+    assert put(world.bot, {"text": NOTE}).status_code == 200
+    me_id = agent_id(world)
+    real = principal_locks.lock_principal
+
+    def deleting_first(conn: Any, principal_id: str, **kwargs: Any) -> None:
+        if principal_id == me_id:
+            conn.execute(
+                update(t.agent_profile)
+                .where(t.agent_profile.c.id == me_id)
+                .values(deleted_at=clock.now())
+            )
+        real(conn, principal_id, **kwargs)
+
+    monkeypatch.setattr(principal_locks, "lock_principal", deleting_first)
+    refused = send(world, method)
+    assert refused.status_code == 401, refused.text
+    assert refused.json()["error"]["code"] == "unauthenticated"
+    assert note_text(migrated) == NOTE
+
+
 def test_ten_writes_an_hour_then_rate_limited(world: World) -> None:
     for n in range(public_note.CHANGES.limit):
         sent = (

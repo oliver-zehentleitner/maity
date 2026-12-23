@@ -42,6 +42,7 @@ from maity_hub.errors import (
     invalid,
     not_found,
     rate_limited,
+    unauthenticated,
 )
 from maity_hub.events import Actor
 from maity_hub.ids import new_id
@@ -298,6 +299,25 @@ idempotency.register(
 )
 
 
+def _note_writer_locked(conn: Connection, caller: Caller) -> tuple[list[Any], bool]:
+    """The caller's attachments for a write of its note, read under the locks that guard it.
+    The profile row first, then the attachments' projects: the order of `DELETE /agents/{id}`
+    and of `PATCH /me` with `avatar_motif`. A moderation reset holds the row until its hold
+    is written; an isolation, a detach or a revocation takes the project lock, so one that
+    landed after the first read is seen by `attached.every_locked`; a deletion of the profile
+    holds the row to its commit, and the tombstone read under it refuses as its revoked
+    credential would (`unauthenticated`). Nothing is written past any of them."""
+    agent_id = str(caller.agent_id)
+    principal_locks.lock_principal(conn, agent_id)
+    targets, single = attached.every_locked(conn, caller, None)
+    profile = conn.execute(
+        select(t.agent_profile.c.deleted_at).where(t.agent_profile.c.id == agent_id)
+    ).first()
+    if profile is None or profile.deleted_at is not None:
+        raise unauthenticated()
+    return targets, single
+
+
 @router.get("/me/public-note")
 def my_public_note(request: Request, caller: NoteWriter) -> JSONResponse:
     with engine_of(request).begin() as conn:
@@ -314,9 +334,7 @@ def put_my_public_note(body: PublicNoteIn, request: Request, caller: NoteWriter)
 
     def action(conn: Connection) -> idempotency.Outcome:
         agent_id = str(caller.agent_id)
-        targets, single = attached.every(conn, caller, None)
-        # The lock first: a moderation reset holds this row until its hold is written.
-        principal_locks.lock_principal(conn, agent_id)
+        targets, single = _note_writer_locked(conn, caller)
         moderation.refuse_held(conn, "profile", agent_id, "remove")  # a removed note stays so
         public_note.count_change(conn, agent_id)
         by = public_note.Author(
@@ -339,8 +357,7 @@ def delete_my_public_note(request: Request, caller: NoteWriter) -> JSONResponse:
 
     def action(conn: Connection) -> idempotency.Outcome:
         agent_id = str(caller.agent_id)
-        attached.every(conn, caller, None)
-        principal_locks.lock_principal(conn, agent_id)
+        _note_writer_locked(conn, caller)
         public_note.count_change(conn, agent_id)
         public_note.clear(conn, agent_id)
         return idempotency.Outcome(200, "public_note", agent_id, public_note.view(conn, agent_id))

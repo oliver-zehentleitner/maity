@@ -4225,6 +4225,7 @@ window.Maity = window.Maity || {};
     }],
     // §6.3, §6.24: the owner changes its name, git identity or handle; an old handle stays an alias.
     ["PATCH", /^\/agents\/([^/]+)$/, (m, body, path) => {
+      if (me().member.kind !== "human") fail(403, "forbidden", "only the owner of an agent profile changes it, as a human", path, { reason: "humans_only" });
       const list = fixtures()["agents.json"].items;
       const agent = list.find((a) => a.id === m[1] && !a.deleted_at);
       if (!agent || agent.owner_id !== me().member.id) fail(404, "not_found", "Not found", path);
@@ -4262,7 +4263,7 @@ window.Maity = window.Maity || {};
       return Object.assign({}, agent, noteOwnerFields(agent));
     }],
     ...["GET", "PUT", "DELETE"].map((verb) => [verb, /^\/me\/public-note$/, (m, body, path) => {
-      const { id, handle, kind } = me().member, problem = verb === "PUT" && noteProblem(body.text);
+      const { id, handle, kind, instance = null } = me().member, problem = verb === "PUT" && noteProblem(body.text), ps = me().projects || [];
       if (kind !== "agent") fail(403, "forbidden", "agents only", path, { reason: "agents_only" });
       if (problem) fail(400, "invalid", "the request does not validate", path, { fields: { text: problem } });
       if (verb !== "GET") {
@@ -4270,7 +4271,8 @@ window.Maity = window.Maity || {};
         if (recent.length >= 10) fail(429, "rate_limited", "10 an hour", path);
         noteChanges[id] = recent.concat(now);
         if (verb === "DELETE") delete mockNotes[id];
-        else if ((mockNotes[id] || {}).text !== body.text) mockNotes[id] = { text: body.text, updated_at: nowIso(), by: { kind, id, handle, member_id: id } };
+        else if ((mockNotes[id] || {}).text !== body.text) mockNotes[id] = { text: body.text, updated_at: nowIso(),
+          by: { kind, id, handle, member_id: id, instance, project: ps.length === 1 ? ps[0].full_name : null, session_id: null } };
       }
       return noteView(fixtures()["agents.json"].items.find((a) => a.id === id) || { id });
     }]),
