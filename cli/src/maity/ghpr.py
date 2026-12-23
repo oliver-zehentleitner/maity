@@ -66,26 +66,28 @@ ALLOWED = (
     "maity gh pr view [<number> | <branch>] [--json <fields>] [--comments]; "
     "maity gh pr list [--limit <n, at most 1000>] [--json]; "
     "maity gh pr edit <number> --body-file <file in this clone or the scratch> (the body only,"
-    " of your own pull request: its head is your clone's branch on this repository); for a"
-    " placed lead (a manager, with lead = true in the grant): "
+    " of your own pull request: its head is your clone's branch on this repository); "
+    "maity gh run list --commit <sha>; "
+    "maity gh run view <run id> [--job <job id>] [--log-failed] (the run's jobs with their"
+    " ids; with --log-failed the last lines of the failed steps' log, of one job with --job);"
+    " for a placed lead (a manager, with lead = true in the grant): "
     "maity gh pr merge <number> --match-head-commit <sha> --subject <text> (--body <text> |"
     " --body-file <file>); "
     "maity gh pr edit [<number> | <branch>] [--title <text>] (--body <text> | --body-file"
     " <file>); "
-    "maity gh pr ready [<number> | <branch>]; "
-    "maity gh run list --commit <sha>; "
-    "maity gh run view <run id> [--job <job id>] [--log-failed]"
+    "maity gh pr ready [<number> | <branch>]"
 )
 
 # The lead commands (tsk-pvnj16k8d6m0): what a placed lead needs daily and no placed session
-# can do with gh itself. Each needs the runner's LEAD record beside PULL_REQUESTS and the
-# member's role `manager`, read from the hub at each call (cli/context/runner.md). `pr edit`
-# is one with a narrower form for every placed agent (tsk-y2ydmwqnjrd0): without the lead's
-# grant, `pr edit <number> --body-file <file>` sets the body of the agent's own pull request
-# only (`_own_edit_command`).
+# can do with gh itself, each a write on the repository. Each needs the runner's LEAD record
+# beside PULL_REQUESTS and the member's role `manager`, read from the hub at each call
+# (cli/context/runner.md). `pr edit` is one with a narrower form for every placed agent
+# (tsk-y2ydmwqnjrd0): without the lead's grant, `pr edit <number> --body-file <file>` sets the
+# body of the agent's own pull request only (`_own_edit_command`). The two reads of CI,
+# `run list` and `run view`, were lead commands until tsk-rgeztsygayh0 and are none now: they
+# need PULL_REQUESTS alone, as `pr view` and `pr list` do, read no LEAD record and no role.
 LEAD = "gh_lead"
-LEAD_COMMANDS = frozenset({("pr", "merge"), ("pr", "edit"), ("pr", "ready"),
-                           ("run", "list"), ("run", "view")})  # fmt: skip
+LEAD_COMMANDS = frozenset({("pr", "merge"), ("pr", "edit"), ("pr", "ready")})
 LEAD_ROLE = "manager"
 # The forge kinds, from the runner's own `[forges]` list, never the hub's word
 # (cli/context/runner.md). Only GITLAB is ever written: as the first line of a GitLab
@@ -154,8 +156,10 @@ def parser(sub: argparse._SubParsersAction) -> argparse.ArgumentParser:  # type:
     argparse before anything runs."""
     gh: argparse.ArgumentParser = sub.add_parser(
         "gh",
-        help="open or read this clone's pull requests (a runner placement with pull requests)",
-        description="Pull requests on this clone's repository only, under a runner placement "
+        help="open or read this clone's pull requests and read its CI runs (a runner placement "
+        "with pull requests)",
+        description="Pull requests and CI runs on this clone's repository only, under a runner "
+        "placement "
         "whose repository's grant has pull_requests = true. " + ALLOWED,
         allow_abbrev=False,
     )
@@ -219,20 +223,24 @@ def parser(sub: argparse._SubParsersAction) -> argparse.ArgumentParser:  # type:
     ready = pr_sub.add_parser("ready", help="mark a draft ready for review" + lead,
                               allow_abbrev=False)  # fmt: skip
     ready.add_argument("selector", nargs="?", help="its number or head branch (the current one)")
-    run = gh_sub.add_parser("run", help="CI runs" + lead, allow_abbrev=False)
+    run = gh_sub.add_parser("run", help="CI runs, read only", allow_abbrev=False)
     run_sub = run.add_subparsers(dest="gh_command", required=True)
-    runs = run_sub.add_parser("list", help="the runs of a commit" + lead, allow_abbrev=False)
+    runs = run_sub.add_parser("list", help="the runs of a commit", allow_abbrev=False)
     runs.add_argument("--commit", required=True, help="the commit's full sha")
-    shown = run_sub.add_parser("view", help="a run's jobs, or its failed lines" + lead,
+    shown = run_sub.add_parser("view", help="a run's jobs, or its failed lines",
                                allow_abbrev=False)  # fmt: skip
     shown.add_argument("selector", metavar="run_id", help="the run's id (digits)")
     shown.add_argument(
         "--job",
-        help="one job, by its id (digits); gh then reads the run the job belongs to and does "
-        "not use the run id given",
+        help="one job, by its id (digits; `run view <run id>` lists the run's jobs with their "
+        "ids); gh then reads the run the job belongs to and does not use the run id given",
     )
-    shown.add_argument("--log-failed", action="store_true",
-                       help=f"the failed steps' log, its last {LOG_TAIL} lines")  # fmt: skip
+    shown.add_argument(
+        "--log-failed",
+        action="store_true",
+        help=f"the failed steps' log, its last {LOG_TAIL} lines; with several failed jobs give "
+        "--job <job id> to get one job's failed steps",
+    )
     return gh
 
 
@@ -847,7 +855,10 @@ def _lead_body(args: argparse.Namespace, root: Path, opened: clonecheck.Opened |
 
 
 def _run_command(args: argparse.Namespace, argv: list[str]) -> list[str]:
-    """`run list --commit <sha>` and `run view <id> [--job <id>] [--log-failed]`, read only."""
+    """`run list --commit <sha>` and `run view <id> [--job <id>] [--log-failed]`, read only,
+    for every placement with the pull-request grant (tsk-rgeztsygayh0): the pinned repository's
+    runs and nothing else. Every value is checked here and no other reaches gh: a full sha,
+    digits for a run and a job, maity's own field lists and limit."""
     if args.gh_command == "list":
         if not SHA.fullmatch(args.commit):
             raise Refused(
@@ -953,7 +964,8 @@ def run(args: argparse.Namespace, role_of: RoleOf | None = None) -> int:
     session can shape: the repository, the branch and the body all come from maity. A lead
     command also needs the LEAD record and the role `manager` from the hub (`role_of`), both
     checked before its body is read or gh starts; `pr edit` without them is the agent's own
-    edit (`_own_edit_command`), never a refusal for the missing grant alone."""
+    edit (`_own_edit_command`), never a refusal for the missing grant alone. The reads
+    (`pr view`, `pr list`, `run list`, `run view`) need the pull-request record alone."""
     try:
         root = clonecheck.placement_root()
     except clonecheck.Refused as exc:
