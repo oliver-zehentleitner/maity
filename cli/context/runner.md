@@ -11234,6 +11234,23 @@ Built in two pull requests, in shapes of their own (inferred):
   record never names a socket nobody listens on because of the runner's
   own order. The ssh the record names is the one on the runner's PATH,
   as the git it records.
+- **A session's prompt and its record agree** (found in the slice's own
+  re-check against the review rounds of the first pull request, before
+  its review). A start that offers no key, whatever the reason (kept
+  out, the key's files failing their checks, an offer that failed),
+  withdraws what a former start left before the session starts; an
+  earlier version returned early when the key's files failed and left a
+  former record and agent beside a session that was told it had no key.
+  Whether a record is empty is never guessed: the look for it is the
+  probe, and no answer, or a write that fails or does not end, is
+  `RecordUnknown`, which `_push_key` does not catch. The start then
+  fails as any start that fails and is tried again, and the tick's
+  withdrawal counts as not done and is tried again. The agent is ended
+  all the same, so a record that stands names a socket nobody serves,
+  and maity's own look at the socket refuses before git starts. The
+  host's name in the record's key lines is the runner's lower-case name
+  for it, whatever case the operator's `known_hosts` or the project's
+  URL use, which is what maity's reader compares with.
 - **Which configurations get a key.** The repository entry and the
   project's repository URL on the hub are without a port (the push
   record takes none, and maity compares the clone's origin with it); the

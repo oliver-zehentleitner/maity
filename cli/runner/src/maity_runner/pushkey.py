@@ -56,6 +56,16 @@ class Unavailable(Exception):
     """No push key is offered; the text says why. It never holds a key's text."""
 
 
+class RecordUnknown(Exception):
+    """Whether the placement's `push_ssh` record is empty could not be made sure: the look for
+    it got no answer, or the write that empties it failed or did not end. Never taken for
+    "empty": a start does not go on past it, and an end is not counted as done."""
+
+
+# The two whose text says, in words safe for a log, what could not be done.
+SAID = (Unavailable, RecordUnknown)
+
+
 @dataclass(frozen=True)
 class KeyMaterial:
     """What a key source hands over for one repository: the private key's text, the port of
@@ -330,42 +340,49 @@ def _record_file(agent_dir: Path) -> Path:
 def clear_record(as_user: AsUser, agent_dir: Path) -> None:
     """The placement's `push_ssh` record emptied where there is one: `maity git push` then
     refuses in words instead of looking for an agent. Whether there is one is asked with the
-    probe that answers yes, no or nothing (`AsUser.there`); no answer is an OSError, never
-    "no record", so a record is not left standing because a call failed."""
+    probe that answers yes, no or nothing (`AsUser.there`). No answer, and a write that fails
+    or does not end, are RecordUnknown, never "no record": a record is not left standing, and
+    not taken for empty, because a call failed."""
     path = _record_file(agent_dir)
     there = as_user.there(path, name_only=True)
     if there is None:
-        raise OSError(f"the agents' side gave no answer about {path}")
+        raise RecordUnknown(f"the agents' side gave no answer about the record {path}")
     if there:
-        as_user.write(path, "")
+        try:
+            as_user.write(path, "")
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise RecordUnknown(
+                f"the record {path} could not be emptied ({type(exc).__name__})"
+            ) from None
 
 
 def offer(
     as_user: AsUser, agent_dir: Path, under: Path, material: KeyMaterial, repository: str,
     loader: Callable[[AsUser, Path, str], None] | None = None,
 ) -> str:  # fmt: skip
-    """A push key offered to one placement: the record built and read back, the former record
-    emptied, the agent started with the key loaded (`start`), and the record written last, so
-    it never names a socket nobody listens on yet. The key's fingerprint. On any failure the
-    record is empty, no agent is left, and Unavailable says the step, never the key."""
+    """A push key offered to one placement: the former record emptied, the record built and
+    read back, the agent started with the key loaded (`start`), and the record written last,
+    so it never names a socket nobody listens on yet. The key's fingerprint.
+
+    On a failure no agent is left and Unavailable says the step, never the key; the record is
+    then empty for certain (it was emptied first, and after a last write that failed or did
+    not end it is emptied again). Where that cannot be made sure, RecordUnknown: the caller
+    must not go on as if no key were offered."""
     where = directory(agent_dir)
+    clear_record(as_user, agent_dir)
     try:
-        clear_record(as_user, agent_dir)
         text = record(ssh_program(), where / SOCKET, material, repository)
         shown = start(as_user, where, under, material, loader or load_key)
-        as_user.write(_record_file(agent_dir), text)
     except Unavailable:
         _forget(as_user, where, under, None)
         raise
-    except OSError as exc:
-        _forget(as_user, where, under, None)
-        raise Unavailable(f"the placement's records could not be written ({exc})") from None
-    except subprocess.SubprocessError as exc:  # a call through sudo that did not end
+    try:
+        as_user.write(_record_file(agent_dir), text)
+    except (OSError, subprocess.SubprocessError) as exc:
         try:  # the write may have landed all the same: emptied first, as in a withdrawal
             clear_record(as_user, agent_dir)
-        except (OSError, subprocess.SubprocessError):
-            pass
-        _forget(as_user, where, under, None)
+        finally:  # and the agent ended whether or not the record could be made sure of
+            _forget(as_user, where, under, None)
         raise Unavailable(
             f"the placement's records could not be written ({type(exc).__name__})"
         ) from None
@@ -374,8 +391,18 @@ def offer(
 
 def withdraw(as_user: AsUser, agent_dir: Path, under: Path) -> bool:
     """The record emptied first, then the agent ended and its directory removed (`stop`);
-    whether an agent's directory was there."""
-    clear_record(as_user, agent_dir)
+    whether an agent's directory was there. RecordUnknown when the record could not be made
+    sure of. The agent is ended all the same then, as far as it can be: a record that stands
+    names a socket nobody serves, which `maity git push` looks at before it starts git and
+    refuses in words. The withdrawal is still not done, and the caller tries it again."""
+    try:
+        clear_record(as_user, agent_dir)
+    except RecordUnknown:
+        try:
+            stop(as_user, directory(agent_dir), under)
+        except (Unavailable, OSError, subprocess.SubprocessError):
+            pass
+        raise
     return stop(as_user, directory(agent_dir), under)
 
 

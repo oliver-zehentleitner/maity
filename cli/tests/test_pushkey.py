@@ -2149,7 +2149,7 @@ def test_a_record_is_not_left_standing_because_a_call_gave_no_answer(
     monkeypatch.setattr(Sudo, "remove_tree", lambda self, path: removed.append(path))
     for answers in ({}, {"sh": (0, "unknown\n")}, {"sh": (0, "")}):
         monkeypatch.setattr(Sudo, "answers", answers)
-        with pytest.raises(OSError, match="gave no answer about .*push_ssh"):
+        with pytest.raises(pushkey.RecordUnknown, match="gave no answer about .*push_ssh"):
             pushkey.withdraw(agents, tools["agent_dir"], tools["under"])
     monkeypatch.setattr(Sudo, "answers", {"sh": (0, "no\n")})
     assert pushkey.withdraw(agents, tools["agent_dir"], tools["under"]) is False
@@ -2176,6 +2176,128 @@ def test_a_record_write_that_does_not_end_withdraws_the_offer(
         offered(tools)
     assert tools["record"].read_text() == "" and procs(tools) == {}
     assert not tools["where"].exists()
+
+
+def unanswered(monkeypatch: pytest.MonkeyPatch, tools: dict[str, Any]) -> list[bool]:
+    """The look for the placement's record gets no answer while the answer's one flag is
+    true; every other look is as ever."""
+    silent, there = [True], AsUser.there
+
+    def asked(self: AsUser, path: Path, name_only: bool = False) -> bool | None:
+        if silent[0] and path == tools["record"]:
+            return None
+        return there(self, path, name_only)
+
+    monkeypatch.setattr(AsUser, "there", asked)
+    return silent
+
+
+def test_a_record_that_cannot_be_made_sure_of_is_never_taken_for_empty(
+    tools: dict[str, Any], files: dict[str, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A start that gets no key must find no record of a former start. Where the look for it
+    gets no answer, the start does not go on (RecordUnknown leaves `_push_key`); the former
+    agent is ended all the same, so the record that stands names a socket nobody serves, and
+    maity's own look at that socket refuses. The tick's end is not done either, and is tried
+    again until the record is seen empty."""
+    sup, target, logged = stand_in(configured(files, tmp_path), tools["under"])
+    assert started(sup, target, tools) is True
+    silent = unanswered(monkeypatch, tools)
+    with pytest.raises(pushkey.RecordUnknown, match="gave no answer about the record"):
+        started(sup, target, tools, sandbox=False)
+    assert tools["record"].read_text() == written(tools)  # it stands
+    assert procs(tools) == {} and not tools["socket"].exists()  # its agent does not
+    with pytest.raises(gitpush.Refused):
+        gitpush.check_agent(str(tools["socket"]))
+    assert sup.push_held == {HELD: None}  # held: never taken for done
+    with pytest.raises(pushkey.RecordUnknown):  # a start that would offer the key: the same
+        started(sup, target, tools)
+    assert "ssh-agent" not in [c["name"] for c in calls(tools)[3:]]
+    settled(sup, target)
+    tick_end(sup)
+    assert "was not ended: the agents' side gave no answer about the record" in logged[-1]
+    assert set(sup.push_held) == {HELD} and tools["record"].read_text() == written(tools)
+    silent[0] = False
+    sup.clock[0] += supervisor.PUSH_RETRY
+    tick_end(sup)
+    assert tools["record"].read_text() == "" and sup.push_held == {}
+
+
+def test_no_session_starts_beside_a_record_that_could_not_be_made_sure_of(
+    living: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The same in a whole start: the start fails as any start that fails, no session is
+    begun, and the start is tried again; once the look answers, it offers the key anew."""
+    sup, backend, logs = living["sup"], living["backend"], living["logs"]
+    begun(living)
+    backend.exit(SESSION, 1)
+    silent = unanswered(monkeypatch, {"record": record_of(living)})
+    sup.update([stub_placement(generation=2)])
+    sup.tick()
+    joined(living)
+    assert len(backend.started) == 1 and SESSION not in backend.live  # no second session
+    assert any("start failed: RecordUnknown" in line for line in logs)
+    assert procs(living) == {} and set(sup.push_held) == {HELD}
+    silent[0] = False
+    later(living)
+    assert backend.live[SESSION].generation == 2 and list(procs(living)) == ["4242"]
+    assert record_of(living).read_text() == RECORDED
+
+
+def test_a_start_whose_key_fails_its_checks_withdraws_what_a_former_start_left(
+    tools: dict[str, Any], files: dict[str, Path], tmp_path: Path
+) -> None:
+    """No key for this start, whatever the reason: the former start's record and agent go
+    before the session starts, so its prompt (no key) and its record (none) agree."""
+    sup, target, logged = stand_in(configured(files, tmp_path), tools["under"])
+    assert started(sup, target, tools) is True
+    files["key"].chmod(0o640)  # the operator's file no longer passes
+    assert started(sup, target, tools) is False
+    assert "push key: none (push_key" in logged[-1] and "group or others" in logged[-1]
+    assert tools["record"].read_text() == "" and procs(tools) == {}
+    assert not tools["where"].exists() and sup.push_held == {}
+
+
+def test_an_offer_whose_record_cannot_be_written_nor_emptied_ends_its_agent_and_says_so(
+    tools: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    write = AsUser.write
+
+    def fails(self: AsUser, path: Path, text: str) -> Path:
+        if path == tools["record"]:
+            if text:
+                write(self, path, text)  # it landed, and the call failed all the same
+            raise OSError(5, "Input/output error")
+        return write(self, path, text)
+
+    tools["record"].parent.mkdir()
+    monkeypatch.setattr(AsUser, "write", fails)
+    with pytest.raises(pushkey.RecordUnknown, match="could not be emptied"):
+        offered(tools)
+    assert procs(tools) == {} and not tools["where"].exists()  # the agent is ended all the same
+
+
+def test_a_host_written_in_capitals_gives_a_record_maity_reads(
+    files: dict[str, Path], tmp_path: Path
+) -> None:
+    """Case, end to end: the operator's `known_hosts` and the project's repository URL may
+    write the host in any case; the runner's name for it is lower-case on both sides (the key
+    lines it hands on, the repository of the push record), and maity's reader, which wants
+    the first field of a key line to be exactly its own name for the host, takes the record."""
+    placement = {"workspace": {"repository": "https://GitLab.Example.ORG/g/sub/name.git"}}
+    repository = adapters.pushed_repository("claude-code", placement)
+    assert repository == REPOSITORY
+    for port, name in ((22, HOST), (2222, f"[{HOST}]:2222")):
+        shown = "GitLab.Example.ORG" if port == 22 else "[GITLAB.example.org]:2222"
+        files["known"].write_text(f"{shown} ssh-ed25519 {BLOB} as the operator wrote it\n")
+        other = "" if port == 22 else f"port = {port}"
+        cfg = parse(keyed(str(files["key"]), str(files["known"]), other, state=str(tmp_path)))
+        material = pushkey.push_key_for(cfg, repository)
+        assert material is not None and material.host_keys == (f"{name} ssh-ed25519 {BLOB}",)
+        text = pushkey.record("/usr/bin/ssh", tmp_path / "agent.sock", material, repository)
+        assert gitpush.ssh_record_fields(text.encode(), repository) == (
+            "/usr/bin/ssh", str(tmp_path / "agent.sock"), port, material.host_keys,
+        )  # fmt: skip
 
 
 # --- check -------------------------------------------------------------------------------------
@@ -2222,6 +2344,11 @@ def test_check_says_in_plain_words_who_gets_no_push_key_yet(
         "placements only so far; other harnesses follow in a later step",
     ]
     assert not any("can ask the agent to sign" in line for _, line in checked(cfg))
+    offered_line = "push_key: offered to Claude Code placements that start with their sandbox"
+    assert any(line.startswith(offered_line) for _, line in checked(cfg))
+    # Without a local backend there is no machine to keep that promise on: it is not made.
+    remote_only = dataclasses.replace(cfg, local=None)
+    assert not any(line.startswith(offered_line) for _, line in checked(remote_only))
 
 
 def test_checks_remedy_for_a_glab_rule_follows_the_push_key(

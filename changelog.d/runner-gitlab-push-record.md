@@ -6,8 +6,10 @@
   standard input and then writes the `push_ssh` record that names the agent's socket; the
   record is read back with maity's own reader before. A placement without a live session has
   neither: in the tick that sees the session gone, whatever ended it, at the next start and
-  when a start fails after the offer, the record is emptied before the agent is ended. The
-  runner's log
+  when a start fails after the offer, the record is emptied before the agent is ended. A
+  start that gets no key withdraws what an earlier start left first, and where the runner
+  cannot make sure that an earlier record is empty, the start fails and is tried again
+  instead of beginning a session beside it. The runner's log
   says `push key: offered (SHA256:…)` with the key's public fingerprint, or
   `push key: none (…)` with the reason.
 - runner: `maity-runner check` says, for a configuration with a `push_key`, who gets a push

@@ -415,7 +415,7 @@ def _check_push_keys(report: Report, cfg: config.Config) -> None:
         kept_out = pushkey.harness_excluded(harness_id)
         if kept_out is not None:
             report.warn(f"push_key: no push key for {kept_out}")
-        else:
+        elif cfg.local is not None:  # promised only where there is a local backend to keep it
             report.ok(
                 "push_key: offered to Claude Code placements that start with their sandbox on "
                 "this machine: there only `maity git push` reaches the key's agent, and the "

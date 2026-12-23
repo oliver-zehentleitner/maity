@@ -2395,10 +2395,13 @@ class Supervisor:
         started with the key and the `push_ssh` record written last (`pushkey.offer`);
         everywhere else, and on any failure, a former start's record is emptied and its agent
         ended (`pushkey.withdraw`). Logged for a repository whose grant names a `push_key`:
-        the key's fingerprint, or why none is offered. The start goes on without a key;
-        nothing here refuses it. The key's text is in no line and no exception
-        (pushkey.Unavailable). `_start` withdraws the offer again if the start fails after it
-        (`_push_rollback`).
+        the key's fingerprint, or why none is offered. The start goes on without a key, with
+        one exception: where a former start's record cannot be made sure to be empty
+        (pushkey.RecordUnknown leaves here), the start fails as any start that fails, and is
+        tried again: no session starts beside a record that may still name a key's agent. So
+        a session's prompt and its record agree: a key offered and the record written, or no
+        key and no record. The key's text is in no line and no exception. `_start` withdraws
+        the offer again if the start fails after it (`_push_rollback`).
 
         The placement's state is "starting" (`_launch` made it so; a start that did not come
         from there claims it here, under the same lock), so this thread alone touches the
@@ -2425,19 +2428,26 @@ class Supervisor:
         as_user, under = target.as_user, target.agent_files
         failed = False  # a former agent that stays is said whatever the grant names
         try:
+            material, repository = None, ""
             if why is None:
                 repository = adapters.pushed_repository(context.harness.id, p)
-                material = pushkey.push_key_for(self.cfg, repository)
-                if material is not None:
-                    shown = pushkey.offer(as_user, context.agent_dir, under, material, repository)
-                    self.log(f"{p['id']}: push key: offered ({shown})")
-                    return True
-                why = "the repository's grant names no push_key"
+                try:
+                    material = pushkey.push_key_for(self.cfg, repository)
+                    if material is None:
+                        why = "the repository's grant names no push_key"
+                except pushkey.Unavailable as exc:  # the key's files fail their checks
+                    why, failed = str(exc), True
+            if material is not None:
+                shown = pushkey.offer(as_user, context.agent_dir, under, material, repository)
+                self.log(f"{p['id']}: push key: offered ({shown})")
+                return True
+            # No key for this start, whatever the reason: what a former start left goes, the
+            # record first. This start's session finds no record and no agent of another's.
             pushkey.withdraw(as_user, context.agent_dir, under)
             with self.lock:  # seen gone, or seen never there: starting -> absent
                 self.push_held.pop(held, None)
-        except pushkey.Unavailable as exc:
-            why, failed = str(exc), True
+        except pushkey.Unavailable as exc:  # an offer that failed, or an agent that stays:
+            why, failed = str(exc), True  # the record is empty either way (emptied first)
         except (OSError, subprocess.SubprocessError) as exc:
             failed = True
             why = f"the agent's directory could not be looked at ({type(exc).__name__})"
@@ -2460,8 +2470,8 @@ class Supervisor:
         agent_dir = target.agent_files / "agents" / pid
         try:  # the record emptied first, then the agent ended
             ended = pushkey.withdraw(target.as_user, agent_dir, target.agent_files)
-        except (pushkey.Unavailable, OSError, subprocess.SubprocessError) as exc:
-            said = str(exc) if isinstance(exc, pushkey.Unavailable) else type(exc).__name__
+        except (*pushkey.SAID, OSError, subprocess.SubprocessError) as exc:
+            said = str(exc) if isinstance(exc, pushkey.SAID) else type(exc).__name__
             self.log(f"{pid}: push key: the agent on {target.name} was not ended: {said}")
             with self.lock:  # never forgotten: held, to be settled and tried again
                 self.push_held.setdefault(held, None)
@@ -2519,8 +2529,8 @@ class Supervisor:
         try:
             ended = pushkey.withdraw(target.as_user, agent_dir, target.agent_files)
             gone = True
-        except (pushkey.Unavailable, OSError, subprocess.SubprocessError) as exc:
-            said = str(exc) if isinstance(exc, pushkey.Unavailable) else type(exc).__name__
+        except (*pushkey.SAID, OSError, subprocess.SubprocessError) as exc:
+            said = str(exc) if isinstance(exc, pushkey.SAID) else type(exc).__name__
             self.log(f"{pid}: push key: the agent on {target.name} was not ended: {said}")
         finally:
             with self.lock:
