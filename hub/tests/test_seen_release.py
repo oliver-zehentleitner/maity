@@ -30,6 +30,8 @@ def test_null_until_marked_then_replaced_and_null_clears(
     assert done.status_code == 200, done.text
     assert done.json()["member"]["seen_release"] == "0.1.3"  # the answer is `/me` as it is now
     assert _seen(owner) == "0.1.3"
+    me = owner.get("/bootstrap").json()["me"]  # a part: its status and the route's body (§5.4)
+    assert (me["status"], me["body"]["member"]["seen_release"]) == (200, "0.1.3")
     # The hub does not order versions: the dashboard does; an older one is stored as given.
     for version in ("0.1.0a13", "1.2.0rc1", "1.0.0-beta.2", "0.1.4+local.1", "0.1.2"):
         assert owner.patch("/me", {"seen_release": version}).status_code == 200, version
@@ -74,6 +76,12 @@ def test_what_is_refused_names_the_field_and_changes_nothing(
     assert _fields(bad_with_good) == {"seen_release": "format"}
     me = owner.get("/me").json()["member"]
     assert (me["seen_release"], me["interface_language"]) == ("0.1.3", None)
+    # A valid version beside a field the hub refuses is not stored either (review of #2825).
+    good_with_bad = owner.patch(
+        "/me", {"seen_release": "0.2.0", "experiment_notice_understood": False}
+    )
+    assert _fields(good_with_bad) == {"experiment_notice_understood": "must_be_true"}
+    assert _seen(owner) == "0.1.3"
 
 
 def test_only_a_human_has_it(make_client: ClientFactory, migrated: Engine) -> None:

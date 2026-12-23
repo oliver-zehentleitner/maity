@@ -567,6 +567,9 @@ def test_the_shell_names_its_files_and_lists_those_loaded_later(
         ("js/app.js", "// app"),
         ("js/i18n/de.js", "// de"),
         ("js/whats-new.js", "// new"),
+        # Near matches of a listed file are other files: not listed (review of #2825).
+        ("js/whats-new.js.map", "{}"),
+        ("js/whats-new.js.bak", "// old"),
         ("js/other.js", "// other"),
         ("vendor/keep-the-why/ktw-core.js", "// ktw"),
         ("brand/a<b.svg", "<svg/>"),
@@ -586,7 +589,8 @@ def test_the_shell_names_its_files_and_lists_those_loaded_later(
         name: hashlib.sha256(body.encode()).hexdigest()[:16]
         for name, body in (("de", "// de"), ("new", "// new"), ("ktw", "// ktw"), ("svg", "<svg/>"))
     }
-    assert later == {  # js/other.js is loaded by the shell itself, if at all: not listed
+    # js/other.js is loaded by the shell itself, if at all: not listed; nor are the near matches.
+    assert later == {
         "brand/a<b.svg": digest["svg"],
         "js/i18n/de.js": digest["de"],
         "js/whats-new.js": digest["new"],
