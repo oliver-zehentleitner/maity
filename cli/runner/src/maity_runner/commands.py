@@ -29,6 +29,7 @@ from . import (
     installers,
     keeper,
     operate,
+    pushkey,
     scratch,
     serve,
     skills,
@@ -253,6 +254,13 @@ DEFAULTS = (
         'gitlab.com = "gitlab" built in; "<host>" = "gitlab" adds one (a host no entry lists '
         "is GitHub's)",
     ),
+    (
+        "repositories.<name>.push_key",
+        "unset (no push key); the file of an ssh key that may write this one GitLab "
+        'repository, with [forge_ssh."<host>"] for its host. Checked, and no agent started yet',
+    ),
+    ("forge_ssh.<host>.known_hosts", "required; the file of that GitLab host's ssh keys"),
+    ("forge_ssh.<host>.port", "22"),
 )
 
 EXPLAIN = (
@@ -374,6 +382,28 @@ def _check_forges(report: Report, cfg: config.Config) -> None:
             )
         elif kind == ghpr.GITLAB:
             report.ok(f"repositories on {host} are recorded as GitLab's ([forges])")
+
+
+def _check_push_keys(report: Report, cfg: config.Config) -> None:
+    """Each repository whose grant names a `push_key`: its file and its host's keys read as a
+    start would read them (pushkey.push_key_for), a failure an error with its reason, and what
+    this version does with a key that passes. The key's text is in no line. Nothing is said
+    for a configuration without a `push_key`."""
+    for name, grant in sorted(cfg.repositories.items()):
+        if grant.push_key is None:
+            continue
+        try:
+            material = pushkey.push_key_for(cfg, name)
+        except pushkey.Unavailable as exc:
+            report.error(f"repositories.{name}: push_key: {exc}")
+            continue
+        count = len(material.host_keys) if material is not None else 0
+        report.ok(
+            f"repositories.{name}: push_key {grant.push_key} and {count} host key(s) pass "
+            "the checks"
+        )
+        if not pushkey.RECORD_WRITTEN:
+            report.warn(f"repositories.{name}: push_key: {pushkey.NOT_BUILT}")
 
 
 def _check_git(report: Report, cfg: config.Config) -> None:
@@ -1579,6 +1609,7 @@ def cmd_check(args: argparse.Namespace) -> int:
     _check_state(report, cfg)
     _check_repositories(report, cfg)
     _check_forges(report, cfg)
+    _check_push_keys(report, cfg)
     _check_git(report, cfg)
     _check_skills(report, cfg)
     if cfg.ssh is not None:
