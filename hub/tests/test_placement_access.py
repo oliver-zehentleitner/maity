@@ -149,7 +149,7 @@ def test_the_table() -> None:
     } == pa.BY_RELATION
     profile_owner = {Action.START, Action.STOP, Action.RETENTION, Action.RESTART, Action.DELETE}
     assert profile_owner == pa.BY_PROFILE_OWNER
-    assert {Action.SPEC, Action.START, Action.RESTART} == pa.BY_ADMIN
+    assert frozenset(Action) - {Action.CREATE} == pa.BY_ADMIN
     assert frozenset(Action) == pa.BY_PROPOSER
     assert {Action.CREATE, Action.SPEC, Action.START, Action.RESTART} == pa.RUNNER_SIDE_ONLY
     side = {RunnerRelation.ADMIN_OWNER, RunnerRelation.OWNER, RunnerRelation.OWNERS_AGENT}
@@ -173,22 +173,23 @@ def test_what_a_patch_is(spec: bool, starts: bool, stop_only: bool, action: Acti
 def _by_hand(
     value: RunnerRelation, action: Action, profile_owner: bool, proposer: bool, admin: bool
 ) -> str | None:
-    """The gates as `routes/placements` wrote them before the table, booleans and all."""
+    """The gates as `routes/placements` wrote them before the table, booleans and all, with
+    one change since (tsk-n3rj1txpgwhj): a human with `members:admin` whom nothing else lets
+    through is refused for the runner's side on every action, not for the scope."""
     right = value is RunnerRelation.ADMIN_OWNER
     owns = value in (RunnerRelation.ADMIN_OWNER, RunnerRelation.OWNER)
     side = value is not RunnerRelation.NONE
     if action is Action.RESTART:
-        allowed, needs_side = right or profile_owner or admin or proposer, True
+        allowed, needs_side = right or profile_owner or proposer, True
     elif action is Action.DELETE:
         allowed, needs_side = right or proposer or owns or profile_owner, False
     else:
         spec, starts = action is Action.SPEC, action is Action.START
         stop_only = action is Action.STOP
         allowed = right or proposer or (profile_owner and not spec) or (stop_only and owns)
-        allowed = allowed or (admin and (spec or starts))
         needs_side = spec or starts
     if not allowed:
-        return "scope"
+        return "side" if admin else "scope"
     return "side" if needs_side and not side else None
 
 
@@ -231,6 +232,23 @@ def test_the_table_refuses_as_the_routes_did_by_hand(owners: Owners, action: Act
         )
         case = (kind, value, profile_owner, proposer, admin)
         assert found == _by_hand(value, action, profile_owner, proposer, admin), case
+
+
+def test_an_admin_off_the_runner_is_refused_for_the_side_on_every_action(owners: Owners) -> None:
+    """`members:admin` without the runner: `side` (`runner_owner_only`) on every action, a stop,
+    the retention and a removal included; as the profile's owner, what that row gives."""
+    found = pa.relation(_human("hum-other", True), RUNNER)
+    for action in PATCH_LIKE:
+        refused = found.refusal(NO_CONN, action, profile_owner=False, proposer=False, admin=True)
+        assert refused == "side", action
+    for action in (Action.STOP, Action.RETENTION, Action.DELETE):
+        refused = found.refusal(NO_CONN, action, profile_owner=True, proposer=False, admin=True)
+        assert refused is None, action
+    plain = pa.relation(_human("hum-other", False), RUNNER)
+    for action in PATCH_LIKE:
+        refused = plain.refusal(NO_CONN, action, profile_owner=False, proposer=False, admin=False)
+        assert refused == "scope", action
+    assert owners.calls == 0
 
 
 def test_a_creation_is_its_own_consent_for_the_runners_owner_alone(owners: Owners) -> None:

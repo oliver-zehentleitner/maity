@@ -14,8 +14,8 @@ relation costs no statement.
 What a relation lets a caller do is one table (`BY_RELATION`); the other inputs of the gate
 stay inputs of their own, read by the route where it always read them: the agent profile's
 owner (`BY_PROFILE_OWNER`), `agents:propose` (`BY_PROPOSER`) and a human's `members:admin`
-without the runner (`BY_ADMIN`), which passes the scope for what only the runner's side does
-and then learns it is not on it (`RUNNER_SIDE_ONLY`). The scope comes first (`refusal`).
+without the runner (`BY_ADMIN`), which passes the scope of every action and then learns it
+is not on the runner's side (`runner_owner_only`). The scope comes first (`refusal`).
 
 Not here: a human who is no member of the project (`routes/placements`, the runner owner's
 line and `access.OutsideOwner`), which is decided before any membership or runner is read."""
@@ -62,9 +62,10 @@ BY_RELATION: dict[RunnerRelation, frozenset[Action]] = {
 }
 # The agent profile's owner: everything on its placement but a change of spec.
 BY_PROFILE_OWNER = ALL - {Action.CREATE, Action.SPEC}
-# A human with `members:admin` who does not own the runner passes the scope for what only the
-# runner's side does, and is refused below for not being on it.
-BY_ADMIN = frozenset({Action.SPEC, Action.START, Action.RESTART})
+# A human with `members:admin` who does not own the runner passes the scope of every action on
+# a placement and is refused below for not being on the runner's side (`runner_owner_only`),
+# a stop, the retention and a removal as much as what only that side does.
+BY_ADMIN = ALL - {Action.CREATE}
 # An agent with `agents:propose`: every action, a creation and a change of spec as proposals.
 BY_PROPOSER = ALL
 # Only the runner's side: creating, changing the spec, starting and restarting (§15.4).
@@ -163,20 +164,20 @@ class Relation:
     ) -> Refusal | None:
         """What refuses `action`, scope first: `scope` when neither the relation, the profile's
         ownership, `agents:propose` nor `members:admin` lets it through; then `side` when only
-        the runner's side does it and the caller is not on it. None: allowed. Not for
-        `CREATE`: a creation's scope is its own (`members:admin`, the member rule or
-        `agents:propose`, checked by `create_placement` before the runner is read), which these
-        tables do not hold, so it asks `grants` and `on_side` alone."""
+        `members:admin` let it through (`BY_ADMIN`: what the runner's owner does, asked by
+        one who is not), or when only the runner's side does it and the caller is not on it.
+        None: allowed. Not for `CREATE`: a creation's scope is its own (`members:admin`, the
+        member rule or `agents:propose`, checked by `create_placement` before the runner is
+        read), which these tables do not hold, so it asks `grants` and `on_side` alone."""
         if action is Action.CREATE:
             raise ValueError("a creation decides its scope itself: ask grants and on_side")
-        passes = (
+        others = (
             (proposer and action in BY_PROPOSER)
             or (profile_owner and action in BY_PROFILE_OWNER)
-            or (admin and action in BY_ADMIN)
             or self.grants(conn, action)
         )
-        if not passes:
-            return "scope"
+        if not others:
+            return "side" if admin and action in BY_ADMIN else "scope"
         if action in RUNNER_SIDE_ONLY and not self.on_side(conn):
             return "side"
         return None

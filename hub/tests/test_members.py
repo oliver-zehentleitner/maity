@@ -8,7 +8,7 @@ from typing import Any
 import pytest
 from sqlalchemy import Engine, select, update
 
-from maity_hub import clock
+from maity_hub import clock, scopes
 from maity_hub import tables as t
 from tests import factory, flow
 from tests.conftest import ClientFactory
@@ -216,6 +216,29 @@ def test_member_changes_are_checked(
     agent = flow.agent(make_client, owner)
     response = owner.patch(f"/projects/maintainer/maity/members/{agent.id}", body)
     assert response.json()["error"]["details"]["fields"] == fields
+
+
+def test_a_proxy_is_kept_at_a_trust_a_proxy_holds(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine
+) -> None:
+    """§2.3: a PATCH that leaves a proxy at a trust outside `scopes.PROXY_TRUSTS` is `invalid`
+    (`proxy_needs_admin`), the fact `GET …/roles` reads for `proxy_adds` (tsk-dt17w52jpepm)."""
+    human = flow.human(make_client, migrated, "deputy")
+    factory.membership(migrated, _project_id(migrated), "member", human_id=human.id)
+    path = f"/projects/maintainer/maity/members/{human.id}"
+    for trust in scopes.TRUSTS:
+        if trust in scopes.PROXY_TRUSTS:
+            continue
+        refused = owner.patch(path, {"trust": trust, "role": "proxy"})
+        assert refused.status_code == 400, (trust, refused.text)
+        assert refused.json()["error"]["details"]["fields"] == {"role": "proxy_needs_admin"}
+    [held] = scopes.PROXY_TRUSTS
+    made = owner.patch(path, {"trust": held, "role": "proxy"})
+    assert (made.status_code, made.json()["role"]) == (200, "proxy"), made.text
+    for trust in scopes.TRUSTS:
+        if trust not in scopes.PROXY_TRUSTS:
+            left = owner.patch(path, {"trust": trust})
+            assert left.json()["error"]["details"]["fields"] == {"role": "proxy_needs_admin"}
 
 
 def test_the_last_owner_stays(owner: flow.Human) -> None:

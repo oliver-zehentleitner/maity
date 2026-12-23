@@ -1802,7 +1802,9 @@ outside included), `OWNERS_AGENT` (an agent whose own human owns it) and
 `NONE`. `BY_RELATION` says what each value lets through as its own
 consent; `BY_PROFILE_OWNER`, `BY_PROPOSER` and `BY_ADMIN` say what the
 other inputs let through, and `RUNNER_SIDE_ONLY` what then needs the
-runner's side. `Relation.refusal` answers the scope first (`scope`, the
+runner's side; what `BY_ADMIN` alone lets through (an admin who does not
+own the runner, every action since tsk-n3rj1txpgwhj) is refused for the
+side too. `Relation.refusal` answers the scope first (`scope`, the
 route's `forbidden` with `details.scope`), then the side (`side`,
 `runner_owner_only`). `create_placement`, `patch_placement`,
 `restart_placement` and `delete_placement` ask it in place of
@@ -1841,7 +1843,9 @@ the retention).
   `_outside_owner`, which takes the project lock. They keep their
   queries, their place and the lock order. An `access.OutsideOwner` that
   reaches the membership path is a human for the relation (`OWNER` on
-  its own runner).
+  its own runner); on its own runner it reaches it only for its own
+  agent's placement made there under §3.1 (`_owned_by`), any other
+  placement there being the runner owner row's.
 
 **Reason:** the gates of four routes were five predicates with three
 query shapes and a `PATCH` of six booleans; one value and one table

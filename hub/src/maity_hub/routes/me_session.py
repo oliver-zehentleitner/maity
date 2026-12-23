@@ -26,6 +26,7 @@ from maity_hub import (
     cross_chats,
     environment,
     events,
+    first_steps,
     group_chats,
     handles,
     handover,
@@ -208,6 +209,7 @@ class MePatch(Strict):
     start_tabs: list[str] | None = None  # §5.1 "Start tabs": the whole list; null resets it
     starred: list[str] | None = None  # §5.1 "Stars": the whole list; null is `required`
     experiment_notice_understood: Any = None  # §5.1 "Experiment notice": only `true`
+    first_steps: Any = None  # §5.1 "First steps": an object merged key by key, or null
     avatar_motif: Any = None  # an agent's own motif or null (§6.10)
     # The project an agent's `paused` or `dormant` is for (§5.3, "Per project"); without it,
     # every attachment that is not isolated.
@@ -227,6 +229,7 @@ HUMAN_FIELDS = (
     "start_tabs",
     "starred",
     "experiment_notice_understood",
+    "first_steps",
 )
 
 
@@ -577,11 +580,12 @@ def _packet(
     connections = bridges.views(conn, [mine.id])[mine.id]  # §2.3
     bridging_for = connections["bridging_for"]
     # An agent with trust `outside` reads the project as its owner reads it from outside
-    # (§2.3 "Outside"): not the rules' text, which `GET …/rules` serves, and the rest of the
-    # packet as `_from_outside` narrows it.
-    outside = access.reads_from_outside(mine)
+    # (§2.3 "Outside"): not the rules' text, which `GET …/rules` serves, no onboarding, its
+    # soul alone of the memory, and the rest of the packet as `_from_outside` narrows it; the
+    # view of what it is told leaves out the same (`told.member_parts_given`, §19.3.1).
+    member_parts = told.member_parts_given(mine)
     # The supervised duty and a bridge's guide are in every packet: neither moves the version.
-    if not outside and (changed or body.supervisor is not None or bridging_for):
+    if member_parts and (changed or body.supervisor is not None or bridging_for):
         rules_block["markdown"] = rules.for_member(
             conn,
             project,
@@ -685,13 +689,13 @@ def _packet(
         "hub_version": __version__,
         # First of the contents: the soul is what an agent loads before anything (§19.3).
         "memory": (
-            memory.outside_packet_block(conn, mine, agent.id, cursor)
-            if outside
-            else memory.packet_block(conn, mine, agent.id, cursor)
+            memory.packet_block(conn, mine, agent.id, cursor)
+            if member_parts
+            else memory.outside_packet_block(conn, mine, agent.id, cursor)
         ),
         **(
             {"onboarding": check_in}
-            if not outside
+            if member_parts
             and (
                 check_in := onboarding.hint(
                     conn, project, mine.row, supervised=body.supervisor is not None
@@ -801,7 +805,7 @@ def _packet(
         "peers": peers,
         "operations": operations(project, mine.trust, mine.role_base, full_name),
     }
-    return _from_outside(conn, packet, mine) if outside else packet
+    return packet if member_parts else _from_outside(conn, packet, mine)
 
 
 # The keys of the packet's `project` an agent with trust `outside` reads (§2.3 "Outside"): those
@@ -846,9 +850,7 @@ def _from_outside(conn: Connection, packet: dict[str, Any], mine: Membership) ->
     own = packet["me"]["member_id"]
     packet["areas"] = [a for a in packet["areas"] if a["owner"] in shown or a["owner"] == own]
     packet["preferences"] = {
-        **preferences_block,
-        "items": [],
-        "truncated": False,
+        **preferences.from_outside(preferences_block),
         "changed_since_cursor": False,
     }
     # Its `requests` stay as `_requests_block` read them: its own asks of its owner alone.
@@ -1126,6 +1128,15 @@ def patch_me(body: MePatch, request: Request, caller: AnyCaller) -> JSONResponse
         if "starred" in given:  # private: no event, no notice (§5.1 "Stars")
             bound = limits.bounded(conn, settings_of(request), limits.STARRED)
             values["starred"] = stars.checked(conn, caller.human_id, body.starred, bound)
+        if "first_steps" in given:  # private: no event, no notice (§5.1 "First steps")
+            stored = conn.execute(
+                select(t.human.c.first_steps)
+                .where(t.human.c.id == caller.human_id)
+                .with_for_update()
+            ).scalar_one()
+            values["first_steps"] = first_steps.written(
+                conn, caller.human_id, stored, body.first_steps, clock.now()
+            )
         if "experiment_notice_understood" in given:
             # §5.1, "Experiment notice": only a confirmation, and the first one is kept.
             if body.experiment_notice_understood is not True:
