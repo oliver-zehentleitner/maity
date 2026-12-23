@@ -6339,7 +6339,11 @@ its end, and a whole log would flood the lead's context.
 **Rejected alternatives:**
 - Letting a merge queue take the merge: the queue chooses the method and
   merges later, so neither the squash nor the expected head would still
-  be maity's to promise.
+  be maity's to promise. (Superseded by
+  bdc874e6-0f01-45db-a4bf-223d44d483fb, 2026-12-23: main gets a merge
+  queue, and `pr enqueue` hands the merge to it after checking that the
+  queue squashes and naming the approved head as the expected one; `pr
+  merge` itself still merges only directly.)
 - The queue fields through `gh pr view --json` (round 5): gh does not
   export them there, so a standard gh refused the read and maity every
   merge (review A1804 of round 5).
@@ -11456,3 +11460,96 @@ is what the forge lets the key write: hence one key per repository.
 - Extending the `push` record with these lines: every maity in use reads
   three lines there, and the key's record would then change with the
   forge kind's.
+
+## A placed lead puts an approved head into the merge queue with `maity gh pr enqueue`; `pr merge` still merges only directly
+
+**Id:** bdc874e6-0f01-45db-a4bf-223d44d483fb
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the owner's decision of 2026-12-23 to merge main through a merge queue, and the lead's requirements for the command the same day (the checks, the order of the calls, the author printed, the CLI before the switch); `cli/src/maity/ghpr.py`, `cli/tests/test_ghpr.py`
+**See:** runner.md#a-placed-lead-merges-edits-readies-and-reads-ci-through-maity-gh-gated-by-a-grant-and-the-hubs-role — fada2113-3767-4eb2-a26a-c21e693a4e1a — as of 2026-12-23
+**Revisit when:** the first queued merges show a squash subject, body or author other than the command prints, GitHub renames or drops a field or mutation the command reads (`isMergeQueueEnabled`, `isInMergeQueue`, `mergeQueue.configuration.mergeMethod`, `enqueuePullRequest`, `dequeuePullRequest`), the hub's approved-head read is built for `pr merge`, or the queue is switched off for good
+
+`maity gh pr enqueue <number> --match-head-commit <sha> --subject <text>
+(--body <text> | --body-file <file>)` is a lead command beside `pr merge`,
+behind the same gates: the runner's LEAD record in this placement's own
+directory and the hub's role `manager`, read at the call. Its arguments
+are checked as the merge's are: the number, the head's full sha, a
+one-line subject, and the body as the merge takes it (`--body` or a
+`--body-file` in the clone or the scratch, UTF-8, at most 65536 bytes,
+the `Co-Authored-By:` and "Generated with/by" footer lines dropped). Then,
+in this order:
+
+1. One GraphQL read of the pull request and its repository: the node id,
+   the title, the base, the head, `isMergeQueueEnabled`,
+   `isInMergeQueue`, the author (login, name, public email, database id)
+   and the repository's allowed merge methods. Any field missing or of
+   another type refuses.
+2. Refused unless the base has a queue, the pull request is not in it and
+   its head is the sha named.
+3. A second read, `mergeQueue(branch: <base>).configuration.mergeMethod`.
+   `SQUASH` passes; any other method refuses. When GitHub gives no method
+   (a field it does not have, no right to read the configuration, a
+   failed read), the repository must allow squash merging only, so no
+   queue on it can merge another way. The command prints which check it
+   used.
+4. The title and body are set with the one REST PATCH `pr edit` makes.
+5. The first read again: refused unless the head is still the sha named,
+   the title is the subject and the pull request is still outside the
+   queue.
+6. It prints the account the squash is credited to (login, name, public
+   email and GitHub's no-reply address `<id>+<login>@users.noreply.github.com`)
+   and the subject with ` (#<number>)`, both marked "verify on first use".
+7. `enqueuePullRequest` with the sha named as `expectedHeadOid`, so GitHub
+   refuses a head that moved after the second read. It prints the entry's
+   position and state.
+
+`maity gh pr dequeue <number>` takes a queued pull request out with
+`dequeuePullRequest`, refused unless the read says it is in the queue. `pr
+merge` is unchanged and still refuses on a base branch with a queue; its
+refusal now names `pr enqueue`. Every GraphQL document is fixed text, and
+the owner, the name, the number, the base, the node id and the head go as
+variables.
+
+**Reason:** the owner decided that main merges through a merge queue, so
+that a pull request no longer reruns its CI after every overlapping
+merge. Today's `pr merge` refuses on such a branch by design: a queue
+chooses the method and the moment, so `--squash` and
+`--match-head-commit` would be flags, not the outcome. A placed lead
+needs another way to merge there that still promises the two things the
+merge promised. The squash is checked against the queue's own
+configuration, or against the repository allowing nothing else. The
+approved head is GitHub's `expectedHeadOid`. GitHub's queue takes no
+message per merge: it squashes with the repository's default message.
+So the subject and body the lead writes become the pull request's title
+and description before the enqueue. The lead checks the author of every
+squash today, so the command prints it before enqueueing. The approvals
+stay the review's: the command adds no gate of its own on them, and the
+lead enqueues only after the MERGE-READY for the exact head. The CLI
+ships before the queue is switched on, since `pr merge` stops working
+for main at the switch.
+
+**Rejected alternatives:**
+- Switching the queue on before this command ships, with the lead or the
+  owner enqueueing by hand in GitHub's web view: the placed lead could not
+  merge at all in between, and a hand enqueue names no expected head and
+  prints no author.
+- `--auto` (GitHub's auto-merge, which enqueues once the checks pass): it
+  defers the enqueue to a later moment the lead does not see. A head
+  pushed meanwhile could be what goes in, unless GitHub drops the request,
+  which is GitHub's to decide. It also widens what a placed lead can do
+  (fada2113 left it out for the same reason).
+- `pr merge` that enqueues when it finds a queue: one command would
+  promise a direct squash on one branch and a later one on another. Its
+  output and exit would mean different things depending on a setting the
+  lead does not see at the call.
+- A jump to the front of the queue (`jump: true`): it rebuilds every entry
+  behind it, and no daily case needs it.
+
+**Known gap:** the subject, body and author the squash gets are GitHub's
+to set, from the repository's default squash message. The command prints
+what it expects, and the lead checks the first queued merge on main
+before a second goes in. The GraphQL fields and mutations above follow
+GitHub's schema as documented; they were exercised against a stand-in for
+gh in the tests, not against GitHub.

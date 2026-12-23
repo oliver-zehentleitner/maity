@@ -21,6 +21,7 @@ import subprocess
 import sys
 import tempfile
 from collections.abc import Callable, Mapping
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -70,6 +71,9 @@ ALLOWED = (
     " placed lead (a manager, with lead = true in the grant): "
     "maity gh pr merge <number> --match-head-commit <sha> --subject <text> (--body <text> |"
     " --body-file <file>); "
+    "maity gh pr enqueue <number> --match-head-commit <sha> --subject <text> (--body <text> |"
+    " --body-file <file>); "
+    "maity gh pr dequeue <number>; "
     "maity gh pr edit [<number> | <branch>] [--title <text>] (--body <text> | --body-file"
     " <file>); "
     "maity gh pr ready [<number> | <branch>]; "
@@ -84,8 +88,11 @@ ALLOWED = (
 # grant, `pr edit <number> --body-file <file>` sets the body of the agent's own pull request
 # only (`_own_edit_command`).
 LEAD = "gh_lead"
-LEAD_COMMANDS = frozenset({("pr", "merge"), ("pr", "edit"), ("pr", "ready"),
-                           ("run", "list"), ("run", "view")})  # fmt: skip
+LEAD_COMMANDS = frozenset({("pr", "merge"), ("pr", "enqueue"), ("pr", "dequeue"), ("pr", "edit"),
+                           ("pr", "ready"), ("run", "list"), ("run", "view")})  # fmt: skip
+# The merge queue's two lead commands (cli/context/runner.md bdc874e6): each makes several gh
+# calls of its own (`queue_call`) instead of the one call `command` builds.
+QUEUE_COMMANDS = frozenset({"enqueue", "dequeue"})
 LEAD_ROLE = "manager"
 # The forge kinds, from the runner's own `[forges]` list, never the hub's word
 # (cli/context/runner.md). Only GITLAB is ever written: as the first line of a GitLab
@@ -202,6 +209,28 @@ def parser(sub: argparse._SubParsersAction) -> argparse.ArgumentParser:  # type:
     )
     merge.add_argument("--subject", required=True, help="the squash commit's subject, one line")
     _body_options(merge)
+    enqueue = pr_sub.add_parser(
+        "enqueue",
+        help="put a pull request into the base branch's merge queue, as a squash" + lead,
+        allow_abbrev=False,
+    )
+    enqueue.add_argument("selector", metavar="number", help="the pull request's number")
+    enqueue.add_argument(
+        "--match-head-commit",
+        dest="head_commit",
+        required=True,
+        help="the full sha of the approved head; GitHub refuses if it moved",
+    )
+    enqueue.add_argument(
+        "--subject",
+        required=True,
+        help="set as the pull request's title, which the queue's squash takes as its subject",
+    )
+    _body_options(enqueue)
+    dequeue = pr_sub.add_parser(
+        "dequeue", help="take a pull request out of the merge queue" + lead, allow_abbrev=False
+    )
+    dequeue.add_argument("selector", metavar="number", help="the pull request's number")
     edit = pr_sub.add_parser(
         "edit",
         help="set your own pull request's body from --body-file; a placed lead: any pull"
@@ -970,9 +999,15 @@ def run(args: argparse.Namespace, role_of: RoleOf | None = None) -> int:
             elif is_lead(args):
                 lead_granted(root, dot_git)
                 check_role(role_of, root, opened)
-            argv, stdin, edited = command(args, root, repository, gh, opened, not_lead=not_lead)
+            if args.gh_group == "pr" and args.gh_command in QUEUE_COMMANDS:
+                request = queue_request(args, root, opened)
+            else:
+                argv, stdin, edited = command(args, root, repository, gh, opened, not_lead=not_lead)
     except clonecheck.Refused as exc:
         raise Refused(str(exc)) from None
+    if args.gh_group == "pr" and args.gh_command in QUEUE_COMMANDS:
+        with tempfile.TemporaryDirectory(prefix="maity-gh-") as empty:
+            return queue_call(gh, repository, request, empty)
     text, log = as_text(args), as_log(args)
     with tempfile.TemporaryDirectory(prefix="maity-gh-") as empty:
         if args.gh_group == "pr" and args.gh_command == "merge":
@@ -1146,13 +1181,301 @@ def direct_merge_only(gh: str, repository: str, number: str, head: str, cwd: str
     if not isinstance(pr, dict) or any(pr.get(f) is not False for f in QUEUE_FIELDS):
         raise Refused(
             f"pull request {number} does not merge directly (a merge queue, or GitHub could "
-            "not say): maity gh merges only by a direct squash of the head named"
+            "not say): maity gh pr merge merges only by a direct squash of the head named; on a "
+            "base branch with a merge queue, put it into the queue with maity gh pr enqueue"
         )
     if pr.get("headRefOid") != head:
         raise Refused(
             f"pull request {number}'s head is not {head} (it moved, or GitHub could not say): "
             "read it again before merging"
         )
+
+
+# --- the merge queue (cli/context/runner.md bdc874e6) -----------------------------------------
+#
+# `pr enqueue` puts a pull request whose head is the approved one into the base branch's merge
+# queue, as a squash; `pr dequeue` takes it out. Each is a few fixed GraphQL documents and, for
+# the enqueue, the one REST PATCH `pr edit` makes: the owner, the name, the number, the base,
+# the node id and the head always go as variables, never into a document's text.
+
+# The pull request and its repository, read before the enqueue and again after its PATCH: the
+# queue state, the head, the title the PATCH set, the node id the mutation takes, the author
+# the squash is credited to, and which merge methods the repository allows.
+QUEUE_STATE_QUERY = (
+    "query($owner: String!, $name: String!, $number: Int!) {"
+    " repository(owner: $owner, name: $name) {"
+    " squashMergeAllowed mergeCommitAllowed rebaseMergeAllowed"
+    " pullRequest(number: $number) {"
+    " id number title baseRefName headRefOid isMergeQueueEnabled isInMergeQueue"
+    " author { __typename login ... on User { name email databaseId } ... on Bot { databaseId } }"
+    " } } }"
+)
+# The base branch's queue and the merge method it is configured with. A read of its own, so a
+# GitHub that does not answer it (no such field, no right to read the configuration) leaves the
+# state read above intact; then the repository's allowed methods decide (`queue_method`).
+QUEUE_METHOD_QUERY = (
+    "query($owner: String!, $name: String!, $branch: String!) {"
+    " repository(owner: $owner, name: $name) {"
+    " mergeQueue(branch: $branch) { configuration { mergeMethod } } } }"
+)
+ENQUEUE_MUTATION = (
+    "mutation($id: ID!, $head: GitObjectID!) {"
+    " enqueuePullRequest(input: {pullRequestId: $id, expectedHeadOid: $head}) {"
+    " mergeQueueEntry { position state } } }"
+)
+DEQUEUE_MUTATION = (
+    "mutation($id: ID!) { dequeuePullRequest(input: {id: $id}) { mergeQueueEntry { state } } }"
+)
+SQUASH = "SQUASH"
+NOREPLY = "users.noreply.github.com"
+
+
+@dataclass(frozen=True)
+class QueueRequest:
+    """What `pr enqueue` or `pr dequeue` was given, checked: the command, the pull request's
+    number, and for the enqueue the approved head, the subject and the body (footer dropped)."""
+
+    command: str
+    number: str
+    head: str = ""
+    subject: str = ""
+    body: str = ""
+
+
+@dataclass(frozen=True)
+class QueueState:
+    """`QUEUE_STATE_QUERY`'s answer, every field checked for its type (`queue_state`)."""
+
+    node_id: str
+    title: str
+    base: str
+    head: str
+    queue_on: bool
+    queued: bool
+    squash_only: bool
+    author_kind: str
+    author_login: str
+    author_name: str
+    author_email: str
+    author_id: int | None
+
+
+def queue_request(
+    args: argparse.Namespace, root: Path, opened: clonecheck.Opened | None
+) -> QueueRequest:
+    """The enqueue's or dequeue's arguments, checked as the merge checks its own: the number,
+    the head's full sha, a one-line subject, and the body as the merge sends it (`_lead_body`:
+    `--body` or a `--body-file` in the clone or the scratch, UTF-8, at most BODY_MAX bytes, the
+    footer lines dropped)."""
+    if not NUMBER.fullmatch(args.selector):
+        raise Refused(f"{args.selector!r}: the merge queue takes a pull request by its number")
+    if args.gh_command == "dequeue":
+        return QueueRequest("dequeue", args.selector)
+    if not SHA.fullmatch(args.head_commit):
+        raise Refused(
+            f"--match-head-commit {args.head_commit!r}: the head's full sha, "
+            "40 lowercase hex characters"
+        )
+    if not args.subject.strip() or not args.subject.isprintable():
+        raise Refused("--subject: one line of text")
+    body = _lead_body(args, root, opened)
+    return QueueRequest("enqueue", args.selector, args.head_commit, args.subject, body)
+
+
+def _graphql(gh: str, repository: str, document: str, variables: list[str], cwd: str) -> Any:
+    """gh's JSON answer to one fixed GraphQL document with `variables` (`-f name=value`, or
+    `-F` for an integer), on the pinned host; None when gh failed or answered no JSON."""
+    host, _, _ = owner_name(repository)
+    argv = [gh, "api", "graphql", f"--hostname={host}", "-f", f"query={document}", *variables]
+    return _gh_json(gh, argv, cwd)
+
+
+def _at(value: Any, *keys: str) -> Any:
+    for key in keys:
+        value = value.get(key) if isinstance(value, dict) else None
+    return value
+
+
+def queue_state(gh: str, repository: str, number: str, cwd: str) -> QueueState:
+    """The pull request as `QUEUE_STATE_QUERY` reads it. Refused (fail closed) on a failed
+    read, an `errors` member, another pull request's answer, or any field missing or of
+    another type; a name or email the author left empty reads as an empty string."""
+    _, owner, name = owner_name(repository)
+    answer = _graphql(gh, repository, QUEUE_STATE_QUERY,
+                      ["-f", f"owner={owner}", "-f", f"name={name}", "-F", f"number={number}"],
+                      cwd)  # fmt: skip
+    cannot = Refused(f"GitHub's state of pull request {number} could not be read: nothing queued")
+    if not isinstance(answer, dict) or "errors" in answer:
+        raise cannot
+    repo = _at(answer, "data", "repository")
+    pr = _at(repo, "pullRequest")
+    if not isinstance(pr, dict) or type(pr.get("number")) is not int or pr["number"] != int(number):
+        raise cannot
+    strings: list[Any] = [pr.get(f) for f in ("id", "title", "baseRefName", "headRefOid")]
+    flags: list[Any] = [pr.get(f) for f in ("isMergeQueueEnabled", "isInMergeQueue")]
+    methods = [_at(repo, f) for f in ("squashMergeAllowed", "mergeCommitAllowed",
+                                      "rebaseMergeAllowed")]  # fmt: skip
+    author = pr.get("author")
+    if (not all(isinstance(s, str) and s for s in strings)
+            or not all(type(f) is bool for f in (*flags, *methods))
+            or not isinstance(author, dict)):  # fmt: skip
+        raise cannot
+    kind, login = author.get("__typename"), author.get("login")
+    name_, email, ident = author.get("name"), author.get("email"), author.get("databaseId")
+    if (not isinstance(kind, str) or not isinstance(login, str) or not login
+            or not isinstance(name_ or "", str) or not isinstance(email or "", str)
+            or (ident is not None and type(ident) is not int)):  # fmt: skip
+        raise Refused(
+            f"the author of pull request {number}, whom the squash is credited to, could not be "
+            "read: nothing queued"
+        )
+    squash, merge_commit, rebase = methods
+    return QueueState(
+        node_id=strings[0], title=strings[1], base=strings[2], head=strings[3],
+        queue_on=flags[0], queued=flags[1],
+        squash_only=bool(squash and not merge_commit and not rebase),
+        author_kind=kind, author_login=login, author_name=name_ or "", author_email=email or "",
+        author_id=ident,
+    )  # fmt: skip
+
+
+def queue_method(gh: str, repository: str, state: QueueState, cwd: str) -> str:
+    """How the squash is assured, in words for the lead; Refused when it is not. The queue's
+    own configuration (`QUEUE_METHOD_QUERY`) decides when GitHub gives it: SQUASH or a refusal
+    naming the method. When GitHub gives none (a failed read, an `errors` member, no
+    configuration), the repository must allow squash merging only, so no queue on it can merge
+    another way."""
+    _, owner, name = owner_name(repository)
+    answer = _graphql(gh, repository, QUEUE_METHOD_QUERY,
+                      ["-f", f"owner={owner}", "-f", f"name={name}", "-f", f"branch={state.base}"],
+                      cwd)  # fmt: skip
+    method = None
+    if isinstance(answer, dict) and "errors" not in answer:
+        method = _at(answer, "data", "repository", "mergeQueue", "configuration", "mergeMethod")
+    if isinstance(method, str):
+        if method != SQUASH:
+            raise Refused(
+                f"the merge queue of {textsafe.inline(state.base)} merges by "
+                f"{textsafe.inline(method)}, not by squash: nothing queued"
+            )
+        return "squash: the merge queue's configuration says SQUASH"
+    if not state.squash_only:
+        raise Refused(
+            "GitHub did not say the merge queue's method, and the repository allows other merge "
+            "methods than squash: nothing queued"
+        )
+    return (
+        "squash: GitHub did not say the merge queue's method; the repository allows squash "
+        "merging only"
+    )
+
+
+def squash_author(state: QueueState) -> str:
+    """The account the squash is credited to, as GitHub names the pull request's author: its
+    login, its name and its public email as the account shows them, and the no-reply address
+    GitHub gives an account whose email is private. Which address the commit gets is GitHub's
+    (verified on first use)."""
+    one = textsafe.inline
+    login = state.author_login + ("[bot]" if state.author_kind == "Bot" else "")
+    noreply = f"{state.author_id}+{login}@{NOREPLY}" if state.author_id is not None else "unknown"
+    return (
+        f"login {one(login)}, name {one(state.author_name) or '(none)'}, "
+        f"email {one(state.author_email) or '(not public)'}, no-reply address {one(noreply)}"
+    )
+
+
+def queue_call(gh: str, repository: str, request: QueueRequest, cwd: str) -> int:
+    """`pr enqueue` or `pr dequeue`, after the lead's gates; 0 when GitHub took the change."""
+    if request.command == "dequeue":
+        return dequeue(gh, repository, request, cwd)
+    return enqueue(gh, repository, request, cwd)
+
+
+def enqueue(gh: str, repository: str, request: QueueRequest, cwd: str) -> int:
+    """Read the pull request; refuse unless its base has a merge queue, it is not in it yet,
+    its head is the one named and the queue squashes (`queue_method`); set its title and body
+    to the subject and the body (the one PATCH `pr edit` makes); read it again and refuse
+    unless the head is still the one named and the title the subject; print the squash's
+    author and subject; then enqueue it with the head named as the expected one, so GitHub
+    refuses a head that moved in between."""
+    number = request.number
+    state = queue_state(gh, repository, number, cwd)
+    if not state.queue_on:
+        raise Refused(
+            f"pull request {number}'s base branch {textsafe.inline(state.base)} has no merge "
+            "queue: merge it with maity gh pr merge"
+        )
+    if state.queued:
+        raise Refused(f"pull request {number} is in the merge queue already")
+    if state.head != request.head:
+        raise Refused(
+            f"pull request {number}'s head is {textsafe.inline(state.head)}, not {request.head} "
+            "(it moved): nothing queued"
+        )
+    method = queue_method(gh, repository, state, cwd)
+    host, owner, name = owner_name(repository)
+    patch = [gh, "api", f"--hostname={host}", "--method=PATCH",
+             f"repos/{owner}/{name}/pulls/{number}", "--input=-"]  # fmt: skip
+    fields = json.dumps({"title": request.subject, "body": request.body}).encode("utf-8")
+    done = subprocess.run(  # noqa: S603 - the recorded gh, arguments built above
+        patch, input=fields, cwd=cwd, env=gh_env(os.environ, gh), check=False,
+        capture_output=True,
+    )  # fmt: skip
+    if done.returncode != 0:
+        if done.stderr:
+            sys.stderr.write(_clean(done.stderr))
+        sys.stderr.write(f"maity: the title and body of #{number} were not set; nothing queued\n")
+        return done.returncode
+    after = queue_state(gh, repository, number, cwd)
+    if after.head != request.head:
+        raise Refused(
+            f"pull request {number}'s head moved to {textsafe.inline(after.head)} while its "
+            "title and body were set: nothing queued"
+        )
+    if after.title != request.subject or after.queued or not after.queue_on:
+        raise Refused(
+            f"pull request {number} is not as set (its title, or its queue state, changed): "
+            "nothing queued"
+        )
+    one = textsafe.inline
+    sys.stdout.write(
+        f"maity: {method}\n"
+        f"maity: the squash's author (verify on first use): {squash_author(after)}\n"
+        f"maity: the squash's subject (verify on first use): {one(request.subject)} (#{number})\n"
+    )
+    sys.stdout.flush()
+    answer = _graphql(gh, repository, ENQUEUE_MUTATION,
+                      ["-f", f"id={after.node_id}", "-f", f"head={request.head}"], cwd)  # fmt: skip
+    entry = _at(answer, "data", "enqueuePullRequest", "mergeQueueEntry")
+    if not isinstance(answer, dict) or "errors" in answer or not isinstance(entry, dict):
+        sys.stderr.write(
+            f"maity: GitHub did not confirm #{number} in the merge queue: read it with maity gh pr"
+            " view before trying again\n"
+        )
+        return 1
+    position, status = entry.get("position"), entry.get("state")
+    where = f"position {position}" if type(position) is int else "position unknown"
+    said = one(status) if isinstance(status, str) else "state unknown"
+    sys.stdout.write(
+        f"enqueued pull request #{number} at {request.head} into the merge queue of "
+        f"{one(after.base)}: {where}, {said}\n"
+    )
+    return 0
+
+
+def dequeue(gh: str, repository: str, request: QueueRequest, cwd: str) -> int:
+    """Take the pull request out of the merge queue; refused unless GitHub says it is in one."""
+    number = request.number
+    state = queue_state(gh, repository, number, cwd)
+    if not state.queued:
+        raise Refused(f"pull request {number} is not in a merge queue")
+    answer = _graphql(gh, repository, DEQUEUE_MUTATION, ["-f", f"id={state.node_id}"], cwd)
+    done = _at(answer, "data", "dequeuePullRequest")
+    if not isinstance(answer, dict) or "errors" in answer or not isinstance(done, dict):
+        sys.stderr.write(f"maity: GitHub did not confirm #{number} out of the merge queue\n")
+        return 1
+    sys.stdout.write(f"took pull request #{number} out of the merge queue\n")
+    return 0
 
 
 def _clean(answer: bytes) -> str:

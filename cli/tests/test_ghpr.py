@@ -3013,3 +3013,363 @@ def test_an_older_maity_takes_the_new_runners_github_records_and_refuses_its_git
     assert pulls == push == f"gitlab\ngitlab.com/g/p\n{bin_dir}\n"
     assert lead_text == "lead\n"
     assert not _older_maity_takes(pulls) and not _older_maity_takes(push)
+
+
+# --- the merge queue: pr enqueue and pr dequeue (cli/context/runner.md bdc874e6) --------------
+
+NODE_ID = "PR_kwDOAbCd1234"
+SUBJECT = "ci: the merge queue (tsk-x)"
+QUEUE_KINDS = {
+    ghpr.QUEUE_STATE_QUERY: "state",
+    ghpr.QUEUE_METHOD_QUERY: "method",
+    ghpr.ENQUEUE_MUTATION: "enqueue",
+    ghpr.DEQUEUE_MUTATION: "dequeue",
+}
+ENQUEUE = ["gh", "pr", "enqueue", "2045", "--match-head-commit", SHA, "--subject", SUBJECT]
+ENTRY = {"position": 3, "state": "QUEUED"}
+KEPT = "Card tsk-x.\n\nSays co-authored-by: in a sentence, which stays.\n"
+AUTHOR = (
+    "the squash's author (verify on first use): login maity-agents, name Maity Agents, "
+    "email (not public), no-reply address 4242+maity-agents@users.noreply.github.com"
+)
+AFTER_PATCH = ["state", "method", "patch", "state"]
+
+
+def enqueue_argv(
+    *rest: str, number: str = "2045", head: str = SHA, subject: str = "s"
+) -> list[str]:
+    return ["gh", "pr", "enqueue", number, "--match-head-commit", head, "--subject", subject, *rest]
+
+
+def state_answer(repo: dict[str, Any] | None = None, **fields: Any) -> dict[str, Any]:
+    """`QUEUE_STATE_QUERY`'s answer in the shape GitHub's GraphQL API gives through `gh api
+    graphql`: a pull request of a repository that allows squash merging only, its base with a
+    queue, not in it, at SHA, written by a user account with a private email."""
+    author = {"__typename": "User", "login": "maity-agents", "name": "Maity Agents", "email": "",
+              "databaseId": 4242}  # fmt: skip
+    pr = {"id": NODE_ID, "number": 2045, "title": "the old title", "baseRefName": "main",
+          "headRefOid": SHA, "isMergeQueueEnabled": True, "isInMergeQueue": False,
+          "author": author, **fields}  # fmt: skip
+    repository = {"squashMergeAllowed": True, "mergeCommitAllowed": False,
+                  "rebaseMergeAllowed": False, **(repo or {}), "pullRequest": pr}  # fmt: skip
+    return {"data": {"repository": repository}}
+
+
+def method_answer(method: Any = "SQUASH") -> dict[str, Any]:
+    return {"data": {"repository": {"mergeQueue": {"configuration": {"mergeMethod": method}}}}}
+
+
+def queue_gh(gh: Path, reads: Path) -> None:
+    """A gh that names each call by its kind (the GraphQL document it sends, or the PATCH),
+    writes kind, argv and stdin to `reads/calls` one JSON object a line, and answers from
+    `reads/<kind>.<n>.json` for the n-th call of that kind, else `reads/<kind>.json`; with
+    neither it fails as GitHub's API does when it is down."""
+    gh.write_text(
+        f"#!{sys.executable}\nimport json, os, sys\n"
+        f"reads = {str(reads)!r}\nkinds = {QUEUE_KINDS!r}\n"
+        "argv = sys.argv[1:]\n"
+        "stdin = sys.stdin.read()\n"
+        "if argv[:2] == ['api', 'graphql']:\n"
+        "    sent = next((a[len('query='):] for a in argv if a.startswith('query=')), '')\n"
+        "    kind = kinds.get(sent, 'unknown')\n"
+        "elif '--method=PATCH' in argv:\n"
+        "    kind = 'patch'\n"
+        "else:\n"
+        "    kind = 'other'\n"
+        "calls = os.path.join(reads, 'calls')\n"
+        "open(calls, 'a').write(json.dumps({'kind': kind, 'argv': argv, 'stdin': stdin}) + '\\n')\n"
+        "n = sum(json.loads(line)['kind'] == kind for line in open(calls))\n"
+        "for name in (f'{kind}.{n}.json', f'{kind}.json'):\n"
+        "    if os.path.exists(os.path.join(reads, name)):\n"
+        "        sys.stdout.write(open(os.path.join(reads, name)).read())\n"
+        "        sys.exit(0)\n"
+        "sys.stderr.write('HTTP 502: Bad Gateway\\n')\n"
+        "sys.exit(1)\n"
+    )
+    gh.chmod(0o755)
+
+
+@pytest.fixture
+def queued(lead: dict[str, Any]) -> dict[str, Any]:
+    """`lead` with a gh for the merge queue: the state, the queue's method SQUASH, the PATCH's
+    answer, the state again with the title set, and the enqueue's answer."""
+    reads: Path = lead["reads"]
+    for name, answer in (
+        ("state", state_answer()),
+        ("state.2", state_answer(title=SUBJECT)),
+        ("method", method_answer()),
+        ("patch", {"number": 2045, "html_url": "https://github.com/o/n/pull/2045"}),
+        ("enqueue", {"data": {"enqueuePullRequest": {"mergeQueueEntry": ENTRY}}}),
+        ("dequeue", {"data": {"dequeuePullRequest": {"mergeQueueEntry": {"state": "DEQUEUED"}}}}),
+    ):
+        (reads / f"{name}.json").write_text(json.dumps(answer))
+    queue_gh(Path(lead["gh"]), reads)
+    return lead
+
+
+def queue_calls(queued: dict[str, Any]) -> list[dict[str, Any]]:
+    calls = queued["reads"] / "calls"
+    return [json.loads(line) for line in calls.read_text().splitlines()] if calls.exists() else []
+
+
+def kinds(queued: dict[str, Any]) -> list[str]:
+    return [call["kind"] for call in queue_calls(queued)]
+
+
+@runs_gh
+@walks
+def test_enqueue_sets_the_title_and_body_then_enqueues_the_approved_head(
+    queued: dict[str, Any], capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The order the lead relies on: the state read and the checks, the queue's method, the
+    PATCH of the title and body (the footer left out, as the merge leaves it out), the state
+    read again, the squash's author and subject printed, and only then the enqueue, which names
+    the approved head as the expected one."""
+    body = (
+        KEPT + "Co-Authored-By: Someone <a@example.org>\n"
+        "\U0001f916 Generated with [A Tool](https://example.org/tool)\n"
+    )
+    (queued["clone"] / "body.md").write_text(body)
+    assert cli.main([*ENQUEUE, "--body-file", "body.md"]) == 0
+    calls = queue_calls(queued)
+    assert [c["kind"] for c in calls] == ["state", "method", "patch", "state", "enqueue"]
+    assert calls[0]["argv"] == [
+        "api", "graphql", "--hostname=github.com", "-f", f"query={ghpr.QUEUE_STATE_QUERY}",
+        "-f", "owner=oliver-zehentleitner", "-f", "name=maity", "-F", "number=2045",
+    ]  # fmt: skip
+    assert calls[1]["argv"][-2:] == ["-f", "branch=main"]
+    assert calls[2]["argv"] == edit_patch("2045")
+    assert json.loads(calls[2]["stdin"]) == {"title": SUBJECT, "body": KEPT}
+    assert calls[4]["argv"] == [
+        "api", "graphql", "--hostname=github.com", "-f", f"query={ghpr.ENQUEUE_MUTATION}",
+        "-f", f"id={NODE_ID}", "-f", f"head={SHA}",
+    ]  # fmt: skip
+    out, err = capsys.readouterr()
+    assert "left out 2 footer line(s)" in err
+    assert "the merge queue's configuration says SQUASH" in out
+    assert AUTHOR in out
+    assert f"the squash's subject (verify on first use): {SUBJECT} (#2045)" in out
+    assert out.index("squash's author") < out.index("enqueued pull request #2045")
+    done = f"enqueued pull request #2045 at {SHA} into the merge queue of main: position 3, QUEUED"
+    assert done in out
+    assert ROLE_READS == ["read"]
+
+
+@runs_gh
+@pytest.mark.parametrize(
+    ("answers", "says", "calls"),
+    [
+        ({"state": state_answer(isMergeQueueEnabled=False)},
+         "has no merge queue: merge it with maity gh pr merge", ["state"]),
+        ({"state": state_answer(isInMergeQueue=True)}, "in the merge queue already", ["state"]),
+        ({"state": state_answer(headRefOid="0" * 40)}, "(it moved): nothing queued", ["state"]),
+        ({"method": method_answer("MERGE")}, "merges by MERGE, not by squash",
+         ["state", "method"]),
+        ({"method": method_answer("REBASE")}, "merges by REBASE, not by squash",
+         ["state", "method"]),
+        # GitHub does not say the method, and the repository allows another one
+        ({"method": None, "state": state_answer({"mergeCommitAllowed": True})},
+         "allows other merge methods than squash", ["state", "method"]),
+        ({"method": {"errors": [{"message": "Field 'mergeQueue' doesn't exist"}]},
+          "state": state_answer({"rebaseMergeAllowed": True})},
+         "allows other merge methods than squash", ["state", "method"]),
+        # the state cannot be read, or is not the shape it takes
+        ({"state": None}, "could not be read: nothing queued", ["state"]),
+        ({"state": {**state_answer(), "errors": [{"message": "x"}]}}, "could not be read",
+         ["state"]),
+        ({"state": state_answer(number=2046)}, "could not be read", ["state"]),
+        ({"state": state_answer(number=True)}, "could not be read", ["state"]),
+        ({"state": state_answer(isMergeQueueEnabled="true")}, "could not be read", ["state"]),
+        ({"state": state_answer(id="")}, "could not be read", ["state"]),
+        ({"state": state_answer({"squashMergeAllowed": None})}, "could not be read", ["state"]),
+        ({"state": state_answer(author=None)}, "could not be read", ["state"]),
+        ({"state": state_answer(author={"__typename": "User", "login": ""})},
+         "the author of pull request 2045", ["state"]),
+        ({"state": state_answer(author={"__typename": "User", "login": "x", "databaseId": "7"})},
+         "the author of pull request 2045", ["state"]),
+        # after the PATCH: the head moved, or the title is not the subject
+        ({"state.2": state_answer(title=SUBJECT, headRefOid="0" * 40)}, "moved to " + "0" * 40,
+         AFTER_PATCH),
+        ({"state.2": state_answer()}, "is not as set", AFTER_PATCH),
+        ({"state.2": state_answer(title=SUBJECT, isInMergeQueue=True)}, "is not as set",
+         AFTER_PATCH),
+    ],
+)  # fmt: skip
+def test_enqueue_refuses_and_never_enqueues(
+    queued: dict[str, Any], answers: dict[str, Any], says: str, calls: list[str],
+    capsys: pytest.CaptureFixture[str],
+) -> None:  # fmt: skip
+    for name, answer in answers.items():
+        path = queued["reads"] / f"{name}.json"
+        if answer is None:
+            path.unlink()
+        else:
+            path.write_text(json.dumps(answer))
+    err = refused([*ENQUEUE, "--body", "b"], capsys)
+    assert says in err
+    assert kinds(queued) == calls and "enqueue" not in kinds(queued)
+
+
+@runs_gh
+def test_without_the_queues_method_a_squash_only_repository_is_the_check(
+    queued: dict[str, Any], capsys: pytest.CaptureFixture[str]
+) -> None:
+    """GitHub may not give the queue's configuration (a field it does not have, or no right to
+    read it): the repository allowing squash merging only is then the check, and the lead is
+    told which check was used."""
+    no_queue = {"data": {"repository": {"mergeQueue": None}}}
+    (queued["reads"] / "method.json").write_text(json.dumps(no_queue))
+    assert cli.main([*ENQUEUE, "--body", "b"]) == 0
+    out = capsys.readouterr().out
+    assert "did not say the merge queue's method; the repository allows squash merging only" in out
+    assert kinds(queued) == ["state", "method", "patch", "state", "enqueue"]
+
+
+@runs_gh
+def test_a_bot_authors_squash_names_its_bot_address(
+    queued: dict[str, Any], capsys: pytest.CaptureFixture[str]
+) -> None:
+    bot = {"__typename": "Bot", "login": "dependabot", "databaseId": 49699333}
+    reads = queued["reads"]
+    (reads / "state.json").write_text(json.dumps(state_answer(author=bot)))
+    (reads / "state.2.json").write_text(json.dumps(state_answer(author=bot, title=SUBJECT)))
+    assert cli.main([*ENQUEUE, "--body", "b"]) == 0
+    out = capsys.readouterr().out
+    assert (
+        "login dependabot[bot], name (none), email (not public), no-reply address "
+        "49699333+dependabot[bot]@users.noreply.github.com"
+    ) in out
+
+
+@runs_gh
+def test_a_failed_patch_enqueues_nothing(
+    queued: dict[str, Any], capsys: pytest.CaptureFixture[str]
+) -> None:
+    (queued["reads"] / "patch.json").unlink()
+    assert cli.main([*ENQUEUE, "--body", "b"]) == 1
+    assert "were not set; nothing queued" in capsys.readouterr().err
+    assert kinds(queued) == ["state", "method", "patch"]
+
+
+@runs_gh
+@pytest.mark.parametrize(
+    "answer", [None, {"errors": [{"message": "Head sha didn't match expected head oid"}]},
+               {"data": {"enqueuePullRequest": None}}],
+)  # fmt: skip
+def test_an_enqueue_github_does_not_confirm_says_so(
+    queued: dict[str, Any], answer: Any, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = queued["reads"] / "enqueue.json"
+    if answer is None:
+        path.unlink()
+    else:
+        path.write_text(json.dumps(answer))
+    assert cli.main([*ENQUEUE, "--body", "b"]) == 1
+    assert "did not confirm #2045 in the merge queue" in capsys.readouterr().err
+
+
+@walks
+@pytest.mark.parametrize(
+    ("make", "says"),
+    [
+        (lambda clone: (clone / "body.md").write_bytes(b"\xff\xfe not text"), "not UTF-8"),
+        (lambda clone: (clone / "body.md").write_bytes(b"x" * (ghpr.BODY_MAX + 1)), "body.md"),
+        (lambda clone: (clone / "body.md").symlink_to(clone.parent / "outside.md"), "body.md"),
+    ],
+)
+def test_enqueue_takes_the_body_through_the_merges_checks_before_gh_runs(
+    queued: dict[str, Any], make: Any, says: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (queued["clone"].parent / "outside.md").write_text("outside")
+    make(queued["clone"])
+    err = refused([*ENQUEUE, "--body-file", "body.md"], capsys)
+    assert says in err and kinds(queued) == []
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        [*ENQUEUE, "--body", "b", "--auto"],
+        [*ENQUEUE, "--body", "b", "--jump"],
+        [*ENQUEUE, "--body", "b", "--squash"],
+        [*ENQUEUE, "--body", "b", "-R", "other/repo"],
+        ["gh", "pr", "enqueue", "2045", "--subject", "s", "--body", "b"],  # no head named
+        ["gh", "pr", "enqueue", "2045", "--match-head-commit", SHA, "--body", "b"],  # no subject
+        enqueue_argv(),  # no body
+        enqueue_argv("--body", "b", head=SHA[:8]),
+        enqueue_argv("--body", "b", head=SHA.upper()),
+        enqueue_argv("--body", "b", number="agent-x/branch"),
+        enqueue_argv("--body", "b", subject="s\nx"),
+        enqueue_argv("--body", "b", subject=" "),
+        ["gh", "pr", "dequeue", "agent-x/branch"],
+        ["gh", "pr", "dequeue", "2045", "--all"],
+    ],
+)  # fmt: skip
+def test_the_queue_commands_take_only_their_shapes(
+    queued: dict[str, Any], argv: list[str], capsys: pytest.CaptureFixture[str]
+) -> None:
+    refused(argv, capsys)
+    assert kinds(queued) == []
+
+
+@pytest.mark.parametrize("argv", [[*ENQUEUE, "--body", "b"], ["gh", "pr", "dequeue", "2045"]])
+@pytest.mark.parametrize("role", ["coder", "reviewer", None])
+def test_the_queue_commands_are_the_leads(
+    queued: dict[str, Any], argv: list[str], role: str | None, monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:  # fmt: skip
+    monkeypatch.setattr(report, "_hub_role", lambda *_: role)
+    err = refused(argv, capsys)
+    assert "manager or built on it" in err and kinds(queued) == []
+
+
+@pytest.mark.parametrize("argv", [[*ENQUEUE, "--body", "b"], ["gh", "pr", "dequeue", "2045"]])
+def test_without_the_runners_lead_record_the_queue_commands_are_refused(
+    queued: dict[str, Any], argv: list[str], capsys: pytest.CaptureFixture[str]
+) -> None:
+    queued["lead_record"].unlink()
+    err = refused(argv, capsys)
+    assert "grants no lead commands" in err and kinds(queued) == [] and ROLE_READS == []
+
+
+@runs_gh
+def test_a_merge_on_a_branch_with_a_queue_names_enqueue(
+    lead: dict[str, Any], capsys: pytest.CaptureFixture[str]
+) -> None:
+    (lead["reads"] / "queue.json").write_text(json.dumps(queue_answer(isMergeQueueEnabled=True)))
+    err = refused(["gh", "pr", "merge", "2045", "--match-head-commit", SHA, "--subject", "s",
+                   "--body", "b"], capsys)  # fmt: skip
+    assert "does not merge directly" in err and "maity gh pr enqueue" in err
+    assert ran(lead) is None
+
+
+@runs_gh
+def test_dequeue_takes_a_queued_pull_request_out(
+    queued: dict[str, Any], capsys: pytest.CaptureFixture[str]
+) -> None:
+    (queued["reads"] / "state.json").write_text(json.dumps(state_answer(isInMergeQueue=True)))
+    assert cli.main(["gh", "pr", "dequeue", "2045"]) == 0
+    calls = queue_calls(queued)
+    assert [c["kind"] for c in calls] == ["state", "dequeue"]
+    assert calls[1]["argv"][-2:] == ["-f", f"id={NODE_ID}"]
+    assert "took pull request #2045 out of the merge queue" in capsys.readouterr().out
+    assert ROLE_READS == ["read"]
+
+
+@runs_gh
+def test_dequeue_refuses_a_pull_request_not_in_a_queue(
+    queued: dict[str, Any], capsys: pytest.CaptureFixture[str]
+) -> None:
+    err = refused(["gh", "pr", "dequeue", "2045"], capsys)
+    assert "is not in a merge queue" in err and kinds(queued) == ["state"]
+
+
+def test_the_queue_documents_take_their_values_as_variables_only() -> None:
+    """The documents are fixed text: the owner, the name, the number, the base, the node id and
+    the head are GraphQL variables, never written into them."""
+    assert "$number: Int!" in ghpr.QUEUE_STATE_QUERY
+    assert "$branch: String!" in ghpr.QUEUE_METHOD_QUERY
+    assert "expectedHeadOid: $head" in ghpr.ENQUEUE_MUTATION
+    assert "$id: ID!" in ghpr.DEQUEUE_MUTATION
+    for document in QUEUE_KINDS:
+        assert "{" + "}" not in document and "2045" not in document and "main" not in document
