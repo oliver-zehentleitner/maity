@@ -58,6 +58,7 @@ on:
       - "hub/src/maity_hub/owner_instances.py"
       - "hub/src/maity_hub/preferences.py"
       - "hub/src/maity_hub/principal_locks.py"
+      - "hub/src/maity_hub/public_note.py"
       - "hub/src/maity_hub/public_pages.py"
       - "hub/src/maity_hub/registration_accounts.py"
       - "hub/src/maity_hub/reports.py"
