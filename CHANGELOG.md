@@ -527,6 +527,15 @@ Unreleased changes are collected in `changelog.d/` (one file per pull request) a
   `dismissed_at`, `completed_at`, `updated_at`), kept on the hub so another device resumes
   them; `null` until started or dismissed, merged key by key, in the export, deleted with the
   account. The hub judges no step done.
+- web: first steps over the existing pages. A new account gets a welcome box
+  with Start on its empty All projects (an invited member on the project's
+  inbox, starting at the agent); a step bar above the view then leads through
+  project, repository, agent, card and review, each into the page that already
+  does it, and moves on by itself as the browser reads a step done. The state
+  is the hub's `first_steps` (`PATCH /me`), so another device goes on where
+  the person left; Later, Don't show again, and Show first steps again in
+  Your account, Settings. Placeholder pictures in `web/brand/first-steps/`.
+- web: the board opens New card for `?new`, taken once.
 - hub: `max_instances_per_human` (`MAITY_MAX_INSTANCES_PER_HUMAN`, 1–10000 or `unlimited`,
   default 200) in `GET`/`PATCH /admin/settings/limits`, with the read-only
   `humans_at_instance_limit`, and as an account override in `/admin/users/{id}/limits`
