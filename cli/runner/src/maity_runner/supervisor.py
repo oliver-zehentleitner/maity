@@ -584,6 +584,9 @@ class Supervisor:
     # whose scratch is gone since this service started (§15.5).
     closed_placements: list[dict[str, Any]] = field(default_factory=list)
     scratch_cleared: set[str] = field(default_factory=set)
+    # The closed placements whose close is done but for the push key's part, which waits
+    # (`_stop_push_agent` said "not now"): only that part is tried again (`_clear_scratch`).
+    close_waits: set[str] = field(default_factory=set)
     # target name -> the running Claude Code placements last logged as still on the former
     # scratch layout there (`_note_former_layout`), so the line is written once per change.
     former_noted: dict[str, tuple[str, ...]] = field(default_factory=dict)
@@ -1429,13 +1432,36 @@ class Supervisor:
         sessions this tick read (`seen`), unless a session of it still runs; a target whose
         sessions could not be read keeps every scratch until they can. Each removal is logged
         and written to `removed.jsonl`. A placement whose scratch could not be removed
-        everywhere is tried again."""
+        everywhere is tried again.
+
+        The push key's part of the close (`_stop_push_agent`) can say "not now" where nothing
+        else failed: the target's agents' files are not read yet, an end of the agent failed
+        and has its time to wait, the entry was settled at this very reading. Then the rest of
+        the close is done and is not done again (`close_waits`): each later tick asks the push
+        part alone, so no removal is tried and no line said a second time. Not so while a
+        start of the placement is in flight, or once a session of it is seen again: that start
+        may make a scratch after this pass, so the whole close comes again, as before, and its
+        last pass is one after the start is over."""
         with self.lock:
+            self.close_waits -= live
             closed = [p for p in self.closed_placements
                       if p["id"] not in self.scratch_cleared and p["id"] not in live]  # fmt: skip
         layouts: dict[str, str] = {}  # each target asked once per pass, not per placement
         for p in closed:
-            done = True
+            with self.lock:  # asked before anything is removed: a start that ends meanwhile
+                starting = any(  # was still in flight for this pass
+                    held[0] == p["id"] and settled is None
+                    for held, settled in self.push_held.items()
+                )
+                if starting:
+                    self.close_waits.discard(p["id"])
+                push_only = p["id"] in self.close_waits
+            if push_only:
+                if all(target.name in seen and self._stop_push_agent(p["id"], target)
+                       for target in self.targets.values()):  # fmt: skip
+                    self._closed(p["id"])
+                continue
+            done, push_waits = True, False
             for target in self.targets.values():
                 if target.name not in seen or (target.remote and target.agent_files is None):
                     done = False  # its sessions are unknown: unknown means kept
@@ -1492,7 +1518,7 @@ class Supervisor:
                 if not self._remove_tmpdir(p, target):
                     done = False
                 if not self._stop_push_agent(p["id"], target):
-                    done = False  # the push key's agent of a closed placement: tried again
+                    push_waits = True  # the push key's agent of a closed placement: tried again
                 if target.as_user.here and not self._remove_stale(p, target):
                     done = False  # an earlier leaf still there: tried again next time
                 if refused:
@@ -1522,12 +1548,20 @@ class Supervisor:
                     done = False
             # The dev venvs built for its clone (venvs.py), on this machine whatever the target.
             venvs.remove(self.cfg.venvs_dir, p["id"])
-            if done:
-                with self.lock:
-                    self.scratch_cleared.add(p["id"])
-                    had_name = self.scratch_names.pop(p["id"], None) is not None
-                if had_name:  # its recorded leaf is gone with it
-                    self._save_scratch_names()
+            if done and not push_waits:
+                self._closed(p["id"])
+            elif done and not starting:
+                with self.lock:  # all but the push part: that alone from the next tick on
+                    self.close_waits.add(p["id"])
+
+    def _closed(self, pid: str) -> None:
+        """The close of placement `pid` is done on every target: not looked at again."""
+        with self.lock:
+            self.scratch_cleared.add(pid)
+            self.close_waits.discard(pid)
+            had_name = self.scratch_names.pop(pid, None) is not None
+        if had_name:  # its recorded leaf is gone with it
+            self._save_scratch_names()
 
     def _host_layout(self, target: Target) -> str:
         """Whether a scratch can be in the holder on `target`, for the close and the sizes,

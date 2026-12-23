@@ -4999,6 +4999,48 @@ def test_a_scratch_that_is_a_link_is_neither_made_nor_removed(
     assert sum("scratch left on local" in line for line in logs) == 1  # said once
 
 
+def test_a_close_on_a_target_whose_agents_files_are_not_read_yet_says_its_scratch_once(
+    world: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The test above as it failed once in CI (tsk-h4fjmkhd0ghs), on a runner without any push
+    key: the run's one look at the agents' files got no answer (there, a listing beside the
+    start's own writes), so the target is not read and the push part of every close waits
+    for the next look, PUSH_RETRY later. The rest of the close is done once meanwhile, not at
+    every tick: the line is said once, and the close completes when the look is answered."""
+    sup, backend, _, clock, logs = world
+    recorded(sup.cfg)
+    room = scratch_of(sup)
+    (tmp_path / "elsewhere").mkdir()
+    room.parent.mkdir(parents=True)
+    room.symlink_to(tmp_path / "elsewhere")
+    (target,) = sup.targets.values()
+    assert target.agent_files is not None
+    silent, there = [True], AsUser.there
+
+    def asked(self: AsUser, path: Path, name_only: bool = False) -> bool | None:
+        if silent[0] and path == target.agent_files / "agents":
+            return None
+        return there(self, path, name_only)
+
+    monkeypatch.setattr(AsUser, "there", asked)
+    sup.update([placement()])
+    settle(sup)
+    assert sup.push_read == set() and sup.push_held == {}
+    backend.kill("maity_maity_agent-3")
+    sup.update([])
+    sup.closed([CLOSED])
+    for _ in range(3):
+        sup.tick()
+    assert sum("scratch left on local" in line for line in logs) == 1
+    assert sup.scratch_cleared == set() and sup.close_waits == {"plc-0003"}
+    silent[0] = False
+    clock.now += supervisor.PUSH_RETRY
+    sup.tick()
+    assert sup.scratch_cleared == {"plc-0003"} and sup.close_waits == set()
+    assert sum("scratch left on local" in line for line in logs) == 1
+    assert sum("could not be listed" in line for line in logs) == 1
+
+
 def test_only_the_harnesses_the_runner_opens_it_for_get_a_scratch(
     world: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

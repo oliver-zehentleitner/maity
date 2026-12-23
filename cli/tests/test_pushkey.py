@@ -2161,6 +2161,99 @@ def test_a_placement_whose_thread_could_not_be_started_starts_at_a_later_tick(
     assert set(sup.push_held) == {HELD}
 
 
+# --- a close whose push part waits (tsk-h4fjmkhd0ghs) ------------------------------------------
+
+
+def passes(sup: Any) -> list[str]:
+    """One entry per pass of a close over everything but its push part (the step before it)."""
+    seen: list[str] = []
+    step = sup._remove_tmpdir
+
+    def counted(p: dict[str, Any], target: Any) -> bool:
+        seen.append(p["id"])
+        return bool(step(p, target))
+
+    sup._remove_tmpdir = counted
+    return seen
+
+
+@pytest.mark.parametrize(
+    "cause", ["an end that failed", "settled at this reading", "the target not read"]
+)
+def test_a_close_whose_push_part_waits_does_everything_else_once(
+    living: dict[str, Any], monkeypatch: pytest.MonkeyPatch, cause: str
+) -> None:
+    """The push part of a close says "not now" for a reason that is no failure of the rest:
+    the rest (the scratch, the TMPDIR leaf, the venvs, their lines) is done in that pass and
+    not again, each later tick asks the push part alone, and the close completes with it."""
+    sup, backend, clock = living["sup"], living["backend"], living["clock"]
+    key_after_look(sup)
+    silent, failing, withdraw = [False], [cause == "an end that failed"], pushkey.withdraw
+    if cause == "the target not read":
+        silent = unanswered(monkeypatch, {"record": where_of(living).parents[1]})
+
+    def stays(*args: Any) -> bool:
+        if failing[0]:
+            raise pushkey.Unavailable("the agent stays")
+        return withdraw(*args)
+
+    monkeypatch.setattr(pushkey, "withdraw", stays)
+    where = begun(living)
+    seen = passes(sup)
+    backend.kill(SESSION)
+    if cause == "settled at this reading":  # a start decided and over within the close's tick
+        no_new_threads(monkeypatch)
+        sup.update([stub_placement(generation=2)])
+    else:
+        sup.update([])
+    sup.closed([stubbed.CLOSED])
+    sup.tick()
+    assert seen == ["plc-0003"] and sup.close_waits == {"plc-0003"}
+    assert "plc-0003" not in sup.scratch_cleared
+    if cause == "settled at this reading":
+        assert sup.push_held == {HELD: sup.push_reading} and list(procs(living)) == ["4242"]
+        sup.update([])
+    else:
+        sup.tick()  # asked again, and still "not now": nothing else is done again
+        assert seen == ["plc-0003"] and sup.close_waits == {"plc-0003"}
+        assert (HELD in sup.push_retry) is (cause == "an end that failed")
+        silent[0] = failing[0] = False
+        clock.now += supervisor.PUSH_RETRY
+    sup.tick()
+    assert seen == ["plc-0003"] and sup.close_waits == set()
+    assert "plc-0003" in sup.scratch_cleared and sup.push_held == {}
+    assert procs(living) == {} and not where.exists() and record_of(living).read_text() == ""
+
+
+def test_a_close_beside_a_start_in_flight_comes_again_whole_until_the_start_is_over(
+    living: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The one cause for which the rest of the close is not remembered as done: a start of the
+    placement is in flight. It may make its scratch after a pass of the close (here it is held
+    just before it does), so the whole close comes again while it runs, and the pass that
+    counts is one after the start is over."""
+    sup = living["sup"]
+    seen = passes(sup)
+    reached, go = held_back(monkeypatch, supervisor.Supervisor, "_scratch")
+    sup.update([stub_placement()])
+    sup.tick()
+    assert reached.wait(20) and sup.push_held == {HELD: None}
+    sup.update([])
+    sup.closed([stubbed.CLOSED])
+    sup.tick()
+    sup.tick()
+    assert seen == ["plc-0003"] * 2 and sup.close_waits == set() and sup.scratch_cleared == set()
+    room = stubbed.scratch_of(sup)
+    assert not room.exists()
+    go.set()
+    joined(living)
+    assert room.is_dir() and living["backend"].started == []  # made after two passes
+    sup.tick()
+    sup.tick()
+    assert not room.exists() and sup.scratch_cleared == {"plc-0003"} and sup.push_held == {}
+    assert len(seen) <= 4 and calls(living) == []
+
+
 # --- the probe: yes, no, or no answer ----------------------------------------------------------
 
 
