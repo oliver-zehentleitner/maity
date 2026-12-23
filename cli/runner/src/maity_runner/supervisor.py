@@ -18,7 +18,6 @@ from __future__ import annotations
 
 import json
 import math
-import os
 import random
 import re
 import secrets
@@ -51,7 +50,7 @@ from . import (
     watch,
     workspace,
 )
-from .asuser import AsUser, Unreachable, present
+from .asuser import AsUser, Unreachable
 from .capabilities import ClaudeSeccomp
 from .join import (
     DETAIL_CODE,
@@ -597,21 +596,52 @@ class Supervisor:
     former_codexd_checked: set[tuple[str, str, str]] = field(default_factory=set)
     # The push key's agents (pushkey.py), on local targets only: none is ever begun on an ssh
     # host (pushkey.excluded), so nothing here holds, asks or ends anything on one.
-    # `push_held`: (placement id, target name) whose directory may hold an agent: every one a
-    # start of this run began, and every one a former run left, read once per target
-    # (`push_read`). Each tick ends those whose placement has no live session
-    # (`_end_push_agents`), whatever ended the session. An agent is judged only by a reading of
-    # the sessions taken after its start finished: the tick numbers its readings
-    # (`push_reading`, counted before the sessions are read), and each entry's value is the
-    # reading during which its start finished (`_push_settled`), None while that start is
-    # under way and 0 for a former run's. Only a later reading says whether its session lives.
-    # `push_retry`: one that could not be ended, and when it is tried again at the earliest.
-    # `push_lock` keeps an end and a start's own agent (`_push_key`) apart.
+    #
+    # One state per (placement id, target name), in `push_held`, `push_ending` and
+    # `push_retry`. Every read and every change of it happens under `self.lock`, the one lock
+    # of this state; no call on the agents' side (pushkey.*) is made while it is held, and
+    # none of them waits for another placement. The state says who alone may touch the
+    # placement's agent directory:
+    #
+    #   absent        nothing of a push key is there, as far as a trustworthy look said (never
+    #                 begun; a stop that removed the directory; the probe's "no", never a call
+    #                 that failed). Nobody touches the directory.
+    #   starting      `push_held[k] is None`. A start was decided and is in flight. Only that
+    #                 start's thread touches the directory: `_push_key` (a former agent ended,
+    #                 a new one begun) and `_push_rollback` (its own agent ended again).
+    #   settled at N  `push_held[k] == N`. No start is in flight; the directory may hold an
+    #                 agent. N is the reading of the sessions current when the start was over
+    #                 (0: a former run's). Only a reading numbered above N judges it.
+    #   ending        settled, and k in `push_ending`: the tick's thread claimed it and is
+    #                 ending the agent. Only that call touches the directory.
+    #   `push_retry[k] = T` beside settled: an end failed; no end is tried before T.
+    #
+    #   absent or settled -> starting   `_launch`, when the start is decided (`_push_claim`)
+    #   starting -> settled at N        the start's thread, when it is over, however it ends
+    #                                   (`_run_start` -> `_push_settled`)
+    #   starting -> absent              the start's thread, after its own stop saw nothing
+    #                                   left (`_push_key` for a placement that gets no key,
+    #                                   `_push_rollback`)
+    #   settled -> ending               the tick's thread (`_stop_push_agent`: the sweep
+    #                                   `_end_push_agents` and the close `_clear_scratch`),
+    #                                   decided from the state as it is under the lock at
+    #                                   that moment, never from a list made earlier
+    #   ending -> absent                the same call, after pushkey.stop saw nothing left
+    #   ending -> settled, retry at T   the same call, after a stop that failed or could not
+    #                                   see the agent end
+    #   absent -> settled at 0          `_read_push_agents`, once per target and run
+    #
+    # So an end never runs beside a start of the same placement: an end claims only a settled
+    # entry, a start is claimed only by `_launch`, both under the lock, and both on the tick's
+    # thread. A close is put off while the entry is starting or ending (`_clear_scratch`
+    # leaves the placement uncleared and comes back next tick). An entry is dropped only by
+    # the three arrows into "absent". `push_reading`: the number of the tick's reading of the
+    # sessions, counted before they are read.
     push_held: dict[tuple[str, str], int | None] = field(default_factory=dict)
+    push_ending: set[tuple[str, str]] = field(default_factory=set)
     push_reading: int = 0
     push_read: set[str] = field(default_factory=set)
     push_retry: dict[tuple[str, str], float] = field(default_factory=dict)
-    push_lock: threading.Lock = field(default_factory=threading.Lock)
     # Targets whose scratch layout could not be told, each logged once with its cause until an
     # answer comes (_host_layout; review A2069).
     layout_unknown: set[str] = field(default_factory=set)
@@ -1542,31 +1572,9 @@ class Supervisor:
         (the workspaces root may be a configured link). `name_only` (the holder): anything at
         that name, never followed, so a link or a file there counts as there and the holder op
         refuses it (OnTheWay). "Not there" is answered only where the nearest existing parent
-        can be searched, so a denied look is no answer."""
-        if target.as_user.direct:
-            try:
-                if name_only:
-                    os.lstat(path)
-                    return True
-                return present(path, "-d")
-            except FileNotFoundError:
-                return False
-            except OSError:
-                return None
-        probe = (
-            'p=$1; if [ "$2" = name ]; then [ -e "$p" ] || [ -L "$p" ] && { echo yes; exit 0; };'
-            ' else [ -d "$p" ] && { echo yes; exit 0; }; [ -e "$p" ] && { echo no; exit 0; }; fi;'
-            ' d=$(dirname -- "$p"); while [ ! -e "$d" ] && [ "$d" != / ]; do'
-            ' d=$(dirname -- "$d"); done; if [ -x "$d" ]; then echo no; else echo unknown; fi'
-        )
-        argv = ["sh", "-c", probe, "sh", str(path), "name" if name_only else "dir"]
-        try:
-            done = target.as_user.run(argv)
-        except (OSError, subprocess.SubprocessError):
-            return None
-        if done.returncode != 0:
-            return None
-        return {"yes": True, "no": False}.get(done.stdout.strip())
+        can be searched, so a denied look is no answer. The probe itself is `AsUser.there`,
+        which the push key's directories are asked with too (pushkey.py)."""
+        return target.as_user.there(path, name_only)
 
     def _remove_tmpdir(self, p: dict[str, Any], target: Target) -> bool:
         """Remove the leaf of a closed placement's own TMPDIR (`_tmpdir`) under the per-user
@@ -2355,114 +2363,199 @@ class Supervisor:
         agents of an earlier configuration (`_read_push_agents`), which are ended as any."""
         return any(grant.push_key is not None for grant in self.cfg.repositories.values())
 
-    def _push_key(self, p: dict[str, Any], context: adapters.Context, target: Target) -> None:
+    def _push_claim(self, pid: str, target: Target) -> None:
+        """A start of placement `pid` on `target` is decided (`_launch`, on the tick's thread):
+        its push state becomes "starting" here, before the start's thread exists, so no end by
+        the tick or the close runs beside that start, from its first moment to its last.
+        Only where the start can touch a push key at all: a local target, and a configuration
+        with a `push_key` or an entry left from before."""
+        held = (pid, target.name)
+        with self.lock:
+            if target.remote or held in self.push_ending:
+                return  # (an end is never under way here: it runs on this same thread)
+            if held in self.push_held or self._has_push_keys():
+                self.push_held[held] = None
+                self.push_retry.pop(held, None)
+
+    def _run_start(self, target: Target, *args: Any) -> None:
+        """A start thread's whole run: `_start`, and however that ends (its session begun, a
+        refusal, a failure, a stop from the hub on the way), the placement's push state is
+        "starting" no longer."""
+        try:
+            self._start(*args)
+        finally:
+            self._push_settled(args[0]["id"], target)
+
+    def _push_key(self, p: dict[str, Any], context: adapters.Context, target: Target) -> bool:
         """At a placement's start, in the start thread: the agent that holds its repository's
         push key, started where `pushkey.excluded` keeps nobody out, and a former start's
-        agent ended either way. Logged for a repository whose grant names a `push_key`: the
-        key's fingerprint, or why none is offered. The start goes on without a key; nothing
-        here refuses it. The key's text is in no line and no exception (pushkey.Unavailable).
-        Called last before the session's start (`_start`), which ends the agent again if that
-        start fails and says when the start is over (`_push_settled`); from here until then
-        the placement is held as one whose start is under way, which no tick judges. On an
-        ssh host nothing is held and nothing is asked: no agent is ever begun there, so the
-        reason is logged and that is all."""
+        agent ended either way; whether this start began an agent. Logged for a repository
+        whose grant names a `push_key`: the key's fingerprint, or why none is offered. The
+        start goes on without a key; nothing here refuses it. The key's text is in no line
+        and no exception (pushkey.Unavailable). Called last before the session's start
+        (`_start`), which ends the agent again if that start fails (`_push_rollback`).
+
+        The placement's state is "starting" (`_launch` made it so; a start that did not come
+        from there claims it here, under the same lock), so this thread alone touches the
+        agent's directory. On an ssh host nothing is held and nothing is asked: no agent is
+        ever begun there, so the reason is logged and that is all."""
         held = (p["id"], target.name)
         why = pushkey.excluded(context)
         if target.remote:
             if context.grant.push_key is not None:
                 self.log(f"{p['id']}: push key: none ({why})")
-            return
+            return False
         with self.lock:
-            if not self._has_push_keys() and held not in self.push_held:
-                return  # no key to offer, and no former agent to end
-            self.push_held[held] = None
-            self.push_retry.pop(held, None)
+            ending = held in self.push_ending
+            if not ending:
+                if not self._has_push_keys() and held not in self.push_held:
+                    return False  # no key to offer, and no former agent to end
+                self.push_held[held] = None
+                self.push_retry.pop(held, None)
+        if ending:  # not this thread's to touch; `_launch` lets no start begin beside an end
+            self.log(f"{p['id']}: push key: none (its former agent is being ended)")
+            return False
         assert target.agent_files is not None  # noqa: S101 - connected before a launch
         where = pushkey.directory(context.agent_dir)
         failed = False  # a former agent that stays is said whatever the grant names
-        with self.push_lock:
-            try:
-                if why is None:
-                    repository = p["workspace"].get("repository") or ""
-                    material = pushkey.push_key_for(self.cfg, repository)
-                    if material is not None:
-                        shown = pushkey.start(target.as_user, where, target.agent_files, material)
-                        self.log(f"{p['id']}: push key: offered ({shown})")
-                        return
-                    why = "the repository's grant names no push_key"
-                else:
-                    pushkey.stop(target.as_user, where, target.agent_files)
-                    with self.lock:  # nothing of a former start is left: nothing to look at
-                        self.push_held.pop(held, None)
-            except pushkey.Unavailable as exc:
-                why, failed = str(exc), True
-            except (OSError, subprocess.SubprocessError) as exc:
-                failed = True
-                why = f"the agent's directory could not be looked at ({type(exc).__name__})"
+        try:
+            if why is None:
+                repository = p["workspace"].get("repository") or ""
+                material = pushkey.push_key_for(self.cfg, repository)
+                if material is not None:
+                    shown = pushkey.start(target.as_user, where, target.agent_files, material)
+                    self.log(f"{p['id']}: push key: offered ({shown})")
+                    return True
+                why = "the repository's grant names no push_key"
+            else:
+                pushkey.stop(target.as_user, where, target.agent_files)
+                with self.lock:  # seen gone, or seen never there: starting -> absent
+                    self.push_held.pop(held, None)
+        except pushkey.Unavailable as exc:
+            why, failed = str(exc), True
+        except (OSError, subprocess.SubprocessError) as exc:
+            failed = True
+            why = f"the agent's directory could not be looked at ({type(exc).__name__})"
         if context.grant.push_key is not None or failed:
             self.log(f"{p['id']}: push key: none ({why})")
+        return False
+
+    def _push_rollback(self, pid: str, target: Target, began: bool) -> None:
+        """A start that fails after `_push_key` ends what it began, itself and at once, in the
+        start's thread. Not asked of `push_held`: the start knows it began an agent (`began`),
+        and it acts as well while the placement's state is "starting", which is this start's.
+        A stop that saw nothing left drops the entry; one that failed keeps it, with the time
+        of the next try, for the tick."""
+        held = (pid, target.name)
+        if target.remote or target.agent_files is None:
+            return
+        with self.lock:
+            if not began and self.push_held.get(held, 0) is not None:
+                return  # this start touched nothing
+        where = pushkey.directory(target.agent_files / "agents" / pid)
+        try:
+            ended = pushkey.stop(target.as_user, where, target.agent_files)
+        except (pushkey.Unavailable, OSError, subprocess.SubprocessError) as exc:
+            said = str(exc) if isinstance(exc, pushkey.Unavailable) else type(exc).__name__
+            self.log(f"{pid}: push key: the agent on {target.name} was not ended: {said}")
+            with self.lock:  # never forgotten: held, to be settled and tried again
+                self.push_held.setdefault(held, None)
+                self.push_retry[held] = self.now() + PUSH_RETRY
+            return
+        with self.lock:
+            if self.push_held.get(held, 0) is None:
+                del self.push_held[held]
+                self.push_retry.pop(held, None)
+        if ended:
+            self.log(f"{pid}: push key: the agent on {target.name} is ended")
 
     def _push_settled(self, pid: str, target: Target) -> None:
-        """The start that held placement `pid` (`_push_key`) is over, its session begun or
-        not: from the next reading of the sessions on, the tick judges its agent. The reading
-        under way now may have been taken before the session began, so it does not."""
+        """The start of placement `pid` is over (`_run_start`), its session begun or not:
+        "starting" becomes "settled" at the reading current now. From the next reading of the
+        sessions on, the tick judges its agent; the reading under way now may have been taken
+        before the session began, so it does not. An entry the start dropped stays dropped."""
+        held = (pid, target.name)
         with self.lock:
-            if (pid, target.name) in self.push_held:
-                self.push_held[(pid, target.name)] = self.push_reading
+            if held in self.push_held and self.push_held[held] is None:
+                self.push_held[held] = self.push_reading
 
     def _stop_push_agent(self, pid: str, target: Target) -> bool:
-        """End the push key's agent of placement `pid` on `target` and remove its directory
-        (pushkey.stop); whether nothing of it is left. False when that could not be done or
-        the agent could not be seen to end: said in the log, and tried again by the caller's
-        next call PUSH_RETRY seconds later at the earliest, so an agent that does not go never
-        holds up more than one tick in that time. Outside the supervisor's lock. A placement
-        that is none of `push_held` has no directory and gets no call, once the target's
-        directories were read (`_read_push_agents`)."""
+        """The tick's end of the push key's agent of placement `pid` on `target` (the sweep
+        and the close): the agent ended and its directory removed (pushkey.stop); whether
+        nothing of it is left.
+
+        Decided here, under the lock, from the state as it is now. Not now, and False, while
+        a start of the placement is in flight or another end is, while the entry is settled
+        at this tick's reading or a later one (only a later reading judges it), and before an
+        earlier failure's time to try again. Else the entry is claimed ("ending"), the stop
+        is made outside the lock, and the entry is dropped only when the stop saw nothing
+        left. A stop that failed, or could not see the agent end, is said in the log and
+        tried again PUSH_RETRY seconds later at the earliest, so an agent that does not go
+        never holds up more than one tick in that time. A placement that has no entry has no
+        directory and gets no call, once the target's directories were read
+        (`_read_push_agents`)."""
         held = (pid, target.name)
-        if target.name not in self.push_read:
+        with self.lock:
+            unread = target.name not in self.push_read
+        if unread:
             self._read_push_agents(target, self.now())
         with self.lock:
             if held not in self.push_held:
                 return target.name in self.push_read
-            if self.push_retry.get(held, 0.0) > self.now():
+            settled = self.push_held[held]
+            if settled is None or held in self.push_ending:
                 return False
+            if settled >= self.push_reading or self.push_retry.get(held, 0.0) > self.now():
+                return False
+            self.push_ending.add(held)
         assert target.agent_files is not None  # noqa: S101 - held only where they are known
         where = pushkey.directory(target.agent_files / "agents" / pid)
+        gone = ended = False
         try:
-            with self.push_lock:
-                ended = pushkey.stop(target.as_user, where, target.agent_files)
+            ended = pushkey.stop(target.as_user, where, target.agent_files)
+            gone = True
         except (pushkey.Unavailable, OSError, subprocess.SubprocessError) as exc:
             said = str(exc) if isinstance(exc, pushkey.Unavailable) else type(exc).__name__
             self.log(f"{pid}: push key: the agent on {target.name} was not ended: {said}")
+        finally:
             with self.lock:
-                self.push_retry[held] = self.now() + PUSH_RETRY
-            return False
-        with self.lock:
-            self.push_held.pop(held, None)
-            self.push_retry.pop(held, None)
+                self.push_ending.discard(held)
+                if gone:
+                    self.push_held.pop(held, None)
+                    self.push_retry.pop(held, None)
+                else:
+                    self.push_retry[held] = self.now() + PUSH_RETRY
         if ended:
             self.log(f"{pid}: push key: the agent on {target.name} is ended")
-        return True
+        return gone
 
     def _read_push_agents(self, target: Target, now: float) -> None:
         """Once per target and run: the placements a former run left a push key's directory
         for (`agents/<placement>/push` in the agents' files), into `push_held`, so their
         agents end like this run's own. Whether or not the configuration still names a
         `push_key`: an agent of an earlier configuration is ended as any. An ssh host holds
-        none (pushkey.excluded). A listing that fails is said and tried again."""
-        if target.remote or target.agent_files is None:
-            self.push_read.add(target.name)
-            return
+        none (pushkey.excluded). Whether the directory is there is asked with the probe that
+        answers yes, no or nothing (`AsUser.there`); no answer, like a listing that fails,
+        leaves the target unread: said once, and tried again PUSH_RETRY seconds later at the
+        earliest. An entry that is there already keeps its state."""
         unread = ("", target.name)
-        if self.push_retry.get(unread, 0.0) > now:
-            return
+        with self.lock:
+            if target.remote or target.agent_files is None:
+                self.push_read.add(target.name)
+                return
+            if self.push_retry.get(unread, 0.0) > now:
+                return
         base = target.agent_files / "agents"
         try:
-            listed = target.as_user.entries(base, 2) if target.as_user.exists(base, "-d") else []
+            there = target.as_user.there(base)
+            if there is None:
+                raise OSError("no answer whether the directory is there")
+            listed = target.as_user.entries(base, 2) if there else []
         except (OSError, subprocess.SubprocessError) as exc:
             self.log(f"push key: the agents' files on {target.name} could not be listed for "
                      f"agents of an earlier run: {type(exc).__name__}")  # fmt: skip
-            self.push_retry[unread] = now + PUSH_RETRY
+            with self.lock:
+                self.push_retry[unread] = now + PUSH_RETRY
             return
         left = {
             (inside.split("/")[0], target.name)
@@ -2489,10 +2582,13 @@ class Supervisor:
         start is under way (None) or finished during this reading or a later one (its number
         is not below `reading`) is left alone, whatever `snapshots` shows: they may predate
         its session. On a target that did not answer nothing is ended: unknown means kept.
-        Outside the supervisor's lock."""
-        for name in snapshots:
-            if name not in self.push_read:
-                self._read_push_agents(self.targets[name], now)
+        What is listed here are only the entries to look at: whether each is ended is decided
+        again in `_stop_push_agent`, under the lock, from its state at that moment. The calls
+        on the agents' side are made outside the supervisor's lock."""
+        with self.lock:
+            unread = [name for name in snapshots if name not in self.push_read]
+        for name in unread:
+            self._read_push_agents(self.targets[name], now)
         with self.lock:
             if not self.push_held:
                 return
@@ -2670,9 +2766,11 @@ class Supervisor:
         rec.sandbox = view.sandbox
         if retrying:
             rec.restarts += 1
+        # The start is decided: its push state is "starting" from here, before its thread runs.
+        self._push_claim(p["id"], target)
         task = threading.Thread(
-            target=self._start,
-            args=(p, rec, place, name, harness, agent, join, rejoin, target, view),
+            target=self._run_start,
+            args=(target, p, rec, place, name, harness, agent, join, rejoin, target, view),
             daemon=True,
             name=f"maity-start-{p['id']}",
         )  # fmt: skip
@@ -2882,17 +2980,16 @@ class Supervisor:
             self.save()
             # The push key's agent last, when nothing but the session's own start can still
             # fail; if that does, the agent is ended here and not left for the tick to find.
-            # Either way the tick judges the agent only from its next reading on.
+            # The tick judges the agent only once this start is over (`_run_start`).
+            began = False
             try:
-                self._push_key(p, context, target)
+                began = self._push_key(p, context, target)
                 target.backend.start(
                     name, place.path, launch.argv, launch.env, p["id"], p["generation"]
                 )
             except BaseException:
-                self._stop_push_agent(p["id"], target)
+                self._push_rollback(p["id"], target, began)
                 raise
-            finally:
-                self._push_settled(p["id"], target)
         except workspace.Refused as refused:
             if refused.why:  # only the service log gets the full local explanation
                 self.log(f"{p['id']}: {refused.reason}: {refused.why}")
