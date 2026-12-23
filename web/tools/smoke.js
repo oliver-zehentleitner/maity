@@ -17449,7 +17449,8 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       pnSeveral = (await win.Maity.api.put("/me/public-note", { text: "One line." })).by;
       pnFx["me.json"].projects = pnProjects.filter((p) => p.full_name === "maintainer/maity");
       pnOne = (await win.Maity.api.put("/me/public-note", { text: "Another line." })).by;
-      await win.Maity.api.del("/me/public-note");
+      // The unwrapped delete: api.del here is the picture tests' recorder (avCalls), which must stay empty until they run.
+      await realDel("/me/public-note");
     } finally {
       pnFx["me.json"].projects = pnProjects;
       delete pnMe.instance;
