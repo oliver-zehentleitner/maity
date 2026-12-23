@@ -33,8 +33,8 @@ import test_supervisor as stubbed
 from maity_runner import adapters, capabilities, commands, config, pushkey, supervisor, tmux
 from maity_runner.asuser import AsUser, Ssh
 from test_adapters import PLACEMENT, context
+from test_supervisor import key_after_look, recorded, settle
 from test_supervisor import placement as stub_placement
-from test_supervisor import recorded, settle
 
 from maity import clonecheck, ghpr, gitpush
 
@@ -1922,14 +1922,24 @@ def test_a_close_while_a_start_is_in_flight_waits_and_no_agent_is_left(
     assert signals(living) == ["-TERM"] and agents_begun(living) == 1
 
 
+@pytest.mark.parametrize("target", ["read", "unread"])
 def test_a_start_decided_in_a_tick_keeps_that_tick_from_ending_the_placements_former_agent(
-    living: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+    living: dict[str, Any], monkeypatch: pytest.MonkeyPatch, target: str
 ) -> None:
     """Review round 3 of #2819, 1B: a placement with a settled entry (its session read dead)
     gets a new generation, and the same tick decides its start. That tick's look at the agents
     comes before the start's thread reaches the key. It must not end the former agent then,
-    nor drop the entry: the start does both, in its own thread, and begins its own."""
+    nor drop the entry: the start does both, in its own thread, and begins its own.
+
+    Both states the run's one look for a former run's agents can leave: the target read, and
+    the target unread with a time to try again (no answer here; in a run, also a listing
+    beside a start's writes). The second failed this test once when it asked for an empty
+    `push_retry` and left the two threads' order open (tsk-h4fjmkhd0ghs)."""
     sup, backend = living["sup"], living["backend"]
+    unread = ("", "local")
+    if target == "unread":  # the look at `agents` itself is the one that gets no answer
+        unanswered(monkeypatch, {"record": where_of(living).parents[1]})
+    key_after_look(sup)
     where = begun(living)
     sup.tick()
     backend.exit(SESSION, 1)
@@ -1938,7 +1948,12 @@ def test_a_start_decided_in_a_tick_keeps_that_tick_from_ending_the_placements_fo
     sup.update([stub_placement(generation=2)])
     sup.tick()  # reads the session dead, decides the start, looks at the agents
     assert reached.wait(20)
-    assert sup.push_held == {HELD: None} and sup.push_retry == {}
+    assert sup.push_held == {HELD: None}  # and the claim took the failed end's time with it
+    if target == "read":
+        assert sup.push_retry == {} and sup.push_read == {"local"}
+    else:
+        assert sup.push_retry == {unread: living["clock"].now + supervisor.PUSH_RETRY}
+        assert sup.push_read == set()
     assert signals(living) == [] and list(procs(living)) == ["4242"] and where.is_dir()
     assert record_of(living).read_text() == RECORDED  # nor emptied by that tick
     go.set()
@@ -2123,6 +2138,54 @@ def test_a_placement_whose_thread_could_not_be_started_starts_at_a_later_tick(
     settle(sup)
     assert SESSION in backend.live and list(procs(living)) == ["4242"]
     assert set(sup.push_held) == {HELD}
+
+
+# --- a close beside a start in flight (tsk-h4fjmkhd0ghs) ---------------------------------------
+
+
+def passes(sup: Any) -> list[str]:
+    """One entry per pass of a close over everything but its push part (the step before it)."""
+    seen: list[str] = []
+    step = sup._remove_tmpdir
+
+    def counted(p: dict[str, Any], target: Any) -> bool:
+        seen.append(p["id"])
+        return bool(step(p, target))
+
+    sup._remove_tmpdir = counted
+    return seen
+
+
+def test_a_close_beside_a_start_in_flight_comes_again_whole_until_the_start_is_over(
+    living: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """While the push part of a close waits, the whole close comes again at each tick. That
+    repetition is what removes what a start in flight makes late: here the start is held just
+    before it makes its scratch, two passes of the close find nothing, the start makes the
+    scratch and stops, and the pass after it removes the scratch. A close that remembered
+    its first pass as done would leave it (tried on #2833 and taken back: its review found
+    ways to complete a close beside a running start). How the close should wait for a start
+    is tsk-g5rthx7se29f."""
+    sup = living["sup"]
+    seen = passes(sup)
+    reached, go = held_back(monkeypatch, supervisor.Supervisor, "_scratch")
+    sup.update([stub_placement()])
+    sup.tick()
+    assert reached.wait(20) and sup.push_held == {HELD: None}
+    sup.update([])
+    sup.closed([stubbed.CLOSED])
+    sup.tick()
+    sup.tick()
+    assert seen == ["plc-0003"] * 2 and sup.scratch_cleared == set()
+    room = stubbed.scratch_of(sup)
+    assert not room.exists()
+    go.set()
+    joined(living)
+    assert room.is_dir() and living["backend"].started == []  # made after two passes
+    sup.tick()
+    sup.tick()
+    assert not room.exists() and sup.scratch_cleared == {"plc-0003"} and sup.push_held == {}
+    assert len(seen) <= 4 and calls(living) == []
 
 
 # --- the probe: yes, no, or no answer ----------------------------------------------------------
