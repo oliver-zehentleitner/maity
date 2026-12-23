@@ -33,6 +33,7 @@ from maity_hub import (
     clock,
     contacts,
     cross_chats,
+    first_steps,
     group_chats,
     handles,
     inbox,
@@ -42,6 +43,7 @@ from maity_hub import (
     reports,
     restricted,
     stars,
+    start_tabs,
 )
 from maity_hub import tables as t
 from maity_hub.access import Membership
@@ -304,6 +306,10 @@ def _account(conn: Connection, human: Any) -> dict[str, Any]:
         # §5.1 "Stars", as `GET /me` shows them: an entry hidden while its project is not public
         # would name a private project by its current name (hub/context/persistence.md c0e833f1).
         "starred": stars.visible_of(conn, human.id, human.starred),
+        # §5.1 "First steps", as `GET /me` shows them: a project left reads as null.
+        "first_steps": first_steps.visible(
+            human.first_steps, start_tabs.memberships(conn, human.id)
+        ),
         "preferences": (
             {
                 "markdown": prefs.markdown,

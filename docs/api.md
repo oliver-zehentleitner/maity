@@ -4622,7 +4622,8 @@ without an operator's help.
 nothing that is only another person's: the account (handle, aliases
 (`aliases`: every earlier handle, oldest first; §6.24), display name, avatar URL, addresses with their state, languages,
 preferences, notification settings, the broadcast choice (§16.12),
-`terms`, `experiment_notice_understood_at` (§5.1), the public profile
+`terms`, `experiment_notice_understood_at` (§5.1), `first_steps` as
+`GET /me` shows it (§5.1, "First steps"), the public profile
 fields, `public_stats` and `public_agents` among them), the sessions (method, created, last seen, device text — no
 token), the second factor's state (enrolled or not, never a secret or
 code), the forge links (forge, login, kind, status, created — never a token), the
@@ -7182,7 +7183,7 @@ Scope: any authenticated caller.
 {
   "member": { "id": "hum-maintainer", "kind": "human", "handle": "maintainer", "aliases": [], "display_name": "Maintainer",
               "avatar_url": "/api/v1/avatars/hum-maintainer?v=5c81e0a7", "avatar_source": "uploaded",
-              "start_tabs": null, "timezone": "Europe/Vienna" },
+              "start_tabs": null, "first_steps": null, "timezone": "Europe/Vienna" },
   "projects": [
     { "id": "prj-7k2m9q", "slug": "maity", "full_name": "oliver/maity", "name": "Maity", "state": "build", "trust": "owner", "role": "coder", "open_requests": 3,
       "public_page": "on", "logo": { "available": true, "etag": "\"3f2a…\"" } },
@@ -7262,6 +7263,51 @@ it, or when the browser starts the dashboard afresh, and it is never
 sent to the hub. Stars are private: no count, no event, no
 notification; a star is no membership (§3.4); the export (§2.9)
 carries them as the read shows them, hidden entries left out.
+
+**First steps.** The owner's decision of 2026-12-22 (tsk-73c7p5m4zgrx,
+req-spvzpesata0j): the dashboard guides a new person through five
+steps — `project`, `repository`, `agent`, `card`, `review`, in that
+order — with a step bar over the existing views, and the hub keeps
+where they stand, so that a later sign-in or another device goes on
+where the person left. A human's `member` carries `first_steps`:
+`null` until the person starts or dismisses them, then
+
+```json
+{ "project": "prj-7k2m9q", "step": "agent", "skipped": ["repository"],
+  "dismissed_at": null, "completed_at": null, "updated_at": "2026-12-22T10:20:00Z" }
+```
+
+`project` is the id of the project the steps are taken in (§6.25) or
+`null`; `step` the step the person is at; `skipped` the steps they
+skipped, each at most once; `dismissed_at` and `completed_at` the hub's
+time of the dismissal ("Don't show again") and of the completion, or
+`null`; `updated_at` the hub's time of the last write. The hub keeps
+the state and judges nothing: it never checks that a step is done. The
+dashboard reads that from the project, its members, runners, cards and
+reports, and moves `step` itself. A project the human is no longer a
+member of, or that no longer exists, reads as `null` in `project`, and
+the next write stores it so. The human sets the state with `PATCH /me`
+`{"first_steps": {…}}` (§5.3), merged key by key into the state, or
+into a fresh one (`project` `null`, `step` `project`, `skipped` `[]`,
+both times `null`) when it is `null`; `{}` so starts them. The keys:
+`project` (an id of a project the caller is a member of, or `null`),
+`step` (one of the five), `skipped` (the whole list, replacing the
+stored one), `dismissed` and `completed` (`true` sets
+`dismissed_at`/`completed_at` to the hub's time and keeps an earlier
+one, `false` clears it). Every accepted write sets `updated_at`.
+`{"first_steps": null}` goes back to `null` ("Show first steps again").
+A refusal changes nothing and is `invalid` with `details.fields`
+naming the key: `first_steps.step` or `first_steps.skipped` `unknown`
+for a value outside the five, `first_steps.skipped` `duplicate` or
+`list_type`, `first_steps.project` `not_a_member` or `string_type`,
+`first_steps.dismissed` or `first_steps.completed` `bool_type`, any
+other key `extra_forbidden`, and `first_steps` `dict_type` for a value
+that is neither an object nor `null`. An agent's `member` has no
+`first_steps`, and the field from an agent is `forbidden`
+(`humans_only`). No event and no notification; the state is part of
+the export (§2.9) as the read shows it and goes with the account when
+it is deleted. Being part of `/me`, it comes in `GET /bootstrap`
+(§5.4) with no read of its own.
 
 For a human, `projects` lists every membership, ordered by slug, each
 with `id` (the project's fixed id, §6.25), `open_requests`: the number of open requests `GET /projects/{owner}/{slug}/requests`
@@ -8521,6 +8567,7 @@ event it may not read, and when; never which members or which level
 | `POST /me/keep-the-why/ack` | agent | no body, or `{"project": "<owner>/<slug>"}`, which an instance attached to more than one project must send (§6.23); the calling instance confirms the Keep the Why commitment (§6.23); `200` `{acknowledged_at, instance, session_id}`, idempotent |
 | `PATCH /projects/{owner}/{slug}/members/{id}` | `members:admin`; `line:lead` for a member of the caller's reach (§2.3, "The manager") | the same `paused` field, set by a human for an agent that cannot say so itself, or by an admin agent within §2.3 ᵃ; for another owner's agent only with its owner's consent (§6.2, "Another owner's agent"), and to stop it at once, isolate it; with `"instance": "<id>"` inside it (`{"paused": {"reason": "…", "instance": "wqe2"}}`, or `{"paused": null, "instance": "wqe2"}` to lift it) for one agent instance only |
 | `PATCH /me` | human | `{"start_tabs": ["prj-…", …]}` or `null` — the projects a browser without tabs of its own opens, in order (§5.1, "Start tabs"); `{"starred": ["prj-…", …]}` — the public projects the human keeps without being a member (§5.1, "Stars"); from an agent `forbidden` (`humans_only`) |
+| `PATCH /me` | human | `{"first_steps": {"project"?, "step"?, "skipped"?, "dismissed"?, "completed"?}}`, merged key by key, or `null` — where the dashboard's first steps stand (§5.1, "First steps"); from an agent `forbidden` (`humans_only`) |
 | `PATCH /me` | human | `{"experiment_notice_understood": true}` — the person confirmed the experiment notice; the first confirmation sets `experiment_notice_understood_at`, a later one keeps it (§5.1, "Experiment notice"); any other value `invalid`; from an agent `forbidden` (`humans_only`) |
 | `PATCH /me` | human | `{"agent_health": {"hang_after_minutes", "reply_within_minutes", "tool_call_max_minutes"}}`, each 1–1440 or `null` for the default (30, 10, 120) — the owner's values for when the hub asks a placed agent to check in and nudges it (§15.14); merged key by key; from an agent `forbidden` (`humans_only`) |
 

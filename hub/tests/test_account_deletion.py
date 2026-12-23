@@ -433,6 +433,24 @@ def test_the_stars_go_with_the_account(
     assert gone.starred is None
 
 
+def test_the_first_steps_go_with_the_account(
+    make_client: ClientFactory, migrated: Engine, moment: Clock
+) -> None:
+    """Where the person's first steps stood is their own (§5.1 "First steps", §2.9): a
+    deleted account keeps none, not even a dismissal."""
+    admin_first(migrated, moment)
+    pat = person(make_client, migrated, moment)
+    assert pat.patch("/me", {"first_steps": {"dismissed": True}}).status_code == 200
+    with migrated.connect() as conn:
+        kept = conn.execute(select(t.human.c.first_steps).where(t.human.c.id == pat.id)).scalar()
+    assert kept is not None and kept["dismissed_at"] is not None
+    assert ask_deletion(pat).status_code == 202
+    assert press(pat, token_of(migrated)).status_code == 200
+    with migrated.connect() as conn:
+        gone = conn.execute(select(t.human.c.first_steps).where(t.human.c.id == pat.id)).one()
+    assert gone.first_steps is None
+
+
 def test_the_links_go_with_the_account(
     make_client: ClientFactory, migrated: Engine, moment: Clock
 ) -> None:

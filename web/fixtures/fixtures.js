@@ -6642,6 +6642,7 @@ window.MAITY_FIXTURES = {
       "aliases": [],
       "display_name": "Maintainer",
       "experiment_notice_understood_at": null,
+      "first_steps": null,
       "handle": "maintainer",
       "id": "hum-maintainer",
       "instance_admin": true,
