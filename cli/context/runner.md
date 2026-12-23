@@ -11312,9 +11312,12 @@ Built in two pull requests, in shapes of their own (inferred):
 - **A record whose agent is gone** otherwise (a machine restart, an
   agent that ended by itself) is met by maity's own look at the socket,
   which refuses in words, until the tick or the next start empties it.
-- A configuration without a `push_key` logs nothing and is asked nothing
-  at a start; what it keeps is the one look per target and run for an
-  earlier configuration's agents.
+- A configuration without a `push_key` offers no key and logs no
+  `push key:` line at a start unless what a former start left could not
+  be withdrawn, but each start on the local backend still makes its one
+  look at the placement's `push_ssh` record, and a start whose look gets
+  no answer fails and is tried again (above); what it keeps besides is
+  the one look per target and run for an earlier configuration's agents.
 
 **Reason:** an agent of the agents' user is what stock ssh offers: its
 socket is "accessible only to the current user" (ssh-agent(1)), and

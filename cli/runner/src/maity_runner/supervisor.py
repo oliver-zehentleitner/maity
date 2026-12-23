@@ -2366,9 +2366,12 @@ class Supervisor:
     # --- a repository's push key (pushkey.py) ----------------------------------------------
 
     def _has_push_keys(self) -> bool:
-        """Whether the configuration names a `push_key` at all. Without one no start looks at
-        anything and no line is logged; what stays is the one look per target and run for the
-        agents of an earlier configuration (`_read_push_agents`), which are ended as any."""
+        """Whether the configuration names a `push_key` at all. Without one no start is offered
+        a key, but every start on the local backend still makes one look at its placement's
+        `push_ssh` record (`_push_key`), and a start whose look gets no answer fails and is
+        tried again. No `push key:` line is logged then unless what a former start left could
+        not be withdrawn. What stays besides is the one look per target and run for the agents
+        of an earlier configuration (`_read_push_agents`), which are ended as any."""
         return any(grant.push_key is not None for grant in self.cfg.repositories.values())
 
     def _push_claim(self, pid: str, target: Target) -> None:
