@@ -1515,6 +1515,32 @@ where the human is signed in, newest first, from `GET /auth/sessions?ended=true`
   app, and with one the mail is not the factor. Security warns the same
   way, and says so when an enrolled human has no code that works (after
   the rotation, or every code used), rather than a count alone.
+- **The first steps** (`js/first-steps.js`, `docs/api.md` §5.1 "First
+  steps"; the owner's variant B of tsk-73c7p5m4zgrx): five steps, project,
+  repository, agent, card and review, as a bar right above the view, each
+  leading into a page that exists: `/new`, the project's Settings at the
+  repository field, Join an agent (`agents/join`), the board with New card
+  open (`board?new`, taken once) and the Overview. The hub keeps where the
+  person stands (`first_steps` on `/me`, written with `PATCH /me`); whether
+  a step is done is read here: the project's repository, an agent of the
+  reader's among its members, and from the agent on `GET …/overview` (a
+  card counted, a report among the latest). The bar moves on by itself to
+  the first step not done or skipped, and ends the steps with the first
+  report (a closing box with where to go next). **Back** goes to the step
+  before, which then stays while it is done; **Skip** only for the
+  repository, which a project can do without. A new
+  account sees a welcome box with **Start** on its empty All projects; a
+  member invited into someone else's project, with no project of their own
+  and no agent of theirs there, sees it on that project's inbox and starts
+  at the agent. **Later** hides both until the next sign-in, as the
+  authenticator banner's; **Don't show again** asks once and is kept on the
+  hub; Your account → Settings has **Show first steps again** (`null`).
+  After the steps were done or dismissed, a further project of one's own
+  offers only a link on its Overview while no agent of one's own is in it,
+  hidden per project in this browser. **What happens** opens the step's
+  picture-book page: a picture, two sentences and the docs' section; the
+  runner stands behind **More about this** in the agent step. The pictures
+  are placeholders in `brand/first-steps/` (`web/brand/BRAND.md`).
 - Times are compared as instants on the hub's clock (`Maity-Server-Time`).
   A check each minute draws the section again when this session crosses
   an hour or a day of age, which changes what it may do.
@@ -2273,6 +2299,7 @@ web/
 ├── js/register.js              registration (/register), signed out
 ├── js/password-reset.js        a forgotten password: the request and /sign-in/reset (§2.10)
 ├── js/factor-banner.js         the banner toward an authenticator app while the mail is the second factor, and for recovery codes a key rotation ends
+├── js/first-steps.js           the first steps: the welcome box with Start and the step bar over the existing views, done-ness read in the browser
 ├── js/paths.js                 the organisation's Paths face: reporting lines and where an event goes
 ├── js/org.js                   (5) the organisation tree: the Organisation tab of Team, one's own agents on Agents' tab
 ├── js/attachments.js           files on messages: attach, show, delete; the admin's pending list

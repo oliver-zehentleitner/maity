@@ -1779,6 +1779,34 @@ a.bell:hover, .menu-button.bell:hover { border-color: var(--accent); }
 .factor-banner .flag { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 12px; }
 .factor-banner .flag p { flex: 1 1 20em; margin: 0; }
 
+/* The first steps (js/first-steps.js): the welcome box and the step bar above the view, their
+   pictures in both themes by the page's theme rule (web/context/brand.md). */
+.first-steps, .first-steps-welcome, .first-steps-again { margin: 0 0 12px; padding: 10px 14px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
+.first-steps p, .first-steps-welcome p { margin: 6px 0; }
+.first-steps-row { display: flex; flex-wrap: wrap; gap: 4px 6px; margin: 0; padding: 0; list-style: none; font-size: 0.85rem; }
+.first-steps-dot { padding: 2px 10px; border-radius: var(--r-pill); background: var(--surface-2); color: var(--muted); }
+.first-steps-dot.done { background: var(--ok-soft); color: var(--text); }
+.first-steps-dot.done::before { content: "✓ "; color: var(--ok); }
+.first-steps-dot.skipped { text-decoration: line-through; }
+.first-steps-dot.current { background: var(--accent-soft); color: var(--text); font-weight: 600; }
+.first-steps-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin-top: 6px; }
+.first-steps-page-body { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: flex-start; margin-top: 8px; }
+.first-steps-page-body > div { flex: 1 1 16em; }
+.first-steps-more { margin-top: 6px; }
+.first-steps-picture { display: block; max-width: 100%; height: auto; }
+.first-steps-welcome-head { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; }
+.first-steps-welcome-head > div { flex: 1 1 16em; }
+.first-steps-pictures { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0 0; padding: 0; list-style: none; }
+.first-steps-pictures li { flex: 1 1 7rem; max-width: 10rem; font-size: 0.85rem; text-align: center; }
+.first-steps-next { margin: 4px 0; }
+.first-steps-picture.brand-dark { display: none; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .first-steps-picture.brand-light { display: none; }
+  :root:not([data-theme="light"]) .first-steps-picture.brand-dark { display: block; }
+}
+:root[data-theme="dark"] .first-steps-picture.brand-light { display: none; }
+:root[data-theme="dark"] .first-steps-picture.brand-dark { display: block; }
+
 /* The change ticker (js/ticker.js). */
 .ticker-tabs { display: flex; gap: 6px; margin: 8px 0; }
 .ticker-tabs button[aria-pressed="true"] { background: var(--accent); color: var(--accent-text); }

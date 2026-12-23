@@ -2812,6 +2812,8 @@ window.Maity = window.Maity || {};
     root.querySelectorAll("nav.account-tabs").forEach((nav) => { showCurrent(nav); scrollCue(nav); });
     renderBanner(ctx, bannerReads);
     renderFactorBanner(ctx);
+    // The first steps (js/first-steps.js): the welcome box or the step bar, right above the view.
+    if (M.firstSteps) M.firstSteps.draw(ctx, { scope: where.scope, route: item ? item.route : null }, factorSession, root, () => seq === renderSeq && main.contains(root));
     // Any answer that moves `sessions_rev` builds the banner again, the long-poll's too where
     // it runs (the Notifications page), not only the count round (§2.6.5 "shows at once").
     ctx.onDispose(M.notify.onSessionsRev(() => { if (seq === renderSeq && !bannerWaits && sessionsRev() !== bannerFor) renderBanner(ctx); }));
