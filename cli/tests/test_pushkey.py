@@ -1997,9 +1997,10 @@ def test_a_start_decided_in_a_tick_keeps_that_tick_from_ending_the_placements_fo
     nor drop the entry: the start does both, in its own thread, and begins its own.
 
     Both states the run's one look for a former run's agents can leave: the target read, and
-    the target unread with a time to try again (no answer here; in a run, also a listing
-    beside a start's writes). The second failed this test once when it asked for an empty
-    `push_retry` and left the two threads' order open (tsk-h4fjmkhd0ghs)."""
+    the target unread with a time to try again (no answer here, as a call on the agents' side
+    that failed; until tsk-p5d5nza8vkt3 also a listing beside a start's writes). The second
+    failed this test once when it asked for an empty `push_retry` and left the two threads'
+    order open (tsk-h4fjmkhd0ghs)."""
     sup, backend = living["sup"], living["backend"]
     unread = ("", "local")
     if target == "unread":  # the look at `agents` itself is the one that gets no answer
