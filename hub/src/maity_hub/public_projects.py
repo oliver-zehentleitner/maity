@@ -19,6 +19,7 @@ from sqlalchemy import Connection, select
 
 from maity_hub import (
     clock,
+    forge,
     landing,
     moderation,
     namespace,
@@ -384,6 +385,24 @@ def shown_repository(project: Any) -> str | None:
     return url if url and landing.safe_target(url) else None
 
 
+# The forges a project's page names by their own name (§16.9 `repository_platform`); the page
+# calls any other "Repository" with no forge's name.
+PLATFORMS = ("github", "gitlab")
+
+
+def repository_platform(
+    url: str | None, setting: Any, hosts: Collection[tuple[str, str]]
+) -> str | None:
+    """`repository_platform` of a project's page (§16.9) for the URL it shows: the kind the
+    operator's `MAITY_FORGE_HOSTS` gives its host (a self-hosted GitLab), else the member view's
+    `repository.forge` (`forge.link_kind`, the project's `settings.repository_forge` included),
+    kept only where it is one of `PLATFORMS`; None for any other forge and for no URL."""
+    if url is None:
+        return None
+    kind = forge.listed_kind(url, hosts) or forge.link_kind(url, setting)
+    return kind if kind in PLATFORMS else None
+
+
 def render_project(conn: Connection, hub: Settings, project_id: str) -> list[public_pages.Page]:
     """The project's page: its `data` first, then the HTML in the dashboard's design as a pure
     function of it (`public_design.page`), so the two cannot show different things."""
@@ -408,12 +427,18 @@ def render_project(conn: Connection, hub: Settings, project_id: str) -> list[pub
     entries = public_snapshot.ticker(conn, project)
     up = public_snapshot.online(conn, who, pictures)
     roles, harnesses, custom = team_details(conn, project.id, agents)
+    repository_url = shown_repository(project)
     data = {
         "name": project.name,
         "full_name": full,
         "about": project.public_about,
         "state": project.state,
-        "repository_url": shown_repository(project),
+        "repository_url": repository_url,
+        # Which forge the button names and marks (tsk-wknmz9j3ae8z): the hub's, since only it
+        # knows the operator's list that names a self-hosted GitLab.
+        "repository_platform": repository_platform(
+            repository_url, (project.settings or {}).get("repository_forge"), hub.forge_hosts
+        ),
         "links": [u for u in shown_links if landing.safe_target(u)],
         "people": [
             {

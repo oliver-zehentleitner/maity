@@ -309,6 +309,13 @@ def texts(conn: Connection, mine: Any) -> tuple[dict[str, Any], dict[str, Any] |
     return {"notice": NOTICE, "items": items, "truncated": truncated}, given
 
 
+def from_outside(block: dict[str, Any]) -> dict[str, Any]:
+    """`texts` as an agent with trust `outside` gets it (§2.3 "Outside"): no human's text, the
+    members' preferences being no part of what its owner reads from outside. The resume packet
+    and the view of what the agent is told (§19.3.1) narrow it alike."""
+    return {**block, "items": [], "truncated": False}
+
+
 def packet(
     conn: Connection, mine: Any, cursor: int
 ) -> tuple[dict[str, Any], dict[str, Any] | None]:

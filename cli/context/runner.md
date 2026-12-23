@@ -6144,6 +6144,7 @@ together.
 **Source:** the pull request of card tsk-hbe2rrx3h2ja, 2026-12-14 and 2026-12-15, where neither the card nor the design settled these (inferred: the one kind, the prompt naming no `maity` command); for what the prompt says about the push, the lead's decisions of 2026-12-22 (confirmed): on #2601, a GitLab placement keeps the plain `git push`, and on card tsk-3wn3zrafw4ss, the text follows that behaviour and promises no login; `adapters.py` (GITLAB_PROMPT, `_sandbox_prompt`), `commands.py` (`_check_repositories`); tests in `cli/tests/test_adapters.py` and `cli/tests/test_runner.py`
 **Revisit when:** another kind than `gitlab` is needed in `[forges]`, or `maity glab mr` lands (the design's card 5) and the prompt names it, or `maity git push` takes a GitLab record (the design's cards 3 and 4) and the prompt names that push
 **See:** runner.md#which-forge-a-repository-is-on-is-the-runners-own-forges-list-only-gitlabs-records-carry-a-first-line — ad67c871-730e-4cb8-bdfb-ab4af39b9d3f — as of 2026-12-15
+**See:** runner.md#maity-git-push-pushes-to-a-gitlab-repository-over-ssh-with-what-the-runners-push_ssh-record-names-the-key-stays-behind-an-ssh-agent — 5ce144b1-b282-471c-8bda-8e7d492d3ce4 — as of 2026-12-22
 
 A host `[forges]` does not name is GitHub's, so `gitlab` is the only
 kind an entry takes; `github.com` cannot be listed, and `gitlab.com`
@@ -10924,6 +10925,7 @@ advertised unavailable with its reason, the same answer as here.
 **Evidence:** confirmed
 **Source:** owner decision (req-4heshq9ycxsa), lead answers to the option's open questions, 2026-12-11; lead decision on the merge with the GitLab forge kind (GitLab repositories exempt), 2026-12-22; lead decision on card tsk-3wn3zrafw4ss, part 2, filed as tsk-6c02a52txsxn (its plan's variant B1: gh's login directory hidden in every sandboxed Claude Code placement of a GitLab repository without the check, the push unchanged), 2026-12-22; card tsk-anek9pkb5r82; `gitpush.py`, `adapters.py` (`push_record`, `pushes_through_maity`, `answers_anonymously`, GIT_PUSH_DENIED), `supervisor.py` (FORGE_LOGIN, `_forge_login`); tests in `cli/tests/test_gitpush.py` and `cli/tests/test_gitpush_deny.py`
 **See:** runner.md — ea36c196-f8e6-43ae-bc47-49c8d5379a65 — as of 2026-12-11
+**See:** runner.md#maity-git-push-pushes-to-a-gitlab-repository-over-ssh-with-what-the-runners-push_ssh-record-names-the-key-stays-behind-an-ssh-agent — 5ce144b1-b282-471c-8bda-8e7d492d3ce4 — as of 2026-12-22
 **Revisit when:** `maity git fetch` lands; a per-repository token (option 2) lands; Claude Code's permission rules or sandbox change how a deny on `git push` or on a home directory applies; the runner is to keep a gh login in the macOS Keychain from a sandboxed command
 
 Push goes through the runner, pinned to the project repository: a
@@ -11005,3 +11007,85 @@ where the grant's `network` lets it reach GitHub, no longer gets it.
 - Leaving gh's login directory readable in a GitLab repository's
   placement (the state from 2026-12-22 until this change): a login the
   placement has no use for stayed in its sandbox.
+
+## `maity git push` pushes to a GitLab repository over ssh, with what the runner's `push_ssh` record names; the key stays behind an ssh agent
+
+**Id:** 5ce144b1-b282-471c-8bda-8e7d492d3ce4
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** the owner's decision of 2026-12-22 on card tsk-qdcg3ecg11kw (variant B, an SSH key or deploy key per repository grant through the runner's ssh-agent; every runner and harness qualifies; the HTTPS token and `maity git fetch` later cards), the lead's answers on that card (config names, fetch its own card) (confirmed); the record's form, ssh's argument list and the look at the socket are this pull request's own (inferred), read against the manual pages ssh(1), ssh_config(5) (dated March 3, 2025), sshd(8), git-config(1) and git-push(1) on the build machine, 2026-12-22, and run against no forge; `cli/src/maity/gitpush.py` (`route`, `ssh_record`, `ssh_command`, `ssh_options`, `check_agent`, `known_hosts`); tests in `cli/tests/test_gitpush_ssh.py`
+**See:** runner.md#a-sandboxed-claude-code-placement-of-a-github-repository-pushes-through-maity-git-push-and-a-public-github-repositorys-placement-and-every-gitlab-repositorys-start-without-ghs-login-directory — b791cf1a-2c28-484e-9553-ddf042a1c7be — as of 2026-12-22
+**See:** runner.md#which-forge-a-repository-is-on-is-the-runners-own-forges-list-only-gitlabs-records-carry-a-first-line — ad67c871-730e-4cb8-bdfb-ab4af39b9d3f — as of 2026-12-22
+**Revisit when:** the runner writes the `push_ssh` record (the next pull request of the card: the key file, the agent, which placements get it, the prompt and the deny on `git push`); the hub hands out the keys instead of a file on the runner; a Codex placement is to push through maity (its maity runs inside its sandbox and its records lie in the clone); `maity git fetch` or the HTTPS token is built; a forge takes git over ssh under another account than `git`; an ssh older than the options here is to be supported, or one that reads them differently
+
+Decided by the owner and the lead (confirmed): a push to a GitLab
+repository uses an SSH key or deploy key, one per repository grant, that
+the runner holds in a stock ssh-agent; the agent session never reads the
+key; every runner and harness is to get it; the HTTPS token and
+`maity git fetch` are later cards.
+
+What this pull request builds of it is maity's side only, and its shape
+is this pull request's own (inferred). `maity git push` takes a `push`
+record with the first line `gitlab` when a second record, `push_ssh`,
+lies beside it: the form `v1`, the ssh program, the agent's socket, the
+port, and the host's keys as `known_hosts` lines for exactly the `push`
+record's host. That record is the seam: maity depends on nothing else
+about the key, so a later source of the key (the hub) writes the same
+record. Without the record, a GitLab repository is refused in words, as
+before in effect; no runner writes it yet. GitHub's route is unchanged:
+two lines, gh's login, https.
+
+ssh gets one fixed argument list. `-F none`, so no configuration file is
+read. The key is the one the record's agent offers (`IdentityAgent`,
+`IdentityFile=none`, public key authentication only). The host's keys
+are the record's, in a file maity writes for the one run in the runner's
+directory for the agent, checked strictly and never added to. No prompt,
+no proxy or jump host, no shared connection, no forwarding, no local
+command. git gets it as `core.sshCommand` with `ssh.variant=ssh`, the
+transport held to ssh, and the URL `ssh://git@<host>[:<port>]/<path>.git`.
+Every check of the GitHub push runs first, in the same order.
+
+Before git starts, maity opens and closes a connection to the socket and
+refuses in words when that fails. It does not ask which harness it runs
+under: where the socket cannot be reached from where maity runs, it says
+so. Under Codex, whose records lie in the clone, `maity git push` still
+does not run, for any forge; how a Codex placement pushes is the runner's
+next step to settle.
+
+**Reason:** the owner wants the push pinned as on GitHub, with a key the
+session cannot read and that reaches one repository only. An ssh agent
+signs without giving the key out, and `maity` already runs the push from
+the runner's records. A record that names only the program, the socket,
+the port and the host's keys keeps maity out of the question where the
+key is kept. The argument list leaves ssh nothing to take from the
+session: the agents' home reaches ssh through `HOME`, so its
+configuration and its `known_hosts` are switched off by name, not by
+hiding them. A signature is not bound to a repository or a branch, so
+what a session that reaches the socket could push beyond the one shape
+is what the forge lets the key write: hence one key per repository.
+
+**Rejected alternatives:**
+- maity's git reading the key file (`ssh -i`): the file would have to be
+  readable by the agents' user, as a file on its side.
+- The runner pushing on request: it needs a channel from the session to
+  the runner and the runner's user running git over objects an agent
+  wrote; the largest new surface.
+- The HTTPS token as the first build: a token handed to git lies with the
+  agents' user, and on GitLab it can also be an API credential; a later
+  card.
+- A key per host for an account's key: it reaches every project of the
+  account; the owner chose one per repository grant.
+- Trusting the host's key on first use: the first connection would decide
+  whom the key is shown to; the record names the keys.
+- Reading the user's ssh configuration: it can name a proxy command,
+  another key or another host for the same name.
+- `IdentitiesOnly=yes`: ssh_config(5) holds ssh to the configured
+  identity files then, and with none configured the agent's key would not
+  be offered. The agent holds the one key.
+- A path to a `known_hosts` file of the runner's in the record: ssh would
+  read a file maity did not check, with patterns or a certificate
+  authority line in it.
+- Extending the `push` record with these lines: every maity in use reads
+  three lines there, and the key's record would then change with the
+  forge kind's.

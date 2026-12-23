@@ -432,7 +432,11 @@ clone's own values. So cut a branch with
 `push -u`, `--set-upstream`, `--track` and `branch -m` store an upstream
 or rename one in `.git/config` and print an error; `maity report` needs no
 upstream (`adapters.SANDBOX_GIT_CONFIG`, `git_config`, `writes_denied`,
-`GIT_PROMPT`).
+`GIT_PROMPT`). Where the runner pins the push, your start prompt names
+`maity git push origin <branch>` instead and `git push` is denied: the
+branch goes to the same name on the clone's own repository, never to the
+default branch, and never a tag
+([`maity git push`](../cli/README.md#maity-git-push)).
 
 **The sandbox's empty placeholders.** Claude Code's sandbox leaves empty
 files and directories in a clone it ran in, to guard the paths it

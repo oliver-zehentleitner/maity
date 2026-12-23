@@ -427,7 +427,12 @@ def roles_view(conn: Connection, project: Any) -> dict[str, Any]:
                 "guide_by": writer.get("handle") if writer else None,
             }
         custom.append(role)
-    return {"builtin": builtin, "custom": custom, "version": project.roles_version}
+    return {
+        "builtin": builtin,
+        "custom": custom,
+        "trusts": scopes.trust_adds(),
+        "version": project.roles_version,
+    }
 
 
 # --- what it is shown as ----------------------------------------------------------------------

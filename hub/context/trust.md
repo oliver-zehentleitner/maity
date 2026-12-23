@@ -670,3 +670,50 @@ outcome.
   only move those differences into special cases inside the helpers.
 - Keeping the per-module tables and adding a test that they agree: it leaves
   the seven places to edit, and a test only for the cases it lists.
+
+## `GET …/roles` reads what a trust adds from the grants, and a project role shows its base's scopes
+
+**Id:** 8a076c95-4723-4344-93c3-3d1cc5f72ddc
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-dt17w52jpepm (the maintainer's decision of 2026-12-22, option A); `scopes.trust_adds`, `hub/tests/test_project_roles.py` (the scope table test)
+**Revisit when:** a trust other than `owner` and `admin` adds scopes, an agent may hold trust `owner`, a proxy may hold a trust other than `admin`, or a project role gets scopes beyond its base's
+
+`trusts` in `GET …/roles` is computed by `scopes.trust_adds` from the
+functions every call is checked with: what `scopes_for` grants a human with
+the trust beyond the role's own scopes, the same for an agent as
+`listed_scopes` shows it (a scope it is listed with but not granted is
+`limited`, the ᵃ of §2.3), and what `scopes_for` gives a proxy. A trust
+that adds nothing is left out, so `member` and `guest` are not listed
+without a list saying so. Whether an agent may hold the trust is
+`scopes.HUMAN_TRUSTS`, which the membership check (`humans_only`) now reads
+too, so `agent` is `null` for `owner` from the same fact that refuses it.
+Likewise, which trust a proxy may hold is `scopes.PROXY_TRUSTS` (`admin`),
+which the invitation and the membership check (`proxy_needs_admin`) read, so
+`proxy_adds` is `null` for `owner` from the same fact that refuses a proxy at
+any other trust: the first answer computed the relay grant for every trust
+and offered a proxy with trust `owner`, which no membership can be, the
+review of round 1. A test parses the contract's scope table, trust table and
+the role table's `proxy` row and compares them with the route's answer, so
+a drift on either side fails. A project role in
+`custom` gets no `scopes`: it holds exactly its base's, which `builtin`
+lists, and the CLI shows them from there.
+
+**Reason:** the card asked for one source and no second copy. `GOVERNANCE`
+alone would not say that an agent with trust `admin` holds no human-only
+scope and `members:admin` only within ᵃ, or that a proxy gets only
+`requests:answer`; the field feedback that started the card was exactly an
+admin agent's rights. Deriving from the grant functions shows those cases as
+the hub applies them.
+
+**Rejected alternatives:**
+- `trust_adds: {owner: [...], admin: [...]}` with `GOVERNANCE` as the list:
+  shorter, but it tells an admin agent it holds `project:admin`, which it
+  does not.
+- Per-trust `human_only` and `agent_limited` lists, computed for `owner` too:
+  the hub would describe an owner agent, which no membership can be, with
+  limits the contract never names for `owner`.
+- `scopes` on each `custom` entry: the `PUT` answer and the `policy_changed`
+  payload share that shape, and a second copy of the base's list adds
+  nothing the `base` field does not already say.
