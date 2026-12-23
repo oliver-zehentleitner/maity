@@ -108,8 +108,13 @@ def _kind(mode: int) -> str:
 
 def _entries_by_handle(path: Path, depth: int) -> list[tuple[str, str]]:
     """`AsUser.entries` on the runner's own side, by directory handle. `path` is opened as a
-    directory and may be a link to one (a linked workspaces root, as the listing through
-    sudo takes it with its trailing `/`). Below it nothing is reached by a path name: a
+    directory and may be a link to one, as the listing through sudo takes it with its
+    trailing `/`. One caller relies on that: `gc` lists the workspaces root
+    (`operate._scratch_holders`), which an operator may configure as a link (A2056). The
+    others hand a directory the runner made or has just asked about. Anything at `path`
+    that is no directory (a file, a fifo, a device) is refused by the open itself as no
+    directory, before it could wait on it; O_NONBLOCK means nothing for a directory and
+    is there so that no system waits. Below `path` nothing is reached by a path name: a
     directory is listed from its descriptor; a name in it is looked at relative to that
     descriptor, never followed; and it is gone into only by opening it relative to that
     descriptor as a directory and not through a link, which is one call that tests and opens

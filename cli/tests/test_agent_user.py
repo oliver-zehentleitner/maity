@@ -803,6 +803,9 @@ def test_a_listing_of_a_directory_that_is_not_there_fails_as_before(
     (tmp_path / "file").write_text("x")
     with pytest.raises(NotADirectoryError):
         AsUser().entries(tmp_path / "file", 1)
+    os.mkfifo(tmp_path / "fifo")  # no directory either, and the listing does not wait on it
+    with pytest.raises(NotADirectoryError):
+        AsUser().entries(tmp_path / "fifo", 1)
 
 
 @pytest.mark.parametrize("how", ["look", "open"])
@@ -825,6 +828,13 @@ def test_a_listing_that_may_not_look_at_an_entry_still_fails(
 
 
 by_handle = pytest.mark.skipif(not asuser._BY_HANDLE, reason="no listing by handle here")
+
+
+def test_the_listing_goes_by_handle_wherever_the_runner_runs() -> None:
+    """The walk by path names is for a platform without the calls, and the runner runs on none
+    (this file is not collected on Windows). Were the by-handle form ever not chosen here,
+    the tests of it would be skipped and nothing would say so: this one does."""
+    assert asuser._BY_HANDLE is True
 
 
 def _outside(tmp_path: Path) -> Path:
