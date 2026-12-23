@@ -510,7 +510,7 @@
  },
  "maity gh": {
   "prog": "maity gh",
-  "description": "Pull requests on this clone's repository only, under a runner placement whose repository's grant has pull_requests = true. maity gh pr create --title <title> (--body <text> | --body-file <file in this clone or the scratch>) [--base <branch>] [--head <branch>] [--draft]; maity gh pr view [<number> | <branch>] [--json <fields>] [--comments]; maity gh pr list [--limit <n, at most 1000>] [--json]; maity gh pr edit <number> --body-file <file in this clone or the scratch> (the body only, of your own pull request: its head is your clone's branch on this repository); for a placed lead (a manager, with lead = true in the grant): maity gh pr merge <number> --match-head-commit <sha> --subject <text> (--body <text> | --body-file <file>); maity gh pr edit [<number> | <branch>] [--title <text>] (--body <text> | --body-file <file>); maity gh pr ready [<number> | <branch>]; maity gh run list --commit <sha>; maity gh run view <run id> [--job <job id>] [--log-failed]",
+  "description": "Pull requests and CI runs on this clone's repository only, under a runner placement whose repository's grant has pull_requests = true. maity gh pr create --title <title> (--body <text> | --body-file <file in this clone or the scratch>) [--base <branch>] [--head <branch>] [--draft]; maity gh pr view [<number> | <branch>] [--json <fields>] [--comments]; maity gh pr list [--limit <n, at most 1000>] [--json]; maity gh pr edit <number> --body-file <file in this clone or the scratch> (the body only, of your own pull request: its head is your clone's branch on this repository); maity gh run list --commit <sha>; maity gh run view <run id> [--job <job id>] [--log-failed] (the run's jobs with their ids; with --log-failed the last lines of the failed steps' log, of one job with --job); for a placed lead (a manager, with lead = true in the grant): maity gh pr merge <number> --match-head-commit <sha> --subject <text> (--body <text> | --body-file <file>); maity gh pr edit [<number> | <branch>] [--title <text>] (--body <text> | --body-file <file>); maity gh pr ready [<number> | <branch>]",
   "epilog": null,
   "formatter": "HelpFormatter",
   "handler": "cmd_gh",
@@ -1175,7 +1175,7 @@
     "type": null,
     "choices": null,
     "required": false,
-    "help": "one job, by its id (digits); gh then reads the run the job belongs to and does not use the run id given",
+    "help": "one job, by its id (digits; `run view <run id>` lists the run's jobs with their ids); gh then reads the run the job belongs to and does not use the run id given",
     "metavar": null
    },
    {
@@ -1190,7 +1190,7 @@
     "type": null,
     "choices": null,
     "required": false,
-    "help": "the failed steps' log, its last 400 lines",
+    "help": "the failed steps' log, its last 400 lines; with several failed jobs give --job <job id> to get one job's failed steps",
     "metavar": null
    }
   ]

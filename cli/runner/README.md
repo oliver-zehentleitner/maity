@@ -337,7 +337,29 @@ placed agent may have 10 MiB, except the image of `maity profile avatar`,
 Without `--json`, `pr view` prints the number, title, state, branches,
 author, link and description as text (and the comments with
 `--comments`); with `--json` it prints gh's JSON as gh gives it.
-These run outside the sandbox, with the gh found at each call on the
+
+They also read the repository's CI runs, under the same grant and with no
+other:
+
+- `maity gh run list --commit <sha>`: the runs of a commit as gh's JSON
+  (id, workflow, name, event, status, conclusion, head, time). The sha is
+  the full one, 40 lowercase hex characters.
+- `maity gh run view <run id> [--job <job id>]`: the run with its jobs by
+  name, each with its id, as gh's JSON, so a required job such as `ci-ok`
+  is read from the head's own run. With `--log-failed`: the failed steps'
+  log, cleaned of control characters and cut to its last 400 lines. maity
+  says when it cut the log, and how many lines it had. To narrow it, give
+  `--job <job id>` with an id from the run's job list: the log is then
+  that job's failed steps only. With `--job`, gh reads the run that job
+  belongs to and does not use the run id given, so the job id alone
+  decides which run is shown. Run and job ids are digits, up to 19.
+
+Both only read, take no other option, and reach the runs of the
+placement's own repository only. A run's log holds whatever the
+repository's CI prints, so the grant gives every placement of the
+repository that too, on a private repository as on a public one.
+
+All of these run outside the sandbox, with the gh found at each call on the
 `PATH` the runner recorded at the session's start (a gh installed later is
 found without a restart; one inside the clone or the placement's scratch
 is refused), and the login of the agents' user under `HOME`, always on the repository
@@ -409,15 +431,6 @@ built on manager, then also runs:
   when gh's answer is not the pull request, a fixed line says the edit was
   sent and may have taken effect, and never repeats gh's answer.
 - `maity gh pr ready [<number> | <branch>]`: marks a draft ready for review.
-- `maity gh run list --commit <sha>`: the runs of a commit as gh's JSON
-  (id, workflow, name, event, status, conclusion, head, time).
-- `maity gh run view <run id> [--job <job id>]`: the run with its jobs by
-  name, as gh's JSON, so a required job such as `ci-ok` is read from the
-  head's own run. With `--log-failed`: the failed steps' log, cleaned of
-  control characters and cut to its last 400 lines. maity says when it cut
-  the log, and how many lines it had. With `--job`, gh reads the run that
-  job belongs to and does not use the run id given, so the job id alone
-  decides which run is shown. Run and job ids are digits, up to 19.
 
 At each of these calls maity reads the caller's role from the hub with
 the session's credential, never from the resume packet or a member id
@@ -794,7 +807,8 @@ own `.claude/worktrees/`. What you configure for git in a placement:
   reaches besides the hub and the forge.
 - **`pull_requests = true`**, and for a placed lead **`lead = true`**: a
   Claude Code, opencode or agy placement then opens and reads pull
-  requests with `maity gh`, on the clone's own repository only. `lead`
+  requests, and reads CI runs and their failed logs, with `maity gh`, on
+  the clone's own repository only. `lead`
   gives nothing without `pull_requests = true`. A Codex
   placement is never given either part: the runner sets `maity gh` up
   only for a `maity` that runs outside the sandbox, and Codex's runs

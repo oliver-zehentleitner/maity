@@ -148,12 +148,16 @@ GIT_PUSH_DENIED = ("git push", "git push *")
 GITLAB_PUSH_PROMPT = GIT_PUSH_PROMPT.replace(
     "merges go through the pull request", "merges go through a merge request"
 )
-# Where a repository's grant has `pull_requests = true`.
+# Where a repository's grant has `pull_requests = true`. The two run commands need that grant
+# alone since tsk-rgeztsygayh0 (cli/context/runner.md); a `maity` older than that still refuses
+# them without the lead's grant, and says so.
 PULL_REQUEST_PROMPT = (
     " Open your pull request with `maity gh pr create --title <title> --body-file <file>` "
     "(a file in this clone), update its body with `maity gh pr edit <number> --body-file "
     "<file>`, read one with `maity gh pr view [<number>]` and list the open ones with "
-    "`maity gh pr list`; `gh` itself does not run here."
+    "`maity gh pr list`; read a commit's CI runs with `maity gh run list --commit <sha>` and "
+    "a failed job's log with `maity gh run view <run id> --log-failed`; `gh` itself does not "
+    "run here."
 )
 # The same grant on a repository the runner's `[forges]` lists as GitLab: maity has no GitLab
 # commands yet (cli/context/runner.md), so the prompt names none and says what refuses; merge
