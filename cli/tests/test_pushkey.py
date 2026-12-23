@@ -2011,12 +2011,14 @@ def test_a_start_whose_thread_cannot_be_started_does_not_stay_starting(
     assert any("plc-0003: RuntimeError: can't start new thread" in line for line in logs)
     assert sup.push_held == {HELD: sup.push_reading} and "plc-0003" not in sup.tasks
     assert list(procs(living)) == ["4242"] and where.is_dir()  # this reading does not judge it
+    assert record_of(living).read_text() == RECORDED  # nor its record
     sup.update([])  # the placement goes away
     sup.closed([stubbed.CLOSED])
     for _ in range(3):
         living["clock"].now += 1000.0
         sup.tick()
     assert procs(living) == {} and not where.exists() and sup.push_held == {}
+    assert record_of(living).read_text() == ""  # emptied with the former agent's end
     assert "plc-0003" in sup.scratch_cleared
     assert signals(living) == ["-TERM"] and agents_begun(living) == 1
 
