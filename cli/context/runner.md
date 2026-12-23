@@ -6135,14 +6135,14 @@ together.
 - Denying glab only on GitLab repositories: an agent's other repositories
   may be on GitLab, and the login is the account's, not the repository's.
 
-## `gitlab` is the only `[forges]` kind, and the GitLab prompt names no command before `maity glab` exists
+## `gitlab` is the only `[forges]` kind, and the GitLab prompt names no merge request command before `maity glab` exists; it names `maity git push` only where a push key is offered
 
 **Id:** 74e08d8a-b4ad-4d09-a34c-aed0c052fbb4
 **Type:** decision
 **Status:** active
 **Evidence:** inferred
-**Source:** the pull request of card tsk-hbe2rrx3h2ja, 2026-12-14 and 2026-12-15, where neither the card nor the design settled these (inferred: the one kind, the prompt naming no `maity` command); for what the prompt says about the push, the lead's decisions of 2026-12-22 (confirmed): on #2601, a GitLab placement keeps the plain `git push`, and on card tsk-3wn3zrafw4ss, the text follows that behaviour and promises no login; `adapters.py` (GITLAB_PROMPT, `_sandbox_prompt`), `commands.py` (`_check_repositories`); tests in `cli/tests/test_adapters.py` and `cli/tests/test_runner.py`
-**Revisit when:** another kind than `gitlab` is needed in `[forges]`, or `maity glab mr` lands (the design's card 5) and the prompt names it, or `maity git push` takes a GitLab record (the design's cards 3 and 4) and the prompt names that push
+**Source:** the pull request of card tsk-hbe2rrx3h2ja, 2026-12-14 and 2026-12-15, where neither the card nor the design settled these (inferred: the one kind, the prompt naming no `maity` command); for what the prompt says about the push, the lead's decisions of 2026-12-22 (confirmed): on #2601, a GitLab placement keeps the plain `git push`, and on card tsk-3wn3zrafw4ss, the text follows that behaviour and promises no login; for the prompt where a push key is offered, the owner's decision of 2026-12-22 on card tsk-qdcg3ecg11kw (a push to GitLab through `maity git push` with a key the runner holds; confirmed) and card tsk-8y6f60znbr6c, whose wording of the two forms is its own (inferred); `adapters.py` (GITLAB_PROMPT, GITLAB_KEY_PROMPT, GITLAB_PUSH_PROMPT, `_sandbox_prompt`), `commands.py` (`_check_repositories`); tests in `cli/tests/test_adapters.py`, `cli/tests/test_runner.py` and `cli/tests/test_pushkey.py`
+**Revisit when:** another kind than `gitlab` is needed in `[forges]`, or `maity glab mr` lands (the design's card 5) and the prompt names it, or another harness, Claude Code without its sandbox or an ssh host is offered a push key and its prompt has to say what its rules can and cannot deny
 **See:** runner.md#which-forge-a-repository-is-on-is-the-runners-own-forges-list-only-gitlabs-records-carry-a-first-line — ad67c871-730e-4cb8-bdfb-ab4af39b9d3f — as of 2026-12-15
 **See:** runner.md#maity-git-push-pushes-to-a-gitlab-repository-over-ssh-with-what-the-runners-push_ssh-record-names-the-key-stays-behind-an-ssh-agent — 5ce144b1-b282-471c-8bda-8e7d492d3ce4 — as of 2026-12-22
 
@@ -6162,9 +6162,23 @@ stands beside the sandbox's git notice, which names it too, only under
 Claude Code's sandbox; Claude Code without its sandbox, opencode and agy
 get the GitLab prompt alone, and Codex never gets it.
 
-The part about the push is confirmed, by the lead's two decisions in the
-source; the one kind and the prompt naming no command stay inferred, so
-the entry's grade stays `inferred`.
+Since 2026-12-22 (tsk-8y6f60znbr6c) that is the form **without a push
+key**. Where the runner offered the placement its repository's push key
+at this start (`Context.push_key`: a sandboxed Claude Code placement on
+a local target, 26db5b7b-b1aa-48f6-bc01-77c1d955483c), the prompt names
+`maity git push origin <branch>` in the git notice (GITLAB_PUSH_PROMPT:
+`git push` itself is denied, the default branch and tags are refused,
+merges go through a merge request), with or without `pull_requests`,
+and the grant's part (GITLAB_KEY_PROMPT) says only that `maity gh` works
+on GitHub only, that neither gh nor glab runs, and that merge requests
+go through the lead. It says nothing of a login and nothing of the
+agent's own `git push`. `check`'s remedy for a gh or glab rule follows
+the same two cases.
+
+The part about the push is confirmed, by the lead's two decisions and
+the owner's in the source; the one kind, the prompt naming no merge
+request command and the wording of the two forms stay inferred, so the
+entry's grade stays `inferred`.
 
 **Reason:** an unlisted host stays what `maity gh` always took it for
 (GitHub Enterprise included), and the `maity gh` prompt on a GitLab
@@ -10926,6 +10940,7 @@ advertised unavailable with its reason, the same answer as here.
 **Source:** owner decision (req-4heshq9ycxsa), lead answers to the option's open questions, 2026-12-11; lead decision on the merge with the GitLab forge kind (GitLab repositories exempt), 2026-12-22; lead decision on card tsk-3wn3zrafw4ss, part 2, filed as tsk-6c02a52txsxn (its plan's variant B1: gh's login directory hidden in every sandboxed Claude Code placement of a GitLab repository without the check, the push unchanged), 2026-12-22; card tsk-anek9pkb5r82; `gitpush.py`, `adapters.py` (`push_record`, `pushes_through_maity`, `answers_anonymously`, GIT_PUSH_DENIED), `supervisor.py` (FORGE_LOGIN, `_forge_login`); tests in `cli/tests/test_gitpush.py` and `cli/tests/test_gitpush_deny.py`
 **See:** runner.md — ea36c196-f8e6-43ae-bc47-49c8d5379a65 — as of 2026-12-11
 **See:** runner.md#maity-git-push-pushes-to-a-gitlab-repository-over-ssh-with-what-the-runners-push_ssh-record-names-the-key-stays-behind-an-ssh-agent — 5ce144b1-b282-471c-8bda-8e7d492d3ce4 — as of 2026-12-22
+**See:** runner.md#a-gitlab-repositorys-push-key-comes-from-one-key-source-and-is-held-by-one-ssh-agent-per-placement-started-before-the-push_ssh-record-is-written-and-ended-after-it-is-emptied — 26db5b7b-b1aa-48f6-bc01-77c1d955483c — as of 2026-12-22
 **Revisit when:** `maity git fetch` lands; a per-repository token (option 2) lands; Claude Code's permission rules or sandbox change how a deny on `git push` or on a home directory applies; the runner is to keep a gh login in the macOS Keychain from a sandboxed command
 
 Push goes through the runner, pinned to the project repository: a
@@ -10952,12 +10967,16 @@ runner logs the state per placement only
 (`public, login directory hidden` or `private, unchanged`). Other
 harnesses: unchanged.
 
-The push through the runner and the check hold for GitHub repositories
-only. A GitLab repository's push is unchanged: `maity git push` refuses
-its record, and `git push` stays allowed in its session, with whatever
-git login for that host the session can use: the runner sets up none
-(74e08d8a-b4ad-4d09-a34c-aed0c052fbb4). Closing that is left to a later
-card. Every sandboxed Claude Code placement of a GitLab repository
+The check holds for GitHub repositories only, and so did the push
+through the runner until 2026-12-22. Since then (tsk-8y6f60znbr6c,
+26db5b7b-b1aa-48f6-bc01-77c1d955483c) a GitLab repository has two cases.
+With a push key offered at the start, a sandboxed Claude Code placement
+on a local target pushes through `maity git push` as on GitHub, over ssh
+with a key the runner holds, and `git push` is denied there. Without
+one, its push is unchanged: `maity git push` refuses its record, and
+`git push` stays allowed in its session, with whatever git login for
+that host the session can use: the runner sets up none
+(74e08d8a-b4ad-4d09-a34c-aed0c052fbb4). Every sandboxed Claude Code placement of a GitLab repository
 starts with gh's login directory hidden all the same, public or not, by
 the same deny as a public GitHub repository's. Its start does not ask
 the repository and makes no call to its host; the runner logs
@@ -11008,6 +11027,346 @@ where the grant's `network` lets it reach GitHub, no longer gets it.
   placement (the state from 2026-12-22 until this change): a login the
   placement has no use for stayed in its sandbox.
 
+## A GitLab repository's push key comes from one key source and is held by one ssh-agent per placement, started before the `push_ssh` record is written and ended after it is emptied
+
+**Id:** 26db5b7b-b1aa-48f6-bc01-77c1d955483c
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** the owner's decision of 2026-12-22 on card tsk-qdcg3ecg11kw (an SSH key or deploy key per repository grant, held by the runner's stock ssh-agent, the key fed on standard input; every runner and harness in the end; the key's source later the hub) and the lead's answers of 2026-12-22 on the part-2 plan (one agent per placement; a path the record does not take is refused and said, not moved; 2a in two pull requests, sandboxed Claude Code on a local target first; Codex and ssh hosts with the owner) (confirmed); the module's shape, the file checks, the host key selection, the order of record and agent, the configurations that get a key and the cleanup are the two pull requests' own (inferred; cards tsk-4vsyqe7r28bq and tsk-8y6f60znbr6c, the second on the lead's go of 2026-12-22 for slice 2a-B), read against ssh-agent(1), ssh-add(1), sshd(8), ssh_config(5) and sudoers(5) on the build machine; the review round 1 of the first pull request, #2819 (the host key rule, the tick's end of agents, the end's waits, the loader's own session; the review ran the start and the stop against OpenSSH 10.0p2, where `ssh-add -` took the key on standard input: reported by the review, not run here) and its round 2 (which reading of the sessions judges an agent; local targets only) and round 3 (one state per placement under one lock; the probe that answers yes, no or nothing) and round 4 (a start whose thread cannot be started); the review round 1 of the second pull request, #2822 (the record read from the disk at every start; the record's size) and its second review (the tools of a start found as `check` finds them); `cli/runner/src/maity_runner/pushkey.py`, `config.py` (`push_key`, `[forge_ssh]`), `supervisor.py` (`_push_key`, `_end_push_agents`, `_read_push_agents`, `_stop_push_agent`, `_private`), `adapters.py` (`Context.push_key`, `pushes_through_maity`), `commands.py` (`_check_push_keys`); tests in `cli/tests/test_pushkey.py` and `cli/tests/test_pushkey_push.py`
+**See:** runner.md#maity-git-push-pushes-to-a-gitlab-repository-over-ssh-with-what-the-runners-push_ssh-record-names-the-key-stays-behind-an-ssh-agent — 5ce144b1-b282-471c-8bda-8e7d492d3ce4 — as of 2026-12-22
+**Revisit when:** the hub hands out the keys (`push_key_for` gets a second source); the owner decides Codex or ssh hosts (their lines in `pushkey.excluded`); other harnesses get a key; an `ssh-add` older than the one the review ran turns out not to take a private key on standard input (`load_key` is the one function to replace, and how is the owner's to say); agents are to be shared by a repository's placements; ssh turns out to match a host name otherwise than `pushkey._matches` (the case of letters is this code's reading, not the manuals'); a record or an agent is to be gone sooner than the tick after its session; a start loses its agent's pid before the pid file is written (then nothing finds that agent)
+
+Decided by the owner and the lead (confirmed): the key is one per
+repository grant, held by a stock ssh-agent the runner starts, fed on
+standard input, never readable by the session; one agent per placement;
+a socket path the record does not take is refused, with the reason, and
+not moved elsewhere; the first build is for sandboxed Claude Code
+placements on a local target; Codex and ssh hosts wait for the owner.
+The cli side, `maity git push` over ssh with a `push_ssh` record, is
+5ce144b1-b282-471c-8bda-8e7d492d3ce4.
+
+Built in two pull requests, in shapes of their own (inferred):
+
+- **One key source.** `pushkey.push_key_for(cfg, repository)` returns
+  `KeyMaterial` (the private key's text, the port, the host's key lines)
+  or None. It alone knows where a key comes from: today the grant's
+  `push_key` file and `[forge_ssh."<host>"]`. Everything after it takes
+  `KeyMaterial`, so a hub-sourced key is a second source and no change
+  elsewhere. The key's text goes to one call's standard input
+  (`load_key`) and nowhere else: no record, no log line, no exception
+  (`Unavailable` carries reasons only), no argument, no file on the
+  agents' side. A test searches every log line, refusal and written file
+  of a start for it.
+- **File checks.** The key file: opened once without following a link,
+  a regular file, the runner user's own, nothing for group or others, at
+  most 16 KiB, a private key's text; both files are read to their end,
+  whatever one read returns. `known_hosts`: the runner's or root's, not
+  writable by group or others.
+- **One rule for every `known_hosts` line** (review round 1). The name
+  looked for is the host, or `[host]:port` off port 22. A line "speaks
+  about" the name when any entry of its host field matches it, negated
+  or not, by sshd(8)'s rule ("'*' and '?' act as wildcards"; "A hostname
+  or address may optionally be enclosed within '[' and ']' brackets then
+  followed by ':' and a non-standard port number", so brackets stand for
+  themselves), letters compared without their case. Such a line counts
+  as a key only with no marker and with every matching entry being the
+  name itself, no `*`, `?` or `!` in it; any other line that speaks
+  about the name is an error, never skipped: `@revoked` ("must not ever
+  be accepted"), `@cert-authority`, a marker this code does not know, a
+  pattern, a negation ("it is not accepted (by that line) even if it
+  matched another pattern on the line"). A marker on a hashed name is an
+  error too: whether it speaks about the name cannot be read. A line
+  that does not speak about the name is passed over, a hashed name
+  without a marker among them: it could only add a key for some name.
+  The first version matched with Python's `fnmatch`, which reads `[…]`
+  as a set of characters and compares case, so it did not match a name
+  as the manual says ssh does.
+- **One agent per placement**, as the agents' user, in
+  `agents/<placement>/push/` (0700): `ssh-agent -s -a <socket>`, its pid
+  written beside the socket, then the load, then `ssh-add -l` for the
+  fingerprint the log shows. The loader leads a session of its own, so
+  it has no terminal to ask for a passphrase on, and
+  `SSH_ASKPASS_REQUIRE=never` starts no asking program: a key with a
+  passphrase is a load that fails. Through `sudo -n -u`, sudoers(5) says
+  of `use_pty` that "If the sudo process is not attached to a terminal,
+  use_pty has no effect": read in the manual, not run. Nothing looks for
+  a passphrase before the load: the manuals name no mark of an encrypted
+  key.
+- **The agent is begun after every refusal of a start.** In the first
+  pull request that was the last step before the session's own start;
+  since the second, whose settings and prompt follow from the offer, it
+  is the first step after the refusals. Either way a start that fails
+  after it ends the agent again itself.
+- **Each tick, a placement without a live session has neither record nor
+  agent** (`_end_push_agents`). The supervisor keeps which placements may hold
+  one (`push_held`: every start of this run, and once per target and run
+  every `agents/*/push` directory an earlier run left, whether or not
+  the configuration still names a `push_key`). Each tick ends those with
+  no live session on a target whose sessions were read, outside the
+  supervisor's lock, whatever ended the session: its exit, a stop, a
+  kill by the watch or the own check, a new generation, an orphan's end,
+  a close, a failed start, a runner restarted meanwhile. A start under
+  way keeps its agent; a target that did not answer keeps all of its.
+  The first version marked the end where a session's exit was read
+  (`_exited`) and at a close; the kills that read no exit were missed.
+- **An agent is judged only by a reading of the sessions taken after
+  its start finished** (review round 2). A tick reads the sessions,
+  then launches starts, then talks to the hub, then looks at the
+  agents; a start can begin its agent and its session and be over
+  before that look, in no session the tick read. So the tick numbers
+  each reading before it is taken (`push_reading`), a held placement
+  carries None while its start is under way and, from the start's end
+  (`_push_settled`, whether the session began or not), the number of
+  the reading then current; the tick's look passes over every entry
+  that is None or whose number is not below its own reading's. A former
+  run's agent carries 0. Start threads are spawned in one place only
+  (`_launch`, from the tick's own loop over the placements). Round 1
+  asked which start threads were alive when the tick began and at its
+  look; a start launched and finished between the two was in neither.
+- **Local targets only.** No agent is ever begun on an ssh host
+  (`pushkey.excluded`), in this or any earlier version, so the start
+  there logs the reason and holds, asks and ends nothing, as the look
+  for a former run's agents and the close already did. On a local
+  target, a start that offers no key and has seen the former agent end
+  drops the placement from `push_held`; one that could not keeps it for
+  the tick to try again.
+- **One state per placement, under one lock** (review round 3; the
+  comment at `Supervisor.push_held` is the same text in the code). For
+  each (placement, local target): *absent* (nothing there, by a look
+  that can be trusted); *starting* (a start was decided and is in
+  flight: only that start's thread touches the agent's directory);
+  *settled at reading N* (no start in flight, the directory may hold an
+  agent; only a reading above N judges it); *ending* (settled and
+  claimed by the tick's thread, which is ending the agent); beside
+  settled, *retry at T* after an end that failed. Who moves it:
+  `_launch` makes it starting when the tick decides the start, before
+  the start's thread exists (`_push_claim`); the start's thread makes it
+  settled when it is over, however it ends (`_run_start`), or absent
+  after its own stop saw nothing left (`_push_key` for a placement that
+  gets no key, `_push_rollback`); the tick's thread claims a settled
+  entry, stops outside the lock, and makes it absent only when the stop
+  saw nothing left, else settled with a retry time (`_stop_push_agent`,
+  for the sweep and the close alike); `_read_push_agents` adds a former
+  run's as settled at 0 and never changes an entry that is there. Every
+  read and change of the state is under the supervisor's `lock`; no call
+  on the agents' side is made under it, so there is no second lock and
+  no lock order, and no placement waits for another's stop. An end and a
+  start of one placement cannot meet: an end claims only a settled
+  entry, a start is claimed only by `_launch`, both under the lock and
+  both on the tick's thread; start threads exist one per placement at
+  most (`_step` launches none while one is in `tasks`). The close is put
+  off while the entry is starting or ending: `_clear_scratch` leaves the
+  placement uncleared and every tick comes back to it; the start's agent
+  is then ended by the start itself if it fails, else by the sweep once
+  the closed placement's session is gone, and the close completes after
+  that. A start that fails ends the agent it began without asking the
+  state. Rounds 1 and 2 set "starting" only when the thread reached the
+  key, and let the close and the sweep act from what they had seen
+  before; the review found a close and a same-tick start that slipped
+  between.
+- **Whether a directory is there is asked with one probe that answers
+  yes, no or nothing** (`AsUser.there`, the scratch layout's probe moved
+  to where both use it): one shell call that must exit 0 and say `yes`
+  or `no`; "no" only where the nearest existing parent can be searched.
+  A failed sudo call and an unsearchable directory on the way are no
+  answer: the agent's directory then stays as it is, and a target whose
+  agents' files give no answer is not taken for read (said once a
+  minute, read later). Round 2 asked `test -d` twice, which took both
+  for "not there".
+- **A claim is always paired with its end** (review round 4). The claim
+  is `_launch`'s last step before the thread's `start()`; a thread that
+  runs settles the state in the `finally` of its whole run
+  (`_run_start`, nothing before the `try`); a thread that could not be
+  started is settled by `_launch` itself, at that reading, and its task
+  forgotten, so the next reading judges what a former start left and
+  the next tick can decide the start anew. Round 3 had no way back from
+  the claim, and such a placement stayed "starting" for good. Two limits
+  stay as they are, on purpose. A start thread that never ends keeps
+  its placement "starting": no deadline for a start exists in the
+  supervisor; the timeouts found for its long steps are 600 s for a
+  clone, 120 s for a join and for a skill fetch, 20 min for a pip call,
+  60 s for a call on the agents' side, 20 s for one of the push key's
+  and 15 s for tmux, and the locks it takes and the hub client's default
+  were not followed to the end. And while a start is in flight the close
+  puts off only its push part: the scratch it removes meanwhile, as on
+  main, lies outside the agents' files, where the agent's directory is.
+- **An end is seen, not assumed.** A TERM to the recorded pid only while
+  its command line is an ssh-agent on that socket; looks every 0.1 s for
+  2 s; if it is still that agent, a KILL and 2 s more. Only then does
+  the directory go. An agent that cannot be seen to end, or whose
+  command line cannot be read, keeps its directory and pid file, no new
+  agent is started beside it, the reason is logged, and it is tried
+  again after 60 s at the earliest, so it costs one tick about 4 s and
+  not every tick.
+- **Only a listed directory without a pid file means "no agent
+  recorded"** (review round 2). A directory that cannot be listed, a pid
+  file that is no plain file, cannot be read (an error, a call on the
+  agents' side that failed or did not end, more than 32 bytes) or holds
+  no pid is "not known", with the same outcome as an end that was not
+  seen: the directory stays, no second agent, logged, tried again.
+  Whether the directory itself is there is the probe's to say (the
+  bullet above). Round 1 read every such failure
+  as an empty pid and removed the directory. Known limit, kept on
+  purpose: a pid file that is there and holds no pid (a start that died
+  while writing it) never mends itself. The placement gets no push key
+  and the log says so at each start and each retry, with what an
+  operator does: end an `ssh-agent -a <socket>` of the agents' user by
+  hand if one runs, and remove the directory. `check` does not look for
+  such directories.
+- **Who gets one** is `pushkey.excluded`, one line per case with its
+  reason: no `push_key`, not GitLab, Codex, any other harness, Claude
+  Code without its sandbox, an ssh host, a repository the push record
+  does not take, a path the record does not take. A later step lifts one
+  line.
+- **The record, last and first.** The first pull request started no
+  agent: the runner wrote no record yet, so an agent would have held a
+  key nothing could use. Since the second (tsk-8y6f60znbr6c),
+  `pushkey.offer` builds the `push_ssh` record and reads it back with
+  maity's own reader (`gitpush.ssh_record_fields`) before any agent
+  starts, empties a former record, starts the agent, and writes the
+  record last, when the agent has listed the key. `pushkey.withdraw`
+  empties the record first and then ends the agent: in the tick that
+  sees no live session of the placement, at the next start, at the
+  close, and on every failed step of a start after the offer. The offer
+  comes after every refusal of a start and before the settings and the
+  prompt are built, which follow from it. So the
+  record never names a socket nobody listens on because of the runner's
+  own order. The ssh the record names is the one on the runner's PATH,
+  as the git it records.
+- **A session's prompt and its record agree** (found in the slice's own
+  re-check against the review rounds of the first pull request, before
+  its review). A start that offers no key, whatever the reason (kept
+  out, the key's files failing their checks, an offer that failed),
+  withdraws what a former start left before the session starts; an
+  earlier version returned early when the key's files failed and left a
+  former record and agent beside a session that was told it had no key.
+  Whether a record is empty is never guessed: the look for it is the
+  probe, and no answer, or a write that fails or does not end, is
+  `RecordUnknown`, which `_push_key` does not catch. The start then
+  fails as any start that fails and is tried again, and the tick's
+  withdrawal counts as not done and is tried again. The agent is ended
+  all the same, so a record that stands names a socket nobody serves,
+  and maity's own look at the socket refuses before git starts. The
+  host's name in the record's key lines is the runner's lower-case name
+  for it, whatever case the operator's `known_hosts` or the project's
+  URL use, which is what maity's reader compares with.
+- **No session starts unless its placement's record is known empty or
+  was written by this very start, and that is read from the disk**
+  (review round 1 of the second pull request, #2822). The record lies
+  at `agents/<placement>/git/push_ssh` in the agents' files. Every start
+  on a local target looks at it before its session begins, whatever the
+  configuration names, whatever forge the repository is on, and
+  whatever this run remembers: a start that offers no key empties it, or
+  fails (`RecordUnknown`); a start that offers one empties it first and
+  writes it last. Before, a start returned without a look when the
+  configuration named no `push_key` and the run held no entry for the
+  placement, which is exactly the state after a restart with the key
+  taken out of the configuration: the first tick decides starts before
+  it reads what the former run left. The tick's order no longer matters
+  for this. The cost, kept on every local start by the lead's decision
+  (no marker that would spare it): one look at one path per start, an
+  `lstat` in the `single` layout and one call through sudo in the
+  agents'-user layout (stated, not measured), on every runner, also one
+  that never had a push key; a second look, at the agent's directory, only where the run
+  has not read the target's directories yet or holds an entry for the
+  placement (`push_fresh` says which starts need none). The one look of
+  a run for what a former run left takes a record file as it takes an
+  agent's directory, whatever lies at that name (a link is replaced by
+  an empty record, a directory cannot be emptied and keeps the placement
+  held), so a record whose agent's directory is gone, and one of a
+  placement that never starts again, is emptied by the tick: three calls
+  per such placement and run (the look, the write, the look at the
+  agent's directory).
+  What remains: for a placement removed while the runner was down, its
+  record stands until the first tick that reads the target, with no
+  session of it and, once its agent is ended, a socket nobody serves.
+- **The tools a start runs are the tools `check` found** (the second
+  review of #2822). `check` looked `ssh-agent` and `ssh-add` up on
+  `agent_path`; a start ran them by name on whatever PATH the call had
+  (the service's own, or sudo's), so the two could disagree. A start now
+  finds both with the same lookup (`capabilities.which` on the target's
+  `agent_path`), before anything is made, runs them by the paths found
+  and gives them that PATH, as the runner's other tools on the agents'
+  side are run; a missing one is said in `check`'s own sentence. `ps`
+  and `kill`, for an agent's end, stay by name on the call's own PATH,
+  like `test`, `find`, `rm` and `sh` in every other call there.
+- **The record's size is the reader's limit, on the bytes to be
+  written** (the same review). `gitpush.ssh_record_fields` holds the
+  16384-byte limit the cli reads the file with, so the runner's
+  read-back refuses a record of valid lines that is too long as a whole,
+  before any agent starts, in words of its own; `check` builds the
+  record a start would write and reports it as an error for the
+  repository. The first version checked the lines and left the size to
+  the reader of the file.
+- **Which configurations get a key.** The repository entry and the
+  project's repository URL on the hub are without a port (the push
+  record takes none, and maity compares the clone's origin with it); the
+  ssh port is `[forge_ssh]`'s alone. A repository whose URL carries a
+  port gets no key.
+- **The session's side.** A placement that was offered the key
+  (`Context.push_key`) has `git push` denied and the prompt naming
+  `maity git push` (74e08d8a-b4ad-4d09-a34c-aed0c052fbb4); the key file
+  is among the paths the sandbox denies (`_private`), which is what
+  keeps it from a sandboxed command in the `single` layout.
+- **A record whose agent is gone** otherwise (a machine restart, an
+  agent that ended by itself) is met by maity's own look at the socket,
+  which refuses in words, until the tick or the next start empties it.
+- A configuration without a `push_key` logs nothing and is asked nothing
+  at a start; what it keeps is the one look per target and run for an
+  earlier configuration's agents.
+
+**Reason:** an agent of the agents' user is what stock ssh offers: its
+socket is "accessible only to the current user" (ssh-agent(1)), and
+`maity git push` runs as that user. Per placement, the agent's life is
+the session's and its cleanup needs no counting. Tying the end to "no
+live session" and not to the places that end one means a new way to end
+a session needs no line here to be covered. Refusing a path keeps
+the socket in the placement's own directory, which every sandbox that
+hides the agents' files hides; a short directory elsewhere would be a
+second place to keep private. Writing the record last and emptying it
+first keeps maity from being sent to a socket that is not served yet or
+any more; reading it back with maity's reader keeps the runner from
+writing what maity refuses, whichever of the two changes.
+
+**Rejected alternatives:**
+- Starting agents in the first pull request, before any record: a holder
+  of a key without a purpose until the second.
+- Writing the record before the agent starts, or ending the agent before
+  the record is emptied: a session could be sent to a socket nobody
+  serves.
+- A port in the repository entry for a host whose ssh is not on 22: the
+  push record and the clone's origin are compared without one; the port
+  is the host's, in `[forge_ssh]`.
+- One agent per repository grant, shared by its placements: cleanup by
+  counting sessions, for the same reach (one OS user either way); the
+  lead chose per placement.
+- A socket in a short directory elsewhere when the path does not fit:
+  the lead chose to refuse and say so.
+- Fingerprinting the key from its file or a copy (`ssh-keygen -l -f`):
+  on the agents' side that needs the key in a file; the agent lists the
+  fingerprint of what it holds.
+- Ending agents by the pid alone: a number may be another process by the
+  time it is used.
+- Skipping a `@revoked` or `@cert-authority` line for the host: ssh
+  would act on it, and the lines the runner hands on must mean what the
+  operator's file means.
+- The loader's output in a refusal: nothing a call that was given the
+  key prints is kept.
+- A call to end the agent at each place that stops or kills a session
+  (review round 1 listed them): the next such place would be missed as
+  the first ones were; one rule in the tick covers them all, and the
+  failed start keeps its own call only to be quicker than the tick.
+- Removing the directory right after the TERM: the pid file is the only
+  way back to an agent that did not go.
+- Looking in the key file for a passphrase before the load: no manual
+  names the mark to look for; the load without a terminal says it.
+- No look for an earlier run's agents where the configuration names no
+  `push_key`: a `push_key` taken out of the configuration would leave
+  its agents for good. (The second pull request first decided against
+  any look at the runner's start; the review's rule for the tick
+  replaced that.)
+
 ## `maity git push` pushes to a GitLab repository over ssh, with what the runner's `push_ssh` record names; the key stays behind an ssh agent
 
 **Id:** 5ce144b1-b282-471c-8bda-8e7d492d3ce4
@@ -11017,7 +11376,8 @@ where the grant's `network` lets it reach GitHub, no longer gets it.
 **Source:** the owner's decision of 2026-12-22 on card tsk-qdcg3ecg11kw (variant B, an SSH key or deploy key per repository grant through the runner's ssh-agent; every runner and harness qualifies; the HTTPS token and `maity git fetch` later cards), the lead's answers on that card (config names, fetch its own card) (confirmed); the record's form, ssh's argument list and the look at the socket are this pull request's own (inferred), read against the manual pages ssh(1), ssh_config(5) (dated March 3, 2025), sshd(8), git-config(1) and git-push(1) on the build machine, 2026-12-22, and run against no forge; `cli/src/maity/gitpush.py` (`route`, `ssh_record`, `ssh_command`, `ssh_options`, `check_agent`, `known_hosts`); tests in `cli/tests/test_gitpush_ssh.py`
 **See:** runner.md#a-sandboxed-claude-code-placement-of-a-github-repository-pushes-through-maity-git-push-and-a-public-github-repositorys-placement-and-every-gitlab-repositorys-start-without-ghs-login-directory — b791cf1a-2c28-484e-9553-ddf042a1c7be — as of 2026-12-22
 **See:** runner.md#which-forge-a-repository-is-on-is-the-runners-own-forges-list-only-gitlabs-records-carry-a-first-line — ad67c871-730e-4cb8-bdfb-ab4af39b9d3f — as of 2026-12-22
-**Revisit when:** the runner writes the `push_ssh` record (the next pull request of the card: the key file, the agent, which placements get it, the prompt and the deny on `git push`); the hub hands out the keys instead of a file on the runner; a Codex placement is to push through maity (its maity runs inside its sandbox and its records lie in the clone); `maity git fetch` or the HTTPS token is built; a forge takes git over ssh under another account than `git`; an ssh older than the options here is to be supported, or one that reads them differently
+**See:** runner.md#a-gitlab-repositorys-push-key-comes-from-one-key-source-and-is-held-by-one-ssh-agent-per-placement-started-before-the-push_ssh-record-is-written-and-ended-after-it-is-emptied — 26db5b7b-b1aa-48f6-bc01-77c1d955483c — as of 2026-12-22
+**Revisit when:** the record's form changes (the runner reads back what it writes with `ssh_record_fields`); the hub hands out the keys instead of a file on the runner; a Codex placement is to push through maity (its maity runs inside its sandbox and its records lie in the clone); `maity git fetch` or the HTTPS token is built; a forge takes git over ssh under another account than `git`; an ssh older than the options here is to be supported, or one that reads them differently
 
 Decided by the owner and the lead (confirmed): a push to a GitLab
 repository uses an SSH key or deploy key, one per repository grant, that
@@ -11033,8 +11393,12 @@ port, and the host's keys as `known_hosts` lines for exactly the `push`
 record's host. That record is the seam: maity depends on nothing else
 about the key, so a later source of the key (the hub) writes the same
 record. Without the record, a GitLab repository is refused in words, as
-before in effect; no runner writes it yet. GitHub's route is unchanged:
-two lines, gh's login, https.
+before in effect. The runner writes it since tsk-8y6f60znbr6c, for a
+sandboxed Claude Code placement on a local target whose repository has a
+push key (26db5b7b-b1aa-48f6-bc01-77c1d955483c), and reads it back
+before with `ssh_record_fields`, the record's one reading rule, split
+off `ssh_record` for that. GitHub's route is unchanged: two lines, gh's
+login, https.
 
 ssh gets one fixed argument list. `-F none`, so no configuration file is
 read. The key is the one the record's agent offers (`IdentityAgent`,
@@ -11050,8 +11414,8 @@ Before git starts, maity opens and closes a connection to the socket and
 refuses in words when that fails. It does not ask which harness it runs
 under: where the socket cannot be reached from where maity runs, it says
 so. Under Codex, whose records lie in the clone, `maity git push` still
-does not run, for any forge; how a Codex placement pushes is the runner's
-next step to settle.
+does not run, for any forge; how a Codex placement pushes is not
+decided.
 
 **Reason:** the owner wants the push pinned as on GitHub, with a key the
 session cannot read and that reaches one repository only. An ssh agent

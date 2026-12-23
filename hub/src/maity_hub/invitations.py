@@ -2,9 +2,9 @@
 who hears of it.
 
 An invitation is for one person, one project, one trust and one role; it is used once and it
-expires. Whether it still admits — open, its project not closed, its issuer still
-holding the authority it needs — is one predicate, used by the page, by accepting and by
-registration (§2.7.1), so the three never disagree.
+expires. Whether it still admits — open, its project not closed, no role `proxy` (an
+agent's alone, §2.3), its issuer still holding the authority it needs — is one predicate,
+used by the page, by accepting and by registration (§2.7.1), so the three never disagree.
 
 An invitation by handle is bound to one account at issue and has no link: the hub files a
 personal `consent` request to that person (§7), the `invitation` proposal kind, and their `go`
@@ -34,7 +34,7 @@ from maity_hub.plain_text import plain_line
 from maity_hub.policy import CLOSED_STATES
 from maity_hub.principals import handles_of
 from maity_hub.ratelimit import Limiter
-from maity_hub.scopes import has_scope, joined_expert_fields
+from maity_hub.scopes import PROXY_IS_FOR_AGENTS, has_scope, joined_expert_fields
 
 log = logging.getLogger(__name__)
 
@@ -150,10 +150,28 @@ def issuer_holds(conn: Connection, row: Any) -> bool:
     return issuer is not None and may_issue(row.trust, row.role, issuer.trust, issuer.role_base)
 
 
+def proxy_refusal(row: Any) -> ApiError | None:
+    """An invitation that names the role `proxy`, issued before a proxy was an agent only
+    (§2.3, the maintainer's decision of 2026-12-22), admits nobody: its accept is `forbidden`
+    with `proxy_is_for_agents`. None for any other."""
+    if row.role != "proxy":
+        return None
+    return ApiError(
+        403,
+        "forbidden",
+        "the role proxy is for agents only: ask the inviter for an invitation with another role",
+        {"reason": PROXY_IS_FOR_AGENTS},
+    )
+
+
 def admits(conn: Connection, row: Any, project: Any, now: datetime | None = None) -> bool:
-    """§3.4's predicate: open, its project not closed, its issuer with authority."""
+    """§3.4's predicate: open, its project not closed, its issuer with authority, and no
+    role `proxy` (`proxy_refusal`)."""
     return (
-        state(row, now) == "open" and project.state not in CLOSED_STATES and issuer_holds(conn, row)
+        state(row, now) == "open"
+        and project.state not in CLOSED_STATES
+        and row.role != "proxy"
+        and issuer_holds(conn, row)
     )
 
 
@@ -186,7 +204,7 @@ def admits_address(conn: Connection, normalized: str, *, lock: bool = False) -> 
         state = conn.execute(
             select(t.project.c.state).where(t.project.c.id == row.project_id)
         ).scalar()
-        if state not in CLOSED_STATES and issuer_holds(conn, row):
+        if state not in CLOSED_STATES and row.role != "proxy" and issuer_holds(conn, row):
             return True
     return False
 
@@ -602,6 +620,9 @@ def settle(conn: Connection, s: proposals.Settlement) -> None:
             invalid({"request": "already_member"}, "you are a member already"),
             "already_member",
         )
+    refusal = proxy_refusal(row)
+    if refusal is not None:  # the withdrawal declines it: no go can ever accept it
+        raise _stale(s.request.id, refusal, PROXY_IS_FOR_AGENTS)
     if not holds:
         error = ApiError(
             403,

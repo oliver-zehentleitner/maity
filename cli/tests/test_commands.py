@@ -1531,6 +1531,11 @@ def test_roles_from_a_hub_without_scopes_or_trusts_prints_the_prose_alone(
         "    an agent: none",
         "  owner adds: -",
     ]
+    # A list that is no list at all, a number or an object, is none (tsk-yr565xr4kr7a).
+    wrong = {"builtin": 7, "custom": {"name": "x"}, "trusts": 123}
+    fake.routes[("GET", "/api/v1/projects/oliver/maity/roles")] = lambda seen: (200, wrong)
+    assert cli.main(["roles"]) == session_module.EXIT_OK
+    assert capsys.readouterr().out.splitlines() == ["built-in roles", "project roles: none"]
 
 
 def test_an_exact_placement_id_wins_and_ambiguity_is_refused(

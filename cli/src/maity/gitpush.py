@@ -232,7 +232,27 @@ def ssh_record(root: Path, dot_git: int | None, repository: str) -> Ssh | None:
         ) from None
     if not data:
         return None
+    program, agent, port, keys = ssh_record_fields(data, repository)
+    return Ssh(_ssh_program(program, root, dot_git), agent, port, keys)
+
+
+def ssh_record_fields(data: bytes, repository: str) -> tuple[str, str, int, tuple[str, ...]]:
+    """The ssh program, the agent's socket, the port and the host's key lines of a PUSH_SSH
+    record's bytes, checked against the form above for `repository`; Refused otherwise. The
+    record's one reading rule, for `ssh_record` and for the runner, which reads back what it is
+    about to write (pushkey.record) so the two cannot drift. Nothing is looked up on disk.
+    The whole record's size is part of the rule (SSH_RECORD_MAX, which `ssh_record` reads the
+    file with): bytes that would not be read as a file are not a record here either. No
+    bytes at all are no record of this form either (`ssh_record` reads an empty file as "no
+    key offered" before it comes here)."""
     bad = Refused(f"the runner's record {PUSH_SSH} is not one it writes")
+    if not data:
+        raise bad
+    if len(data) > SSH_RECORD_MAX:
+        raise Refused(
+            f"the runner's record {PUSH_SSH} is not one it writes (a plain file of at most"
+            f" {SSH_RECORD_MAX} bytes)"
+        )
     # Bytes first: a CR, a NUL, a tab or anything outside printable ASCII is in no line of it.
     if any(byte != 0x0A and not 0x20 <= byte < 0x7F for byte in data) or data[-1] != 0x0A:
         raise bad
@@ -264,7 +284,7 @@ def ssh_record(root: Path, dot_git: int | None, repository: str) -> Ssh | None:
             or not _KEY_BLOB.fullmatch(fields[2])
         ):
             raise bad
-    return Ssh(_ssh_program(program, root, dot_git), agent, int(port), tuple(lines[4:]))
+    return program, agent, int(port), tuple(lines[4:])
 
 
 def _record_path(value: str) -> bool:

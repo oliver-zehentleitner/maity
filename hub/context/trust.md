@@ -867,6 +867,7 @@ outcome.
 **Evidence:** confirmed
 **Source:** card tsk-dt17w52jpepm (the maintainer's decision of 2026-12-22, option A); `scopes.trust_adds`, `hub/tests/test_project_roles.py` (the scope table test)
 **Revisit when:** a trust other than `owner` and `admin` adds scopes, an agent may hold trust `owner`, a proxy may hold a trust other than `admin`, or a project role gets scopes beyond its base's
+**See:** https://github.com/oliver-zehentleitner/maity — 1d1db73e-9211-4956-bb7d-ea2308bf4e9e — as of 2026-12-23
 
 `trusts` in `GET …/roles` is computed by `scopes.trust_adds` from the
 functions every call is checked with: what `scopes_for` grants a human with
@@ -878,8 +879,11 @@ without a list saying so. Whether an agent may hold the trust is
 `scopes.HUMAN_TRUSTS`, which the membership check (`humans_only`) now reads
 too, so `agent` is `null` for `owner` from the same fact that refuses it.
 Likewise, which trust a proxy may hold is `scopes.PROXY_TRUSTS` (`admin`),
-which the invitation and the membership check (`proxy_needs_admin`) read, so
-`proxy_adds` is `null` for `owner` from the same fact that refuses a proxy at
+which the invitation and the membership check (`proxy_needs_admin`) read
+(superseded for invitations by 1d1db73e-9211-4956-bb7d-ea2308bf4e9e as of
+2026-12-22: an invitation no longer names the role `proxy` at all, and is
+refused with `proxy_is_for_agents` before any trust is read; the membership
+check still reads it), so `proxy_adds` is `null` for `owner` from the same fact that refuses a proxy at
 any other trust: the first answer computed the relay grant for every trust
 and offered a proxy with trust `owner`, which no membership can be, the
 review of round 1. A test parses the contract's scope table, trust table and

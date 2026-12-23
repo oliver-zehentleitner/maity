@@ -991,6 +991,7 @@ window.Maity = window.Maity || {};
       const role = keyed("role:" + m.id, h("select", { id: id("role") }));
       // The role proxy goes with trust admin only (proxy_needs_admin): with any
       // other trust it is not offered, and a proxy whose trust changes becomes a coder.
+      // A human is offered it only as a proxy from before the rule (proxy_is_for_agents).
       // The project's own roles follow the built-in ones, on any base (§2.3).
       let own = M.trust.projectRoles(ctx, (list) => { own = list; fillRoles(); });
       const fillRoles = () => {

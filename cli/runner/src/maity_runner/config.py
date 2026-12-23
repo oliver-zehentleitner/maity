@@ -215,6 +215,20 @@ class RepositoryGrant:
     # Code session may run as `python3 <dir>/<name>.py …` from the clone's root, held to that
     # form by the runner's hook (plaincall.python_tool, cli/context/runner.md). Empty: none.
     python_tools: tuple[str, ...] = ()
+    # The file of the repository's push key (an ssh key that may write this one repository),
+    # the runner user's own: only for a repository `[forges]` lists as GitLab, with a
+    # `[forge_ssh."<host>"]` table for its host (pushkey.py, cli/context/runner.md). None: no
+    # push key.
+    push_key: Path | None = None
+
+
+@dataclass(frozen=True)
+class ForgeSsh:
+    """How a forge host's ssh is reached and known (`[forge_ssh."<host>"]`): the operator's
+    file of the host's keys, and the port."""
+
+    known_hosts: Path
+    port: int = 22
 
 
 @dataclass(frozen=True)
@@ -250,6 +264,8 @@ class Config:
     venvs_dir: Path = Path(DEFAULT_VENVS_DIR).expanduser()
     # `[forges]` with the built-in entries, `(host, kind)` sorted by host (`forge_of`).
     forges: tuple[tuple[str, str], ...] = BUILTIN_FORGES
+    # `[forge_ssh."<host>"]` by host: where a repository's `push_key` is used.
+    forge_ssh: dict[str, ForgeSsh] = field(default_factory=dict)
 
     def as_user(self) -> AsUser:
         """Who runs the agents' commands on this machine (Local.as_user); the runner's own user
@@ -645,6 +661,7 @@ def parse(raw: dict[str, Any], path: Path) -> Config:
                     "python_tools", list, [],
                     check=_strings(PYTHON_TOOLS_DIR, "a directory of the clone like web/tools"),
                 ))),
+                push_key=_expanded(table.get("push_key", str, None, check=_file_path)),
             )  # fmt: skip
             table.done()
 
@@ -659,6 +676,12 @@ def parse(raw: dict[str, Any], path: Path) -> Config:
         git_in.done()
 
     forges = _forges(root.table("forges"), problems)
+    forge_ssh = _forge_ssh(root.table("forge_ssh"), forges, problems)
+    for name, grant in grants.items():
+        if grant.push_key is not None:
+            wrong = _push_key_problem(name, forges, forge_ssh)
+            if wrong:
+                problems.append(f"repositories.{name}.push_key: {wrong}")
 
     maity_update = "never"
     maity_in = root.table("maity")
@@ -696,7 +719,69 @@ def parse(raw: dict[str, Any], path: Path) -> Config:
         git,
         maity_update,
         forges=forges,
+        forge_ssh=forge_ssh,
     )
+
+
+def _file_path(value: str) -> str | None:
+    """Why `value` names no file of the operator's: an absolute path after `~`, nothing else."""
+    if not value or "\0" in value or not Path(value).expanduser().is_absolute():
+        return "expected an absolute path to a file"
+    return None
+
+
+def _expanded(value: str | None) -> Path | None:
+    return Path(value).expanduser() if value else None
+
+
+def _forge_ssh(
+    table: _Reader | None, forges: tuple[tuple[str, str], ...], problems: list[str]
+) -> dict[str, ForgeSsh]:
+    """`[forge_ssh."<host>"]`: `known_hosts` (required, the operator's file of that host's
+    ssh keys) and `port` (22). Only for a host `[forges]` lists as GitLab: a push key is used
+    nowhere else (cli/context/runner.md)."""
+    found: dict[str, ForgeSsh] = {}
+    if table is None:
+        return found
+    listed = {host for host, kind in forges if kind == ghpr.GITLAB}
+    for host in list(table.data):
+        entry = table.table(host)
+        if entry is None:
+            continue
+        if host not in listed:
+            problems.append(
+                f"forge_ssh.{host}: not a host [forges] lists as GitLab (gitlab.com is built in)"
+            )
+            continue
+        known = entry.get("known_hosts", str, None, required=True, check=_file_path)
+        port = entry.get("port", int, 22, check=_port)
+        entry.done()
+        if known is not None:
+            found[host] = ForgeSsh(Path(known).expanduser(), port)
+    return found
+
+
+def _push_key_problem(
+    name: str, forges: tuple[tuple[str, str], ...], forge_ssh: dict[str, ForgeSsh]
+) -> str | None:
+    """Why the repository entry `name` (normalised) takes no `push_key`, or None: a push key
+    is for a repository on a host `[forges]` lists as GitLab, written without a port (the
+    port of the host's ssh is `[forge_ssh]`'s), whose host has a `[forge_ssh]` table."""
+    repo = repourl.parse(name)
+    host = repo.host if repo is not None else ""
+    if forge_of(forges, name) != ghpr.GITLAB:
+        return (
+            f"{host or name} is not a host [forges] lists as GitLab; a push key is for a GitLab "
+            "repository (a GitHub repository's push uses gh's login)"
+        )
+    if not repourl.recorded(name):
+        return (
+            "the repository entry has a port; write it without one and give the ssh port in "
+            f'[forge_ssh."{host}"]'
+        )
+    if host not in forge_ssh:
+        return f'needs [forge_ssh."{host}"] with known_hosts, the file of that host\'s ssh keys'
+    return None
 
 
 def _forges(table: _Reader | None, problems: list[str]) -> tuple[tuple[str, str], ...]:

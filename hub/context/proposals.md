@@ -7,9 +7,10 @@ way they are. The mechanism is in `maity_hub/proposals.py`.
 
 **Id:** a6278114-18bc-4e99-ba4d-a36045d72048
 **Type:** decision
-**Status:** active
+**Status:** needs-review
 **Evidence:** inferred
 **Source:** implementation of the proposals scaffold (#230), 2026-10-23, for the admin agent (§2.3 ᵃ) and memory proposals (§19.2)
+**See:** https://github.com/oliver-zehentleitner/maity — 1d1db73e-9211-4956-bb7d-ea2308bf4e9e — as of 2026-12-23
 
 A consent request that applies a change on `go` carries it as JSON in
 `request.proposal`, `{"kind": …}`. Each kind registers its settle

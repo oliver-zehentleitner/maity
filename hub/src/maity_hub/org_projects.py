@@ -8,7 +8,9 @@ organisation owns, archived ones included:
   `org_keep = 'created'`, and ends as a removal does when they stop being an owner;
 - an owner who is a member with a lower trust is raised to `owner` (`member_updated`, `changed:
   ["trust"]`): `org_keep = 'raised'` with the earlier trust in `org_keep_trust`, which they
-  return to;
+  return to; a human proxy (a proxy is an agent, and a human holds the role only from before
+  that rule) becomes a coder in the same change (`changed: ["role", "role_base", "trust"]`)
+  and stays one on the return, with the earlier trust;
 - an owner who holds trust `owner` already keeps it, and nothing is marked.
 
 All of it runs under the organisation's row lock (`orgs.lock`), taken before any project's, in
@@ -180,14 +182,31 @@ def keep_owner(
     # A signature that stopped counting before the raise goes first, so that the raise
     # never brings it back (§6.4), as in the members PATCH.
     cards.drop_signatures(conn, project.id, human_id, HUB)
-    conn.execute(
-        update(t.membership)
-        .where(t.membership.c.id == found.id)
-        .values(trust="owner", org_keep="raised", org_keep_trust=found.trust)
-    )
-    _announce(conn, project, found.id, human_id)
+    values: dict[str, Any] = {"trust": "owner", "org_keep": "raised", "org_keep_trust": found.trust}
+    recast = found.role_base == "proxy"
+    if recast:
+        # A proxy is an agent (§2.3): a human who holds the role from before the rule becomes
+        # a coder, the role a creator gets, and stays one when the link ends (only the trust
+        # comes back, `release_owner`).
+        values |= {"role": "coder", "role_base": "coder"}
+    conn.execute(update(t.membership).where(t.membership.c.id == found.id).values(**values))
+    if recast:
+        _role_changed(conn, project, found.id)
+    _announce(conn, project, found.id, human_id, sorted({"trust", "role", "role_base"} & {*values}))
     _entered(conn, project, in_set_before, "trust_raised", by or human_id)
     _told(conn, project, found.id, found.trust, raised_by, raises)
+
+
+def _role_changed(conn: Connection, project: Any, membership_id: int) -> None:
+    """The hooks the members PATCH runs on a human's role change (`apply_patch`): the held
+    guide or role briefing ends (§6.28), a signature or seat the new role may not hold goes
+    (§6.4, §2.3); the rules bump is the announcement's (`_announce`)."""
+    from maity_hub import briefing_firewall, cards, seats
+
+    briefing_firewall.release(conn, membership_id, HUB, layers=briefing_firewall.ROLE_LAYERS)
+    row = conn.execute(select(t.membership).where(t.membership.c.id == membership_id)).one()
+    cards.drop_signatures(conn, project.id, row.human_id, HUB)
+    seats.demoted(conn, project.id, row, HUB)
 
 
 def _told(
@@ -241,15 +260,32 @@ def release_owner(conn: Connection, project: Any, human_id: str) -> None:
     apply_patch(conn, change, target, {"trust": found.org_keep_trust}, (False, None))
 
 
-def _announce(conn: Connection, project: Any, membership_id: int, human_id: str) -> None:
+def _announce(
+    conn: Connection, project: Any, membership_id: int, human_id: str, changed: list[str]
+) -> None:
+    """`member_updated` for a raise; with a role change it is a rules bump, as in the members
+    PATCH: the member's role brief is part of the rules (§6.9)."""
     row = conn.execute(select(t.membership).where(t.membership.c.id == membership_id)).one()
-    view = member_view(conn, row)
+    view = {**member_view(conn, row), "changed": changed}
+    if "role" in changed:
+        from maity_hub import rules
+
+        rules.bump(
+            conn,
+            project,
+            "member_updated",
+            BROADCAST,
+            view,
+            actor=HUB,
+            subject=("member", human_id),
+        )
+        return
     emit(
         conn,
         project.id,
         "member_updated",
         BROADCAST,
-        {**view, "changed": ["trust"]},
+        view,
         actor=HUB,
         subject=("member", human_id),
     )

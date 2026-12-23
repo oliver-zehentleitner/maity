@@ -421,6 +421,40 @@ class AsUser:
             return present(path, kind)
         return self.run(["test", kind, str(path)]).returncode == 0
 
+    def there(self, path: Path, name_only: bool = False) -> bool | None:
+        """Whether `path` is there on the agents' side, as an answer; None when none came (a
+        sudo or ssh call that failed or did not end, a path the runner or the agents' user
+        cannot look at), never taken for "not there" (A2073). Plain: a directory, following a
+        link (the workspaces root may be a configured link). `name_only` (the scratch holder):
+        anything at that name, never followed, so a link or a file there counts as there.
+        "Not there" is answered only where the nearest existing parent can be searched, so a
+        denied look is no answer. Unlike `exists`, whose "no" may be a call that failed: one
+        call that must exit 0 and say `yes` or `no`."""
+        if self.direct:
+            try:
+                if name_only:
+                    os.lstat(path)
+                    return True
+                return present(path, "-d")
+            except FileNotFoundError:
+                return False
+            except OSError:
+                return None
+        probe = (
+            'p=$1; if [ "$2" = name ]; then [ -e "$p" ] || [ -L "$p" ] && { echo yes; exit 0; };'
+            ' else [ -d "$p" ] && { echo yes; exit 0; }; [ -e "$p" ] && { echo no; exit 0; }; fi;'
+            ' d=$(dirname -- "$p"); while [ ! -e "$d" ] && [ "$d" != / ]; do'
+            ' d=$(dirname -- "$d"); done; if [ -x "$d" ]; then echo no; else echo unknown; fi'
+        )
+        argv = ["sh", "-c", probe, "sh", str(path), "name" if name_only else "dir"]
+        try:
+            done = self.run(argv)
+        except (OSError, subprocess.SubprocessError):
+            return None
+        if done.returncode != 0:
+            return None
+        return {"yes": True, "no": False}.get(done.stdout.strip())
+
     def link(self, target: Path, link: Path) -> None:
         if self.direct:
             if link.is_symlink() and link.resolve() == target.resolve():
