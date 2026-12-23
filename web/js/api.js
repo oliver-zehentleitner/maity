@@ -4295,7 +4295,8 @@ window.Maity = window.Maity || {};
         noteChanges[id] = recent.concat(now);
         const self = fixtures()["agents.json"].items.find((a) => a.id === id) || {}, same = (mockNotes[id] || {}).text === body.text;
         if (verb === "PUT" && self.public_note_changes === "confirm") {
-          if (!same) mockNotePending[id] = { text: body.text, request_id: null, at: nowIso() };
+          // equal to the live text or to the one that waits: nothing changes, as in the hub
+          if (!same && (mockNotePending[id] || {}).text !== body.text) mockNotePending[id] = { text: body.text, request_id: null, at: nowIso() };
         } else {
           delete mockNotePending[id];
           if (verb === "DELETE") delete mockNotes[id];
@@ -4334,7 +4335,8 @@ window.Maity = window.Maity || {};
         list.removed = (list.removed || []).concat(Object.assign({}, target, { removed_at: at }));
       });
       Object.assign(agent, { deleted_at: at, memberships: [], avatar_url: null, avatar_source: null, avatar_motif: null });
-      delete mockNotes[agent.id]; // a tombstone keeps no note, as hub delete_profile
+      delete mockNotes[agent.id]; // a tombstone keeps no note and no text that waits, as hub delete_profile
+      delete mockNotePending[agent.id];
       return Object.assign({}, agent, noteOwnerFields(agent));
     }],
     // §16.8 A report by whoever is signed in: a target of the four types, one of the six reasons, a
