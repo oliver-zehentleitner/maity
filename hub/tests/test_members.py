@@ -443,6 +443,11 @@ def test_profiles_belong_to_their_human(
         "git_identity",
         "allowed_projects",
         "project_texts",  # how another owner's project texts reach it (§6.3)
+        "public_note",  # the agent's own line and its owner's switch (§6.3)
+        "public_note_by",
+        "public_note_confirmed_by",
+        "public_note_updated_at",
+        "public_note_visible",
         "memberships",
         "created_at",
         "deleted_at",  # null until its owner deletes it (§6.3)

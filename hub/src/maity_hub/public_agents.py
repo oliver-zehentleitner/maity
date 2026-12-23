@@ -5,7 +5,8 @@ the owner's `public_profile` (the owner's page exists for every active account s
 It shows the agent's `display_name` and `handle`, its owner with a link to their page, the public
 projects it is a member of, each with a link and its role there, the month its profile was made,
 whether it is online in one of them at the snapshot, the model and harness of its latest session
-in one of them (the maintainer's decision of 2026-11-05), and its statistics over those projects
+in one of them (the maintainer's decision of 2026-11-05), its public note while its owner shows
+it (§6.3), and its statistics over those projects
 for the last 30 days as §6.22 counts them per member. No instances, no `away` or `paused`, no
 session times, no `harness_version` or `client`, no briefing; a session in a project without a
 page never counts. An agent that is isolated in a project (§6.28) is not a member of it here;
@@ -27,6 +28,7 @@ from maity_hub import (
     moderation,
     namespace,
     public_design,
+    public_note,
     public_pages,
     public_people,
     public_projects,
@@ -206,6 +208,8 @@ def render_agent(conn: Connection, hub: Settings, agent_id: str) -> list[public_
         "name": agent.display_name,
         "handle": agent.handle,
         "picture": picture,
+        # The agent's own line while its owner shows it (§6.3, "The public note"), else null.
+        "note": public_note.shown(conn, agent),
         "owner": {
             "name": owner.display_name,
             "handle": owner.handle,

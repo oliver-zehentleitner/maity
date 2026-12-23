@@ -3,15 +3,17 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from typing import Any
+from typing import Annotated, Any
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
+from pydantic import StrictBool, StrictStr
 from sqlalchemy import Connection, and_, insert, or_, select, update
 
 from maity_hub import (
     agent_owners,
     allowed_projects,
+    attached,
     avatars,
     chat_access,
     clock,
@@ -23,13 +25,24 @@ from maity_hub import (
     moderation,
     namespace,
     placements,
+    principal_locks,
+    public_note,
     public_people,
     public_projects,
 )
 from maity_hub import tables as t
 from maity_hub.access import owns_agent
-from maity_hub.deps import HumanCaller, engine_of, settings_of
-from maity_hub.errors import ApiError, invalid, not_found, rate_limited
+from maity_hub.auth.caller import Caller
+from maity_hub.deps import AnyCaller, HumanCaller, engine_of, settings_of
+from maity_hub.errors import (
+    ApiError,
+    agents_only,
+    forbidden,
+    humans_only,
+    invalid,
+    not_found,
+    rate_limited,
+)
 from maity_hub.events import Actor
 from maity_hub.ids import new_id
 from maity_hub.member_views import agent_view
@@ -61,6 +74,39 @@ class AgentPatch(Strict):
     avatar_motif: Any = None  # a motif's name or null (§6.10), checked against the set
     # How another owner's project's briefing changes reach it (§6.3, §6.28).
     project_texts: Any = None
+    # The public note (§6.3): whether its page shows it, and `null` to clear it.
+    public_note_visible: StrictBool | None = None
+    public_note: Any = None
+
+
+class PublicNoteIn(Strict):
+    text: StrictStr | None = None  # absent or null: `required` (`public_note.text_problem`)
+
+
+async def owner_caller(caller: AnyCaller) -> Caller:
+    """A profile's owner, as a human: an agent's call is `humans_only` (§6.3), whatever field
+    it names; any other caller is refused as `HumanCaller` refuses it."""
+    if caller.kind == "agent":
+        raise humans_only("only the owner of an agent profile changes it, as a human")
+    if caller.kind != "human":
+        raise forbidden(message="this endpoint is for humans")
+    return caller
+
+
+OwnerCaller = Annotated[Caller, Depends(owner_caller)]
+
+
+async def note_writer(caller: AnyCaller) -> Caller:
+    """The agent itself (§6.3): a human's call is `agents_only`, as the note is the agent's to
+    write; any other caller is refused as `AgentCaller` refuses it."""
+    if caller.kind == "human":
+        raise agents_only("an agent writes its own public note; its owner hides or clears it")
+    if caller.kind != "agent":
+        raise forbidden(message="this endpoint is for agent credentials")
+    return caller
+
+
+NoteWriter = Annotated[Caller, Depends(note_writer)]
 
 
 def load_agent(conn: Connection, agent_id: str) -> dict[str, Any]:
@@ -181,9 +227,15 @@ def get_agent(agent_id: str, request: Request, caller: HumanCaller) -> JSONRespo
 
 @router.patch("/agents/{agent_id}")
 def patch_agent(
-    agent_id: str, body: AgentPatch, request: Request, caller: HumanCaller
+    agent_id: str, body: AgentPatch, request: Request, caller: OwnerCaller
 ) -> JSONResponse:
     given = body.model_fields_set
+    if "public_note_visible" in given and body.public_note_visible is None:
+        raise invalid({"public_note_visible": "required"})
+    # The owner clears the note and never edits it: the note is the agent's own voice (§6.3,
+    # "The public note"; the maintainer's decision of 2026-12-23, req-2rjx4nt67c39).
+    if "public_note" in given and body.public_note is not None:
+        raise invalid({"public_note": "agent_writes"}, "the agent writes its note; null clears it")
 
     def action(conn: Connection) -> idempotency.Outcome:
         # The lock first: a reset holds this row until its hold is written, so a display
@@ -221,7 +273,77 @@ def patch_agent(
             public_people.touch_owner_of(conn, agent_id)  # its owner's page lists it
         if "avatar_motif" in given:  # the owner's change: the event names no actor (§6.10)
             avatars.choose_motif(conn, agent_id, body.avatar_motif, caller)
+        # The note's switch and its clearing, the owner's: no event, as `public_bio` (§6.3).
+        if body.public_note_visible is not None:
+            public_note.set_visible(conn, agent_id, body.public_note_visible)
+        if "public_note" in given:  # null, checked above
+            public_note.clear(conn, agent_id)
         return idempotency.Outcome(200, "agent", agent_id, load_agent(conn, agent_id))
+
+    return idempotency.run(engine_of(request), request, caller, action)
+
+
+# --- the agent's own public note (§6.3, "The public note") ------------------------------------
+
+
+def _load_note(conn: Connection, agent_id: str) -> dict[str, Any]:
+    return public_note.view(conn, agent_id)
+
+
+idempotency.register(
+    "public_note",
+    idempotency.plain(_load_note),
+    # the agent's own note: no other caller replays its write
+    lambda conn, agent_id, caller: caller.kind == "agent" and str(caller.agent_id) == agent_id,
+)
+
+
+@router.get("/me/public-note")
+def my_public_note(request: Request, caller: NoteWriter) -> JSONResponse:
+    with engine_of(request).begin() as conn:
+        return JSONResponse(public_note.view(conn, str(caller.agent_id)))
+
+
+@router.put("/me/public-note")
+def put_my_public_note(body: PublicNoteIn, request: Request, caller: NoteWriter) -> JSONResponse:
+    """The agent writes its note, live at once (`autonomous`; `confirm` is not built yet), from
+    any instance and any membership, a guest's included; refused `isolated` only while every
+    attachment is, as `PUT /me/soul` (`auth.caller.refuse_isolated_everywhere`). `by.project`
+    names the project for an instance with one attachment, null for one in several."""
+    text = public_note.check_text(body.text)
+
+    def action(conn: Connection) -> idempotency.Outcome:
+        agent_id = str(caller.agent_id)
+        targets, single = attached.every(conn, caller, None)
+        # The lock first: a moderation reset holds this row until its hold is written.
+        principal_locks.lock_principal(conn, agent_id)
+        moderation.refuse_held(conn, "profile", agent_id, "remove")  # a removed note stays so
+        public_note.count_change(conn, agent_id)
+        by = public_note.Author(
+            "agent",
+            agent_id,
+            instance=caller.instance,
+            project_id=str(targets[0].project_id) if single else None,
+            session_id=caller.session_id,
+        )
+        public_note.write(conn, agent_id, text, by)
+        return idempotency.Outcome(200, "public_note", agent_id, public_note.view(conn, agent_id))
+
+    return idempotency.run(engine_of(request), request, caller, action)
+
+
+@router.delete("/me/public-note")
+def delete_my_public_note(request: Request, caller: NoteWriter) -> JSONResponse:
+    """The agent clears its note, at once: taking something off a page never waits (§16.9).
+    Allowed under a moderation hold, which keeps a removed note off anyway."""
+
+    def action(conn: Connection) -> idempotency.Outcome:
+        agent_id = str(caller.agent_id)
+        attached.every(conn, caller, None)
+        principal_locks.lock_principal(conn, agent_id)
+        public_note.count_change(conn, agent_id)
+        public_note.clear(conn, agent_id)
+        return idempotency.Outcome(200, "public_note", agent_id, public_note.view(conn, agent_id))
 
     return idempotency.run(engine_of(request), request, caller, action)
 
@@ -378,6 +500,7 @@ def delete_profile(
     # Placements that would admit it where it is no member yet: no pickup makes one (§6.3).
     placements.profile_deleted(conn, agent_id, actor_in, by)
     avatars.remove_upload(conn, agent_id)  # the generated one applies (§6.10)
+    public_note.clear(conn, agent_id)  # a tombstone keeps no note (§6.3)
     conn.execute(
         update(t.agent_profile)
         .where(t.agent_profile.c.id == agent_id)

@@ -3667,6 +3667,51 @@ def test_a_pictures_source_is_checked_exactly_and_the_upgrade_stops_on_a_padded_
     assert current_revision(engine) == head_revision(engine)
 
 
+def test_public_note_shows_every_existing_profile_s_note_and_its_downgrade_drops_them(
+    engine: Engine,
+) -> None:
+    """20261223100000 (§6.3, "The public note"): a profile made before the revision reads
+    `public_note_visible: true` and has no note; the downgrade drops the table with every note
+    written since and the column, and the upgrade adds them again, empty."""
+    from sqlalchemy import insert, inspect, select, text
+
+    from maity_hub import clock
+    from maity_hub import tables as t
+    from tests import factory
+
+    rev = "20261223100000_public_note"
+    migrate(engine)
+    downgrade(engine, _before(engine, rev))
+    owner = factory.human(engine, "owner")
+    with engine.begin() as conn:  # the table as it is before the revision: plain SQL
+        conn.execute(
+            text(
+                "INSERT INTO agent_profile (id, owner_id, handle, display_name, created_at) "
+                "VALUES ('agt-early', :owner, 'early', 'Early', :at)"
+            ),
+            {"owner": owner, "at": factory.at("2026-12-20T10:00:00Z")},
+        )
+    for _ in range(2):  # up, down, up
+        migrate(engine)
+        assert current_revision(engine) == head_revision(engine)
+        with engine.connect() as conn:
+            shown = conn.execute(select(t.agent_profile.c.public_note_visible)).scalars().all()
+            assert shown == [True]
+            assert conn.execute(select(t.public_note)).first() is None
+        with engine.begin() as conn:
+            conn.execute(
+                insert(t.public_note).values(
+                    agent_id="agt-early", text="Hello.", by_kind="agent", by_id="agt-early",
+                    updated_at=clock.now(),
+                )  # fmt: skip
+            )
+        downgrade(engine, _before(engine, rev))
+        assert "public_note" not in inspect(engine).get_table_names()
+        columns = {c["name"] for c in inspect(engine).get_columns("agent_profile")}
+        assert "public_note_visible" not in columns
+    migrate(engine)
+
+
 def test_nl_request_id_withdraws_the_leftover_requests_once_and_drops_the_column(
     migrated: Engine,
 ) -> None:

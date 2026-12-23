@@ -164,6 +164,7 @@ PENDING = {
     "/me/notifications",
     "/me/preferences",
     "/me/preferences/versions",
+    "/me/public-note",  # an agent's own route; the human caller here is `agents_only`
     "/me/reports",
     "/me/soul",
     "/me/soul/versions",

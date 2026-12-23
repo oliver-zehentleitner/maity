@@ -45,6 +45,13 @@ window.Maity = window.Maity || {};
   const mockSouls = {};
   const mockSoulVersions = {};
   const mockSoul = (id) => mockSouls[id] || { agent_id: id, markdown: "", version: 0, by: null, confirmed_by: null, updated_at: null };
+  // §6.3 public notes, checked as hub public_note.text_problem.
+  const mockNotes = {}, noteChanges = {};
+  const noteProblem = (s) => s == null ? "required" : typeof s !== "string" ? "string_type" : s === "" ? "empty"
+    : /[\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Cn}\p{Zl}\p{Zp}]/u.test(s) ? "control_character" : [...s].length > 280 ? "too_long" : null;
+  const noteView = (a) => Object.assign({ text: null, by: null, updated_at: null }, mockNotes[a.id], { confirmed_by: null, visible: a.public_note_visible !== false });
+  const noteOwnerFields = (a) => { const v = noteView(a); return { public_note: v.text, public_note_by: v.by,
+    public_note_confirmed_by: null, public_note_updated_at: v.updated_at, public_note_visible: v.visible }; };
   let mockFactorOn = true; // §2.8.1: enrolled with TOTP until the page turns it off
   // The fixture hub's step-up (§2.8.4), only where a test sets window.MAITY_FIXTURE_STEP_UP: these
   // routes, the ones of tools/step-up-routes.json (tools/check.py keeps the two equal), refuse with
@@ -4193,7 +4200,7 @@ window.Maity = window.Maity || {};
       const inProject = query && query.get("allowed_in");
       if (inProject !== null && inProject !== undefined && !/^[^/]+\/[^/]+$/.test(inProject)) fail(400, "invalid", "allowed_in is a project's full name", path, { fields: { allowed_in: "format" } });
       return Object.assign({}, fixtures()["agents.json"], { items: fixtures()["agents.json"].items.filter((a) => !a.deleted_at && a.owner_id === me().member.id
-        && (!inProject || !a.allowed_projects || a.allowed_projects.includes(inProject))) });
+        && (!inProject || !a.allowed_projects || a.allowed_projects.includes(inProject))).map((a) => Object.assign({}, a, noteOwnerFields(a))) });
     }],
     // §6.3: one profile, for its owner (a human: an agent's credential is refused, hub deps.py
     // human_caller); a deleted one answers with deleted_at, anyone else's not_found.
@@ -4201,7 +4208,7 @@ window.Maity = window.Maity || {};
       if (me().member.kind !== "human") fail(403, "forbidden", "this endpoint is for humans", path);
       const agent = (fixtures()["agents.json"] || { items: [] }).items.find((a) => a.id === m[1]);
       if (!agent || agent.owner_id !== me().member.id) fail(404, "not_found", "Not found", path);
-      return Object.assign({ deleted_at: null }, agent);
+      return Object.assign({ deleted_at: null }, agent, noteOwnerFields(agent));
     }],
     // §6.3: a human's new profile; its handle unique among the owner's profiles.
     ["POST", /^\/agents$/, (m, body, path) => {
@@ -4221,6 +4228,9 @@ window.Maity = window.Maity || {};
       const list = fixtures()["agents.json"].items;
       const agent = list.find((a) => a.id === m[1] && !a.deleted_at);
       if (!agent || agent.owner_id !== me().member.id) fail(404, "not_found", "Not found", path);
+      const pv = body.public_note_visible, noteBad = "public_note_visible" in body && typeof pv !== "boolean"
+        ? { public_note_visible: pv === null ? "required" : "bool_type" } : "public_note" in body && body.public_note !== null ? { public_note: "agent_writes" } : null;
+      if (noteBad) fail(400, "invalid", "the request does not validate", path, { fields: noteBad });
       const fields = agentFields(body, agent, list);
       if ("display_name" in body && !String(body.display_name || "").trim()) fields.display_name = "string_too_short";
       if (Object.keys(fields).length) fail(400, "invalid", "the request does not validate", path, { fields });
@@ -4247,8 +4257,23 @@ window.Maity = window.Maity || {};
         if (names !== null && (!Array.isArray(names) || names.some((x) => !/^[a-z0-9][a-z0-9-]{1,30}\/[a-z0-9][a-z0-9-]{1,62}$/.test(x)))) fail(400, "invalid", "a name is <owner>/<slug>", path, { fields: { allowed_projects: "format" } });
         agent.allowed_projects = names;
       }
-      return agent;
+      if ("public_note_visible" in body) agent.public_note_visible = body.public_note_visible;
+      if ("public_note" in body) delete mockNotes[agent.id];
+      return Object.assign({}, agent, noteOwnerFields(agent));
     }],
+    ...["GET", "PUT", "DELETE"].map((verb) => [verb, /^\/me\/public-note$/, (m, body, path) => {
+      const { id, handle, kind } = me().member, problem = verb === "PUT" && noteProblem(body.text);
+      if (kind !== "agent") fail(403, "forbidden", "agents only", path, { reason: "agents_only" });
+      if (problem) fail(400, "invalid", "the request does not validate", path, { fields: { text: problem } });
+      if (verb !== "GET") {
+        const now = Date.now(), recent = (noteChanges[id] || []).filter((t) => now - t < 3600000);
+        if (recent.length >= 10) fail(429, "rate_limited", "10 an hour", path);
+        noteChanges[id] = recent.concat(now);
+        if (verb === "DELETE") delete mockNotes[id];
+        else if ((mockNotes[id] || {}).text !== body.text) mockNotes[id] = { text: body.text, updated_at: nowIso(), by: { kind, id, handle, member_id: id } };
+      }
+      return noteView(fixtures()["agents.json"].items.find((a) => a.id === id) || { id });
+    }]),
     // §6.3: the owner deletes a profile. In use (an active membership) only with
     // ?cascade=true, which ends every membership as DELETE …/members/{id} does;
     // then a tombstone with deleted_at, no avatar, no memberships. Again: 200 as it is.

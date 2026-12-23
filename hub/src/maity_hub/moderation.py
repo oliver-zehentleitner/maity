@@ -21,6 +21,7 @@ from maity_hub import (
     clock,
     events,
     principal_locks,
+    public_note,
     public_pages,
     public_projects,
     runner_revoke,
@@ -419,6 +420,7 @@ def _reset_profile(conn: Connection, report: Any) -> None:
     avatars.remove_upload(conn, owner)
     if owner.startswith("agt-"):  # its motif goes too: the generated picture shows (§16.8)
         avatars.clear_motif(conn, owner)
+        public_note.clear(conn, owner)  # and its public note (§6.3, §16.8)
     avatars.announce(conn, owner, before, actor(report.id))
     if row.display_name != row.handle:
         conn.execute(update(table).where(table.c.id == owner).values(display_name=row.handle))
