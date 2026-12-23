@@ -113,6 +113,26 @@ another branch; it never ends in 0 then. It needs bash 4.4 or newer, `gh` and
 a full (not shallow) clone, and it only reads: GitHub over REST and a
 `git fetch` of `origin main` and the pull request's head into refs of its own.
 
+A pull request merged through the merge queue (next section) needs neither
+the merge of `origin/main` nor this re-check: the queue tests it on the
+newest `main` plus the entries ahead of it and merges exactly what it
+tested. While the queue is off, the check and the merge of `main` stay the
+rule.
+
+## The merge queue
+
+`main` merges through GitHub's merge queue once the owner has switched it on in
+the repository's ruleset. The one required check is `ci-ok`; ci.yml runs for
+every queue entry, on the entry's whole group against the `main` it starts
+from (`merge_group`). `pip-audit`, `action-advisories` (audit.yml), `ktw-lint`
+and CodeQL are not in the queue and hold no entry. The lead enqueues a pull
+request only after the MERGE-READY for its exact head. The reviews still
+approve the head; the queue adds only the CI on the combination. The squash
+message and the queue's values are verified on first use: the lead checks
+the first queued merge on `main` (subject, body, author) before a second
+pull request goes in.
+Why: `context/process.md`, the entry on the merge queue.
+
 ## Opening and editing a pull request from a cloud session
 
 Where the GitHub tool or GitHub's GraphQL API is refused, as in Claude
@@ -434,6 +454,9 @@ does not name the exception; which wording holds is open there.
 - When two or more approved pull requests change the same files, the lead
   names the merge order and those files at MERGE-READY, and an author
   merges `main` only after the one before has merged (tsk-d1r3rm9nbnpg).
+  Through the merge queue the enqueue order is the merge order, and no
+  author merges `main` for it: the queue tests each entry on the ones
+  ahead. While the queue is off, this rule stays in force.
 
 ### Testers
 

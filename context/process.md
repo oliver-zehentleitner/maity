@@ -246,6 +246,10 @@ entry stands as it is, with the hub tests' known gap of 5b0f7a42 still open, is 
 job's `make smoke` also runs `tools/run_slot.sh` (web/Makefile's `SLOT`), which no `web:` pattern matches;
 `tools/test_run_slot.py` runs in the changelog job, which always runs.)
 
+(2026-12-23: a merge queue entry is filtered as a pull request is, by the same paths, but against the main its group
+starts from (`merge_group.base_sha`), so it covers every pull request ahead of it in the group; a base it cannot fetch
+or diff runs everything. Main still runs everything. 09bd761f-1f7c-4b32-9d35-430a29b3d148.)
+
 ## A change to the contract alone runs a light `hub-contract` part, not the database jobs
 
 **Id:** 5b0f7a42-3c1e-4d68-9a15-e2c7d4f1b903
@@ -1653,6 +1657,11 @@ for the newest run to finish.
   green run for as long as the streak lasts, and a deploy needs a green one.
 - A group per commit, as before: nothing is ever replaced, so a merge streak queues one run per merge.
 
+(2026-12-23: a merge queue entry runs ci in a group of its own, its ref, and is not cancelled by the workflow, so it
+never replaces or is replaced by main's runs; main's group is unchanged. When a group of queued pull requests lands on
+main as one push (to be verified on first use), only its newest commit gets a run, where the commits in between used
+to get a cancelled one; either way a release tags a commit whose push `ci-ok` is green. 09bd761f-1f7c-4b32-9d35-430a29b3d148.)
+
 ## Every job ci-ok waits for and the MariaDB run have a timeout, 90 minutes for the database jobs and 30 for the rest; a hang no longer holds main for six hours
 
 **Id:** 97f338fd-9f05-4376-ac74-1649931c9945
@@ -2990,6 +2999,10 @@ without a parent, and every failed `gh` or `git` call it needs. It only reads.
 - Handle stacked pull requests: their run tests a merge into the lower branch, whose own coverage is
   another question; the check says so and stops.
 
+(2026-12-23: a pull request merged through the merge queue needs neither this check nor the merge of `main` it asks
+for: the queue tests it on the newest `main` plus the entries ahead of it and merges what it tested. The check still
+reads only `pull_request` runs, and it stays the rule while the queue is off. 09bd761f-1f7c-4b32-9d35-430a29b3d148.)
+
 ## One shared CI watcher reads the pull request's own newest ci run, never the commit's checks
 
 **Id:** 67edbcd8-634f-42c8-9a22-107dbe246bef
@@ -4034,3 +4047,83 @@ main's branch protection. That switch is the owner's, is set in the
 repository's settings and not in this repository's files; until it is on,
 the agents' approvals and `ci-ok` are enough to merge a change under
 `.github/` or `deploy/`.
+
+## Main merges through a merge queue; `ci-ok` is its one required check, a queue entry runs the suites its whole group can affect, and the lead's CLI ships before the switch
+
+**Id:** 09bd761f-1f7c-4b32-9d35-430a29b3d148
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the owner's decision of 2026-12-23 and the lead's answers on the design of the same day (the ruleset on main, the required check, the scope of the workflow change, the order); `.github/workflows/ci.yml`, `tools/test_merge_queue_workflow.py`, `CONTRIBUTING.md` ("The merge queue")
+**Revisit when:** the switch is made and the first queued merges show the squash message, the author or the run times differ from what is written here, a flaky suite ejects entries often enough to cost more than the queue saves, a second check becomes required, or `tools/release_gate.py` is to accept a queue run in place of the push run on main
+
+Main merges through GitHub's merge queue. A pull request that has its
+approvals on its exact head and a green `ci-ok` of its own is enqueued; GitHub
+tests it on a temporary branch made of the newest main plus every entry ahead of
+it, and merges it as a squash when that run's `ci-ok` is green. The ruleset on
+main requires `ci-ok` and nothing else, with "branches up to date" off, squash
+as the only merge method and the code owners' review on; there is no classic
+branch protection. `pip-audit` and `action-advisories` (audit.yml), `ktw-lint`
+and CodeQL get no `merge_group` run and are not required, so the known red of
+pip-audit holds no entry, as it holds no pull request today. The reviews do not
+change: the lead enqueues only after the MERGE-READY for the exact head, and the
+queue adds only the CI on the combination.
+
+ci.yml runs on `merge_group` as well as on the push to main and the pull
+request:
+- A queue entry's concurrency group is its own ref
+  (`gh-readonly-queue/main/pr-<n>-<sha>`), never cancelled by the workflow; for a
+  push and a pull request the expression gives the groups it gave before
+  (`ci-main`, `ci-<number>`). In main's group an entry would replace, or be
+  replaced by, the push runs and the other entries, and a cancelled `ci-ok`
+  takes the pull request out of the queue.
+- The `changes` job diffs an entry against `merge_group.base_sha`, the main its
+  group starts from, so the suites run for every file of every pull request in
+  the group up to this entry. No base that is a full SHA, a failed fetch of it
+  or a failed diff runs everything, never nothing.
+- The database jobs stay on GitHub-hosted runners for a queue entry: only a push
+  goes to the self-hosted machines (the entries on the rented runners).
+- The push run on main stays: the release gate reads its `ci-ok`, and it starts
+  the MariaDB run.
+
+The values the queue starts with are build concurrency 2, groups of 1 to 5, a
+wait of 5 minutes for the minimum group, a status check timeout of 180 minutes,
+and every entry must pass its required checks itself (no entry merges on a later
+entry's green). They and the squash message (the pull request's title and
+description, by the repository's default) are verified on first use: the lead
+checks the first queued merge on main, its subject, body and author, before a
+second pull request goes in. The workflow change merges first and does nothing
+while the queue is off; then the lead's CLI gets a command that enqueues, since
+today's merge command refuses every merge on a branch with a queue; only then is
+the queue switched on.
+
+**Reason:** many times a day a pull request with both approvals and a green
+`ci-ok` could not merge because another merged pull request had touched one of
+its files, most often `docs/api.md`. The author merged main, the whole CI ran
+again (40 to 60 minutes, the database shards longer), both reviewers checked the
+merge again, and by then the next pull request had landed. The rule that the
+tested main contains every overlapping change stays (the coverage check, the
+merge order for pull requests on the same files); the queue meets it by
+construction, because the commit that lands is the one that was tested on top
+of everything that landed before it. Diffing the whole group keeps a group of
+documentation changes at the light parts (web, the contract) instead of the
+database suites.
+
+**Rejected alternatives:**
+- The status quo, merging main into the branch and running CI again after each
+  overlapping merge: the cost above, repeated as long as merges keep landing.
+- "Require branches to be up to date before merging": every pull request would
+  still have to merge main and wait for a new run before it merges, the same
+  cost; the queue replaces it.
+- Running everything in every queue entry: safe, but a documentation group would
+  wait for the database suites, about an hour, where its own parts take a fraction.
+- Switching the queue on before the CLI can enqueue: the lead's merge command
+  refuses on a branch with a queue, so the lead could not merge at all until the
+  CLI shipped.
+
+**Consequence:** a pull request now runs CI twice, once as itself and once as a
+queue entry, plus the push run on main once it lands. A red entry, a flaky one
+included, leaves the queue, and the entries behind it are tested again. Switched
+off, nothing in the workflows needs undoing: `merge_group` never comes, and the
+concurrency group and the `changes` job behave for a push and a pull request
+as before.

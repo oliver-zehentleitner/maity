@@ -10,6 +10,11 @@ on:
   push:
     branches: [main]
   pull_request:
+  # The merge queue on main (context/process.md, the entry on the merge queue): GitHub tests each
+  # queued pull request on the newest main plus the entries ahead of it, and merges it when ci-ok is
+  # green. Without the queue switched on in the repository's ruleset this event never comes.
+  merge_group:
+    types: [checks_requested]
 
 permissions:
   contents: read
@@ -20,8 +25,12 @@ permissions:
 # running and one is waiting, however fast merges follow each other. The waiting run that
 # is replaced is cancelled by GitHub and shows as cancelled; that is not a failure, the
 # newer commit's run covers it.
+# A merge queue entry has a group of its own, its ref (gh-readonly-queue/main/pr-<n>-<sha>, one per
+# entry), and is never cancelled here: in main's group it would replace or be replaced by the push
+# runs and the other entries, and a cancelled ci-ok takes the pull request out of the queue. For a
+# push and a pull request the group is what it was before the queue (tools/test_merge_queue_workflow.py).
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || 'main' }}
+  group: ${{ github.workflow }}-${{ github.event_name == 'merge_group' && github.ref || github.event.pull_request.number || 'main' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 defaults:
@@ -46,7 +55,10 @@ defaults:
 jobs:
   # Which parts a pull request touches, from its merge commit against the base it
   # merges into: a suite runs only when its part changed. A push to main, or a
-  # change to this workflow, runs everything.
+  # change to this workflow, runs everything. A merge queue entry is compared with
+  # the main its group starts from (merge_group.base_sha, fetched here), so it
+  # covers every pull request ahead of it in the group as well as its own; when
+  # that fetch or diff fails, the entry runs everything, never nothing.
   changes:
     runs-on: ubuntu-latest
     timeout-minutes: 30  # a hang fails here, not after GitHub's 6 h (context/process.md, the entry on job timeouts)
@@ -73,13 +85,27 @@ jobs:
         shell: bash
         env:
           EVENT: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.merge_group.base_sha }}
         run: |
           parts="hub image join web e2e cli helm contract vendor dist"
-          if [ "$EVENT" != pull_request ]; then
+          everything() {
             for part in $parts; do echo "$part=true" >> "$GITHUB_OUTPUT"; done
             exit 0
+          }
+          if [ "$EVENT" = merge_group ]; then
+            # The whole group against the main it starts from; the checkout holds two commits only.
+            # Fail open: no base, a failed fetch or a failed diff runs everything.
+            if ! [[ "$BASE_SHA" =~ ^[0-9a-f]{40}$ ]] \
+              || ! git fetch --quiet --no-tags --depth=1 origin "$BASE_SHA" \
+              || ! changed="$(git diff --name-only "$BASE_SHA" HEAD)"; then
+              echo "::warning::the merge group's diff against its base ($BASE_SHA) could not be read: everything runs"
+              everything
+            fi
+          elif [ "$EVENT" != pull_request ]; then
+            everything
+          else
+            changed="$(git diff --name-only HEAD^1 HEAD)"
           fi
-          changed="$(git diff --name-only HEAD^1 HEAD)"
           printf '%s\n' "$changed"
           for part in $parts; do
             hit=false
