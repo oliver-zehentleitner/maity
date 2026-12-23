@@ -3393,6 +3393,9 @@ def _locked_personal(
     """`_personal` under its project's lock, read again after locking, as the project
     routes do: an answer and a withdrawal at once cannot both change it."""
     row = _personal(conn, caller, request_id, asker=asker)
+    # The row its kind's settle writes under, before every other lock: an agent's public note
+    # takes its profile row first, then the project, as the note's own writes do (§6.3).
+    proposals.lock_first(conn, row)
     # An organisation's row before any project's, in the order of their ids (§6.26): the
     # request's own organisation, and the one that owns the project, which a transfer out of
     # it frees.

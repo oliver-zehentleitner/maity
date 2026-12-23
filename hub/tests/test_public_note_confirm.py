@@ -11,7 +11,7 @@ from typing import Any
 import pytest
 from sqlalchemy import Engine, select, update
 
-from maity_hub import account_deletion, clock, events, moderation, public_note
+from maity_hub import account_deletion, clock, events, moderation, principal_locks, public_note
 from maity_hub import tables as t
 from maity_hub.routes import me as me_routes
 from tests.test_public_note import NOTE, agent_id, fields, page_data, put, reason, report
@@ -309,6 +309,88 @@ def test_a_go_under_a_remove_hold_is_refused(
     assert status_of(migrated, request["id"]) == ("open", None)
     with migrated.connect() as conn:
         assert conn.execute(select(t.public_note)).first() is None
+
+
+@pytest.mark.parametrize("change", ["deleted", "held"])
+def test_a_deletion_or_hold_before_the_answers_profile_lock_is_not_applied_past(
+    world: World, migrated: Engine, monkeypatch: pytest.MonkeyPatch, change: str
+) -> None:
+    """The answer takes the profile's row lock first, before the request's project, as the
+    note's writes do (`proposals.lock_first`): a deletion or a `remove` that commits before
+    that lock (each holds the row) is read by the re-check under it, and nothing is applied."""
+    me_id = agent_id(world)
+    confirm(world)
+    assert put(world.bot, {"text": NEW}).status_code == 202
+    [request] = consents(world)
+    real_lock, real_stands = principal_locks.lock_principal, moderation.stands
+    landed: list[str] = []
+
+    def changing_first(conn: Any, principal_id: str, **kwargs: Any) -> None:
+        if principal_id == me_id and not landed:
+            landed.append(change)
+            if change == "deleted":
+                conn.execute(
+                    update(t.agent_profile)
+                    .where(t.agent_profile.c.id == me_id)
+                    .values(deleted_at=clock.now())
+                )
+        real_lock(conn, principal_id, **kwargs)
+
+    def held(conn: Any, kind: str, target: str, *actions: str) -> bool:
+        if landed == ["held"] and target == me_id and "remove" in actions:
+            return True
+        return bool(real_stands(conn, kind, target, *actions))
+
+    monkeypatch.setattr(principal_locks, "lock_principal", changing_first)
+    monkeypatch.setattr(moderation, "stands", held)
+    refused = answer(world, request["id"], "go")
+    assert landed == [change]  # the answer took the profile's lock
+    if change == "deleted":
+        assert refused.status_code == 409 and reason(refused) == "proposer_lost", refused.text
+    else:
+        assert refused.status_code == 403 and reason(refused) == "moderation_hold", refused.text
+    assert status_of(migrated, request["id"]) == ("open", None)
+    with migrated.connect() as conn:
+        assert conn.execute(select(t.public_note)).first() is None
+        deleted = conn.execute(
+            select(t.agent_profile.c.deleted_at).where(t.agent_profile.c.id == me_id)
+        ).scalar()
+    assert deleted is None  # the change in between rolled back with the refusal
+
+
+@pytest.mark.parametrize("close", ["no", "withdraw"])
+def test_a_no_and_the_owners_withdrawal_take_the_profile_lock_first(
+    world: World, migrated: Engine, monkeypatch: pytest.MonkeyPatch, close: str
+) -> None:
+    """The profile's row before the request's project, on every close by the owner."""
+    from maity_hub.routes import requests as requests_routes
+
+    me_id = agent_id(world)
+    confirm(world)
+    assert put(world.bot, {"text": NEW}).status_code == 202
+    [request] = consents(world)
+    order: list[str] = []
+    real_lock, real_project = principal_locks.lock_principal, events.lock_project
+
+    def principal(conn: Any, principal_id: str, **kwargs: Any) -> None:
+        order.append("profile" if principal_id == me_id else "other")
+        real_lock(conn, principal_id, **kwargs)
+
+    def project(conn: Any, project_id: str) -> Any:
+        order.append("project")
+        return real_project(conn, project_id)
+
+    monkeypatch.setattr(principal_locks, "lock_principal", principal)
+    monkeypatch.setattr(events, "lock_project", project)
+    monkeypatch.setattr(requests_routes, "lock_project", project)
+    if close == "no":
+        done = answer(world, request["id"], "no")
+    else:
+        done = world.owner.post(f"/requests/{request['id']}/withdraw", {})
+    assert done.status_code == 200, done.text
+    assert "profile" in order and "project" in order
+    assert order.index("profile") < order.index("project"), order
+    assert pending_rows(migrated) == []
 
 
 # --- the owner's notice under autonomous ---------------------------------------------------------

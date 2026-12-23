@@ -20,7 +20,7 @@ from typing import Any
 
 from sqlalchemy import Connection, delete, insert, select, update
 
-from maity_hub import clock, proposals, public_pages, public_people
+from maity_hub import clock, principal_locks, proposals, public_pages, public_people
 from maity_hub import tables as t
 from maity_hub.clock import ts
 from maity_hub.errors import invalid, rate_limited
@@ -284,10 +284,10 @@ def withdraw(
     conn: Connection, agent_id: str, reason: str, kinds: tuple[str, ...] = (CONSENT,)
 ) -> None:
     """Withdraw the profile's open note requests of `kinds` with `reason` (§6.3); a consent's
-    settle drops the text that waited for it. Each under its project's lock, taken before the
-    request is read again: a `go` on it holds that lock from its first read
-    (`routes.requests._locked_personal`), so the two never both close it, and a caller that
-    withdraws before it touches the note never applies a text past a `go` it did not see."""
+    settle drops the text that waited for it. The caller holds the profile's row lock, which
+    an answer or the owner's withdrawal takes first too (`_lock_profile`), so the two never
+    both close it; each request is closed under its project's lock, after the profile's, the
+    order of those routes."""
     from maity_hub import events  # late: events reaches the routes
     from maity_hub.routes.requests import close_request  # late: the routes import this module
 
@@ -468,7 +468,9 @@ def forget_texts(conn: Connection, agent_ids: list[str]) -> None:
 def _settle_consent(conn: Connection, settled: proposals.Settlement) -> None:
     """`go` applies the text that waited, `by` the writing agent and `confirmed_by` the owner,
     after the re-check of §6.3: a deleted profile or a suspended owner is `proposer_lost`, a
-    `remove` hold `moderation_hold`, and nothing is applied. Every close, a `go` included,
+    `remove` hold `moderation_hold`, and nothing is applied. The re-check reads under the
+    profile's row lock, which the answering route took before the project's (`_lock_profile`),
+    so a deletion or a reset of the profile is either seen or waits. Every close, a `go` included,
     drops the text that waited for this request; the owner's `no` keeps the old note."""
     from maity_hub import moderation  # moderation imports this module
 
@@ -523,11 +525,20 @@ def _notice_view(conn: Connection, request: Any, change: dict[str, Any]) -> dict
     return {"public_note_change": {key: change.get(key) for key in keys}}
 
 
+def _lock_profile(conn: Connection, request: Any) -> None:
+    """The profile's row, before the request's project (`proposals.lock_first`): the order of
+    the note's writes (`routes.agents._note_writer_locked`, `delete_profile`, a moderation
+    reset), so the go's re-check reads a deletion, a suspension or a hold that committed
+    before it, and none lands between the re-check and the write."""
+    principal_locks.lock_principal(conn, str(request.to_profile))
+
+
 proposals.register(
     CONSENT,
     _settle_consent,
     proposals.Answerer(refusal="only the profile owner answers a change of its public note"),
     view=_consent_view,
+    lock_first=_lock_profile,
 )
 proposals.register(
     NOTICE,
