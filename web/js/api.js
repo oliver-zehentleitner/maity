@@ -900,8 +900,13 @@ window.Maity = window.Maity || {};
     if (data.member.kind === "human") data.member.timezone = fixtures()["notifications.json"].settings.email.timezone;
     // §5.1, §16.12: the window, upcoming or running, for every caller.
     data.maintenance = maintenanceView(false);
+    // §5.1 "First steps", as hub/first_steps.py `visible`: a project one is no member of now
+    // (left, removed, deleted) reads as null; the stored state keeps it.
+    const steps = data.member.first_steps;
+    const member = steps && steps.project && !data.projects.some((p) => p.id === steps.project)
+      ? Object.assign({}, data.member, { first_steps: Object.assign({}, steps, { project: null }) }) : data.member;
     // A renamed project: its directory stays, its slug is the project's now (§6.25).
-    return Object.assign({}, data, { projects: data.projects.map((p) => Object.assign({}, p, { slug: project(p.slug, "").slug })) });
+    return Object.assign({}, data, { member, projects: data.projects.map((p) => Object.assign({}, p, { slug: project(p.slug, "").slug })) });
   }
 
   function openFor(slug) {
@@ -3902,7 +3907,8 @@ window.Maity = window.Maity || {};
         else {
           const now = nowIso();
           const state = Object.assign({ project: null, step: "project", skipped: [], dismissed_at: null, completed_at: null }, mm.first_steps || {});
-          if ("project" in given) state.project = given.project;
+          // A stored project this write keeps, checked against the memberships (`written`).
+          if ("project" in given || !me().projects.some((p) => p.id === state.project)) state.project = given.project || null;
           if ("step" in given) state.step = given.step;
           if ("skipped" in given) state.skipped = given.skipped.slice();
           if ("dismissed" in given) state.dismissed_at = given.dismissed ? state.dismissed_at || now : null;

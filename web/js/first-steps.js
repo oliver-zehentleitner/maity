@@ -66,7 +66,10 @@ window.Maity = window.Maity || {};
   }
   const later = (sessionId) => stored(LATER) === (sessionId || "page");
   function hiddenLinks() {
-    try { return JSON.parse(stored(HIDDEN) || "[]"); } catch (err) { return []; }
+    try {
+      const ids = JSON.parse(stored(HIDDEN) || "[]");
+      return Array.isArray(ids) ? ids : [];
+    } catch (err) { return []; }
   }
 
   // Just after "Show first steps again": the welcome box stands on All projects even for an
@@ -74,6 +77,8 @@ window.Maity = window.Maity || {};
   let asked = false;
   // The step Back went to: the bar stays there while it is done, instead of moving on by itself.
   let held = null;
+  // The session and person both are for: another sign-in in this tab starts with neither.
+  let whose = null;
 
   // A picture of the picture book in both themes, switched by the page's theme rule as the
   // header lockup (web/context/brand.md). Decorative: the sentences beside it carry the meaning.
@@ -93,6 +98,9 @@ window.Maity = window.Maity || {};
 
   const owns = (p) => p.trust === "owner";
   const ownAgent = (ctx) => (ctx.members || []).some((m) => m.kind === "agent" && m.owner_id === ctx.me.id && !m.removed_at);
+  // Join an agent as the Agents page offers it (js/trust.js): not to a guest, nor to a member
+  // while the project's member_agents is off.
+  const mayAdd = (ctx) => M.trust.bringing(ctx).mayAdd;
 
   // Where a step is done, in a page that exists: its form open where the page opens one.
   function stepLink(ctx, step, entry) {
@@ -110,20 +118,21 @@ window.Maity = window.Maity || {};
 
   // Which steps are done in the project the steps are taken in, from what the page read and,
   // from the agent on, the project's overview (counts and latest reports, §6.11). A project the
-  // reader does not govern has its repository "done by the project": they cannot set one.
+  // reader does not govern has its repository "done by the project": they cannot set one. So,
+  // alike, the agent for one who may not add one, and the card for a guest, who writes none.
   async function doneness(ctx, step) {
     const done = {
       project: true,
       repository: !!(ctx.project.repository && ctx.project.repository.url) || !(ctx.canAdmin || ctx.isOwner),
-      agent: ownAgent(ctx),
-      card: false,
+      agent: ownAgent(ctx) || !mayAdd(ctx),
+      card: M.trust.guest(ctx),
       review: false,
     };
     if (STEPS.indexOf(step) >= STEPS.indexOf("agent")) {
       try {
         const overview = await M.api.get(ctx.base + "/overview");
         const counts = (overview.board && overview.board.counts) || {};
-        done.card = Object.keys(counts).some((k) => counts[k] > 0);
+        done.card = done.card || Object.keys(counts).some((k) => counts[k] > 0);
         done.review = (overview.reports || []).length > 0;
       } catch (err) {
         // Unread is not done: the step stays where it stands.
@@ -265,7 +274,13 @@ window.Maity = window.Maity || {};
     const skippable = at === "repository";
     const onward = (extra) => {
       const rest = done ? ahead(done, extra ? skipped.concat(at) : skipped, STEPS[i + 1]) : STEPS[i + 1];
-      if (!rest) return save(ctx, Object.assign({ completed: true }, extra ? { skipped: skipped.concat(at) } : {})).then(() => M.redraw());
+      // None left: the closing box in the bar's place, as the project view's (projectBar).
+      if (!rest) {
+        return save(ctx, Object.assign({ completed: true }, extra ? { skipped: skipped.concat(at) } : {})).then(() => {
+          if (box.parentNode) box.parentNode.insertBefore(closing(), box);
+          box.remove();
+        });
+      }
       return move(rest, extra ? { skipped: skipped.concat(at) } : null);
     };
     if (done && done[at] && i < STEPS.length - 1) add(M.t("first_steps.next"), async () => { held = null; await onward(false); });
@@ -308,6 +323,8 @@ window.Maity = window.Maity || {};
       const done = await doneness(ctx, "project");
       const step = ahead(done, [], "repository") || "agent";
       await save(ctx, { project: id, step, skipped: [], dismissed: false, completed: false });
+      // An earlier Later of this session would hide the steps just asked for.
+      store(LATER, null);
       lead(stepLink(ctx, step, ctx.projects.find((p) => p.id === id)));
     });
     add(M.t("first_steps.hide"), async () => { store(HIDDEN, JSON.stringify(hiddenLinks().concat(id))); box.remove(); });
@@ -315,16 +332,18 @@ window.Maity = window.Maity || {};
     return box;
   }
 
-  // The project view's bar: the steps' project, or one's own project while still at the first
-  // step (a project made elsewhere, or opened after Start); it moves on by itself to the first
-  // step not done, and ends the steps once the first report is in.
+  // The project view's bar: the steps' project, or one's own project while the steps have none
+  // (a project made elsewhere, opened after Start, or one taken in for a project left or
+  // deleted, whatever step stood then: adopted, it starts over at the first step not done, with
+  // nothing skipped); it moves on by itself to the first step not done, and ends the steps once
+  // the first report is in.
   async function projectBar(ctx, sessionId, state, live) {
     const entry = ctx.projects.find((p) => p.id === ctx.project.id);
-    const adopt = !state.project && state.step === "project" && ctx.isOwner;
+    const adopt = !state.project && ctx.isOwner;
     if (!entry || (!adopt && state.project !== ctx.project.id)) return null;
-    const skipped = state.skipped || [];
-    const from = adopt ? "repository" : state.step;
-    const done = await doneness(ctx, from);
+    const skipped = adopt ? [] : state.skipped || [];
+    const from = adopt ? "project" : state.step;
+    const done = await doneness(ctx, adopt ? "review" : from);
     if (!live()) return null;
     const at = held && held === state.step && !adopt ? held : ahead(done, skipped, from);
     // Where the steps stand now, written when it moved; not kept, the next page works it out
@@ -332,7 +351,7 @@ window.Maity = window.Maity || {};
     const change = at === null ? { completed: true } : adopt || at !== state.step ? { step: at } : null;
     if (change) {
       try {
-        await save(ctx, Object.assign(change, adopt ? { project: ctx.project.id } : {}));
+        await save(ctx, Object.assign(change, adopt ? { project: ctx.project.id, skipped } : {}));
       } catch (err) {
         if (at === null) return null;
       }
@@ -343,6 +362,8 @@ window.Maity = window.Maity || {};
 
   // What stands over the view, if anything. where: { scope, route }.
   async function build(ctx, where, sessionId, live) {
+    const who = sessionId + " " + (ctx.me && ctx.me.id);
+    if (who !== whose) [whose, asked, held] = [who, false, null];
     if (!ctx.me || ctx.me.kind !== "human") return null;
     // "Show first steps again" leads to All projects: the welcome stands there until another page.
     if (where.scope !== "all") asked = false;
@@ -356,9 +377,10 @@ window.Maity = window.Maity || {};
     if (!state) {
       // A new account on its empty All projects, anyone after "Show first steps again"; a member
       // invited into someone else's project, with no project of their own and no agent of theirs
-      // there yet, on that project's inbox, where they land.
+      // there yet, on that project's inbox, where they land. Not one who may not add an agent
+      // there: the welcome leads to Join an agent.
       if (where.scope === "all" && (asked || !ctx.projects.length)) return welcome(ctx, sessionId, null);
-      if (inProject && where.route === "inbox" && !ctx.projects.some(owns) && !ownAgent(ctx)) {
+      if (inProject && where.route === "inbox" && !ctx.projects.some(owns) && !ownAgent(ctx) && mayAdd(ctx)) {
         return welcome(ctx, sessionId, ctx.projects.find((p) => p.id === ctx.project.id) || null);
       }
       return null;
@@ -366,7 +388,9 @@ window.Maity = window.Maity || {};
     if (inProject) return projectBar(ctx, sessionId, state, live);
     const entry = state.project ? ctx.projects.find((p) => p.id === state.project) || null : null;
     const step = entry || state.step === "project" ? state.step : "project";
-    if (where.scope === "all" || (where.scope === "new" && step === "project")) return bar(ctx, sessionId, state, step, null, entry);
+    // Back to the first step in a project that stands: done, so Next leads on from it.
+    const done = entry && step === "project" ? { project: true } : null;
+    if (where.scope === "all" || (where.scope === "new" && step === "project")) return bar(ctx, sessionId, state, step, done, entry);
     return null;
   }
 
@@ -376,12 +400,13 @@ window.Maity = window.Maity || {};
     if (node && live() && root.parentNode) root.parentNode.insertBefore(node, root);
   }
 
-  // A project created while the steps wait for one (js/new-project.js): the steps go on in it.
+  // A project created while the steps have none (js/new-project.js), also after theirs was left
+  // or deleted, whatever step stood then: the steps go on in it, nothing skipped.
   async function created(ctx, project) {
     const state = ctx.me && ctx.me.first_steps;
-    if (!state || state.dismissed_at || state.completed_at || state.project || state.step !== "project") return;
+    if (!state || state.dismissed_at || state.completed_at || state.project) return;
     try {
-      await save(ctx, { project: project.id, step: project.repository ? "agent" : "repository" });
+      await save(ctx, { project: project.id, step: project.repository ? "agent" : "repository", skipped: [] });
     } catch (err) {
       // The project's page adopts it then (projectBar).
     }
