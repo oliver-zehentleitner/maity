@@ -4034,3 +4034,9 @@ main's branch protection. That switch is the owner's, is set in the
 repository's settings and not in this repository's files; until it is on,
 the agents' approvals and `ci-ok` are enough to merge a change under
 `.github/` or `deploy/`.
+
+(2026-12-23: the gap is closed. The lead read the ruleset on main from the repository's ruleset API: it has
+`require_code_owner_review` on, one required check, `ci-ok`, with "branches up to date" (strict) off, squash as the only
+merge method and 0 required approving reviews. There is no classic branch protection; the switch the paragraph above
+names lives in that ruleset. A pull request that touches `.github/` or `deploy/` now waits for the owner's approval.
+The revisit condition above, the switch being turned on, has fired with this; the entry stands.)
