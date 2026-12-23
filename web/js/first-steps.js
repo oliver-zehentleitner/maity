@@ -176,7 +176,7 @@ window.Maity = window.Maity || {};
 
   function never(ctx, box) {
     return async () => {
-      if (!window.confirm(M.t("first_steps.never_confirm"))) return;
+      if (!window.confirm(M.t("first_steps.never_confirm") + "\n\n" + M.t("first_steps.never_where"))) return;
       await save(ctx, { dismissed: true });
       asked = false;
       box.remove();
@@ -210,7 +210,8 @@ window.Maity = window.Maity || {};
     append(box,
       h("div", { class: "first-steps-welcome-head" }, picture("cover"),
         h("div", null, h("h2", { id: "first-steps-welcome-title" }, M.t("first_steps.welcome.title")),
-          h("p", null, target ? M.t("first_steps.welcome.invited", { project: target.name }) : M.t("first_steps.welcome.text")))),
+          target ? [h("p", null, M.t("first_steps.welcome.invited", { project: target.name })), h("p", null, M.t("first_steps.welcome.invited_steps"))]
+            : h("p", null, M.t("first_steps.welcome.text")))),
       h("ol", { class: "first-steps-pictures" }, STEPS.map((s) => h("li", null, picture(s), h("span", null, NAME[s]())))),
       row, status.el);
     return box;
@@ -247,7 +248,11 @@ window.Maity = window.Maity || {};
         h("span", null, NAME[s]()), shown === "current" ? null : h("span", { class: "visually-hidden" }, " " + STATE[shown]()));
     }));
     const link = stepLink(ctx, at, entry);
-    const onIt = !!link && link.split("?")[0] === M.route.current().path;
+    // On the step's page, Go stays while what its link does there is not in effect: New card
+    // open (?new), the repository field focused (?focus); the page takes either off the address.
+    const form = document.getElementById("new-card-box"), field = document.activeElement;
+    const onIt = !!link && link.split("?")[0] === M.route.current().path
+      && (at === "card" ? !!form && form.childNodes.length > 0 : at !== "repository" || (!!field && field.id === "repo-url"));
     const page = bookPage(at);
     const { row: buttons, add } = actions(status);
     if (link && !onIt) append(buttons, h("a", { class: "button primary small", href: link }, M.t("first_steps.go")));
