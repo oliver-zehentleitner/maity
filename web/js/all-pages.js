@@ -75,7 +75,7 @@ window.Maity = window.Maity || {};
   function releases() {
     if (Array.isArray(window.MAITY_WHATS_NEW)) return Promise.resolve(window.MAITY_WHATS_NEW);
     loading = loading || new Promise((resolve, reject) => {
-      const done = () => (Array.isArray(window.MAITY_WHATS_NEW) ? resolve(window.MAITY_WHATS_NEW) : failed());
+      const done = () => { loading = null; return Array.isArray(window.MAITY_WHATS_NEW) ? resolve(window.MAITY_WHATS_NEW) : failed(); };
       const s = h("script", { src: LIST + M.assetQuery(LIST), onload: done, onerror: () => failed() });
       function failed() { s.remove(); loading = null; reject(new Error(M.t("whats_new.unread"))); }
       append(document.head, s);
@@ -90,9 +90,11 @@ window.Maity = window.Maity || {};
     return at > 0 ? list.slice(0, at) : [];
   }
   // The dot on the help button (and, on a narrow phone, on the profile, whose menu has the entries).
+  // Only into the header of this context: a late answer never touches a later page's or account's.
   function show(ctx, on) {
-    ctx.helpNew = on;
     const head = document.getElementById("header");
+    if (!head || head.chatCtx !== ctx) return;
+    ctx.helpNew = on;
     head.querySelectorAll(".help-dot").forEach((dot) => { dot.hidden = !on; });
     const button = head.querySelector("button.help-menu");
     const label = on ? M.t("menu.help.label_new") : M.t("menu.help.label");
@@ -100,7 +102,8 @@ window.Maity = window.Maity || {};
   }
   async function seen(ctx, version) {
     const answer = await M.api.patch("/me", { seen_release: version });
-    if (answer && answer.member && "seen_release" in answer.member) ctx.me.seen_release = answer.member.seen_release;
+    const now = document.getElementById("header").chatCtx;
+    if (answer && answer.member && "seen_release" in answer.member && now && now.me && now.me.id === ctx.me.id) ctx.me.seen_release = answer.member.seen_release;
   }
   async function mark(ctx) {
     if (!ctx.me || ctx.me.kind !== "human") return;
@@ -135,10 +138,15 @@ window.Maity = window.Maity || {};
         r.highlights[own] ? h("ul", { lang: own }, r.highlights[own].map((line) => h("li", null, line))) : null,
         h("p", null, h("a", { href: CHANGES + r.anchor, target: "_blank", rel: "noopener noreferrer" }, M.t("whats_new.all_changes"))));
     }));
-    // Opened: the newest release counts as seen (§5.1), a human's only; the mark goes.
-    if (ctx.me && ctx.me.kind === "human" && ctx.me.seen_release !== list[0].version) {
-      seen(ctx, list[0].version).then(() => show(ctx, false), () => {});
-    }
   };
-  M.whatsNew = { mark, releases, unseen };
+  // Shown (app.js calls it once the page is in place and still current): the newest release counts
+  // as seen (§5.1), a human's only, and the mark goes. The marker only moves forward, from null or a
+  // release of this list: one the list lacks is a newer deployment's and stays (review of #2826).
+  function opened(ctx, root, here) {
+    const list = window.MAITY_WHATS_NEW, me = ctx.me;
+    if (!me || me.kind !== "human" || !root.querySelector(".whats-new-release") || !here()) return;
+    if (me.seen_release !== null && list.findIndex((r) => r.version === me.seen_release) < 1) return;
+    seen(ctx, list[0].version).then(() => { if (here()) show(ctx, false); }, () => {});
+  }
+  M.whatsNew = { mark, opened, releases, unseen };
 })(window.Maity);

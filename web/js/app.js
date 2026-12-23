@@ -1681,7 +1681,8 @@ window.Maity = window.Maity || {};
     "all-jour-fixe": { title: () => M.t("all.page.jour_fixe"), view: (ctx, root) => M.views.allJourFixe(ctx, root) },
     "all-why": { title: () => M.t("all.page.why"), view: (ctx, root) => M.views.allWhy(ctx, root) },
     // Reached from the help menu, in the All projects frame without a tab of its own (tsk-42dgb3myqgmq).
-    "all-whats-new": { title: () => M.t("whats_new.title"), view: (ctx, root) => M.views.whatsNew(ctx, root) },
+    "all-whats-new": { title: () => M.t("whats_new.title"), view: (ctx, root) => M.views.whatsNew(ctx, root),
+      shown: (ctx, root, here) => M.whatsNew.opened(ctx, root, here) },
     observe: { header: () => M.t("header.observe"), title: (where) => M.t("view.read_along", { slug: where.slug }),
       view: (ctx, root, where) => M.views.observe(ctx, root, where) },
     new: { header: () => M.t("header.new"), title: () => M.t("view.new_project"), view: (ctx, root) => M.views.newProject(ctx, root) },
@@ -1750,7 +1751,7 @@ window.Maity = window.Maity || {};
     // "?": first steps, What's new and the docs (tsk-42dgb3myqgmq, the owner's variant B). The dot
     // says a release is new since the last visit (js/all-pages.js mark). On a narrow phone the
     // entries move into the profile menu (css: .help-box).
-    const dot = () => { const d = h("span", { class: "help-dot" }); d.hidden = true; return d; };
+    const dot = () => { const d = h("span", { class: "help-dot", "aria-hidden": "true" }); d.hidden = true; return d; };
     const helpItems = () => [
       M.firstSteps.menuItem(ctx),
       { key: "whats-new", label: [M.t("whats_new.title"), ctx.helpNew ? [" ", h("span", { class: "whats-new-mark" }, M.t("whats_new.new"))] : null],
@@ -2788,6 +2789,7 @@ window.Maity = window.Maity || {};
     // The account's tabs (Organisations among them) and a project's Settings (Project and Mine)
     // are forms: one reading column (web/context/shell.md).
     const root = h("section", { class: "view view-" + viewName + (["account", "orgs", "settings"].includes(viewName) ? " form-column" : "") });
+    const here = () => seq === renderSeq && main.contains(root);
     const bannerReads = startBannerReads(ctx, countsRead);
     // The inbox reads its list after the page's own counts read answered, so that watch's count
     // starts from counts that are no newer than the list: a request that comes between the two is
@@ -2831,7 +2833,9 @@ window.Maity = window.Maity || {};
     renderBanner(ctx, bannerReads);
     renderFactorBanner(ctx);
     // The first steps (js/first-steps.js): the welcome box or the step bar, right above the view.
-    if (M.firstSteps) M.firstSteps.draw(ctx, { scope: where.scope, route: item ? item.route : null }, factorSession, root, () => seq === renderSeq && main.contains(root));
+    if (M.firstSteps) M.firstSteps.draw(ctx, { scope: where.scope, route: item ? item.route : null }, factorSession, root, here);
+    // A page that acts once it is shown (What's new: the newest seen), never for one left meanwhile.
+    if (scoped && scoped.shown) scoped.shown(ctx, root, here);
     // Any answer that moves `sessions_rev` builds the banner again, the long-poll's too where
     // it runs (the Notifications page), not only the count round (§2.6.5 "shows at once").
     ctx.onDispose(M.notify.onSessionsRev(() => { if (seq === renderSeq && !bannerWaits && sessionsRev() !== bannerFor) renderBanner(ctx); }));

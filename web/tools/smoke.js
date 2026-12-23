@@ -26095,8 +26095,8 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     const wnReleases = win.MAITY_WHATS_NEW || [];
     const wnNewest = wnReleases.length ? wnReleases[0].version : null;
     expect(JSON.stringify(wnReleases.map((r) => [r.version, r.date])) === JSON.stringify(wnHeads) && wnHeads.length >= 4
-      && wnReleases.every((r) => r.highlights.en && r.highlights.en.length >= 2 && r.highlights.en.length <= 4),
-    "help: js/whats-new.js lists CHANGELOG.md's releases newest first down to 0.1.0, each with its date and 2 to 4 highlights " + JSON.stringify(wnHeads));
+      && wnReleases.some((r) => r.highlights.en) && wnReleases.every((r) => !r.highlights.en || r.highlights.en.length >= 2 && r.highlights.en.length <= 4),
+    "help: js/whats-new.js lists CHANGELOG.md's releases newest first down to 0.1.0, each with its date, the curated ones with 2 to 4 highlights " + JSON.stringify(wnHeads));
     expect(JSON.stringify(wnSent) === JSON.stringify([JSON.stringify({ seen_release: wnNewest })]) && wnDot().hidden
       && (await wnGet("/me")).member.seen_release === wnNewest,
     "help: a human with seen_release null gets no dot, and the newest release is stored once as seen " + JSON.stringify(wnSent));
@@ -26139,13 +26139,15 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     const wnView = main.querySelector("section.view");
     const wnSections = main.querySelectorAll("section.whats-new-release");
     const wnTop = wnSections[0];
+    // The newest curated release (one without highlights is the case further down).
+    const wnHi = wnReleases.findIndex((r) => r.highlights.en), wnCur = wnSections[wnHi];
     const wnDay = new Intl.DateTimeFormat(win.Maity.i18n.locale, { year: "numeric", month: "long", day: "numeric", timeZone: "UTC" }).format(new Date(wnHeads[0][1]));
     const wnChanges = wnTop ? wnTop.querySelectorAll("a").find((a) => text(a) === "All changes") : null;
     expect(wnView && wnView.className === "view view-all-whats-new" && plainTitle() === "What's new · Maity" && text(main.querySelector("h2")) === "What's new"
       && JSON.stringify(wnSections.map((s) => s.getAttribute("data-version"))) === JSON.stringify(wnHeads.map((x) => x[0]))
       && wnSections.every((s, k) => s.querySelector("time").getAttribute("datetime") === wnHeads[k][1]) && text(wnTop.querySelector("time")) === wnDay
-      && wnTop.querySelector("ul").getAttribute("lang") === "en" && wnTop.querySelectorAll("li").length === wnReleases[0].highlights.en.length
-      && text(wnTop.querySelectorAll("li")[0]) === wnReleases[0].highlights.en[0]
+      && wnCur.querySelector("ul").getAttribute("lang") === "en" && wnCur.querySelectorAll("li").length === wnReleases[wnHi].highlights.en.length
+      && text(wnCur.querySelectorAll("li")[0]) === wnReleases[wnHi].highlights.en[0]
       && wnChanges && wnChanges.getAttribute("href") === "https://github.com/oliver-zehentleitner/maity/blob/main/CHANGELOG.md#" + wnReleases[0].anchor
       && wnChanges.getAttribute("target") === "_blank" && header.querySelector("nav.views") && !header.querySelectorAll("nav.views a").some((a) => a.getAttribute("aria-current") === "page"),
     "help: What's new lists the releases newest first, each with its date, its highlights in English and All changes, in the All projects frame " + wnDay);
@@ -26157,6 +26159,66 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     wnSent.length = 0;
     await wnGo("#/all/whats-new");
     expect(!main.querySelector(".whats-new-mark") && !wnSent.length && wnDot().hidden, "help: opened again, nothing is new and nothing is written");
+    // Left before its release list arrived (review of #2826): nothing acknowledged, and the page gone
+    // to keeps the dot its own header drew. The list is asked for anew (cleared here), then arrives late.
+    await wnPatch("/me", { seen_release: wnReleases[2].version });
+    await wnGo("#/all");
+    wnSent.length = 0;
+    win.MAITY_WHATS_NEW = undefined;
+    await go("#/all/whats-new");
+    const wnWaiting = !main.querySelector("section.whats-new-release");
+    await go("#/all");
+    vm.runInContext(fs.readFileSync(path.join(WEB, "js/whats-new.js"), "utf8"), ctx, { filename: "js/whats-new.js" });
+    const wnLate = wnScripts();
+    wnLate[wnLate.length - 1].dispatch("load");
+    for (let k = 0; k < 10; k++) await tick();
+    expect(wnWaiting && wnLate.length === 2 && win.location.hash === "#/all" && !main.querySelector("section.whats-new-release") && !wnSent.length
+      && (await wnGet("/me")).member.seen_release === wnReleases[2].version && !wnDot().hidden,
+    "help: What's new left before its list arrived writes nothing; the page gone to keeps its dot " + JSON.stringify([wnLate.length, wnSent]));
+    // A release seen that this list lacks (9.9.9: a newer deployment's, this one older): nothing is
+    // new and the marker stays, never moved back (review of #2826).
+    await wnPatch("/me", { seen_release: "9.9.9" });
+    wnSent.length = 0;
+    await wnGo("#/all");
+    const wnAheadDot = wnDot().hidden;
+    await wnGo("#/all/whats-new");
+    expect(wnAheadDot && wnDot().hidden && main.querySelectorAll("section.whats-new-release").length === wnHeads.length && !main.querySelector(".whats-new-mark")
+      && !wnSent.length && (await wnGet("/me")).member.seen_release === "9.9.9",
+    "help: a seen_release newer than the list: no dot, nothing New, nothing written " + JSON.stringify(wnSent));
+    // Back on the newer deployment, whose list starts at 9.9.9, a release without highlights: nothing
+    // is new, and that release shows its version, its date and All changes, without a list.
+    win.MAITY_WHATS_NEW = [{ version: "9.9.9", date: "2099-01-02", anchor: "999---2099-01-02", highlights: {} }, ...wnReleases];
+    await wnGo("#/all");
+    const wnBackDot = wnDot().hidden;
+    await wnGo("#/all/whats-new");
+    const wnBare = main.querySelector("section.whats-new-release");
+    const wnBareLink = wnBare ? wnBare.querySelectorAll("a").find((a) => text(a) === "All changes") : null;
+    expect(wnBackDot && wnDot().hidden && !main.querySelector(".whats-new-mark") && !wnSent.length && !!wnBare
+      && wnBare.getAttribute("data-version") === "9.9.9" && text(wnBare.querySelector("h3")).startsWith("9.9.9 ")
+      && wnBare.querySelector("time").getAttribute("datetime") === "2099-01-02" && !wnBare.querySelector("ul")
+      && !!wnBareLink && wnBareLink.getAttribute("href") === "https://github.com/oliver-zehentleitner/maity/blob/main/CHANGELOG.md#999---2099-01-02",
+    "help: back on the newer deployment nothing is new; a release without highlights shows its version, date and All changes " + JSON.stringify(wnSent));
+    win.MAITY_WHATS_NEW = wnReleases;
+    // What's new's write answers late, after another human signed in (second review of #2826):
+    // their dot and label stay as their own header drew them. The dot is no word for a screen reader.
+    await wnPatch("/me", { seen_release: wnReleases[2].version });
+    let wnLetGo = null;
+    const wnHeld = win.Maity.api.patch;
+    win.Maity.api.patch = (p, b) => { const r = wnHeld(p, b); return new Promise((ok) => { wnLetGo = () => ok(r); }); };
+    await wnGo("#/all/whats-new");
+    const wnAsked = !!wnLetGo && wnSent.length === 1;
+    win.Maity.api.get = (p, o) => (p === "/me" ? wnGet(p, o).then((x) => Object.assign({}, x, { member: Object.assign({}, x.member, { id: "usr-other0000001", seen_release: wnReleases[2].version }) })) : wnGet(p, o));
+    await go("#/chats"); await wnGo("#/all");
+    const wnOtherDot = !!wnDot() && !wnDot().hidden;
+    if (wnLetGo) wnLetGo();
+    for (let k = 0; k < 10; k++) await tick();
+    expect(wnAsked && wnOtherDot && !wnDot().hidden && wnDot().getAttribute("aria-hidden") === "true"
+      && wnButton().getAttribute("aria-label") === "Help, with news since your last visit",
+    "help: a seen write answering after another human signed in leaves their dot and label " + JSON.stringify(wnSent));
+    win.Maity.api.get = wnGet; win.Maity.api.patch = wnHeld;
+    wnSent.length = 0;
+    await go("#/chats");
+    await wnPatch("/me", { seen_release: wnNewest });
     // First steps from the menu: Start shows the welcome on All projects; Continue leads where the
     // bar stands; after Don't show again, Show first steps again resets them (null) and welcomes.
     await wnPatch("/me", { first_steps: null });
