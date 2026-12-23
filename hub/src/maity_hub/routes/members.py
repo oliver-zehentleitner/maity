@@ -74,6 +74,7 @@ from maity_hub.scopes import (
     HUMAN_TRUSTS,
     MEMBER_RULE_ROLES,
     OUTSIDE,
+    PROXY_IS_FOR_AGENTS,
     PROXY_TRUSTS,
     ROLES,
     TRUSTS,
@@ -498,10 +499,14 @@ def validate_assignment(
             errors["role"] = "unknown"
         values["role"] = role
         values["role_base"] = base
-    # The proxy holds trust `admin`, the only trust it may hold (§2.3, `PROXY_TRUSTS`).
-    if "role" not in errors and "trust" not in errors:
+    # The proxy is an agent (`PROXY_IS_FOR_AGENTS`) and holds trust `admin`, the only trust it
+    # may hold (§2.3, `PROXY_TRUSTS`). A change that names trust or role on a human who is a
+    # proxy from before the rule moves them to another role, or is refused.
+    if "role" not in errors and "trust" not in errors and (role, trust) != (None, None):
         new_trust, new_role = values.get("trust", current[0]), values.get("role", current[1])
-        if new_role == "proxy" and new_trust not in PROXY_TRUSTS and (role, trust) != (None, None):
+        if new_role == "proxy" and kind != "agent":
+            errors["role"] = PROXY_IS_FOR_AGENTS
+        elif new_role == "proxy" and new_trust not in PROXY_TRUSTS:
             errors["role"] = "proxy_needs_admin"
     if reports_to is not None:
         if member is not None and current[0] == OUTSIDE:

@@ -98,13 +98,14 @@ def test_the_derived_lists() -> None:
     }
 
 
-@pytest.mark.parametrize("role", CONTRACT_ROLES)
+@pytest.mark.parametrize("role", [r for r in CONTRACT_ROLES if r != "proxy"])
 def test_an_invitation_names_each_role(
     make_client: ClientFactory, migrated: Engine, role: str
 ) -> None:
+    """Every role but `proxy`, an agent's (§2.3; `test_invitations.py`)."""
     owner = flow.human(make_client, migrated)
     flow.project(owner)
-    trust = "admin" if role == "proxy" else "member"
+    trust = "member"
     made = owner.post("/projects/maintainer/maity/invitations", {"role": role, "trust": trust})
     assert made.status_code == 201, made.text
     assert (made.json()["trust"], made.json()["role"]) == (trust, role)

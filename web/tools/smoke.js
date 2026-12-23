@@ -6074,14 +6074,15 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   trJoinOwner.push(trHas(byId("join-role"), "proxy"));
   expect(JSON.stringify(trJoinOwner) === JSON.stringify(["member,guest,admin", "member", false, true]),
     "trust: an owner's join offers an agent member, guest and admin in that order, starting on member, proxy only with admin " + JSON.stringify(trJoinOwner));
-  // An owner's invitation for a person: owner, admin, member, guest, starting on member; proxy only with trust admin (§3.4).
+  // An owner's invitation for a person: owner, admin, member, guest, starting on member; never the role proxy, an
+  // agent's, with trust admin neither (§2.3, §3.4 proxy_is_for_agents, tsk-yr565xr4kr7a).
   await go("#/invite?project=" + encodeURIComponent("maintainer/maity")); for (let k = 0; k < 8; k++) await tick();
   const trInvOwner = [byId("invite-trust") && trOpts(byId("invite-trust")), byId("invite-trust") && byId("invite-trust").value, byId("invite-role") && trHas(byId("invite-role"), "proxy")];
   if (byId("invite-trust")) { byId("invite-trust").value = "admin"; byId("invite-trust").dispatch("change"); }
   trInvOwner.push(!!byId("invite-role") && trHas(byId("invite-role"), "proxy"));
   if (byId("invite-trust")) { byId("invite-trust").value = "member"; byId("invite-trust").dispatch("change"); }
-  expect(JSON.stringify(trInvOwner) === JSON.stringify(["owner,admin,member,guest", "member", false, true]),
-    "trust: an owner's invitation offers owner, admin, member and guest in that order, starting on member, proxy only with admin " + JSON.stringify(trInvOwner));
+  expect(JSON.stringify(trInvOwner) === JSON.stringify(["owner,admin,member,guest", "member", false, false]),
+    "trust: an owner's invitation offers owner, admin, member and guest in that order, starting on member, never proxy " + JSON.stringify(trInvOwner));
   // An admin who is no owner (owner_only): neither trust owner or admin nor the role proxy is offered.
   win.Maity.api.get = (p) => (p === "/me" ? trGet(p).then((m) => { m.projects.find((x) => x.slug === "maity").trust = "admin"; return m; }) : trGet(p));
   await go("#/maintainer/maity/inbox"); await go("#/maintainer/maity/team"); for (let k = 0; k < 6; k++) await tick(); await agOpen("agt-d");
@@ -6134,6 +6135,18 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   expect(!win.Maity.trust.governs({ trust: "admin", role: "proxy" }) && !win.Maity.trust.reviews({ trust: "admin", role: "proxy" })
     && win.Maity.trust.governs({ trust: "admin", role: "reviewer" }) && !win.Maity.trust.reviews({ trust: "guest", role: "reviewer" }),
     "trust: a proxy never governs; an admin reviewer does; a guest reviewer reviews nothing");
+  // A proxy is an agent (§2.3, tsk-yr565xr4kr7a): an owner's edit of a person never offers it, except a person who is
+  // a proxy from before the rule, while their trust stays admin; an agent is offered it with trust admin.
+  const pxOwner = { isOwner: true, project: {} };
+  const pxOffers = [
+    win.Maity.trust.offeredRoles(pxOwner, "admin", { current: { kind: "human", trust: "member", role: "coder" } }).includes("proxy"),
+    win.Maity.trust.offeredRoles(pxOwner, "admin", { human: true }).includes("proxy"),
+    win.Maity.trust.offeredRoles(pxOwner, "admin", { current: { kind: "human", trust: "admin", role: "proxy" } }).includes("proxy"),
+    win.Maity.trust.offeredRoles(pxOwner, "member", { current: { kind: "human", trust: "admin", role: "proxy" } }).includes("proxy"),
+    win.Maity.trust.offeredRoles(pxOwner, "admin", { current: { kind: "agent", trust: "member", role: "coder" } }).includes("proxy"),
+  ];
+  expect(JSON.stringify(pxOffers) === JSON.stringify([false, false, true, false, true]),
+    "trust: the role proxy is offered for an agent, never for a person but one who holds it already " + JSON.stringify(pxOffers));
   // Every role of §2.3, once, with its label and help; a security team holds the scopes of its base.
   const rlT = win.Maity.trust;
   expect(rlT.ROLES.join() === "coder,reviewer,tester,designer,writer,marketing,ops,proxy,manager,red-team,blue-team,purple-team,expert,steward"
@@ -8897,6 +8910,8 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     const members = sf["maity/members.json"].items;
     const said = (call) => Promise.resolve().then(call).then(() => "ok",
       (e) => e.code + (e.details && (e.details.scope || e.details.reason) ? ":" + (e.details.scope || e.details.reason) : ""));
+    // `proxy` is a human proxy from before a proxy was an agent's role alone (tsk-yr565xr4kr7a): such a row
+    // stays until its next change, and its scopes are a proxy's.
     const WHO = { owner: ["owner", "coder", "human"], proxy: ["admin", "proxy", "human"], adminAgent: ["admin", "coder", "agent"],
       opsAgent: ["member", "ops", "agent"], opsOutside: ["outside", "ops", "agent"], guestOps: ["guest", "ops", "agent"], guest: ["guest", "coder", "human"], auditor: ["member", "auditor", "human"] };
     const as = async (who, call) => {
@@ -8978,6 +8993,17 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     await probe("the invitations", "owner", () => A.get(P + "/invitations"), "ok");
     await probe("an invitation", "proxy", () => A.post(P + "/invitations", { trust: "bogus" }), "forbidden:members:admin");
     await probe("an invitation (refused at its trust)", "owner", () => A.post(P + "/invitations", { trust: "bogus" }), "invalid");
+    // A proxy is an agent (§2.3, tsk-yr565xr4kr7a): no invitation names the role, an owner's included, and
+    // no PATCH gives it to a human; the field says proxy_is_for_agents, as the hub's does.
+    const pxFields = [];
+    const pxKept = (call) => () => call().catch((e) => { pxFields.push(e.details && e.details.fields && e.details.fields.role); throw e; });
+    await probe("an invitation naming the role proxy", "owner", pxKept(() => A.post(P + "/invitations", { trust: "admin", role: "proxy" })), "invalid");
+    const pxHuman = members.find((x) => x.kind === "human" && x.id !== meId && x.trust !== "owner");
+    if (pxHuman) {
+      await probe("a PATCH making a human a proxy", "owner", pxKept(() => A.patch(P + "/members/" + pxHuman.id, { trust: "admin", role: "proxy" })), "invalid");
+    }
+    expect(pxFields.length === (pxHuman ? 2 : 1) && pxFields.every((f) => f === "proxy_is_for_agents"),
+      "fixture hub: the role proxy is refused for a person, proxy_is_for_agents " + JSON.stringify(pxFields));
     await probe("revoking an invitation", "proxy", () => A.del(P + "/invitations/inv-scope-none"), "forbidden:members:admin");
     await probe("revoking an invitation", "owner", () => A.del(P + "/invitations/inv-scope-none"), "not_found");
     // A schema-valid body reaches the route (PlacementCreate, placements.py:82-106); a malformed one is invalid for anyone.

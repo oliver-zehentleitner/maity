@@ -111,9 +111,7 @@ class Membership:
 
     def _needs_go(self, scope: str) -> bool:
         return (
-            self.role_base == "proxy"
-            and self.trust in ("owner", "admin")
-            and proxy_go.gated(scope, self.kind)
+            self.role_base == "proxy" and self.trust in ("owner", "admin") and proxy_go.gated(scope)
         )
 
     def require(self, scope: str) -> None:

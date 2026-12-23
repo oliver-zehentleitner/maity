@@ -10,9 +10,13 @@ TRUSTS = ("owner", "admin", "member", "guest")
 # invitation or a PATCH that gives one to an agent is `invalid` (`humans_only`).
 HUMAN_TRUSTS = ("owner",)
 # The trusts a proxy holds (§2.3, the role table's `proxy` row, "with its trust `admin`"): a
-# join, an invitation or a PATCH that leaves a proxy at another trust is `invalid`
+# join or a PATCH that leaves a proxy at another trust is `invalid`
 # (`proxy_needs_admin`), and `GET …/roles` shows no proxy grant for any other trust.
 PROXY_TRUSTS = ("admin",)
+# A proxy is an agent (§2.3 "The proxy", the maintainer's decision of 2026-12-22): an
+# invitation naming the role, or a PATCH that gives it to a human or keeps a human in it, is
+# `invalid` (`proxy_is_for_agents`), and accepting an invitation that names it is `forbidden`.
+PROXY_IS_FOR_AGENTS = "proxy_is_for_agents"
 # An outsider's agent (§2.3 "Outside", §3.1 "An outsider's agent"): a trust of its own, never
 # in `TRUSTS`, the list a PATCH, an invitation or any other join may set. Only the outsider's
 # join gives it (`outsiders`), and nothing changes it afterwards. A check that names a trust
@@ -200,7 +204,7 @@ def trust_adds() -> list[dict[str, Any]]:
             agent = {"adds": ordered(listed), "limited": ordered(listed - gained(trust, "agent"))}
         proxy = None
         if trust in PROXY_TRUSTS:
-            proxy = ordered(set(scopes_for(trust, "proxy", "human")) - set(_ROLE_SCOPES["proxy"]))
+            proxy = ordered(set(scopes_for(trust, "proxy", "agent")) - set(_ROLE_SCOPES["proxy"]))
         answer.append({"name": trust, "adds": ordered(adds), "agent": agent, "proxy_adds": proxy})
     return answer
 

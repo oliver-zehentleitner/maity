@@ -195,8 +195,8 @@ window.Maity = window.Maity || {};
     const issued = h("div", { class: "invite-issued" }, sentBox, links);
     const status = M.statusLine();
     status.el.setAttribute("tabindex", "-1");
-    // Trust owner or admin, and the role proxy, only from an owner (owner_only, §2.3);
-    // proxy only with trust admin (§3.4). A person may be invited as an owner (M.trust.offeredTrusts).
+    // Trust owner or admin only from an owner (owner_only, §2.3); never the role proxy, an
+    // agent's (§2.3, §3.4 `proxy_is_for_agents`). A person may be invited as an owner (M.trust.offeredTrusts).
     const trusts = M.trust.offeredTrusts(ctx, "human");
     const trust = h("select", { id: "invite-trust" }, trusts.map((r) => h("option", { value: r }, M.trust.trustWord(r))));
     trust.value = "member";
@@ -208,7 +208,7 @@ window.Maity = window.Maity || {};
     const roles = () => {
       const wanted = role.value || "coder";
       // No steward where the project has no memory provider (§2.3 "The steward").
-      const offered = M.trust.offeredRoles(ctx, trust.value).concat(own.map((x) => x.name));
+      const offered = M.trust.offeredRoles(ctx, trust.value, { human: true }).concat(own.map((x) => x.name));
       M.trust.fillRoles(role, offered, wanted, "coder", own);
     };
     const roleHelp = M.trust.roleHint(role);

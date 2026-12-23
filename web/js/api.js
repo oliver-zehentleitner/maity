@@ -3437,6 +3437,8 @@ window.Maity = window.Maity || {};
       if (!view) fail(404, "not_found", "Not found", path);
       const no = (data.refusals || {})[m[1]];
       if (no) fail(no.status, no.code, no.message, path, no.details || {});
+      // One named before a proxy was an agent's role alone admits nobody, and stays (§2.3, §3.4).
+      if (view.role === "proxy") fail(403, "forbidden", "the role proxy is for agents only", path, { reason: "proxy_is_for_agents" });
       delete data.pages[m[1]];
       return { id: me().member.id, kind: "human", handle: me().member.handle, display_name: me().member.display_name, trust: view.trust, role: view.role };
     }],
@@ -3451,16 +3453,17 @@ window.Maity = window.Maity || {};
       const trust = trustIn(m[1]);
       if (!scopeIn(m[1], "members:admin")) fail(403, "forbidden", "members:admin", path, { scope: "members:admin" });
       const fields = {};
-      // §3.4: trust and role, proxy only with trust admin; owner, admin and proxy only from an owner.
+      // §3.4: trust and role, never the role proxy (an agent's, §2.3); owner and admin only from an owner.
       const wantTrust = body.trust || "member";
       const want = body.role || "coder";
       if (!["owner", "admin", "member", "guest"].includes(wantTrust)) fields.trust = "unknown";
       // A built-in role or one of the project's own (routes/invitations.py, §2.3).
       if (roleBaseIn(m[1], want, path) === null) fields.role = "unknown";
-      else if (want === "proxy" && wantTrust !== "admin") fields.role = "proxy_needs_admin";
+      // A proxy is an agent: refused before the issuer's trust is looked at, as the hub does.
+      else if (want === "proxy") fail(400, "invalid", "the role proxy is for agents only", path, { fields: { role: "proxy_is_for_agents" } });
       // The caller's trust, not a scope: only trust owner grants these (invitations.may_issue).
-      if ((["admin", "owner"].includes(wantTrust) || want === "proxy") && trust !== "owner") {
-        fail(403, "forbidden", "only an owner invites an owner, an admin or a proxy", path, { reason: "owner_only" });
+      if (["admin", "owner"].includes(wantTrust) && trust !== "owner") {
+        fail(403, "forbidden", "only an owner invites an owner or an admin", path, { reason: "owner_only" });
       }
       const ttl = body.ttl_seconds === undefined ? 86400 : body.ttl_seconds;
       if (!(ttl >= 60 && ttl <= 604800)) fields.ttl_seconds = "out_of_range";
@@ -6933,7 +6936,12 @@ window.Maity = window.Maity || {};
       // kept that name (§2.3 "Marketing").
       const newBase = "role" in body ? roleBaseIn(m[1], body.role, path) : null;
       if ("role" in body && newBase === null) errors.role = "unknown";
-      if (!errors.trust && !errors.role && ("trust" in body || "role" in body) && newRole === "proxy" && newTrust !== "admin") errors.role = "proxy_needs_admin";
+      // A proxy is an agent: a change naming trust or role on a human gives another role, a
+      // human proxy from before the rule included (validate_assignment, §2.3, §6.2).
+      if (!errors.trust && !errors.role && ("trust" in body || "role" in body) && newRole === "proxy") {
+        if (target.kind !== "agent") errors.role = "proxy_is_for_agents";
+        else if (newTrust !== "admin") errors.role = "proxy_needs_admin";
+      }
       // By trust, not a scope (members._require_owner_for_change).
       if (who.member.kind === "human" && trustIn(m[1]) !== "owner" && ("trust" in body || "role" in body)
         && ((["owner", "admin"].includes(newTrust) && newTrust !== target.trust) || (newRole === "proxy" && target.role !== "proxy") || (target.trust === "owner" && newTrust !== "owner"))) {
