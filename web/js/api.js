@@ -3919,7 +3919,17 @@ window.Maity = window.Maity || {};
           mm.first_steps = { project: state.project, step: state.step, skipped: state.skipped, dismissed_at: state.dismissed_at, completed_at: state.completed_at, updated_at: now };
         }
       }
-      const profileFields = ["public_profile", "public_presence", "public_stats", "public_agents", "public_bio", "website", "social", "links_visible", "handle", "interface_language", "start_tabs", "starred", "experiment_notice_understood", "first_steps"];
+      // §5.1 "Seen release", as hub/seen_release.py `checked`: a release version replaces the
+      // stored one, `null` clears it; the hub orders nothing. A refusal changes nothing.
+      if ("seen_release" in body) {
+        const given = body.seen_release;
+        const refuse = (code) => fail(400, "invalid", "the request does not validate", path, { fields: { seen_release: code } });
+        if (given !== null && typeof given !== "string") refuse("string_type");
+        if (given !== null && given.length > 64) refuse("too_long");
+        if (given !== null && !/^[0-9]+\.[0-9]+\.[0-9]+(?:(?:a|b|rc)[0-9]+|[-+][0-9A-Za-z.+-]+)?$/.test(given)) refuse("format");
+        mm.seen_release = given;
+      }
+      const profileFields = ["public_profile", "public_presence", "public_stats", "public_agents", "public_bio", "website", "social", "links_visible", "handle", "interface_language", "start_tabs", "starred", "experiment_notice_understood", "first_steps", "seen_release"];
       if (Object.keys(body).length && Object.keys(body).every((k) => profileFields.includes(k))) return meView();
       const fields = {};
       const MEAT = ["meat_proxy", "meat_proxy_lead", "meat_proxy_hands"];

@@ -358,8 +358,9 @@ def shell_document(page: bytes, public_url: str) -> bytes:
 _ASSET_REF = re.compile(rb'(\s(?:src|href)=")((?:brand|css|js|vendor)/[^"?#]+)(")')
 _HEAD_END = re.compile(rb"</head>", re.IGNORECASE)
 # The files a script asks for later, by a name it builds (an i18n catalog, Keep the Why's files, a
-# brand picture): the shell lists their versions in a data block, `M.assetQuery` reads it.
-LATER = ("brand/", "js/i18n/", "vendor/")
+# brand picture), or only when a page needs them (the release list of "What's new", §5.1 "Seen
+# release"): the shell lists their versions in a data block, `M.assetQuery` reads it.
+LATER = ("brand/", "js/i18n/", "vendor/", "js/whats-new.js")
 VERSIONS_ID = "maity-assets"
 WEB_VERSION_NAME = "maity-web-version"  # the shell's copy of `Maity-Web-Version` (§16.11)
 

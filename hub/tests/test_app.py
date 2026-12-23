@@ -566,6 +566,8 @@ def test_the_shell_names_its_files_and_lists_those_loaded_later(
     for path, body in (
         ("js/app.js", "// app"),
         ("js/i18n/de.js", "// de"),
+        ("js/whats-new.js", "// new"),
+        ("js/other.js", "// other"),
         ("vendor/keep-the-why/ktw-core.js", "// ktw"),
         ("brand/a<b.svg", "<svg/>"),
         ("brand/.hidden.svg", "<svg/>"),
@@ -582,11 +584,12 @@ def test_the_shell_names_its_files_and_lists_those_loaded_later(
     later = _versions_block(page)
     digest = {
         name: hashlib.sha256(body.encode()).hexdigest()[:16]
-        for name, body in (("de", "// de"), ("ktw", "// ktw"), ("svg", "<svg/>"))
+        for name, body in (("de", "// de"), ("new", "// new"), ("ktw", "// ktw"), ("svg", "<svg/>"))
     }
-    assert later == {
+    assert later == {  # js/other.js is loaded by the shell itself, if at all: not listed
         "brand/a<b.svg": digest["svg"],
         "js/i18n/de.js": digest["de"],
+        "js/whats-new.js": digest["new"],
         "vendor/keep-the-why/ktw-core.js": digest["ktw"],
     }
     assert "a<b" not in page and "a\\u003cb" in page  # nothing in the block closes a tag

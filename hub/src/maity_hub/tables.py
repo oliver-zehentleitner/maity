@@ -160,6 +160,9 @@ human = Table(
     # Where the dashboard's first steps stand (§5.1 "First steps"): `{project, step, skipped,
     # dismissed_at, completed_at, updated_at}`, times as RFC 3339. NULL until started or dismissed.
     Column("first_steps", JSON_VALUE),
+    # The newest release the human has seen in the dashboard's "What's new", as its version
+    # (§5.1 "Seen release"); NULL until marked. Apart from `first_steps`: it outlives them.
+    Column("seen_release", String(64)),
     # `active`, or `pending` while a registration waits for the operator (§2.7.5).
     Column("account_status", String(16), nullable=False, server_default="active"),
     Column("registered_at", UtcDateTime),  # set only for an account made by registration
