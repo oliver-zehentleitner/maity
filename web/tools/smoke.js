@@ -25960,6 +25960,15 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     await fsGo("#/maintainer/maity/inbox");
     expect(fsBar() && text(fsBar()).includes("Step 4 of 5: Give it a first card") && JSON.stringify(fsSent) === JSON.stringify([JSON.stringify({ step: "card" })]),
       "first steps: the agent counts as done for a member who may not add one; the bar moves on to the card " + JSON.stringify(fsSent));
+    // Back to the repository for one who cannot set it: its page is the Overview's Project tab,
+    // with nothing to focus; there, no Go.
+    fsAgentsOff = false;
+    await fsState({ project: "prj-maity0000001", step: "agent" });
+    await fsGo("#/maintainer/maity/inbox");
+    await fsPress(fsBar(), "Back", true);
+    expect(win.location.hash === "#/maintainer/maity/overview/project" && fsBar() && text(fsBar()).includes("Step 2 of 5: Bring its repository")
+      && !fsBar().querySelectorAll("a").some((a) => text(a) === "Go to this step"),
+    "first steps: a member Back at the repository stands on the Overview's Project tab, without Go " + win.location.hash);
     // A guest adds no agent and writes no card: no welcome; at the card, the bar moves on to the review.
     fsAgentsOff = false;
     fsProjects.forEach((p) => { p.trust = "guest"; });
@@ -25984,6 +25993,13 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     const fsRepoGo = fsBar() && fsBar().querySelectorAll("a").find((a) => text(a) === "Go to this step");
     expect(fsBar() && text(fsBar()).includes("Step 2 of 5: Bring its repository") && fsRepoGo && fsRepoGo.getAttribute("href") === "#/maintainer/maity/settings?focus=repo-url",
       "first steps: on Settings without the repository field focused the step offers Go to it " + (fsRepoGo ? fsRepoGo.getAttribute("href") : ""));
+    // Go followed: Settings focuses the field a moment after it stands, and Go goes with that.
+    focusFollows = true; document.activeElement = undefined;
+    await fsGo(fsRepoGo ? fsRepoGo.getAttribute("href") : "#/maintainer/maity/settings?focus=repo-url");
+    const fsFocused = (document.activeElement || {}).id;
+    focusFollows = false; document.activeElement = undefined;
+    expect(fsFocused === "repo-url" && fsBar() && text(fsBar()).includes("Step 2 of 5: Bring its repository") && !fsBar().querySelectorAll("a").some((a) => text(a) === "Go to this step"),
+      "first steps: Go to the repository field followed, the field focused, Go is gone " + fsFocused);
     fsSent.length = 0;
     await fsPress(fsBar(), "Back", true);
     const fsAtNew = win.location.hash === "#/new" && !!fsBar() && text(fsBar()).includes("Step 1 of 5: Create your project") && !btn(fsBar(), "Back")

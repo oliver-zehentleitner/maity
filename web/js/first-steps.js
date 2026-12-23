@@ -250,12 +250,20 @@ window.Maity = window.Maity || {};
     const link = stepLink(ctx, at, entry);
     // On the step's page, Go stays while what its link does there is not in effect: New card
     // open (?new), the repository field focused (?focus); the page takes either off the address.
-    const form = document.getElementById("new-card-box"), field = document.activeElement;
-    const onIt = !!link && link.split("?")[0] === M.route.current().path
-      && (at === "card" ? !!form && form.childNodes.length > 0 : at !== "repository" || (!!field && field.id === "repo-url"));
+    const [path, query] = link ? link.split("?") : [];
+    const onPage = !!link && path === M.route.current().path;
+    const acted = () => {
+      const form = document.getElementById("new-card-box");
+      return !query || (query === "new" ? !!form && form.childNodes.length > 0 : (document.activeElement || {}).id === "repo-url");
+    };
     const page = bookPage(at);
     const { row: buttons, add } = actions(status);
-    if (link && !onIt) append(buttons, h("a", { class: "button primary small", href: link }, M.t("first_steps.go")));
+    if (link && !(onPage && acted())) {
+      const go = h("a", { class: "button primary small", href: link }, M.t("first_steps.go"));
+      append(buttons, go);
+      // Settings focuses its field a moment after the page stands (project-settings.js takeFocus).
+      if (onPage) window.setTimeout(() => { if (acted()) go.remove(); }, 0);
+    }
     const what = add(M.t("first_steps.what"), async () => {
       page.hidden = !page.hidden;
       what.setAttribute("aria-expanded", String(!page.hidden));
