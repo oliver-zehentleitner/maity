@@ -21,7 +21,6 @@ from maity_hub import (
     mentions,
     namespace,
     person_links,
-    public_note,
     runner_revoke,
 )
 from maity_hub import handles as handle_book
@@ -818,6 +817,10 @@ def agent_view(
 ) -> dict[str, Any]:
     """The agent profile (§6.3), for its owner; `picture` from `avatars.states` when a
     list has looked them up together."""
+    # public_note -> public_people -> moderation, which reads this module through isolation;
+    # imported here, not at the top
+    from maity_hub import public_note
+
     memberships = conn.execute(
         select(t.project.c.id, t.project.c.slug, t.membership.c.trust, t.membership.c.role)
         .join(t.project, t.project.c.id == t.membership.c.project_id)
