@@ -616,14 +616,139 @@ def test_a_recorded_pid_that_is_another_process_now_gets_no_signal(tools: dict[s
 @pytest.mark.parametrize(
     "recorded", ["", "abc\n", "1\n", "0\n", "-4242\n", "4242 4243\n", "9" * 12]
 )
-def test_a_pid_file_that_names_no_process_ends_nothing(
+def test_a_pid_file_that_holds_no_pid_keeps_the_directory_and_says_what_to_do(
     tools: dict[str, Any], recorded: str
 ) -> None:
+    """Review round 2 of #2819: a pid file that is there and names no process (a start that
+    died while writing it) is not "no agent". Nothing is signalled, nothing removed, no second
+    agent begun; the refusal tells an operator what to do, and stays until that is done."""
     begin(tools)
     (tools["where"] / "pid").write_text(recorded)
     before = len(calls(tools))
+    for act in (lambda: pushkey.stop(AsUser(), tools["where"], tools["under"]),
+                lambda: begin(tools)):  # fmt: skip
+        with pytest.raises(pushkey.Unavailable, match="holds no pid") as info:
+            act()
+        assert "by hand" in str(info.value) and str(tools["socket"]) in str(info.value)
+    assert calls(tools)[before:] == [] and list(procs(tools)) == ["4242"]
+    assert (tools["where"] / "pid").read_text() == recorded
+    # An operator's two steps, and the next stop finds nothing recorded.
+    (tools["room"] / "procs").write_text("{}")
+    (tools["where"] / "pid").unlink()
     assert pushkey.stop(AsUser(), tools["where"], tools["under"]) is True
-    assert calls(tools)[before:] == [] and not tools["where"].exists()
+    assert not tools["where"].exists()
+
+
+def test_a_directory_without_a_pid_file_records_no_agent(tools: dict[str, Any]) -> None:
+    tools["where"].mkdir()
+    (tools["where"] / "agent.sock").write_text("")
+    assert pushkey.stop(AsUser(), tools["where"], tools["under"]) is True
+    assert calls(tools) == [] and not tools["where"].exists()
+
+
+@pytest.mark.parametrize("broken", ["read", "listing", "too large", "a link", "a directory"])
+def test_a_pid_file_that_cannot_be_read_is_not_an_empty_one(
+    tools: dict[str, Any], monkeypatch: pytest.MonkeyPatch, broken: str
+) -> None:
+    """Review round 2 of #2819: an error reading the pid file is "not known", never "no
+    agent recorded". The directory and the agent stay, no second agent is begun, and once
+    the file reads again the same stop ends the agent."""
+    begin(tools)
+    pid_file: Path = tools["where"] / "pid"
+    failing = [True]  # the error passes: the same file reads again later
+    read_whole, entries = AsUser.read_whole, AsUser.entries
+
+    def unread(self: AsUser, path: Path, limit: int, *, under: Path) -> bytes:
+        if failing[0] and broken == "read":
+            raise OSError(5, "Input/output error")
+        return read_whole(self, path, limit, under=under)
+
+    def unlisted(self: AsUser, path: Path, depth: int) -> list[tuple[str, str]]:
+        if failing[0] and broken == "listing":
+            raise OSError(13, "Permission denied")
+        return entries(self, path, depth)
+
+    monkeypatch.setattr(AsUser, "read_whole", unread)
+    monkeypatch.setattr(AsUser, "entries", unlisted)
+    if broken in ("too large", "a link", "a directory"):
+        pid_file.unlink()
+        if broken == "too large":
+            pid_file.write_text("4242" + " " * 40 + "\n")
+        elif broken == "a link":
+            (tools["room"] / "elsewhere").write_text("4242\n")
+            pid_file.symlink_to(tools["room"] / "elsewhere")
+        else:
+            pid_file.mkdir()
+
+    def mend() -> None:
+        failing[0] = False
+        if pid_file.is_symlink() or pid_file.is_file():
+            pid_file.unlink()
+        elif pid_file.is_dir():
+            pid_file.rmdir()
+        pid_file.write_text("4242\n")
+
+    before = len(calls(tools))
+    said = "could not be listed" if broken == "listing" else "could not be read"
+    for act in (lambda: pushkey.stop(AsUser(), tools["where"], tools["under"]),
+                lambda: begin(tools)):  # fmt: skip
+        with pytest.raises(pushkey.Unavailable, match=said):
+            act()
+    assert calls(tools)[before:] == [] and list(procs(tools)) == ["4242"]
+    assert tools["where"].is_dir()
+    mend()
+    assert pushkey.stop(AsUser(), tools["where"], tools["under"]) is True
+    assert procs(tools) == {} and not tools["where"].exists()
+
+
+class Sudo(AsUser):
+    """The agents' side of the `agent_user` layout with its calls answered from a table: what
+    `sudo -n -u agents -- <tool> …` would exit with and print, by the tool's name. A tool
+    that is not in the table fails as sudo itself fails: exit 1, nothing printed."""
+
+    answers: dict[str, tuple[int, str]] = {}
+
+    def run(self, argv: Any, env: Any = None, input: Any = None, cwd: Any = None,
+            timeout: float = 0.0) -> subprocess.CompletedProcess[str]:  # fmt: skip
+        code, out = self.answers.get(argv[0], (1, ""))
+        return subprocess.CompletedProcess(list(argv), code, out, "")
+
+
+def test_a_call_on_the_agents_side_that_fails_is_not_known_never_nothing_there(
+    tmp_path: Path, roomy: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The `agent_user` layout, where every look goes through sudo: a failed call is neither
+    "no directory" nor "no pid file"."""
+    under, where = tmp_path / "files", tmp_path / "files" / "agents" / "plc-0003" / "push"
+    agents = Sudo(user="agents")
+    removed: list[Path] = []
+    monkeypatch.setattr(Sudo, "remove_tree", lambda self, path: removed.append(path))
+    # sudo answers nothing: not known, for a stop and for a start.
+    monkeypatch.setattr(Sudo, "answers", {})
+    with pytest.raises(OSError, match="gave no answer"):
+        pushkey.stop(agents, where, under)
+    with pytest.raises(pushkey.Unavailable, match="could not be removed"):
+        pushkey.start(agents, where, under, MATERIAL)
+    # `test -d` says no for the directory and yes for the agents' files: really not there.
+    monkeypatch.setattr(Sudo, "exists", lambda self, path, kind="-e": path == under)
+    assert pushkey.stop(agents, where, under) is False
+    # The directory is there and the listing fails.
+    monkeypatch.setattr(Sudo, "exists", lambda self, path, kind="-e": True)
+    with pytest.raises(pushkey.Unavailable, match="could not be listed"):
+        pushkey.stop(agents, where, under)
+    # Listed, with a pid file, and the read of it fails (the reader's call does not end).
+    monkeypatch.setattr(Sudo, "answers", {"find": (0, f"f 1 {where}/pid\0")})
+
+    def no_answer(*args: Any, **kwargs: Any) -> Any:
+        raise subprocess.TimeoutExpired("sudo", 1)
+
+    monkeypatch.setattr(subprocess, "run", no_answer)
+    with pytest.raises(pushkey.Unavailable, match="could not be read"):
+        pushkey.stop(agents, where, under)
+    assert removed == []
+    # Listed, and no pid file in it: no agent recorded.
+    monkeypatch.setattr(Sudo, "answers", {"find": (0, f"f 0 {where}/agent.sock\0")})
+    assert pushkey.stop(agents, where, under) is True and removed == [where]
 
 
 def test_a_stop_ends_the_agent_and_removes_its_directory(tools: dict[str, Any]) -> None:
@@ -958,6 +1083,31 @@ def test_an_excluded_placement_whose_former_agent_is_gone_is_looked_at_no_more(
     sup.clock[0] += supervisor.PUSH_RETRY
     tick_end(sup)
     assert procs(tools) == {} and sup.push_held == {} and not tools["where"].exists()
+
+
+def test_a_pid_file_the_tick_cannot_read_is_said_and_tried_again(
+    tools: dict[str, Any], files: dict[str, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sup, target, logged = stand_in(configured(files, tmp_path), tools["under"])
+    started(sup, target, tools)
+    failing, read_whole = [True], AsUser.read_whole
+
+    def unread(self: AsUser, path: Path, limit: int, *, under: Path) -> bytes:
+        if failing[0]:
+            raise OSError(5, "Input/output error")
+        return read_whole(self, path, limit, under=under)
+
+    monkeypatch.setattr(AsUser, "read_whole", unread)
+    tick_end(sup)
+    assert "was not ended: the pid file of the agent's directory" in logged[1]
+    assert "could not be read (OSError)" in logged[1] and set(sup.push_held) == {HELD}
+    assert list(procs(tools)) == ["4242"] and (tools["where"] / "pid").exists()
+    assert tools["record"].read_text() == ""  # emptied first, whatever the pid file does
+    started(sup, target, tools)  # a start meanwhile begins no second agent
+    assert "push key: none (the pid file" in logged[2] and list(procs(tools)) == ["4242"]
+    failing[0] = False
+    tick_end(sup)
+    assert procs(tools) == {} and not tools["where"].exists() and sup.push_held == {}
 
 
 def test_the_agents_of_an_earlier_run_are_read_once_and_ended_like_this_runs_own(

@@ -11139,6 +11139,22 @@ Built in two pull requests, in shapes of their own (inferred):
   agent is started beside it, the reason is logged, and it is tried
   again after 60 s at the earliest, so it costs one tick about 4 s and
   not every tick.
+- **Only a listed directory without a pid file means "no agent
+  recorded"** (review round 2). A directory that cannot be listed, a pid
+  file that is no plain file, cannot be read (an error, a call on the
+  agents' side that failed or did not end, more than 32 bytes) or holds
+  no pid is "not known", with the same outcome as an end that was not
+  seen: the directory stays, no second agent, logged, tried again. On
+  the agents' side through sudo a "no" and a failed call look alike, so
+  "the directory is not there" counts only when the same call says the
+  agents' files are there right after. Round 1 read every such failure
+  as an empty pid and removed the directory. Known limit, kept on
+  purpose: a pid file that is there and holds no pid (a start that died
+  while writing it) never mends itself. The placement gets no push key
+  and the log says so at each start and each retry, with what an
+  operator does: end an `ssh-agent -a <socket>` of the agents' user by
+  hand if one runs, and remove the directory. `check` does not look for
+  such directories.
 - **Who gets one** is `pushkey.excluded`, one line per case with its
   reason: no `push_key`, not GitLab, Codex, any other harness, Claude
   Code without its sandbox, an ssh host, a repository the push record
