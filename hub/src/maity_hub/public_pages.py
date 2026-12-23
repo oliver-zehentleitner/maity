@@ -60,8 +60,10 @@ BY_ADDRESS = Limiter(60, 60, name="public_pages.BY_ADDRESS")
 # rendered again (`refresh`; hub/context/public-pages.md). 2: the project pages in the dashboard's
 # design; 3: the person and agent pages as well; 4: the crumb of a project's page, `owner / slug`,
 # as two links (tsk-d0ktrdakakhp); 5: a project's page says when it takes agents from outside
-# (`outside_agents`, tsk-nn1v88dszy7r), so a page stored before the field shows it once rendered.
-FORMAT = 5
+# (`outside_agents`, tsk-nn1v88dszy7r), so a page stored before the field shows it once rendered;
+# 6: a project's page carries `repository_platform` and its button reads "Repository" with that
+# forge's mark (tsk-wknmz9j3ae8z).
+FORMAT = 6
 # What `public_page.inputs` holds (hub/src/maity_hub/tables.py).
 INPUTS_LENGTH = 64
 

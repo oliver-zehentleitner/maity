@@ -256,7 +256,7 @@ has an active placement, since no resume request is there to say so. An owner ou
 **Status:** active
 **Evidence:** confirmed
 **Source:** card tsk-xvj1ytw9tm08 and the lead's approval of its survey, 2026-12-16; docs/api.md §5.2, §6.2, §19.3.1
-**Revisit when:** the packet's shape of `membership.guide` and `briefing` changes (req-yg92aqzf1knw), the owner decides whether the view must match an outside agent's resume, or a third reader of these parts appears
+**Revisit when:** the packet's shape of `membership.guide` and `briefing` changes (req-yg92aqzf1knw), what an outside agent's resume leaves out changes, or a third reader of these parts appears
 **See:** memory.md#the-briefing-view-computes-the-packets-parts-without-the-resume — 2b6f40c8-71de-4e95-a3c2-9d18e5f7b063 — as of 2026-12-16
 
 `told.py` holds the parts the resume packet (`routes/me_session.py`) and the briefing view
@@ -270,16 +270,16 @@ isolated resume's `me` has only the instance after the four. The view keeps its 
 order (`enabled` after the loading keys, `instruction` last) by projecting the shared block. The
 packet reads the credential and the project's full name once and hands them to the builders.
 
-A known difference stays as it is: an agent with trust `outside` gets no `setup`, no
-`keep_the_why` and no rules text in its resume (`me_session._from_outside`), while the full
-briefing view of that agent carries `rules` and `keep_the_why`, and `setup` while a setup card
-waits (`told.setup_block`). `read_briefing` lets in the agent's owner and a project member who
-holds `members:admin`; `briefing_view._view` then answers an owner who is no member of the
-project (`reader is None`) with the limited view only (`generated_at`, `me` and the limited
-`membership` block, none of those parts), and only a reader with a project membership (the
-owner as a member, or a member with `members:admin`) gets the full view with them. The view is
-read by those humans, not by the outside agent, so it hands the agent nothing. Whether the full
-view should match the resume exactly here is an open question for the owner.
+An agent with trust `outside` gets no `setup`, no `keep_the_why`, no `onboarding` and no rules
+text in its resume, `preferences` without items and of the memory its soul alone
+(`me_session._packet`, `_from_outside`). The full briefing view of that agent shows the same:
+both ask `told.member_parts_given` and narrow with the same builders
+(`preferences.from_outside`, `memory.outside_compact_block`), so the view shows `rules` with
+their version only. The owner chose so on card tsk-szh6gea8g069 (option A: the view shows only
+what the agent really gets); before, the view showed all of these as for a member.
+`read_briefing` lets in the agent's owner and a project member who holds `members:admin`;
+`briefing_view._view` answers an owner who is no member of the project (`reader is None`) with
+the limited view only (`generated_at`, `me` and the limited `membership` block).
 
 **Reason:** the same parts were written twice and had begun to drift in wording only. One builder per
 part keeps the two equal where the contract says they are equal, and a test holds them equal for

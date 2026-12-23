@@ -107,14 +107,16 @@ window.Maity = window.Maity || {};
     return (letter || String(slug || "").slice(0, 1)).toUpperCase();
   }
 
-  // A forge the repository button names by its own name; any other reads "Repository".
-  const FORGE_HOSTS = { "github.com": "GitHub", "gitlab.com": "GitLab" };
   const HOST = /^https:\/\/(?:www\.)?([^/?#:]+)(?::\d+)?([^?#]*)/i;
-  // GitHub's mark (Octicons, MIT), the one app.js draws beside a repository (M.forgeMarkPath, read
-  // when the hero is drawn); drawn as nodes, the dashboard's policy refuses an inline style.
-  function githubMark() {
+  // The forges the repository button names (§16.9 `repository_platform`, the hub's, since only it
+  // knows the operator's list that names a self-hosted GitLab); any other is null.
+  const PLATFORMS = ["github", "gitlab"];
+  // The forge's mark, the one app.js draws beside a repository in the member view (M.forgeMarkPath:
+  // GitHub's, GitLab's, a branch for any other forge), read when the hero is drawn; drawn as nodes,
+  // the dashboard's policy refuses an inline style.
+  function forgeMark(platform) {
     return M.dom.svg("svg", { viewBox: "0 0 16 16", "aria-hidden": "true", focusable: "false", class: "ico" },
-      M.dom.svg("path", { d: M.forgeMarkPath("github"), fill: "currentColor" }));
+      M.dom.svg("path", { d: M.forgeMarkPath(platform || "other"), fill: "currentColor" }));
   }
 
   // A project link's short word for the link row: a page of the repository by the dashboard's own
@@ -260,10 +262,12 @@ window.Maity = window.Maity || {};
     const overview = answer.kind === "project";
     const title = overview ? d.name : answer.kind === "card" ? d.title : slug;
     const repo = overview && d.repository_url ? safeUrl(d.repository_url) : null;
-    const host = repo ? (HOST.exec(repo) || [])[1] : null;
-    const forge = host ? FORGE_HOSTS[host.toLowerCase()] : null;
-    const repoButton = repo ? h("a", { class: "btn btn-secondary", href: repo, rel: "nofollow ugc", title: repo },
-      forge === "GitHub" ? githubMark() : null, forge || M.t("project.link.repository")) : null;
+    // "Repository" whatever the forge, as in the member view (tsk-wknmz9j3ae8z); the forge's mark,
+    // and its name for a screen reader, as the stored page has them (public_design.hero).
+    const platform = PLATFORMS.includes(d.repository_platform) ? d.repository_platform : null;
+    const repoButton = repo ? h("a", { class: "btn btn-secondary", href: repo, rel: "nofollow ugc", title: repo,
+      "aria-label": platform ? M.t("project.link.repository_on", { forge: M.forgeName(platform) }) : null },
+      forgeMark(platform), M.t("project.link.repository")) : null;
     const links = overview ? d.links.map((url) => {
       const safe = safeUrl(url);
       return safe ? h("a", { href: safe, rel: "nofollow ugc", title: safe }, shortLabel(safe, repo)) : null;
