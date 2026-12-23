@@ -127,7 +127,12 @@
       },
       "name": "string",
       "owner_id": "string",
-      "project_texts": "string"
+      "project_texts": "string",
+      "public_note": "null",
+      "public_note_by": "null",
+      "public_note_confirmed_by": "null",
+      "public_note_updated_at": "null",
+      "public_note_visible": "boolean"
      }
     }
    },

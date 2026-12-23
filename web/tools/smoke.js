@@ -17434,6 +17434,34 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   const alOnly = await win.Maity.api.get("/agents?allowed_in=maintainer/maity");
   expect(alAll.items.some((x) => x.id === agHelperId) && !alOnly.items.some((x) => x.id === agHelperId), "allowed projects: the offer leaves out a profile the project is not allowed for");
   await win.Maity.api.patch("/agents/" + agHelperId, { allowed_projects: null });
+  // §6.3 The public note in the fixture hub: an agent's PATCH /agents/{id} is humans_only before the owner lookup,
+  // its own profile's and an unknown id's alike (routes/agents.py owner_caller); the note's `by` has the hub's shape
+  // (memory.by_view), `project` the one of an instance in one project and null for one in several.
+  {
+    const pnFx = win.Maity.api.fixturesLive(), pnMe = pnFx["me.json"].member, pnWas = { id: pnMe.id, kind: pnMe.kind, handle: pnMe.handle };
+    const pnProjects = pnFx["me.json"].projects;
+    const pnSaid = (call) => call.then(() => "done", (e) => e.code + ":" + JSON.stringify(e.details));
+    let pnOwn, pnNone, pnSeveral, pnOne;
+    Object.assign(pnMe, { id: "agt-a", kind: "agent", handle: "agent-a", instance: "a1b2" });
+    try {
+      pnOwn = await pnSaid(win.Maity.api.patch("/agents/agt-a", { public_note_visible: false }));
+      pnNone = await pnSaid(win.Maity.api.patch("/agents/agt-nobody", { public_note: null }));
+      pnSeveral = (await win.Maity.api.put("/me/public-note", { text: "One line." })).by;
+      pnFx["me.json"].projects = pnProjects.filter((p) => p.full_name === "maintainer/maity");
+      pnOne = (await win.Maity.api.put("/me/public-note", { text: "Another line." })).by;
+      // The unwrapped delete: api.del here is the picture tests' recorder (avCalls), which must stay empty until they run.
+      await realDel("/me/public-note");
+    } finally {
+      pnFx["me.json"].projects = pnProjects;
+      delete pnMe.instance;
+      Object.assign(pnMe, pnWas);
+    }
+    const pnShape = (by, project) => JSON.stringify(by) === JSON.stringify({ kind: "agent", id: "agt-a", handle: "agent-a", member_id: "agt-a",
+      instance: "a1b2", project, session_id: null });
+    expect(pnOwn === 'forbidden:{"reason":"humans_only"}' && pnNone === pnOwn && pnShape(pnSeveral, null) && pnShape(pnOne, "maintainer/maity"),
+      "fixture hub: an agent's PATCH /agents/{id} is humans_only before the lookup; the note's by is the hub's shape "
+        + JSON.stringify([pnOwn, pnNone, pnSeveral, pnOne]));
+  }
   byId("agent-handle-" + agHelperId).value = "agent-b"; agHelper.querySelector("form.agent-edit").dispatch("submit"); for (let k = 0; k < 4; k++) await tick();
   expect(text(agHelper.querySelector("form.agent-edit")).includes("Not saved: handle: one of your agents has this handle or had it before"), "agents page: a handle one's other profile has is refused");
   byId("agent-handle-" + agHelperId).value = "helper-2"; byId("agent-git-name-" + agHelperId).value = "Helper";

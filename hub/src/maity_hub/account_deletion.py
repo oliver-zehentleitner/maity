@@ -537,6 +537,9 @@ def _delete_account(conn: Connection, hub: Settings, human_id: str) -> None:
         conn.execute(delete(t.soul_version).where(t.soul_version.c.agent_id.in_(owned)))
         conn.execute(delete(t.soul).where(t.soul.c.agent_id.in_(owned)))
         _forget_soul_texts(conn, owned)
+        # Every profile's public note goes too (§2.9); `delete_profile` above dropped those of
+        # the live profiles already, and a tombstone keeps none (§6.3).
+        conn.execute(delete(t.public_note).where(t.public_note.c.agent_id.in_(owned)))
     # Its memberships in organisations end (§2.9, §6.26); the check that it is nobody's last
     # owner is `blocker`, made under the organisations' locks. Before the project memberships
     # end: the `member_updated` of a seat the hub kept must not say `org_owner`.

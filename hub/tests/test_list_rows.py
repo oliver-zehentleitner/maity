@@ -75,6 +75,7 @@ NOT_LISTS = {
     "/me/cross-chats/{}": "one chat",
     "/me/forge": "`links`: one per forge account the caller linked, at most a few",
     "/me/notification-settings": "a setting; `kinds`: the catalog",
+    "/me/public-note": "one text",
     "/me/soul": "one text",
     "/openapi.json": "the schema",
     "/orgs/{}": "one org",

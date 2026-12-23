@@ -78,12 +78,7 @@ def per_attachment(
     its project in `details.project` (`in_project`). `here` is the caller in that attachment;
     `change` answers the membership id it wrote. Returns those ids and whether the write is
     single, for the route's `members_outcome`."""
-    targets, single = every(conn, caller, project)
-    # Every project up front, in id order, as a revocation takes them (§6.17): the loop below
-    # goes by attach order, and a lock inside it would invert that order.
-    events.lock_projects(conn, (a.project_id for a in targets))
-    # Read again under those locks: an isolation or a detach in between is not written past.
-    targets = recheck(conn, caller, targets, project)
+    targets, single = every_locked(conn, caller, project)
     ids: list[int] = []
     for attachment in targets:
         try:
@@ -93,6 +88,18 @@ def per_attachment(
                 raise
             raise in_project(error, conn, attachment.project_id) from None
     return ids, single
+
+
+def every_locked(conn: Connection, caller: Caller, project: str | None) -> tuple[list[Any], bool]:
+    """`every`, with the projects of its attachments locked and the attachments read again
+    under those locks (`recheck`), held to the commit: the start of `per_attachment`, and of
+    a write of the profile's own that is refused as `every` refuses (`/me/public-note`)."""
+    targets, single = every(conn, caller, project)
+    # Every project up front, in id order, as a revocation takes them (§6.17): a caller's
+    # loop goes by attach order, and a lock inside it would invert that order.
+    events.lock_projects(conn, (a.project_id for a in targets))
+    # Read again under those locks: an isolation or a detach in between is not written past.
+    return recheck(conn, caller, targets, project), single
 
 
 def still_live(conn: Connection, credential_id: str) -> None:

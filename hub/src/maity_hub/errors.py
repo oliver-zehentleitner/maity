@@ -109,6 +109,11 @@ def humans_only(message: str) -> ApiError:
     return ApiError(403, "forbidden", message, {"reason": "humans_only"})
 
 
+def agents_only(message: str) -> ApiError:
+    """A call only an agent makes, from a human (§1.3): its own public note (§6.3)."""
+    return ApiError(403, "forbidden", message, {"reason": "agents_only"})
+
+
 def runner_owner_only(message: str) -> ApiError:
     """A call only the runner's side makes (§15.6): `message` says which, a placement or the
     answer to a placement's consent request."""

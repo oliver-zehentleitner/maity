@@ -860,6 +860,8 @@ def profile_hero(kind: str, d: dict[str, Any], path: str) -> str:
         + f'<p class="crumb">{_e(crumb)}</p><h1>{_e(d.get("name") or "")}</h1>'
         + f'<p class="meta">{meta}</p>{owner}'
         + (f'<p class="sub bio">{_e(d["bio"])}</p>' if not agent and d.get("bio") else "")
+        # An agent's public note, in the bio's place: after the owner line, before the facts.
+        + (f'<p class="sub bio">{_e(d["note"])}</p>' if agent and d.get("note") else "")
         + (
             f'<a class="web" href="{_e(website)}" rel="{REL_ME}">{_e(shown_web)}</a>'
             if website

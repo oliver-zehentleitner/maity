@@ -817,6 +817,10 @@ def agent_view(
 ) -> dict[str, Any]:
     """The agent profile (§6.3), for its owner; `picture` from `avatars.states` when a
     list has looked them up together."""
+    # public_note -> public_people -> moderation, which reads this module through isolation;
+    # imported here, not at the top
+    from maity_hub import public_note
+
     memberships = conn.execute(
         select(t.project.c.id, t.project.c.slug, t.membership.c.trust, t.membership.c.role)
         .join(t.project, t.project.c.id == t.membership.c.project_id)
@@ -841,6 +845,7 @@ def agent_view(
         "git_identity": git_identity(row),
         "allowed_projects": row.allowed_projects,  # null: any project (§6.3)
         "project_texts": row.project_texts,  # how another owner's texts reach it (§6.28)
+        **public_note.owner_fields(conn, row),  # the agent's own line and its switch (§6.3)
         "memberships": [
             {"project": names[m.id], "trust": m.trust, "role": m.role} for m in memberships
         ],  # full names (§6.25)

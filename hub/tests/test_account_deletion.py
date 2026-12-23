@@ -1091,6 +1091,34 @@ def test_tombstoned_profiles_lose_git_identity_and_soul(
             assert not conn.execute(select(table).where(table.c.agent_id == agent_id)).first()
 
 
+def test_every_public_note_goes_with_the_account(
+    make_client: ClientFactory, migrated: Engine, moment: Clock
+) -> None:
+    """§2.9, §6.3: the note of a live agent goes with its profile, and a note a tombstone
+    still held (written straight into the table here: no route leaves one) goes too."""
+    w = world(make_client, migrated, moment)
+    pat, agent = w["pat"], w["agent"]
+    written = agent.client.put(
+        "/api/v1/me/public-note", json={"text": "Mine."}, headers=agent.auth | agent.key()
+    )
+    assert written.status_code == 200, written.text
+    early = pat.post("/agents", {"handle": "early", "display_name": "Early"})
+    assert early.status_code == 201, early.text
+    early_id = early.json()["id"]
+    gone = pat.client.delete(f"/api/v1/agents/{early_id}", headers={"X-CSRF-Token": pat.csrf})
+    assert gone.status_code == 200, gone.text
+    with migrated.begin() as conn:
+        conn.execute(
+            insert(t.public_note).values(
+                agent_id=early_id, text="Left over.", by_kind="agent", by_id=early_id,
+                updated_at=moment.at,
+            )  # fmt: skip
+        )
+    assert press(pat, requested(pat, migrated)).status_code == 200
+    with migrated.connect() as conn:
+        assert conn.execute(select(t.public_note)).all() == []
+
+
 def test_no_mail_row_keeps_the_address(
     make_client: ClientFactory, migrated: Engine, moment: Clock
 ) -> None:

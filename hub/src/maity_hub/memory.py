@@ -88,9 +88,10 @@ class SoulAuthor:
     session_id: str | None = None
 
 
-def _by(conn: Connection, row: Any) -> dict[str, Any] | None:
+def by_view(conn: Connection, row: Any) -> dict[str, Any] | None:
     """`by` of a soul row: `{kind, id, handle}`, and for an agent also `member_id`,
-    `instance`, `project` (its full name) and `session_id` (§19.1), null where unknown."""
+    `instance`, `project` (its full name) and `session_id` (§19.1), null where unknown. A
+    public note's row has the same columns and the same `by` (§6.3, `public_note`)."""
     found = who(conn, row.by_kind, row.by_id)
     if found is None or row.by_kind != "agent":
         return found
@@ -104,7 +105,7 @@ def _soul_fields(conn: Connection, row: Any) -> dict[str, Any]:
     return {
         "markdown": row.markdown,
         "version": row.version,
-        "by": _by(conn, row),
+        "by": by_view(conn, row),
         "confirmed_by": who(conn, "human", row.confirmed_by),
         "rollback_of": row.rollback_of,
     }
