@@ -358,8 +358,11 @@ def shell_document(page: bytes, public_url: str) -> bytes:
 _ASSET_REF = re.compile(rb'(\s(?:src|href)=")((?:brand|css|js|vendor)/[^"?#]+)(")')
 _HEAD_END = re.compile(rb"</head>", re.IGNORECASE)
 # The files a script asks for later, by a name it builds (an i18n catalog, Keep the Why's files, a
-# brand picture): the shell lists their versions in a data block, `M.assetQuery` reads it.
-LATER = ("brand/", "js/i18n/", "vendor/")
+# brand picture), or only when a page needs them (the release list of "What's new", §5.1 "Seen
+# release"): the shell lists their versions in a data block, `M.assetQuery` reads it. A folder
+# names every file under it, a file only itself (not `js/whats-new.js.map` next to it).
+LATER_DIRS = ("brand/", "js/i18n/", "vendor/")
+LATER_FILES = frozenset({"js/whats-new.js"})
 VERSIONS_ID = "maity-assets"
 WEB_VERSION_NAME = "maity-web-version"  # the shell's copy of `Maity-Web-Version` (§16.11)
 
@@ -386,7 +389,11 @@ def _versioned(page: bytes, web_dir: Path, index: bytes | None = None) -> tuple[
         return found[1] + found[2] + b"?v=" + version.encode() + found[3]
 
     page = _ASSET_REF.sub(named, page)
-    later = {path: version for path, version in versions.items() if path.startswith(LATER)}
+    later = {
+        path: version
+        for path, version in versions.items()
+        if path.startswith(LATER_DIRS) or path in LATER_FILES
+    }
     data = json.dumps(later, sort_keys=True, separators=(",", ":")).replace("<", "\\u003c")
     block = f'<script type="application/json" id="{VERSIONS_ID}">{data}</script>'.encode()
     # From the same reading of the files as the `?v=` above, never the kept value: a shell

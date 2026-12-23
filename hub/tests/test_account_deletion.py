@@ -451,6 +451,20 @@ def test_the_first_steps_go_with_the_account(
     assert gone.first_steps is None
 
 
+def test_the_seen_release_goes_with_the_account(
+    make_client: ClientFactory, migrated: Engine, moment: Clock
+) -> None:
+    """The newest release the person had seen is their own (§5.1 "Seen release", §2.9)."""
+    admin_first(migrated, moment)
+    pat = person(make_client, migrated, moment)
+    assert pat.patch("/me", {"seen_release": "0.1.3"}).status_code == 200
+    assert ask_deletion(pat).status_code == 202
+    assert press(pat, token_of(migrated)).status_code == 200
+    with migrated.connect() as conn:
+        gone = conn.execute(select(t.human.c.seen_release).where(t.human.c.id == pat.id)).one()
+    assert gone.seen_release is None
+
+
 def test_the_links_go_with_the_account(
     make_client: ClientFactory, migrated: Engine, moment: Clock
 ) -> None:

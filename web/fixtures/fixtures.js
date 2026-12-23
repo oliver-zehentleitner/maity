@@ -6654,6 +6654,7 @@ window.MAITY_FIXTURES = {
       "public_agents": "public_projects",
       "public_presence": true,
       "public_stats": false,
+      "seen_release": null,
       "starred": [],
       "start_tabs": null
     },
