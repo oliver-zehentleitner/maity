@@ -25742,6 +25742,16 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     const fsBar = () => main.querySelector(".first-steps");
     const fsWelcome = () => main.querySelector(".first-steps-welcome");
     const fsState = (s) => fsPatch("/me", { first_steps: null }).then(() => (s ? fsPatch("/me", { first_steps: s }) : null));
+    // A button pressed and its write let through; one a page leads on with changes the shim's hash,
+    // which fires no hashchange: `follow` draws the page there, as a browser's would. A missing
+    // button is a FAIL, not a crash of the run.
+    const fsPress = async (box, label, follow) => {
+      const b = box ? btn(box, label) : null;
+      if (!b) { expect(false, "first steps: no " + label + " button where the case presses it"); return false; }
+      b.click(); for (let k = 0; k < 10; k++) await tick();
+      if (follow) { win.onhashchange(); for (let k = 0; k < 10; k++) await tick(); }
+      return true;
+    };
     await fsState(null);
     // The fixture hub checks the values as the hub does, and changes nothing on a refusal.
     const fsBad = await fsPatch("/me", { first_steps: { step: "nope", skipped: ["card", "card"], dismissed: "yes", project: "prj-nowhere" } }).catch((err) => err);
@@ -25766,7 +25776,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       && fsW.querySelectorAll("img.brand-dark").length === 6 && text(main).includes("No projects yet"),
     "first steps: a new account gets the welcome box with Start over the empty state, its pictures light and dark, decorative");
     // Later: gone until the next sign-in.
-    btn(fsW, "Later").click(); await tick();
+    await fsPress(fsW, "Later");
     const fsLaterGone = !fsWelcome();
     await fsGo("#/all");
     const fsLaterHeld = !fsWelcome();
@@ -25775,15 +25785,15 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     expect(fsLaterGone && fsLaterHeld && fsWelcome(), "first steps: Later hides the welcome for this session, back with another");
     // Start: the state begins on the hub, and the create form is the first step's page.
     fsSent.length = 0;
-    btn(fsWelcome(), "Start").click(); for (let k = 0; k < 10; k++) await tick();
+    await fsPress(fsWelcome(), "Start", true);
     expect(JSON.stringify(fsSent) === JSON.stringify(["{}"]) && win.location.hash === "#/new" && fsBar()
       && text(fsBar()).includes("Step 1 of 5: Create your project") && !fsBar().querySelectorAll("a").some((a) => text(a) === "Go to this step") && byId("project-name"),
-    "first steps: Start writes {} and opens New project under the bar at step 1, no link to the page one is on " + JSON.stringify(fsSent));
+    "first steps: Start writes {} and opens New project under the bar at step 1, no link to the page one is on " + JSON.stringify(fsSent) + " " + win.location.hash);
     // What happens: the step's page of the picture book, folded until asked.
-    const fsWhat = btn(fsBar(), "What happens");
-    const fsPage = fsBar().querySelector(".first-steps-page");
-    const fsFolded = fsPage.hidden && fsWhat.getAttribute("aria-expanded") === "false";
-    fsWhat.click(); await tick();
+    const fsWhat = fsBar() && btn(fsBar(), "What happens");
+    const fsPage = fsBar() && fsBar().querySelector(".first-steps-page");
+    const fsFolded = !!fsWhat && !!fsPage && fsPage.hidden && fsWhat.getAttribute("aria-expanded") === "false";
+    if (fsWhat) { fsWhat.click(); for (let k = 0; k < 3; k++) await tick(); }
     expect(fsFolded && !fsPage.hidden && fsWhat.getAttribute("aria-expanded") === "true" && fsPage.querySelectorAll("img").length === 2
       && fsPage.querySelectorAll("a").some((a) => text(a) === "Read more"), "first steps: What happens unfolds the step's picture and words");
     fsNone = false;
@@ -25796,7 +25806,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     expect(fsBar() && text(fsBar()).includes("Step 4 of 5: Give it a first card") && fsCardGo && fsCardGo.getAttribute("href") === "#/maintainer/maity/board?new"
       && fsBar().querySelectorAll("li.first-steps-dot").length === 5 && fsBar().querySelector("li.current").getAttribute("aria-current") === "step" && !fsSent.length,
     "first steps: in the steps' project the bar stands over the view at the card, leading to the board's New card " + JSON.stringify(fsSent));
-    expect(!fsBar().querySelectorAll("button").some((b) => text(b) === "Skip") && btn(fsBar(), "Back"), "first steps: the card is not skipped by one who may write cards; Back is offered");
+    expect(fsBar() && !btn(fsBar(), "Skip") && btn(fsBar(), "Back"), "first steps: the card is not skipped by one who may write cards; Back is offered");
     // The board takes ?new once: New card open, the address the board's own again.
     await fsGo("#/maintainer/maity/board?new");
     const fsNew = main.querySelectorAll("button").find((b) => b.getAttribute("aria-controls") === "new-card-box");
@@ -25826,19 +25836,21 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     await fsState({ project: "prj-maity0000001", step: "card" });
     await fsGo("#/maintainer/maity/inbox");
     fsSent.length = 0;
-    btn(fsBar(), "Back").click(); for (let k = 0; k < 10; k++) await tick();
-    expect(fsSent[0] === JSON.stringify({ step: "agent", skipped: [] }) && win.location.hash === "#/maintainer/maity/agents/join",
-      "first steps: Back writes the step before and opens its page, Join an agent " + JSON.stringify(fsSent) + " " + win.location.hash);
+    await fsPress(fsBar(), "Back", true);
+    // Join an agent is the agent step's page; the bar stays on the step Back went to.
+    expect(fsSent[0] === JSON.stringify({ step: "agent", skipped: [] }) && win.location.hash === "#/maintainer/maity/agents/join"
+      && fsBar() && text(fsBar()).includes("Step 3 of 5: Add your agent"),
+    "first steps: Back writes the step before and opens its page, Join an agent, under the bar " + JSON.stringify(fsSent) + " " + win.location.hash);
     // Don't show again: asked once, kept on the hub, the bar gone.
     await fsState({ project: "prj-maity0000001", step: "card" });
     await fsGo("#/maintainer/maity/inbox");
     let fsAsked = 0;
     win.confirm = () => { fsAsked += 1; return false; };
     fsSent.length = 0;
-    btn(fsBar(), "Don't show again").click(); for (let k = 0; k < 4; k++) await tick();
-    const fsKept = fsBar() && !fsSent.length;
+    await fsPress(fsBar(), "Don't show again");
+    const fsKept = !!fsBar() && !fsSent.length;
     win.confirm = () => { fsAsked += 1; return true; };
-    btn(fsBar(), "Don't show again").click(); for (let k = 0; k < 4; k++) await tick();
+    await fsPress(fsBar(), "Don't show again");
     expect(fsKept && fsAsked === 2 && !fsBar() && JSON.stringify(fsSent) === JSON.stringify([JSON.stringify({ dismissed: true })]) && !!(await fsGet("/me")).member.first_steps.dismissed_at,
       "first steps: Don't show again asks first, then writes dismissed and takes the bar away " + JSON.stringify(fsSent));
     await fsGo("#/maintainer/maity/inbox");
@@ -25846,7 +25858,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     // Show first steps again (Your account, Settings): null on the hub, the welcome on All projects.
     await fsGo("#/account/settings");
     fsSent.length = 0;
-    btn(main, "Show first steps again").click(); for (let k = 0; k < 10; k++) await tick();
+    await fsPress(main, "Show first steps again", true);
     expect(JSON.stringify(fsSent) === JSON.stringify(["null"]) && win.location.hash === "#/all" && fsWelcome() && (await fsGet("/me")).member.first_steps === null,
       "first steps: Show first steps again resets them and shows the welcome on All projects " + JSON.stringify(fsSent));
     await fsGo("#/maintainer/maity/inbox");
