@@ -11,11 +11,21 @@ from typing import Any
 import pytest
 from sqlalchemy import Engine, select, update
 
-from maity_hub import account_deletion, clock, events, moderation, principal_locks, public_note
+from maity_hub import (
+    account_deletion,
+    clock,
+    events,
+    moderation,
+    principal_locks,
+    public_note,
+    write_guard,
+)
 from maity_hub import tables as t
 from maity_hub.routes import me as me_routes
+from tests import flow
+from tests.conftest import ClientFactory
 from tests.test_public_note import NOTE, agent_id, fields, page_data, put, reason, report
-from tests.test_public_projects_team import World
+from tests.test_public_projects_team import World, pages
 from tests.test_public_projects_team import world as world  # noqa: F401  (the fixture)
 
 NEW = "I review Python, keep the contract honest and write the tests first."
@@ -311,6 +321,28 @@ def test_a_go_under_a_remove_hold_is_refused(
         assert conn.execute(select(t.public_note)).first() is None
 
 
+def test_a_go_settles_the_profile_it_locked_and_no_other(world: World, migrated: Engine) -> None:
+    """The answer locks the profile the request is addressed to (`to_profile`) and the go
+    applies to that profile; a payload that names another one applies nothing."""
+    confirm(world)
+    assert put(world.bot, {"text": NEW}).status_code == 202
+    [request] = consents(world)
+    with migrated.begin() as conn:
+        proposal = conn.execute(
+            select(t.request.c.proposal).where(t.request.c.id == request["id"])
+        ).scalar_one()
+        conn.execute(
+            update(t.request)
+            .where(t.request.c.id == request["id"])
+            .values(proposal={**proposal, "agent_id": "agt-someoneelse0"})
+        )
+    refused = answer(world, request["id"], "go")
+    assert refused.status_code == 409 and reason(refused) == "proposer_lost", refused.text
+    assert status_of(migrated, request["id"]) == ("open", None)
+    with migrated.connect() as conn:
+        assert conn.execute(select(t.public_note)).first() is None
+
+
 @pytest.mark.parametrize("change", ["deleted", "held"])
 def test_a_deletion_or_hold_before_the_answers_profile_lock_is_not_applied_past(
     world: World, migrated: Engine, monkeypatch: pytest.MonkeyPatch, change: str
@@ -501,3 +533,172 @@ def test_the_owners_account_deletion_forgets_every_text(world: World, migrated: 
     assert_no_text(migrated)
     with migrated.connect() as conn:
         assert conn.execute(select(t.public_note)).first() is None
+
+
+# --- the lock order: one ascending pass of projects, before the owner's human row ---------------
+
+
+def record_locks(monkeypatch: pytest.MonkeyPatch, profile_id: str) -> list[str]:
+    """The lock calls from here on, in order: `account:<human>` (the account lock taken
+    shared), `profile` (the profile's row), `project:<id>` the first time a project is locked
+    (a later lock of a project held already waits for nothing) and `human:<id>` (a human
+    row, the account records'). The projects held are forgotten at the profile's account lock
+    and at its row lock, where the write's own transaction starts taking locks."""
+    from maity_hub.routes import requests as requests_routes
+
+    order: list[str] = []
+    held: set[str] = set()
+    real_principal, real_human = principal_locks.lock_principal, principal_locks.lock_human
+    real_project, real_share = events.lock_project, write_guard.share
+
+    def principal(conn: Any, principal_id: str, **kwargs: Any) -> None:
+        if principal_id == profile_id:
+            held.clear()
+        order.append("profile" if principal_id == profile_id else f"principal:{principal_id}")
+        real_principal(conn, principal_id, **kwargs)
+
+    def human(conn: Any, human_id: str, **kwargs: Any) -> None:
+        order.append(f"human:{human_id}")
+        real_human(conn, human_id, **kwargs)
+
+    def project(conn: Any, project_id: str) -> Any:
+        if project_id not in held:
+            held.add(project_id)
+            order.append(f"project:{project_id}")
+        return real_project(conn, project_id)
+
+    def share(conn: Any, human_id: str) -> None:
+        held.clear()
+        order.append(f"account:{human_id}")
+        real_share(conn, human_id)
+
+    monkeypatch.setattr(principal_locks, "lock_principal", principal)
+    monkeypatch.setattr(principal_locks, "lock_human", human)
+    monkeypatch.setattr(events, "lock_project", project)
+    monkeypatch.setattr(requests_routes, "lock_project", project)
+    monkeypatch.setattr(moderation, "lock_project", project)
+    monkeypatch.setattr(write_guard, "share", share)
+    return order
+
+
+def assert_one_pass(order: list[str], projects: set[str]) -> None:
+    """From the profile's row lock on: `projects` each locked, in ascending order of their ids,
+    every one before the first human row."""
+    mine = order[order.index("profile") :]
+    locked = [entry.split(":", 1)[1] for entry in mine if entry.startswith("project:")]
+    assert set(locked) == projects, order
+    assert locked == sorted(locked), order
+    humans = [i for i, entry in enumerate(mine) if entry.startswith("human:")]
+    last_project = max(i for i, entry in enumerate(mine) if entry.startswith("project:"))
+    assert not humans or last_project < humans[0], order
+
+
+def second_project(world: World, make_client: ClientFactory) -> tuple[flow.Agent, str]:
+    """The same profile in a second project of the owner, through a credential of its own,
+    attached there alone (§2.2); the project's id."""
+    flow.project(world.owner, "second")
+    sibling = flow.agent(pages(make_client), world.owner, "second", agent={"id": world.bot.id})
+    assert sibling.id == world.bot.id
+    with world.migrated.connect() as conn:
+        second_id = conn.execute(
+            select(t.project.c.id).where(t.project.c.slug == "second")
+        ).scalar_one()
+    return sibling, str(second_id)
+
+
+@pytest.mark.parametrize("method", ["PUT", "DELETE"])
+@pytest.mark.parametrize("filed_in", ["lower", "higher"])
+def test_a_write_from_another_project_locks_the_requests_project_in_the_one_pass(
+    world: World,
+    make_client: ClientFactory,
+    migrated: Engine,
+    monkeypatch: pytest.MonkeyPatch,
+    method: str,
+    filed_in: str,
+) -> None:
+    """The consent waits in one project; the write comes from an instance attached only to
+    the other. The write withdraws it, so its project is locked with the writer's own in one
+    pass in id order, before any human row: never after a project of a higher id."""
+    me_id = agent_id(world)
+    sibling, second_id = second_project(world, make_client)
+    agents = {world.project_id: world.bot, second_id: sibling}
+    lower, higher = sorted(agents)
+    filer, writer = (lower, higher) if filed_in == "lower" else (higher, lower)
+    confirm(world)
+    assert put(agents[filer], {"text": "first"}).status_code == 202
+    [request] = consents(world)
+    order = record_locks(monkeypatch, me_id)
+    if method == "PUT":
+        done = put(agents[writer], {"text": NEW})
+        assert done.status_code == 202, done.text
+    else:
+        done = agents[writer].delete("/me/public-note")
+        assert done.status_code == 200, done.text
+    assert status_of(migrated, request["id"]) == ("withdrawn", "superseded")
+    assert_one_pass(order, {lower, higher})
+
+
+@pytest.mark.parametrize("method", ["PUT", "DELETE"])
+def test_the_agents_write_takes_its_owners_account_lock_before_the_profile(
+    world: World, monkeypatch: pytest.MonkeyPatch, method: str
+) -> None:
+    """The order of a deletion of the owner's account (§2.9: the account lock, then the
+    projects, then the profiles): the agent's write takes that account lock shared before the
+    profile's row, as every change of an account without its session does, so the two never
+    each hold what the other waits for."""
+    me_id = agent_id(world)
+    assert put(world.bot, {"text": NOTE}).status_code == 200
+    order = record_locks(monkeypatch, me_id)
+    done = put(world.bot, {"text": NEW}) if method == "PUT" else world.bot.delete("/me/public-note")
+    assert done.status_code == 200, done.text
+    account = f"account:{world.owner.id}"
+    assert account in order and "profile" in order, order
+    assert order.index(account) < order.index("profile"), order
+
+
+def test_the_profiles_deletion_locks_both_requests_projects_before_the_owners_row(
+    world: World, make_client: ClientFactory, migrated: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A notice in one project and a consent in the other: the withdrawal of both locks both
+    projects in one pass in id order before it closes the first, whose record locks the
+    owner's human row (`public_note.withdraw`)."""
+    me_id = agent_id(world)
+    sibling, second_id = second_project(world, make_client)
+    assert put(world.bot, {"text": NOTE}).status_code == 200  # the notice, in the first project
+    confirm(world)
+    assert put(sibling, {"text": NEW}).status_code == 202  # the consent, in the second
+    [waiting], [notice] = consents(world), notices(world)
+    order = record_locks(monkeypatch, me_id)
+    with events.transaction(migrated) as conn:
+        principal_locks.lock_principal(conn, me_id)  # the caller's, as `delete_profile`'s
+        public_note.profile_deleted(conn, me_id)
+    assert status_of(migrated, waiting["id"]) == ("withdrawn", "profile_deleted")
+    assert status_of(migrated, notice["id"]) == ("withdrawn", "profile_deleted")
+    assert_one_pass(order, {world.project_id, second_id})
+
+
+def test_a_remove_takes_the_account_then_the_profile_then_every_project_in_one_pass(
+    world: World, make_client: ClientFactory, migrated: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A moderation `remove` of the profile: its owner's account lock shared, the profile's
+    row, then in one pass in id order the projects of the note's requests, which it withdraws,
+    and of the memberships, where the picture is announced, before the owner's human row."""
+    from maity_hub import motifs
+
+    me_id = agent_id(world)
+    sibling, second_id = second_project(world, make_client)
+    name = motifs.current().motifs[0].name  # a picture to announce in every project
+    assert world.owner.patch(f"/agents/{me_id}", {"avatar_motif": name}).status_code == 200
+    confirm(world)
+    assert put(sibling, {"text": NEW}).status_code == 202  # the consent, in the second project
+    [waiting] = consents(world)
+    report_id = report(world, world.anna, me_id)
+    with migrated.connect() as conn:
+        row = conn.execute(select(t.abuse_report).where(t.abuse_report.c.id == report_id)).one()
+    order = record_locks(monkeypatch, me_id)
+    with events.transaction(migrated) as conn:
+        moderation._reset_profile(conn, row)
+    assert status_of(migrated, waiting["id"]) == ("withdrawn", "moderation")
+    account = f"account:{world.owner.id}"
+    assert order.index(account) < order.index("profile"), order
+    assert_one_pass(order, {world.project_id, second_id})

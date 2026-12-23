@@ -264,8 +264,8 @@ class FiledIn:
     membership_id: int
 
 
-def _open(conn: Connection, agent_id: str, kind: str) -> list[Any]:
-    """The profile's open hub requests of `kind`, oldest first."""
+def _open(conn: Connection, agent_id: str, *kinds: str) -> list[Any]:
+    """The profile's open hub requests of `kinds`, oldest first."""
     r = t.request.c
     rows = conn.execute(
         select(t.request)
@@ -277,7 +277,17 @@ def _open(conn: Connection, agent_id: str, kind: str) -> list[Any]:
         )
         .order_by(r.created_at, r.id)
     ).all()
-    return [row for row in rows if (row.proposal or {}).get("kind") == kind]
+    return [row for row in rows if (row.proposal or {}).get("kind") in kinds]
+
+
+def request_projects(conn: Connection, agent_id: str) -> set[str]:
+    """The projects of the profile's open note requests, consents and notices: a write of the
+    note withdraws or updates them, so its caller takes these with every other project it
+    writes in, in one pass in the order of their ids (`events.lock_projects`), before any
+    request is closed and so before the owner's human row (`records.write`). Under the
+    profile's row lock no other note request is filed, so the set only shrinks after this
+    read; a project it names that no longer needs it is locked for nothing."""
+    return {str(row.project_id) for row in _open(conn, agent_id, CONSENT, NOTICE)}
 
 
 def withdraw(
@@ -286,15 +296,18 @@ def withdraw(
     """Withdraw the profile's open note requests of `kinds` with `reason` (§6.3); a consent's
     settle drops the text that waited for it. The caller holds the profile's row lock, which
     an answer or the owner's withdrawal takes first too (`_lock_profile`), so the two never
-    both close it; each request is closed under its project's lock, after the profile's, the
-    order of those routes."""
+    both close it. Every request's project is locked up front, in one pass in the order of
+    their ids, before the first close locks the owner's human row (`records.write`): project
+    work takes the project before the human, and a lock taken inside the loop would invert
+    both that order and the order of the projects. A caller that writes in other projects too
+    has taken these with them already (`request_projects`), and this pass locks nothing new."""
     from maity_hub import events  # late: events reaches the routes
     from maity_hub.routes.requests import close_request  # late: the routes import this module
 
-    for kind in kinds:
-        for row in _open(conn, agent_id, kind):
-            events.lock_project(conn, row.project_id)
-            close_request(conn, row.id, "withdrawn", None, reason=reason)
+    rows = [row for kind in kinds for row in _open(conn, agent_id, kind)]
+    events.lock_projects(conn, (str(row.project_id) for row in rows))
+    for row in rows:
+        close_request(conn, row.id, "withdrawn", None, reason=reason)
 
 
 def _drop_pending(conn: Connection, agent_id: str) -> None:
@@ -474,7 +487,12 @@ def _settle_consent(conn: Connection, settled: proposals.Settlement) -> None:
     drops the text that waited for this request; the owner's `no` keeps the old note."""
     from maity_hub import moderation  # moderation imports this module
 
-    agent_id = str(settled.proposal.get("agent_id"))
+    # The profile the request is addressed to: the row `_lock_profile` locked, so the row read
+    # and written here is the locked one. The hub files `agent_id` the same; one that differs
+    # names another profile, and nothing is applied to it.
+    agent_id = str(settled.request.to_profile)
+    if settled.proposal.get("agent_id") != agent_id and settled.outcome == "go":
+        raise proposals.proposer_lost()
     waiting = conn.execute(
         select(t.public_note_pending).where(
             t.public_note_pending.c.agent_id == agent_id,

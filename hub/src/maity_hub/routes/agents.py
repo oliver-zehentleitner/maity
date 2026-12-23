@@ -29,6 +29,7 @@ from maity_hub import (
     public_note,
     public_people,
     public_projects,
+    write_guard,
 )
 from maity_hub import tables as t
 from maity_hub.access import owns_agent
@@ -310,15 +311,27 @@ idempotency.register(
 
 def _note_writer_locked(conn: Connection, caller: Caller) -> tuple[list[Any], bool]:
     """The caller's attachments for a write of its note, read under the locks that guard it.
-    The profile row first, then the attachments' projects: the order of `DELETE /agents/{id}`
-    and of `PATCH /me` with `avatar_motif`. A moderation reset holds the row until its hold
+    The owner's account lock first, shared, as every change of an account without its
+    session takes it (`write_guard.share`): the deletion of the owner's account takes it
+    exclusively before its projects and the profiles (`account_deletion.confirm`), so the two
+    run one after the other and never each hold what the other waits for. Then the profile
+    row, then in one pass in the order of their ids the attachments' projects and those of
+    the note's open requests (`public_note.request_projects`), which the write withdraws or
+    updates: the order of `DELETE /agents/{id}`, and no project is locked after another of a
+    higher id or after the owner's human row. A moderation reset holds the row until its hold
     is written; an isolation, a detach or a revocation takes the project lock, so one that
     landed after the first read is seen by `attached.every_locked`; a deletion of the profile
     holds the row to its commit, and the tombstone read under it refuses as its revoked
     credential would (`unauthenticated`). Nothing is written past any of them."""
     agent_id = str(caller.agent_id)
+    owner = conn.execute(
+        select(t.agent_profile.c.owner_id).where(t.agent_profile.c.id == agent_id)
+    ).scalar()
+    if owner is not None:
+        write_guard.share(conn, str(owner))
     principal_locks.lock_principal(conn, agent_id)
-    targets, single = attached.every_locked(conn, caller, None)
+    requests = public_note.request_projects(conn, agent_id)
+    targets, single = attached.every_locked(conn, caller, None, also=requests)
     profile = conn.execute(
         select(t.agent_profile.c.deleted_at).where(t.agent_profile.c.id == agent_id)
     ).first()
