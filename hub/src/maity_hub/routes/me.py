@@ -16,6 +16,7 @@ from maity_hub import (
     db,
     events,
     export,
+    first_steps,
     handles,
     images,
     inbox,
@@ -122,6 +123,8 @@ def human_body(conn: Connection, human_id: str) -> dict[str, Any]:
             "start_tabs": start_tabs.visible(human.start_tabs, (p["id"] for p in projects)),
             # §5.1 "Stars": the public projects kept without a membership, hidden ones left out.
             "starred": stars.visible(conn, human.starred, [p["id"] for p in projects]),
+            # §5.1 "First steps": the dashboard's own state, null until started or dismissed.
+            "first_steps": first_steps.visible(human.first_steps, (p["id"] for p in projects)),
             "terms": (
                 {
                     "version": human.terms_version,

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import re
 from dataclasses import dataclass
 from datetime import timedelta
 from typing import Annotated, Any
@@ -54,6 +53,7 @@ from maity_hub.access import (
     membership,
     membership_or_none,
 )
+from maity_hub.areas import area_ok
 from maity_hub.auth.caller import Caller
 from maity_hub.auth.revocation import revoke, revoke_and_tell
 from maity_hub.deps import AnyCaller, engine_of
@@ -84,8 +84,6 @@ from maity_hub.scopes import (
 router = APIRouter(route_class=ProjectRoute)
 
 CAPABILITIES = ("tag",)
-# A repository path; nothing that could leave a code span in the join page.
-AREA = re.compile(r"[A-Za-z0-9._/-]{1,255}")
 REVOKED_LISTED = timedelta(days=30)
 EXPERT_FOR_MAX = 120  # characters (§6.2)
 EXPERT_SOURCES_MAX = 20
@@ -534,7 +532,7 @@ def validate_assignment(
                 # longer stays as it is while nobody moves it (§2.3 "Depth").
                 errors["reports_to"] = "too_deep"
     if areas is not None:
-        if any(not AREA.fullmatch(a) or a.startswith("..") or "/../" in f"/{a}/" for a in areas):
+        if not all(area_ok(a) for a in areas):
             errors["areas"] = "invalid_path"
         values["areas"] = list(dict.fromkeys(areas))
     if capabilities is not None:
@@ -1498,7 +1496,7 @@ def _expert_fields(
         values["expert_for"] = text or None
     if "expert_sources" in given:
         sources = body.expert_sources or []
-        if any(not AREA.fullmatch(p) or p.startswith("..") or "/../" in f"/{p}/" for p in sources):
+        if not all(area_ok(p) for p in sources):
             raise invalid({"expert_sources": "invalid_path"}, "a source is a repository path")
         values["expert_sources"] = list(dict.fromkeys(sources)) or None
     apply_patch(conn, change_of(mine, caller), target, values, (False, None))
