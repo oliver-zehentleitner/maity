@@ -1826,10 +1826,13 @@ def test_a_close_while_a_start_is_in_flight_waits_and_no_agent_is_left(
     assert agents_begun(living) == 1
     if fails:  # ended by the start itself; the entry dropped by the stop that saw it gone
         assert procs(living) == {} and signals(living) == ["-TERM"] and sup.push_held == {}
+        assert record_of(living).read_text() == ""
     else:  # a live agent of a closed placement: held, so it is not forgotten
         assert list(procs(living)) == ["4242"] and set(sup.push_held) == {HELD}
+        assert record_of(living).read_text() == RECORDED
     later(living)
     assert backend.live == {} and procs(living) == {} and not where_of(living).exists()
+    assert record_of(living).read_text() == ""
     assert sup.push_held == {} and "plc-0003" in sup.scratch_cleared
     assert signals(living) == ["-TERM"] and agents_begun(living) == 1
 
@@ -1852,9 +1855,11 @@ def test_a_start_decided_in_a_tick_keeps_that_tick_from_ending_the_placements_fo
     assert reached.wait(20)
     assert sup.push_held == {HELD: None} and sup.push_retry == {}
     assert signals(living) == [] and list(procs(living)) == ["4242"] and where.is_dir()
+    assert record_of(living).read_text() == RECORDED  # nor emptied by that tick
     go.set()
     joined(living)
     assert signals(living) == ["-TERM"] and agents_begun(living) == 2  # the start's own doing
+    assert record_of(living).read_text() == RECORDED  # the new start's own record
     assert list(procs(living)) == ["4242"] and (where / "pid").exists()
     assert backend.live[SESSION].generation == 2
     sup.tick()
@@ -1879,6 +1884,7 @@ def test_the_agent_of_a_former_run_is_not_ended_by_the_tick_that_decides_its_pla
     assert supervisor.Supervisor._stop_push_agent(again, "plc-0003", target) is False
     tick_end(again)
     assert again.push_held == {HELD: None} and len(calls(tools)) == before
+    assert tools["record"].read_text() == written(tools)  # and the record stands
     started(again, target, tools)  # the start: the former agent ended, its own begun
     assert [c["argv"][0] for c in calls(tools)[before:] if c["name"] == "kill"] == ["-TERM"]
     assert list(procs(tools)) == ["4242"] and again.push_held == {HELD: again.push_reading}
@@ -1918,8 +1924,10 @@ def test_a_start_that_fails_ends_the_agent_it_began_whatever_the_state_says(
     rollback = functools.partial(supervisor.Supervisor._push_rollback, sup, "plc-0003", target)
     started(sup, target, tools, over=False)
     del sup.push_held[HELD]  # nothing in the runner does this; the start does not rely on it
+    assert tools["record"].read_text() == written(tools)
     rollback(True)
     assert procs(tools) == {} and not tools["where"].exists() and sup.push_held == {}
+    assert tools["record"].read_text() == ""  # the offer withdrawn whole, record first
     assert logged[-1] == "plc-0003: push key: the agent on local is ended"
     # An agent that does not go is not forgotten: held again, for the tick to try.
     started(sup, target, tools, over=False)
@@ -2071,6 +2079,45 @@ def test_a_call_that_does_not_end_while_the_agent_is_set_up_ends_the_agent_again
     monkeypatch.setattr(AsUser, "remove_tree", hangs)
     with pytest.raises(pushkey.Unavailable, match="could not be removed \\(TimeoutExpired\\)"):
         begin(tools)
+
+
+def test_a_record_is_not_left_standing_because_a_call_gave_no_answer(
+    tools: dict[str, Any], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The record follows the agent's rule (review round 3 of #2819): whether there is one to
+    empty is asked with the probe; no answer is not "no record", and nothing after it runs."""
+    agents = Sudo(user="agents")
+    removed: list[Path] = []
+    monkeypatch.setattr(Sudo, "remove_tree", lambda self, path: removed.append(path))
+    for answers in ({}, {"sh": (0, "unknown\n")}, {"sh": (0, "")}):
+        monkeypatch.setattr(Sudo, "answers", answers)
+        with pytest.raises(OSError, match="gave no answer about .*push_ssh"):
+            pushkey.withdraw(agents, tools["agent_dir"], tools["under"])
+    monkeypatch.setattr(Sudo, "answers", {"sh": (0, "no\n")})
+    assert pushkey.withdraw(agents, tools["agent_dir"], tools["under"]) is False
+    assert removed == []
+    # And the runner's own side, where the record is a file: emptied, then the agent ended.
+    assert offered(tools) == FINGERPRINT
+    assert pushkey.withdraw(AsUser(), tools["agent_dir"], tools["under"]) is True
+    assert tools["record"].read_text() == "" and procs(tools) == {}
+
+
+def test_a_record_write_that_does_not_end_withdraws_the_offer(
+    tools: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    write = AsUser.write
+
+    def no_answer(self: AsUser, path: Path, text: str) -> Path:
+        if path == tools["record"] and text:
+            write(self, path, text)  # it landed, and the call never came back
+            raise subprocess.TimeoutExpired(["sudo", "-n", "-u", "agents", "--", "sh"], 60)
+        return write(self, path, text)
+
+    monkeypatch.setattr(AsUser, "write", no_answer)
+    with pytest.raises(pushkey.Unavailable, match="could not be written \\(TimeoutExpired\\)"):
+        offered(tools)
+    assert tools["record"].read_text() == "" and procs(tools) == {}
+    assert not tools["where"].exists()
 
 
 # --- check -------------------------------------------------------------------------------------

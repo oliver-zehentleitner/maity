@@ -329,9 +329,14 @@ def _record_file(agent_dir: Path) -> Path:
 
 def clear_record(as_user: AsUser, agent_dir: Path) -> None:
     """The placement's `push_ssh` record emptied where there is one: `maity git push` then
-    refuses in words instead of looking for an agent."""
+    refuses in words instead of looking for an agent. Whether there is one is asked with the
+    probe that answers yes, no or nothing (`AsUser.there`); no answer is an OSError, never
+    "no record", so a record is not left standing because a call failed."""
     path = _record_file(agent_dir)
-    if as_user.exists(path, "-f"):
+    there = as_user.there(path, name_only=True)
+    if there is None:
+        raise OSError(f"the agents' side gave no answer about {path}")
+    if there:
         as_user.write(path, "")
 
 
@@ -355,6 +360,15 @@ def offer(
     except OSError as exc:
         _forget(as_user, where, under, None)
         raise Unavailable(f"the placement's records could not be written ({exc})") from None
+    except subprocess.SubprocessError as exc:  # a call through sudo that did not end
+        try:  # the write may have landed all the same: emptied first, as in a withdrawal
+            clear_record(as_user, agent_dir)
+        except (OSError, subprocess.SubprocessError):
+            pass
+        _forget(as_user, where, under, None)
+        raise Unavailable(
+            f"the placement's records could not be written ({type(exc).__name__})"
+        ) from None
     return shown
 
 
