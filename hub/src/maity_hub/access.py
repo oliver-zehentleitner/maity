@@ -412,7 +412,7 @@ OWNER_CALLS = frozenset(
         # The owner of an agent with trust `outside` manages it from outside (§2.3, the
         # maintainer's ruling of 2026-11-29, tsk-s80r0zyp5ya3): its credentials (§10), its
         # removal (§6.2, "An outsider removes their own agent"), and the placements of its
-        # own profiles and runners, which each route scopes to them (`routes/placements`).
+        # own profiles, which each route scopes to them (`routes/placements`).
         ("GET", f"{API_PROJECT}/members/{{member_id}}/credentials"),
         ("POST", f"{API_PROJECT}/credentials/{{credential_id}}/revoke"),
         ("DELETE", f"{API_PROJECT}/members/{{member_id}}"),
@@ -502,7 +502,8 @@ class OutsideOwner:
     runner attached to it, on the placement routes `OWNER_CALLS` opens to such an owner (§2.3,
     "What an outsider reads"; §15.6). No `Membership`: it holds no scope (`may` answers no to
     all), and each route shows and lets it act on the placements of its own agent profiles
-    and of its own runners alone (`routes/placements`)."""
+    alone (`routes/placements`); another placement on a runner of its own it stops or removes
+    by the runner owner's line (§15.3)."""
 
     project: Any
     principal_id: str

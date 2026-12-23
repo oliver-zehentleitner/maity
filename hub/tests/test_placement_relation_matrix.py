@@ -226,15 +226,38 @@ def _owner_not_member(world: World) -> Caller:
     return as_human(world.owner)
 
 
-def _owner_outside(world: World) -> Caller:
-    """No member, and the owner of an agent with trust `outside` in the project (§2.3)."""
-    other = flow.agent(world.make_client, world.owner, role="member")
+def _outside_agent_of(world: World, human: flow.Human) -> None:
+    """`human`, a member now, gets an agent with trust `outside` in the project and is a
+    member no more: an owner from outside (§2.3)."""
+    other = flow.agent(world.make_client, human, role="member")
     with world.engine.begin() as conn:
         conn.execute(
             update(t.membership).where(t.membership.c.agent_id == other.id).values(trust="outside")
         )
-    world.owners_membership(active=None)
+        conn.execute(
+            update(t.membership)
+            .where(
+                t.membership.c.project_id == world.project_id,
+                t.membership.c.human_id == human.id,
+            )
+            .values(active=None)
+        )
+
+
+def _owner_outside(world: World) -> Caller:
+    """No member, the runner's owner, and the owner of an agent with trust `outside` in the
+    project (§2.3); the placement on their runner was not made as that agent's join (§3.1)."""
+    _outside_agent_of(world, world.owner)
     return as_human(world.owner)
+
+
+def _outside_profile_owner(world: World) -> Caller:
+    """No member, the owner of an agent with trust `outside` in the project and of the placed
+    agent's profile, not of the runner."""
+    holder = world.human("outside-holder", "member")
+    world.give_profile(holder)
+    _outside_agent_of(world, holder)
+    return as_human(holder)
 
 
 def _owners_agent(world: World) -> Caller:
@@ -301,6 +324,7 @@ CALLERS: dict[str, Callable[[World], Caller]] = {
     "owner_guest": _owner_guest,
     "owner_not_member": _owner_not_member,
     "owner_outside": _owner_outside,
+    "outside_profile_owner": _outside_profile_owner,
     "owners_agent": _owners_agent,
     "owners_proposer": _owners_proposer,
     "other_proposer": _other_proposer,
@@ -513,16 +537,30 @@ MATRIX: dict[str, dict[str, tuple[Any, ...]]] = {
         "restart_rejoin": cell(NOT_FOUND, 5, 0, 0),
         "delete": cell(LINE_STOPPED, 12, 0, 0),
     },
+    # The runner owner row and nothing else, as for one who is no member (§15.3): the
+    # placement was not made as their agent's join on their runner (§3.1).
     "owner_outside": {
         "create": cell(NOT_FOUND, 3, 0, 0),
+        "spec": cell(NOT_FOUND, 7, 0, 0),
+        "start": cell(NOT_FOUND, 7, 0, 0),
+        "stop": cell(LINE_STOPPED, 12, 0, 0),
+        "retention": cell(NOT_FOUND, 7, 0, 0),
+        "stop_and_retention": cell(NOT_FOUND, 7, 0, 0),
+        "restart": cell(NOT_FOUND, 6, 0, 0),
+        "restart_rejoin": cell(NOT_FOUND, 6, 0, 0),
+        "delete": cell(LINE_STOPPED, 12, 0, 0),
+    },
+    # What the profile's owner may, off the runner's side (§2.3, §15.6).
+    "outside_profile_owner": {
+        "create": cell(NOT_FOUND, 3, 0, 0),
         "spec": cell(SCOPE_ADMIN, 9, 1, 2),
-        "start": cell(RUNNING, 9, 1, 2),
-        "stop": cell(STOPPED, 19, 1, 2),
+        "start": cell(SIDE, 9, 1, 2),
+        "stop": cell(STOPPED, 10, 1, 2),
         "retention": cell(RUNNING, 9, 1, 2, RETAINED),
         "stop_and_retention": cell(STOPPED, 9, 1, 2, RETAINED),
-        "restart": cell(RUNNING, 13, 1, 2, RESTARTED),
-        "restart_rejoin": cell(NOT_REVOKED, 17, 1, 2),
-        "delete": cell(REMOVED, 19, 1, 2),
+        "restart": cell(SIDE, 13, 1, 2),
+        "restart_rejoin": cell(SIDE, 17, 1, 2),
+        "delete": cell(REMOVED, 10, 1, 2),
     },
     "owners_agent": _REFUSED_AS_AGENT,
     "owners_proposer": {
@@ -547,16 +585,10 @@ MATRIX: dict[str, dict[str, tuple[Any, ...]]] = {
         "restart_rejoin": cell(SIDE, 0, 1, 1),
         "delete": cell(REMOVED, 0, 1, 0),
     },
+    # `members:admin` off the runner's side: one reason for every action (§15.6).
     "plain_admin": {
         "create": cell(SIDE, 0, 1, 1),
-        "spec": cell(SIDE, 0, 1, 2),
-        "start": cell(SIDE, 0, 1, 2),
-        "stop": cell(SCOPE_ADMIN, 0, 1, 2),
-        "retention": cell(SCOPE_ADMIN, 0, 1, 2),
-        "stop_and_retention": cell(SCOPE_ADMIN, 0, 1, 2),
-        "restart": cell(SIDE, 0, 1, 2),
-        "restart_rejoin": cell(SIDE, 0, 1, 2),
-        "delete": cell(SCOPE_ADMIN, 0, 1, 2),
+        **{name: cell(SIDE, 0, 1, 2) for name in ACTIONS},
     },
     "plain_member": {
         "create": cell(SCOPE_ADMIN, 0, 0, 0),
@@ -584,10 +616,12 @@ MATRIX: dict[str, dict[str, tuple[Any, ...]]] = {
 # The cells whose `outside` phase holds the human caller's first locking statement in the
 # transaction: the project lock of a non-member owner's own stop or removal
 # (`_outside_owner`), and every call of an owner from outside but a creation (the project lock
-# after `outside_owner`, or a rejoin's account lock before it).
+# after `outside_owner`, or a rejoin's account lock before it) that gets past the placement's
+# read; a restart reads the placement before any lock, and a `not_found` there takes none.
 FIRST_LOCK_OUTSIDE = {
     "owner_not_member": {"stop", "delete"},
-    "owner_outside": set(ACTIONS),
+    "owner_outside": set(ACTIONS) - {"restart", "restart_rejoin"},
+    "outside_profile_owner": set(ACTIONS),
 }
 
 
@@ -622,12 +656,75 @@ def test_every_caller_meets_every_action() -> None:
         assert set(cells) == {"create", *ACTIONS}, caller_name
 
 
-# --- the order of the refusals -----------------------------------------------------------
+# --- the runner owner row, and an admin off the runner's side ----------------------------
 
 
 def _error(response: Any) -> tuple[Any, ...]:
     error = response.json()["error"]
     return (response.status_code, error["code"], error["message"], error["details"])
+
+
+def test_a_runner_owner_outside_the_project_gets_only_the_runner_owner_row(world: World) -> None:
+    """§15.3: a stop and a removal answer the runner owner row; every other placement route
+    is `not_found` to them, and their list leaves the placements on their runner out."""
+    stopping, removing = world.place(), world.place()
+    caller = _owner_outside(world)
+    others: list[tuple[str, str, Any]] = [
+        ("GET", "", None),
+        ("GET", "/reports", None),
+        ("PATCH", "", {"workspace_retention": "3h"}),
+        ("PATCH", "", {"desired": "stopped", "workspace_retention": "3h"}),
+        ("PATCH", "", {"desired": "running"}),
+        ("PATCH", "", {"stop_grace_seconds": 30, "reason": "r"}),
+        ("POST", "/restart", {}),
+        ("POST", "/restart", {"rejoin": True}),
+        ("POST", "/workspace/remove", {}),
+    ]
+    for placement in (stopping, removing):
+        for method, tail, body in others:
+            path = f"{P}/placements/{placement}{tail}"
+            assert _error(caller.send(method, path, body)) == NOT_FOUND, (method, tail, body)
+    listed = caller.send("GET", f"{P}/placements")
+    assert listed.status_code == 200, listed.text
+    assert listed.json()["items"] == []
+    stopped = caller.send("PATCH", f"{P}/placements/{stopping}", {"desired": "stopped"})
+    assert answer_of(stopped) == LINE_STOPPED
+    assert answer_of(caller.send("DELETE", f"{P}/placements/{removing}")) == LINE_STOPPED
+    assert set(stopped.json()) == LINE
+
+
+def test_an_admin_off_the_runner_gets_runner_owner_only_for_stop_retention_and_delete(
+    world: World,
+) -> None:
+    """§15.6: a human with `members:admin` who does not own the runner is refused a stop, a
+    retention change and a removal for the runner's side, as a change of spec, a start and a
+    restart; having a held clone removed stays theirs, and as the profile's owner they stop."""
+    placement = world.place("stopped")
+    with world.engine.begin() as conn:
+        conn.execute(
+            update(t.placement)
+            .where(t.placement.c.id == placement)
+            .values(workspace_state="retained")
+        )
+    human = world.human("plain-admin", "admin")
+    admin = as_human(human)
+    path = f"{P}/placements/{placement}"
+    for method, body in (
+        ("PATCH", {"desired": "stopped"}),
+        ("PATCH", {"workspace_retention": "3h"}),
+        ("PATCH", {"desired": "stopped", "workspace_retention": "3h"}),
+        ("DELETE", None),
+    ):
+        assert _error(admin.send(method, path, body)) == SIDE, (method, body)
+    removal = admin.send("POST", f"{path}/workspace/remove", {})
+    assert removal.status_code == 202, removal.text
+    assert removal.json()["workspace_outcome"]["remove_requested"] is True
+    world.give_profile(human)
+    assert answer_of(admin.send("PATCH", path, {"desired": "stopped"})) == STOPPED
+    assert answer_of(admin.send("DELETE", path)) == REMOVED
+
+
+# --- the order of the refusals -----------------------------------------------------------
 
 
 def test_a_rejoin_refuses_a_suspended_profile_owner_before_the_scope(world: World) -> None:

@@ -51,6 +51,16 @@ def isolated_packet(mine: Membership, full_name: str) -> dict[str, Any]:
     }
 
 
+def member_parts_given(mine: Membership) -> bool:
+    """Whether the membership's resume carries the parts only a member gets: `onboarding`, the
+    rules' text, `setup`, `keep_the_why`, the humans' preferences and the project's memory
+    stores. Not for an agent with trust `outside`, which reads the project as its owner reads
+    it from outside (§2.3 "Outside"): the packet leaves them out or narrows them
+    (`me_session._packet`, `_from_outside`), and the view of what the agent is told (§19.3.1)
+    does the same."""
+    return not access.reads_from_outside(mine)
+
+
 def setup_block(conn: Connection, project: Any) -> dict[str, Any]:
     """`setup` (§5.2): present only while a setup card waits."""
     waiting = setup_cards.waiting(conn, project.id)

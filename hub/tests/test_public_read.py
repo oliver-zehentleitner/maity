@@ -54,6 +54,7 @@ def test_each_kind_answers_exactly_the_keys_of_the_contract(world: World) -> Non
         "about",
         "state",
         "repository_url",
+        "repository_platform",  # §16.9, tsk-wknmz9j3ae8z
         "links",
         "people",
         "agents",
@@ -64,6 +65,7 @@ def test_each_kind_answers_exactly_the_keys_of_the_contract(world: World) -> Non
         "outside_agents",  # §16.9, tsk-nn1v88dszy7r
     }
     assert project["data"]["outside_agents"] is False  # no stored opt-in here
+    assert project["data"]["repository_platform"] is None  # no repository shown here
     assert set(project["data"]["statistics"]) == {"totals", "members"}
     assert set(project["data"]["online"]) == {"humans", "agents", "named", "as_of"}
     assert all(set(p) == PERSON | {"picture"} for p in project["data"]["online"]["named"])
