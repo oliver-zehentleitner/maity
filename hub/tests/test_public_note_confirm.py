@@ -5,6 +5,7 @@ export and the deletions' scrub of the texts."""
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterator
 from typing import Any
 
@@ -776,3 +777,98 @@ def test_a_remove_takes_the_account_then_the_profile_then_every_project_in_one_p
     account = f"account:{world.owner.id}"
     assert order.index(account) < order.index("profile"), order
     assert_one_pass(order, {world.project_id, second_id})
+
+
+# --- the reads of a profile's requests: by the index, not over the instance's history -----------
+
+PROFILE_INDEX = "ix_request_to_profile_status"
+HISTORY = 600  # requests of others: to the owner in person, and to the project's owner
+ON_REQUEST = re.compile(r"\bFROM request\b")
+
+
+def request_statements(migrated: Engine, agent: str) -> dict[str, list[tuple[str, Any]]]:
+    """For each read of the note on `request`, the statements it sends, with their parameters:
+    the agent's and the owner's view (`last_decision`), the open requests a write locks and
+    withdraws (`_open`) and the deletions' scrub (`forget_texts`, rolled back)."""
+    from sqlalchemy import event
+
+    calls: dict[str, Any] = {
+        "view": lambda conn: public_note.view(conn, agent),
+        "open": lambda conn: public_note.request_projects(conn, agent),
+        "forget": lambda conn: public_note.forget_texts(conn, [agent]),
+    }
+    found: dict[str, list[tuple[str, Any]]] = {}
+    for name, call in calls.items():
+        sent: list[tuple[str, Any]] = []
+
+        def note(
+            _c: Any, _cur: Any, statement: str, parameters: Any, *_: Any, to: Any = sent
+        ) -> None:
+            if statement.lstrip().startswith("SELECT") and ON_REQUEST.search(statement):
+                to.append((statement, parameters))
+
+        with migrated.connect() as conn:
+            event.listen(migrated, "before_cursor_execute", note)
+            try:
+                call(conn)
+            finally:
+                event.remove(migrated, "before_cursor_execute", note)
+                conn.rollback()
+        found[name] = sent
+    return found
+
+
+def test_the_notes_reads_of_requests_use_the_profile_index_beside_unrelated_history(
+    world: World, migrated: Engine
+) -> None:
+    """`GET /me/public-note` (the owner's last answer) and the lookup of the open requests a
+    write locks and withdraws read the profile's requests by `ix_request_to_profile_status`,
+    never every request of the instance, for a profile with requests and for one without
+    (SQLite's plan, with the statistics `migrate` collects; the index is in the schema for
+    every database)."""
+    from sqlalchemy import insert
+
+    from maity_hub.db import collect_statistics
+
+    if migrated.dialect.name != "sqlite":
+        pytest.skip("the plan check reads SQLite's EXPLAIN QUERY PLAN")
+    assert put(world.bot, {"text": NOTE}).status_code == 200  # a notice
+    confirm(world)
+    assert put(world.bot, {"text": NEW}).status_code == 202  # a consent
+    [notice] = notices(world)
+    with migrated.begin() as conn:
+        row = dict(
+            conn.execute(select(t.request).where(t.request.c.id == notice["id"])).one()._mapping
+        )
+        history = []
+        for n in range(HISTORY):
+            personal = n % 2 == 0
+            history.append(
+                row
+                | {
+                    "id": f"req-history{n:05d}",
+                    "to_kind": "human" if personal else "owner",
+                    "to_profile": None,
+                    "to_human": row["to_human"] if personal else None,
+                    "personal": personal,
+                    "proposal": None,
+                    "status": ("open", "answered", "withdrawn")[n % 3],
+                }
+            )
+        conn.execute(insert(t.request), history)
+    collect_statistics(migrated)
+    for agent in (agent_id(world), "agt-norequests0"):
+        reads = request_statements(migrated, agent)
+        assert all(reads.values()), reads  # each read sends at least one statement on request
+        with migrated.connect() as conn:
+            for name, statements in reads.items():
+                for statement, parameters in statements:
+                    plan = [
+                        str(line[-1])
+                        for line in conn.exec_driver_sql(
+                            f"EXPLAIN QUERY PLAN {statement}", parameters
+                        )
+                    ]
+                    on_request = [line for line in plan if " request " in f"{line} "]
+                    assert on_request, (name, plan)
+                    assert all(PROFILE_INDEX in line for line in on_request), (name, plan)

@@ -6,11 +6,20 @@
 - `public_note_pending`: the text that waits for the owner's go, at most one per profile,
   keyed by the profile, with the request filed for it and who wrote it (as the note's
   `by_*`). Empty, no backfill: nothing waited before.
+- `ix_request_to_profile_status` on `request (to_profile, status)`: the note's lookups of a
+  profile's open requests and of the owner's last answer (`public_note._open`,
+  `last_decision`) read every request of the instance without it. On MariaDB the foreign key
+  on `to_profile` had made an index of its own, named after the key; InnoDB may drop that
+  one now that this one serves the key.
 
 The downgrade drops the table, and with it every text that waits, and the column; the open
 requests stay open (no downgrade closes requests). A `go` on one after the upgrade again
 finds no text waiting for it and is refused (`proposer_lost`,
-`public_note._settle_consent`); a `no` or the owner's withdrawal closes it.
+`public_note._settle_consent`); a `no` or the owner's withdrawal closes it. The index goes
+too: on MariaDB it may be the only one the foreign key on `to_profile` has, and MariaDB refuses
+to drop an index a foreign key needs (error 1553), so there the key goes first and comes back
+after, making its own index again, as 20261213011231_verdict_set_seq does. No row is
+rewritten.
 
 Revision ID: 20261223120000_note_confirm
 Revises: 20261223100000_public_note
@@ -32,9 +41,12 @@ depends_on: str | Sequence[str] | None = None
 TIMESTAMP = sa.DateTime().with_variant(mysql.DATETIME(fsp=6), "mysql", "mariadb")
 ID = 40
 INSTANCE = 5
+PROFILE_INDEX = "ix_request_to_profile_status"
+PROFILE_KEY = "fk_request_to_profile_agent_profile"
 
 
 def upgrade() -> None:
+    op.create_index(PROFILE_INDEX, "request", ["to_profile", "status"])
     with op.batch_alter_table("agent_profile") as batch:
         batch.add_column(
             sa.Column(
@@ -67,3 +79,9 @@ def downgrade() -> None:
     op.drop_table("public_note_pending")
     with op.batch_alter_table("agent_profile") as batch:
         batch.drop_column("public_note_changes")
+    mariadb = op.get_bind().dialect.name in ("mariadb", "mysql")
+    if mariadb:
+        op.drop_constraint(PROFILE_KEY, "request", type_="foreignkey")
+    op.drop_index(PROFILE_INDEX, table_name="request")
+    if mariadb:
+        op.create_foreign_key(PROFILE_KEY, "request", "agent_profile", ["to_profile"], ["id"])

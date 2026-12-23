@@ -2064,6 +2064,10 @@ request = Table(
     Index("ix_request_project_status", "project_id", "status"),
     Index("ix_request_to_member_status", "to_member", "status"),
     Index("ix_request_to_human_status", "to_human", "status"),
+    # A profile's requests by status: the public note's open requests and the owner's last
+    # answer (`public_note._open`, `last_decision`), which name the profile and not its owner
+    # (`to_human`, the owner as it was when the request was filed).
+    Index("ix_request_to_profile_status", "to_profile", "status"),
     **MYSQL_TABLE,
 )
 
