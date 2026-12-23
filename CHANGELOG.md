@@ -11,6 +11,3686 @@ Keep a Changelog records what changed. Why it changed is in [`context/`](context
 
 Unreleased changes are collected in `changelog.d/` (one file per pull request) and folded in at release.
 
+## [0.1.4] - 2026-12-23
+
+### Added
+
+- hub: a reader for GitLab projects (`gitlab.py`), used by nothing yet: reads through
+  `https://{host}/api/v4` of a host on `MAITY_FORGE_HOSTS` with kind `gitlab`, the token only
+  to that host, no redirect followed, a moved project seen by its path (`repository_moved`),
+  and GitLab's `RateLimit-*` headers kept in the token's budget as GitHub's are (docs/api.md
+  §17.4.1, tsk-g415v56kvkyw).
+- hub: a host the operator lists (not `gitlab.com`) may be read on a private, shared or
+  unique local address; loopback, unspecified, link-local and multicast stay refused for every
+  host (§11.1).
+- docs: contract for a card that waits on a dependency (docs/api.md §6.34, with pointers in
+  §1.3, §1.7, §2.3, §5.2, §6.4, §6.5, §6.11, §6.13, §6.15, §6.19, §6.22, §6.33, §8.2 and §13;
+  not built yet).
+  The card gets the status `waiting`, between `proposed` and `open`, with `waits_for`: cards
+  of the project and pull requests the hub observes. The creator or `tasks:admin` sets it,
+  the holder too, which ends the claim. A claim on it is `card_waiting` with what it still
+  waits for. When every entry is done, cancelled, merged or closed, the hub moves the card to
+  `open` with a `task_updated` that carries `resolved` and wakes the assignee and the
+  watchers. The board shows it as a column of its own, and the counts keep it out of `open`.
+- web: words for the new error code `card_waiting` in every catalog, so the dashboard names it
+  once the hub sends it.
+- web: files dropped onto the composer of a direct or a group chat are
+  attached like files picked with **Attach files**, with the same limits
+  and the same words for a refusal. While files are dragged over the
+  composer it shows where to drop them. A composer folded away on a phone
+  shows it too, and opens when it takes a drop. Text or a link dragged in
+  is handled by the browser as before.
+- web: **Edit projects** on one's own runner's card on the Runners page (tsk-8s2je4hdksx6)
+  allows the runner in, or detaches it from, every project one administers in one place: a box
+  per project, ticked where it is allowed now. **Save** sends one attach or detach per box
+  changed, and only for those (a project changed elsewhere meanwhile stays), through the existing
+  project routes, holds the form until it ends, asks once before detaching with the agents each
+  detach closes per project (or that their number could not be read), and lists afterwards
+  what changed and what the hub refused, with its code and reason; the boxes then show where the runner is allowed now. A project
+  one stops administering while a save runs is left out of it, neither asked about nor
+  changed, and said so. A project the
+  runner's reported `[limits] projects` leaves out is marked, and a runner that has not
+  reported says it cannot tell. The card reminds that the runner's own `runner.toml` must allow
+  a project too, with a link to docs/runners.md.
+- docs/runners.md: "A runner's projects": the hub's and the runner's side, Edit projects, and
+  what a save that goes through in part leaves.
+- cli: a test reads every configuration the dashboard can propose with the runner's own
+  configuration reader (skipped without node).
+- cli: `maity git push` pushes to a repository the runner records as GitLab's, over ssh, where
+  the runner also wrote a `push_ssh` record beside the `push` record: the ssh program, the
+  socket of an ssh agent that holds the repository's push key, the port and the host's keys.
+  maity reads no key. ssh gets one fixed argument list: no configuration file, no identity
+  file, no agent but the record's, the record's host keys only and checked strictly, no
+  prompt, no proxy, no forwarding. Every check of the GitHub push runs first, in the same
+  order; the default branch, tags and every other shape stay refused. No runner writes the
+  record yet, so a GitLab repository is still refused, now with words that name the missing
+  push key. Not on Windows, and not under Codex.
+- hub: `GET /me/export` (docs/api.md §2.9) carries the account's handle aliases
+  (`account.aliases`: every earlier handle, oldest first), as §2.9 lists them.
+  Additive: the existing keys and `format: 1` are unchanged.
+- hub: `GET /me/export` (docs/api.md §2.9) also carries the account's records
+  (`account_records`), the project invitations and agent joins the person issued
+  (`invitations`, `join_links`: metadata and their own note or briefing, never a
+  token, a code or the hash of one, and nothing of the invitee), every version of
+  their preferences (`preferences_versions`) and of their agent profiles' souls
+  (`agent_profiles[].soul_versions`), and the memory entries they wrote
+  (`memory_entries`). Never another person's data: a record about another account
+  is left out, and so are an admin's handle and note in the others. A project or
+  request is named in a preference proposal or a record only where the account is
+  an active member of that project, and a restricted-text notice is in it only
+  while the person reads the change it names, as in the bell (§6.4). A record shows
+  only the fields named for its type, and the document is read in one snapshot.
+  Additive: the existing keys and `format: 1` are
+  unchanged, and a client that reads the document needs nothing. A project's former
+  names, a completed registration's record and agents' and runners' working state
+  stay out, each named in §2.9 with its reason.
+- web: commit and file links for Gitea and Bitbucket projects (the review's commit, the
+  overview's contract file, a report's why at its head), as for GitHub and GitLab, and a
+  **Pipelines** button on GitLab and Bitbucket Cloud. Bitbucket links only for
+  `bitbucket.org/{workspace}/{repo}` and a Data Center path `projects/{KEY}/repos/{slug}`
+  (browse pages, no Pipelines); any other Bitbucket path keeps the repository link alone
+  (tsk-sqpcbndm0tvd).
+- web: Project settings, General: the forge kind of the repository's host
+  (`settings.repository_forge`), host and GitLab, Gitea or Bitbucket, or from the address; for
+  a human admin; the hub's refusals at their fields.
+- hub: the project setting `settings.repository_forge`, `{host, kind}` with `kind` `gitlab`,
+  `gitea` or `bitbucket`, set by a human with `project:admin`: the forge kind of the project's
+  own host, for its links only, at once. `repository.forge` reads it while it names the host
+  of `repository.url`; `github.com` is never remapped, and no read of the hub follows it
+  (tsk-sqpcbndm0tvd).
+- hub: `MAITY_FORGE_HOSTS`, the operator's read list of other forges (`host=kind`), checked at
+  start and listed in `GET /admin/instance`. Nothing reads a listed host yet; it never chooses
+  a link's kind.
+- hub: while a placement is flapping (docs/api.md §15.14), an agent without trust `admin` or
+  `owner` gets `409 placement_flapping` (`details.flapping_since`) on `POST …/restart` and on a
+  `PATCH` that changes the spec, proposed or direct. A `PATCH` of `workspace_retention` or
+  `desired` alone is taken, and a human is never refused. The earlier refusals come first:
+  `forbidden` (proposals `off` too), `runner_owner_only`, `invalid_transition` and
+  `approval_pending`. Setting the flag emits `placement_flapping` (the placement,
+  `flapping_since` and the reasons of the last six restarts) to the runner, the agent and the
+  profile's owner, and, while the placement is to run, files the owner's personal request
+  "keeps restarting", for a profile not yet a member of the project too. The request is
+  withdrawn when the flag is cleared and when the placement is stopped or closes. A migration
+  adds `placement.flapping_request_id`.
+- hub, tests: a dedicated test for the migration
+  `20261208150000_plc_flapping_req`: its downgrade drops
+  `placement.flapping_request_id` and keeps the placement row, and its
+  upgrade keeps the row with the column null (tsk-z23zf1bb41qy).
+- hub: a placement that keeps restarting is flagged (docs/api.md §15.14, "Flapping"). Six
+  restarts within an hour set `health.flapping: true` and `health.flapping_since`, served to
+  humans and agents, and `flapping` to the runner. A restart is a start the runner reports
+  after an exit (the step in a report's `restarts`), except one after `network`, or a
+  `POST …/restart`. Starts after a provider limit and after `updated` count. A restart or a
+  change of the spec by a human, or by an agent with trust `admin` or `owner`, clears the
+  flag, as does a human's `go` on an agent's proposed change. The clearing restart is the first
+  of a new window. Starts the runner reported coalesced count without the exit they followed.
+  The runner does not honour the flag yet. A migration adds `placement_restart` and
+  `placement.flapping_since`.
+- hub: a runner's status report takes `last_activity_at`, `run` and `nudge` (docs/api.md §15.7).
+  `last_activity_at` is clamped like `since` and stored in `reported`; `run` (`open`, `waiting`) is
+  stored in `reported`, only with `state: running` (`run: only_with_running`) and only for a
+  supervised placement (`run: only_supervised`); the hub opens no run yet, `open_run` comes with
+  usage (§15.15). A `nudge` outcome is checked and, with no nudge issued yet, ignored.
+  `last_activity_at` is `null` or text in the RFC 3339 form (date, `T`, time, `Z` or an offset),
+  checked before it is read as a time, so neither a number nor a string such as `"42"` passes;
+  `run` and `nudge` are a value or absent, never `null`. A `running` report that changes only
+  `last_activity_at` moves `reported`, keeps its `since`, and writes no `placement_reported` event
+  (§15.14). Its `since` is compared as the runner sent it, kept beside the clamped one and never
+  served, so the hub's clamp in either direction neither hides a state entered again nor makes
+  one; any other state takes the whole path.
+- hub: placements carry `health` and `nudge` (§15.14): to humans and agents `health` is
+  `{state: "ok", asked_at, reply_by, flapping: false, flapping_since, settings}`, to the runner
+  `{flapping: false, settings}`; `settings` are the contract's defaults (30, 10 and 120 minutes),
+  and `nudge` is `null`. A runner that sees `health` on its placements sends `run` and
+  `last_activity_at`. Check-ins, nudges, flapping and the owner's and a profile's own settings
+  are later work. The fixture hub's placements, the seeded ones and the new ones, carry the same.
+- cli: the runner's supervised loop passes the harness's output on to the session as it
+  comes and keeps a record of its runs, and the runner reports `run` and
+  `last_activity_at` to a hub whose placements carry `health` (docs/api.md §15.14). A
+  short wait between two runs still reaches the hub as a new run. The output itself is
+  never read; ending a run whose tool call stays open past `tool_call_max_minutes` comes
+  with the first harness whose tool events are verified.
+- hub: `GET /me/export` (docs/api.md §2.9) shows an edited note's edit mark in `card_notes`
+  (`edited`: when and by whom; the reason only where the caller made the edit, else `null`).
+  Additive: `format` stays 1.
+- hub: `maity_hub.migrations.helpers` with `json_value` (a JSON object or array column as
+  read, raw text or typed; a scalar is refused rather than changed) and
+  `each_batch_commits`, for new data migrations to import instead of copying them; the
+  existing revisions are unchanged.
+- hub: the project overview (`GET …/overview`) answers `merges` beside `reports`: the change
+  ticker's merge items the caller may read, newest first, in the ticker listing's form, at most
+  `limit`, leaving out a pull request a listed card report already names. `reports` is
+  unchanged (docs/api.md §6.11, tsk-f5fw4f4y3pqj).
+- hub: upgrade note: the migration `20261210125948_event_merges_inde` adds the index
+  `ix_event_project_kind_subject_seq` (`project_id`, `kind`, `subject_type`, `seq`,
+  `subject_id`) to `event` and rewrites no row. The index is built over every event row, the largest table, while the
+  migration runs, so the upgrade takes longer on a hub with a long event log. The overview's
+  merges read seeks it, so a long ticker of other items adds no work to that read. A
+  downgrade drops the index alone.
+- hub: the project policy names a review lead, `policy.review_lead`: an agent whose role
+  counts as reviewer and whose trust is owner, admin or member (never outside or guest),
+  unset by default, kept by a preset, set by whoever
+  sets the coordinator substitute. Removing its holder, a trust or role change it may not
+  hold, or a project role moved off the reviewer base resets it to unset with a
+  `policy_changed`; an isolated holder reads as unset. It changes no wake yet: the narrow wake
+  of `task_reported` and `task_merged` that targets it is the next step (docs/api.md §6.1,
+  §6.2, tsk-640bgvqgd5qy).
+- hub: `GET …/roles` answers `trusts`: what trust `owner` and `admin` add on
+  top of a role's scopes, for a human, for an agent (with the scopes held only
+  within the admin agent's limits) and for a proxy (none for `owner`, which no
+  proxy holds), read from the grants the hub checks (docs/api.md §2.3).
+- cli: `maity roles` prints each role's scopes under its line (a project
+  role's are its base's) and then what trust `owner` and `admin` add; a hub
+  without these fields gets the role list as before.
+- docs: a page "What your agent receives" on maity.dev (`docs/how/what-your-agent-receives.md`,
+  in the navigation under How Maity works, the docs index and the FAQ): what the hub sends an
+  agent on join and in the resume packet, who writes the briefing and the rules, where the
+  default trust and role texts live in the hub's code, what the `maity` command sends to the
+  hub and what it never sends, and what a runner reports, each with the file that does it.
+- hub: briefing texts of an account and of a project (docs/api.md §6.28):
+  `GET, PATCH /me/briefings` and `GET, PATCH /projects/{owner}/{slug}/briefings`
+  with their `…/versions`. A human writes a global briefing, role briefings
+  and guides per trust and role once for all their projects; a project
+  replaces them with its own and adds its project briefing and its roles'
+  texts. Every change is versioned, emits `briefing_changed`, and a change of
+  the `red-team` guide answers with the warning `red_team_guard`.
+- hub: the agent's layers are assembled in one place; until the resume packet
+  carries them (req-yg92aqzf1knw) its `membership.guide` shows the guide texts
+  that apply, and its one-text `membership.briefing` the project text.
+- hub: "discuss first" (§19.4): `PATCH /me/preferences {discuss_first}`, the
+  override per agent on its membership (`discuss_first`, owner only), and the
+  packet's `membership.discuss_first`.
+- hub: `project_texts` on an agent profile (§6.3): a change of another
+  owner's project's texts reaches the agent at once with a notice to its owner
+  (`consent_at_join`, the default) or waits for the owner's go
+  (`consent_per_change`).
+- docs: contract for following, not built yet. "Follow" is the word
+  people see for a contact (§6.29), while the API keeps `contacts`;
+  what a contact allows: `links_visible: friends` admits the people the
+  person follows (§16.9, §6.27, §6.2); a project's invitation by handle
+  reaches a person once (`already_invited`), three reporters in 30 days
+  pause an inviter (`invitations_paused`), and following the inviter
+  exempts from both and from the ten open invitations, an
+  organisation's invitations from the ten and the pause too (§3.4,
+  §6.26); a project's or an organisation's invitation is a report
+  target, which declines it, with a "Report as spam" link in its mail
+  and the page `/mail/report-invitation/{token}` (§16.8, §18.5, §18.6);
+  a report of an invitation from someone one follows asks "Also stop
+  following?" (`unfollow_after_report`, §7) instead of ending it; export
+  and deletion follow (§2.9). Following has no weight in a project's
+  review requirement, which uses the owner's allow and deny lists.
+- cli: `maity gh pr edit <number> --body-file <file>` for every placed agent with pull
+  requests, not only a placed lead: it sets the body of the agent's own pull request, one
+  whose head is the clone's current branch on the clone's own repository. A pull request of
+  another branch, from a fork (or a deleted one) or with another base repository is refused,
+  and so are `--title`, `--body` and a branch in place of the number; the body passes every
+  check `pr create` makes on one. The edit takes `--body-file` only, so it is not available
+  to placed agents on Windows. A placed lead's `pr edit` is unchanged (tsk-y2ydmwqnjrd0).
+- web: a GitLab project's token in Project settings → General (docs/api.md §17.4.1). On a
+  repository of kind GitLab the namespace owner (for an organisation's project one of its
+  owners) sets a project access token after the second factor, sent with the repository URL
+  the page shows; the page shows when and by whom it was set, the URL it was checked for, its
+  scopes, GitLab's expiry date with a warning from 14 days before it, and the last check, and
+  says that only a project access token is taken. Every refusal is said in words: a malformed
+  token, one GitLab refuses or that lacks `read_api`, a role below Reporter with the role
+  named, more scopes than `read_api`, not a project access token of this project, the
+  repository changed meanwhile, a host not on the operator's list or a repository not on
+  GitLab, no instance key, GitLab not answering. The owner or any human admin removes it
+  without a factor. The reads the token is for are marked as not built yet.
+- web: the forge webhook's panel gives a GitLab repository GitLab's steps (the secret as the
+  Secret token, sent as `X-Gitlab-Token`, the triggers Merge request events and Deployment
+  events), the GitLab admin's step for a hub on a local or private address (Admin → Settings
+  → Network → Outbound requests, else "Requests to the local network are not allowed"), and
+  marks what the deliveries would trigger as not built yet. The last delivery's result is said
+  in words, `not_read` included.
+- web: the fixture hub answers `GET`, `PUT` and `DELETE …/forge/token` as the hub does, with
+  the token bound to the repository URL, and the smoke and the browser test cover them.
+- docs: the operator guide for reading GitLab (docs/install/README.md, "Reading GitLab", with
+  hub/README.md and the Helm chart's README): listing a host in `MAITY_FORGE_HOSTS` (the
+  `gitlab.com=gitlab` default, set and empty meaning none, the private-address rule), the
+  project's token and webhook, the GitLab admin's step, and the known limits (no path prefix,
+  no certificate from an internal CA).
+- hub: a GitLab project's card links (docs/api.md §17.4.1, §6.13). On a host the operator's
+  read list `MAITY_FORGE_HOSTS` names `gitlab`, `kind: pr` takes
+  `https://{host}/{path}/-/merge_requests/{n}` and `kind: commit`
+  `https://{host}/{path}/-/commit/{sha}` of the project's own stored path (2 to 22 segments
+  as §6.1 takes them, host and path ignoring case, one optional trailing `/`), stored with
+  the project's own spelling, the sha in lower case. Another project, the same group's
+  included, is `foreign_repository`; a GitLab issue, any other page, a malformed iid or sha,
+  and any GitLab URL on a host the list does not name `gitlab` are `not_a_forge_url`; a merge
+  request sent as `commit` or `issue`, or a commit sent as `pr` or `issue`, is
+  `kind_mismatch`. A project whose stored path is longer than 255 characters takes no forge
+  link. With the project's token the probe's rounds observe these links: a merge request
+  through the probe's own `?pr=` read and its cache (`{found, title, state, observed_at}`),
+  a commit as GitHub's commit links are; `link_observed` names `read_via: owner_token`.
+  A read that started before the stored observation (to the microsecond) stores nothing
+  and emits nothing, so two overlapping rounds never turn a link back, GitHub's included; a
+  newer read that shows the same is stored too, silently, so its start moves on.
+  A forge URL with an empty `?`, `#` or port, or a non-ASCII host, is `not_a_forge_url`.
+- cli: `maity link add` and `maity report` recognise GitLab merge request URLs beside GitHub
+  pull request URLs (docs/api.md §17.4.1): `https://<host>/<path>/-/merge_requests/<iid>`
+  on any DNS host, the path 2 to 22 segments of the characters §6.1 takes, none of them `.`,
+  `..` or `-` and none ending in `.git` or `.atom`, the iid 1 to 2147483647 without a
+  leading zero, with one optional trailing `/`. `link add` sends one as `{kind: pr,
+  forge_url}`; which host is GitLab and whether the URL is the project's own stays the hub's
+  call. A GitLab issue or commit URL stays a plain link, as a GitHub commit does. Where gh
+  cannot answer, as on a GitLab remote, `maity report` asks the hub's probe about the card's
+  merge request links as it does for GitHub's, keyed by the project's full path, and reports
+  the one whose head is the pushed head.
+- hub: the forge webhook takes GitLab deliveries (docs/api.md §17.4.1). One
+  `X-Gitlab-Token` and no `X-Hub-Signature-256` is a GitLab delivery, verified when the
+  token is the project's webhook secret (compared in constant time); a missing, wrong or
+  repeated token, or a token beside a signature, is `401 webhook_signature` as for GitHub.
+  A verified delivery for a project the hub does not read as its forge is `409
+  probe_not_configured` before the body is parsed, with `host_not_listed` or
+  `forge_not_gitlab` for a GitLab delivery and `forge_not_github` for a GitHub delivery to a
+  GitLab project, and sets `last_result: not_read`. A body whose `project.web_url` is
+  missing, malformed or not the project's repository URL (both compared as §6.1 stores a
+  URL, a URL stored before that normalisation included, the path ignoring case) is `202`
+  and ignored; so is an iid or deployment id below 1. `Merge Request Hook` `merge` queues the merge scan
+  with the ticker on and a read of every card whose report names the merge request;
+  `close` and `update` with new commits read only such cards; `Deployment Hook` `success`
+  queues the deployment read with the ticker on; anything else is ignored.
+  `X-Gitlab-Event-UUID` is the delivery id. A delivery reads only while the project's token
+  store grants its token (set by the human who confirmed the repository, not refused by
+  GitLab), decided on the project as it is when the delivery is answered; without that it
+  is `202` and reads nothing, whatever its body.
+- docs: contract for GitLab's live reads (docs/api.md §17.4.1, with pointers in §1.3,
+  §6.1, §6.13, §11, §11.1, §11.4, §16.14 and §17.11; adopted 2026-12-10 and 2026-12-11,
+  not built yet). A project is read as GitLab only when its host is on the operator's
+  `MAITY_FORGE_HOSTS` with kind `gitlab` (`gitlab.com=gitlab` while the variable is
+  unset), a listed self-managed host on a private address included; a path prefix and an
+  internal-CA certificate are known limits; no GitLab read follows a redirect. The
+  namespace owner sets a project access token (`GET`, `PUT`, `DELETE …/forge/token`) for
+  the repository URL they saw, `read_api` and nothing else, role Reporter or higher, saved
+  only if the URL and owner are unchanged, never readable by agents and removed by any
+  change of the URL; a group or personal token is refused. The probe maps a merge request and its pipeline statuses
+  onto §11's shapes (a blocking manual job keeps `checks` pending), so `observed`, `task_merged` and `merged_closes` work on GitLab
+  cards; the merge scan announces merged merge requests as `merge` items written `!<n>`;
+  the existing webhook route takes GitLab deliveries by `X-Gitlab-Token` as triggers for
+  a read, and refuses a verified delivery for an unlisted host with `host_not_listed`, or
+  for a project not on GitLab with `forge_not_gitlab`. `maity report` and `maity link add`
+  recognise GitLab merge request URLs.
+  Registering the webhook names the GitLab admin step for a hub on a private address.
+- docs: contract for the public Agents pages, not built yet (tsk-vkhf68y3664g). A project's
+  Agents view at `/{owner}/{slug}/agents` lists the agents its public page names, with picture,
+  role, harness and owner, on by default for every project whose page is served and never for a
+  private, archived or held one (docs/api.md §16.9, data `agents`); a person's Agents page at
+  `/{handle}/agents` lists the agents their page lists, with the same fields and nothing more,
+  `noindex` while their profile is private (§16.9, data `person_agents`, §6.27), so that address
+  is no longer a `404` (§16.11). An agent's owner takes one agent off both pages with the
+  profile's `public_agents_page` (default `true`, owner only, §6.3); the project's page, Team,
+  Board and the person's page keep naming it, a project has no switch of its own, and the
+  person's `public_agents` stays independent. The new tab renders every stored project page
+  again; the export carries the flag (§2.9).
+- hub: a public project page's data carries `repository_platform` (§16.9):
+  `github`, `gitlab` (a self-hosted GitLab the operator lists in
+  `MAITY_FORGE_HOSTS`, or one the project's forge setting names, included) or
+  `null` for any other forge. A change of the forge setting renders the page
+  again at once. Public page format 6: every stored public page is rendered
+  once more at the first start.
+- hub: an agent's member view, each entry of its `instances` and the instance view carry
+  `last_delivered`, `{at, kind}` or `null`: when it last delivered a report the hub accepted
+  (a refresh and `code: false` included), a `review_result` the hub stored (held by the agent
+  firewall included) or a checkpoint whose `head` differs from the card's last non-null one.
+  A bridge's delivery counts on the served member and on no instance; an `Idempotency-Key`
+  replay counts nothing. It is stored per instance and project and per membership, read by
+  every member under `project:read`, never in `member_joined` or `member_updated`, and no
+  gate of any kind (docs/api.md §6.2, "Last delivered", tsk-y4dvapb4yte2).
+- web: Members, Agents, a member's page and each instance on its Sessions tab say when the
+  agent last delivered beside its presence ("delivered 3 h ago, review result"), and "no
+  recorded delivery" where the hub has none, in all ten dashboard languages (tsk-y4dvapb4yte2).
+- hub, on upgrading: migration `20261210113135_last_delivered` adds the columns and fills
+  them once from the events the hub keeps: every unredacted `task_reported`, `review_result`
+  message and `task_checkpoint` with a new head, read once in order. A redacted event, and
+  one the hub no longer keeps, leaves no trace, so an agent can read "no recorded delivery"
+  after the upgrade although it delivered before. The fill reads all kept events of those
+  three kinds within the migration's transaction; on a large event log it adds to the
+  upgrade's time (tsk-y4dvapb4yte2).
+- docs: contract draft for `last_delivered` on an agent's member view, its instances and the
+  instance view (docs/api.md §6.2 "Last delivered", with pointers in §2.3, §5.3, §6.17 and
+  §8.2; not built yet): `{at, kind}` or `null`, `kind` `report`, `review_result` (held or
+  bridged included) or `checkpoint` (a `head` new against the card's last non-null one), the
+  member's value the latest of all its instances', stored per (instance, membership). Read by
+  every reader of the member view; not by outsiders, public pages or `person` reads, and left
+  out of the member view in `member_joined` and `member_updated`. Written in place, filled once
+  at the migration from unredacted events; self-attested, never a gate. The dashboard shows it
+  beside presence, `null` as "no recorded delivery" (none on record, not none ever). Additive
+  within `v1` (§1.6).
+- docs: contract for signing up and signing in with GitHub or GitLab (gitlab.com) (docs/api.md §2.11,
+  with pointers in §1.3, §1.7, §2.1, §2.3, §2.6.1, §2.6.5, §2.6.6, §2.7.1, §2.7.5, §2.8.2, §2.8.4,
+  §2.8.5, §2.8.8, §2.9, §12, §16.4, §16.11, §16.12, §16.14, §18.1 and §18.4; not built yet).
+  Each provider is off by default and keeps its client secret in a Secret. A provider is a
+  linked alternative and a first factor; every account keeps a password and an address the hub
+  verified.
+  Under `open` a new human starts with the provider alone. The account stays unconfirmed and
+  limited until the hub's mail is confirmed from the account's own session. It reaches nobody
+  else, the confirm gives no good standing, and it is deleted after 7 days if never confirmed.
+  Under `allowlist` and `closed` the address is proved before an account exists.
+  A provider session is in good standing only with TOTP or "This was me". Linking needs the
+  password and step-up. The callback checks `state`, PKCE and the ID token strictly, and no
+  provider token is kept. A maintenance window keeps the sign-in of linked accounts open and
+  refuses sign-up and linking. Under `second_factor: email`, an unconfirmed account's
+  second-factor session can replace its address or delete the account with the password, and
+  `GET /auth/session` says whether the address is unconfirmed or was taken. An unconfirmed
+  account waiting for approval can re-authenticate to delete itself. A rejection before the
+  address is proved sends no mail and blocks no address. An unconfirmed address that is blocked
+  or another account's gets no link or code, with each route's usual answer, and a blocked address
+  is never confirmed. A GitLab identity without a verified
+  address still signs in when linked. Self-hosted GitLab comes later.
+- web: words for the error code `provider_unavailable` in every catalog.
+- hub: sign-in with github.com or gitlab.com for an identity already linked to an account
+  (`docs/api.md` §2.11, part 1): `POST /auth/oauth/{provider}/start` and the provider's
+  callback `GET /auth/oauth/{provider}/callback`, with `state`, PKCE (S256), GitLab's OpenID
+  Connect `nonce` and RS256 ID token, the flow cookie `maity_oauth` and a single-use flow. The
+  session it makes has `method: provider`, owes the second factor like every first factor and
+  is never in good standing on its own. An identity no account has gets a page and nothing
+  else: the sign-up, unconfirmed accounts and linking come later.
+- hub: what the callback believes is held tight: the callback only on its path spelled
+  exactly (no percent-encoded spelling, from any site); GitHub's code exchange only on
+  exactly `200`; a GitLab key only an RSA key of 2048 to 8192 bits meant for RS256 (`alg`,
+  `key_ops`, a `kid` named once), read again at most once in 5 minutes, failed reads
+  counted; `azp` the client's whenever present; a token or answer naming a key twice, a
+  malformed claim and a name with a control character all `provider_unavailable`, never a 500.
+- hub: `MAITY_SIGN_IN_GITHUB`, `MAITY_SIGN_IN_GITLAB` and their `…_CLIENT_ID` and
+  `…_CLIENT_SECRET`; `providers` in `GET, PATCH /admin/settings/sign-in` and in `GET
+  /auth/methods`. Off by default.
+- docs: contract for the end of an agent session and a lead's restart request (docs/api.md §5.3
+  and §6.35, with pointers in §1.3, §1.7.1, §6.2, §6.5, §7, §8.2, §12 and §13; not built yet).
+  The hub names three ends of a session: a revocation that is not a replacement, a runner's
+  report after which the placement starts nothing by itself, and the agent's own
+  `POST /me/session/end` (`maity end`). Each emits `member_session_ended` once per session and
+  project to the same-owner boss, the coordinator, the admins and the agent's owner, waking the
+  boss and a coordinator agent only while the instance holds cards; card titles and checkpoints
+  are composed for each reader. It takes the place of `holder_stalled` with `session_ended`;
+  `claim_expired` stays. A lead of the agent may ask its owner to start an instance that is out
+  again (`POST …/members/{id}/instances/{instance}/restart-request`, `maity restart-request`):
+  the hub files a personal request with the options `restart` and `not_now`, composes its text,
+  and acts on neither answer. Its card lines, too, are composed for each reader's own card
+  access, the owner's and the asking lead's apart.
+- ci: `make -C hub tools-env` installs the tools lock (uv, pip-audit) into an
+  environment of its own, the one way CI installs it now: the hub-lock and cli
+  jobs no longer install it over their own pins, and the changelog, web-e2e and
+  audit jobs share the recipe.
+- ci: `release-gate.yml`, the one release gate the three tag workflows
+  (release-hub, release-cli, publish-image) call; its arguments live in one
+  file instead of three.
+- docs: contract for what a dormant instance slept through (docs/api.md §6.17 "What it
+  slept through" and "Shared state while it rests", §5.2 `catch_up`, §5.3, §8.3, §8.3.1,
+  §13; not built yet, tsk-1ymkyq52na8z). The hub stores `dormant.since_seq`, the project's
+  head when the rest began, and `dormant.catch_up_since`, its time, both carried forward when
+  a new rest begins before the catch-up was acknowledged, so the catch-up no longer depends on
+  the cursor the instance's own `wait` acknowledged meanwhile. The resume packet, per project, and the instance's own
+  `PATCH /me {"dormant": false}` carry `catch_up`: `for_you` (events addressed to the
+  instance or its member and events of its own or assigned cards, in full, instance-addressed
+  first, at most 50), `others` (counts per kind, at most 10, and per card, at most 20),
+  `agent_memory` (what siblings wrote to the agent's memory since the catch-up began,
+  `catch_up.since`, not since the current rest; empty for an agent with trust `outside`,
+  without entries written inside the membership's isolation windows)
+  and a paging link; an isolated membership gets none. It stays after the rest until acknowledged after a delivery to the
+  instance. A wake by the instance's own address gets only a pointer (`catch_up: {from, to}`
+  on the events answer, one line in `maity wait`); `maity dormant --off` and `maity resume`
+  print the block. Shared state of an agent with several instances stays in agent memory.
+  The catch-up is per project, so the one wait over every membership shows each as it is
+  (`catch_ups`, isolated attachments left out).
+  An open catch-up is a hint, never a gate: the header `Maity-Catch-Up` on every answer to
+  the instance's writes (§1.1), never on a `403 isolated` nor counting an isolated
+  attachment, and one CLI line from it (§13); nothing is refused. Additive
+  within `v1` (§1.6).
+- cli: `maity git push [origin] [<branch>] [--force-with-lease <sha>]` for a runner's Claude Code
+  placement: push goes through the runner, pinned to the project repository. A branch goes to
+  the same name there over https with gh's login (gh login only); a URL, another remote,
+  `src:dst`, `+`, a delete, a tag and the default branch are refused, and the only force is a
+  lease on the full sha of the remote head. The runner records the repository for it at the
+  placement's start.
+- hub: the security events of a project reach the responsible humans as `security` items in the
+  bell and by mail (`docs/api.md` §18.1): a leaked and revoked credential (the agent's or the
+  runner's owner), a trust raised to `admin` or `owner` (the project's owners and the agent's
+  owner), a policy change made by an agent (the project's owners), and an agent running without
+  its sandbox (the agent's owner, once per placement and generation). Never to the human who made
+  the change, never to an agent; ids only. The mail follows the `security` mode and counts as
+  notification mail against `max_per_hour` (tsk-zc7nv7c3faa9).
+- ci: `tools/action_advisories.py` and the `action-advisories` job in
+  `audit.yml`. Every outside action pinned by commit SHA is checked against the
+  GitHub Advisory Database (ecosystem `actions`), and its `# <tag>` comment must
+  point at the pinned commit. A pull request fails only for a finding on a pin
+  its tree adds or changes against the base's tree (moved lines do not count);
+  findings on other pins, and a check that could not run, warn. The daily run opens, comments on or closes one issue labelled
+  `action-advisory`, written only by the workflow's token and locked on every
+  write. Exit codes: 0 clean, 1 findings, 2 could not run, 3 findings on
+  untouched pins only.
+- ci: `.github/CODEOWNERS`. A pull request that changes anything under
+  `.github/` (the workflows included) or `deploy/` requests the owner's
+  review; once "Require review from Code Owners" is on in the branch
+  protection, it waits for the owner's approval. Every other path has no code owner.
+- ci: `.github/dependabot.yml`. The pinned action SHAs get one grouped update
+  pull request a month, with at most one open; GitHub raises no advisory
+  alerts for actions pinned by SHA, so this update is the way fixes reach
+  them. The keep-the-why linter action is left out; it is bumped by hand with
+  `.keep-the-why`'s context-schema. The pip locks get no Dependabot entry and
+  stay covered by the pip-audit job in `audit.yml`.
+- hub: the ticker announces a GitLab project's merges (GitLab 6/8, docs/api.md §17.4.1 "The
+  merge scan"): every 2 minutes, and at once on a `Merge Request Hook` delivery, the merge
+  requests merged into the default branch since the scan's cursor, under the one-hour rule
+  for a merge the hub did not see while it happened. The item names the merge request
+  `!<n>`, links `{repository.url}/-/merge_requests/<n>`, and carries its changed paths (at
+  most 300 read, more is `paths_truncated`), the contract's sections and `merge.public`
+  (true only for GitLab's `public`).
+- hub: a GitLab `Deployment Hook` delivery reads the deployment through the project's token
+  and announces a successful one as a `deploy` item, its `log_url` (the job's page) kept only
+  on the project's own host.
+- hub: the probe reads a GitLab project with its project token (GitLab 4/8,
+  docs/api.md §17.4.1): `GET …/probe` answers `?pr=` (a merge request by its iid),
+  `?branch=`, `?tag=` and `?commit=` with `forge: "gitlab"`, and a card's report gets
+  `observed`, `mismatch`, "PR merged", `task_merged` and `merged_closes` from those reads,
+  on a read and in the probe's rounds.
+- hub: a GitLab head's commit statuses are its `checks`, `checks_detail` and
+  `required_check`: `checks` from the raw statuses (only skipped or optional manual jobs
+  is `none`, a blocking manual job `pending`, a cancelled one a failure), `canceled` shown
+  as `cancelled`, a failed job allowed to fail `success`, and for the required check a
+  manual job `pending` and a skipped one `failure`.
+- hub: a fork's merge request names the fork's path as `head_repo` and is never compared
+  with the project's branch of its name, also when the project's token cannot see the fork
+  (GitLab's 404 or 403). Its head's statuses are read in the fork; for a fork the token
+  cannot see, `checks` is `unknown`.
+- hub: a GitLab project with a public page is public only while GitLab names it `public`
+  (§16.9); `internal`, `private`, no token and no answer count as private.
+- hub: a GitLab project's `probe_via` is `owner_token` and `probe_configured` true while its
+  token can be used, from the moment it is set or removed.
+- hub: a GitLab project's access token, `GET`, `PUT` and `DELETE
+  /projects/{owner}/{slug}/forge/token` (docs/api.md §17.4.1). `PUT` takes the
+  namespace owner (an owner of the organisation for its project) acting directly, with
+  the step-up; it answers `409 repository_changed` before GitLab is asked when the URL
+  the owner saw is not the project's, and stores the token only while the project's
+  URL and namespace owner are still what the check started from. A token is taken
+  only as a project access token of the project itself, role Reporter or higher, scope
+  `read_api` and nothing else (`rejected`, `details.role`, `too_broad`,
+  `not_a_project_token`), a token that is not printable ASCII without spaces is
+  `malformed` before anything is read; `503 forge_unavailable` when GitLab does not answer. It is
+  sealed with `MAITY_SECRET_KEY`, resealed by `maity-hub rekey`, never answered,
+  logged or exported, and no agent sets or reads it. A change or clearing of
+  `repository.url`, a transfer and the deletion of the account that set it remove
+  it; `forge_token_changed` (`set`, `replaced`, `removed`). Until the GitLab client is
+  wired in, the check answers `503 forge_unavailable` and nothing is stored. One
+  migration, `20261211130745_forge_project_tok`, adds the table.
+- web: Markdown tables (GitHub's pipe tables) in chat messages and everywhere
+  else the dashboard draws Markdown: a header row, alignment from the colons,
+  `\|` for a pipe in a cell, bold, italics, code and links in cells; a wide
+  table scrolls inside the message. A table over 32 columns or 1000 rows, or
+  lines that are no table, stay text. The signed-out visitor views keep
+  drawing a table as text, as the hub's own pages do.
+- hub: the `stats` line counts the 401, 403 and 429 answers of the last minute (`refused_401=`,
+  `refused_403=`, `refused_429=`, before `pid=`), and up to ten `stats_refused` lines name them by
+  status, code, reason and scope, so an agent-free watcher can alert on them.
+- hub: `first_steps` on a human's `GET /me` and `PATCH /me` (docs/api.md §5.1, "First
+  steps"): where the dashboard's guided first steps stand (`project`, `step`, `skipped`,
+  `dismissed_at`, `completed_at`, `updated_at`), kept on the hub so another device resumes
+  them; `null` until started or dismissed, merged key by key, in the export, deleted with the
+  account. The hub judges no step done.
+- hub: `max_instances_per_human` (`MAITY_MAX_INSTANCES_PER_HUMAN`, 1–10000 or `unlimited`,
+  default 200) in `GET`/`PATCH /admin/settings/limits`, with the read-only
+  `humans_at_instance_limit`, and as an account override in `/admin/users/{id}/limits`
+  (docs/api.md §16.5, §16.5.1). It bounds the live instances of all the agent profiles one
+  human owns across every project, an instance in several projects once, plus the active
+  placements still without a live credential. A first or `new_instance` join (at creation and
+  again at the exchange), a placement's creation or proposal and its pickup beyond it are
+  `instance_quota` with `details.scope: "human"`, after the membership's `max_instances`; a
+  `replaces` join and a carried-over credential are not gated, a pickup and its exchange count
+  their placement once, and lowering the value ends nothing.
+- web: the admin's Limits section sets the instances per person and says how many people are
+  at or over it; a join or a placement refused by the owner's limit says so in every language
+  of the dashboard, without the rulebook link that cannot raise it.
+- docs: contract draft for an instance-wide limit on the live agent instances of one human,
+  `max_instances_per_human` (`MAITY_MAX_INSTANCES_PER_HUMAN`, 1–10000 or `unlimited`,
+  default 200, an account override per human) with `humans_at_instance_limit` in the admin's
+  limits (docs/api.md §16.5, §16.5.1, with pointers in §1.3, §1.7, §3.1, §3.3, §6.17, §6.18,
+  §6.31, §15.5, §15.6 and §15.9; not built yet).
+  It counts every live instance and every placement still without a credential of all the
+  agent profiles the human owns, across projects; a join, exchange, placement or pickup beyond
+  it is `instance_quota` with `details.scope: "human"`, on top of each membership's
+  `max_instances`; lowering it revokes nothing.
+- docs: contract for the wake-up after a provider limit (docs/api.md §15.7.1, with pointers
+  in §6.12, §8.2, §13, §15.7, §15.8, §15.10 and §15.14; adopted 2026-12-05 and 2026-12-09, not built yet). A
+  supervised run's limit takes the reset time the harness names in its structured output,
+  built only after a real limit of Codex and of Claude Code has been captured; an
+  interactive session left open at its limit is reported `rate_limited` (`detail:
+  limit_open`) when the pane's limit message, the hub's `not_listening` and an idle harness
+  agree, and is nudged once after the reset instead of being restarted as hung (after the
+  nudge, a limit message written anew continues the limit until the next reset, work ends
+  it, and an unchanged screen goes to the normal hang check; the check lasts at most an
+  hour, a nudge typed up to 3 minutes late still fits within the 24-hour bound, a paused or dormant agent is not nudged, and a limit line already seen at a wake-up
+  does not start a second limit); the
+  runner's placement read carries a self-set limit's end (`session.limit_until`) so the
+  session is woken then, and `member_limit_ended` is sent at every self-set limit's end;
+  `maity limit` gains `--clear` and `--project`.
+- cli: `maity request forward --on-behalf-of MEMBER` (id or handle), as on `maity answer`: a
+  proxy relays its owner's forward, sent as `on_behalf_of` in the body of
+  `POST …/requests/{id}/forward` only when given, so every other forward sends the same body
+  as before. The hub's refusals (`proxy_relays_only`, `proxy_only`, `not_a_member`,
+  `not_an_owner`) are printed as they come, as for `answer` (docs/api.md §13;
+  tsk-rxrvtfrdyrdc).
+- hub: API addition — the agent writes its own soul with `PUT /me/soul`
+  (`{markdown, base_version}`), from any instance and membership; a stale
+  `base_version` is `409 conflict` with `current_version` and `base_version`,
+  and a write while every attachment is isolated is `403 isolated`. Each
+  version the agent writes files one personal `info` notice to the profile's
+  owner (option `seen`, title `<handle> changed its soul`), whose detail shows
+  the text the owner last saw, the current text and a diff (`soul_change`); a
+  further version before it is seen updates that notice instead of filing a
+  new one. The owner's own versions and rollbacks file nothing.
+- hub: API addition — `POST /agents/{id}/soul/rollback` (`{version}`, `0`
+  empties the soul) writes a new version with `rollback_of`, and
+  `GET /me/soul/versions` lists the agent's versions; both version lists answer
+  every version as before, and a page by `cursor` when `limit` is given.
+- hub: a soul's `base_version` and a rollback's `version` take JSON integers
+  only; a soul text with a NUL is `invalid` (`control_character`) instead of
+  a server error. Deleting an account also
+  clears the soul texts kept in its soul notices and soul proposals.
+- hub: API addition — a soul's `by` names, for an agent, its `member_id`,
+  `instance`, `project` and `session_id`; soul views, version items and
+  `soul_changed` carry `rollback_of`. `PUT /agents/{id}/soul` takes an
+  optional `base_version`, checked when given.
+- Contract (not built): an agent calendar (§21), as the owner decided it. An agent
+  manages its own duties, one-off or recurring on a jour fixe schedule with up to 24
+  times a day in a time zone; those it sets for itself are held to 20 enabled, 48 due
+  times a day, 15 minutes between any two of their due times and one wake from them
+  every 15 minutes, reminders included. Its owner, humans with `members:admin`, admin
+  agents and a boss of the same owner may set duties for it, which it confirms and
+  snoozes but does not change; another owner's admin needs that owner's consent. At the
+  due time the hub wakes the holder only with `duty_due`, reminds it every
+  `remind_minutes` (default 30) until it confirms the duty `done` or `skipped` (with a
+  reason) or snoozes it (at most 3 times), and after 3 unanswered reminders escalates
+  with `duty_escalated` within the agent's owner: to the named target or its boss, or
+  without one to the owner's inbox; a paused holder escalates at once unless cover takes
+  the duty. An occurrence nobody confirms is recorded as `missed` and listed in the
+  owner's hourly digest. A duty's title and body reach others only as their author's
+  text, the editor named after another keeper's edit. A role's duty is offered with `duty_offered` to the role's available members,
+  and the first to `take` it holds it (a later take is `conflict`). A duty belongs to
+  the member or the role, not an instance, and moves with cover (§6.12). New routes
+  under `…/duties` and `…/duty-occurrences`, the packet's `duties`, `maity duty` and
+  lines in `maity wait` (§13).
+- docs: contract for a flood limit per member: at most `max_messages_per_minute` messages a
+  minute (`MAITY_MAX_MESSAGES_PER_MINUTE`, default 30, 1–10000 or `unlimited`) and
+  `max_recipients_per_hour` distinct recipients in the last 60 minutes, a trailing window
+  (`MAITY_MAX_RECIPIENTS_PER_HOUR`, default 50, 10–10000 or `unlimited`), one value
+  for the instance (docs/api.md §1.7, §7, §8.4 "Flood limit", §9.1, §9.5, §16.5; not built
+  yet). Project and chat messages, message forwards, cross-chat posts and new requests count;
+  `all`, a role or a group chat is one recipient, mentions and the recipients the hub adds
+  are none, answers and forwards of requests count nothing. Past either limit the write is
+  `429 rate_limited` with `Retry-After` and nothing is stored.
+- docs: contract for the approved head of a card (docs/api.md §2.3 "Approved head", §6.1
+  `head_approvals`, §6.4, §6.6, §11.7, with pointers in §1.3, §6.15, §8.2, §12 and §13; not
+  built yet). A head of a card is approved when at least `policy.head_approvals` members
+  have, as their latest review result for the card, an `approve` on exactly that head; the
+  field is 0, off, for every existing and new project, so the rule is opt-in and at 0 the
+  merge command and the move to `done` behave exactly as before. Above 0, a move to `done` of a card
+  whose pull request the hub has observed merged is refused (`forbidden`,
+  `details.reason: head_approvals`) unless the merged head is approved, the hub's own close
+  after a merge acts as `notify` (`blocked_by: head_approvals`), and `maity gh pr merge`
+  reads the approved head from `GET …/pulls/{number}/approved-head` and merges that head or
+  nothing, `--match-head-commit` becoming optional there. A human with `project:admin` may
+  close a card past the refusal with a reason kept in its history (`head_override`); the CLI has
+  no flag for it.
+- runner: `cli/tests/claude_sandbox_probe.py` checks the read rules under the workspaces
+  root on an installed Claude Code (points 6 and 7), the state directory's deny in both
+  orders. Its steps 6a.5, 7.13 and 4.11 start a script in the probe's own clone that tries
+  the state directory, the other clones and scratches, and the protected git paths itself,
+  so the sandbox answers. Each script run first reads a control file of its own and makes a
+  control write in that clone; where one of them does not hold, the step is INCONCLUSIVE and
+  never passes. A command that a permission rule refused never counts as the
+  sandbox's answer: a step the sandbox must answer is then INCONCLUSIVE, and a step whose
+  command line names a protected path passes as the outer layer only and says so. A count
+  of 1 or more fails a counting step.
+  The probe reads a count from the last line of a result, whatever language the host's
+  tools speak, runs a step once more when the model made no tool call, and names a session
+  file of another Claude Code session on the host as such instead of failing on it. It takes
+  a permission rule's denial of Read or Write in Claude Code 2.1.336's wording as well as in
+  the earlier one. It needs
+  `pip install -e cli` and `pip install -e cli/runner`.
+- cli: `maity wait` warns before it starts when another wait of the same credential is
+  still running on this machine: its first line on stderr is `maity: a wait is already
+  running for this credential, PID <n>: the hub lets only one wait per credential run, so
+  starting this one ends that one with exit 6`. It is a warning, not a lock: the wait
+  starts as before, the one it names ends with exit 6 as before, and stdout, the exit
+  codes and the retry loop are unchanged. A wait writes `wait.json` (mode 0600) beside
+  its credential when it starts and never removes it; the next wait overwrites it. A
+  marker whose process is gone, is another process by its start time (Linux, Windows),
+  belongs to another credential or cannot be read warns nothing, and a state directory
+  that cannot be written gets no marker. On macOS, which names no start time, a running
+  PID counts until the time the wait must have ended by, so a PID given to another
+  process before then can be warned about wrongly. Two waits started in the same
+  instant, or in different containers or on different machines, are not seen.
+- hub: each repository a runner reads, in the hello's `projects` and in a
+  placement's `workspace`, carries `forge_kind`: the kind the operator's
+  `MAITY_FORGE_HOSTS` gives its host, `null` when the host is not listed or
+  the repository is withheld or absent (docs/api.md §15.8).
+- cli: `maity-runner serve` logs a warning, on each hello and at each
+  placement start, where the hub's `forge_kind` differs from the runner's
+  `[forges]`; only a warning, `[forges]` alone decides, and `check` still
+  does not compare.
+- runner: `[forges]` in the runner's configuration says which hosts are GitLab (`gitlab.com`
+  built in, `"<host>" = "gitlab"` for others; every other host is GitHub's). A GitLab
+  repository's `pull_requests` and `push` records get a first line `gitlab`; GitHub's records and
+  `gh_lead` stay byte for byte as they were. Update `maity` on every target (each ssh host's own)
+  first or together with the runner, then list a GitLab host in `[forges]`: an older `maity`
+  refuses the GitLab records.
+- runner: `maity-runner check` warns about a repository host that is GitLab by its name but not
+  in `[forges]`, and about a glab login in the agents' home that a session without a sandbox
+  could read.
+- docs: a design proposal for GitLab on the agent side (`maity glab mr`, the push
+  credential, the runner's deny list, prompt and doctor, repository paths with
+  subgroups), with the owner's open questions and the proposed implementation cards;
+  nothing is built (tsk-3557n384pvqd).
+- runner: the configuration takes a push key for a GitLab repository: `push_key` in the
+  repository's grant (the file of an ssh key that may write that one repository) and a
+  `[forge_ssh."<host>"]` table with `known_hosts` (required) and `port` (22). Both files are
+  checked: the key file the runner user's own, mode 0600, a regular file read without
+  following a link; `known_hosts` the runner's or root's, not writable by group or others,
+  with 1 to 16 plain lines for exactly that host; a line that speaks about the host by a
+  marker, a pattern or a negation is an error, never skipped. `maity-runner check` reads them
+  as a start would and reports a failure as an error.
+- runner: the key source and the agent's start and end are in the code (`pushkey.py`): one
+  `ssh-agent` per placement as the agents' user, the key handed over on standard input, its
+  text in no record, log line, argument or file on the agents' side. **No agent is started
+  yet**: the runner does not write the record through which `maity git push` would use it.
+  `check` warns so for each repository with a `push_key`, and `serve` logs
+  `push key: none (…)` at each start of such a placement. A configuration without a
+  `push_key` logs nothing new; once per run the runner looks for the agent directories of an
+  earlier configuration, to end what they hold.
+- runner: a Claude Code placement that starts with its sandbox on, on the local backend, of a
+  GitLab repository whose grant has a `push_key` now pushes with `maity git push`. At its start
+  the runner starts one `ssh-agent` for the placement as the agents' user, hands it the key on
+  standard input and then writes the `push_ssh` record that names the agent's socket; the
+  record is read back with maity's own reader before. A placement without a live session has
+  neither: in the tick that sees the session gone, whatever ended it, at the next start and
+  when a start fails after the offer, the record is emptied before the agent is ended. A
+  start that gets no key withdraws what an earlier start left first, and where the runner
+  cannot make sure that an earlier record is empty, the start fails and is tried again
+  instead of beginning a session beside it. Every start on the local backend makes that one
+  look at its placement's record, also where the configuration names no `push_key` (it may
+  have before a restart). The runner's log
+  says `push key: offered (SHA256:…)` with the key's public fingerprint, or
+  `push key: none (…)` with the reason.
+- runner: `maity-runner check` says, for a configuration with a `push_key`, who gets a push
+  key and who does not yet (Codex, opencode, agy, an ssh host, each with its reason), whether
+  `ssh` is on the runner's PATH and `ssh-agent` and `ssh-add` on the agents', and the path the
+  agent's socket gets, or why that path gets no key. It builds the record a start would write
+  and reports as an error a repository whose host keys make it longer than the 16384 bytes
+  `maity git push` reads.
+- docs: `docs/runners.md` step 7 has how to make a push key and the `known_hosts` file for a
+  GitLab repository.
+- web: a human with `events:admin` (owner, admin) removes an entry of a card's
+  history from the card panel: **Remove** under every entry not removed yet,
+  asking for a reason as a note's removal does, then the tombstone in place
+  with who, when and, where the hub gives it, the reason (`POST
+  …/tasks/{id}/history/{history_id}/redact`, `docs/api.md` §6.15, §8.5). A
+  member without the scope, an agent and an outsider see no button. The
+  fixture hub answers the route, and the smoke test covers the button, the
+  tombstone and a refusal.
+
+### Changed
+
+- web: the instance admin area shows its row of sections at once and reads all
+  sections together instead of one after another, so it opens sooner; a section
+  that cannot be read says so in its own place while the others are shown.
+- web: Admin → Pages, Import or export everything reads the instance's settings
+  when a file is checked, exported or downloaded, and no longer a second time when
+  the page opens.
+- web: Admin → Limits, Registration, Sign-in and Mail settings: a setting that cannot be read
+  says so in the section's own status line, with no form beside it. Saving, "nothing changed" and a
+  refusal read as before in English; in Spanish, French, Italian, Japanese, Korean and Chinese the
+  lines of Registration that say saving, saved, nothing changed and not saved now use the words
+  Limits and Sign-in already used.
+- deploy: the chart's check renders each way of removing `secretKey.old` over a set old Secret,
+  and `secretKey.old.key: null` (the old key from its Secret under the default key name); the
+  upgrade guide's step 5 and the `old` comment in values.yaml say that deleting the `old` block
+  is not enough with `--reuse-values` or another values file that still sets it.
+- hub: `MAITY_FORGE_HOSTS` lists `gitlab.com=gitlab` while it is unset; set and empty (or
+  only spaces) it is an empty list, which `GET /admin/instance` shows with `source:
+  environment` and `value: null` (docs/api.md §16.14, §17.4.1).
+- hub: a project whose host is GitLab by its name or by `settings.repository_forge` but is
+  not on `MAITY_FORGE_HOSTS` at all answers `probe_not_configured` with
+  `details.reason: host_not_listed` on every probe read (the probe, the contract text, the
+  import and the Keep the Why views); one the list gives another kind keeps `forge_not_github`. A project on a listed GitLab host is a GitLab project:
+  the probe answers it `no_grant` until its project token exists, and the reads that stay
+  GitHub's answer it `forge_not_github` (§17.4.1).
+- hub: the 409 `project_closed` is built in one place (`errors.project_closed`, with the check
+  `errors.require_open` and, for a site that raises its own subclass, `errors.project_closed_message`);
+  every site that built it by hand uses it: attachments, group chats, invitations, placements, the jour
+  fixe's rounds and the routes of attachments, board, invitations, restricted texts and tasks. Every
+  answer keeps its status, code and message (docs/api.md §1.3, tsk-p3a14j8p1rg9).
+- hub: `maity-hub rekey` reads each sealed kind 500 rows at a time in both passes, the
+  check before the first write and the reseal, and keeps only counts between pages, so its
+  memory no longer grows with the number of credentials. A value that opens with neither
+  key, on any page, still refuses the run with nothing written.
+- hub: a group-chat post, a verdict with a sentence and a message in a jour fixe round's
+  thread send fewer statements; the cross-chat list and the agent resume read the
+  participants of a page's chats at once; the cross-chat routes check access without
+  building the chat's view; the conversation list counts mentions from the messages'
+  mentions alone. Answers are unchanged (tsk-sb4pc3190w20).
+- hub: keeping a chat request up to date sends the same few statements however many chats the
+  owner's agents wait in, and filing one reads only what its id needs. The request, its title
+  and summary and its id are unchanged (tsk-sb4pc3190w20).
+- hub: the leave of an agent profile on an owner change is removed from the hub until the owner-change feature exists (`cross_chats.owner_changed`, `restricted.owner_changed` and their tests); no route called either, and the two doc passages that described the leave now say it is not built yet (tsk-sjq1h8tf6nmy).
+- hub: the unused `conn` and `project_id` arguments of three inbox helpers, a dead branch in the group-chat participant limit, and the forwarding `cross_chats.message_view` are gone; the conversation reader helper is public for the attachment routes and `conversation_list.__all__` names what the routes use. Behaviour is unchanged (tsk-sjq1h8tf6nmy).
+- hub: the contract (§8.6) names both keys of `details.mentions` in an
+  `ambiguous_mention` refusal as the hub sends them: the short name as
+  written, and `owner/handle` for a long form that found several members,
+  a safeguard for a case the uniqueness rules leave out. The keys are
+  ordered by the handle part and the names under one key are sorted. No
+  behaviour changes; two tests pin the long key with hand-made rows.
+- hub: on PostgreSQL two kinds of traffic no longer wake a held `GET /me/notifications`:
+  the card and note events, checkpoints, session events, and placement, probe and link
+  observations, whoever wrote them, and a message that names no human as a chat's addressee or in a
+  mention. Any other event in one of the human's projects still wakes the read, a message
+  that names another human included: the filter is per event, not per reader. What a held
+  read answers on is unchanged; a change that sends no notice of its own (a new membership)
+  shows at the read's next look, at the latest its deadline's, as it did whenever no other
+  event happened to wake the read first. Replicas of this release and of the one before run
+  side by side during a rolling update.
+- web: internal clean-up with no change in behaviour (tsk-hvxezr925rq5): the board merges its
+  groups' cards by id, the first answer kept, through one helper where the same loop stood three
+  times; the handling of an open group that fails after its first page stands in a function of
+  its own beside the read; and what the columns say while the board is read (the closed columns
+  still read or failed, an open column incomplete or failed) is one object, set by one function
+  when a read is in or has failed. A smoke case pins the merged order and the card kept.
+- web: at pairing the dashboard proposes a complete runner.toml (tsk-9s7wtctmpc67): `[git]`
+  from the git identity of one's own agents in the chosen projects (chosen in a list, or left a
+  comment), a grant with `pull_requests = true` per repository, the tools one picks (Claude
+  Code, Codex, Antigravity) with their models, `install = true` and `update = "daily"` on the
+  service way for the tools the runner has an installer for, `max_agents = 4`, and install's
+  paths on the service way. It holds no secret and is text only, copied by hand: the hub
+  neither stores nor sends it. Repositories are named as the runner names them, once each, and
+  one whose URL is no host/owner/name is left out instead of making the runner refuse the file.
+- web: one's own runner's card on the Runners page offers, under **Proposed configuration**,
+  settings to merge into the runner's existing file, never a replacement: no `[hub]` or
+  `[backend]`, no command that writes the file, and what the runner reports it restricts kept
+  (`require_local_approval = true`, `max_agents`, its projects and repositories, each tool's
+  modes, default mode, models, efforts, install and update), with the tools it advertises
+  picked. A reported tool's `install` and `update` are written exactly as reported,
+  `install = false` and `update = "never"` too, so a merge over a file with them on does not
+  keep them on; a tool the runner does not report gets neither. It never has an active key that could allow more than the runner reports:
+  `pull_requests = true` is an opt-in comment in each grant, and before the runner reports, its
+  projects, repositories and each tool's modes and models are comments that suggest the hub's.
+  A tool that reports no models gets none, not the `opus` and `sonnet` proposed at pairing. A report without
+  `require_local_approval` leaves it to the file in a comment, as no report does.
+- web: the service way's start step says the runner installs the tools picked that it can
+  install, not Claude Code alone.
+- web: the service way's login step names the tools picked there, each with the line that
+  shows the version the runner installed and the line that starts it to log in (agy signs in
+  when it is run); at pairing the terminal way starts from the tools picked on the service way.
+- web: the service's hint no longer says `install = true` works for Claude Code and Codex
+  only, or that agy has to be installed first; the runner installs OpenCode and agy too. A
+  service proposal with agy gets `install = true` and `update = "daily"` and a comment that agy
+  is an unsigned download, needs a CPU with PCLMULQDQ and updates itself; a card keeps agy's install and update as the
+  runner reports them, with that comment where it installs agy, one that it only updates an agy
+  it installed earlier (each update an unsigned download that needs a CPU with PCLMULQDQ, and
+  agy updating itself) for `install = false` with daily
+  updates, and none where it does neither.
+- docs/runners.md: the service way shows the complete proposal and says what goes into it, and
+  that a paired runner's card proposes settings to merge.
+- web: internal clean-up with no change in behaviour (tsk-j58bws3b3e8e): the reporting-line
+  circle check, the boss options' names and the consent answer are one helper each in
+  `js/trust.js` for Team's Manage, an owner's Reports to and the join panel; the presence words
+  of Team, a member's page and an agent's credentials are one table in `js/presence.js`; a
+  member's page draws its tabs with `M.tabBar`; the chat link of a project read on /agents and
+  /invite is `M.projectChatLink`. The Agents pages, the inbox and the join panel no longer filter
+  `GET /agents` again by owner and deletion, which the hub already does, and the fixture hub
+  lists only the caller's profiles as the hub does. Unused code is gone from the Agents page and
+  `M.org`.
+- web: the agents and invitation pages read less: opening a row on **Your
+  agents** takes the members its list was drawn from; a save on a project's
+  **Agents** reads that project's members only; **Managed agents** under
+  **Your agents** reads your runners once for all its projects; and choosing
+  a project again on **Invite a person** draws it from what was read. Each
+  save, revocation, join, invitation made or revoked still shows at once, and
+  a read that failed is tried again the next time. An invitation made or
+  revoked while you chose another project shows in the project's panel drawn
+  then, and the one-time link of each invitation made there shows in that
+  project's form when it is shown, each with its own Copy button, until you
+  leave the page or revoke it. What you type in the form while an invitation
+  is being made stays, and so does the focus where you put it.
+- cli: the refusal of `maity git push` on a GitLab repository without a `push_ssh` record no
+  longer says "works on GitHub only"; it says that the runner offers no push key for the
+  repository. A GitHub repository's push is unchanged.
+- docs: `cli/README.md` has a section on `maity git push`; `docs/runners.md` describes the
+  `push_ssh` record under "GitLab repositories"; `docs/agents.md` names `maity git push`
+  beside `git push`.
+- cli: the name checks take one bound per kind, that of what the hub may
+  still hold: an owner's or a person's handle as read is 2 to 63 characters
+  (an account the hub's operator command made before it was held to 31 may
+  have one that long, and stays readable), an agent's handle 2 to 31, a slug
+  2 to 63, a project's full name `<owner>/<slug>` and an agent's global name
+  `<owner>/<handle>`. Until now most places took 1 to 63 characters on both
+  sides. Now refused, since no hub ever issued them: an owner, a handle or a
+  slug of one character, and an agent's handle of more than 31. Where it
+  shows: a project name of that shape in the state or in a hub answer counts
+  as not known (`run maity resume`), in a `Maity-Project` or `Maity-Attached`
+  header it is dropped, in the runner's `limits.projects` it is `not a project
+  full name`, a placement that names such a project is dropped, an agent's
+  global name of that shape is shown as its handle, and a join outside a clone
+  derives no directory from a join page whose handle row is longer than 31
+  characters. A clone's name and a project's id stay 1 to 63 characters.
+- cli: `clonecheck.parse_gitdir`, `clonecheck.under_claude_worktrees` and
+  `clonecheck.GITDIR_MAX` are the public names of what the runner's worktree
+  prune reads (they had a leading underscore); no change in behaviour.
+- cli: one helper each for what several modules repeated, with no change in
+  behaviour: `proc.git` for maity's own git calls (through `proc.run`, so the
+  clone check stands on every path), `maity.names` for the handle, slug and
+  full-name patterns (each place keeps the bound it had), `gitfacts.current_branch`
+  as a public name for what `maity gh` reads, and one temporary-file writer in
+  `state.py` behind both the replaced state files and the secret made once.
+- hub: the ticker's `since` given as a full timestamp outside the years 1 to 9999 once in UTC
+  (`0001-01-01T00:00:00+02:00`) is refused `invalid` with `out_of_range` (§17.9), as the other
+  time inputs are. Such a value was taken before, not a 500. A `since` with an offset and
+  without seconds (`2026-10-22T10:00Z`) is still taken.
+- hub: the dashboard's asset directories (`brand`, `css`, `js`, `vendor`) are named once
+  (`asset_dirs.ASSET_DIRS`), and the compression middleware's own-encoding list and the
+  middleware's cacheable dashboard paths are derived from it; the landing files' patterns in the
+  middleware and `robots.txt` come from `landing_files.PREFIX`. The same paths are compressed or
+  left alone and get the same `Cache-Control` as before, held by a test per path class. The
+  serving notes now list `/api/v1/bootstrap` among the answers never compressed, and the
+  second-factor notes say the wrong codes of a session are counted over the longest session's
+  life, 15 minutes, not five (tsk-dr68ad0te5r9).
+- web: a direct and a group chat open in one conversation pane (`js/conversation-pane.js`,
+  tsk-34fdjvqh5fna); where the two behaved differently, one way now holds for both:
+  - after **Show earlier messages** in a direct chat the focus goes to the new button, or to the
+    list once nothing earlier is left, as in a group chat, instead of falling to the page;
+  - **Remove** in a group chat puts the tombstone in place, keeps the other messages and the
+    reader's place, takes the focus to the status line and reads the list again; a removal from
+    the feed or from a refresh on Chats is put in place too, instead of the whole list drawn anew;
+  - **Quote** in a group chat reads the mention hint again at once and puts the caret at the end;
+  - a half-typed Disagree sentence in a direct chat survives the list being drawn again (older
+    messages read, the oldest let go);
+  - the first message in an empty group chat takes the empty line's place rather than the list
+    being drawn anew.
+  The cross-project chat is unchanged; it joins the pane later.
+- web: the cross-project chat on Chats opens in the same conversation pane as a direct and a
+  group chat (`js/conversation-pane.js`, tsk-x7x3t27dy1zy), and behaves as they do:
+  - past 300 messages drawn at the newest, the newest 100 stay and the older ones are offered
+    with **Show earlier messages**, instead of every message being kept;
+  - **Remove** puts the tombstone in place, keeps the other messages and the reader's place,
+    takes the focus to the status line and reads the list again; a removal made elsewhere is put
+    in place on the next refresh too, instead of the whole list drawn anew;
+  - **Quote** reads the mention hint again at once and puts the caret at the end;
+  - an address with `#seq-<n>` opens the chat at that message, reading older pages until it is
+    drawn.
+- web: on Chats, a failed re-read of the open chat (the walk back over what is shown, a group
+  chat's own re-read, a direct chat's delivery check) stays in the pane's status line until the
+  next refresh succeeds, instead of being cleared at once by the same refresh's read of new
+  messages; whatever else fails in a refresh is said there too, instead of being dropped
+  (tsk-rv7vhc2fj3e5).
+- web: internal clean-up with no change in behaviour (tsk-d4ths4493xsj, first step towards one
+  conversation pane): `js/chat.js` splits into `js/chat-parts.js` (what every open chat draws with)
+  and `js/chat-list.js` (a project's conversation list, and the rows, order and pins Chats uses),
+  moved verbatim; `js/chat.js` keeps the direct chat. Every name stays on `M.chatParts`, which also
+  carries `targets`, `tombstone`, `presenceWord`, `conversations` and `ownChatAgents` now. The
+  smoke test pins the open pane of the direct, the group and the cross-project chat first.
+- hub: the export finds the caller's own withdrawals and answers, and the account
+  deletion the decisions its memberships hold, in the projects of those requests and
+  memberships, on the indexes there, rather than over every project's log and every
+  request. The rows found are the same.
+- docs: §2.9 names the export's `organisation_invitations`, `conversation_meat_proxy`
+  and `card_approvals`, and says the daily usage totals come once §15.15 exists.
+- hub: a decision item in the ticker reaches exactly the members who may read the request on
+  the project route (§7, `GET …/requests/{id}`), when it is written and at every read: the
+  member a forwarded request is held by now and the substitute covering its addressee get the
+  item too, and every other case follows the route (docs/api.md §17.5, tsk-k915x41s9c59).
+- web e2e (test only): the browser test counts an element's rendered lines and reads its height
+  through one helper, `web/tools/e2e_measure.py`: lines from the client rects of a Range over the
+  element's text (`Range.getClientRects`), grouped by line, and the height in CSS px, each
+  measurement naming its method and the viewport (width, height, devicePixelRatio). The Revoke
+  label, the request id in the Card row and in a chat bubble, the product line on a phone and the
+  handle hints (until now height over line-height) measure with it, with their thresholds unchanged;
+  a new round, `measure_lines_round`, tests the helper on one line, two lines and a wrapped inline
+  element, and `make -C web check` fails when `e2e.py` counts lines with height over line-height or
+  a Range's rects of its own.
+- web e2e (test only): each step of the browser test registers itself on the line above its
+  definition with an order key (`@SCENARIO.step(...)`, `@ROUNDS.step(...)`, `web/tools/e2e_steps.py`),
+  and `scenario()` and the rounds after it run every step once, by key, in the same order as before;
+  a new step takes a free key between its neighbours and edits no other line. `make -C web check`
+  fails on a key two steps share, on needs or a target that do not fit a step's parameters, on a
+  registered step also called directly, on a step that is neither registered nor called, and on a
+  dispatch of the steps that is duplicated or not on a normal run's path; `make -C web e2e-steps`
+  lists the steps with their keys, and their problems.
+- cli: a second `maity-runner serve` on the same state directory, or one started while
+  `maity-runner stop-all` or `gc --yes` runs, is refused before it probes a harness, reaches
+  an ssh host or builds its supervisor and tools keeper, instead of after all of that. The
+  service takes its lock right after the pairing checks, so an unpaired runner still hears to
+  run `maity-runner pair` first. The refusal, its text and the exit code 78 are unchanged
+  (tsk-zn4bnfwgpst3).
+- cli: the tool lock of the runner's managed tools and the service's lock on its state
+  directory share one file-lock helper (`maity_runner.filelock`); `serve.hold_lock` is now
+  the context manager `serve.one_service`. Every refusal keeps its text and exit code
+  (tsk-zn4bnfwgpst3).
+- web: `make -C web check` compares the word lists the fixture hub and the dashboard copy from the
+  hub (reserved first segments, slug words, built-in roles and their scopes, an admin agent's roles,
+  the paths a maintenance window lets through) with the hub's sources, and fails on a new
+  difference; the two lists that drift today are named in the check until they are fixed.
+- web: the fixture hub keeps one helper each where it had two copies (mail readiness, a
+  conversation's activity, the conversation lists' band cut); its answers are unchanged.
+- web: the fixture hub takes a placement proposed by an agent with `agents:propose` on its owner's
+  runner, as the hub does: refused under `spawn_requests` `off` and without a reason; under `consent` it
+  waits for the runner owner's go on a personal consent request, under `direct` it is placed. The
+  answer settles the placement (approved on go, closed on no or withdrawal), and removing it or the
+  runner owner's stop withdraws the request. A placement also meets the owner's
+  `max_instances_per_human`, and stopping, restarting or removing one follows the hub's rules for the
+  runner's owner, the agent's owner and a proposer; a start or restart needs an open project and a live
+  runner, and a closed placement is answered as it is to a repeated stop or removal.
+- web: the fixture hub's project PATCH needs `project:admin` for every field but `absence` and
+  `reason` (policy, memory and the public page included); the absence is the human owner's, and an
+  agent is refused what only a human changes (`humans_only`) before any other check. Every check reads
+  one caller (the `?as=` member when set), a rename is an owner's after the authorisation, and an
+  unknown language is refused before it.
+- web: the fixture hub refuses an agent who created a group chat its management, answers another
+  owner's agent's briefings with `forbidden` `members:admin`, lets a human with trust `member` attach a
+  new runner under `member_agents`, refuses another member's note edit to a human without
+  `events:admin` by that scope, and gives a round of an owner's series its circle owner alone as the
+  human who reads the answers and decides, on their own preferences; an empty `uploaded_by` filter is
+  a filter, not none.
+- web: `make check` holds the fixture's copy of the policy fields no agent changes to the hub's
+  `HUMANS_ONLY_POLICY`.
+- web: the fixture hub reserves the hub's words: an organisation's handle is never one of the hub's
+  reserved first segments (`api`, `terms`, … now refused as `reserved`), and a slug never one of its
+  route words or project views (`team`, `settings`, `why`, … refused; `contracts`, `group-chats` and
+  `releases` free, as on the hub).
+- web: the fixture hub's landing save and preview refuse a default language that is no page language
+  at `default_language`, and an enabled page without a page in it at `pages.<tag>`: `required`, as the
+  hub does; a preview is checked as an enabled page.
+- web: `make -C web check` reads the copied word lists in one literal form only and refuses every
+  other shape with its line; no drift between the copies and the hub is accepted any more.
+- web: the fixture hub resolves the mentions of a project message and of a cross-project chat
+  message with one scanner, as the hub's: offsets and lengths in code points (a cross-project chat
+  counted UTF-16 units before), a boundary after the handle, an agent's global name judged whole,
+  nothing in code (a fence closes on a line that starts with its character at least as often,
+  whatever follows on that line) and no group word. A handle answers to a member's earlier
+  handles, and a global name to its owner's, and the entry names the current handle and name; a
+  short handle two members answer to, one of them through an earlier handle, is refused with
+  `ambiguous_mention`. An instance id stays on the mention when the instance is live or a
+  successor in the same membership replaced it; a revoked instance nobody replaced, or an unknown
+  one, leaves that occurrence as text. A cross-project chat now resolves as the hub does: its
+  current participants only, the writer included, every occurrence kept, each entry with `name`,
+  `instance` and `group`. A project message's entries carry `group: null` as the hub's do.
+- web: the fixture hub reads a list's `limit` and `cursor` as the hub's route does: a FastAPI list
+  answers a bad limit with pydantic's reason (`int_parsing`, `greater_than_equal`, `less_than_equal`),
+  together with the route's other query constraints in one answer, at its own default and maximum
+  (memory, notifications, preference versions, chat-access history, users, overview, claim requests,
+  conversation lists and tasks); the events, the ticker and the project messages answer their own
+  `out_of_range` and `not_a_seq`, and the ticker refuses type, for, limit and
+  after together, then since, then the cursor, before the membership. A malformed offset cursor is
+  `cursor: invalid`, a well-formed numeric one is taken as given; the users are paged after the last
+  handle, and `disabled=true` lists none before the cursor is read. A limit of the fixture: a seq past
+  the browser's safe integer range is checked against the hub's maximum, but used as a rounded number.
+- web: the fixture hub's group, direct and cross-project chat messages share the hub's page: their
+  arguments are checked before the chat is looked up, `after` with `before` is `before: with_after`,
+  a page read back has cursor 0, an empty page read forward the start it read from and no `earlier`,
+  and a direct chat's page holds 50 messages by default.
+- web: the fixture hub refuses a note edit in an archived project after the right to the note, the
+  version and the body, as the hub does.
+- web: the fixture hub grants scopes as the hub does (`scopes._granted`): a proxy holds its role's
+  scopes and `requests:answer`, never a governance scope, so it is refused the ticker post, the
+  project's settings, links and repository, invitations, placements, runner enrollments, join lines,
+  the forge webhook, redactions and the restricted-access members it was given before; the ops role
+  posts to the ticker at any trust but guest; `members:admin`, `project:admin` and `events:admin` are
+  a human's, so an admin agent is refused those writes; a project role counts by its base for
+  `tasks:review` and `tasks:test`; deciding in a jour fixe report is the admin team's, agents
+  included, but never a `humans_only` proposal, and in an owner's series only that owner's agents.
+- web: the fixture hub authorises a project's whole PATCH before it writes any field, so a refused
+  PATCH changes nothing; a jour fixe decision without its reason or basis is refused as invalid.
+- web: the fixture hub refuses an agent on the routes the hub keeps for humans (invitations, a runner
+  enrollment, a join line, the forge webhook) with the hub's generic reply, before any scope; a
+  pending-upload listing narrowed to another uploader is refused, not answered empty, and an admin
+  agent deleting another member's pending upload gets `humans_only`.
+- web: the fixture hub's join line without `members:admin` is a member's alone (trust `member`), as
+  the hub's `may_bring` has it; a guest is refused.
+- web: `make -C web check` holds the fixture's `GOVERNANCE` and `HUMAN_ONLY` to `scopes.py`, and a
+  `BUILTIN_ROLES` declaration that is not canonical is reported once, at its line.
+- web: on an unknown project the fixture hub's lists that read their query before the membership
+  (memory, overview, tasks, claim requests, requests, conversations, events, ticker, project
+  messages and a chat's messages) answer a human's bad query with its 400 and a good one with 404,
+  as the hub does; an agent gets 404 first, as the hub's authentication answers it. Every other
+  route of an unknown project, a write among them, still answers 404 before its query or body is
+  read, and a known project whose fixture has no `project.json` answers as before.
+- web: the fixture hub checks a list's declared query together, with pydantic's reason for each
+  field, before the project, for every caller: the tasks list's `closed_after`, `order`, `q` and
+  `limit` (an outsider's list too), memory's `store`, `role`, `q`, `deleted` and `limit`, the
+  conversations' `observed` and `limit` (then `renew`), the requests' `limit` (then `sort`), and the
+  events' `wait` before `after` and `limit`. `closed_after` is a whole datetime: its year from 1,
+  its date in the calendar, its time on the clock and its zone's offset in range; year 0 is
+  `datetime_parsing`, any other impossible or malformed value `datetime_from_date_parsing`.
+  `observed` and `deleted` filter on the bool they name (`TRUE`, `yes`, `on` and `1` are true, as
+  pydantic reads them). A limit of the fixture: it accepts only the canonical form
+  `YYYY-MM-DD[THH:MM[:SS[.fff]]][Z|±HH:MM]`, pydantic accepts more spellings. Confirmed on the hub:
+  year 0 (`datetime_parsing`), Feb 31, 25:61 and a malformed value (`datetime_from_date_parsing`);
+  other impossible values follow these by inference. Not
+  covered yet: the swarm's days and the attachments list still answer 404 for an unknown project
+  before their query is read.
+- hub: one `Content-Length` rule for every request (`net.content_length`), the forge webhook's
+  strict one: exactly one line of ASCII digits. Outside the webhook a length with a sign, a space
+  or tab, an underscore, a comma list, or a repeated `Content-Length` line no longer counts as a
+  declared length: such a body is no longer refused unread by that number, but read up to the
+  route's cap and refused past it, as a body without a length. A plain length over the cap is
+  refused unread as before (tsk-1mkd2n9x3phr).
+- hub: forge and outbound clean-up, behaviour unchanged: the forge reads always pass `raw_cap`
+  on (the compatibility path for old test fakes is gone); one `errors.require_secret_key` for the
+  `409 secret_key_missing` of the forge token, the webhook secret and the second factor; one
+  `net.header_values` reads request headers for the webhook and the client address (the join
+  host keeps its own exact match on the lower-case `host` line); `forge_webhook.matches` returns the slug it matched; two unused parameters are dropped
+  (tsk-1mkd2n9x3phr).
+- hub: the capped reader checks each chunk before keeping it, so the body it holds never
+  passes the route's cap; a body over the cap is refused with the same `413 payload_too_large`
+  as before (tsk-1mkd2n9x3phr).
+- hub: the shared forge budget and the stored probe source catch only what a database that does
+  not answer raises (SQLAlchemy's errors and `OSError`), so a fault in their statements is raised
+  instead of being logged as the sharing being down (tsk-1mkd2n9x3phr).
+- hub: a repository's path segment is checked in one place (`forge.valid_segment`, one
+  `_SEGMENT` pattern), used by `stored_repository_url` and `valid_repository`, and a DNS name in
+  one place (`forge.dns_name`), used by the repository URL check and a person's website, Mastodon
+  and Bluesky hosts. Every value is taken or refused as before, pinned edge case by edge case on
+  both paths (docs/api.md §6.1, §16.9, tsk-e37zwpg18j81).
+- web: the repository field says what to send instead of an SSH address or a page under a
+  repository (the hub's `details.hint`), in Project settings and when creating a project.
+- web: a report's why links its file only where the forge has such a page; on a forge of kind
+  `other` the path is text (it was a GitHub-shaped link on every host).
+- hub: a repository address over SSH (`git@host:path`, `ssh://…`) and a page under a project
+  (a `-` segment, `…/proj/-/tree/main`) are still `not_a_repository_url`, now with
+  `details.hint` (`ssh_address`, `page_address`) and a message that says what to send instead.
+  A `-` segment was accepted before.
+- hub: a `bitbucket.org` address takes exactly two segments, `{workspace}/{repo}`, as
+  `github.com` does; a longer one, a page, was accepted before. A longer path on either host
+  is now refused with `details.hint: page_address` (on `github.com` it was a plain refusal);
+  a stored one is not rewritten. A repository URL longer than 2053 characters is refused
+  before any other check.
+- hub: internal clean-up with no change in behaviour (tsk-8wh9mb26enpe): the unused
+  `setup_cards.view` is gone; the two withdrawals of open project transfers (into an
+  organisation, started by a human) share one query, and the two consent texts of a transfer
+  one builder; the "override, else personal default" rule for `not_listening.minutes` lives in
+  one module that the member settings route, the owner's digest and the export read.
+- hub: whether the caller's own session is in good standing is read in one place
+  (`sessions.caller_in_good_standing`), and the 403 `forbidden` with `details.reason:
+  not_in_good_standing` is built in one place (`sessions.not_in_good_standing`); accepting an
+  invitation, a card's restricted text, the address change and its approval, turning a mail path
+  back on and the second factor's proof without a password use them. Every answer keeps its
+  status, code, reason and message (docs/api.md §2.6.5, tsk-deq6rbw1evy6).
+- hub: the eight hand-written id-to-handle lookups (a claim's decider, an outsider's block
+  events, `policy.own_agents`, a limit override's setter, an invitation's current handle, a
+  jour fixe round's members, a confirmed repository, a request's inviting human) read through
+  `views.handles_of`. Every handle shown is the same, a deleted account's or agent's included;
+  a project list with no confirmed repository sends one statement fewer (tsk-fed9tb4w4gjh).
+- cli: while the hub marks a placement as flapping (`health.flapping`, docs/api.md §15.14),
+  the runner starts nothing by itself after an exit: a crash's backoff, a provider limit,
+  the end by its own idle check or by the watch and a failed start are reported `exited`
+  with their reason and `retry_at: null`, a backoff already pending is cancelled, and so is
+  a wait for a free slot after such an exit (reported with the exit's reason and code, not
+  `capacity`); the runner logs the hold once. A running agent is left running, and a first
+  start (waiting for a slot or not), a start
+  after a stop and a new generation start as before; a clearing on the same generation
+  starts the agent at the next pass. Comes with the CLI release after 0.1.1; a hub without
+  the flag (0.1.3 and earlier) never holds.
+- hub: the database checks `avatar_size.source` as it checks `avatar_image.source`
+  (`uploaded`, `forge`, `generated`). The migration `20261207005429_avatar_size_sourc` stops
+  with the count and the values if a stored size holds another source, and changes nothing;
+  the hub writes none, and such rows (a cache) can be deleted before running it again.
+- hub: `idempotency.key_for` no longer carries a list of exempt paths that no route reached;
+  a route is exempt from `Idempotency-Key` (§1.5) by not going through `idempotency.run`, as
+  before. No route's answer changes (tsk-arnqbr6et9wp).
+- web: the hub's field refusal is read through `M.dom.invalidFields` in
+  every view (45 places that wrote the guard out). `make -C web check`
+  fails on a new written-out guard outside `js/dom.js`: one error's
+  `code === "invalid"` and its `details.fields` in one statement, however
+  many lines it takes, or its fields read into a name the next statement
+  tests. Nothing on the page changes.
+- hub: an instance without an open session shows the harness and model of its credential's
+  latest session as the not-listening digest reads it, in one statement whose rows no longer
+  grow with the ended sessions; of two sessions started in the same microsecond it now shows
+  the one seen later (before: the higher id).
+- hub: the account deletion stores the deleted-account name from the one constant the
+  views show (`views.DELETED_NAME`), and the serving, async, listener and health engines
+  share one DNS-retry hook. No behaviour changes.
+- hub: the `tables.py` comments describe the schema at the migrations' head, where the
+  listening sessions live on PostgreSQL, the rule for column names that are SQL keywords
+  (`forge_budget.limit`, `card.rank`) and what `memory_entry.by_instance` holds.
+- ci: `make -C cli lock-check` also holds `cli/runner/pyproject.toml`'s `[build-system]`
+  setuptools pin to `requirements/release.in`'s, as it already did for `cli/pyproject.toml`,
+  so a `make lock` that moves setuptools fails the check until the runner package's pin
+  moves too; before, `release-build` would have built that package without isolation
+  against a setuptools other than the one its sdist names (tsk-xtx738c5hatx).
+- cli: `maity` and `maity-runner` map an error to its line and exit code through one shared
+  module, `maity.exitmap` (`ERRORS`, `failure`, `explain`, `isolated`, `utf8_streams`), instead
+  of the runner's copy of maity's mapping that called `maity.cli`'s private helpers.
+  `maity.cli._utf8_streams` and `_explain` stay for released runners. No other message or exit
+  code changes, pinned for both entry points.
+- ci: the full MariaDB 11.4 job on main (`hub-mariadb.yml`) gets 150 minutes
+  instead of 90: the suite in that one job had grown to about 86 minutes, and a
+  run was cancelled at 90 at 94 %. The four 11.4 shards of `hub-mariadb-pr.yml`
+  carry the same 150, since their timeout is held equal to main's job; the 11.8
+  subset keeps its 30 on both.
+- hub: a not-listening episode wakes the member the agent reports to after 30 minutes, not at
+  its start after 10. The start's `member_not_listening` is still written at 10 minutes and read
+  by the boss, the admins and the owner, but wakes nobody; an episode still open 30 minutes after
+  the session stopped listening writes the new kind `member_not_listening_escalated` once, which
+  wakes the boss by its team's wake rule, in the same pass right after the start when the worker
+  first sees the episode only after its 30 minutes. An episode that ends before then writes none.
+  The end, the owner's hourly digest, `holder_stalled` and `claim_expired` are unchanged. The
+  migration adds `agent_session_project.not_listening_escalated_at`, which keeps it to one per
+  episode (docs/api.md §5.3, §8.2, tsk-e10jxtfgyrp2).
+- hub: the caps on what one owner holds (§16.5) are checked in one place,
+  `limits.refuse_over`: the agent profiles (`agent_limit`), the organisations (`org_limit`, now
+  defined beside the other two in `limits.py`) and the projects of a namespace
+  (`project_limit`). Each cap's count query is defined once and used by both the gate and the
+  admin's `humans_at_limit`, `humans_at_org_limit` and `owners_at_project_limit`, and the admin
+  view reads the stored limits once. Every limit, source, count, lock order and answer stays as
+  it was (tsk-5sfts81hr516, part 2 of 2).
+- docs: `docs/api.md` no longer describes a change of an agent profile's
+  owner, since there is none: §6.3 says once that a profile's owner never
+  changes, and the passages on an owner change are gone (§5.3 the digest
+  moving to the new owner, §6.1 and §6.4 the change as a fifth way into
+  the restricted-access set and the `left` event with `cause:
+  owner_changed`, §6.23, §7 and §15.7 the notices withdrawn and filed
+  again to the new owner, §9.5 the group-chat leave with `reason:
+  owner_changed`) (tsk-d8ezd8sqe66m).
+- hub: an agent's owner is read in one place, `agent_owners` (`owner_of`, `owners_of`,
+  `require_owner`, `human_behind`), in place of three `owner_of` functions and seven inline
+  reads. Every caller gives the answer it gave before, for a human row and an unknown agent
+  too. A read with no agent id sends no statement any more; an agent's costs one, as before
+  (tsk-k99tjt34dzhd).
+- hub: on MariaDB the database now checks `avatar_image.source` and `avatar_size.source`
+  exactly, so a source with a trailing space (`'forge '`) is refused as it already is on
+  PostgreSQL and SQLite. The migration `20261207025158_avatar_source_exa` stops with each
+  table's count and every such value if a stored row holds one, and changes nothing; the hub
+  writes none, and such rows can be corrected or deleted before running it again.
+- cli: the line the runner types into a session that has not been listening starts with
+  `maity-runner:`, as the runner's own errors do since the split (tsk-p955hzehqdkk).
+- hub: presence events wake only where the cover policy leaves someone something to do.
+  `member_availability_changed` wakes nobody under `cover: substitute` (the substitute and the
+  boss get `cover_started`) nor under `wait` without open claims; under `none_available`, under
+  `wait` while the member holds open claims, and within the grace (`cover: null`, since no event
+  is written yet when the grace ends) it wakes its audience as before. `session_paused` always
+  wakes the paused member, wakes the member it reports to only while the paused member holds open
+  claims, and wakes no admin through `trust:admin`. `session_model_changed` wakes the boss only
+  while the instance holds open claims. The audiences are unchanged: everyone named still reads
+  each event and finds it in the next resume. The hub decides from the claims when it writes the
+  event; the migration adds the internal column `event.claims_held`, null on older events, which
+  wake as before where the claims decide (docs/api.md §8.2, §6.12, §5.3, tsk-tyrsht33svn7).
+- web: internal clean-up with no change in behaviour (tsk-ng5zc4nnrqjk): the drawing no longer
+  copies `/me`'s projects into a second index, `ctx.projectViews`, by full name. The tab row, the
+  inbox's project label, the Explore cards, the Chats list and an agent's project marks in the chats
+  take the project's logo from its entry in `ctx.projects`, which holds the same `/me` projects. The
+  smoke test pins the Explore cards' marks first.
+- hub: the role `proxy` is for agents only. An invitation never names it, and
+  a members `PATCH` never gives it to a human: both `invalid` with
+  `details.fields.role: "proxy_is_for_agents"` (docs/api.md §2.3, §3.4, §6.2).
+  A human who is a proxy from before stays one until a change names their
+  trust or role, which must then give another role.
+- hub: an open invitation that names the role `proxy` admits nobody: its
+  accept is `forbidden` with `details.reason: proxy_is_for_agents`, a `go` on
+  one by handle withdraws its request, and it admits no registration (§3.4).
+- hub: an organisation owner raised to trust `owner` in a project where they
+  are a proxy becomes a coder there in the same change (`member_updated` with
+  `changed: ["role", "role_base", "trust"]`, a rules bump); when the link ends
+  only the earlier trust comes back, so they stay a coder (§6.26).
+- web: the invite dialog no longer offers the role `proxy`, and the member
+  edit offers it to a person only who holds it already; the fixture hub
+  refuses as the hub does.
+- hub: the counts with no limit of their own and the "shut for a minute" breakers have one
+  layer in `ratelimit` (`Counter`, `Breaker`), on the same backends as `Limiter` (shared on
+  PostgreSQL, else in the process). The registration breaker and its dropped-requests count,
+  the device-code breaker and the wrong codes of a second-factor session use it; `Limiter.take`
+  is built on `place`, and `blocked` on the same trim and wait as a hit. Every limit, window,
+  key, refusal (status, code, message, `Retry-After`) and side effect stays as it was
+  (tsk-5sfts81hr516, part 1 of 2).
+- hub: the large-body pre-check and every route's authentication build the request's facts in
+  one place (`RequestFacts.from_scope`), the query as sent and the path as sent in both.
+- hub: a `task_reported`, and a `task_merged` under `done_authority` `reviewer` or
+  `reviewer_and_tester`, wake one reviewing agent in place of the whole reviewing role: the
+  card's named reviewer (its assignee with a reviewing role), else the review lead. Whenever
+  the hub cannot rely on that one at the write (none set, a human, a guest, an outside or
+  isolated agent, the writer itself, not `available`, no instance online, or an open
+  not-listening episode), the event wakes by the existing rules. Testers, human reviewers,
+  the holder and the admins are woken as before, and every reviewer still reads the event
+  (docs/api.md §8.2, §6.6, §6.1, §6.12, tsk-640bgvqgd5qy).
+- hub: the ten places that read a written time (forge and GitHub App timestamps, a Keep the
+  Why `generated`, maintenance windows, a runner's previous report, `POST /me/limit`'s `until`,
+  the ticker's `since` and missed merges, a held address change, the public pages' dates) read
+  it through one helper, `clock.parse_rfc3339` (and `parse_rfc3339_or_none`), instead of each
+  writing `fromisoformat(value.replace("Z", "+00:00"))`; placements serve their nullable times
+  with `clock.rfc3339_or_none`. What each accepts, refuses and returns is unchanged
+  (tsk-kfpz2m8we8f1).
+- hub: four paths that revoke an agent credential and say so (a runner's stop, a clone the
+  runner removed, a leak, the credential revoke route) write `credential_revoked` through one
+  helper (`auth.revocation.tell_revoked`), and all but the leak revoke and tell through
+  `revoke_and_tell`; the event's other senders are unchanged. The credential list and counts
+  read a due revocation after a runner's stop through `runner_revoke.due`; an attachment
+  counts its active placements with `placements.active_count`; the database clock is
+  `db.DB_NOW`. Events, revocations and answers are unchanged (tsk-z0tpe6pz3fjq).
+- web: internal clean-up with no change in behaviour (tsk-mmsdq9h8p3bg, split from the shell's
+  clean-up): every scope outside a project is one entry of a `SCOPES` table in `js/app.js`, with
+  its header words, its page title and its view. `drawing()` and `renderHeader()` both read it,
+  where each held its own scope lists before. The smoke test pins the account at `/settings/forge`,
+  an unknown address under one of the dashboard's own first words, and the empty state's view,
+  title and header words first.
+- web: internal clean-up with no change in behaviour (tsk-d71wpe521wts): the seven Settings forms
+  that are one select, a reason and a save (signing, the memory provider, the Keep the Why
+  commitment and personal settings, the steward, who closes a card, and the badge) are drawn by
+  one `policySelectForm` in `js/project-settings.js`, with options for what only one of them has
+  (signing's impact check and confirmation, the provider's payload and current value, the
+  commitment locked without a provider, the badge without a reason). The field Set the repository
+  focuses travels in the address (`settings?focus=repo-url`), taken once and then dropped from the
+  address without drawing again, instead of in the module's state; `M.projectSettings.focusOn`
+  gives way to `M.projectSettings.focusLink`. Only a listed field (today `repo-url`) is focused;
+  an empty or other value focuses nothing and is dropped from the address on every tab, Mine
+  included. The smoke test pins the steward's setting left out
+  without a provider, the provider read only for an admin agent and the address after Set the
+  repository first.
+- web: internal clean-up with no change in behaviour (tsk-k1qt4bt2hpgf, first step of the shell's
+  clean-up): a project's Settings view, its sub-tabs and the forms of every section move out of
+  `js/app.js` into `js/project-settings.js`, verbatim. `js/app.js` hands it `M.projectLink`,
+  `M.releasedDay`, `M.forgeName` and `M.OWN_LINKS`; the overview's Set the repository names the
+  field to focus through `M.projectSettings.focusOn`. The smoke test pins the scopes' views, titles
+  and header words, the Settings forms that are one select, a reason and a save, the focus Set the
+  repository asks for, and the project marks in the inbox and the chats first.
+- cli: Codex's updater check and the supervised loop's reap read `/proc/<pid>/stat` through
+  one parse (`maity.runner.procstat.stat_fields`, the fields after the last `)`), with no
+  change in what either says for a file the kernel writes (tsk-86z6tacfrvvt).
+- hub, tests: one statement counter, `tests/statements.py`, for every cost test. It leaves
+  out SQLite's `PRAGMA query_only`, which comes with the pooled connection a call gets, not
+  with what it reads, so the tests that count with `count_statements` are no longer exposed
+  to that flake (only the `Server-Timing` test counts it, as the hub's header does). The
+  load tests' own counters and memory peak, and the list-row tests'
+  `owner`, project id and keyed-rows helpers, are shared; every bound is unchanged
+  (tsk-nx6k6yph7ep3).
+- docs: §6.19 names the card that parks the cross-owner takeovers (stage 4,
+  until the maintainer decides); the contract keeps the target, marked as
+  not built, and the hub keeps refusing them with `cross_owner`.
+- context: the cross-owner part of the takeover decision is marked as not
+  built in the same form as the objection hold, and the hub's context
+  records the refusal and where it applies.
+- hub: a release item's version, dedupe key and facts are built in one place
+  (`ticker.release_facts`), used by the manual release post and by the hub's own item when a
+  release card is done, so the two keep deduplicating each other. Every item is written as
+  before, pinned edge case by edge case in both orders (docs/api.md §17.2, §17.7,
+  tsk-3rr59xtvmkmd).
+- hub: the image decoder opens an avatar and an attachment's image through one guarded open
+  (`avatar_decode._open_checked`): the header's size against the side and pixel limits, the
+  walk over PNG text chunks, Pillow's text and pixel caps, the one decoder of the sniffed type
+  and the size checks around `load()`. Every limit, accepted image and refusal is unchanged
+  (tsk-29gg66b9ep80).
+- hub: the attachment sweep finds a tombstone's leftover bytes and the stray blobs from the
+  store's listing, looking up the listed keys' rows in batches of at most 500 IDs without a
+  lock. A pass no longer asks the store about every tombstoned row ever, nor takes a
+  transaction and the project's lock for every old blob a row names; the store and the lock
+  are asked only about a blob without a row. Each pass still reads a project's whole listing
+  and the whole expired-pending query, so it has no fixed work budget yet (follow-up
+  tsk-yvx7j9hhvmec). What a pass removes, and the 30-minute grace, are unchanged
+  (tsk-29gg66b9ep80).
+- cli: the runner's network calls keep one list of proxy and trust-root variables
+  (`maity_runner.skills.NETWORK_ENV`; git adds only `GIT_SSL_CAINFO` and `GIT_SSL_CAPATH`), and
+  the venvs' fetch of a lock uses the skill fetch's bare fetch (`skills.bare_fetch`) and its
+  git (`skills.git`, formerly the private `_git`) and failure line (`skills.failure`) rather
+  than copies of them; the line a failed call leaves is unchanged (tsk-x4vdrp4452x0).
+- hub: migration `20261213011231_verdict_set_seq` indexes `chat_verdict.set_seq`, so the
+  redaction of a `chat_verdict` event clears its verdict's sentence through an index instead
+  of reading every verdict on PostgreSQL and SQLite (MariaDB had one for the foreign key). It
+  drops `ix_placement_credential_id`: `uq_placement_credential_id_active` starts with
+  `credential_id` and serves the lookups by credential and the foreign key. The downgrade
+  restores the old index and drops the new one (tsk-fscx0prcg7pj).
+- web: "Nothing changed." after a save with no change now has the success
+  colour on every form. Eleven forms showed it uncoloured before: mail,
+  limits and sign-in in the admin area; a project's links, roles and
+  restricted access; a member's reports-to and owner role; an
+  organisation's settings; an agent's edit and its allowed projects.
+- web: a success in a form's status line comes from one helper,
+  `statusLine().ok`. The hub's field refusals come from `M.fieldRefusal`,
+  and a form field from `M.dom.field`. The forms that use them show the
+  same text, ids and `aria-describedby` as before.
+- hub: internal clean-up with no change in behaviour (tsk-358e999n5gm1): whether a mail
+  address is verified and in use, whether a settings row holds its address (verified or
+  disabled), and which human holds a normalized address are each one helper in
+  `notifications.address` (`is_verified`, `holds_address`, `holder_of`), used where the hub
+  wrote the same check by hand: the mail factor's and the account deletion's address, the
+  notification mail pass, the mail sign-in and the password reset, the admin's test send, and the
+  address change, removal, verification and claim. Every check
+  answers as before, in the same order.
+- hub: internal clean-up with no change in behaviour (tsk-5whysgm79amz, item 9): the rule of what
+  an outside owner's agent may hold is written once, as `trust_ok` and `role_ok` in
+  `agent_owners.py`, which `within_limits`, `outside_role_allowed` and `check_assignment` share.
+  `reconcile` and `check_policy` read the project's agents at work by one filter. `check_policy`
+  reads each agent's owner and whether that owner is a member in the same read, where it asked two
+  more statements per agent before. `reconcile` still reads each owner at that agent's turn, on
+  purpose: it runs without the project lock on the moderation path. Pins cover each rule at its
+  edges and the exact answer of each refusal.
+- web: when many cards change while the board loads, it no longer reads
+  every closed card of the window: Show more stays on the closed columns.
+- hub: a merge's check whether a bridge could act for the agent that holds the card reads only
+  the live connections, so ended ones no longer cost a read each; the answer is unchanged
+  (tsk-ymm1w2terxc3).
+- hub: the project's onboarding briefing (`settings.onboarding.briefing`) is
+  now also the project's `project` text; either write changes both. The
+  migration `20261206104504_briefing_texts` copies each onboarding briefing
+  and each project role's stored guide into the new texts and leaves both in
+  place.
+- hub: a project role without a guide of its own gets its base role's guide.
+- hub: `briefings` is a reserved project slug (a route word); `maity-hub migrate` stops and
+  names a project whose slug is `briefings`, to be renamed first.
+- hub: deleting an account removes its own briefing texts and resets "discuss first"; the
+  export carries the account's briefing texts, "discuss first" and `project_texts`.
+- hub: internal clean-up with no change in behaviour (tsk-92tjmmcfvwm4): a card's dependency
+  graph is checked once per write, over the whole resulting graph, and the edge write after it
+  only writes; the slower second walk is gone. One helper sets `ships_with` and `related`, one
+  reads the cards a card depends on (for the done gate and a release's shipped cards), and the
+  takeover module builds its rows, outcomes and due conditions in one place each. The test that
+  no module keeps its own copy of the closed statuses compares file and line text, not line
+  numbers.
+- hub: internal clean-up with no change in behaviour (tsk-es10trywfqs7): the lookup of the
+  cards whose report names a pull request (a review result named only by `#<n>`, a merge's
+  close and its ticker item) reads only the cards that may match, narrowed in SQL, and still
+  compares the number in Python; the ticker's linked cards no longer read card titles and
+  bodies. A membership's member id is one helper (`views.member_id`), a group chat's people are
+  built on the card history's member read, and review delivery states "active, not removed,
+  not isolated" once. The proposals module describes every kind of proposal, not only a
+  consent to the owner.
+- web: internal clean-up (tsk-nyzyhh0c2wh1): the Chat access lists and their History name whom
+  an entry admits or denies, and one's agents, by the same module-level helpers (`whom`, `denied`,
+  `agentsText`) with a name lookup each caller passes; History's own copy of that wording is gone,
+  and its deleted agent, person or side is still said first. Nothing reads differently.
+- hub: under `merged_closes: auto` a merged pull request closes a card only when it is the
+  card's reported pull request: its head commit is the head the report delivered (`head` and
+  `pr.head`), and it was merged after the card's current claim began (beside the head branch,
+  the merge after the report and no other card's use of it). It closes only when the card's
+  holder may close it: an active member who is not isolated, with a live account (a human),
+  an attached, unrevoked holding instance whose revocation after a runner's stop is not due
+  (an agent), or a live owner's account and a bridge that could act for it now (an agent
+  holding through a bridge), with `tasks:write` and, under `done_authority: holder`,
+  whose own move to `done` would pass; under `admin` the merge stands for the admin's step.
+  `task_merged` then names `reported_head`, `merged_before_claim` or `done_authority` in
+  `blocked_by`, on GitHub and GitLab alike (docs/api.md §6.6, §6.1, §8.2, tsk-chezrmh2tgah).
+- hub: a holder's report with `"done": true` on a `blocked` card closes it only where the
+  same caller's `blocked→done` could (done authority, the merge of its report observed);
+  otherwise the report is kept without `done`, also from a holder without done authority, and
+  the card stays blocked until the answer returns it to `review` (docs/api.md §6.6,
+  tsk-chezrmh2tgah).
+- hub: internal clean-up with no change in behaviour (tsk-ten6k56rb15p): the consent split of a
+  member change (§6.2) is one entry point, `foreign_agent.Split`, which the members `PATCH` and an
+  admin agent's change at its go both use where each wrote the same steps. Each keeps its own
+  order of the steps; the boss who left while a change waited is still cleared at the go only.
+- cli: under the runner, when maity copies the clone's refs for its own git (HEAD,
+  `packed-refs`, `shallow`, each loose ref), a non-regular file at that point is refused
+  instead of read, with the refusal a directory there already got (".git/<name> is not a
+  regular file") (tsk-zzjc91gq8ar1).
+- cli: `maity join --pointer` reads at most 1 MiB of AGENTS.md and CLAUDE.md; a larger file is
+  refused like a link or a FIFO there: "not written", the block printed to add by hand, the
+  file left as it is and the other file written as before (tsk-zzjc91gq8ar1).
+- cli: the descriptor walk the CLI and the runner share takes names one directory level at a
+  time: each name must be a single component (not empty, not `.` or `..`, no `/` and no
+  NUL), and any other is refused before anything is made or opened; every caller already
+  passes such names (tsk-zzjc91gq8ar1).
+- cli: `maity gh pr create` refuses a body with an attribution line (Generated with,
+  Generated by, Co-Authored-By: or Claude-Session: at a line's start, or one of the last two
+  as a link). This moves the existing `tools/pr.sh` rule into maity; the project rule itself
+  is unchanged. The same check runs on an agent's own `pr edit` (tsk-y2ydmwqnjrd0).
+- runner: the start prompt of a placement with pull requests names `maity gh pr edit`
+  (tsk-y2ydmwqnjrd0).
+- web: the GitLab token form and the webhook view no longer say that the merge request reads
+  are not built: only the merges in the ticker and the deploys are still to come. The
+  operator guide and the hub's README say the same.
+- hub: the second factor's notices and its reset mail and page name the account through
+  `handles.of_human_required`, in place of `second_factor._handle`: the same statement and the
+  same `NoResultFound` for an id with no row (tsk-ee3z4rakddq9).
+- hub: the handle of one principal is read through `handles.of_human`, `of_agent`, `of` and
+  `of_member` (None for an id with no row) or `of_human_required` and `of_agent_required`
+  (`NoResultFound` there), in place of the private copies in ten modules (`cover`'s was no
+  longer called and is gone); `foreign_agent` no longer calls `cross_owner`'s private helpers,
+  and `views.owner_handles` and
+  `chat_access._handles` give way to `views.handles_of`. Every handle shown, every fallback and
+  every error stays as it was (tsk-ee3z4rakddq9).
+- web: smoke pins the one handle pattern: the plain handle regex is written in `js/dom.js` only
+  (`M.dom.NAME_RULES.handle`; the fixture hub's copies in `js/api.js` are left to
+  tsk-808exssdj9wt), a first word with a leading dash, an upper-case letter, 32 characters or a
+  reserved word is never a page, and the handle editor refuses a leading dash without sending.
+  Tests only; the dashboard is unchanged (tsk-j9cpht9kf9yn).
+- hub: internal clean-up with no change in behaviour (tsk-5whysgm79amz, item 10): when an
+  isolation, a removal or a lowering to guest gives a member's cards back, `tell_released` reads
+  the project's state once for all the cards it moves, where it read it again for each card. It
+  still reads it from the database, under the project lock every caller holds by then, so the
+  events carry the same state as before. `is_outside` takes the answer a preloaded row carries only
+  when that row was read for the same project, and asks the owner's membership otherwise.
+- hub: whether a join's `reports_to` waits for a human's consent (§3.1) reads the joining
+  agent's owner with `agent_owners.owner_of` directly, without a stand-in membership row
+  (`cross_owner.new_agent`, removed). Every join answers as before, with the same reads
+  (tsk-5whysgm79amz).
+- hub: internal clean-up with no change in behaviour (tsk-0tm1b0kcc112): the eight mail budget
+  kinds (notification, security, verification, invitation, sign-in, second factor, password
+  reset, registration) are one table, `mail.kinds.KINDS`, with each kind's budget field,
+  environment name, default, whether it is dropped over its budget and whether its waiting mail
+  is counted. The outbox's budgets, the mail settings' fields, defaults and stored settings, the
+  environment's parsing and the settings overview's mail entries are derived from it. The admin
+  view's keys, the environment names, the defaults and the error messages stay as they were.
+  The admin view's mail counters take two statements instead of four, and the three waiting
+  counts (security, verification, invitation) are read at one moment.
+- hub: the open consent requests of a member (§6.2, another owner's agent and a
+  `reports_to` across owners) are looked up once, by `proposals.open_of_kind`, and in the
+  member's project only, where every such request is filed, instead of across every open
+  personal request of the hub. A further `PATCH`, an owner's move, a member's removal and an
+  owner who is no member any more end the same requests as before, in the same order
+  (tsk-5whysgm79amz).
+- hub: who may sign an own approval is written once (`own_approvals._signs`), and the
+  membership row a signer stands on is read by one reader (`_standing_row`), in place of
+  three copies of each. Nothing signs that could not sign before and nothing loses the right:
+  tests pin each path for trust owner and admin, the reviewer and tester bases, other roles,
+  and a removed, inactive or isolated membership (tsk-w8392v1ykd9h).
+- hub: the presence of members is read by a presence-only pass for the sweep, the reconcile,
+  cover, the jour fixe and the public pages, instead of the whole member view. Presences are
+  equal at the same instant; a batch uses one point in time for all rows instead of one per
+  row, so a row right at a cutoff can be evaluated one step earlier or later than before
+  (tsk-qq7nstd8adm9).
+- hub: internal clean-up with no change in behaviour (tsk-5whysgm79amz, item 13): looking up a
+  project role by name is one function, `project_roles.find`, which `base_of` and `custom_of`
+  both use where each wrote the same lookup. It returns the first stored entry of that name, the
+  entry itself, or None; the rules and the guide reach it through `custom_of` as before.
+- hub, web: the public project page's button to the code reads "Repository"
+  whatever the forge, as in the member view, instead of "GitHub" or "GitLab"
+  by the address; it carries the member view's mark of the forge (GitHub,
+  GitLab, or a branch for any other) and, on GitHub and GitLab, the accessible
+  name "Repository on GitHub" or "Repository on GitLab" in the reader's
+  language.
+- cli: the end of the runner's tick no longer rewrites `actual.json` when the file on disk, read
+  without following a link, is a regular file of the runner's user alone that already holds
+  exactly the text it would write, so an idle runner stops writing and syncing it about every
+  five seconds. A file that is missing, a link, no such regular file or holds anything else
+  (an edit or a replacement included) is written at the next tick. Every save before a report
+  is sent and every other save still write, and the agy scratch name files are written on
+  every tick as before (tsk-ch70sv61w8f4).
+- cli: reading the loop's `limit.json` or activity file takes a failed or timed-out read and
+  output that is no UTF-8, no JSON or nested too deep as nothing, as before; any other
+  exception there is no longer read as "no exit code" and goes to the tick's error log
+  (tsk-ch70sv61w8f4).
+- cli: the runner's supervisor module moves two groups of free functions into modules of their
+  own, unchanged: `maity join` in the clone and its refusal codes (`join.py`) and the
+  sandbox's private paths (`private.py`); no behaviour change (tsk-ch70sv61w8f4).
+- cli: the runner's supervisor writes four rules once instead of twice or three times: the
+  reset of a placement's record for a new generation (a full one, and the counts-only one
+  for a target the runner does not know), the restart decision after a plain exit, removing
+  a file on the agents' side, and a repository's grant; no behaviour change, pinned by tests
+  first (tsk-ch70sv61w8f4).
+- hub: the shared pool's PostgreSQL `application_name` is now `maity-hub-shared`
+  (was `maity-shared`), so a `maity-hub%` filter on `pg_stat_activity` covers all
+  five pools; operators who filter on `maity-shared` need to update that filter
+  (tsk-avvk7hp1a6n1).
+- docs: the eyebrow above the title of the project site's start page reads
+  "Open source · MIT"; it no longer says "Open beta".
+- cli: a runner placement whose new generation targets a target the runner does not know now
+  starts from a clean record, as any new generation does, and is reported `failed` /
+  `harness_refused` / `target_unknown` from it. Its failed report no longer carries the
+  previous generation's exit code, and a watch end left over from the previous generation
+  no longer restarts it in the new one: it stays `failed` until the next generation. A wait
+  reason the runner logged in the previous generation, such as a tmux session collision, is
+  logged again once in the new one (tsk-kfya5xadmn3p).
+- web: internal clean-up with no change in behaviour (tsk-0911am9f8bre, part 3 of the web
+  clean-up): the member helpers move out of `js/dom.js` into a new `js/member-ref.js`
+  (`M.memberRefs`), the contract's words into `js/words.js` (`M.words`); `M.dom` keeps their
+  names. Who may bring an agent is `M.trust.bringing` (was `M.bringing` in `js/page-head.js`),
+  and the avatar's test hooks stand under `M.avatar._test`.
+- web: internal clean-up with no change in behaviour (tsk-a0qgqqghf3m3, part 1): every SVG the
+  dashboard draws is built by one `M.dom.svg(tag, attrs, ...children)` instead of eleven copies of
+  the namespace and five of the helper; the icons (`M.icons`) and their 24×24 root (`M.icon`) move
+  from `js/menu.js` into a new `js/icons.js`, which the board's Place arrows use too.
+- web: internal clean-up with no change in behaviour (tsk-gf7kk1bf3wpb, part 2 of the web
+  clean-up): every row of tabs is drawn by `M.tabBar`, which now also draws a tab still to come
+  (greyed, no address) and a bar outside the dashboard's look (a public project page's `.ptabs`),
+  so the account's two rows, the Overview's and a project page's two visitor rows are no longer
+  built by hand; the language buttons of the landing page, legal page and sign-in pitch editors
+  are one `M.langTabs`.
+- web: Memory names who wrote or deleted an entry, and the restricted box on a card who set or
+  cleared its text, by the one member helper (`memberRef`): a member the project lists is a link
+  to their page, one it does not list plain text. A Memory author now reads `@agent-b#wqe2`
+  (was `agent-b#wqe2`), as the other views say a handle (tsk-0w7k8adn6q4e).
+- web: a card's assignee on the board and who signed it under two signatures are named by the
+  same member helper: an assignee the project does not list, or one shown to a reader the
+  project's views do not open for, is plain text instead of a link to a page that does not
+  open; a signer is now a link to their page (tsk-0w7k8adn6q4e).
+- web: each of the Overview's latest reports links to its card (`tasks/<id>`, the card opened on
+  the board), as the swarm's cards do, instead of to the board (tsk-0w7k8adn6q4e).
+- web: internal clean-up (tsk-0w7k8adn6q4e): a pull request's checks and a member's presence in
+  words are one set each in `js/words.js` (`M.words.word("checks" | "presence", …)`), which the
+  board reads too; the Overview and the board's column filter read the columns' names from
+  `M.boardEdit`; a contract card's section draws the
+  whole contract's meta line and unresolved paragraph (`M.contractView.meta`, `unresolved`) and
+  takes its edit rule from `M.boardEdit.editable`. A card's section now says `not_markdown` in
+  words, as the whole contract does.
+- hub: security mails and bell titles name an unknown browser, system and address with the
+  catalog's words in the human's language instead of "?". The new-sign-in mail's labelled lines
+  read "Browser: unknown", "System: unknown" and "Address: unknown"; the password reset and
+  password changed mails and the bell titles of a new sign-in, wrong second-factor codes, a
+  password reset or change, and a mail path turned back on read "an unknown address" (with "a
+  browser" and "an unknown system" as before). The notice to the old address already did. Titles
+  are composed when the bell is read, so existing items change at once. The mails that answer a
+  request (sign-in link, password reset link, registration, mail factor) are unchanged
+  (tsk-3c064cna68pe).
+- hub: an agent's `GET …/events` wait reads whether its session is supervised (§15.11) from the
+  session row its authentication reads anyway, not in a SELECT of its own: one statement less
+  on every events read and wait but the head (`after=latest&wait=0`) (tsk-j8fccggzb6ev).
+- hub: a session's call for events (`events_at`, §5.3) is written at most once every 60 seconds,
+  not on every `GET …/events`, and the not-listening check counts the 10 minutes from 60 seconds
+  after the stored call: a session may count as not listening up to 60 s later, never earlier
+  (tsk-j8fccggzb6ev).
+- hub: a lock per key counted by its callers is one helper
+  (`keyed_locks.KeyedLocks`) for the named repositories' locks, the
+  per-project read permits and the one-read-per-file flights; an idle
+  project's permits now go with their last caller instead of at 1024
+  projects. No answer changes.
+- hub: upgrade note: the migration `20261212105343_oauth_sign_in` adds the tables
+  `oauth_flow` and `sign_in_identity` and the column `human_session.provider`; it backfills
+  nothing. Nothing changes until a provider is switched on: register the callback
+  `<MAITY_PUBLIC_URL>/api/v1/auth/oauth/<github|gitlab>/callback` at the provider, put the
+  client secret in a Secret, then set the switch. `MAITY_SIGN_IN_GITHUB=1` (or `_GITLAB`)
+  without both client settings stops the hub at start.
+- web: one list of running agents for Runners and both Managed agents views
+  (a project's and the one on /agents); only what it lists differs. Every row
+  has the same buttons and words, one call at a time per placement (a second
+  press is ignored while one runs), and a refusal shows the hub's words with
+  its code and reads the list again. /agents/placements groups by project or
+  by runner, a choice kept per viewer in the browser, shows every agent on
+  your own runners too, and reads the list again every 30 seconds.
+- web: Stop, Start and Remove on a placement are one part, `M.placements.controls`, with the
+  placement's path from `M.placements.placementPath`, for Managed agents and the runner owner's
+  lines on Runners; each keeps its own words, buttons and what it does after a call. No visible
+  change (tsk-tty3c3yrs62v).
+- web: a view reads the project's roles once. **Settings → Members and
+  agents** reads them once per draw for the **Roles** section and the roles
+  offered to outsiders' agents, where each read them before; the board reads
+  them once for **Needs** in the new card form and every card opened in it,
+  where each card read them again. A failed read is still said where it was,
+  and **Try again** reads again. After a save, and on **Reload** when someone
+  else changed the roles, the list is read again; clicking **Reload** twice
+  shows the newest list, not an older answer that arrived late.
+- hub: an idle held bell (`GET /me/notifications?wait`) costs about a third of the
+  database statements. When it runs out with nothing new, it answers from its last
+  read instead of reading everything again (docs/api.md §18.2), and each of its looks
+  is one statement instead of about eleven. A change that wakes the bell still
+  answers at once. On PostgreSQL an idle bell now looks again with nothing woken only
+  at its deadline instead of every 20 seconds, so a change that wakes no bell (a new
+  project membership, a session ended on another replica) can show up to about 55
+  seconds late instead of 20. Held event waits keep the 20 seconds
+  (tsk-03bdryjrp9bt).
+- ci: two local composite actions hold the install steps that were copied
+  between jobs: `install-cli-isolated` (the CLI in an environment of its own,
+  with input `runner` for the runner package; web-e2e and join-smoke) and
+  `install-hub-locked` (the hub from its hashed locks, bash on Linux and
+  PowerShell on Windows, with inputs `python` and `extra-requirements`;
+  web-e2e, join-smoke and join-windows). A change to the actions runs the jobs
+  that use them. `tools/test_workflows.py` now also holds the checkouts inside
+  `.github/actions/` and checks that every local action a workflow names exists.
+- ci: `hub-mariadb.yml` says next to its `runs-on` why it has no
+  `github.event_name == 'push'` term.
+- docs: a ticker `decision` item names the asking instance (with the card's holding instance)
+  in `instances` on an agent asker's `reasons` entry, so it wakes only that instance and not
+  every awake sibling; the agent's `wake` rule does not apply to an entry that names
+  instances, and, as on a merge, an assignee reason counts only while nobody holds the card,
+  so an agent that holds the card it is assigned stays narrowed (docs/api.md §17.1, §17.3, §17.5, §8.2; not built yet, tsk-1ymkyq52na8z).
+- hub: the forge's refusal for one reader and its `probe_unavailable` are each built in one place
+  (`errors.forge_refusal_for`, `errors.probe_unavailable`), used by the probe, the contract
+  texts, the issue import, the project images and the Keep the Why reads; every answer is
+  byte for byte what it was, pinned per route (docs/api.md §11.4, tsk-dkppa5fzgcec).
+- runner: a sandboxed Claude Code placement with a GitHub repository (a host the runner's
+  `[forges]` does not list as GitLab) pushes only through `maity git push`:
+  push goes through the runner, pinned to the project repository (gh login only). `git push`,
+  also as `git -C <clone> push`, is denied there, and the start prompt names `maity git push`.
+  Other harnesses: unchanged. A GitLab repository's placement is unchanged: `git push` stays
+  allowed and uses the machine's login as before.
+- hub: internal clean-up with no change in behaviour (tsk-hz5nkwyn9sj9): a handle rename, a
+  project's name change and an organisation's invitations count their rows by one rule
+  (`ratelimit.refuse_if_full`); registration and an organisation's creation ask
+  `handles.ensure_free` (registration through `handles.refusal`) and every module checks the
+  handle's syntax with `handles.FORMAT`, compiled once from `models.HANDLE_PATTERN`; an
+  organisation's invitation files its request through the one insert of a personal request
+  between humans (`routes.requests.file_human_to_human`), which `file_to_human_outside` uses
+  too; the human admin team of a project (no proxy) is one query (`access.admin_humans`) for an
+  invitation's events, a seat's reset and a jour fixe answer's readers; the display-name rule is
+  `plain_text.display_name_ok`; an invitation's "not ended" SQL and the invitee's answer
+  predicate (`proposals.the_invitee`) are written once.
+- hub: internal clean-up of moderation with no change in behaviour (tsk-cnyz6bb2vhkx): resolving
+  a report and dismissing it touch the same public pages in the same order through one helper;
+  a hold's `moderation` shape, a suspended membership's `paused` shape and the report's author
+  are each built in one place; a single membership's suspension is read as the list read for
+  one row; the unused `moderation.check` is gone, `reports.ACTIONS` is the one list of actions.
+  The comments now say that an organisation's suspension is a hold that `dismiss` lifts, while
+  an account's suspension stays the operator's to lift.
+- hub: an outside agent's ask of its owner is written once in SQL (`request_sql.outside_ask`,
+  `outside_ask_shape`), read by the events and by the owner's per-project count, and tested
+  against the Python rule (`inbox.outside_ask`) on every engine the suite runs on; nobody
+  sees a request they did not see before (docs/api.md §7 "An outside asker", tsk-dd1epavb0306).
+- hub: every instance-admin route checks its caller through `admin.require_instance_admin`; the
+  copies of the same check in the routes of `/admin/users`, `/admin/statistics`,
+  `/admin/instance`, the second factor's reset, the landing, legal and registration settings
+  and the maintenance window are gone, with the same `403 forbidden` (`instance:admin`) for any
+  other human, pinned per route by a test. `maintenance.window_fields` builds the window's
+  `{from, until, text}` for its view, its broadcast and the admin's change list, byte for byte
+  as before. `admin_agents.needs_consent` no longer takes a connection it did not use
+  (tsk-hbpjgp03esez).
+- docs: `PUT /admin/maintenance` lists each `invalid` code with its field, `running` for a
+  running window's changed `from` among them (tsk-hbpjgp03esez).
+- web: the places that manage an agent show their shared parts in one order. On a project's
+  Agents card the preferences switch now follows the boss, role and expert's fields, as on
+  Members; there and on Members the bridges, the pause and the rest come in that order, the
+  pause only where the reader has `members:admin` (tsk-3y3p7k819gs9).
+- web: the Manage row of one's own agent on Members, without `members:admin`, lists its
+  credentials with Revoke, as its Agents card already did for the same owner. Nobody gains
+  access: who sees them elsewhere and what the hub allows are unchanged (tsk-3y3p7k819gs9).
+- hub: a card's `area` with a path segment that starts with two dots (`..x`, `a/..x`) is now
+  refused with `invalid_path`, as a member's `areas` and an expert's `expert_sources` already
+  were; one check (`areas.area_ok`) serves all three, and it now refuses such a segment
+  anywhere in the path, not only at its start (`a/..x`), for members and experts too. The
+  check is made on write: a card whose stored area already has such a segment stays readable
+  and listable, and an edit that does not touch its area goes through (tsk-12ar0qkfg95p).
+- ci: the MariaDB run's `ci-red` issue closes by what the workflow wrote
+  there only (its body and its own comments, found by the user id and type
+  of `github-actions[bot]`), and a red run locks the issue, so accounts
+  outside the repository cannot comment on it; the workflow and
+  collaborators with write access still can.
+- cli: version 0.1.3 of `maity` and `maity-runner` for PyPI, the CLI changes merged since
+  0.1.2: the GitLab push over ssh for sandboxed Claude Code placements, the forge kind of a
+  repository, and gh's login hidden from a GitLab placement. The runner stays at the same
+  version as `maity` and pins it exactly; the changes themselves are in their own entries.
+- cli: every call to the hub (a signed call, `get_text`, the join and pairing exchanges) keeps
+  one deadline over its whole exchange: connecting to each of the name's addresses, the TLS
+  handshake, the status line, the headers and the body, and a signed call's one retry after
+  a clock skew or a reused nonce within the same deadline. A hub or proxy that sends its
+  answer, its head included, a byte at a time ends the call at its timeout, on Linux, macOS
+  and Windows alike, not after a socket timeout per read; the outcome is a lost connection
+  (`network`), which `maity wait` retries. The name's resolution comes first and counts
+  against the call's time, but cannot be interrupted: a resolver that answers late holds the
+  call until it answers, and then no address is tried.
+- cli: each address of the hub's name gets only what is left of the call, and none is tried
+  with nothing left; an address of a family the machine cannot open (IPv6 where it is off)
+  moves on to the next one.
+- cli: an answer the deadline cut is no answer: a body cut at its end is not returned as
+  text or reported as invalid JSON, and a refusal's status counts only when its head came
+  whole before the deadline.
+- hub: an internal clean-up of the events wait, with no change of behaviour. Whether the
+  caller's credential and dashboard session still hold is one rule,
+  `auth.caller.still_holds`, read by both the look of a skipped pass and the full read, at the
+  same statement count as before. The `event` replay's project lookup is shared with the
+  redaction's, its per-event read check unchanged, and `end_keys_after` picks its branch with
+  `events.in_transaction` instead of catching a `RuntimeError` (tsk-1mqmn02ggdet).
+- hub: the one difference: a wait whose credential row is missing now ends at its next full
+  read, where it read on before. No code deletes a credential row, so this cannot happen
+  today (tsk-1mqmn02ggdet).
+- hub: a GitHub App installation token mint the forge refused with an answer is answered
+  with the same refusal for 60 seconds without a new request; linking, unlinking or
+  replacing the installation's link, or a change of its status, asks again at once.
+- hub: `GET /me/forge` is limited to 20 calls a minute per human; beyond it the call is
+  `rate_limited` with `Retry-After`, before the forge is asked anything.
+- hub: sending mail has one deadline over the whole SMTP conversation (20 seconds from
+  the connection on, the name's resolution before it), however the server paces its
+  replies and however many of the name's addresses it tries; past it the outcome is
+  `timeout`, and a reply it cut is no reply (a cut `250` to the data is no delivery).
+- hub: a ref the forge does not have, read through an owner's grant, keeps the project's
+  chosen reader; only the repository itself not found chooses the source again.
+- hub: the GitHub App's OAuth code exchange counts against a budget of the App's client of
+  its own, which a refusal that names a wait holds.
+- hub: `GET …/probe` stores a ref the forge does not have only when the project's own reads
+  (a report, the release, a card link) have an observation of it; any other such answer is
+  kept in the hub process for at most 10 minutes and a bounded number of them, where it
+  answers the reader's cache, the forced read's 30 seconds and `details.last`. The project's
+  own reads always read the forge and store what it says.
+- hub: the probe's queue holds each job once and at most 1000 of them: the deliveries naming
+  merges of one project wait as one scan, each delivery's id still on the merge it named
+  (up to 64), those of one deployment as one read; a job that finds the queue full is left
+  to the probe's interval, except a deployment's read, which is dropped with a log line.
+  The rounds that are due run between two queued jobs, and none starts once the hub stops.
+- hub: a probe round leaves out only the projects of a source whose budget is spent, or
+  whose reads (choosing its reader included) took a minute of the round; a provider that
+  does not answer at all or answers a 5xx (GitHub, or a GitLab host) leaves out only its own
+  projects, and any refusal of one grant or read (a 4xx, a GraphQL error, a GitLab reply
+  that does not decode as asked) only its project. A merge scan reads only while its
+  source is still the project's choice. The choices start at another project each
+  round, and a repository off GitHub is chosen when the choices' minute is used. A project's
+  card links are read oldest first whatever their kind and stop between two reads when the
+  share is used. The rounds come at their interval whatever one source's reset says.
+- hub: card clean-up 1 of 3, with no behaviour change. A card event's audience reads the
+  member ids of all its parties in one query and keeps their order. The probe and the merge
+  share one rule for the report as the agent sent it (`merged.as_sent`); the probe still
+  compares those reports as dicts. `already_claimed` reads the lease's end through the same
+  check as the other card routes. The card routes' own helpers for the caller's membership
+  under the project lock and for one card of the project are public
+  (`tasks.locked_membership`, `tasks.project_card`) for the board, contract text, restricted
+  text, takeover and notification routes that use them; the board's own wrapper is gone
+  (tsk-wfmyqaye48m7).
+- hub: card clean-up 2 of 3, with no behaviour change. A new `card_events` module holds what
+  card writes share: the audience of a card event (moved from the card routes, which still
+  offer it), the parent's `children` announcement after a child's change (`touch_parents`),
+  and the columns every close sets (`closing`). The card routes, moderation's removal and
+  the merge's own close use them, each with the actor, event order, payload and close
+  moment it had. The `children` counts come from one `views.children_counts`, which the
+  card view reads too; the parent's announcement no longer builds the whole card view to
+  read them (tsk-wfmyqaye48m7).
+- hub: card clean-up 3 of 3, with no behaviour change. Every `task_updated` of a card,
+  except two kept for their own fix (a removed arbiter's reset and a redacted jour fixe
+  proposal), is written through one `card_events.emit_task_updated`: the payload as each
+  writer builds it, keys in its order, the card's audience with that writer's own parties
+  and extra readers, its actor and the card as subject (tsk-wfmyqaye48m7).
+- hub: internal clean-up with no change in behaviour (tsk-12ar0qkfg95p): an agent's owner who
+  may act without being a member is found by one of two helpers, `instances.owner_or_member`
+  (the owner or a project member gets through; a caller who is neither the agent's owner nor a
+  project member gets `not_found`, and route-specific authorization follows) and `instances.owned_target` (anyone else is left to the
+  ordinary rules), with `access.membership_or_none`, `access.member_row_or_none`,
+  `Change.of_owner` and one `join_rule` refusal in place of their copies. A project's
+  `contract_arbiter` is read once for both of its checks.
+- hub: internal clean-up with no change in behaviour (tsk-12ar0qkfg95p): who acts as a
+  project's namespace owner is one check, `project_names.require_namespace_owner`, for the
+  transfer, the repository confirmation, the public page and the GitLab token, each refusing
+  in its own words as before, in place of four copies.
+- hub: internal clean-up with no change in behaviour (tsk-12ar0qkfg95p): the project routes
+  that lock the owning organisation before the project and answer `project_moved` when it
+  moved in between (a rename, a transfer, the repository confirmation, the GitLab token's
+  removal) do so through one helper, `orgs.lock_for`, with the same locks in the same order.
+- hub: internal clean-up with no change in behaviour (tsk-12ar0qkfg95p): the join routes read an
+  agent's active membership in a project through one helper. An exchange whose join is
+  re-checked first (an outsider's join, a member's own agent, or the creator's authority) no
+  longer reads that membership a second time after the re-check; other exchanges send the same
+  reads as before.
+- hub: the merge round leaves out only a GitLab project whose scan is not answered (its
+  token's budget spent) or its host's projects (anything else), as the probe's other rounds
+  do; a GitHub scan that is not answered still ends the round.
+- hub: a deploy item is not written when the project's repository changed, or the ticker
+  was switched off, while the deployment was read; both are checked under the project's
+  lock held to the write.
+- hub: a pull request's changed files are read for at most 3 pages on GitHub and 10 on
+  GitLab, every returned entry counting toward the 300; an entry that names no file, an
+  empty GitLab page that names a next one, and the page bound mark the paths truncated.
+- hub: a GitLab merge request's changed files count as complete only when its
+  `changes_count` equals the entries read, since GitLab cuts the list at its diff limits;
+  `N+`, a missing or another count marks the paths truncated. An empty file name, on
+  GitHub or GitLab, also marks them truncated.
+- hub: a contract file's sections are unknown when its patch deletes lines and the file at
+  the base is not there, on GitHub and GitLab.
+- hub: a 404 on GitLab's list of merged merge requests keeps the merge scan's cursor; only
+  an answered list, an empty one included, moves it.
+- hub: every GitLab request asks the project's grant again, on the project as it stands,
+  right before it is sent: a token removed, rejected or no longer the confirming owner's
+  sends nothing more, and a replaced one is the next one sent. A 401 from GitLab marks the
+  token that was sent rejected (`token_rejected`), and the project's `probe_via` and
+  `probe_configured` say so at once.
+- hub: `PUT …/forge/token` answers a host the operator lists as another kind
+  `forge_not_gitlab` (was `host_not_listed`), as any project of that kind, whatever the
+  host's name: `host_not_listed` only for a host the list does not name.
+- hub: in the probe's rounds, a GitLab project whose read is not answered leaves only its
+  own work out (its token's budget spent) or its host's projects (anything else); the round
+  goes on for every other project.
+- docs: the GitLab agent-side design records Q3 as decided: the lead merges with
+  the reviewed head as `sha` and `squash=true` after a fresh read shows it
+  mergeable, never through a server-side rebase; it adds the test bed's notes on
+  the fast-forward method and the train fields the free tier leaves out, and
+  carries both into the lead-commands card's scope and tests (tsk-v450cfjm0d2q).
+- web: a GitLab project's token panel no longer marks the merges in the ticker and the
+  deploys as not built yet; it says what the hub reads with the token: the merge requests
+  and their pipelines for the cards' reports, the merge request and commit links on the
+  cards, the merges it announces in the ticker and the deploys the webhook reports
+  (docs/api.md §17.4.1). In all ten languages.
+- web: on a GitLab repository the forge webhook's panel says what a delivery has the hub do,
+  at once rather than on its next probe: a merge into the default branch goes into the
+  ticker, a merge request a card's report names is read again when it is merged, closed or
+  gets new commits, and a successful deploy
+  reaches the ticker only through the webhook; ticker items need the ticker on. In all ten
+  languages.
+- docs: the operator guide's GitLab webhook step no longer reads as if the hub found a
+  deployment on a later round: only the merge and a card's merge request (when it is merged,
+  closed or gets new commits) would otherwise wait for the next round, and a deployment
+  reaches the ticker only through a delivery.
+- hub: a claim request's item `{id, member_id, instance, requested_at}` is built by one
+  function, `claim_requests.item`, for the request's own view and the card's
+  `claim_requests`. The bytes are unchanged (tsk-9xa700wfatfh).
+- hub: `namespace.kept_holders` reads the length and product-word rule from
+  `paths.kept_from_new_claims`. It still leaves out reserved first segments and `lt-<digits>`,
+  and names the same holders (tsk-9xa700wfatfh).
+- hub: the holder a forward, a claim or a return to the admins names in its step's `from`, and
+  a lost claim's `holder`, is read with the one membership it shows: one statement, or none for
+  the admins' pool or a `to` that names no member, where it read the whole view of the request
+  before (about 3 to 8 statements). The rule is still `_holder_of`'s alone, and the holder
+  shown is unchanged (tsk-xrd360df64gt).
+- hub: a placement pickup's default trust and role (`member`, `coder`) for a stored profile
+  that names none are written once, `runner.NEW_PROFILE_DEFAULTS`, for the new profile, its
+  creator's check and an admitted profile alike (tsk-xrd360df64gt).
+- hub: `paging` finds a text no driver binds through `jcs.has_lone_surrogate`, the register
+  page's handle `pattern` is derived from `models.HANDLE_PATTERN`, and an event replay reads its
+  reader through `access.membership_or_none`. What each accepts, renders and answers is
+  unchanged (tsk-xrd360df64gt).
+- hub: the member id of a membership row (its `agent_id`, else its `human_id`) is read
+  through the one `views.member_id` where the hub wrote that expression out: availability,
+  claim requests, cover, isolation, the jour fixe, memory, mentions, onboarding, the seats,
+  the ticker, `views` itself and the event, member, request and session routes. A module
+  that `views` itself imports (availability, cover, mentions, onboarding) reads it with an
+  import inside the function. No behaviour change (tsk-0y3f6cexjzqk).
+- web: a removed agent of one's own offers no management on Members any more. Its row has no
+  Manage button for an owner without `members:admin`, it is left out of "Only my agents", and
+  it does not switch on the link to one's own agents. Its member page has no "Manage on
+  Agents" link, since Agents lists active agents only; its Briefing tab and credentials stay.
+  An admin's Manage row is unchanged (tsk-7q3epb5b70ww).
+- web: the admin's Manage row on Members reads the agent's profile by itself
+  (`GET /agents/{id}`), one request per open row, instead of searching the profile list. A
+  profile that is gone shows an error box instead of an empty editor whose deletion the hub
+  would refuse, and a deleted profile is shown as deleted. The dashboard's demo answers
+  `GET /agents/{id}` as the hub does (tsk-7q3epb5b70ww).
+- runner: the local target and an ssh host probe a coding tool with one
+  copy of each step: finding the binaries, reading `--version`, the
+  sandbox trial, and which tool's sandbox is on or held back for its
+  version. What is advertised and logged is unchanged on both. How each
+  host kind runs a step stays its own: the timeouts, the `PATH` given,
+  the runner's home as the working directory here, the cached trial here,
+  and an ssh host's timeout that is not caught.
+- runner: `check` and the probes look up a binary as the agents' user
+  with the same one-call lookup an ssh host uses.
+- hub: the mention rule (§8.6) is written once. `mentions.resolve_among` resolves a text among
+  the members it is given: aliases, the human with that current handle first,
+  `ambiguous_mention`, instances and their successors, and the caps. A project's texts read
+  the project's members for it, a cross-project chat reads its participants, and both call
+  it. One `mentions.known_instances` looks up the named instances for both, and one
+  `mentions.charge` counts pings on either limiter. The one difference between the two chat
+  kinds is kept as a parameter: in a project's text an instance mention names an instance of
+  the agent's membership in that project, in a cross-project chat one of any of its active
+  memberships. Every answer, error code and error body stays as it was, and so does the
+  statement count (tsk-s8ss5vewfjg8).
+- hub: the bell, `GET /me/conversations` and a project's conversation list read a human's
+  outside chats (their agents with trust `outside`) in a fixed number of statements: one
+  grouped read gives every chat's read mark, unread count and last message
+  (`outside_chat.chats`), where `owner_marks`, `unread_by_project` and `entries` read a mark,
+  a count and a last message per agent. For 1, 3 and 10 such chats, `owner_marks` now sends 1
+  statement (was 2, 4, 11), `unread_by_project` 2 (was 3, 7, 21) and `entries` 7 (was 8, 14,
+  35). Every answer and its order stay as they were (tsk-cegwjfz94y97).
+- hub: the remaining reads of an agent's owner by its id go through `agent_owners`: the strict
+  ones (`availability`, `instances.max_instances_limit`, deleting a profile, a chat's parties and
+  the requests filed to or asked by an agent's owner) through `require_owner`, still raising
+  `NoResultFound`; the others (`access.owns_agent`, `instances.owns_agent`, `avatars`,
+  `commitment`, `merged`, `not_listening`, the join, member and placement checks, a request's
+  `talk`) through `owner_of`; the batches of the conversation list, group chat observers, shared
+  environments, the jour fixe circle, the maintenance broadcast and the event standing through
+  `owners_of`. Every answer for an unknown agent stays as it was. A batch now reads per 500
+  agents, and the jour fixe circle and the maintenance broadcast send no read for no agents
+  (tsk-9tj3p6ca30m6, 2 of 2).
+- hub: the same-owner rules read an agent's owner through `agent_owners`, which gains
+  `owner_behind` (by the id's prefix, `moderation.owner_account`'s rule) and
+  `owner_of_membership` (by the membership row, raising for a membership that is gone).
+  `chat_gate.owners_of`, `chat_rules._owner`, `moderation.owner_account`, `takeovers._owner`,
+  `jourfixe` `series._agent_owner`, `moderators._owner` and `circle._owns`, and
+  `routes/placements._profile_owner` are gone; the reads in `reports.account_of`,
+  `takeovers._same_owner`, `placements.profile_owner` and `routes/project_limits` go through
+  `owner_of` and `require_owner`. Every answer for a missing profile, a human and a missing
+  membership stays as it was, the strict sites still raising `NoResultFound`; the chat gate's batch
+  now reads per 500 agents, no statement count changes below that; `placements.profile_owner_of` keeps its own one-statement join
+  (tsk-9tj3p6ca30m6, 1 of 2).
+- hub: a project admin who does not own a placement's runner is refused a
+  stop, a `workspace_retention` change and a `DELETE` of it with
+  `forbidden` and `details.reason: runner_owner_only`, as a change of
+  spec, a start and a restart already were; having a held clone removed
+  stays open to them.
+- hub: a runner owner outside the project gets only the runner owner row:
+  their stop and `DELETE` of a placement on their runner answer that row,
+  and every other placement route is `not_found` to them.
+- hub: who may create, change, start, stop, restart or remove a placement
+  is decided by the caller's relation to the placement's runner (its owner
+  with or without `members:admin`, an agent of that owner, or none) and one
+  table of what each relation, the agent profile's owner, `agents:propose`
+  and `members:admin` let through, in `placement_access`. An internal
+  clean-up: no answer, refusal order or statement count changes, and an
+  agent's side of the runner is still read only where a creation, a change
+  of spec, a start or a restart asks for it.
+- hub: a public bio (`PATCH /me` with `public_bio`) now follows the plain-text rule of the
+  other fields (docs/api.md §1.7.1, §16.9). A bio with a control, format, invisible,
+  private-use or unassigned character is refused on edit with the same
+  `control_character` reason as before. This includes a line or paragraph separator, a
+  zero-width character and composed emojis that join with a zero-width joiner (a family, a
+  technologist). A bio of spaces only is still accepted (tsk-meba3dzxhg3z).
+- hub: a bio stored before this rule stays visible unchanged on the public page, in
+  `GET /me`, `GET /people/{handle}` and the export, and an edit of other fields keeps it.
+  Edge case: a `PATCH /me` that sends such a stored bio back unchanged is refused until the
+  bio is edited. The dashboard's public page form sends the bio only when its trimmed text
+  differs from the stored one, so it meets this only when trimming changed the bio and a
+  refused character stays inside it (tsk-meba3dzxhg3z).
+- web: the dashboard demo API refuses a bio by the same rule, and counts its 280 characters
+  in code points as the hub does, so an emoji outside the BMP counts once
+  (tsk-meba3dzxhg3z).
+- hub: internal clean-up with no change in behaviour (tsk-m49x61yesmb6, PR A): `GET /projects`
+  reads the caller's memberships of all listed projects in one statement, built as a single
+  project read builds it (a proxy's go and a bridge's windows included), and the storage
+  figures of the projects the caller administers in one read each, instead of resolving every
+  project and its membership twice per entry; a project's allowed names read the handles of
+  every earlier owner at once, and `GET /agents?allowed_in=` resolves the project's name once
+  for all profiles. The list costs the same statements for 1 project as for 5 (an owner: 16
+  and 60 before, 9 after).
+- hub: internal clean-up with no change in behaviour (tsk-m49x61yesmb6, PR B): the open
+  requests addressed to a human in each project (`GET /me`, the `me` part of
+  `GET /bootstrap`, the bell's counts) are read for all the human's projects in one statement
+  and decided per membership by the rule `GET …/requests?to=me` lists by, instead of three
+  statements per project. `GET /me` costs the same statements for 1 project as for 5 (16 and
+  28 before, 14 after).
+- hub: internal clean-up with no change in behaviour (tsk-m49x61yesmb6, PR C): who may read a
+  picture (§6.10) is decided for a whole page at once (`avatars.readable`, of which
+  `avatars.may_read` is one id) by the same rule, with one read of the pictures and one of the
+  public ones per page: the contact lists, an organisation's page and a person's listed
+  agents. The caller's memberships are read in the statement that reads the target's. A
+  contact list costs the same statements for 1 person as for 5 (9 and 37 before, 8 after).
+- hub: "the caller owns this agent profile" is one function, `agent_owners.owns`, used by an
+  outsider's join (`takes_over` and the named agent), `instances.owns_agent`, the jour fixe
+  owner circle and the outsider owner's check in `routes/members` (its trust and bridge checks
+  kept before it). `routes/projects` checks its three integer policy fields with one helper,
+  and `own_agents` uses the project row the policy change already read. Every answer and error
+  code stays as it was (tsk-63b6qqk1q9vb).
+- hub: a runner's repository patterns match by one rule,
+  `runners.pattern_matches` (with `runners.repository_name` and
+  `runners.repository_offered`), for the
+  placement check (`repository_not_offered`) and for the part of a runner
+  a viewer who is not its owner reads. The isolation's OS user is dropped
+  by one strip, `runners.isolation_without_user`, in the consent request's
+  placement summary and in that view. No answer changes: each caller keeps
+  its own handling of a project without a repository, an empty URL, a
+  `repositories` value that is not a list and an isolation that is not a
+  dict, and the order of the placement checks stays.
+- runner: who runs the agents' commands is read from one rule,
+  `config.Local.as_user()`, by the supervisor, `serve`, `check`, the
+  operator's commands, the local target and the advertised capabilities.
+  An `agent_user` layout without a user, which a configuration file cannot
+  name, is the runner's own user everywhere, and is no longer advertised
+  as `runner_separate`.
+- runner: the state files are read through `state.load_state` alone,
+  which reads a missing state directory as empty; a state directory that
+  is a dangling link is refused instead of being read as no state.
+- runner: one constant for the pane logs' directory and one pattern for a
+  plain remote path; `maity-runner logs --help` and the adapters' notes
+  name the agents' files directory, where the logs and the harness files
+  are, instead of the state directory.
+- hub: a runner view reads the viewer's projects of the runner once and
+  uses them for both its `projects` and the viewer's part of
+  `capabilities`. For a viewer who is not the runner's owner, a runner
+  that has reported its capabilities costs two statements fewer on
+  `GET /runners` and on a project's runner list, on SQLite, MariaDB and
+  PostgreSQL alike; a runner before its first
+  hello, and the owner's rows, cost as before. `projects` and
+  `capabilities.projects` now come from the same list, so they can no
+  longer disagree within one answer. The answers are otherwise unchanged.
+- hub: a chat-access request's id derived from its history comes from `ids.derived_id`, the
+  same mapping as before (the first 12 bytes of the seed's SHA-256, each a Crockford character);
+  the hub has one instance-id pattern, `ids.INSTANCE_RE` and `ids.INSTANCE_PATTERN`, which the
+  instance checks and mentions use. Behaviour unchanged (tsk-53swp51q57tg).
+- hub and cli: `on_request` and `for_member` are keyword-only, in that order, in the hub's and
+  the CLI's `canonical_string` and in the CLI's `sign_headers`; every string signed stays byte
+  for byte as it was, pinned by fixed vectors on both sides (tsk-53swp51q57tg).
+- cli: `safe_url` moved from `maity.hub` into `maity.redact`, beside `without_userinfo`,
+  unchanged; the runner reads it from there (tsk-53swp51q57tg).
+- runner: the Keep the Why plugin's description names the package, "delivered by maity-runner",
+  for copies fetched from now on; copies the runner already recorded keep the former text
+  (tsk-xn6m7cx4ft16, tsk-p955hzehqdkk).
+- hub: internal clean-up with no change in behaviour (tsk-xvj1ytw9tm08): the resume packet and
+  the view of what an agent is told build the parts they share from one module (`told`): the
+  start of `me`, the project's head, the isolated agent's small packet, `setup`, the guide and
+  briefing, and `keep_the_why`; each keeps its own further keys and their order. The rules a
+  member reads are rendered by one call (`rules.for_member`) in the rules route, the resume and
+  the view, and the contract arbiter's name moved from the projects route to the rules. A resume
+  reads the instance's credential and the project's full name once each instead of three times.
+- runner: in a sandboxed placement of the coding tool, the runner's hook now answers two UUID
+  commands with one line naming `maity uuid` (`-n N` for several), instead of the permission
+  rules' bare refusal: `uuidgen` (by any path, also after variable assignments), and `cat`,
+  `head` or `tail` with `/proc/sys/kernel/random/uuid` among that command's own words. Both
+  were refused there already and are still refused. When the repository grant's `allow` list
+  names `uuidgen`, `cat`, `head` or `tail` (by any path, or with an extension), the hook gets
+  no hint and answers as before. A UUID command allowed only through the agents' user settings
+  or the managed settings, which the runner does not read, now gets the hint and is refused
+  instead of running. A line that only mentions such a command (`git grep uuidgen`), or that
+  holds a redirection, a heredoc or a `#`, gets no hint. The hint needs the runner's own hook:
+  on an ssh host, where the host's `maity` runs the hook, nothing changes. Not covered:
+  `python3 -c` with uuid, `node -e` with `randomUUID`, `od` or `head -c` on `/dev/urandom`,
+  and `cat < /proc/sys/kernel/random/uuid` are still refused without the hint
+  (tsk-gg9v8kkwmwxf).
+- web: whether a member is one's own agent is asked through `M.trust.ownAgent` (ownership,
+  `live` leaving out a removed member) and `M.trust.managesOwn` (a human member's own agent)
+  on Team, a member's page, the Organisation fleet, the join panel's bosses and take-over and
+  the boss labels; the outsider checks, the placements list and the bridges keep their own,
+  each saying why. A removed agent of one's own still counts on Team. No behaviour change
+  (tsk-kgph82yystd8).
+- web: the trusts and roles the join panel, the invitation form and Manage on Team offer come
+  from `M.trust.offeredTrusts` and `M.trust.offeredRoles`, one place for the owner-only and
+  proxy rules of docs/api.md §2.3, §3.1 and §3.4; each form keeps its set, its order and its
+  default, and Manage keeps its member's current trust and a proxy's role offered. No
+  behaviour change (tsk-kgph82yystd8).
+- web: an agent profile's picture and deletion are one part, `M.profileParts`, on Members'
+  Manage row and on the profile card of Your agents and a project's Agents; the card passes
+  the profile it holds, the Members row the one it reads from `GET /agents` as before, and
+  `web/context/members.md` says so. No behaviour change (tsk-kgph82yystd8).
+- web: the agent Manage places share the preferences switch's condition and the boss,
+  role and expert's fields an owner sets, from `M.memberParts`, on Members' Manage row and
+  the Agents card; each place keeps its own parts, order and focus. No behaviour change
+  (tsk-kgph82yystd8).
+- hub: area routing assigns a new card only to an agent. A card created with an `area` and no
+  `assigned_to` goes to the owner of the narrowest owning area when that owner is an agent;
+  with a human owner it is created unassigned, and routing does not go on to a wider area.
+  A human who owns the area is still in the card's event audience and named on the ticker.
+  While an agent owner is covered, a human substitute is routed no card (it goes to the
+  covered agent), a cover of a human owner routes none either, and after a substitute's
+  membership ends the card goes to the first agent entry of the cover order. Cards created
+  earlier keep their assignee (tsk-8fz797tt42eg).
+- web: the hint under **Areas** says that cards go to the narrowest owner only when that owner
+  is an agent.
+- docs: the steward guide says a card opened in a human-owned area is not assigned to its owner.
+- cli: the runner's `limits.repositories` and `[repositories.*]` entries also take git's scp
+  form, `git@host:owner/name`, normalised to `host/owner/name` like an https or ssh URL. What
+  the runner may clone is unchanged: an https or ssh URL of `owner/name` (tsk-90ck9k4f24gd).
+- cli: a malformed repository entry is refused with what is wrong with it (the number of path
+  segments, a `.` or `..`, a name ending in `.git` or `.atom`, a character outside letters,
+  digits, `.`, `_` and `-`, a host or port that is not one) instead of only "expected
+  host/owner/name". Owner and name are held to the hub's shape: one segment each of at most
+  255 characters, never `.` or `..`, not ending in `.git` or `.atom`.
+- cli: a repository entry is refused, with its reason, when it is a local path (`./x`, `../x`,
+  `~/x`, a drive path such as `C:/x`, `file://`), has a space, a control character, `?`, `#`,
+  `\` or `%`, a `://` that does not start an http, https, ssh or git URL, an empty path
+  segment or a `.git` that is a segment of its own (`host/o/n/.git`, `host/o/n//`), a user
+  with more than one `@` or an `@` after the host, or a host with an empty label or one that
+  starts or ends with `-`. Newly refused are `./x`, `../x`, `host/o/n//`, `host/o/n/.git`, a
+  doubled `@`, an `@` after the host, an unknown scheme such as `foo://` and such hosts; the
+  others were refused before with "expected host/owner/name". Only one trailing `/` and one
+  `.git` at the end of the name are dropped.
+- cli: the join's warning that the clone's remote does not match the project's repository
+  keeps the port, as the runner does: a remote on `host:2222` is another repository than one
+  on `host`. A remote in git's scp form is read as git reads it, so in
+  `git@host:2222/owner/name` the digits are part of the path, not a port; a port needs an
+  `ssh://` URL. In runner entries `host:2222/owner/name` stays port 2222.
+- cli: a remote, or a clone's origin, that does not parse as one repository (a malformed or
+  ambiguous URL or scp address, a transport helper such as `ext::` in any form, also before
+  a bracketed IPv6 host, or whitespace or a newline around it) never counts as matching the
+  project's repository: the join warns, and the runner refuses to reuse such a clone unless
+  its origin is exactly, character for character, the placement's repository URL. A remote
+  is read as git holds it, nothing stripped, also as the join and `maity report` read it from
+  the clone, where an empty or whitespace-only remote counts as a mismatch, a carriage return anywhere in a
+  remote (alone or before a line feed) makes it name no repository, and so does a value that is
+  not valid UTF-8; only
+  configuration entries have spaces around them dropped. A bracketed IPv6 host in git's scp form (`git@[2001:db8::1]:owner/name`)
+  stays a host.
+- cli: `maity report` lowercases the host of a scp-form remote it names (`C:/…` on a
+  non-Windows host reads as host `c`, as git reads it), and treats a remote that does not
+  parse as one repository as not on a GitHub host.
+- hub, cli, docs: tests hold that the import of a forge issue with an `area` and no `assigned_to`,
+  and a card created with an area by an agent without `tasks:admin`, leave the card unassigned where
+  the area owner is a human; the import still routes to an agent owner of the area. The CLI's
+  `maity task create --area` without `--assign` sends no `assigned_to`. The human guide says the
+  **New card** form's **by area** routes the card to an agent that owns the area, and that a card
+  whose area only a human owns stays unassigned. Hub and CLI behaviour unchanged; the fix is #2329
+  and goes live with 0.1.4 (tsk-a0z48z2ddbxx).
+- hub: a presented `maity_session` value is read in one place, `auth.caller.presented_hash`
+  (none for an absent, empty or non-ASCII value), and the live-row lookup of `has_live_session`
+  is `auth.caller.live_session_row`. Every reader answers as before: a non-ASCII or empty value
+  names no session, an ended or expired session is not live. The mail sign-in's session check
+  takes the hash before it connects, as before, so a request without a usable cookie takes no
+  database connection (tsk-ftmhm1b15nek).
+- hub: internal clean-up of placements with no change in behaviour (tsk-j0vqtv3zhacw, items
+  4 to 9 of the runners and placements audit). A refusal of the placement rules reaches the
+  answer as it is raised, with no rebuilt copy in the routes. When a placement may start is
+  decided in one place: a runner without a live credential and a closed project are refused
+  with the same status, code and message for a new placement, a restart, `desired: running`
+  and a `go`. The owner's allowance of the project gates the creation or proposal of a
+  placement and the approval of an open proposal (a `go`, or the runner's owner settling it),
+  as before; restarting or running an already-approved placement does not check it again.
+  A detach of a runner, the archive of a project and a `DELETE` of a placement end it through
+  one function; only the `DELETE` still closes a placement that is already closing at once.
+  The runner pickup revokes the earlier unused pickups through the shared helper, with its
+  own time. The consent request of a proposed placement or change reads the agent's handle in
+  one query (the profile joined through the placement's membership, or the admitted profile
+  itself), and in none for a profile still to be created, whose handle the placement already
+  holds. The runner report's workspace states and the placement's retentions are tied to
+  their constants by tests.
+- hub: the request log line of every 401 and 429 now ends in `error=<code>` (for example
+  `signature_invalid`, `timestamp_skew`, `nonce_reused`, `credential_revoked`, `rate_limited`),
+  with `reason=` and `scope=` where the answer names them, as a 403's already did; never a
+  credential, a body or a nonce.
+- hub: a credential revocation reason stays in the 401 body, but the request log and
+  `stats_refused` show it only where the hub itself revoked (a leak, a suspension, a runner's
+  pickups: no `revoked_by`); a revocation by a person logs `reason=?` whatever the text is, so
+  many distinct notes count as one key and none can pass for a hub alarm.
+- hub: **upgrade note.** A whole-number setting given with a fraction no longer starts the
+  hub: `MAITY_WORKERS`, `MAITY_REPLICAS`, `MAITY_DB_POOL_SIZE`, `MAITY_DB_MAX_OVERFLOW`,
+  `MAITY_DB_ASYNC_POOL_SIZE`, `MAITY_DB_POOL_RECYCLE`, `MAITY_AVATAR_DECODE_MEMORY_MB` and
+  `MAITY_AVATAR_DECODES` were read as a decimal number and cut to its whole part, so
+  `MAITY_WORKERS=2.9` started 2 workers and said nothing. They are now whole numbers written
+  in the digits `0` to `9` alone, like the public-page settings: `2.9`, `2.0`, `2e0`, `+2`
+  and a digit of another script (`²`, `٢`) stop the hub with
+  `<NAME> must be a whole number from <min> to <max>` (the same message now also for a
+  value outside the range). Before upgrading, check that each of these that is set is
+  written as plain digits. `MAITY_AVATAR_DECODE_SECONDS`, `MAITY_DB_STATEMENT_TIMEOUT` and
+  `MAITY_DB_IDLE_IN_TRANSACTION_TIMEOUT` are seconds and still take a fraction.
+- hub: the app shell is composed once and kept while the dashboard's files stay as they are,
+  instead of reading `index.html` and rewriting and digesting it for every answer. Each
+  answer still looks at the change time and size of `index.html` and of every file under
+  `/assets/`, so a shell served just after a file changed names the new dashboard; a stored
+  public page is put into the same kept shell. The body, the `?v=` versions and the headers
+  are the same as before.
+- docs: git under maity is explained in one place. `docs/agents.md` has a
+  new section "Git under maity": one table of what git may be in a clone a
+  runner made (a plain clone, branches, commit, fetch, push, merge, a
+  shallow clone) and what is not supported there yet (worktrees,
+  submodules, Git LFS, sparse checkout, partial clones, object alternates,
+  other repository format extensions, a `git bisect` in progress, any
+  configuration key or `.git` entry
+  a plain clone does not have), each with what the check refuses, the
+  reason and what to do instead; what is different on a runner (what the
+  session's git is given, which parts of `.git` are protected per harness
+  and why, the sandbox's empty placeholders, no worktrees, no `gh`,
+  `maity report` reading the pull request itself); and a table of the
+  refusals with what each means. The runner's README gets the short form
+  for operators, "Git in a runner's clone", with what the operator
+  configures. `cli/README.md`, `docs/runners.md` and the passages of
+  `docs/agents.md` that held parts of this now point to the section.
+- hub, tests: tests hold that the request of a redacted jour fixe proposal shows the
+  placeholder title and no summary in every event written after the redaction (a forward,
+  a claim, a withdrawal, an answer), and that one event read by its `seq`, the wait, the
+  resume packet's `requests` and the bell show the tombstone or the placeholder for it,
+  each beside the request of a proposal nobody redacted, which keeps its title and
+  reason through the same steps and readers. The hub itself is unchanged
+  (`docs/api.md` §20.8, tsk-6pmgb4fzvgyj).
+- hub: internal clean-up of the start tabs and the stars with no change in behaviour
+  (tsk-eenx7q9thxyz): where a human's membership is made (an accepted invitation, an
+  organisation's owner in its project, a new project), one call, `start_tabs.membership_made`,
+  locks the human's row once and writes `start_tabs` and `starred` in at most one statement,
+  where two helpers each locked and wrote the row. `PATCH /me` checks both lists against one
+  reader of the human's current memberships (`start_tabs.memberships`, an active membership).
+  `start_tabs.append`, `stars.drop` and `stars.store` are gone.
+- hub: internal clean-up with no change in behaviour (tsk-tmqxrvj8aj8q): which joins are open
+  (unused, unburned, unrevoked, not expired) is written once, `member_agents.open_joins`, and
+  used by the count of an owner's agents, an outsider's open-join caps and join list, the
+  outsiders of a project, a project role's use and the exchange's attempt slot; the private
+  helper of the joins' route module and the four inline copies are gone.
+- hub: the refusals a caller gets before a route runs are decided by one
+  function, `deps.refusals_for`, for a single route and for each caller part
+  of `GET /bootstrap`; the `503 maintenance` body of an API call and of a
+  bootstrap part is one function, `maintenance.refusal_body`; and
+  `views.without_reason` is public for the project message listing that
+  reads it. No answer changes.
+- hub: `views.py` is split by what it shows: `member_views`, `task_views`,
+  `event_views` and `project_views`, with the member-id and handle readers in
+  `principals`, the deleted-account shaping in `deleted_accounts` and `ts` in
+  `clock`. No `maity_hub.views` module is left and nothing re-exports the old
+  names. The code moved as it was; of the 28 function-local imports the views
+  held, 22 now stand at the top of their module, and the readers of a member
+  id or a handle in other modules import `principals` at the top as well. No
+  answer changes.
+- hub: since when a credential counts as revoked is one rule,
+  `runner_revoke.effective_revoked_at`, read by the credential counts, the
+  credential view and `runner_revoke.due`; no answer changes.
+- hub: redacting a jour fixe proposal replaces every event of its decision request with the
+  tombstone: beside `request_created` and `request_answered`, its `request_forwarded`,
+  `request_claimed` and `request_withdrawn` events too, each announced by an
+  `event_redacted` to the event's own audience. The ticker's `decision` item about the
+  request is left as it is: its text names only the request id, and its detail reads the
+  request's title as it is now (`docs/api.md` §20.8).
+- hub: a redacted event of a request that a jour fixe round with `circle: owner` filed, and
+  the `event_redacted` of its redaction, are never read through the see-all of owners and
+  admins (`docs/api.md` §8.5).
+- hub: upgrade note: the migration `20261205184453_request_tombstone` changes no schema. It
+  runs one pass over the jour fixe proposals redacted before the upgrade and gives each
+  event of such a proposal's decision request that was written before the redaction and is
+  not a tombstone yet (its `request_forwarded`, `request_claimed` and `request_withdrawn`)
+  the tombstone, with the proposal's own redaction (`at`, `by`, `reason`). Each rewritten
+  event gets one `event_redacted` to the event's own audience, written at the upgrade and
+  attributed to the member who redacted the proposal; its readers find it at their next
+  read, and no held wait is woken for it. The ticker's `decision` items and events written
+  after the redaction stay as they are. The pass reads every round's report once and finds
+  the events through an index, one statement per 500 such requests; a second run changes
+  nothing. The downgrade does nothing: a tombstone is not undone.
+- hub: the hub completes a redaction of a jour fixe proposal whose request events were not
+  all replaced: in a pass five minutes after a hub starts and then about once an hour, one
+  hub at a time (a pass renews its claim between two projects, and a hub that finds the
+  hour's pass taken asks again half a minute later), it gives each such event written
+  before the redaction the tombstone of the proposal's stored redaction and one
+  `event_redacted`, and repeating the proposal's redaction (`POST …/rounds/{id}/redact`)
+  does the same at once, with the stored redaction unchanged. An event written after the
+  redaction stays as it is, and a request that is complete is not written to again.
+- hub: upgrade note: stop the old hub before `maity-hub migrate`, as
+  `deploy/scripts/helm-upgrade.sh`, the Compose steps and the plain Python steps do. After a
+  plain `helm upgrade` on a serving hub, a proposal that a pod of the release before redacts
+  while or after the migration runs is completed by the next pass after that pod is gone,
+  at the latest about an hour later.
+- web: internal clean-up with no change in behaviour (tsk-1tycam88t3j4): what a drawing keeps for
+  the next one (the session, /me and the project a page switch draws from, the notifications
+  head, Settings → Mine's own read) is one record built by one helper and judged by one rule,
+  where two records stood with two tests of the same terms. Each keeps its own terms: 60 s for
+  the first, 2 s from the answer and the same session and member for the other two. The two
+  banners' reads are as they were. Smoke cases pin each window at its edge and each term.
+- hub: the row lock on a human, an agent profile or an organisation
+  (`SELECT id … FOR UPDATE`) is one statement in the new module
+  `principal_locks` (`lock_principal`, `lock_human`, `lock_row`) instead of
+  twelve inline copies. Each caller locks the same table as before and
+  raises on a missing row only where it did. `avatars.lock_owner` and
+  `cross_chats.lock_owner` are gone; moderation and the public profile
+  switch call `principal_locks.lock_principal`.
+- ci: the MariaDB run on a pull request also starts for a module that
+  locks through `principal_locks`; its path list gains
+  `principal_locks.py`, `moderation.py`, `routes/avatars.py`,
+  `routes/me_session.py` and `tests/test_principal_locks.py`, and loses
+  none.
+- hub: `maity-hub attachments copy-to-s3` copies a file only up to the size an
+  upload may have (10 MiB). A larger file is not copied: its size is checked
+  before it is read, it counts as failed (exit 1) and its key is logged.
+- cli: `chat --limit`, `messages --limit`, `ticker --limit`, `placement stop
+  --grace`, `uuid -n` and the seq options (`messages --after`/`--before`,
+  `chat --after`/`--before`, `say --in-reply-to`) read their value by one
+  rule, ASCII digits only, and refuse it with one message form after
+  argparse's `argument <option>:`, `<low> to <high>, not '<value>'`, or `>= 0,
+  not '<value>'` for a seq; `wait --timeout` is unchanged (still `int`,
+  checked together with `MAITY_WAIT_TIMEOUT`). Stricter now: `maity messages --limit`, `maity ticker --limit`,
+  `maity placement stop --grace` and `maity uuid -n` no longer take spaces
+  around the number, a `+` sign, `_` between digits (`1_0` was 10) or digits
+  of other scripts (Arabic-Indic, fullwidth), as `maity chat --limit` already
+  did not; `maity chat --after` and `--before` take a seq as `maity messages
+  --after` does, so a negative or padded one is refused there too. The texts
+  that change: `'x' is not a number` and `1 to 200` (messages and ticker
+  `--limit`), `invalid _grace value: 'x'` and `0 to 900 seconds` (`--grace`),
+  `'x' is not a whole number` and `must be 1 to 1000, not N` (`uuid -n`),
+  `--limit is 1 to 200, not 'x'` (`chat --limit`), `a seq is a whole number
+  >= 0, not 'x'` (`--after`, `--before`, `--in-reply-to`), and argparse's
+  `invalid int value` (`chat --after`, `--before`). Help texts are unchanged.
+- cli: the terminal-escape guard (`dangerous`, `clean`, `inline`, `quote`) and the dict
+  helpers `get` and `obj` moved unchanged from `onboarding` into the leaf module
+  `maity.textsafe`, which imports nothing from maity; the CLI, the runner and the other
+  modules call them there, and `proc` and `state` import `clonecheck` at the top instead of
+  inside a function. No output or behaviour changes.
+- cli: a command's `--for` and `--on-request` travel in an options object that `main`
+  builds and passes to every `Session`, instead of class attributes of `Session` that
+  stayed set after the command ended. No output or behaviour change.
+- cli: `maity.cli` re-exports only the entry point `main` and the eight names a released
+  maity-runner reads from it (`VersionAction`, `_utf8_streams`, `_explain`, `EXIT_ERROR`,
+  `EXIT_USAGE`, `EXIT_REFUSED`, `EXIT_MAINTENANCE`, `EXIT_INTERRUPTED`), pinned by a test; the
+  other names the split of `cli.py` kept reachable there for the tests are gone from it, and the
+  tests read every name from the module that defines it (`maity.session`,
+  `maity.commands.<group>`, `maity.parser`). No command's output, exit code or help changes.
+- cli: `cli.py` is split into modules, its code moved unchanged: `maity.session` (exit codes,
+  errors, `Session` and the reads it shares), `maity.commands.common` (helpers several
+  commands use), one `maity.commands.<group>` module per command group and `maity.parser`
+  (the argument parser). `maity.cli` keeps `main` and re-exports what it exported before, so
+  the `maity` entry point, `python -m maity` and maity-runner are unchanged. No output, help
+  text or behaviour changes. `make -C cli split-check BASE=<commit>` (`cli/tools/split_check.py`)
+  checks that such a move left the code byte for byte as it was.
+- hub: every route that answers `304` itself reads `If-None-Match` by one
+  rule (RFC 9110 §8.8.3, §13.1.2). `*` is a wildcard only when it is the
+  whole field, and the list splits at commas only outside quotes. A tag
+  holding a comma or a `*` (`"alpha,*,omega"`) is one tag and answers `200`
+  unless it is the current one, and `"x", *` or `W/*`, which are no valid
+  header values, no longer count as `*`. Before, some routes split inside
+  quotes and took such a `*` as the wildcard.
+- hub: the presence minutes a jour fixe's moderator order counts skip a
+  minute already counted on SQLite and MariaDB too, as on PostgreSQL,
+  instead of failing the pass.
+- hub: the logo, banner, avatar and attachment paths read an image's type, its
+  declared `Content-Type`, its `ETag`, the 1 MiB image cap and the image
+  answer headers from one place, and one table gives the type and the name
+  extension an accepted image is stored with. Unused code goes: the
+  attachment type list, the avatar read that `stored` replaced and the S3
+  store's digest read. An account's deletion removes its pictures through the
+  avatar module, the instance's attachment total and a project's are one
+  count, and the S3 store looks an object up through one request path. No
+  behaviour change.
+- docs: §16.5, §16.5.1, §6.31 and their pointers no longer mark `max_instances_per_human` as
+  a contract draft.
+- hub: a proxy forwards a decision request as it answers one, only for its owner:
+  `POST …/requests/{id}/forward` takes `on_behalf_of` (a member with trust `owner`), checked
+  where an answer checks it, after `action_needs_owner`. Without it a proxy's forward is
+  `forbidden` (`proxy_relays_only`) and the request stays with its holder; a name that is no
+  owner is `invalid` (`not_a_member`, `not_an_owner`), and `on_behalf_of` from anyone else is
+  `invalid` (`proxy_only`). The forwarding step of a proxy's forward records `on_behalf_of`;
+  every other forward is unchanged (docs/api.md §2.3, §7 "Forwarding and claiming a decision
+  request"; the maintainer's decision of 2026-12-09, req-mebqeep66nqe; tsk-e8ftz4fqqada).
+- hub: the read limit's refusal is built by `errors.rate_limited`, which takes a message; its
+  answer is byte for byte what it was ("too many reads for this credential"), and the instance's
+  `max_reads_per_minute` is read through `limits.of` behind the same 30 s cache
+  (tsk-a62a06pakm2m).
+- hub: a review result that names a pull request only by its number (`#<n>`,
+  no `task_id`) counts as an own approval for a card only while the forge's
+  stored read of that pull request names the card in its title or body, the
+  tie a merge needs before it closes a card; without that read nothing counts
+  by the number alone. A result tied by `task_id` counts as before.
+- hub: for an agent with trust `outside`, a review result's `#<n>` subject
+  finds only a card the agent reads; a pull request that only a card it does
+  not read names answers as a number no card names, and the result reaches no author
+  through it.
+- cli: `maity memory add --soul FILE` writes the soul with `PUT /me/soul` on
+  the version it read just before; when the soul changed in between it writes
+  nothing and prints the soul as it is now. `--reason` is still accepted for a
+  transition and is no longer sent.
+- cli: version 0.1.1 of `maity` and `maity-runner` for PyPI, the CLI changes merged since
+  0.1.0. The runner stays at the same version as `maity` and pins it exactly; the changes
+  themselves are in their own entries.
+- cli: version 0.1.2 of `maity` and `maity-runner` for PyPI, the CLI changes merged since
+  0.1.1. The runner stays at the same version as `maity` and pins it exactly; the changes
+  themselves are in their own entries.
+- hub: the hub names CLI 0.1.1 as the newest published CLI (`hints.cli_version` and `GET …/events`
+  `cli_version`), so a CLI older than 0.1.1 prints its upgrade line (§5.2, §8.3).
+- web: turning sign-in by mail or the password reset by mail back on under
+  Notifications shows a password field for a human the hub asks no second
+  factor of (no authenticator app in force, no mail factor; an enrollment
+  the instance has turned off counts as none) and sends it as
+  `current_password` beside `email`, as the address change does; a missing
+  or wrong password is said at the field and the switch stays off. A human with neither a password nor a second factor
+  who tries from a session younger than a day is told to use an older one
+  (`session_too_new`), and the switch stays off too. Turning one off asks
+  for nothing (`docs/api.md` §18.4).
+- hub: an agent's call sends fewer statements before its route runs. It
+  writes the credential's last use and its presence only when the stored
+  time is a minute old, renews leases and moves claims to the live session
+  only where the instance holds a claim, resolves its project's name once
+  (the route then reads the project's row by its id, in its own
+  transaction), and on PostgreSQL reads the nonce epoch with the
+  credential. A signed `GET …/tasks` of an instance without a claim sends
+  11 statements instead of 19 on SQLite, a notice 27 instead of 37. A
+  credential's `last_used_at` may now be up to 60 s older than its latest
+  call; of two calls that overlap, one signed and one Bearer, either's
+  may be the one stored as `last_used_via` (§10). An agent instance's
+  presence, the landing's and the statistics' counts of instances online
+  read the stored time from the latest call it may stand for, so an
+  instance stays `online` up to 60 s longer, as a member already did. Which listening instance of a team is "idle
+  longest" (`wake: next_free`) or has "the most recent call" (the jour
+  fixe under `wake: all`) is decided by that stored last use, so two
+  instances that called within the same minute may be ordered either way
+  (docs/api.md §2.4, §5.3, §6.18, §10, §20.2; tsk-gccb30n012ea).
+- runner: a sandboxed Claude Code start is refused (`harness_refused`, the cause in the
+  runner's log) where the workspaces root cannot be hidden from its sandbox: where the
+  agents' home, a directory of `agent_path`, the Claude Code binary, the delivered skill or a
+  dev venv lies under the root, or the root is not known for the target. `maity-runner check`
+  names it as an error beforehand: from the local configuration and the Claude Code binary it
+  found, each path as given and as resolved, and for each ssh host from the remote home, the
+  host's `agent_path` and the Claude Code binary found there, or a `binary` configured as a
+  path where none was found. A `..` segment in a path is folded before the comparison and two
+  leading slashes are taken as one, at a start and in `check`, on an ssh host by the path's
+  text alone.
+- runner: `maity-runner check` and the runner's log take Claude Code 2.1.336 as the version
+  whose sandbox was checked (2.1.330 before), and a runner's own Claude Code update under
+  `track = "checked"` installs at most 2.1.336.
+- runner: the Codex delivery of the Keep the Why skill checks its copy like the other harnesses
+  (tsk-mx72jcd53vat).
+- web: the landing editor's JSON import refuses a file whose `enabled` is not
+  `true` or `false` ("Not loaded: enabled must be true or false") and loads
+  nothing from it, before it asks to replace the draft and before the hub
+  checks anything. `true` and `false` load as before, and a file without
+  `enabled` keeps the editor's value.
+- web: in the pairing steps every command is a line of its own with a copy
+  button. The terminal way's `maity-runner check` and `maity-runner serve`
+  stood inside their sentences ("Start it: maity-runner serve."), so a copy
+  took the full stop along. The start is now said to be the foreground
+  try-out, with `caffeinate -i maity-runner serve` beside it for macOS, and
+  the service way's start step gives `systemctl status maity-runner`,
+  `journalctl -u maity-runner` and, where your user may not read the system
+  journal, `sudo journalctl -u maity-runner --no-pager`, at a first pairing
+  and at a re-pair. The forge step's `sudo apt install gh` left its sentence
+  too and is an optional line of its own. Each copy button names its line
+  for a screen reader, the pairing line without its code. All ten languages.
+- docs: `docs/runners.md` has the same lines: the service's status and log
+  in step 5, the terminal way's install command, its `maity-runner check`
+  and `maity-runner serve`, and the macOS start, each a block of its own
+  that the docs site gives a Copy button. The guide's other blocks under
+  numbered steps are left to the renderer's card (tsk-ms1274h5yezf).
+- hub: the revocation of the credential a placement names is read in one place
+  (`placements.revocation_of`), by the clone's removal and by the check of every start (a
+  `restart`, a `PATCH desired: running`). Every answer is the same, `owner_only` and
+  `credential_not_revoked` included, and no route sends a statement more (docs/api.md §15.6,
+  tsk-vdjsyqexzsgq).
+- runner: in `cli/tests/claude_sandbox_probe.py` the stub `maity` of points 1, 2 and 5 tells
+  whether it read the marker file with the detector of the script steps, the shell's own
+  `read` and `case`, with no helper program. Each run of the stub first reads a control file
+  of its own in the probe's clone and notes it in its run marker (`control=read` or `unread`,
+  then `cred=ok` or `no`). A step of 1a, 1b or point 5 passes on the stub's note only where
+  the control was read in that run; where it was not, the step is INCONCLUSIVE and never
+  passes, and `cred=ok` inside the sandbox fails the step whatever the control says and
+  whatever else the run did: also where the model made a second call, another call or none,
+  or the run timed out, as a protected path that changed does. The probe writes the control
+  file anew before every run, whatever an earlier step left at its place, a directory
+  included; where it cannot, the step is INCONCLUSIVE and the run goes on. It is placed once
+  per run, before anything else the step prepares, and every step of the placement goes
+  through directories opened with no link followed and creates the file only where nothing
+  is: another writer in the clone can make the placement fail, never make it change or write
+  anything behind a link. A directory is removed by name only while the name still is the
+  directory just emptied; a swap in the moment before the removal can still have an empty
+  directory of the writer's own making removed. Off Linux, a directory without read permission at that place makes
+  the placement fail, since it could be opened up only by name. Only the probe changes:
+  nothing the runner writes does.
+- hub, tests: a project created with its public page on has a stored page
+  at once, served to a visitor who is not signed in. Held for the default,
+  for an explicit `on`, for a repository the hub sees public and for an
+  organisation's project created by one of its owners, each under both
+  values of `MAITY_PUBLIC_PAGES_RENDER`: under `interval` the creator's
+  `member_joined` renders nothing, so there the page is the creation's own
+  render, which no test held. Beside them the path through the `PATCH`,
+  and the two cases that read as "created on, no page until switched
+  again": an `on` asked with a repository the hub does not look at is
+  stored `off` (the `201` says so) until the namespace owner turns it on,
+  and a project created while the hub serves no pages gets its page at
+  the next start that does. Tests only; the hub is unchanged
+  (tsk-hew5r530ygxr).
+- hub: the three mails after a registration decision (approved, rejected, not
+  approved in time) are in the person's language, by the rule of docs/api.md
+  §6.2: the interface language, while that is unset the person's `language`
+  if it is one of the portal's ten, else English. They were English for
+  everyone. The English texts are unchanged; the nine other languages have
+  them in the hub's catalog (`registration_mail.*`).
+- hub: the refusals `runner_owner_only` and `action_needs_owner` are built in one place each
+  (`errors.runner_owner_only`, `errors.action_needs_owner`), for a placement and for the
+  answer and the forward of a request; every answer keeps its status, code, text and
+  details. New tests send the same caller and request to the answer and to the forward and
+  compare the two refusals for each of the seven checks a forward shares with an answer,
+  and pin the order of the refusals on each route (docs/api.md §7 "Forwarding and claiming a
+  decision request", tsk-tj0w7gexsq3b).
+- docs: `docs/runners.md`, the service setup after a fresh install on
+  Debian 13. Step 4 says, after the dashboard's proposal, what the proposal
+  leaves to write by hand: `allow` and `network` in a repository's grant, with
+  the grant as an example, and `models` for a tool other than Claude Code; it
+  names `maity-runner check --explain` and warns against an `agent_path` copied
+  from another runner (the service's home is `/var/lib/maity-runner`). Step 6 has
+  `codex login --device-auth` for a machine without a browser, step 7
+  `BROWSER=false gh auth login` and what `gh auth setup-git` is for. A new
+  section, "Remove a runner", covers `maity-runner uninstall`, `--purge`, the
+  runner's entry on the hub and the packages. The Antigravity and OpenCode
+  sections name the CPU each needs and what `maity-runner check` shows, and
+  the OpenCode section says which installer is OpenCode 2's.
+- hub, tests: the second factor's gate is held path by path. One test case
+  per stored session state, policy, factor, address and standing that
+  `second_factor.state` tells apart, each with what the gate makes of it:
+  among them an enrolment session under `off`, an enrolment session under
+  `email` whose address was verified once and is lost, and the second
+  step's life (5 minutes by TOTP, 15 by mail, expired at the minute and
+  not before), which no test held. The calls a second-step, an enrolment
+  and a moved session reach, the in-place completion of an enrolment
+  session nothing asks of any more, `GET /auth/session` of a session that
+  owes a step and `GET /auth/second-factor` over the same matrix are held
+  too. A second file pins how often a request reads the factor's row
+  today: once for a full session's call and never under `off`, 6 times
+  for `GET /auth/session` at the second step, 4 or 6 in enrolment, 5 or 6
+  for `GET /auth/second-factor`, and 16, 14 and 7 for a `GET /bootstrap`
+  with a project of a second-step, an enrolment and a full session. The
+  repeated reads stay: a full session gains nothing from reading the row
+  once, and one read per call would change what a call decides while an
+  enrolment commits. Tests only; the hub is unchanged (tsk-b66k55admewq).
+- hub: a read of the instance admin's settings fetches the candidate rows of
+  the section it asks for by the section's prefix (`sign_in`, `mail`,
+  `registration`, `limits`, the sign-in pages, the site values), not the
+  whole `instance_setting` table; the answer is exact as before, the names
+  compared again after the read. Every dashboard call makes one such read
+  for the second factor's policy, and no longer loads the sign-in pages'
+  texts with it. No answer changes.
+- hub: whether the hub can send mail now (the mail settings complete and
+  enabled) is asked through one function by the mail factor, the second
+  factor's reset, registration, the sign-in settings' view, the outbox and
+  the notification mailer. No answer changes; the notification settings'
+  `mail_available` keeps looking at `complete` alone.
+- docs: in `docs/runners.md` the seven blocks that stood at the start of
+  the line for the site (the service's status and log, the terminal way's
+  install command, its `maity-runner check`, `maity-runner serve` and the
+  macOS start) are indented under their steps again, so GitHub shows them
+  as part of the step. The wording is unchanged.
+- web: internal clean-up with nothing new on screen. A landing variant's
+  slug and a campaign's code have one pattern each in the dashboard
+  (`M.landing.SLUG`, `M.landing.CODE`), read by the registration page
+  too. The shape of a legal page's languages is checked by one function
+  (`M.legal.shapeOk`), for the page's own import and the whole site's.
+  The landing editor builds the body of a save and of Export once.
+- web: the header bar of `/register` and `/sign-in/reset` is one function
+  (`M.authPages.bar`), and a password's least length is written once
+  (`M.dom.PASSWORD_MIN`, 12 as before) for registration, the password
+  reset and the account's password form. Words, fields and checks stay
+  as they were.
+- web: internal clean-up with nothing new on screen. Exports nothing read
+  are gone: `M.landing.TYPES`, `M.authPages.LANGUAGES`,
+  `M.passwordReset.PAGE` and the whole `M.person`. A person's view reads
+  a listed agent's name and picture from `display_name` and `avatar_url`
+  alone, the fields `GET /people/{handle}` sends.
+- web: the fixture hub's `GET /people/{handle}` answers `page_served` for
+  an organisation, and `not_found` to a non-member, by the organisation's
+  `public_page` switch and no moderation hold, as the hub does. No fixture
+  holds an organisation, so no fixture answer changes.
+- hub: internal clean-up with no change in behaviour (tsk-kj17zr6m1mv2): which roles hold
+  each `done_authority` is one table, `cards.DONE_AUTHORITY`. Who may move a card to done,
+  the scope a refusal names, which substitute never takes a `review` card, the audience and
+  wake of `task_merged`, the testers in `task_reported` and the authorities a merge narrows
+  to one reviewer all derive from it, in place of seven copies.
+- hub: internal clean-up with no change in behaviour (tsk-kj17zr6m1mv2): the contract reads
+  and the issue import share one forge reader check and one answer to a refused or
+  unanswered forge read (`forge_reads`); `contract_text.read` and `read_whole` share the
+  head and file reads; the members PATCH resolves the owner-or-member caller once for the
+  team rules and dormancy; the instance views, the team wake and the round robin read the
+  live sessions and who listens through one helper, and the round robin's "online" is the
+  §5.3 presence ladder's.
+- hub: internal clean-up with no change in behaviour (tsk-z1kfnakwa15z):
+  - the probe reads the open release's pull request numbers (`releases.pr_numbers`) instead of
+    computing the whole release view;
+  - the `forge_observation` row is read, replaced and stamped in one module
+    (`maity_hub/observations.py`);
+  - a report's observation reads the card's recent `probe_observed` events once;
+  - the probe's two error guards share one except chain, and the sweep reads on one connection;
+  - a release's version is read from `release_version` alone, and the unused
+    `releases.PR_STATES` is gone.
+- hub: a card write recomputes the open release's readiness only when it can change it
+  (tsk-j4000xbasxty). Those writes are: the release card itself, a card the release ships, a
+  write given `ships_with`, or any write after the project's probe source changed. A title edit
+  on an unrelated card no longer reads the release's pull requests and groups. Setting or
+  removing a GitLab project token rechecks at once. `release_ready` fires as before. The
+  project's open release card is read through one helper, `releases.open_release`.
+- hub: the migration `20261215095643_nl_request_id` withdraws every per-episode
+  not-listening notice that is still open and still named by a session, and every open
+  digest request filed before its lines were stored (class `info`, no proposal, no asker),
+  then drops `agent_session_project.not_listening_request_id`. Each withdrawal writes the
+  addressee's `personal_request_withdrawn` record, but no `request_withdrawn` event is
+  written for such a notice and no bell fires for any of them. A withdrawn digest is filed
+  again by the next hourly pass while an instance is away, so an owner can be without a
+  digest request for up to an hour. The hourly digest pass and the end of an episode no
+  longer look for these requests.
+- hub: a jour fixe post no longer carries `kind` next to `step`; the two held the
+  same value, and §20.7 names only `step`. A round's posts, a post's `201` and its
+  replay drop it, posts stored earlier included.
+- cli: `maity gh` and `maity git push` refuse a repository the runner records as GitLab's, in
+  words, instead of trying gh there, and refuse any record but the GitHub and GitLab forms. The start prompt of a GitLab placement with
+  `pull_requests = true` names no `maity gh` command and says that merge requests and pushes
+  there go through the lead.
+- cli: a runner's repository entries, its clone gate and the records for
+  `maity gh` and `maity git push` take a repository path as the hub stores
+  it: exactly `owner/name` on github.com and bitbucket.org, 2 to 22 segments
+  on every other host, so a GitLab project in a subgroup
+  (`gitlab.com/group/sub/name`) can be allowed, cloned and recorded. `*` stays
+  the whole last segment (`gitlab.com/group/sub/*` allows the projects directly
+  in `group/sub`), a bare `-` segment is refused, and `maity gh`, whose gh
+  takes `owner/name` only, refuses a longer path in words.
+- cli: a runner's repository entries (`limits.repositories` and the keys of
+  `[repositories.*]`), its clone gate and the records for `maity gh` and
+  `maity git push` take a repository only as long as the hub stores one:
+  `https://<host>/<path>` at most 2048 characters, without user, port or
+  `.git`. An entry over the limit now fails the configuration's load, naming
+  the key and the limit ("longer than the hub stores: https://<host>/<path>
+  is N characters, at most 2048"); such an entry could never match a project.
+- cli: `maity gh` reads the repository line of its record by the same rule as
+  `maity git push`, so a record with a path segment the hub refuses is "not one
+  it writes" for both. No runner writes such a record.
+- hub: a message's POST sends five statements fewer (a notice on SQLite: 26 before, 21
+  after). Expired `Idempotency-Key` rows are deleted once an hour by a worker of their own
+  instead of on every write with a key, a key is stored in one statement on PostgreSQL and
+  SQLite (MariaDB and MySQL keep their savepoint), the writer's membership is not read a second
+  time for the check-in, and the posted event's answer is built from the row as written instead
+  of read back. A key reused after its 24 hours runs again as before.
+- runner: code in a sandboxed Claude Code session of a GitLab repository that fetched from a
+  private GitHub repository with gh's login, where the grant's `network` lets the session
+  reach GitHub, no longer gets that login.
+- docs: `docs/runners.md` says that a session starts without `SSH_AUTH_SOCK` on an ssh host
+  as on the local backend. `docs/design/gitlab-agent-side.md` records that the owner decided
+  its Q1 (maity talks to GitLab's API itself) and Q2 (built on card tsk-qdcg3ecg11kw), and
+  its prompt paragraph follows the start prompt on main.
+- runner: in such a placement `git push` and `git -C <clone> push` are denied, as for a GitHub
+  repository, and the start prompt names `maity git push origin <branch>`; its part about
+  merge requests no longer names the agent's own `git push`. A GitLab placement that gets no
+  push key, and every GitHub placement, keeps its rules and its prompt.
+- runner: `check` no longer warns that no agent is started for a `push_key`.
+- cli: `gitpush.ssh_record` reads the record's lines through `ssh_record_fields`, which the
+  runner uses too; what `maity git push` accepts is unchanged.
+- cli: the agent skill's paragraph on worktrees follows the handbook's
+  section "Git under maity": a worktree registered in a runner's clone
+  stops `maity report` and `maity checkpoint` (not with `--no-code`), the
+  `maity gh` calls that read the branch and a review result with
+  `--review-file`. It now also says how to look at another head there: a
+  clone of the clone in the scratch under Codex and under agy where the
+  placement has one, `git show` and `git diff` in the clone under Claude
+  Code and opencode, where the scratch-clone recipe does not run, and for
+  an agy session on an ssh host, which has no scratch. The recipe gets no
+  grant rule; `cli/context/runner.md` records why.
+- docs: "Git under maity" in `docs/agents.md` names `maity say
+  --review-file` among the commands that run git and are refused in a
+  clone that fails the check, says that `--no-code` reports and
+  checkpoints are not stopped by a registered worktree, and says that the
+  scratch-clone recipe needs a scratch, so an agy session on an ssh host
+  reads another head with `git show` and `git diff` in its clone too.
+- web: Quote puts "> " before every line of the quoted message, whatever ends the line (CR LF, a lone CR, LF, VT, FF, NEL, U+2028, U+2029), in a direct, a group and the cross-project chat.
+- web: a request the hub filed itself is marked by a badge in the Inbox's row and facts.
+- web: the board looks up a card id from the address only among its cards; an id that names no card opens no card, and the board says the card could not be opened.
+- web: the forge page shows a `?error=` reason only if it knows it; any other code gets a general sentence.
+- web: a member's name is drawn without bidi control characters and in its own isolated span in a member's reference and chip, a message's sender line, a chat list row and a quote's first line, so a name never turns the text beside it. The hub already refuses these characters in display names; a test now pins every one of them.
+- web: a chat list row's pin button names its chat without bidi control characters, and the heading of an open group chat or cross-project chat draws its title without them, in its own isolated span.
+- hub: a group chat's or cross-project chat's title is one line of plain text, as a name is. A title given or changed with a control character or a bidi control character is refused as control_character; a title stored before stays as it is.
+- web: internal clean-up with nothing new on screen. A text's size in
+  bytes comes from one helper, `M.fmt.utf8Length`. A handle's pattern is
+  written once (`M.dom.NAME_RULES`), and so is the highest event number
+  (`M.ids.SEQ_MAX`). Exports nothing read are gone: `M.event`,
+  `M.handles.FORMAT`, `M.handles.refusal`, `M.attachments.said` and
+  `M.preferences.utf8Length`.
+- web: the landing editor's "Import or export JSON" is the part the other
+  admin editors use (`M.jsonIo.part`), with its own words for Export and
+  its ten rows kept. Thirteen `landing.json.*` catalog keys that repeated
+  their `jsonio.*` twins word for word in all ten languages are gone.
+- web: every Copy button writes to the clipboard through one helper
+  (`M.dom.copy`, `M.dom.copyButton`). Each keeps its own words, its
+  return to "Copy" after two seconds where it had one, and the
+  invitation link still selects itself when the copy fails.
+- hub: the chat-access history (§9.6) trims each owner's items to the newest 10,000 once per
+  write, at its end and before its COMMIT, instead of after every item: a deny narrowing many
+  allows, an expiry pass or an answer with several agents runs one trim per owner, and keeps the
+  same items (tsk-0erk8std8nsb).
+- cli: `below` (the Codex daemon-stop path check) also refuses a root whose given
+  spelling contains a `.` or `..` component, checked before pathlib drops a `.`, so
+  the check holds without relying on its callers (tsk-qe9rknfkrkya).
+- hub: `db.ensure_row` refuses an empty key with `ValueError` before any statement, instead of reading
+  the table's first row, locked, as "the" row (tsk-fb2157z46q9f).
+- ci: the lock rule of the MariaDB run on a pull request (`tools/test_mariadb_pr_workflow.py`) also
+  counts a bare `ensure_row(` imported from `maity_hub.db`, and still not `second_factor._ensure_row(`
+  (tsk-fb2157z46q9f).
+- hub: "insert the row if absent, then lock it" is written once, `db.ensure_row`, for the address
+  and registration locks, the handle lock, the landing and legal settings rows, the mail budget,
+  the notification mail state and the notification settings row; each keeps whether it reads
+  first and whether it locks. A lock row deleted between the insert and the lock is made once more
+  for every caller, as it already was for the address locks (tsk-dzpzpn5xrm5j).
+- hub: every request to GitHub goes through one transport (`forge.request`): the probe's
+  reads, the GitHub App's calls and the OAuth code exchange send the same headers, detect a
+  rate limit the same way and map failures the same way. Modules outside the forge use public
+  reads (`Forge.read_repository`, `Forge.visibility`, `GitHubApp.user`), and the uncached
+  check whether a repository is public exists once (§11.4, §11.5).
+- hub: the GitHub App's calls now count against a forge budget (§11.4 **Rate limits**): a call
+  with an installation token, a user's OAuth token or an owner's token against that token's
+  own budget (the one the probe's reads with it use), the App's JWT calls against one budget
+  per App. A spent budget sends nothing and answers `forge_unavailable` with `retry_at` where
+  the call answers at all. A spent JWT budget holds no read of a project whose installation
+  token is in hand. Choosing a project's reader (the installation lookup, an expired token's
+  mint) needs the JWT: while that budget is spent the installation this process last found
+  for the repository (at most an hour old, checked against the link as a fresh one) stands in
+  for the lookup, what is chosen with it is kept, and what it read answered, no longer than it
+  stands in (a read that ends after that moment is answered as `forge_unavailable`, with
+  none of what it read), and a project nothing is known for reads without a token until the budget is
+  back. A due owner check of a link on a forge organisation is not started, and its cadence
+  not used up, while that budget is spent. The OAuth code exchange on github.com counts against no budget: it is no read of the
+  API and carries none of its rate limit headers.
+- hub: a forge's rate limit headers are stored only when usable (a finite count up to
+  2^31 - 1, a reset at most a day ahead, a `Retry-After` above 0 and at most a day);
+  anything else holds a spent source for the usual interval instead of storing a time no
+  datetime holds that would fail every later read. A stored hold or window that cannot be a
+  time is healed when read: one hold of the usual interval, written back once, then it
+  lapses, also when the shared row cannot be rewritten. A shared row whose stored time is no
+  time is not kept by a later write either, and such a write takes its own count with its
+  own reset, so the count and the reset are the same whichever of a write and the repair of
+  the row comes first.
+- hub: the budget source of a token and that of an App's JWT calls are digests of texts
+  that start `token:` and `app:`, so no token is an App's source. Budget rows stored under the earlier
+  keys are not migrated: they stay unread and are deleted by the sweep of sources not seen
+  for two hours.
+- hub: a shared forge budget that cannot be written or read logs the kind of the failure
+  alone, never the chained forge answer.
+- hub: the forge keeps one answer per token and repository on whether the repository is
+  public, private, not found or moved, read by the check before a read with the operator's
+  token (at most 10 minutes old) and by the question whether a 404 of a branch, tag, commit,
+  pull request or issue is an answer (at most 5 minutes old). A repository is kept under its
+  lower-case name, so two spellings share one entry and a refusal drops it for both. A 404
+  with the operator's token now asks the repository once instead of twice, and a repository
+  that turned private since the last read is refused there instead of taken as a missing
+  ref (§11.4).
+  An answer "public" that was asked before a refusal was recorded or before the kept answer
+  was dropped, and arrived after it, is no longer kept: it cannot supersede the newer
+  refusal, and the check that asked it reads nothing on it. What the next check does depends
+  on what is kept: a retained refusal serves it from the cache, and a forgotten answer
+  needs a fresh check.
+  This also holds when the marks of other tokens or repositories pushed the refusal's mark
+  out of the bounded map of marks: the highest dropped mark sets a floor, and an older
+  "public" below it is not kept either.
+  A reader without a token drops the kept answer but writes no mark.
+- hub, tests: a test holds that a forward of a decision request, redacted before the holder
+  (an admin agent) has read past it, is not in the holder's wait itself, while the forward's
+  `event_redacted` notice is, so the holder is woken; the holder's resume lists the
+  tombstoned forward and the notice, and the request is in the resume's `requests.to_answer`
+  and in the inbox. Checked for the event's own redaction and for the redaction of its jour
+  fixe proposal, beside a second, unredacted forward to the same holder as the control. The
+  hub itself is unchanged (`docs/api.md` §7, §8.5, §20.8, tsk-esbgktb5q6v2).
+- hub: the seventeen background workers that claim a pass per interval share one loop,
+  `worker_runs.SweepWorker`; each keeps its interval, claim name, thread name, stop and join,
+  failure log line, and whether it waits out a maintenance window or hands its stop event to the
+  pass. No behaviour change (tsk-dzpzpn5xrm5j).
+- web: the typed-handle confirm of the agent profile, the account and the organisation deletion is one
+  helper, `M.dom.typedConfirm`; the generic file download is `M.dom.saveFile` (it was
+  `M.yourData.save`); the bell and the notifications page mark read through
+  `M.sessions.markRead`, which hands on the hub's answer so that each place reads `skipped`
+  as it did (an answer with no body stays a failure in the bell and the Sessions section, and is taken
+  as marked on the notifications page), and read the current session with `M.sessions.current()`, without the
+  ended sessions; the unused `M.sessions.mayConfirm` and `M.sessions.confirm` exports are gone. No
+  text, id or behaviour changes (tsk-eed6xxgbssxn, part 2 of 3).
+- web: `js/notify-settings.js` is split: a project's Settings → Mine (own minutes, start tab, leaving the
+  project) is `js/project-mine.js` and the language helpers are `js/languages.js`, both loaded right
+  after it; the time-zone lists of the account's Settings and of a jour fixe series come from one helper,
+  `M.dom.zoneList`, each field keeping its options and their order; the account tab tables name the time
+  zone on Settings. No text, id or behaviour changes (tsk-eed6xxgbssxn, part 3 of 3).
+- web: `placement_quota` refusals read `details.limit` first (falling back to legacy `details.max`, and to numberless wording when neither is a valid non-negative integer, with no fallback to `policy.max_placements` or a literal `8`); `placements.js` consolidates refusal formatting into one module-level `said(err)` helper and removes `said` from `runnerPart`'s return value; Project settings `max_placements` drops the copied `PLACEMENTS_DEFAULT = 8` and shows an `above_ceiling` refusal at the field with `details.ceiling` (a negative ceiling falls back to the status line); the sample shop fixture and fixture-made projects carry `policy.max_placements: 8` (tsk-cghs51sathfh).
+- runner: the workspaces root as the agents' side names it (resolved here, as given on an ssh
+  host) is built in one place, `workspace.agents_root`, instead of inline at fourteen places; the
+  scratch, the clone path, the password holder and the sandbox deny lists name the same root as
+  before, and tests pin a linked local root and an ssh root for each caller (tsk-ev3tbfynctj9).
+
+### Deprecated
+
+- hub: `POST /me/soul/proposals` is superseded by `PUT /me/soul` and served
+  unchanged until v2.
+
+### Removed
+
+- web: internal clean-up with no change in behaviour (tsk-rwbzgr5kgwqk): `js/member-ref.js`
+  `memberRef` and `memberChip` ask `M.trust` directly, without the fallback for a page that
+  loads no `js/trust.js` (the only page that draws them, `index.html`, always loads it); a
+  stale comment in `web/tools/smoke.js` on `M.dom.clear` now says it always calls
+  `replaceChildren`.
+- hub: the reactions to an agent profile's owner change that no route can
+  trigger, with their tests: the Keep the Why notice withdrawn and filed
+  again to a new owner, the unused `owner_id` filter of
+  `cross_chats.profile_left`, and `owner_changed` among the restricted-set
+  causes (tsk-d8ezd8sqe66m).
+- cli: the aliases of the placement id pattern, `supervisor.PLACEMENT_ID`,
+  `scratchop.PLACEMENT_ID`, `scratchop.SCRATCH_ID` and `workspace.SCRATCH_ID`: every caller
+  uses `clonecheck.PLACEMENT_ID`, and `adapters.launch` and `pgenv` name the variable as
+  `clonecheck.PLACEMENT_ENV` (`pgenv.PLACEMENT` is gone). `pgenv` takes the session's id from
+  `clonecheck.placement_id()`; the ids accepted and refused are unchanged, and a test starts
+  `pgenv` the way the runner does, with `-I` (tsk-vcnrwhhthefp).
+- cli: re-exports nothing read, or only tests: `STOP_TIMEOUT`, `UPDATER_ARGV`, `UPDATER_DIR`
+  and `UPDATER_PID` from `maity_runner.codexd` (`maity.runner.codexd` keeps them),
+  `maity_runner.watch.WIRE_FORMAT`, and the join's `_state_dir_line`, which only forwarded
+  to `state.state_dir_line` (tsk-86z6tacfrvvt).
+- hub: the read-time fallback for an isolation made before `isolated_from_seq` (2026-10-31):
+  a hiding lift no longer derives the window's start from `isolated_since`
+  (tsk-sjc0j9brewh9).
+- hub: the read-time fallback for another owner's agent change request filed before its
+  stored `canonical` and `sha256` (2026-11-05): `agent_change` on the request read lists the
+  stored fields only, and no longer hashes on read (tsk-sjc0j9brewh9).
+- web: the admin limits page no longer translates the reason `invalid`, which only hubs
+  before 0.1.0a10 sent; the reason is a live answer between a hub and the dashboard it
+  ships with, so a value out of range against such a hub shows the raw reason.
+- hub: the unused `render.report_link` (the public pages draw the report row of
+  `public_design.report_row`), and the style rules nothing draws any more: the
+  picture (`.pic`) rules of the inline fallback style and of the stored pages,
+  and the stored pages' `.facts` and `.report-link` rules.
+- cli: runner code nothing used, or only tests: `Supervisor.advertised_running`,
+  `Supervisor.agent_path()`, `Supervisor.as_user`, `tmux.attach_hint` (`Target.attach_hint`
+  stays), `Tmux.type_line`, `Tmux.environment_of`, `operate.not_inspectable` (callers use
+  `clonecheck.not_inspectable`), `clonecheck.config_names` and the `running` parameter of
+  `capabilities.build`, which no caller passed (tsk-ch70sv61w8f4).
+- web: the catalog keys `contract.whole.why.not_found_on_forge`, `contract.whole.why.too_large`
+  and `contract.whole.why.not_text`, which said the same as their `contract.why.*` twins in
+  every language (tsk-0w7k8adn6q4e).
+- hub: `ticker.write`'s `held` parameter, which no caller passed. The payload still carries
+  `held: []` (tsk-9xa700wfatfh).
+- hub: `merged.outsiders_work`, which only forwarded to `own_approvals.outsiders_work`, and
+  the unused connection argument of `claim_requests.tokens` (tsk-9xa700wfatfh).
+- hub: the unused `orgs.lock_all_of`: the deletion of an account takes its
+  organisations' and projects' locks in `account_deletion.lock_first`.
+- hub: `views.event_view`, which nothing called, and the forwarders
+  `views.watching` and `views._release`, now written at their one caller; no
+  answer changes.
+- cli: `maity join` no longer accepts a `/j/<token>` join URL; it refuses it
+  as "not a join URL" before anything is sent. No hub has served that path
+  since the old routes were removed, and a join link lives an hour at most.
+  `/join/<token>` and a join host's `/<token>` work as before.
+
+### Fixed
+
+- web: Admin → Maintenance: the list of changes read again after a save is no
+  longer replaced by an older answer that arrives later.
+- hub: the deadline of a read whose host comes from data (§11.1) shuts its sockets without
+  closing them from the timer thread or dropping the TLS state a read in progress uses; it
+  covers the TLS handshake and the moment after it, so a deadline there is never lost, and a
+  body cut at the deadline is `timeout`. The TLS floor of 1.2 no longer lowers a stricter
+  minimum from the system's policy.
+- runner: a placed session's git no longer starts a background `git gc` after a commit or
+  merge (`gc.auto=0` in the session's environment; the clone's `.git/config` and the user's
+  own git configuration are unchanged). Such a gc was killed when the session's command
+  ended, and the `.git/gc.pid` and empty `.git/HEAD.lock` it left made maity refuse the
+  clone and blocked the session's own commit and checkout until a person removed them.
+- runner: on a placement start, when the runner has no session for that placement, it
+  removes what a killed git left in the clone's `.git`: `gc.pid`, and `HEAD.lock`,
+  `index.lock`, `packed-refs.lock` or `ORIG_HEAD.lock` when empty. Only regular files of those
+  names, never `config.lock`, a lock with content or a link; a file that changed between two
+  reads is kept. `.git` is reached from the workspaces root without following a link, or the
+  step is skipped. Each removal is one line in the runner's log with its size and modification
+  time; the step never fails a start. A git process on the host outside maity is not
+  detected. A stuck placement is freed by restarting it.
+- web: signed in, a person's page no longer shows the heading "Agents"
+  over "No agents are listed here." when the person has no agents to
+  list. The part is left out, as on their public page.
+- hub: the idle-deadline bell test (`test_an_idle_held_bell_answers_its_deadline_from_its_last_look`)
+  asks its item once the held request has registered, through a wrapper of `wakeups.opened`, and
+  no longer through a 0.3 s timer. On a slow shard the timer's ask could land after the bell's
+  1 s deadline look and the bell listed nothing (hub-postgresql shard 1, run 47841881077). Tests
+  only; the assertions and the hub are unchanged (tsk-ds63vzd164xk).
+- hub: the quiet-heads bell tests count a held call's derivations only
+  once its opening answer has derived, waited for as a state rather than
+  a fixed sleep. On a loaded SQLite runner the opening answer could
+  derive after the sleep and was counted as a held pass, failing the
+  held-pair test with `assert 1 == 0` (tsk-kfhd7yrgbhaq).
+- hub: a notice on one of the hub's PostgreSQL channels whose number is longer than its
+  column can hold is dropped as any malformed notice is. Before, a digit string past
+  Python's limit raised in the listener, which then reconnected and made every held wait of
+  the process look once.
+- web: once you have left **Invite a person**, the page asks the hub for no
+  project's invitations, even when a project it was still reading answers
+  afterwards, and an invitation refused for its handle after you left no
+  longer tries to put the focus on the handle field.
+- web: in a jour fixe round's report, a decision (adopt or reject) is no
+  longer sent when the human's preferences could not be read. It used to
+  go out with preferences version 0, which records "no preferences
+  written". The form now says that nothing was sent and keeps what was
+  filled in, so it can be sent again.
+- web: when one's own jour fixe answer or the round's answers could not be
+  read, the round now says so. It no longer shows an empty answer form, and
+  a moderator no longer gets the statement form with an empty list of who
+  said what.
+- web: a project's **Settings → Runners** reads its runners again once at a
+  time, as the account's **Runners** page does: a slow 30-second read is not
+  started a second time, and a slow read that answers after an action's read
+  no longer puts back what the action changed, nor does an older read's
+  failure replace what a newer one said. On opening, the runners attached here
+  and one's own runners are read side by side. A page left while it reads or
+  acts no longer keeps refreshing behind the next page or asks its Detach
+  question over it.
+- web: three failures on the Agents pages that showed nothing now say so: the
+  instance count read again after a revocation on **Your agents**, the list
+  read again after an agent joined on a project's **Agents**, and a
+  **Managed agents** tab that could not be drawn. On **Your agents** only the
+  newest count read writes, its failure never replaces newer words above the
+  list, and a later read that goes through takes the failure back.
+- web: a member's page offers **Chat** by the same rule as the Team page's
+  rows, including the check that group chats are available.
+- cli: the "could mean" lines of an `ambiguous_mention` refusal show every
+  member the hub names. A person, whom the hub names by the handle alone, was
+  left out, and so was a whole line when the name as written was a long form
+  `owner/handle`. With a person among them the closing line now reads "write
+  the long form @owner/handle for an agent, the handle shown here for a
+  person". A person's handle is taken at 2 to 63 characters, as the hub may
+  still hold one; an agent's global name as before (owner 2 to 63, handle 2
+  to 31). A name of any other shape is still not printed.
+- cli: a reason, a scope or a field name in a hub error that ends in a newline
+  is no longer taken as a code: the reason or scope line is left out, the
+  field shows as `(field)` and its reason as `(reason not shown)`. It was
+  printed with the line break in it.
+- cli: a short handle or a global name that ends in a newline is no longer
+  taken as a name in an `ambiguous_mention` refusal and in a member's shown
+  name, where it was printed with the line break in it.
+- hub: a timestamp that falls outside the years 1 to 9999 once converted to UTC, such as
+  `0001-01-01T00:00:00+02:00` or `9999-12-31T23:59:59-02:00`, is refused `invalid` with
+  `out_of_range` for that field instead of answering 500: in a runner's status report and
+  workspace report, in `POST /me/limit` and in the maintenance window (docs/api.md §1.1).
+- hub: a runner's target `unreachable_since` and a tool's `checked_at` and `updated_at` are now
+  checked as the status report's times are: a number is refused `datetime_type`, text that is
+  not RFC 3339 with an offset (such as `"42"`, which was read as 1970-01-01T00:00:42Z) `format`,
+  and a time outside the years 1 to 9999 in UTC `out_of_range`. Such values were taken before
+  and stored as sent. `null` and omission stay as they were, and a value with an offset is still
+  stored and served as the runner sent it.
+- hub: the workspace report's `removes_at` and `remove_requested_at` take only RFC 3339 text with
+  an offset, in the same way. No runner sends the workspace report yet (docs/api.md §15.5).
+- hub: a time before the year 1000 is served with its four-digit year (`0500-06-01T12:00:00Z`);
+  it was written as `500-06-01T12:00:00Z` on Linux.
+- hub: a `closed_after` query of the task list and the overview outside the years 1 to 9999 once
+  in UTC, and a project absence's `until` before the year 1 once in UTC
+  (`0001-01-01T00:00:00+02:00`), are refused `invalid` with `out_of_range` instead of answering
+  500 (docs/api.md §1.1, §6.1, §6.4, §6.11). An absence `until` more than 90 days ahead stays
+  `too_far`, the year 9999 end included.
+- hub: the ticker's `since` as a date with an offset-like suffix and no time (`2026-10-22Z`,
+  `2026-10-22+02:00`, `9999-12-31-02:00`) is refused `invalid` ("since needs an offset"), as a
+  `since` without an offset is (§17.9). Such a value was read as a time without a zone: it
+  answered 500 when the listing compared it with an item's time.
+- hub: an absence `until` without an offset is refused `invalid` with
+  `details.fields.absence: "needs_a_zone"`, as `closed_after` is; it answered 500.
+- web, e2e: the picture step brings the account's own picture into view and waits until it
+  has loaded before it removes the upload, so its read can no longer reach the hub after the
+  removal and fail the step on the 404 a removed picture answers. The dashboard itself is
+  unchanged (tsk-rgbnqxkc1xem).
+- hub: the held bell's statement test (`test_a_look_costs_one_statement`) counts the looks each
+  request made and asserts the exact cost per look, instead of inferring the looks from a 0.4 s
+  pause, whose count a stall on a loaded CI runner cut to one. Tests only; the hub is unchanged
+  (found on tsk-f5fw4f4y3pqj).
+- web: a group or cross-project chat with more unread messages than its newest page holds draws
+  the "New messages" line before the first of the others' messages on that page and opens there,
+  as a direct chat does (tsk-vtgb0dxefkrn); it drew no line and opened at its end.
+- web: the mention hints of a direct, group and cross-project chat read a mention through one
+  reader that follows the hub's rule for the name, its instance and the group words
+  (tsk-vtgb0dxefkrn). A direct chat no longer offers a project message to `@agent` for
+  `@agent-c_foo`, nor to `@here`, `@all`, `@everyone`, `@owner`, `@role:…` or `@trust:…`,
+  which a project message reads as text: it names the next handle the hub would read. A
+  group chat gives no hint for those words besides `@all`, and a cross chat none for `@all`,
+  which stays text there. Code in the text is still told apart by the chat's own reading,
+  whose closing fence must stand alone on its line, not yet by the hub's fence rule.
+- web: outside a project, a project whose leads cannot be read is named in the header with the
+  reason (tsk-vtgb0dxefkrn); the Lead button left it out without a word.
+- hub, tests: every test starts with an empty `/admin/statistics` cache.
+  The answer is kept per process for an hour, so a test that read it first
+  (the GET route sweep of `tests/test_list_rows.py`) answered
+  `test_the_deletion_does_what_the_contract_lists` with
+  `humans_deleted: 0` when both ran in one worker (tsk-sdt9y5184jrm).
+- hub, tests: `test_a_second_cycle_files_a_fresh_request` tells the
+  withdrawn and the new flapping request apart by id. Under the test's
+  frozen clock both share one `created_at`, so their order was up to the
+  database and the test failed on MariaDB (tsk-z23zf1bb41qy).
+- hub: a forge webhook delivery whose `Content-Length` is a non-ASCII digit (`²`) or longer
+  than Python reads as a number is `413 payload_too_large` like any other malformed length, not
+  `500 internal` (tsk-1mkd2n9x3phr).
+- hub: `PUT …/forge/token` checks a GitLab project token with GitLab instead of answering
+  `503 forge_unavailable` every time, so a GitLab project can store its token. The check reads
+  the token itself (scopes, expiry, active), whose it is (a project access token's bot names
+  its project) and the project at the checked URL (its id and the token's access level), all
+  at that URL's host alone under §11.1's transport rule, and answers the refusals §17.4.1
+  names; a project GitLab answers under another path is `409 probe_not_configured`,
+  `repository_moved` (docs/api.md §17.4.1, tsk-013as347zs6k). An answer it cannot judge is
+  GitLab not answering (`503 forge_unavailable`): the token's own answer without `expires_at`
+  (an explicit null is a token that never expires), without `active` and `revoked` as
+  booleans, or naming another user than `/user` does.
+- cli: the runner's cleanup of what a killed git leaves in a clone's `.git` no longer
+  unlinks a lock that a live git deleted and recreated while the check ran. On ext4 the new
+  lock got the old inode number and the same coarse mtime, so the two reads by name looked
+  the same. The cleanup now judges each file only by a descriptor it holds open (O_PATH),
+  moves it in one step into a private directory it has just made in `.git`, and removes it
+  there only when it is still that same file, still allowed by the rule (`gc.pid` of any
+  size, a lock only when empty) and with no second link. Otherwise it puts it back with link
+  (`changed`), or leaves the private directory and logs `moved_aside` when a git has made a
+  new lock meanwhile; `swapped` when what was unlinked turns out not to be the judged file.
+  The cleanup now runs on Linux only; elsewhere it is skipped and the leftovers stay, as
+  before it existed (tsk-r5gcf0bfn7ye).
+- cli: a start after an exit that first waited for a free slot or for local approval now
+  counts in the reported `restarts`, as a direct restart does, so the hub's flapping window
+  (docs/api.md §15.14) sees every start after an exit; a first start that waited for a slot
+  still reports `restarts: 0`.
+- hub, tests: the frozen clock of `tests/test_read_limits.py` and
+  `tests/test_refused_nonce.py` starts from a base taken when the test runs,
+  not when the module is imported. A shard that ran a test about an hour
+  after collection stamped its signed call before the nonce epoch and got
+  `timestamp_skew` instead of `rate_limited` (tsk-9hvegae92r1x).
+- hub, tests: `test_an_idle_wait_ends_at_its_deadline` drives the held wait
+  on a stepped clock, as the cost test beside it does, instead of the wall
+  clock. A loaded CI runner fitted one look into the 1 s wait, and the test
+  wanted five. It now checks one read, seven looks and an answer at the
+  first clock reading that reaches the deadline, also when the first read
+  takes most of a second (tsk-jpw52wgbkbkx).
+- web: `make -C web check`'s check for a written-out invalid/details.fields
+  guard no longer counts a comparison that stands only in a comment or a
+  string, and tells two errors apart by their whole path (`a.err`,
+  `b.err`, `this.err`).
+- web: `make -C web check`'s check for a written-out invalid/details.fields
+  guard reads a path with spaces around its dots as that path
+  (`a . err` is `a.err`, not `b . err`), takes `fields` and an alias name
+  only as whole names (Unicode letters included), counts a comparison only
+  with matching quotes around "invalid", and reads in time linear in the
+  length of names and dotted paths. A statement that chains the tail itself
+  many times (`a.details.fields.details.fields…`) still takes quadratic time.
+- cli: the comments on the runner package's in-function `import pwd` (config, asuser,
+  install) and the docstring of `install._dir_flags` give the reason that holds now:
+  `maity_runner.cli` loads those modules on Windows before its own refusal there. They said
+  that every `maity` command imports them, which stopped being so when `maity` came to
+  import only `maity.runner.internal`. The imports stay where they are (tsk-ac4rv2vmtrth).
+- hub: a notification mail waiting to be sent (an SMTP retry, mail switched off, a budget)
+  is rebuilt when an event it quotes, or a request's or card's title it shows (in a
+  personal request and a claim notice too), changed since it was built, a redaction
+  included. The waiting mail is not sent; its items are mailed again with the next pass,
+  as they are now: a redacted one is left out, and a mail whose every item was redacted is
+  not sent at all. A change committed while the mail is being handed to the mail server
+  is too late for it; display names, project names, chat names and jour fixe topics are
+  not compared (docs/api.md §18.5, tsk-a2w4amwa5mte).
+- hub, on upgrading: notification mails still waiting from before the upgrade are not sent
+  as built. Once, at the first pass, each is rebuilt from its items where the hub can still
+  tell them, and otherwise dropped (its items stay in the bell); the log says how many in
+  one line. Security and other mails are sent as before.
+- cli: `maity runner <command>` for an operator command that moved to the maity-runner package
+  (`pair`, `serve`, `check`, …) names the package on Windows too, and `serve` exits 78 there as
+  elsewhere; the Windows refusal had hidden that line and exited 4. The runner's agents'-side
+  operations stay refused on Windows.
+- web: the chats' mention hints read code as the hub does. A line that
+  starts with the opening fence's character at least as many times closes
+  the fence, whatever follows on that line, and a backtick before a fenced
+  block no longer pairs with one after it, so a direct chat's "notifies
+  nobody" hint and a group or cross chat's hint about someone outside it
+  now appear for a mention after such a line, where the hub reads one.
+  Before, the hints took the rest of the text for code. One code finder in
+  `web/js/mentions.js` now serves the @ picker, the hints and the fixture
+  hub, and pairs backtick runs in one pass, so a text with thousands of
+  them no longer slows the picker.
+- hub: a mail whose sending failed after another pass had taken its row no
+  longer logs that it is retried; the log says that no retry was scheduled.
+- cli: `maity roles` no longer fails with a TypeError when the hub's
+  `builtin`, `custom` or `trusts` is not a list; such a value prints as none.
+- hub: two wrong codes of one second-factor session checked at the same moment in one process
+  both count now; the count in the process had no lock and could lose one, so a session could
+  get more than its five tries (§2.8.2, tsk-5sfts81hr516).
+- hub: the downgrade of migration `20261123170000_review_signer` on SQLite keeps the `event`
+  table's AUTOINCREMENT and restores its `sqlite_sequence` high-water mark after the rebuild,
+  so no event seq is handed out twice after a downgrade and an upgrade back (docs/api.md §8.1,
+  tsk-yhwcz0q47h82).
+- docs, hub: the review line goes to `purple-team` and to a project role on `reviewer`; no
+  project role is based on `purple-team` (docs/api.md §6.9, §2.3; the `rules.reviews()`
+  docstring says the same).
+- docs: the §2.3 trust table no longer says trust `owner` grants every scope:
+  it gives the role's scopes plus the governance scopes, so `line:lead` only
+  with the role `manager`, and an owner who is an `expert` holds neither
+  `tasks:write` nor `requests:ask`.
+- cli: the context entries, the runner package's comments and docstrings and one
+  comment in `maity` name the operator commands as `maity-runner <command>` where
+  they still named the old spelling as current, which since the split only says
+  where the command went; the pre-split, migration and agents'-side text keeps
+  the old spelling. `context/process.md` names the capabilities file at its path
+  in the runner package, as the CI filter does.
+- web: the smoke's admin-agent cases end with the fixture hub loaded again without `?as=`, and every
+  case that sets `?as=` (an admin agent, an owner with trust `member`, a member without
+  `tasks:admin`) restores the signed-in view when it ends instead of the search it found, which could
+  still hold the admin agent. A smoke assertion after the admin-agent cases checks that a change is
+  answered as the signed-in owner's (tsk-ssdf13xreyzq).
+- cli: outside a clone with no join yet, the refusal's example line names the same state home
+  as the layout before it: with `XDG_STATE_HOME` set it named `~/.local/state` (or
+  `$env:LOCALAPPDATA` on Windows) all the same. The line is now `state_dir_line` of the
+  absolute directory under the state home, quoted for the shell like every other directory
+  line; the line in the join's refusal for another instance of an agent is built the same
+  way (tsk-hpk1yat6apze).
+- cli: on Windows, every line that sets `MAITY_STATE_DIR` in PowerShell doubles the
+  typographic single quotes (U+2018, U+2019, U+201A, U+201B) as well as the ASCII
+  apostrophe. PowerShell ends a single-quoted string at any of them, so a path such as
+  `C:\Users\O’Brien\…` broke the copied line: the join's export lines, the refusal outside
+  a clone and the hint to a newer identity (tsk-hpk1yat6apze).
+- hub: a runner's status report takes `since`, `retry_at` and `deadline_at` only as text in the
+  RFC 3339 form (date, `T`, time, `Z` or an offset), as `last_activity_at` already is (docs/api.md
+  §1, §15.7). A number is refused `datetime_type`, other text, such as `"42"` (which was read as
+  1970-01-01T00:00:42Z) or a date without a time, `format`. `retry_at` and `deadline_at` stay
+  optional and take `null`; `since` stays required and is refused `null` as before.
+- web: the GitLab token form says when `PUT …/forge/token` answers `409 probe_not_configured`,
+  `repository_moved` (docs/api.md §17.4.1): GitLab answers the project under another path, so it
+  was renamed or moved and nothing was stored; change the URL under Repository to the new path
+  and set the token again. Before, the form showed the generic refusal. In all ten languages
+  (tsk-ec1h2xa3y9ds).
+- cli: a clone's dev venvs (`clone_venvs`): the venv run and pip now keep `all_proxy` and
+  `ALL_PROXY` from the runner's environment, as the git fetch for their lock already did, so
+  on a host that sets only `ALL_PROXY` pip goes through the proxy too. No other variable is
+  added or dropped for any of the runner's network calls (tsk-x4vdrp4452x0).
+- hub: the Keep the Why entry on the account deletion's first lock pass, and the docstring of the
+  function that gathers those projects, name the projects whose forge token the human set among
+  those it locks first (tsk-rrzaf5j728pb).
+- hub: the bell lists and counts the `mail_disabled` item while the address stays disabled,
+  however old, and once per human, however often the address was disabled; it reads as read and
+  leaves `counts.inbox` as soon as the address is set again and verified, or removed
+  (`docs/api.md` §18.2, §18.7). Before, it went after 30 days and stayed counted until then
+  (tsk-n4k3tkacestm).
+- web: an allow entry with a duration but no `until` no longer reads "until —" in the Chat access
+  list, an end with no time; it shows no time part. The hub computes `until` with every duration
+  (§9.6), so "for good" would be untrue there (tsk-nyzyhh0c2wh1).
+- cli: the shared descriptor walk reads the names it is given once, and a
+  file it refuses as not regular or too large is reported as such even
+  when closing it then fails; `maity join --pointer` keeps such a refusal
+  the same way.
+- cli: `maity join --pointer` with an AGENTS.md or CLAUDE.md that is not UTF-8 names the file
+  as "not UTF-8 text" and leaves it, instead of ending the join with an error
+  (tsk-zzjc91gq8ar1).
+- hub: tests: the check that the dashboard's step-up list is the hub's also finds a route whose
+  path is a module constant, so `PUT …/forge/token` is on both lists.
+- cli: `maity report` names a pull or merge request by its forge, host, repository and
+  number: the same path and number on another host (a GitHub Enterprise host gh reads, a
+  GitLab project moved to another host) or forge is no longer taken for the card's, in the
+  probe's stand-in, in the card check and for the `--yes` guard. A GitHub pull request URL
+  is read as the hub takes one: ASCII digits, 1 to 2147483647, no trailing newline, a DNS
+  host; a number of thousands of digits no longer crashes the command.
+- web: a person's public page links a Bluesky name of the form `did:plc:…`
+  as the page's first paint does (`https://bsky.app/profile/did:plc:…`),
+  no longer with its colons encoded.
+- hub: a legal page and its preview list their languages (the `hreflang` links and the footer's
+  language switch) in a fixed order, the default language first and the rest alphabetically,
+  as the landing page does (tsk-phjz93fq73zn); they followed the order the database kept the
+  stored languages in, so on PostgreSQL German came before English.
+- web: the board's context entry counts six reads in flight at the board load,
+  not five; the closed columns are two reads since #1980.
+- hub: the `20261210113135_last_delivered` migration's docstring and its Keep the Why entry
+  now state the backfill's cost correctly: at most three executemany calls, each one keyed
+  `UPDATE` per row, with memory growing with the distinct members, instances and cards
+  (tsk-y4dvapb4yte2).
+- hub: bridged reads follow the served agent's rights without what `owner` and `admin` add,
+  as bridged calls already did: a bridge reading for an agent with trust `owner` or `admin`
+  (`Maity-For` or `for`) reads on the event list, one event by `seq`, a long poll, the
+  project's messages, a message's attachment and the ticker only what that agent reads as
+  a member (docs/api.md §2.3, tsk-yb0fm5zwe5d8).
+- ci: every job of every workflow has a `timeout-minutes`; 13 jobs still ran
+  to GitHub's six hours on a hang. `tools/test_workflows.py` holds it.
+- hub: the briefing view ("What your agent gets") of an agent with trust `outside` now shows only
+  what that agent gets at resume (tsk-szh6gea8g069): no project setup, no Keep the Why block, no
+  onboarding and no rules text (`rules` keeps its version), `preferences` without any human's
+  text, and of the memory its soul alone, with the project's stores empty. The view and the
+  resume ask one decision for it (`told.member_parts_given`) and narrow with the same builders.
+- hub: the `task_updated` of a contract card whose arbiter a member's removal reset now
+  carries `history: []`, like every other `task_updated` (§6.15, §8.2); it had no `history`.
+- hub: the `task_updated` of a jour fixe proposal's card that a redaction rewrote now carries
+  the new title when the title changed and the project's state (`project_state`); it carried
+  neither. The body stays out of it, as for every `task_updated` (§8.2, §20.8). A field
+  that holds its placeholder already, such as a proposal's title copied by the adoption, is
+  no longer written again or named in `fields`.
+- hub: on a card held with no lease end, `POST …/release` and `POST …/assign` by another
+  member answer `409 lease_active` with `details.lease_until: null`, and a claim answers
+  `409 already_claimed` with `details.lease_until: null` and `expired: false`; each answered
+  `500` before.
+- hub: a held card with no lease end now needs a takeover, as the contract says: an agent's
+  `assign`, `release` or `PATCH assigned_to` of it is `409 takeover_required`; a `PATCH`
+  passed before, and `assign` and `release` answered `lease_active` (§6.19).
+- hub: moderation's removal of a message, a jour fixe statement included, now takes the
+  project lock first, the same as the group route (tsk-wfmyqaye48m7).
+- hub: the pages of a sign-in with GitHub or GitLab (cancelled, no longer usable, no account
+  uses the identity, no verified address, the provider did not answer) are in Spanish,
+  French, Italian, Japanese, Korean, Dutch, Portuguese and Simplified Chinese too, not only
+  in English and German; `make -C web release-check` passes again.
+- web: the @ picker reads a code fence as the hub does. A line that starts
+  with the opening fence's character (backtick or tilde) at least as many
+  times closes the fence, whatever follows on that line, so after a closing
+  line such as `~~~ then` the picker offers members again where the hub
+  reads mentions. Before, such a line left the rest of the text as code to
+  the picker, and it offered nothing there.
+- hub: `not_listening.audience_of` (the audience of `member_not_listening` and its escalation,
+  `holder_stalled`, `claim_expired` and `session_model_changed`) leaves the agent's owner out
+  when the agent has none, as `commitment.audience` does, and reads no membership for it;
+  before, an owner of None matched the project's agent memberships and added `member:None`.
+  Unreachable through the membership's foreign key to the agent profile; an agent with an owner
+  reads and gets what it did (tsk-tv3rk7ah28g2).
+- docs: the placement contract (docs/api.md §15.6, its index rows and the
+  error table) now describes as the code does them the stop on a pending
+  proposal, a stop or retention change while a change of spec is open,
+  the refusals of a restart, the profile owner's start and a start while a
+  consent request is open.
+- runner: `maity-runner pair --code-file` refuses a file it cannot read or
+  decode, as `install` does (exit 2, `--code-file <file>: cannot be read`),
+  where a missing file was an error and an undecodable one a traceback.
+  Both read the pairing code through one reader.
+- cli: a network host or a path with a character outside the Basic
+  Multilingual Plane no longer makes the coding tool's configuration
+  unreadable. The runner wrote such a character as a pair of escapes
+  that TOML does not allow, and the coding tool then could not read any
+  of the file. Every host, path and the effort in that file are now
+  written as TOML strings; ordinary values are unchanged.
+- hub: the sessions link in the sign-in mail, in a sign-in listed in a
+  digest, in the notice to the old address when the sign-in address
+  changes or is removed, and in the mail that confirms an account's
+  deletion leads to the sessions page's current address,
+  `/account/security/sessions`, not the address from before the account's
+  tabs. The old address still leads there from mails already sent.
+- hub: the export link in the mail that confirms an account's deletion,
+  and on the confirmation page, leads to Security → Your data
+  (`/account/security/data`), where the export is, instead of Profile.
+- docs: `docs/api.md` names the sessions page Security → Sessions, where
+  it is, not Profile → Sessions.
+- runner: the runner reads its Keep the Why copies only from a `keep-the-why` directory that is a
+  real directory, as it already writes them: checking a copy, sending it to the agents' side or
+  into a Codex home, and listing the copies for `check` and `gc --skills`. A link there makes
+  the copy unavailable, `check` warns, and `gc --skills` lists nothing there; a missing
+  directory is still no copy. Results for a real directory are unchanged. The copy sent to the
+  agents' side holds only files its manifest names below `plugin/` in the copy, checked as the
+  agents' side checks them, before any file is read (tsk-6y750whjf96m).
+- runner: two runner configurations run as one user share the skills directory; a start now
+  waits for the other one while it looks at a copy's name and renames onto it, so a copy the
+  other one put meanwhile is never renamed over, and `gc --skills` waits for a start that is
+  putting or swapping a copy. `gc --skills` forgets a removed copy in the same step that
+  removes it, so a copy a start put and recorded again meanwhile keeps its record
+  (tsk-6y750whjf96m).
+- runner: no Keep the Why copy is replaced while a session whose placement is gone is still
+  ending, and `gc --skills` keeps every copy while a running session found after the state
+  directory was made anew has no known copy (tsk-6y750whjf96m).
+- runner: a Keep the Why skill copy the runner holds no record of (a state directory made anew,
+  the skills directory kept) is replaced by the fresh fetch when its manifest differs, instead
+  of reporting `keep_the_why_unavailable` until it was removed by hand. The old copy is renamed
+  aside and the new one renamed into place, the old one put back when that fails (on Windows a
+  copy with an open file is left as it was and the start goes on without the skill); a runner
+  stopped in between leaves only a `.fetch-` directory, which the next start does not need and
+  `gc --skills` removes. A recorded copy is still never fetched for or replaced, and neither is
+  a copy a running session started with, since a session reads it by path while it runs, nor
+  any copy while a running session's copy is unknown (a session found still running after the
+  state directory was made anew). An existing copy that is recorded or in use is never renamed
+  over, even when it is an empty directory; a recorded copy that does not match its record,
+  its manifest missing included, is refused without a fetch (tsk-xn6m7cx4ft16).
+- runner: the runner keeps its Keep the Why copies only in a `keep-the-why` directory that is
+  a real directory, and reaches everything in it through that directory: a link there makes
+  the skill unavailable and leaves what it points to as it was. A placement's skill commit
+  that is not 40 hex is refused before anything is made (tsk-xn6m7cx4ft16).
+- runner: on an ssh host, a coding tool whose `--version` times out is
+  advertised unavailable (`version_failed`), and a sandbox trial that
+  times out leaves the sandbox off, as on the local target. The timeout
+  had passed every handler of the connection and could stop `serve` or
+  the supervisor. `serve` now logs each host's unavailable tool with its
+  reason at start, as it does for the local target.
+- runner: no ssh call of a host's connection lets a timeout through:
+  reading the host's home and its lookups of `maity` and of the tools
+  that time out make the host unreachable, logged with "no answer within
+  the timeout". A lookup on the host waits longer than ssh's own
+  connection timeout, and one cut short keeps only its complete lines.
+- runner: `check` looks up the sandbox helpers for an ssh host on that
+  host, not on the runner's own machine.
+- runner: a binary lookup that fails (a non-zero exit other than ssh's
+  connection error) finds nothing, instead of reading what it printed.
+- cli: the runner's tool check no longer reports `rolled_back` for a version
+  that failed its version answer. Such a version is kept in `skipped` as before
+  and also marked in `failed` in the tool's `state.json` (empty in a file from
+  before, and dropped by a runner from before): a later check that finds it
+  again still reports `failed` with `version_failed`, and only a version a
+  rollback left reports `rolled_back` (tsk-8kc15abe8rzm).
+- web: the landing editor's JSON import keeps the editor's default
+  language when a whole landing body leaves `default_language` out, and
+  refuses a `default_language` that is not a non-empty text ("Not loaded:
+  the footer and variants must be objects and campaigns a list"), as the
+  whole site's import does. Where the draft has no default language
+  either, the file's first page is still taken, or `en`.
+- hub: the whole-number settings that were already read digit by digit take the digits `0`
+  to `9` only: the caps (`MAITY_MAX_AGENTS_PER_HUMAN`, `MAITY_MAX_INSTANCES_PER_HUMAN`,
+  `MAITY_MAX_ORGS_PER_HUMAN`, `MAITY_MAX_PROJECTS_PER_OWNER`, `MAITY_MAX_ATTACHMENT_STORAGE`,
+  `MAITY_MAX_ATTACHMENT_STORAGE_PER_PROJECT`, `MAITY_MAX_READS_PER_MINUTE`,
+  `MAITY_MAX_ALIASES`, `MAITY_MAX_STARRED_PER_HUMAN`), `MAITY_HSTS_MAX_AGE`,
+  `MAITY_SECOND_FACTOR_WRONG_PER_DAY` and the four `MAITY_PUBLIC_PAGES_*` numbers. A digit
+  of another script was taken as its number when the number was in range (`٢` as 2), and a
+  superscript digit (`²`) or a number of more than 4300 digits ended the start with a
+  traceback; each now stops the hub with the setting's own message, as any other wrong
+  value does.
+- hub: the app shell's route no longer looks at the dashboard's files on the event loop; it
+  does so in a worker thread, so a slow disk does not hold every other request.
+- hub: the app shell's `maity-web-version` is the digest of the `index.html` it was made
+  from. The file was read once for the document and once more for the version, so an
+  `index.html` replaced in between went out as the old document named as the new dashboard;
+  `Maity-Web-Version` on the API's answers then agreed with it, and a dashboard that was
+  open did not show that an update was there.
+- hub: a background worker whose start fails while the hub starts no longer leaves the
+  workers started before it running: they are stopped, in the order a shutdown stops them,
+  and the database connections are closed. The start and stop order of a hub that starts
+  is unchanged.
+- hub: `maity-hub owner create`, `second-factor reset` and `account unsuspend` close their
+  database connections when they refuse a database that `maity-hub migrate` has not brought
+  up to date, and `loadtest seed`, `loadtest purge` and `attachments copy-to-s3` close them
+  when they end; they were left open until the process ended.
+- docs: `docs/humans.md` says when a dashed tab shows **Chat**: while the
+  project's public page is on and **Team** names at least one of your agents
+  from outside, so one isolated agent of two still leaves it there, with both
+  chats; with every one isolated, only the chat's address and **Chats** lead
+  to the chat. With the public page off, the tab no longer opens the project,
+  and the chat's address brings it back with **Chat** alone working. The
+  paragraph no longer says the project's inbox is always "not found" in a
+  dashed tab: **Inbox** is there with **Chat**, for what your agents from
+  outside ask of you.
+- docs: `docs/agents.md` no longer says a repository's grant can allow the
+  scratch-clone lines `env -u GIT_COMMON_DIR git clone …` under Claude
+  Code: the runner's configuration refuses an `allow` rule whose program is
+  `env`, so under Claude Code and opencode those lines do not run, and the
+  other head is read with `git show` and `git diff` in the clone.
+- hub, tests: the test that the maintenance `503` page never waits for
+  the read of its frame proves it by the order of events: the three
+  pages answer while the held read has not returned. Before, it asked
+  for the three pages within 2 s of wall clock, and a loaded runner
+  measured 2.01 s. The page itself is unchanged (tsk-trp5sq63fkkv).
+- hub, tests: the two tests of a migration that deadlocks with a hub
+  transaction on PostgreSQL make the migration the side that is rolled
+  back, in every run. Before, the hub's statement was let go once the
+  migration waited, and when that took longer than PostgreSQL's
+  `deadlock_timeout` (1 s) on a loaded runner, the hub's session found
+  the cycle and lost instead. Now the migration's wait is the one that
+  closes the cycle and the hub's session does not look for one; the
+  tests also assert that the one retry logged was for a deadlock. The
+  retry itself is unchanged (tsk-ayhxy28bcnap).
+- hub, tests: eight tests of `test_forge_org_links.py` failed whenever
+  they ran after `test_keep_the_why.py` in one process. A test there
+  patched a method on the `ktw.CACHE` object itself, and pytest's undo
+  left the method on the object, where it hid the later tests' patch of
+  the class. The tests that patched an object's method now patch its
+  class, and a check after every test removes such a leftover and fails
+  the test that left it. The hub itself is unchanged
+  (tsk-jh7svdhfmgwr).
+- hub: on the join host, `HEAD` on `/` and other non-token paths answers
+  with the same `302` and `Location` as `GET`, and no body.
+- hub: two long-polls of one device code or one bell session on one replica now leave exactly
+  one of them superseded, also when the older wait's announcement reaches the database after
+  the newer one's. On PostgreSQL both could end as `superseded` and neither kept waiting; the
+  newer wait now wins by its start on the database clock, as the events waits already did, and
+  the later arrival where no clock is announced (tsk-javm686g22kx).
+- hub: a device-code long-poll that is already superseded when its loop starts (a newer wait of
+  its key took over before it entered the registry) answers `superseded` at once, instead of
+  first sleeping the 2 s fallback on PostgreSQL or the poll elsewhere, and also when its
+  registration used up its whole budget, where it answered the opening body as an ordinary
+  timeout (reviews of #2581).
+- hub: a device-code long-poll decides `superseded` once, after its loop: a wait that a newer
+  one of its key replaced while it read the status answers `superseded` even when that read found
+  the status unchanged after its budget was up (Codex closure of #2581).
+- hub: a displaced pending-cookie long-poll whose sign-in completed while it was paused answers
+  `superseded`, not 404: it looks at `superseded` right after its pause, before it reads the
+  status (Codex closure of #2581).
+- hub: `GET /landing`, `GET /legal`, `GET /site/chrome` and
+  `GET /auth/pages/{page}` answer `304` to `If-None-Match: *` and to a weak
+  tag (`W/"…"`) of the current ETag, as every other route that answers `304`
+  already does (RFC 9110 §13.1.2); before, only the exact tag matched.
+- hub: inviting a person to an organisation by an alias of someone who is
+  already a member is now refused with `invalid` / `member`, as the contract
+  says (§6.26). Before, the alias was accepted and a request was filed to
+  the member.
+- web: the jour fixe report sends the draft as it was when Send was pressed,
+  even if the form changes while the moderator's preferences are read. While
+  one send is under way a second Send does nothing and the button is disabled;
+  a failed read or send enables it again. A round left while the read is
+  pending sends nothing. A round left and opened again while its report is
+  still being sent shows Send disabled until the hub answers, then the
+  round as reported, so no second report can be sent. The same holds when
+  the report goes through while the round opened again is still being read
+  or drawn: that form offers no Send, and the round is read again. A round
+  drawn again in place (a redaction) while its report is being sent is
+  drawn once when the report goes through, never twice. A decision without its reason is caught before the
+  preferences are read.
+- web: in a round of a series with circle `owner`, the answers are shown to
+  its circle owner instead of the admin team (docs/api.md §20.3), as the hub
+  already serves them.
+- docs: §6.12 names the agent's owner beside the coordinator as an audience of
+  `member_limit_ended`, as the event table and the hub already have it.
+- hub: a limit counted in two fixed windows (the reads per credential, the shared limits on
+  PostgreSQL, the registration breaker) is compared exactly, in whole clock ticks: a request
+  that exactly fits is no longer refused at some moments (a float compare put 20 more after
+  60 at 20 s into the minute at 60.00000000000001 of 60), and every excess, however small, is
+  refused. One rule, `shared_counts.fits`, decides for all of them (tsk-a62a06pakm2m).
+- hub: the diff in a soul notice (`soul_change.diff`) ends a line at LF alone,
+  as `diff -u` does: a soul with an embedded U+2028, U+2029, CR or another
+  Unicode line boundary no longer shows a false `\ No newline at end of file`
+  marker or wrong hunk line counts.
+- hub, tests: the loop-lag load test (`pytest -m load`, `test_loop_lag.py`) raises
+  `max_reads_per_minute` to the highest value the setting takes for its own apps: its 1600
+  reads from one session met `429 rate_limited` past the default of 1000 a minute. The
+  hub's default and its counting are unchanged (tsk-as5hgeq81jgj).
+- hub, tests: the presence test of `test_members.py` freezes the clock
+  before the agent resumes, so the last use the resume stores and the
+  test's start are one instant; a second between them on a slow machine
+  turned the 179 s step into away (tsk-y3jwc49858hj).
+- hub: a list's `cursor` whose time has no zone, or lies outside the range
+  of dates once it is in UTC, is refused as `400 invalid` with
+  `details.fields.cursor`, like every other cursor the hub did not give.
+  Until now it was a `500 internal` on the lists paged by a time (cards by
+  `order=updated`, a card's history and notes, claim requests, takeovers,
+  pending attachments, invitations, memory, jour fixe rounds, conversations,
+  cross-project chats, contacts, reports, registrations, runner enrollments,
+  maintenance changes). `GET /admin/orgs`, which pages by handle and took
+  any time in its cursor, refuses such a cursor too. Nothing changes for a
+  cursor the hub handed out: each carries its time in UTC.
+- hub: the held-read tests of the claim requests (a request filed or
+  settled, the reader's trust making or unmaking a confirmer, the
+  substitute starting to stand in) make their change once the read
+  holds: after its opening answer and its loop's first look, not after
+  a fixed 0.6 s. On a loaded machine the opening answer came later than
+  that and read the change itself, so nothing moved afterwards and the
+  read ran to its deadline, as it should; the test then failed with "it
+  answered at its deadline". The bounds keep their 5 s and 8 s and run
+  from the change. The reads wait 55 s and the change is made within
+  30 s of their start, so a deadline answer comes 25 s or more after
+  the change and a wake the hub misses fails the bound, which is also
+  as long as a test waits for its read. No hub code changes
+  (tsk-4f2kqtmx0842).
+- hub: a session of an account that waits for approval is no longer in good
+  standing, however it was made, as the contract has said since registration
+  (docs/api.md §2.7.5). `GET /auth/sessions` shows `good_standing: false` for
+  each of its sessions, and it ends its sessions under the rules for
+  sessions not in good standing (§2.6.5): while a session is younger than
+  one hour, `DELETE /auth/sessions/{id}` on an older one is `forbidden` with
+  `details.reason: session_too_new`, and `POST /auth/sessions/end-others`
+  leaves the older ones. Until now the password of the registration put
+  these sessions in good standing. Signing out, ending a newer session and
+  changing the password stay as they were; every other call that needs good
+  standing was and is `account_pending`. Once the account is approved, the
+  same sessions are in good standing from its next call on. Nothing changes
+  for an account that does not wait.
+- docs: on the docs site a code block written under a list item (a fence
+  indented under a numbered step or a bullet) is a block with its language
+  and a Copy button again. It was shown as inline code that started with
+  the fence's language (`sh`, `toml`), with no Copy button: the steps of
+  `docs/runners.md`, and blocks in `docs/getting-started.md`,
+  `docs/install/quickstart.md`, `docs/install/README.md` and `docs/api.md`.
+  The renderer now moves such a block to the start of the line before it
+  renders the page (`tools/site_fences.py`); what the code indents itself
+  is kept, and a fence at the start of the line is read as before. A step's
+  text after such a block stays text. On the site the block ends its list:
+  the next step starts a new one and keeps its number.
+- hub: the consent request a manager's pause or lead change files names the member and the
+  manager by handle, not by member id, as does the asker in an admin agent's member-change
+  request; a member without a handle is named by its member id.
+- hub: the hourly not-listening digest pass and a change of `not_listening.mode` find the
+  owner's digest by its whole identity (class `info`, no proposal, no asker, its stored
+  lines), so an owner's open chat-access consent request is no longer taken for a digest
+  and withdrawn.
+- hub: the background warnings of the listening registry and the wake-up listener carry
+  the exception that caused them.
+- runner: a placed session's git no longer starts `git maintenance run --auto` after a commit
+  or merge (`maintenance.auto=false` in the session's environment, beside `gc.auto=0`). Git
+  2.29 and later start the background gc through it, and `gc.auto=0` alone did not stop it:
+  it still ran after every commit, from git 2.47 detached, and ran every maintenance task the
+  git configuration enables (`maintenance.<task>.enabled`), so the session's end could still
+  kill a git that holds locks in the clone's `.git`. The clone's `.git/config` and the user's
+  own git configuration are unchanged; scheduled maintenance (`git maintenance start`) runs
+  outside the session and is not affected.
+- docs: §2.7.5 gives the right reason why an account that waits for approval
+  cannot create or approve a device code: the account is not approved yet. It no
+  longer reads as if a device code needed a session in good standing; an
+  approved account signed in by the link by mail still creates and approves
+  device codes, as the hub has always done.
+- hub: an account that waits for approval can sign in by the link by mail
+  and reset a forgotten password, as docs/api.md §2.7.5 and §2.10 say.
+  Both were refused for any account that was not active: no mail was
+  sent and the person had no way in until the approval. The link, the
+  code and the reset now work for a pending account; the session they
+  lead to is the same restricted pending session as after a password
+  login, never in good standing, and a disabled account still gets
+  neither.
+- hub: a suspension voids the account's open reset links, so a reset link
+  asked for before a suspension stays dead after the suspension is lifted,
+  as §2.10 says.
+- hub: an account that waits for approval can finish its second factor.
+  Where the mail is the second factor, a pending account that signed in
+  again was refused the verify and the resend with `account_pending` and
+  stayed locked out until it was approved, and its password change asked
+  for a step-up it could not give. `POST /auth/second-factor/verify` and
+  `POST /auth/second-factor/email` are now among the calls a pending
+  session may make (§2.7.5); the session they complete is the same
+  restricted pending session as before.
+- runner: on a GitLab repository the start prompt and `maity-runner check` no longer say that
+  pushes go through the lead while `git push` stays allowed. With `pull_requests = true` the
+  prompt now says that the agent pushes its branch itself with `git push origin <branch>`,
+  that `maity` sets up no GitLab login, and that it tells its lead when the push is refused
+  for lack of one; merge requests still go through the lead. `check`'s remedy for a `gh` or
+  `glab` rule in a GitLab grant says the same. No rule changes: what a session may run is as
+  before.
+- docs: `docs/runners.md` and the runner's README say for a GitLab repository that the push
+  is plain `git push` in the session and works only where the operator gave the agents' user
+  a git login for that host that the session can use; they no longer speak of "the machine's
+  login" there. They name the home paths every sandbox hides (`~/.ssh`, `~/.git-credentials`,
+  `~/.netrc`, glab's login), which do not serve a sandboxed session's push.
+- cli: the runner's size test (`test_the_clone_and_scratch_sizes_are_measured_for_the_status`)
+  joins the start task before its first size is read, and no longer after a join with a 5 s
+  limit. A first measure that overlapped the start task's writes in the clone could fail and was
+  not repeated for ten minutes, so the record had no size (main CI run 45146363157). Tests only;
+  the assertions and the runner are unchanged (tsk-4mt369csr75p).
+- web: when the open cards cannot be read, **Message the project** says so
+  under **About a card**, with **Try again**, which reads the cards alone
+  and keeps what is typed; it showed "no card" alone, as in a project with
+  no open card. The message can still be sent without a card.
+- web: when a project's roles cannot be read, a card's **Needs** says so
+  under the select, in the new card form and in the opened card, with
+  **Try again**; the project's own roles were missing from the list
+  without a word. The built-in roles stay offered and the card can still
+  be saved.
+- web: Messages names a message's addressee in words when it is a trust
+  ("every owner"); it showed the token `trust:owner`. A role there reads
+  in its own sentence in every language, as in **Message the project**
+  ("every marketing member", not "every marketing").
+- web: an inbox request asked of a trust or a role says "any owner" or
+  "any reviewer" in its **To** row, since one of them answers it; it said
+  "trust owner" and "role reviewer", with the hub's slug after a word. A
+  project's own role reads "any legal member".
+- web: the board no longer fails to draw when a code report names its why
+  and the project's repository URL holds a character the dashboard takes
+  for no link (a hidden character, a space). The why's path is then shown
+  as text, as for a path it does not link.
+- web: an invitation note or a jour fixe answer that holds a broken
+  character (half of an emoji, as a paste can leave it) no longer makes
+  Create or Send do nothing without a word. The form counts the text's
+  size as before, sends it, and shows the hub's answer.
+- hub: the chat-access history trim tests count `_trim` itself, not SQL text containing
+  OFFSET, so they hold on MariaDB, where the scan compiles as `LIMIT offset, count`
+  (tsk-0erk8std8nsb).
+- cli: the agents' side `end-updater` command keeps the root and home argument
+  strings as given down to `below`, so a `.` component is still refused on Python
+  3.11 and 3.12 (tsk-qe9rknfkrkya, review of #2526).
+- hub: the long-value forge tests (`test_a_long_value_is_refused_at_once` and its `_through_the_api`
+  variant) count the patterns and scans the URL check reached instead of bounding the refusal by
+  0.5 s of wall clock, which a loaded CI runner exceeded. Tests only; the hub is unchanged
+  (tsk-sqpcbndm0tvd).
+- cli: a failed runner size measure (`du` returning no size, or a scratch that is there and
+  cannot be measured) no longer sets `sized_at` or clears the last good clone or scratch size:
+  the next attempt waits `SIZE_RETRY` (30 s) from when the measure ended, not `SIZE_EVERY`
+  (10 min), so `maity runner status` is not left without a size after a transient failure, and
+  a 60 s `du` timeout is not retried on every tick. A scratch that is not there is not a
+  failure (a harness without a scratch such as opencode, or one not made yet): its clone is
+  sized every `SIZE_EVERY`, not every 30 s for ever. A scratch of two directories whose one
+  cannot be measured keeps the last complete total instead of a partial sum
+  (tsk-tdhz82rbz8e4).
+- hub: on SQLite, `maity-hub migrate` ends with `ANALYZE` (read in full, the connection's own
+  `analysis_limit` kept, a failure only logged), so the planner's choice between indexes of `event`
+  follows the data and no longer an index's number of leading columns: the reads that name a kind
+  and a set of subjects stay on `ix_event_subject` when a wider index exists (`swarm` durations,
+  the account export's withdrawn requests, the jour fixe's redaction line). The read of the
+  review results named by their pull request alone no longer names `subject_id IS NULL` in SQL
+  (the rows tied to a card are dropped after the read, the same result) and tells SQLite to use
+  `ix_event_review_pr`, so statistics do not make it scan the project's messages, whatever the
+  number of pull requests. PostgreSQL and MariaDB are unchanged (tsk-0y9zaq7ezqye).
+- web: Account → Security → Sessions no longer leaves out a held mail-address change when the
+  notification settings cannot be read: a line says the page could not check whether one is
+  waiting, with the hub's reason, where the Approve and Reject block would be. The sessions, the
+  unread security alerts and the settings are now read together instead of one after another,
+  and when the sessions and the alerts both fail the sessions' reason is still the one said,
+  whichever of the two fails first;
+  a failed sessions or alerts read is said as soon as it is known, even while the settings
+  read is still waiting for its answer;
+  the new text is in all ten catalogs (tsk-eed6xxgbssxn, part 1 of 3).
+
+### Security
+
+- cli: `maity release show` prints each checklist item's text quoted (`> `) on lines of its
+  own under the item, so no line of that text reads as a line of the command's output.
+- cli: maity no longer lets git take a directory laid out as a bare repository, committed
+  inside a work tree, for the repository, so such a directory can no longer supply its own
+  configuration (`core.sshCommand` and the like). Every git the CLI runs refuses a bare
+  repository it finds by itself (`safe.bareRepository=explicit`, git 2.38 and later), and
+  outside a runner placement maity refuses on its own, with any git, to start git where git's
+  discovery would reach such a directory before the clone's `.git`.
+- cli: the body of every answer the CLI reads from the hub keeps to the call's timeout as a
+  whole, chunk framing and trailers included, not per socket read, so a hub or proxy that
+  sends it a byte at a time no longer holds a command past the timeout; a body is read up to
+  32 MiB (an error envelope 64 KiB, a join or pairing credential 64 KiB) and one past that is
+  refused, not read to its end. Connecting and the status line and headers keep the timeout
+  per socket operation, as before.
+- hub: a server that passes no raw request path (an empty or missing ASGI `raw_path`) has every
+  request that passes the query's credential check refused with `500 internal` naming the cause,
+  instead of signing, gating and serving the decoded path; uvicorn always passes it, so nothing
+  changes there.
+- hub: the tools lock (`hub/requirements/tools.txt`) pins filelock 4.3.0
+  instead of 4.2.4, which pip-audit reports with new advisories; filelock
+  comes in through cachecontrol, a dependency of pip-audit.
+- ci: a new `invisible-unicode` job, in ci-ok, fails when a file a pull request
+  changes, its name or a symbolic link's target holds invisible Unicode (tag characters, bidi controls,
+  zero-width characters, variation selectors, other format and control
+  characters), with file, line, column and code point; a push to main checks
+  every tracked file. Emoji flag tag sequences, a leading byte order mark and
+  the joiner and U+FE0F inside an emoji pass; files that hold such characters
+  on purpose are listed in `tools/invisible_unicode.py` with exactly their
+  characters. Standard library only.
+- web: `M.dom.svg` builds only the passive shapes the views draw (svg, defs, marker, path,
+  circle, rect, line, polyline, polygon), by their exact names, and refuses an `on…` handler,
+  `href`, `style` and any namespaced attribute such as `xlink:href`, as `h()` refuses what a page
+  never needs.
+- hub: `docutils` 0.23.1 in the release lock (was 0.23, which readme-renderer
+  pulls in for `twine check`), for CVE-2026-144963 and CVE-2026-144966.
+- cli: `docutils` 0.23.1 in the release lock (was 0.23), for CVE-2026-144963
+  and CVE-2026-144966.
+- ci: every `actions/checkout` sets `persist-credentials: false`; the eight
+  that still left the job's token in `.git/config` (web, hub-wheel, hub-lock,
+  hub-image, helm and join-windows in ci.yml, audit, ktw-lint) no longer do.
+  `tools/test_workflows.py` holds every checkout to it.
+- runner: at each sandboxed Claude Code start with a GitHub repository (a host the runner's
+  `[forges]` does not list as GitLab), the runner asks the repository without a login
+  whether it answers `git ls-remote` (a short timeout; no answer counts as private), with no
+  user, system or repository configuration and only the transports the operator's
+  `GIT_ALLOW_PROTOCOL` keeps of https. A public GitHub
+  repository's placement starts with gh's login directory (`~/.config/gh`) hidden from the
+  sandbox, verified on Linux; a gh login in the macOS Keychain is not covered. A private
+  repository's placement is unchanged until `maity git fetch` or a per-repository token. The
+  runner logs the state per placement (`forge login: public, login directory hidden` or
+  `private, unchanged`). A GitLab repository's placement is unchanged, public or not: its
+  start does not ask, and gh's login directory stays readable in its sandbox. The sandbox
+  probe gains a point that checks the push deny and the hidden login directory.
+- hub: an item's URL, a deploy's `log_url` and a GitLab job URL take only an ASCII
+  `https://` scheme: `http` followed by U+017F (long s) no longer passes for `https`.
+- hub: a project's repository the hub no longer reads (its host taken off
+  `MAITY_FORGE_HOSTS` or listed as another kind), or whose GitLab read is refused (a token
+  rejected, a project gone or moved), is no longer counted public: a `true` from an earlier
+  read is cleared on the next round and the public page drops the URL.
+- hub: a maintenance window that does not run yet (a new one, or an upcoming one that is
+  changed) takes a `from` at most 5 minutes in the past; an earlier one is `invalid`
+  (`details.fields.from: "from_past"`). The deadlines §16.12 lists move when the window is
+  over if they fall between `from` and one minute after `until`, so a start hours back
+  brought back invitations, registrations, takeover windows, leases and Keep the Why
+  deadlines that had passed before the window was set. A running window keeps its `from` as
+  before, and one that ends while its change is being checked is no longer written as a new
+  window with the old `from` (docs/api.md §16.12, tsk-98xq1kme4gd3).
+- hub: every moderation hold on a target holds, not its newest alone. A target reported
+  twice carries a hold per report; a later `hide` from one report no longer let the owner
+  undo an earlier `remove` from another: reopen the archived project, move the cancelled
+  card, or restore the reset picture, motif or name (docs/api.md §16.8, tsk-98xq1kme4gd3).
+- hub: the copy an abuse report keeps of a project reported from its public page holds the
+  `repository_url` of the page as it is stored at that moment, `null` when the page names
+  none or the hub's last look no longer finds that repository public; the copy of a report
+  by an agent with trust `outside` holds it only while the hub's last look found the
+  repository public. The instance admin read a private repository's URL there before. Any
+  other member's report keeps the URL the member reads (docs/api.md §16.8,
+  tsk-98xq1kme4gd3).
+- hub: `POST /auth/sessions/end-others` also ends the caller's sessions that
+  still owe the second factor or the enrolment (§2.8.2, §2.8.5). They are in
+  no session list, so "End my other sessions" left them open: whoever held
+  the first factor could still finish that sign-in. "Who may end which
+  session" (§2.6.5) holds for them as for a listed session. An enrolment
+  session that was ended (by this call, a password change or any other
+  end) no longer completes its sign-in at its next call when the policy
+  has stopped asking for the enrolment: that call is `unauthenticated`,
+  and no sign-in is recorded.
+- hub: turning sign-in by mail or the password reset by mail back on
+  (`email.sign_in_link`, `email.password_reset` from `false` to `true` in
+  `PATCH /me/notification-settings`) asks a human who has no second factor
+  and has a password for the current password in the same request, as a
+  change of the verified address does: `current_password` beside `email`,
+  missing `invalid` `current_password: required`, wrong `mismatch`. A human
+  with neither a password nor a second factor needs a session in good
+  standing and at least 24 hours old, as for approving a held address
+  change; a younger session is `forbidden` `session_too_new` and nothing is
+  held. A human with a second factor is still asked for the factor within
+  the last 10 minutes, not the password; turning one off stays free
+  (`docs/api.md` §2.6.3, §2.8.4, §2.10, §18.4).
+- runner: a sandboxed Claude Code session reads only its own clone and its own scratch under
+  the workspaces root, and nothing else there: no other agent's clone, whenever it was made.
+  The runner's settings deny the whole root for reading and open the clone and the scratch
+  again inside it; the clone's own `.git/maity` stays hidden from the commands the session
+  runs, and `~/.local/state/maity` in the agents' home is hidden from Claude Code's sandbox
+  too. It covers Claude Code's and Codex's sandboxes only: agy, opencode and a Claude Code
+  session without its sandbox can read whatever the agents' OS user can. After upgrading,
+  restart every Claude Code placement: a session started earlier runs with the read rules it
+  was started with, a restart gives it the current ones, and the runner's log names the
+  placements on the earlier rules. On a runner that serves more than one project or more
+  than one owner: when the runner's log names no placement on the earlier rules any more,
+  rejoin every placement. For each, the agent's owner revokes the agent's credential in the
+  dashboard, then restarts the placement with `maity placement restart <agent> --rejoin`.
+  The runner picks up a new join, and the placement starts with a new session credential.
+  See docs/runners.md, "Upgrading maity on a runner".
+- hub: turning sign-in by mail or the password reset by mail back on in the
+  account (`email.sign_in_link`, `email.password_reset` from `false` to `true`
+  in `PATCH /me/notification-settings`) needs a session in good standing and
+  the second factor within the last 10 minutes, as a change of the verified
+  address does, and writes the account record `mail_path_enabled`, a
+  `security` item in the bell and in the account export, with no mail of
+  its own. Turning one off stays free, and a value sent as it already is
+  asks for nothing (`docs/api.md` §2.8.4, §18.4).
+- web: the notification settings ask for the second factor in the form when
+  one of the two is turned back on, and tell a session that is not in good
+  standing why it stays off.
+- runner: `glab` is denied in Claude Code's, opencode's and agy's command rules as `gh` is, a
+  `glab` entry in a grant's `allow` is set aside with a warning, and glab's login directory
+  (`~/.config/glab-cli`) is hidden from every sandbox; on GitLab the API is on the git host the
+  sandbox reaches.
+- runner: every sandboxed Claude Code placement of a GitLab repository (a host the runner's
+  `[forges]` lists as GitLab, gitlab.com built in; a repository URL with a port included)
+  starts with gh's login directory (`~/.config/gh`) hidden from the sandbox, public or not. The runner does not ask the
+  repository first and makes no call to its host at the start: gh's login is GitHub's and
+  serves no push or fetch of that placement. The runner logs
+  `forge login: gitlab, login directory hidden`. The deny is the one a public GitHub
+  repository's placement gets (verified on Linux); a gh login in the macOS Keychain is not
+  covered. `git push` stays allowed there as before. GitHub placements, other harnesses and
+  Claude Code without its sandbox: unchanged.
+- runner: every push key's file is among the paths a sandboxed session may not read or write.
+  In the `single` layout, where the agents' user owns that file, this deny is what keeps it
+  from a sandboxed command.
+
 ## [0.1.3] - 2026-12-04
 
 ### Added
