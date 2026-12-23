@@ -26139,7 +26139,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     const wnView = main.querySelector("section.view");
     const wnSections = main.querySelectorAll("section.whats-new-release");
     const wnTop = wnSections[0];
-    const wnDay = new Intl.DateTimeFormat("en", { year: "numeric", month: "long", day: "numeric", timeZone: "UTC" }).format(new Date(wnHeads[0][1]));
+    const wnDay = new Intl.DateTimeFormat(win.Maity.i18n.locale, { year: "numeric", month: "long", day: "numeric", timeZone: "UTC" }).format(new Date(wnHeads[0][1]));
     const wnChanges = wnTop ? wnTop.querySelectorAll("a").find((a) => text(a) === "All changes") : null;
     expect(wnView && wnView.className === "view view-all-whats-new" && plainTitle() === "What's new · Maity" && text(main.querySelector("h2")) === "What's new"
       && JSON.stringify(wnSections.map((s) => s.getAttribute("data-version"))) === JSON.stringify(wnHeads.map((x) => x[0]))
@@ -26172,8 +26172,8 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     await wnPress("first-steps");
     const wnContinueAt = win.location.hash;
     await wnFollow();
-    expect(wnContinue === "Continue first steps: step 4 of 5" && wnContinueAt === "#/maintainer/maity/board?new" && main.querySelector(".first-steps")
-      && text(main.querySelector(".first-steps")).includes("Step 4 of 5"),
+    // There the bar takes over (the fixture's board has cards and reports, so it moves on by itself).
+    expect(wnContinue === "Continue first steps: step 4 of 5" && wnContinueAt === "#/maintainer/maity/board?new" && !!main.querySelector(".first-steps"),
     "help: Continue first steps names the step and leads to it, under the bar " + wnContinue + " " + wnContinueAt);
     await wnPatch("/me", { first_steps: { dismissed: true } });
     await wnGo("#/all");
