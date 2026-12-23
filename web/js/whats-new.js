@@ -4,6 +4,12 @@
 
 window.MAITY_WHATS_NEW = [
   {
+    "anchor": "014---2026-12-23",
+    "date": "2026-12-23",
+    "highlights": {},
+    "version": "0.1.4"
+  },
+  {
     "anchor": "013---2026-12-04",
     "date": "2026-12-04",
     "highlights": {
